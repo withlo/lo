@@ -2,7 +2,8 @@
 // Edit term as it's drawn: the caret stays where it's put as the dialog draws again; the fields are
 // held, and "Discard draft" gone, while it saves and while it isn't known whether it did; and a
 // conflict says who changed the term, a git name quoted and not verified, and their other forms
-// where they aren't those written.
+// where they aren't those written; ⌘⏎ waits for an input method; and a definition that couldn't be
+// read is read again from its note's "Try again".
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -37,6 +38,11 @@ const REPO = { owner: 'rozed-dev', name: 'e2e' };
 let answers: EditOutcome[];
 /** How many edits main was asked to save. */
 let saves: number;
+/** Whether the background process fails to read what's written. */
+let unreadable: boolean;
+/** How many times it was asked to read what's written, and what each read waits for, if anything. */
+let reads: number;
+let gate: PromiseWithResolvers<void> | undefined;
 let held: PromiseWithResolvers<EditOutcome> | undefined;
 let undo: () => void;
 
@@ -48,6 +54,9 @@ beforeAll(() => {
 beforeEach(() => {
   answers = [];
   saves = 0;
+  unreadable = false;
+  reads = 0;
+  gate = undefined;
   held = undefined;
   forgetDrafts();
   const read = readTerms(
@@ -96,13 +105,19 @@ beforeEach(() => {
       return held?.promise ?? Promise.resolve(answers.shift() ?? { kind: 'saved' });
     },
     check: async () => ({ kind: 'saved' }),
-    draft: async (input) => readDraft(input),
+    draft: async (input) => {
+      reads += 1;
+      await gate?.promise;
+      if (unreadable) throw new Error('The background process stopped.');
+      return readDraft(input);
+    },
   });
 });
 
 afterEach(() => {
   act(() => forgetDrafts());
   undo();
+  vi.restoreAllMocks();
 });
 
 /** Draws the dialog, open on bucket, and lets what it reads land. */
@@ -206,6 +221,71 @@ test('saves nothing on ⌘⏎ while an input method composes, and lets its ⏎ c
   // Composed, ⏎ types nothing, and ⌘⏎ saves.
   expect(press({})).toBe(false);
   press({ metaKey: true });
+  await landed();
+  expect(saves).toBe(1);
+});
+
+/** The dialog's main button. */
+function save(): HTMLButtonElement {
+  const found = dialog()?.querySelector<HTMLButtonElement>(
+    'button[aria-keyshortcuts="Meta+Enter"]',
+  );
+  if (!found) throw new Error('No main button.');
+  return found;
+}
+
+/** What `element` says to a screen reader: its text, without what's hidden from one. */
+function heard(element: Element): string {
+  const copy = element.cloneNode(true);
+  if (!(copy instanceof Element)) return '';
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent;
+}
+
+/** The dialog's notes, each with its button, if it has one. */
+function notes(): string[] {
+  return [...(dialog()?.querySelectorAll('[aria-label="Notes"] li') ?? [])].map(heard);
+}
+
+/** The note's "Try again". */
+function again(): HTMLButtonElement {
+  const found = [
+    ...(dialog()?.querySelectorAll<HTMLButtonElement>('[aria-label="Notes"] button') ?? []),
+  ].find((button) => heard(button) === 'Try again');
+  if (!found) throw new Error('No Try again.');
+  return found;
+}
+
+test('says the definition can’t be checked where it couldn’t be read, with Save dimmed, and reads it again on Try again, once at a time, handing focus to Save', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await render();
+  unreadable = true;
+  act(() => changeDefinition('Mine.'));
+  await landed();
+  expect(notes()).toEqual(['The definition can’t be checkedTry again']);
+  expect(save().getAttribute('aria-disabled')).toBe('true');
+  act(() => save().click());
+  await landed();
+  expect(saves).toBe(0);
+
+  // Busy while it reads: pressed again, it reads nothing more.
+  unreadable = false;
+  gate = Promise.withResolvers();
+  const before = reads;
+  act(() => again().focus());
+  act(() => again().click());
+  act(() => again().click());
+  await landed();
+  expect(reads - before).toBe(1);
+  expect(again().getAttribute('aria-busy')).toBe('true');
+
+  // Read, the note goes, and focus goes from its button to Save.
+  await act(async () => gate?.resolve());
+  await landed();
+  expect(notes()).toEqual([]);
+  expect(document.activeElement).toBe(save());
+  expect(save().getAttribute('aria-disabled')).toBeNull();
+  act(() => save().click());
   await landed();
   expect(saves).toBe(1);
 });
