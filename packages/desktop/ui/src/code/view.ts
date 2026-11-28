@@ -1496,6 +1496,11 @@ class View implements DiffView {
       pane,
       view.state.doc.lineAt(view.state.selection.main.head).number,
     );
+    // The cursor's row stays where it is, and what's at the top goes where that takes it: a line
+    // held there, as when a file's lines land, or put there by a jump, is held no longer, or it
+    // would be put back over the next frames, taking the cursor's row away.
+    this.#holding = undefined;
+    this.#jumped = undefined;
     this.#keepLine(cursor, () => {
       this.#mode = mode;
       this.dom.classList.toggle('is-beside', mode === 'beside');
