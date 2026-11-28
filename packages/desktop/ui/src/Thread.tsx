@@ -92,8 +92,10 @@ export interface ThreadProps {
   /**
    * A right-click on the card opens a menu where it's drawn, as in a code view: its head has the
    * `⋯` button that opens the same menu, and each of your comments has its own, which opens the
-   * menu a right-click on that comment does, whose Edit and Delete act on it. It shows on the
-   * comment under the pointer or with focus in it, and on the one the card's keys act on.
+   * menu a right-click on that comment does, whose Edit and Delete act on it. Each is `shy`: the
+   * head's shows on the card under the pointer, with focus in it, the one the keyboard is on and a
+   * pinned popover's, and a comment's on the comment under the pointer or with focus in it, and on
+   * the one the card's keys act on.
    */
   menu?: boolean | undefined;
   /** An open reply box, in place of the row that offers one. */
@@ -535,6 +537,8 @@ export function Thread({
         aria-label={`${word} thread by ${first.author}`}
         data-thread-state={state}
         data-focused={focused ? '' : undefined}
+        // Its `⋯` shows under the pointer, with focus in it and while the keyboard is on it.
+        data-shy-scope={menu ? '' : undefined}
         className={`${card({ view: 'collapsed', ground })} ${className}`}
       >
         {/* The line opens the thread wherever it's clicked; `⋯` alone is a control of its own. */}
@@ -569,7 +573,7 @@ export function Thread({
               )}
             </button>
           </Tooltip>
-          {menu && <MoreButton />}
+          {menu && <MoreButton shy />}
           <Button
             variant="ghost"
             size="sm"
@@ -615,6 +619,9 @@ export function Thread({
       data-thread-state={state}
       data-focused={focused ? '' : undefined}
       data-key-scope=""
+      // Its head's `⋯` shows under the pointer, with focus in it, while the keyboard is on it and
+      // while its popover is pinned. Each comment of yours is a scope of its own, for its own `⋯`.
+      data-shy-scope={menu ? '' : undefined}
       // In a popover, a preview keeps the room of the chips a pinned one shows.
       data-key-room={popover ? '' : undefined}
       className={
@@ -636,7 +643,7 @@ export function Thread({
         </HeadWords>
         <span className="flex flex-none items-center gap-2">
           {resolve}
-          {menu && <MoreButton />}
+          {menu && <MoreButton shy />}
           {popover ? (
             onClose === undefined ? (
               // After the first, Close's room, so Resolve and `⋯` line up with the first's.
