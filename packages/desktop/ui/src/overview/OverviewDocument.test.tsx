@@ -1362,6 +1362,8 @@ describe('with the repo’s definitions', () => {
 const TERM_KEYS = defineCommands('terms', {
   expand: { label: 'Expand term', group: 'Review', keys: ['enter'], targets: ['term'] },
   history: { label: 'Show history', group: 'Review', keys: [], targets: ['term'] },
+  accept: { label: 'Accept suggestion', group: 'Review', keys: [], targets: ['term'] },
+  dismiss: { label: 'Dismiss suggestion', group: 'Review', keys: [], targets: ['term'] },
 });
 
 /** What the overview's terms run, by their ids. */
@@ -1398,8 +1400,17 @@ const by = (login: string, number: number, when: string) => ({
   when,
 });
 
-/** "lease", which the repo's definitions hold, locked, and "cost", which they don't. */
-function leaseAndCost(open: boolean): OverviewTerms {
+/** A change to "lease" its row shows: Accept or Dismiss at work on its suggestion, or what failed. */
+interface LeaseChange {
+  readonly busy?: 'accept' | 'dismiss';
+  readonly problem?: ReactNode;
+}
+
+/**
+ * "lease", which the repo's definitions hold, locked, and "cost", which they don't. With `change`,
+ * its suggestion has its own Accept and Dismiss.
+ */
+function leaseAndCost(open: boolean, change?: LeaseChange): OverviewTerms {
   return {
     ...shownTerms({
       lease: {
@@ -1416,6 +1427,8 @@ function leaseAndCost(open: boolean): OverviewTerms {
               key: 's',
               blocks: paragraph('a lease that ends.'),
               byline: by('mona', 270, '1 h ago'),
+              from: 270,
+              busy: change?.busy,
             },
           ],
           earlier: Array.from({ length: 7 }, (_, at) => ({
@@ -1429,7 +1442,10 @@ function leaseAndCost(open: boolean): OverviewTerms {
       cost: ownTerm('cost', false),
     }),
     expanded: (key) => open && key === 'lease',
-    commands: TERM_COMMANDS,
+    commands: change
+      ? { ...TERM_COMMANDS, accept: 'terms.accept', dismiss: 'terms.dismiss' }
+      : TERM_COMMANDS,
+    problem: (key) => (key === 'lease' ? change?.problem : undefined),
     hints: (key) => [
       { command: 'terms.history', target: { kind: 'term', term: key }, label: 'History' },
     ],
@@ -1472,6 +1488,40 @@ describe('a term’s row and card, with what they run', () => {
     expect(history?.textContent).toContain('octocat · agent-written · #204 · 8 d ago');
     expect(history?.textContent).not.toContain('lease 5.');
     expect(history?.textContent).toContain('Show 2 more');
+  });
+
+  it('gives a suggestion its own Accept and Dismiss, on it by its pull request, busy while at work, and says under the row what failed', () => {
+    const ran = heldTerms();
+    const page = render(
+      <OverviewDocument tree={defining('lease', 'cost')} terms={leaseAndCost(true, {})} />,
+    );
+    const row = () => rowOf(page, 'lease');
+    // After its byline's pull request, each holding room for what it says while at work.
+    const buttons = () =>
+      [
+        ...row().querySelector('[role="group"]')!.querySelectorAll<HTMLButtonElement>('button'),
+      ].slice(1);
+    expect(buttons().map((button) => button.textContent)).toEqual([
+      'AcceptAccepting…',
+      'DismissDismissing…',
+    ]);
+    click(buttons()[0]!);
+    click(buttons()[1]!);
+    const offered = { kind: 'term', term: 'lease', row: true, suggestion: 270 };
+    expect(ran).toEqual([offered, offered]);
+    expect(row().querySelector('.lo-term-row__problem')?.textContent ?? '').toBe('');
+
+    rerender(
+      page,
+      <OverviewDocument
+        tree={defining('lease', 'cost')}
+        terms={leaseAndCost(true, { busy: 'dismiss', problem: 'Couldn’t lock the term' })}
+      />,
+    );
+    expect(buttons().map((button) => button.getAttribute('aria-busy'))).toEqual([null, 'true']);
+    expect(row().querySelector('.lo-term-row__problem')?.textContent).toBe(
+      'Couldn’t lock the term',
+    );
   });
 
   it('gives a term’s card its foot and its suggestions’ link, which run Show history on the term', () => {

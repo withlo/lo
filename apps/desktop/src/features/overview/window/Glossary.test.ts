@@ -162,6 +162,23 @@ describe('what a term shows', () => {
     expect(details?.earlier[1]?.blocks).toEqual(definitionBlocks('Old by 9 d.'));
     expect(details?.earlier[1]?.blocks).not.toEqual([]);
 
+    // Each suggestion is named by its pull request, and Dismiss at work on one is busy on it alone.
+    const dismissing = shownOf(term({ stored: held }), false, 0, REPO, {
+      kind: 'dismiss',
+      verb: 'Dismissing…',
+      from: 272,
+    }).details;
+    expect(dismissing?.suggestions.map(({ from, busy }) => [from, busy])).toEqual([
+      [270, undefined],
+      [272, 'dismiss'],
+    ]);
+    // Lock term at work on the term leaves its suggestions be.
+    const locking = shownOf(term({ stored: held }), false, 0, REPO, {
+      kind: 'lock',
+      verb: 'Locking…',
+    }).details;
+    expect(locking?.suggestions.map(({ busy }) => busy)).toEqual([undefined, undefined]);
+
     // The repo's definitions keep 50 at most: there may be more.
     const full = stored({ changes: Array.from({ length: 50 }, (_, days) => change(days)) });
     expect(shownOf(term({ stored: full }), false, 0, REPO).details?.capped).toBe(true);
