@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A segmented control dimmed with a reason, and the Files panel's switch on it: the reason on each
-// segment while it can't be changed, the key only while it can, focus kept as it's dimmed and
+// segment while it can't be changed, the key dimmed with it meanwhile, focus kept as it's dimmed and
 // undimmed, and a click or an arrow choosing.
 
 import { act } from 'react';
@@ -60,9 +60,14 @@ describe('SegmentedControl', () => {
     expect(html).not.toContain('aria-description');
   });
 
-  it('shows its key only while it can be changed, keeping the key’s room', () => {
+  it('keeps its key shown while it can’t be changed, dimmed with it as a dimmed button’s is', () => {
     expect(markup(false)).toMatch(/<kbd(?![^>]*invisible)[^>]*>t<\/kbd>/);
-    expect(markup(true)).toMatch(/<kbd[^>]*invisible[^>]*>t<\/kbd>/);
+    expect(markup(false)).not.toContain('data-disabled');
+    const dimmed = markup(true);
+    expect(dimmed).toMatch(/<kbd(?![^>]*invisible)[^>]*>t<\/kbd>/);
+    // The chip's `key-cap` dims inside what's marked disabled, in that element's colour.
+    expect(dimmed).toMatch(/^<span data-disabled="" class="[^"]*\btext-fg-disabled\b/);
+    expect(dimmed).toMatch(/<kbd[^>]*\bkey-cap\b/);
   });
   it('marks every view on screen current, and a click on one that is gives it focus', () => {
     const views = [

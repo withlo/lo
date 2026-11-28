@@ -19,9 +19,10 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
  * A block of the overview whose contents change size by themselves, as a code block's do when its
  * code comes: it takes their height whenever that moves nothing on screen (`hold.ts`). Wholly on
  * screen with something under it, it keeps its height instead, and contents grown taller are cut
- * off above a row of its own, in the same room, with a button that shows them whole. So does
- * anything in it shown in the part cut off, as its code's cursor going there, or a thread or a
- * comment box opening on a line there (`askToShow`).
+ * off above a row of its own, in the same room, with a button that shows them whole, between two
+ * of their rows where they have them, never through one. So does anything in it shown in the part
+ * cut off, as its code's cursor going there, or a thread or a comment box opening on a line there
+ * (`askToShow`), and so does what the reader changes in it, as a comment box they open or close.
  */
 export function Held({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -40,6 +41,10 @@ export function Held({ children }: { children: ReactNode }) {
       held.current = undefined;
     };
   }, []);
+  // Cut, what's shown ends between two rows, once the row under it is drawn.
+  useLayoutEffect(() => {
+    if (cut) held.current?.edge();
+  }, [cut]);
 
   return (
     <div ref={box} className={cut ? 'lo-held is-cut' : 'lo-held'}>

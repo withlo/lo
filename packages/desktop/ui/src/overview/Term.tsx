@@ -75,7 +75,8 @@ function useMenuOpen(
  * and describes the term to screen readers. With the repo's definitions, it shows what the
  * overview shows for the term: the repo's definition or its own, its tags, the definition a
  * Changed term replaces, and who it's by. With a menu, the card has its `⋯`, and stays open while
- * the menu is. A term the reader ignores is plain text, its underline gone in a Tint.
+ * the menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term
+ * the reader ignores is plain text, its underline gone in a Tint.
  */
 export function Term({ term, children }: { term: TermTarget; children: ReactNode }) {
   const { glossary, container, terms } = useGlossary();
@@ -148,6 +149,17 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   const ignored = shown?.ignored === true;
   const menu = terms?.menu;
   const menuOpen = useMenuOpen(menu, term.key, element);
+  // Its menu, while it's open, opened from its card (the card's `⋯`, or a right-click on it), which
+  // stays open with it. Opened from the term itself, by a right-click or the menu key, the menu
+  // would cover the card's name and tags: the card closes at once, and doesn't open again while the
+  // menu is open. The term stays tinted meanwhile either way.
+  const [fromCard, setFromCard] = useState(false);
+  if (fromCard && !menuOpen) setFromCard(false);
+  const fromTerm = menuOpen && !fromCard;
+  if (fromTerm && open) setOpen(false);
+  useEffect(() => {
+    if (fromTerm) clearTimeout(timer.current);
+  }, [fromTerm]);
   // Ignored, its card goes, and doesn't come back by itself once it's a term again.
   if (ignored && open) setOpen(false);
   useEffect(() => {
@@ -202,6 +214,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
     if (event.defaultPrevented || !menu) return;
     if (menu.open(term.key, element.current, { x: event.clientX, y: event.clientY })) {
       event.preventDefault();
+      setFromCard(true);
     }
   };
 
@@ -271,8 +284,9 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         {children}
       </span>
       <HoverCard
-        // It stays while its menu is open, wherever the pointer and focus have gone meanwhile.
-        open={open || menuOpen}
+        // It stays while the menu it opened is open, wherever the pointer and focus have gone
+        // meanwhile, and stays closed while the term's own is.
+        open={menuOpen ? fromCard : open}
         anchor={element}
         container={container}
         definition={definition}

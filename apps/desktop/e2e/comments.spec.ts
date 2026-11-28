@@ -779,6 +779,18 @@ test.describe('a code block whose code came while it was on screen', () => {
       await expect.poll(cut, { timeout: 10_000 }).toEqual({ cut: true, hidden: true });
       const whole = page.getByRole('button', { name: 'Show whole block', exact: true });
       await expect(whole).toBeVisible();
+      // It's cut between two lines of its text, through none.
+      const through = await lines.first().evaluate((line) => {
+        const foot = line.closest('.lo-held__clip')!.getBoundingClientRect().bottom;
+        return [...line.parentElement!.children].filter((row) => {
+          const range = document.createRange();
+          range.selectNodeContents(row);
+          return [...range.getClientRects()].some(
+            (each) => each.height > 0 && each.top < foot - 0.5 && each.bottom > foot + 0.5,
+          );
+        }).length;
+      });
+      expect(through).toBe(0);
 
       // The cursor on line 3's first row, which shows: it stays cut. On to line 5, past the cut:
       // it's whole.

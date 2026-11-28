@@ -1236,6 +1236,10 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
     await here.click();
     await expect(bucket).toHaveClass(/\bis-plain\b/);
     await expect(bucket).not.toHaveAttribute('role', 'link');
+    // Chosen by the pointer, from a right-click, focus goes to the overview, as a click in it does:
+    // no block's ring.
+    await expect(shown.locator('.lo-ov')).toBeFocused();
+    await expect(shown.locator('.lo-block.is-focused')).toHaveCount(0);
     await expect.poll(saved).toEqual({ 'overview.ignored': { 'rozed-dev/e2e': ['Bucket'] } });
     const toast = page.getByRole('status').filter({ hasText: 'Ignored Bucket in rozed-dev/e2e' });
     await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
@@ -1254,6 +1258,25 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
     await expect(bucket).toHaveAttribute('role', 'link');
     await expect.poll(saved).toEqual({ 'overview.ignored': {} });
     await expect(fold).toHaveCount(0);
+
+    // Chosen by key, its block takes focus, with its ring.
+    await bucket.focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(here).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(bucket).toHaveClass(/\bis-plain\b/);
+    const block = shown
+      .locator('[data-lo-block]')
+      .filter({ has: page.locator('.lo-term', { hasText: 'bucket' }) });
+    await expect(block).toBeFocused();
+    await expect(block).toHaveClass(/\bis-focused\b/);
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Ignored Bucket' })
+      .getByRole('button', { name: 'Undo' })
+      .click();
+    await expect(bucket).toHaveAttribute('role', 'link');
+    await expect.poll(saved).toEqual({ 'overview.ignored': {} });
   });
 
   await test.step('from ⇧F10 and the palette, on the term with focus, which goes on to the next row; Stop ignoring shows it again', async () => {
