@@ -285,8 +285,8 @@ describe('Edit term', () => {
     changeDefinition('Mine.');
     await saveEdit();
     expect(sent).toEqual([]);
-    expect(notes()).toEqual(['Can’t check the definition']);
-    expect(saveOff(open(), notes())).toBe('Can’t check the definition');
+    expect(notes()).toEqual(['The definition can’t be checked']);
+    expect(saveOff(open(), notes())).toBe('The definition can’t be checked');
   });
 
   it('reads again on Save an edit whose read failed', async () => {
@@ -307,7 +307,7 @@ describe('Edit term', () => {
     openEdit(TAB.id, 'bucket');
     changeDefinition('Mine.');
     await settle();
-    expect(saveOff(open(), notes())).toBe('Can’t check the definition');
+    expect(saveOff(open(), notes())).toBe('The definition can’t be checked');
     failing = false;
     await saveEdit();
     expect(sent.map(({ definition }) => definition)).toEqual(['Mine.']);

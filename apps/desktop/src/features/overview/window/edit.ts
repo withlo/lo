@@ -29,6 +29,12 @@ export const EDIT_TITLE = 'Edit term';
 /** What a failure says over the buttons. */
 export const SAVE_FAILED = 'Couldn’t save the term';
 
+/**
+ * The note for an edit the background process couldn't read, which dims Save: the note's "Try
+ * again" reads it again.
+ */
+export const UNCHECKED = 'The definition can’t be checked';
+
 /** What it says when GitHub's answer was lost, and the store couldn't be read to tell. */
 export const SAVE_UNCONFIRMED = 'Save not confirmed';
 
@@ -305,6 +311,11 @@ async function readDraft(again = false): Promise<void> {
   setOpen((now) => (writtenOf(now) === asked ? { ...now, read: { for: asked, value } } : now));
 }
 
+/** "Try again" on {@link UNCHECKED}: reads the edit as written again, whose read failed. */
+export function checkDraftAgain(): void {
+  void readDraft(true);
+}
+
 /** The definition as written, as one paragraph, unless the fields are held. */
 export function changeDefinition(text: string): void {
   setOpen((open) =>
@@ -432,7 +443,7 @@ export function editNotes(
   if (open.read === undefined) return notes;
   const read = open.read.value;
   if (!read) {
-    if (notes.length === 0) notes.push('Can’t check the definition');
+    if (notes.length === 0) notes.push(UNCHECKED);
     return notes;
   }
   const { definition } = read;

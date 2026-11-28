@@ -41,6 +41,7 @@ import {
   changeDefinition,
   changedAgo,
   charactersIn,
+  checkDraftAgain,
   checkEdit,
   closeEdit,
   DEFINITION_LIMIT,
@@ -58,6 +59,7 @@ import {
   saveLabel,
   saveOff,
   tooLongBy,
+  UNCHECKED,
   type EditConflict,
   type EditOpen,
 } from './edit.ts';
@@ -247,8 +249,14 @@ function Body({
       {notes.length > 0 && (
         <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
           {notes.map((note) => (
-            <li key={note} className="text-danger text-small">
-              {note}
+            <li key={note} className="flex items-center gap-8 text-danger text-small">
+              <span className="min-w-0">{note}</span>
+              {/* Save is dimmed by it, and this is what's to be done about it. */}
+              {note === UNCHECKED && (
+                <Button variant="ghost" size="sm" onClick={checkDraftAgain}>
+                  Try again
+                </Button>
+              )}
             </li>
           ))}
         </ul>
