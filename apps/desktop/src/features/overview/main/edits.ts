@@ -1,4 +1,5 @@
-// Editing a term of a repository's definitions in main, as a tab's account: one commit of
+// Editing a term of a repository's definitions in main, as a tab's account, and its other changes
+// in Lo, a lock and a suggestion accepted or dismissed, each written as an edit is: one commit of
 // `terms.json` on the commit `refs/lo/terms` holds, written through GitHub's API, and the ref moved
 // to it, only from that commit and only forward (`@lo/github`'s `terms.ts`). Nothing else is ever
 // written: no branch, and no other ref. Each attempt is one turn of writes in the account's queue:
@@ -30,8 +31,8 @@ import {
 } from '@lo/github';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
-import type { EditOutcome, StoreFound, TermEdit } from '../contract.ts';
-import type { EditInput, EditMade } from '../jobs.ts';
+import type { EditOutcome, StoreFound, TermChange, TermEdit } from '../contract.ts';
+import type { ChangeInput, EditInput, EditMade } from '../jobs.ts';
 import { Unexpected } from './fetch.ts';
 import { storeAt, type Stores } from './terms.ts';
 
@@ -54,6 +55,8 @@ export interface EditWrites {
   read<T>(login: string, request: (client: GithubClient) => Promise<T>): Promise<T>;
   /** Makes an edit in `terms.json`: the background process's `overview.edit`. */
   make(input: EditInput): Promise<EditMade>;
+  /** Makes another change to a term in `terms.json`: the background process's `overview.change`. */
+  change(input: ChangeInput): Promise<EditMade>;
   readonly stores: Stores;
   readonly log: (line: string) => void;
   /** The time now, in milliseconds since the Unix epoch. */
@@ -73,6 +76,25 @@ type Read =
  * whether the definitions are to be read again afterwards, outside the turn, which holds the queue.
  */
 type Step = { kind: 'done'; outcome: EditOutcome; reread?: boolean } | { kind: 'again' };
+
+/**
+ * What one write makes in the definitions: the term it's of, as written, for what's logged; the
+ * commit's message; and the file with it made, from `terms.json` as the ref holds it, null for none,
+ * at `at`.
+ */
+interface Making {
+  readonly term: string;
+  readonly message: string;
+  make(bytes: Uint8Array | null, at: string): Promise<EditMade>;
+}
+
+/** What each change's commit says it does, before the term. */
+const CHANGED: Readonly<Record<TermChange['kind'], string>> = {
+  lock: 'Lock',
+  unlock: 'Unlock',
+  accept: 'Accept a suggestion for',
+  dismiss: 'Dismiss a suggestion for',
+};
 
 /** The account an edit is by, and the repository whose definitions it changes. */
 interface Editing {
@@ -97,7 +119,41 @@ export class Edits {
 
   /** Writes `edit` to `repository`'s definitions as `login`, once the edit before it is done. */
   edit(login: string, repository: RepoRef, edit: TermEdit): Promise<EditOutcome> {
-    return this.#inTurn(repository, () => this.#edit({ login, repository }, edit));
+    const making: Making = {
+      term: edit.term,
+      message: `${edit.base === null ? 'Add' : 'Edit'} ${JSON.stringify(edit.term)}`,
+      make: (bytes, at) =>
+        this.#writes.make({
+          bytes,
+          key: edit.key,
+          base: edit.base,
+          edit: { term: edit.term, definition: edit.definition, aliases: edit.aliases, login, at },
+        }),
+    };
+    return this.#inTurn(repository, () => this.#write({ login, repository }, making));
+  }
+
+  /**
+   * Makes `change` to the term `key`, written `term`, in `repository`'s definitions as `login`, as
+   * an edit is written, in turn with the edits: definitions with no term to change come back as
+   * `changed`.
+   */
+  change(
+    login: string,
+    repository: RepoRef,
+    key: string,
+    term: string,
+    change: TermChange,
+  ): Promise<EditOutcome> {
+    const making: Making = {
+      term,
+      message: `${CHANGED[change.kind]} ${JSON.stringify(term)}`,
+      make: async (bytes, at): Promise<EditMade> =>
+        bytes === null
+          ? { kind: 'changed', term: null }
+          : this.#writes.change({ bytes, key, change, login, at }),
+    };
+    return this.#inTurn(repository, () => this.#write({ login, repository }, making));
   }
 
   /**
@@ -123,13 +179,13 @@ export class Edits {
     return now;
   }
 
-  async #edit(editing: Editing, edit: TermEdit): Promise<EditOutcome> {
+  async #write(editing: Editing, making: Making): Promise<EditOutcome> {
     for (let attempt = 0; ; attempt += 1) {
       let step: Step;
       try {
         step = await this.#writes.write(
           editing.login,
-          (client, spacing) => this.#attempt(editing, edit, client, spacing),
+          (client, spacing) => this.#attempt(editing, making, client, spacing),
           (until): Step => ({
             kind: 'done',
             outcome: {
@@ -140,12 +196,12 @@ export class Edits {
           }),
         );
       } catch (error) {
-        return this.#failed(editing, error, `editing "${edit.term}"`);
+        return this.#failed(editing, error, `writing "${making.term}"`);
       }
       if (step.kind === 'again') {
         if (attempt < EDIT_AGAIN) continue;
         this.#writes.log(
-          `${editing.repository.toString()}'s definitions moved each time "${edit.term}" was written`,
+          `${editing.repository.toString()}'s definitions moved each time "${making.term}" was written`,
         );
         this.#reread(editing);
         return { kind: 'refused', why: 'changing', details: null };
@@ -155,10 +211,10 @@ export class Edits {
     }
   }
 
-  /** One attempt at `edit`, in a turn of writes. */
+  /** One attempt at what `making` makes, in a turn of writes. */
   async #attempt(
     editing: Editing,
-    edit: TermEdit,
+    making: Making,
     client: GithubClient,
     spacing: number,
   ): Promise<Step> {
@@ -177,18 +233,10 @@ export class Edits {
         why: why === 'tooLarge' ? { kind: 'tooLarge' } : { kind: 'notStore', why },
       });
     }
-    const made = await this.#writes.make({
-      bytes: read.kind === 'file' ? read.bytes : null,
-      key: edit.key,
-      base: edit.base,
-      edit: {
-        term: edit.term,
-        definition: edit.definition,
-        aliases: edit.aliases,
-        login: editing.login,
-        at: githubTime(this.#now(), client),
-      },
-    });
+    const made = await making.make(
+      read.kind === 'file' ? read.bytes : null,
+      githubTime(this.#now(), client),
+    );
     const found: StoreFound = read.kind === 'file' ? read.found : { kind: 'none' };
     const bytes = read.kind === 'file' ? read.bytes : null;
     switch (made.kind) {
@@ -221,7 +269,7 @@ export class Edits {
       commit = await termsCommit(client, repository, {
         tree: tree.tree,
         parent,
-        message: `${edit.base === null ? 'Add' : 'Edit'} ${JSON.stringify(edit.term)}`,
+        message: making.message,
       });
       await this.#sleep(spacing);
     } catch (error) {

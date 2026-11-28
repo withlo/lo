@@ -261,6 +261,20 @@ export const termEdit = z.strictObject({
 });
 export type TermEdit = z.output<typeof termEdit>;
 
+/**
+ * A change to a term of the repository's definitions besides an edit, which runs at once: locking
+ * it, unlocking it, which settles its suggestions, and accepting or dismissing one of its
+ * suggestions, named by the pull request that offered it and when (`@lo/artifact`'s `TermChange`).
+ */
+export const termChange = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.enum(['lock', 'unlock']) }),
+  z.strictObject({
+    kind: z.enum(['accept', 'dismiss']),
+    suggestion: z.strictObject({ from: z.number().int().positive(), at: z.string().max(40) }),
+  }),
+]);
+export type TermChange = z.output<typeof termChange>;
+
 /** A term as the repository's definitions hold it now, as an edit found it changed since. */
 export interface TermNow {
   term: string;
@@ -677,6 +691,20 @@ export const contract = defineContract('overview', {
      */
     editTerm: {
       input: z.strictObject({ id: tabId, edit: termEdit }),
+      reply: reply<EditOutcome>(),
+    },
+    /**
+     * Makes `change` to the term `key`, written `term`, of the tab's repository's definitions, as
+     * the tab's account, as `editTerm` writes an edit, in turn with the edits. A term deleted
+     * meanwhile, or a suggestion it accepts that's gone, comes back as `changed`.
+     */
+    changeTerm: {
+      input: z.strictObject({
+        id: tabId,
+        key: z.string().min(1).max(TERM_TEXT),
+        term: z.string().min(1).max(TERM_TEXT),
+        change: termChange,
+      }),
       reply: reply<EditOutcome>(),
     },
     /**

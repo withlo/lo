@@ -1,12 +1,14 @@
 // The overview's jobs: reading `artifact.md`, checking the overview against what main read of its
 // commit and code, and reading the repository's definitions, each drawn as the overview draws its
-// glossary's; and for an edit of a term, reading the definition being written, and making the edit
-// in `terms.json` for main to write. Pure work on what the window and main send: nothing here
-// reads the repository, the disk or the network. The readers the check runs with answer only from what main read, and fail
-// what it didn't, which leaves that figure or code unread.
+// glossary's; and for an edit of a term, reading the definition being written, and making the edit,
+// or another change to a term, in `terms.json` for main to write. Pure work on what the window and
+// main send: nothing here reads the repository, the disk or the network. The readers the check runs
+// with answer only from what main read, and fail what it didn't, which leaves that figure or code
+// unread.
 
 import {
   aliasesOf,
+  changeTerm,
   checkArtifact,
   definitionBlocks,
   editTerm,
@@ -23,14 +25,18 @@ import {
   type FileAnswer,
   type Overview,
   type OverviewFiles,
+  type Store,
+  type StoreTerm as StoredTermOf,
 } from '@lo/artifact';
 import type { Inline } from '@lo/markdown';
 
 import { defineRunner } from '../../../background/runners.ts';
+import type { TermNow } from '../contract.ts';
 import {
   codeFiles,
   contract,
   treeEntries,
+  type ChangeInput,
   type CheckInput,
   type DraftRead,
   type Drawn,
@@ -72,6 +78,12 @@ export default defineRunner(contract, {
     limits: { deadline: 30_000 },
     // A save the reader waits on, made inside the account's turn of writes, which holds its reads
     // and writes until it's done: never behind main's other jobs.
+    asked: true,
+  },
+  change: {
+    run: (input) => makeChange(input),
+    // As an edit.
+    limits: { deadline: 30_000 },
     asked: true,
   },
 });
@@ -135,35 +147,60 @@ export function makeEdit(input: EditInput): EditMade {
     case 'same':
     case 'refused':
       return made;
-    case 'changed': {
-      const now = made.term;
-      if (now === undefined) return { kind: 'changed', term: null };
-      return {
-        kind: 'changed',
-        term: {
-          term: now.term,
-          definition: now.definition,
-          aliases: [...now.aliases],
-          written: now.written,
-          by: now.by,
-          from: now.from,
-          at: now.at,
-        },
-      };
-    }
-    case 'edited': {
-      const text = fittedStoreText(made.store);
-      if (text === undefined) return { kind: 'tooLarge' };
-      // What's written is what the store reads: anything else would leave the definitions
-      // unreadable to every reader.
-      const again = parseStore(new TextEncoder().encode(text));
-      if (!again.ok) return { kind: 'unreadable', problem: again.problem };
-      return { kind: 'edited', text };
-    }
+    case 'changed':
+      return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
+    case 'edited':
+      return written(made.store);
     default:
       made satisfies never;
       throw new Error('An edit came to nothing known.');
   }
+}
+
+/**
+ * The change `input` names made in its `terms.json`, as `overview.change` makes it, as an edit is
+ * made: `changed` where the term, or the suggestion it accepts, is gone, with the term as it is now.
+ */
+export function makeChange(input: ChangeInput): EditMade {
+  const read = parseStore(input.bytes);
+  if (!read.ok) return { kind: 'unreadable', problem: read.problem };
+  const made = changeTerm(read.store, input.key, input.change, { login: input.login }, input.at);
+  switch (made.kind) {
+    case 'same':
+      return made;
+    case 'gone':
+      return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
+    case 'changed':
+      return written(made.store);
+    default:
+      made satisfies never;
+      throw new Error('A change came to nothing known.');
+  }
+}
+
+/** A term as the store holds it now, as an edit or a change found it changed since. */
+function termNow(term: StoredTermOf): TermNow {
+  return {
+    term: term.term,
+    definition: term.definition,
+    aliases: [...term.aliases],
+    written: term.written,
+    by: term.by,
+    from: term.from,
+    at: term.at,
+  };
+}
+
+/**
+ * `store` as the file to write, within the store's size, or why not. What's written is what the
+ * store reads: anything else would leave the definitions unreadable to every reader.
+ */
+function written(store: Store): EditMade {
+  const text = fittedStoreText(store);
+  if (text === undefined) return { kind: 'tooLarge' };
+  const again = parseStore(new TextEncoder().encode(text));
+  if (!again.ok) return { kind: 'unreadable', problem: again.problem };
+  return { kind: 'edited', text };
 }
 
 /**
