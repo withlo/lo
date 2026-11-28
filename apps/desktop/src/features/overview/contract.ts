@@ -692,14 +692,17 @@ export const contract = defineContract('overview', {
     },
     /**
      * Deletes the term `key`, written `term`, from the tab's repository's definitions, with its
-     * other names, its suggestions and its earlier definitions, as the tab's account: written as an
-     * edit is, `saved` where it's gone already. Refused as `refused` without an account.
+     * other names, its suggestions and its earlier definitions, as the tab's account, where it's as
+     * `base` says it was as the delete started: written as an edit is, `saved` where it's gone
+     * already, `changed` with what it is now where it isn't. Refused as `refused` without an
+     * account.
      */
     deleteTerm: {
       input: z.strictObject({
         id: tabId,
         key: z.string().min(1).max(TERM_TEXT),
         term: z.string().min(1).max(TERM_TEXT),
+        base: editBase,
       }),
       reply: reply<EditOutcome>(),
     },

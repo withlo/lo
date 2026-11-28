@@ -401,9 +401,9 @@ export default defineFeature(contract, {
       const { login, repository } = editorOf(context, id);
       return keptIn(context).edits.check(login, repository, commit);
     },
-    deleteTerm({ id, key, term }, context) {
+    deleteTerm({ id, key, term, base }, context) {
       const { login, repository } = editorOf(context, id);
-      return keptIn(context).edits.remove(login, repository, key, term);
+      return keptIn(context).edits.remove(login, repository, { key, term, base });
     },
     showGlossary: ({ id }, context) => context.use(tabs).open(glossaryFor(context, id)),
     currentSkill: () => skillState(process.env),

@@ -237,6 +237,10 @@ export function changeable(
       known satisfies never;
       return 'Reading the glossary…';
   }
+  // A glossary's tab shows no copy its last read failed after, but offline: nothing to change.
+  if (tab.kind === 'glossary' && known.problem !== null && known.problem.kind !== 'offline') {
+    return 'The glossary can’t be read';
+  }
   const stored = storedTerm(known.terms, name);
   if (!stored) {
     // A term of the overview's own: a new one joins as its pull request merges.

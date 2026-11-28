@@ -1,11 +1,21 @@
 // A repo's glossary's tab in the window: what it lists, by name, the terms ignored in their group,
-// as its filter matches them by term, alias or definition, with its counts; the row the keyboard
-// is on, which stays where a row leaves; moving it; and the next term with a suggestion.
+// as its filter matches them by term, alias or definition, with its counts, and when it lists
+// nothing it has; the row the keyboard is on, which stays where a row leaves; moving it; and the
+// next term with a suggestion.
 
 import { describe, expect, it } from 'vitest';
 
 import { readTerms } from '../background/index.ts';
-import { cursorIn, listOf, matches, nextWithSuggestion, reachable, stepIn } from './glossaries.ts';
+import {
+  cursorIn,
+  failureOf,
+  listable,
+  listOf,
+  matches,
+  nextWithSuggestion,
+  reachable,
+  stepIn,
+} from './glossaries.ts';
 import type { Terms } from './terms.ts';
 
 /** A term of `terms.json`, as an agent defined it, with what else `extra` gives it. */
@@ -89,6 +99,31 @@ describe('what a glossary’s tab lists', () => {
     const bucket = terms().terms.get('bucket');
     if (!bucket) throw new Error('No bucket.');
     expect(matches(bucket, 'Buckets')).toBe(true);
+  });
+});
+
+describe('a copy kept from before', () => {
+  it('is listed offline, and not where the last read failed for anything else, which says why', () => {
+    const read = {
+      kind: 'read',
+      repository: { owner: 'rozed-dev', name: 'e2e' },
+      terms: terms(),
+      saved: true,
+      checkedAt: 1,
+      problem: null,
+    } as const;
+    expect(listable(read)).toBe(read.terms);
+    expect(failureOf(read)).toBeUndefined();
+    const offline = {
+      ...read,
+      problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },
+    } as const;
+    expect(listable(offline)).toBe(read.terms);
+    expect(failureOf(offline)).toBeUndefined();
+    const problem = { kind: 'failed', message: 'Not Found', retryAt: 5 } as const;
+    const failed = { ...read, problem };
+    expect(listable(failed)).toBeUndefined();
+    expect(failureOf(failed)).toEqual({ kind: 'problem', problem });
   });
 });
 

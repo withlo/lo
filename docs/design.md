@@ -255,13 +255,16 @@ and the whole-file view.
   an overview shows comes from the local copy.
 - **The repo's definitions come the same way.** Lo watches `refs/lo/terms` in the base repo with
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
-  never one larger than the store may be. It reads them only for a tab with an overview to show, in
-  a turn after the overview's read, so the overview never waits for them: as the tab is shown, if
-  they weren't read in the last 30 s, and every 5 minutes while it's on screen. One read serves
-  every tab of the repo that acts as the same account. What's read is kept for 30 days after its
-  last read, up to 16 MiB of files in all. With a commit of them, Lo asks once whether the account
-  has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term
-  needs.
+  never one larger than the store may be. It reads them for a tab with an overview to show, in a
+  turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
+  weren't read in the last 30 s, and every 5 minutes while it's on screen. A glossary's tab, which
+  shows nothing else, reads its repo's as its account in a turn of their own, ahead of reads in the
+  background: as it's shown, if they weren't read in the last 30 s, then every 5 minutes, checked
+  every 30 s, while it's in front and Lo is. One read serves every tab of the repo that acts as the
+  same account, and a read that began before a change Lo wrote never puts back what that change
+  replaced. What's read is kept for 30 days after its last read, up to 16 MiB of files in all. With
+  a commit of them, Lo asks once whether the account has push access (`viewerPermission` `WRITE`,
+  `MAINTAIN` or `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the

@@ -164,6 +164,10 @@
 /* A glossary's tab's rows come into view under its pinned field, never behind it. */
 .lo-glossary-tab .lo-term-row {
   scroll-margin-top: calc(var(--lo-sp-16) + var(--lo-control-h) + var(--lo-sp-12));
+  /* A row off screen is neither laid out nor painted, in a list of as many as the store's 5,000
+     terms: it keeps the height it last had, a collapsed row's till then. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--lo-sp-48);
 }
 
 /* A glossary's tab, while its terms are first read: a term's place in its row, 96 × 14 px. */

@@ -37,23 +37,33 @@ import {
   termDetails,
 } from '@lo/ui/overview';
 import type { Overview } from '@lo/artifact';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { useSetting } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
-import { showTabOf, useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import { showTabOf, tabHolding, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
 import { namesOf, type ShownTerm } from './definitions.ts';
 import {
   cursorIn,
   cursors,
   cursorTarget,
+  failureOf,
   filters,
   groupsOpen,
   landingIn,
   landWhenDrawn,
+  listable,
   listOf,
   putCursor,
   reachable,
@@ -69,7 +79,14 @@ import { problemReason, storeReason } from './says.ts';
 import { readAction } from './States.tsx';
 import { repoOf } from './sections.ts';
 import { expandedRows } from './termRows.ts';
-import { catchUpTerms, readTermsAgain, terms, type RepoTerms, type StoreFailure } from './terms.ts';
+import {
+  catchUpTerms,
+  readTermsAgain,
+  terms,
+  type RepoName,
+  type RepoTerms,
+  type StoreFailure,
+} from './terms.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
 function keyOf(id: string): string[] | undefined {
@@ -159,7 +176,9 @@ function Filter({
           onBlur={() => setFocused(false)}
           onChange={(event) => filters.set(tab.id, event.target.value)}
           onKeyDown={(event) => {
-            // Down from the field, or `⏎`, to the list, on its first row.
+            // Down from the field, or `⏎`, to the list, on its first row: not as an input method
+            // takes `⏎` to finish what it's composing.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
             event.preventDefault();
             cursors.set(tab.id, undefined);
@@ -247,6 +266,55 @@ function rowTarget(key: string): TermTarget {
   return { kind: 'term', term: key, row: true };
 }
 
+/**
+ * A term's row in the list. Drawn again only as its term, whether the keyboard is on it or whether
+ * it's expanded changes, or, while it's expanded, the time its details count from: a list of the
+ * store's 5,000 terms isn't drawn again whole each time the keyboard moves.
+ */
+const Row = memo(function Row({
+  tab,
+  term,
+  ignored,
+  focused,
+  expanded,
+  now,
+  repository,
+}: {
+  tab: GlossaryTab;
+  term: ShownTerm;
+  ignored: boolean;
+  focused: boolean;
+  expanded: boolean;
+  /** The time its details count from: 0 while it's collapsed, when it shows none. */
+  now: number;
+  repository: RepoName | undefined;
+}) {
+  const shown = useMemo(() => shownOf(term, false, now, repository), [term, now, repository]);
+  const { key } = term;
+  return (
+    <TermRow
+      id={rowId(tab.id, key)}
+      role="option"
+      aria-selected={focused}
+      {...{ [TERM_ATTRIBUTE]: key }}
+      term={shown.name}
+      marks={shown.marks}
+      definition={
+        <div className="lo-term-row__blocks">
+          <MarkdownBlocks<Overview> blocks={shown.blocks} />
+        </div>
+      }
+      menu
+      expand={ignored ? undefined : { command: 'terms.expand', target: rowTarget(key) }}
+      expanded={!ignored && expanded}
+      details={!ignored && shown.details ? termDetails(shown, shown.details) : undefined}
+      ignored={ignored}
+      onStopIgnoring={() => stopIgnoringTerm(repoOf(tab), namesOf(term), key)}
+      focused={focused}
+    />
+  );
+});
+
 /** The list: a row for each term, then the Ignored group; or, where the filter matches none, why. */
 function Rows({
   tab,
@@ -264,32 +332,18 @@ function Rows({
   const filter = useTabState(filters, tab.id);
   const known = useTabState(terms, tab.id);
   const repository = known.kind === 'read' ? known.repository : undefined;
-  const repo = repoOf(tab);
   const row = (term: ShownTerm, ignored: boolean) => {
-    const shown = shownOf(term, false, now, repository);
-    const { key } = term;
-    const focused = key === cursor;
+    const unfolded = !ignored && expanded.has(term.key);
     return (
-      <TermRow
-        key={key}
-        id={rowId(tab.id, key)}
-        role="option"
-        aria-selected={focused}
-        {...{ [TERM_ATTRIBUTE]: key }}
-        term={shown.name}
-        marks={shown.marks}
-        definition={
-          <div className="lo-term-row__blocks">
-            <MarkdownBlocks<Overview> blocks={shown.blocks} />
-          </div>
-        }
-        menu
-        expand={ignored ? undefined : { command: 'terms.expand', target: rowTarget(key) }}
-        expanded={!ignored && expanded.has(key)}
-        details={!ignored && shown.details ? termDetails(shown, shown.details) : undefined}
+      <Row
+        key={term.key}
+        tab={tab}
+        term={term}
         ignored={ignored}
-        onStopIgnoring={() => stopIgnoringTerm(repo, namesOf(term), key)}
-        focused={focused}
+        focused={term.key === cursor}
+        expanded={unfolded}
+        now={unfolded ? now : 0}
+        repository={repository}
       />
     );
   };
@@ -416,13 +470,17 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   const filter = useTabState(filters, tab.id);
   const open = useTabState(groupsOpen, tab.id);
   const cursor = useTabState(cursors, tab.id);
-  const ignored = useIgnoredKeys(repoOf(tab));
+  // The setting is read afresh as the tab draws: the terms it names, the same as long as they are,
+  // so the list isn't made again, nor every row drawn again, each time the keyboard moves.
+  const ignoring = [...useIgnoredKeys(repoOf(tab))].join('\n');
+  const ignored = useMemo(() => new Set(ignoring === '' ? [] : ignoring.split('\n')), [ignoring]);
   const now = useNow(true, 30_000);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
 
-  const read = known.kind === 'read' ? known.terms : undefined;
+  const read = listable(known);
+  const failure = failureOf(known);
   const listed = useMemo(
     () => (read ? listOf(read, ignored, filter) : undefined),
     [read, ignored, filter],
@@ -430,13 +488,13 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   const keys = useMemo(() => (listed ? reachable(listed, open) : []), [listed, open]);
   const current = cursorIn(keys, cursor);
   // The keyboard's row, once there's one, is put where it is, the first until it moves, and keeps
-  // its place in the rows as they change: a row that leaves leaves it on the one in its place.
+  // its place in the rows as they change: a row that leaves, as the filter hides it, leaves it on
+  // the one in its place, which it stays on as the row comes back. Not while Show in glossary is
+  // on its way to a row the list doesn't have yet.
   const at = current === undefined ? -1 : keys.indexOf(current);
   useEffect(() => {
-    if (current === undefined) return;
-    if (cursor === undefined || (cursor.key === current && cursor.at !== at)) {
-      cursors.set(tab.id, { key: current, at });
-    }
+    if (current === undefined || landingIn(tab.id)) return;
+    if (cursor?.key !== current || cursor.at !== at) cursors.set(tab.id, { key: current, at });
   }, [cursor, current, at, tab.id]);
 
   // Asks main for the definitions, unless it has said already: again as overviews come back on.
@@ -477,18 +535,29 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       ),
     [tab.id],
   );
+  // Keys act on the keyboard's row while the list itself has focus: a control in it, such as the
+  // Ignored group's fold or a suggestion's button, takes its own `⏎`.
   useEffect(() => {
     const own = list.current;
-    return own ? setScopeSource(own, { target: () => cursorTarget(tab.id) }) : undefined;
+    return own
+      ? setScopeSource(own, {
+          target: () => (document.activeElement === own ? cursorTarget(tab.id) : { kind: 'none' }),
+        })
+      : undefined;
   }, [tab.id, drawn]);
-  // `⌃o` from here goes back to the tab Show in glossary came from.
+  // `⌃o` from here goes back to the tab Show in glossary came from, while it's open.
   useEffect(
     () =>
-      registry().history.register(tab.id, 'tab', (place) => {
-        if (place.kind !== 'tab') return false;
-        void showTabOf(place.tab);
-        return true;
-      }),
+      registry().history.register(
+        tab.id,
+        'tab',
+        (place) => {
+          if (place.kind !== 'tab' || !tabHolding(place.tab)) return false;
+          void showTabOf(place.tab);
+          return true;
+        },
+        (place) => place.kind === 'tab' && tabHolding(place.tab) !== undefined,
+      ),
     [tab.id],
   );
   // A row Show in glossary went to lands once it's drawn.
@@ -503,7 +572,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   });
 
   // Hints for a list that's there, or coming.
-  const empty = !shown || known.kind === 'none' || known.kind === 'unreadable';
+  const empty = !shown || known.kind === 'none' || failure !== undefined;
   return (
     <div
       ref={root}
@@ -529,8 +598,8 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
             title="No glossary yet"
             line="The overview workflow adds terms as pull requests merge."
           />
-        ) : known.kind === 'unreadable' ? (
-          <Unreadable tab={tab} why={known.why} />
+        ) : failure ? (
+          <Unreadable tab={tab} why={failure} />
         ) : (
           // One column, as wide as the timeline's at most, `lo-sp-24` either side of it.
           <div className="px-24 pb-64">

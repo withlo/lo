@@ -6,10 +6,11 @@
 // it in the background process, then a tree, a commit and the move, the queue's spacing apart.
 //
 // One change of a repository's definitions is written at a time, whoever it's by: another waits for
-// it. A term deleted that's gone already, however it went, is deleted. Where the ref moved meanwhile, the definitions are read again and the edit made again on
-// them, three times at most; a term that changed since the edit started is never written over,
-// but comes back to whoever edited it. An answer lost is settled by reading the ref, never by
-// sending anything again. Nothing here calls Electron.
+// it. A term deleted that's gone already, however it went, is deleted. Where the ref moved
+// meanwhile, the definitions are read again and the change made again on them, three times at
+// most; a term that changed since the change started is never written over or deleted, but comes
+// back to whoever changed it. An answer lost is settled by reading the ref, never by sending
+// anything again. Nothing here calls Electron.
 
 import { STORE_REF } from '@lo/artifact';
 import {
@@ -30,7 +31,7 @@ import {
 } from '@lo/github';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
-import type { EditOutcome, StoreFound, TermEdit } from '../contract.ts';
+import type { EditBase, EditOutcome, StoreFound, TermEdit } from '../contract.ts';
 import type { EditInput, EditMade, Removed, RemoveInput } from '../jobs.ts';
 import { Unexpected } from './fetch.ts';
 import { storeAt, type Stores } from './terms.ts';
@@ -78,9 +79,10 @@ type Step = { kind: 'done'; outcome: EditOutcome; reread?: boolean } | { kind: '
 
 /**
  * What's written: a term's edit, or the term `key`, written `term`, deleted, with its history and
- * its other names.
+ * its other names, where it's as `base` says it was as the delete started.
  */
-type Change = { kind: 'edit'; edit: TermEdit } | { kind: 'remove'; key: string; term: string };
+type Change =
+  { kind: 'edit'; edit: TermEdit } | { kind: 'remove'; key: string; term: string; base: EditBase };
 
 /** The account an edit is by, and the repository whose definitions it changes. */
 interface Editing {
@@ -112,11 +114,16 @@ export class Edits {
 
   /**
    * Deletes the term `key`, written `term`, from `repository`'s definitions as `login`, once the
-   * edit before it is done: `saved` where it's gone already.
+   * edit before it is done, where it's as `base` says it was as the delete started: `saved` where
+   * it's gone already, `changed` with what it is now where it isn't.
    */
-  remove(login: string, repository: RepoRef, key: string, term: string): Promise<EditOutcome> {
+  remove(
+    login: string,
+    repository: RepoRef,
+    removal: { key: string; term: string; base: EditBase },
+  ): Promise<EditOutcome> {
     return this.#inTurn(repository, () =>
-      this.#edit({ login, repository }, { kind: 'remove', key, term }),
+      this.#edit({ login, repository }, { kind: 'remove', ...removal }),
     );
   }
 
@@ -315,7 +322,7 @@ export class Edits {
     if (change.kind === 'remove') {
       return bytes === null
         ? Promise.resolve({ kind: 'same' })
-        : this.#writes.remove({ bytes, key: change.key });
+        : this.#writes.remove({ bytes, key: change.key, base: change.base });
     }
     const { edit } = change;
     return this.#writes.make({

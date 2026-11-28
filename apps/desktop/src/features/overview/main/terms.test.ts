@@ -486,6 +486,54 @@ describe("a repository's definitions", () => {
     other.tab.close();
   });
 
+  it('never puts back what a read that began before an edit wrote found, where the edit’s comes after it', async () => {
+    const github = new FakeGithub();
+    const older = overview('one', { 'terms.json': termsJson('Bucket') });
+    github.push('rozed-dev/e2e', TERMS, older);
+    const { stores, kept } = storesWith(github);
+    const { tab, last } = tabOf(stores);
+    // An edit lands as the read asks for the older commit's tree, after it read the ref.
+    const json = termsJson('Tenant');
+    const edited = overview('two', { 'terms.json': json });
+    const found: StoreFound = {
+      kind: 'file',
+      commit: edited.commit,
+      id: idOf(json),
+      size: json.length,
+    };
+    github.before.set(`rozed-dev/e2e/git/trees/${older.commit}`, () => {
+      github.before.clear();
+      github.push('rozed-dev/e2e', TERMS, edited);
+      github.commits.set(edited.commit, {
+        ...github.commits.get(edited.commit)!,
+        parents: [older.commit],
+      });
+      stores.wrote(ROZED, E2E, found, new TextEncoder().encode(json));
+    });
+    tab.read('foreground', true);
+    await settle();
+    expect(last()?.found).toEqual(found);
+    expect(kept.get(E2E)?.found).toEqual(found);
+
+    // A read that found a commit after the edit's is taken.
+    const newer = overview('three', { 'terms.json': termsJson('Lease') });
+    github.push('rozed-dev/e2e', TERMS, newer);
+    github.commits.set(newer.commit, {
+      ...github.commits.get(newer.commit)!,
+      parents: [edited.commit],
+    });
+    github.before.set(`rozed-dev/e2e/git/trees/${newer.commit}`, () => {
+      github.before.clear();
+      stores.wrote(ROZED, E2E, found, new TextEncoder().encode(json));
+    });
+    await vi.advanceTimersByTimeAsync(STORE_SHOWN);
+    tab.read('foreground', true);
+    await settle();
+    expect(last()?.found).toMatchObject({ kind: 'file', commit: newer.commit });
+    expect(kept.get(E2E)?.found).toMatchObject({ commit: newer.commit });
+    tab.close();
+  });
+
   it('forgets what was kept that no longer reads', () => {
     const { kept, db } = storesWith(new FakeGithub());
     const json = new TextEncoder().encode(termsJson('Bucket'));

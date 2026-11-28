@@ -19,7 +19,7 @@ import { ignoredKeys, ignoring } from './ignored.ts';
 import { main } from './main.ts';
 import { repoOf } from './sections.ts';
 import { expandedRows } from './termRows.ts';
-import { terms, type Terms } from './terms.ts';
+import { terms, type RepoTerms, type StoreFailure, type Terms } from './terms.ts';
 
 /** What each glossary's tab filters its terms by, as written in its field. */
 export const filters = tabState<string>(() => '');
@@ -122,23 +122,84 @@ export function nextWithSuggestion(
   return (after ?? offered[0])?.key;
 }
 
+/**
+ * The definitions a glossary's tab lists, of what's known of them: none until they're read, nor
+ * where the last read failed for more than being offline, when a copy kept from before may no
+ * longer be what the account can read.
+ */
+export function listable(known: RepoTerms): Terms | undefined {
+  if (known.kind !== 'read') return undefined;
+  return known.problem === null || known.problem.kind === 'offline' ? known.terms : undefined;
+}
+
+/** Why a glossary's tab can't list the definitions, where it can't, read or not. */
+export function failureOf(known: RepoTerms): StoreFailure | undefined {
+  if (known.kind === 'unreadable') return known.why;
+  if (known.kind !== 'read' || listable(known)) return undefined;
+  return known.problem === null ? undefined : { kind: 'problem', problem: known.problem };
+}
+
 /** The glossary's tab on screen, if it's on screen. */
 export function glossaryOnScreen(): GlossaryTab | undefined {
   const tab = activeTab();
   return tab?.kind === 'glossary' ? tab : undefined;
 }
 
+/**
+ * The list last made for a key's command, with what it was made of: each key asks several times,
+ * and a list of the store's 5,000 terms takes a while to make and sort.
+ */
+let made:
+  | {
+      readonly tab: string;
+      readonly known: Terms;
+      readonly ignored: string;
+      readonly filter: string;
+      readonly list: GlossaryList;
+      readonly keys: { readonly open: boolean; readonly keys: string[] } | undefined;
+    }
+  | undefined;
+
 /** What a glossary's tab lists now, while its repo's definitions are read. */
 export function listNow(tab: GlossaryTab): GlossaryList | undefined {
-  const known = terms.get(tab.id);
-  if (known.kind !== 'read') return undefined;
-  return listOf(known.terms, ignoredKeys(ignoring.shownNow(), repoOf(tab)), filters.get(tab.id));
+  return madeNow(tab)?.list;
+}
+
+/** The list glossary tab `tab` shows now, made again only as what it's made of changes. */
+function madeNow(tab: GlossaryTab): NonNullable<typeof made> | undefined {
+  const known = listable(terms.get(tab.id));
+  if (!known) return undefined;
+  const ignored = ignoredKeys(ignoring.shownNow(), repoOf(tab));
+  const filter = filters.get(tab.id);
+  const named = [...ignored].join('\n');
+  if (
+    made?.tab === tab.id &&
+    made.known === known &&
+    made.ignored === named &&
+    made.filter === filter
+  ) {
+    return made;
+  }
+  made = {
+    tab: tab.id,
+    known,
+    ignored: named,
+    filter,
+    list: listOf(known, ignored, filter),
+    keys: undefined,
+  };
+  return made;
 }
 
 /** The keys of the rows the keyboard reaches in glossary tab `tab` now. */
 function keysNow(tab: GlossaryTab): string[] {
-  const list = listNow(tab);
-  return list ? reachable(list, groupsOpen.get(tab.id)) : [];
+  const now = madeNow(tab);
+  if (!now) return [];
+  const open = groupsOpen.get(tab.id);
+  if (now.keys?.open === open) return now.keys.keys;
+  const keys = reachable(now.list, open);
+  made = { ...now, keys: { open, keys } };
+  return keys;
 }
 
 /** The row the keyboard is on in glossary tab `tab` now, if it lists one. */
@@ -289,13 +350,13 @@ export function canNextSuggestion(): true | string {
  */
 export function nextSuggestion(): void {
   const tab = glossaryOnScreen();
-  const known = tab && terms.get(tab.id);
-  if (!tab || known?.kind !== 'read') return;
+  const known = tab && listable(terms.get(tab.id));
+  if (!tab || !known) return;
   const ignored = ignoredKeys(ignoring.shownNow(), repoOf(tab));
-  const all = listOf(known.terms, ignored, '').listed;
+  const all = listOf(known, ignored, '').listed;
   const key = nextWithSuggestion(all, cursorNow(tab));
   if (key === undefined) return;
-  const stored = known.terms.terms.get(key);
+  const stored = known.terms.get(key);
   if (stored && !matches(stored, filters.get(tab.id))) filters.set(tab.id, '');
   expand(tab.id, key);
   goTo(tab.id, key);

@@ -1,15 +1,19 @@
 // Delete term, in the tab feature's `tab.dialogs` slot: "Delete bucket?", what deleting it does,
 // and "Delete term" (`⏎`), which says "Deleting…" while main writes it, when nothing leaves it;
-// deleted, the dialog closes and focus goes back to the glossary's list. A failure says why, with
-// "Try again"; an answer lost, "Check again", which only looks.
+// deleted, the dialog closes and focus goes back to the glossary's list. A term changed since it
+// opened comes back over the words, who changed it and theirs as it reads, which "Delete term" then
+// deletes. A failure says why, with "Try again"; an answer lost, "Check again", which only looks.
 
-import { Dialog, Ticks, type DialogAction, type ProblemProps } from '@lo/ui';
+import { Callout, Dialog, Ticks, type DialogAction, type ProblemProps } from '@lo/ui';
 import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
+import { DefinitionPreview } from '@lo/ui/overview';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
+import { Changed } from './EditTerm.tsx';
+import { useNow } from './hooks.ts';
 import {
   checkDelete,
   closeDelete,
@@ -18,6 +22,7 @@ import {
   DELETE_UNCONFIRMED,
   deleteStateOf,
   deleteStore,
+  type DeleteConflict,
   type DeleteOpen,
 } from './remove.ts';
 
@@ -48,9 +53,27 @@ function problemOf(open: DeleteOpen): Omit<ProblemProps, 'layout' | 'action'> | 
   return undefined;
 }
 
+/** The term changed since the dialog opened: who by and when, then theirs as it reads. */
+function Conflict({ conflict, now }: { conflict: DeleteConflict; now: number }) {
+  const { term, read } = conflict;
+  return (
+    <Callout tone="warning" role="status">
+      <Changed term={term} now={now} />
+      <div className="mt-4">
+        {read?.ok ? (
+          <DefinitionPreview blocks={read.blocks} />
+        ) : (
+          <p className="lo-selectable m-0 text-fg">{term.definition}</p>
+        )}
+      </div>
+    </Callout>
+  );
+}
+
 /** The dialog, open while the store says. */
 export function DeleteTermDialog(): ReactNode {
   const open = useStore(deleteStore, (state) => state.open);
+  const now = useNow(open?.conflict !== undefined, 30_000);
   const unconfirmed = open?.step.kind === 'unconfirmed';
   const action: DialogAction | undefined = open && {
     label: 'Delete term',
@@ -80,6 +103,7 @@ export function DeleteTermDialog(): ReactNode {
       container={document.getElementById('root')}
       testId="delete-term"
     >
+      {open?.conflict && <Conflict conflict={open.conflict} now={now} />}
       <p className="m-0 text-fg text-ui">
         {term} and its history leave the glossary. An overview that defines it shows its own
         definition.

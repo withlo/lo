@@ -17,18 +17,20 @@ import {
   notDefinitionText,
   parseArtifact,
   parseStore,
+  removeTerm,
   SIZE_ONLY,
   termKey,
-  withoutTerm,
   type CheckedArtifact,
   type CodeReader,
   type FileAnswer,
   type Overview,
   type OverviewFiles,
+  type StoreTerm,
 } from '@lo/artifact';
 import type { Inline } from '@lo/markdown';
 
 import { defineRunner } from '../../../background/runners.ts';
+import type { TermNow } from '../contract.ts';
 import {
   codeFiles,
   contract,
@@ -145,22 +147,8 @@ export function makeEdit(input: EditInput): EditMade {
     case 'same':
     case 'refused':
       return made;
-    case 'changed': {
-      const now = made.term;
-      if (now === undefined) return { kind: 'changed', term: null };
-      return {
-        kind: 'changed',
-        term: {
-          term: now.term,
-          definition: now.definition,
-          aliases: [...now.aliases],
-          written: now.written,
-          by: now.by,
-          from: now.from,
-          at: now.at,
-        },
-      };
-    }
+    case 'changed':
+      return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
     case 'edited': {
       const text = fittedStoreText(made.store);
       if (text === undefined) return { kind: 'tooLarge' };
@@ -174,15 +162,39 @@ export function makeEdit(input: EditInput): EditMade {
 
 /**
  * The term `input` names deleted from its `terms.json`, as `overview.remove` makes it: the file,
- * written again without it and read back as the store; or `same`, where it holds no such term.
+ * written again without it and read back as the store; `same`, where it holds no such term; or
+ * what the term is now, where it isn't as the delete started from it.
  */
 export function makeRemoval(input: RemoveInput): Removed {
   const read = parseStore(input.bytes);
   if (!read.ok) return { kind: 'unreadable', problem: read.problem };
-  const store = withoutTerm(read.store, input.key);
-  if (store === read.store) return { kind: 'same' };
-  const text = fittedStoreText(store);
-  return text === undefined ? { kind: 'tooLarge' } : written(text);
+  const made = removeTerm(read.store, input.key, input.base);
+  switch (made.kind) {
+    case 'same':
+      return made;
+    case 'changed':
+      return { kind: 'changed', term: termNow(made.term) };
+    case 'deleted': {
+      const text = fittedStoreText(made.store);
+      return text === undefined ? { kind: 'tooLarge' } : written(text);
+    }
+    default:
+      made satisfies never;
+      throw new Error('A delete came to nothing known.');
+  }
+}
+
+/** A term as the store holds it now, as main is told of it. */
+function termNow(term: StoreTerm): TermNow {
+  return {
+    term: term.term,
+    definition: term.definition,
+    aliases: [...term.aliases],
+    written: term.written,
+    by: term.by,
+    from: term.from,
+    at: term.at,
+  };
 }
 
 /**

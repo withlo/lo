@@ -517,6 +517,11 @@ describe('an edit of a term', () => {
   });
 });
 
+/** Deleting `key`, from where it started: `definition`, its first, and `aliases`. */
+function removal(key = 'bucket', definition = 'The tokens a tenant has.', aliases: string[] = []) {
+  return { key, term: key, base: { definition, aliases } };
+}
+
 describe('deleting a term', () => {
   it('is one commit of terms.json without it, its other names and its history, the ref moved to it', async () => {
     const { github, first } = githubWithFirst();
@@ -525,7 +530,9 @@ describe('deleting a term', () => {
       kind: 'saved',
     });
     const edited = heldIn(github).commit;
-    expect(await edits.remove('rozed-bot', E2E, 'bucket', 'bucket')).toEqual({ kind: 'saved' });
+    expect(await edits.remove('rozed-bot', E2E, removal('bucket', 'Mine.', ['pail']))).toEqual({
+      kind: 'saved',
+    });
     expect(github.written.map(({ message, parents }) => ({ message, parents }))).toEqual([
       { message: 'Edit "bucket"', parents: [first] },
       { message: 'Delete "bucket"', parents: [edited] },
@@ -538,12 +545,46 @@ describe('deleting a term', () => {
     tab.close();
   });
 
+  it('never deletes a term changed since it started, nor one changed as it’s written: it comes back as it is now', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    const now = {
+      kind: 'changed',
+      term: {
+        term: 'bucket',
+        definition: 'Theirs.',
+        aliases: [],
+        written: 'agent',
+        by: { login: 'elle-kzn' },
+        from: 80,
+        at: '2026-11-11T09:30:00Z',
+      },
+    };
+    // Theirs goes in as the first move is asked, before it's answered: read again, it's changed.
+    github.before.set('graphql MoveTerms', async () => {
+      github.before.delete('graphql MoveTerms');
+      await theirs(github, {
+        bucket: termOf('bucket', 'Theirs.'),
+        tenant: termOf('tenant', 'Who pays.'),
+      });
+    });
+    expect(await edits.remove('rozed-bot', E2E, removal())).toEqual(now);
+    expect(github.written.map(({ message }) => message)).toEqual(['Delete "bucket"', 'Theirs']);
+    expect(heldIn(github).store.terms.get('bucket')?.definition).toBe('Theirs.');
+    // Asked again, as it opened: the same. From theirs, it's deleted.
+    expect(await edits.remove('rozed-bot', E2E, removal())).toEqual(now);
+    expect(await edits.remove('rozed-bot', E2E, removal('bucket', 'Theirs.'))).toEqual({
+      kind: 'saved',
+    });
+    expect([...heldIn(github).store.terms.keys()]).toEqual(['tenant']);
+  });
+
   it('settles as saved, writing nothing, where it’s gone already or there are no definitions', async () => {
     const { github } = githubWithFirst();
     const { edits } = editsWith(github);
-    expect(await edits.remove('rozed-bot', E2E, 'quota', 'quota')).toEqual({ kind: 'saved' });
+    expect(await edits.remove('rozed-bot', E2E, removal('quota'))).toEqual({ kind: 'saved' });
     expect(
-      await edits.remove('rozed-bot', new RepoRef('rozed-dev', 'none'), 'quota', 'quota'),
+      await edits.remove('rozed-bot', new RepoRef('rozed-dev', 'none'), removal('quota')),
     ).toEqual({ kind: 'saved' });
     expect(github.written).toEqual([]);
   });
@@ -552,7 +593,7 @@ describe('deleting a term', () => {
     const { github } = githubWithFirst();
     github.permissions.set('rozed-dev/e2e', 'READ');
     const { edits } = editsWith(github);
-    expect(await edits.remove('rozed-bot', E2E, 'bucket', 'bucket')).toEqual({
+    expect(await edits.remove('rozed-bot', E2E, removal())).toEqual({
       kind: 'refused',
       why: 'push',
       details: null,

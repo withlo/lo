@@ -1,5 +1,6 @@
 // Delete term in the window: it opens on a row of the glossary's tab, as the tab's account, and
-// nowhere else; why it can't; and what deleting came to: closed, a failure with why, and an answer
+// nowhere else; why it can't; and what deleting came to: closed, the term changed since it opened,
+// which comes back for "Delete term" to delete as it is now, a failure with why, and an answer
 // lost, which "Check again" settles, sending nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
-import type { EditOutcome, StoreState } from '../contract.ts';
+import type { EditBase, EditOutcome, StoreState, TermNow } from '../contract.ts';
 import {
   checkDelete,
   closeDelete,
@@ -86,7 +87,7 @@ function given(state: Partial<StoreState> = {}): void {
 const ROW = { kind: 'term', term: 'buckets', row: true } as const;
 
 /** What main is asked, and answers each delete and check with. */
-let asked: { id: string; key: string; term: string }[];
+let asked: { id: string; key: string; term: string; base: EditBase }[];
 let checked: string[];
 let answers: EditOutcome[];
 let undo: () => void;
@@ -113,6 +114,10 @@ beforeEach(() => {
       checked.push(commit);
       return answers.shift() ?? { kind: 'saved' };
     },
+    draft: async ({ definition }) => ({
+      definition: { ok: true, blocks: [], terms: [definition] },
+      aliases: [],
+    }),
   });
 });
 
@@ -138,7 +143,14 @@ describe('Delete term', () => {
     closeDelete();
     expect(open().step).toEqual({ kind: 'working' });
     await deleting;
-    expect(asked).toEqual([{ id: 'g1', key: 'bucket', term: 'bucket' }]);
+    expect(asked).toEqual([
+      {
+        id: 'g1',
+        key: 'bucket',
+        term: 'bucket',
+        base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
+      },
+    ]);
     expect(deleteStore.getState().open).toBeUndefined();
   });
 
@@ -156,6 +168,33 @@ describe('Delete term', () => {
     expect(deleteReady(ROW)).toBe('Needs push access to rozed-dev/e2e');
     terms.set(TAB.id, { kind: 'reading' });
     expect(deleteReady(ROW)).toBe('Reading the glossary…');
+  });
+
+  it('comes back as the term is now where it changed since it opened, and then deletes that', async () => {
+    const theirs: TermNow = {
+      term: 'bucket',
+      definition: 'What a tenant spends from.',
+      aliases: [],
+      written: 'human',
+      by: { login: 'elle-kzn' },
+      from: 'lo',
+      at: '2026-11-28T09:30:00Z',
+    };
+    answers.push({ kind: 'changed', term: theirs });
+    openDelete(ROW);
+    await confirmDelete();
+    await vi.waitFor(() => expect(open().conflict?.read).toBeDefined());
+    expect(open()).toMatchObject({
+      step: { kind: 'ask' },
+      base: { definition: 'What a tenant spends from.', aliases: [] },
+      conflict: { term: theirs, read: { ok: true, terms: ['What a tenant spends from.'] } },
+    });
+    await confirmDelete();
+    expect(asked.map(({ base }) => base.definition)).toEqual([
+      'The tokens a tenant has.',
+      'What a tenant spends from.',
+    ]);
+    expect(deleteStore.getState().open).toBeUndefined();
   });
 
   it('says why it failed, and stays open to try again', async () => {

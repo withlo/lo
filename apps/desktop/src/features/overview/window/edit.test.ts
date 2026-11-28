@@ -542,7 +542,7 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(TAB, 'bucket')).toBe('This repo has no glossary');
   });
 
-  it('in a glossary’s tab, acts as its account, which a term only an overview defines can’t join', () => {
+  it('in a glossary’s tab, acts as its account, which a term only an overview defines can’t join, nor a copy a failed read kept', () => {
     const glossary: GlossaryTab = {
       id: TAB.id,
       kind: 'glossary',
@@ -561,6 +561,9 @@ describe('why Edit term can’t open', () => {
       problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },
     });
     expect(editRefusal(glossary, 'bucket')).toBe('Offline');
+    // A copy kept from before a read that failed for more than being offline isn't changed.
+    terms.set(TAB.id, { ...known, problem: { kind: 'failed', message: 'Not Found', retryAt: 5 } });
+    expect(editRefusal(glossary, 'bucket')).toBe('The glossary can’t be read');
     terms.set(TAB.id, known);
     expect(openEdit(glossary.id, 'bucket', 1_000, glossary.login)).toBe(true);
     expect(open()).toMatchObject({ login: 'tess-okafor', key: 'bucket' });

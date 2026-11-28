@@ -1742,6 +1742,22 @@ const GLOSSARY = JSON.stringify({
   },
 });
 
+/** {@link GLOSSARY} with Quota changed since, by another account. */
+const GLOSSARY_CHANGED = JSON.stringify({
+  format: 1,
+  terms: {
+    ...JSON.parse(HISTORY).terms,
+    quota: {
+      term: 'Quota',
+      definition: 'how many credits a tenant may spend in an hour.',
+      written: 'human',
+      by: { login: 'elle-kzn' },
+      from: 'lo',
+      at: '2026-11-28T09:00:00Z',
+    },
+  },
+});
+
 test('shows the repo’s glossary in a tab of its own, from the Glossary section’s foot and g l; filters it, moves and expands by its keys, deletes a term, and Show in glossary goes to a term’s row there, ⌃o back', async ({
   page,
   ref,
@@ -1805,6 +1821,30 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     );
   });
 
+  await test.step('⏎ on a control in the list presses it, leaving the keyboard’s row as it was', async () => {
+    await option('Quota').locator('.lo-term-row__term').click({ button: 'right' });
+    await menu.getByRole('menuitemcheckbox', { name: /^Ignore in this repo/ }).click();
+    const fold = list.getByRole('button', { name: /^Ignored/ });
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    // The keyboard goes to the row in Quota's place.
+    await expect(selected).toContainText('Tenant');
+    const tenant = option('Tenant').locator('.lo-term-row__term');
+    await expect(tenant).toHaveAttribute('aria-expanded', 'true');
+    await fold.focus();
+    await page.keyboard.press('Enter');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(tenant).toHaveAttribute('aria-expanded', 'true');
+    await page
+      .getByRole('status')
+      .filter({ hasText: 'Ignored Quota' })
+      .getByRole('button', { name: 'Undo' })
+      .click();
+    await expect(fold).toHaveCount(0);
+    await expect(options).toHaveCount(3);
+    await list.focus();
+    await expect(selected).toContainText('Tenant');
+  });
+
   await test.step('/ goes to its field, which filters by term, alias and definition; Clear filter and ⌘⌫ empty it', async () => {
     await page.keyboard.press('/');
     await expect(field).toBeFocused();
@@ -1824,6 +1864,15 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     );
     await expect(options).toHaveCount(3);
     await expect(field).toHaveValue('');
+    // A filter that hides the keyboard's row leaves it on the one in its place, as it's cleared.
+    await field.fill('tenants');
+    await expect(selected).toContainText('Tenant');
+    await field.fill('');
+    await expect(options).toHaveCount(3);
+    await expect(selected).toContainText('Tenant');
+    await list.focus();
+    await page.keyboard.press('k');
+    await expect(selected).toContainText('Quota');
   });
 
   await test.step('d d deletes the term the keyboard is on, once its dialog is confirmed', async () => {
@@ -1834,6 +1883,14 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     await expect(dialog).toContainText(
       'Quota and its history leave the glossary. An overview that defines it shows its own definition.',
     );
+    // Changed by another as it's open: it says so, with Quota as it is now, and deletes nothing.
+    ref.terms = overviewOf({ 'terms.json': GLOSSARY_CHANGED });
+    await dialog.getByRole('button', { name: /^Delete term/ }).click();
+    await expect(dialog).toContainText('Changed by elle-kzn');
+    await expect(dialog).toContainText('how many credits a tenant may spend in an hour.');
+    expect(ref.moves ?? []).toEqual([]);
+    expect(storedOf(ref, 'quota')).toMatchObject({ by: { login: 'elle-kzn' } });
+    // Delete term then deletes it as it is now.
     const before = ref.terms?.sha;
     await dialog.getByRole('button', { name: /^Delete term/ }).click();
     await expect(dialog).toHaveCount(0);

@@ -523,18 +523,33 @@ describe('overview.remove', () => {
       },
     });
     if (edited.kind !== 'edited') throw new Error('Not edited.');
-    const made = makeRemoval({ bytes: encoder.encode(edited.text), key: 'bucket' });
+    const bytes = encoder.encode(edited.text);
+    const base = { definition: 'D.', aliases: ['buckets'] };
+    const made = makeRemoval({ bytes, key: 'bucket', base });
     expect(made.kind).toBe('edited');
     if (made.kind !== 'edited') return;
     expect(JSON.parse(made.text)).toEqual({ format: 1, terms: {} });
-    expect(makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket' })).toEqual({
+    expect(makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket', base })).toEqual({
       kind: 'same',
+    });
+  });
+
+  it('deletes nothing of a term changed since the delete started, and says what it is now', () => {
+    const bytes = store('The tokens a tenant has.');
+    const base = { definition: 'What it was.', aliases: [] };
+    expect(makeRemoval({ bytes, key: 'bucket', base })).toMatchObject({
+      kind: 'changed',
+      term: { term: 'bucket', definition: 'The tokens a tenant has.', aliases: [] },
     });
   });
 
   it('says where the file can’t be read as the store', () => {
     expect(
-      makeRemoval({ bytes: encoder.encode('{"format":2,"terms":{}}'), key: 'bucket' }),
+      makeRemoval({
+        bytes: encoder.encode('{"format":2,"terms":{}}'),
+        key: 'bucket',
+        base: { definition: 'D.', aliases: [] },
+      }),
     ).toMatchObject({ kind: 'unreadable', problem: { code: expect.any(String) } });
   });
 });
