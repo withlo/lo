@@ -15,14 +15,13 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { notify } from '../../../window/commands/notices.tsx';
-import { explain } from '../../../window/explain.ts';
-import { activeTab, pullOf, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab } from '../../tab/window/shared.ts';
 import type { EditOutcome, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
-import { editRefusal, refusedReason } from './edit.ts';
+import { accountOf, editRefusal, failedOf } from './edit.ts';
+import { termsTab, type TermsTab } from './here.ts';
 import { main } from './main.ts';
-import { storeReason } from './says.ts';
-import { failureOf, storedTerm, terms } from './terms.ts';
+import { storedTerm, terms, type RepoName } from './terms.ts';
 import { setWorking, workingOn, workKey } from './working.ts';
 
 type Kind = TermChange['kind'];
@@ -104,19 +103,40 @@ export function changeWith(using: ChangeCalls): () => void {
 /** How long a change waits for the definitions to show it before it's no longer at work, at most. */
 const SHOW_WAIT = 10_000;
 
-/** The pull request's tab on screen, and the term `target` names in its definitions, if they hold it. */
-function termOf(target: TermTarget): { tab: PullTab; stored: StoredTerm } | undefined {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return undefined;
+/**
+ * The term a change is to, as it's asked: its tab's id, its key, the term as written, and the
+ * account it's asked as, of the repository whose definitions hold it.
+ */
+interface Asked {
+  readonly tab: string;
+  readonly key: string;
+  readonly term: string;
+  readonly login: string | undefined;
+  readonly repository: RepoName;
+}
+
+/**
+ * The tab on screen, a pull request's or a glossary's, and the term `target` names in its
+ * definitions, as asked of there, if they hold it.
+ */
+function termOf(
+  target: TermTarget,
+): { tab: TermsTab; stored: StoredTerm; asked: Asked } | undefined {
+  const tab = termsTab();
+  if (!tab) return undefined;
   const known = terms.get(tab.id);
-  const stored = known.kind === 'read' ? storedTerm(known.terms, target.term) : undefined;
-  return stored && { tab, stored };
+  if (known.kind !== 'read') return undefined;
+  const stored = storedTerm(known.terms, target.term);
+  if (!stored) return undefined;
+  const { key, term } = stored;
+  const asked = { tab: tab.id, key, term, login: accountOf(tab), repository: known.repository };
+  return { tab, stored, asked };
 }
 
 /** Whether Lock term, or Unlock term, can run on `target`, or why not, as Edit term says. */
 export function lockReady(target: TermTarget): true | string {
-  const tab = activeTab();
-  return tab?.kind === 'pull' ? editRefusal(tab, target.term) : '';
+  const tab = termsTab();
+  return tab ? editRefusal(tab, target.term) : '';
 }
 
 /** Whether the term `target` names is locked: its menu has Unlock term, not Lock term. */
@@ -149,8 +169,8 @@ function suggestionOf(
  */
 export function suggestionReady(target: TermTarget): true | string {
   if (target.row !== true) return '';
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return '';
+  const tab = termsTab();
+  if (!tab) return '';
   const refused = editRefusal(tab, target.term);
   if (refused !== true) return refused;
   const found = termOf(target);
@@ -164,7 +184,7 @@ export function suggestionReady(target: TermTarget): true | string {
 export function runChange(target: TermTarget, kind: Kind): void {
   const found = termOf(target);
   if (!found) return;
-  const { tab, stored } = found;
+  const { stored, asked } = found;
   let change: TermChange;
   switch (kind) {
     case 'lock':
@@ -173,9 +193,7 @@ export function runChange(target: TermTarget, kind: Kind): void {
     case 'unlock': {
       const dismissing = stored.suggestions.map(nameOf);
       if (dismissing.length > 0) {
-        unlockAsking.setState({
-          asking: { tab: tab.id, key: stored.key, term: stored.term, dismissing },
-        });
+        unlockAsking.setState({ asking: { ...asked, dismissing } });
         return;
       }
       change = { kind, dismissing };
@@ -195,7 +213,7 @@ export function runChange(target: TermTarget, kind: Kind): void {
       kind satisfies never;
       return;
   }
-  void send(tab.id, stored.key, stored.term, change);
+  void send(asked, change);
 }
 
 /** A suggestion's name: the pull request that offered it, and when. */
@@ -207,10 +225,7 @@ function nameOf({ from, at }: { from: number; at: string }): SuggestionName {
 type SuggestionName = Extract<TermChange, { kind: 'dismiss' }>['suggestion'];
 
 /** Unlock term asking first: the term, and the suggestions it would dismiss, as the reader saw it. */
-export interface UnlockAsking {
-  readonly tab: string;
-  readonly key: string;
-  readonly term: string;
+export interface UnlockAsking extends Asked {
   readonly dismissing: readonly SuggestionName[];
 }
 
@@ -224,10 +239,8 @@ export function confirmUnlock(): void {
   const { asking } = unlockAsking.getState();
   if (!asking) return;
   unlockAsking.setState({ asking: undefined });
-  void send(asking.tab, asking.key, asking.term, {
-    kind: 'unlock',
-    dismissing: [...asking.dismissing],
-  });
+  const { dismissing, ...asked } = asking;
+  void send(asked, { kind: 'unlock', dismissing: [...dismissing] });
 }
 
 /** Leaves the term locked, and the question. */
@@ -235,8 +248,9 @@ export function cancelUnlock(): void {
   unlockAsking.setState({ asking: undefined });
 }
 
-/** Sends `change` to term `key`, written `term`, of tab `tab`'s definitions, and takes what came. */
-async function send(tab: string, key: string, term: string, change: TermChange): Promise<void> {
+/** Sends `change` to the term `asked` names, and takes what came. */
+async function send(asked: Asked, change: TermChange): Promise<void> {
+  const { tab, key, term } = asked;
   if (workingOn(tab, key)) return;
   setFailure(tab, key, undefined);
   setWorking(tab, key, {
@@ -255,11 +269,12 @@ async function send(tab: string, key: string, term: string, change: TermChange):
       details: error instanceof IpcError ? error.message : String(error),
     };
   }
-  settle(tab, key, term, change, outcome);
+  settle(asked, change, outcome);
 }
 
 /** "Check again": whether the definitions hold `commit`, the change's, sending nothing. */
-async function check(tab: string, key: string, term: string, change: TermChange, commit: string) {
+async function check(asked: Asked, change: TermChange, commit: string): Promise<void> {
+  const { tab, key } = asked;
   if (workingOn(tab, key)) return;
   setFailure(tab, key, undefined);
   setWorking(tab, key, { kind: change.kind, verb: CHANGE_VERB[change.kind] });
@@ -270,25 +285,20 @@ async function check(tab: string, key: string, term: string, change: TermChange,
     console.error('Lo couldn’t check the change was made:', error);
     outcome = { kind: 'unconfirmed', commit, details: String(error) };
   }
-  settle(tab, key, term, change, outcome);
+  settle(asked, change, outcome);
 }
 
 /** Takes what `change` came to: at work until the definitions show it, or what failed. */
-function settle(
-  tab: string,
-  key: string,
-  term: string,
-  change: TermChange,
-  outcome: EditOutcome,
-): void {
+function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
+  const { tab, key } = asked;
   const applies = (stored: StoredTerm | undefined) => !holds(stored, change);
-  const failed = (reason: string | undefined, details: string | null | undefined) => {
+  const failed = (reason: string | undefined, details: string | undefined) => {
     setWorking(tab, key, undefined);
     show(tab, key, {
       title: CHANGE_FAILED[change.kind],
       reason,
-      details: details ?? undefined,
-      action: { label: 'Try again', run: () => void send(tab, key, term, change) },
+      details,
+      action: { label: 'Try again', run: () => void send(asked, change) },
       applies,
     });
   };
@@ -298,37 +308,16 @@ function settle(
       return;
     case 'changed':
       setWorking(tab, key, undefined);
-      stale(tab, key, term, change, outcome.term);
+      stale(asked, change, outcome.term);
       return;
-    case 'refused': {
-      const known = terms.get(tab);
-      const where =
-        known.kind === 'reading'
-          ? 'the repo'
-          : `${known.repository.owner}/${known.repository.name}`;
-      const acting = pullOf(tab)?.acting;
-      const login = acting?.kind === 'account' ? acting.login : undefined;
-      failed(refusedReason(outcome.why, login, where), outcome.details);
-      return;
-    }
+    case 'refused':
     case 'invalid':
-      failed(outcome.message, null);
-      return;
-    case 'unreadable': {
-      const { why } = outcome;
-      const failure =
-        why.kind === 'store'
-          ? failureOf(why.problem)
-          : why.kind === 'notStore'
-            ? { kind: 'notStore' as const, why: why.why }
-            : { kind: 'tooLarge' as const };
-      const said = failure.kind === 'problem' ? undefined : storeReason(failure);
-      failed(said?.cause || undefined, said?.details);
+    case 'unreadable':
+    case 'failed': {
+      const { reason, details } = failedOf(outcome, asked.login, asked.repository);
+      failed(reason, details);
       return;
     }
-    case 'failed':
-      failed(explain(outcome.cause), outcome.details);
-      return;
     case 'unconfirmed':
       setWorking(tab, key, undefined);
       show(tab, key, {
@@ -337,14 +326,14 @@ function settle(
         details: outcome.details ?? undefined,
         action: {
           label: 'Check again',
-          run: () => void check(tab, key, term, change, outcome.commit),
+          run: () => void check(asked, change, outcome.commit),
         },
         applies,
       });
       return;
     default:
       outcome satisfies never;
-      failed(undefined, null);
+      failed(undefined, undefined);
   }
 }
 
@@ -354,13 +343,8 @@ function settle(
  * theirs, unless the suggestion is gone too; Unlock over suggestions that came since asks again. A
  * term or a suggestion gone, which nothing brings back, is said in a toast.
  */
-function stale(
-  tab: string,
-  key: string,
-  term: string,
-  change: TermChange,
-  now: TermNow | null,
-): void {
+function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
+  const { tab, key } = asked;
   const title = CHANGE_FAILED[change.kind];
   // The suggestion gone since wins: there's nothing left to accept over theirs.
   const offered =
@@ -381,7 +365,7 @@ function stale(
       details: undefined,
       action: {
         label: 'Accept suggestion',
-        run: () => void send(tab, key, term, { ...change, base: now.definition }),
+        run: () => void send(asked, { ...change, base: now.definition }),
       },
       conflict: now,
       // Theirs, or the reader's while the definitions shown are read again.
@@ -519,12 +503,19 @@ function show(tab: string, key: string, failure: ChangeFailure): void {
   });
 }
 
-/** Whether the row of term `key` in the overview's Glossary section is on screen now. */
+/**
+ * Whether the row of term `key` is on screen now, in the overview's Glossary section or in the
+ * glossary's tab.
+ */
 function rowOnScreen(key: string): boolean {
   if (typeof document === 'undefined') return false;
-  const row = document.querySelector(`[data-lo-term-row][${TERM_ATTRIBUTE}="${CSS.escape(key)}"]`);
-  const scroller = row?.closest('.lo-ov');
-  if (!row || !scroller) return false;
-  const [box, view] = [row.getBoundingClientRect(), scroller.getBoundingClientRect()];
-  return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+  const rows = document.querySelectorAll(
+    `[data-lo-term-row][${TERM_ATTRIBUTE}="${CSS.escape(key)}"]`,
+  );
+  return [...rows].some((row) => {
+    const scroller = row.closest('.lo-ov, [data-lo-glossary-pane]');
+    if (!scroller) return false;
+    const [box, view] = [row.getBoundingClientRect(), scroller.getBoundingClientRect()];
+    return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+  });
 }

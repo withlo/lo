@@ -22,6 +22,7 @@ import { settings } from '../../settings/service.ts';
 import { login as accountLogin } from '../../accounts/contract.ts';
 import {
   contract,
+  glossaryOpening,
   isGithubPage,
   oid,
   opening as openingSchema,
@@ -119,7 +120,11 @@ export default defineFeature(contract, {
       // Checked as a request's input is: what another feature hands over may come from a link.
       open: (opening, as) =>
         tabsOf(context).open(
-          opening.kind === 'queue' ? queueOpening.parse(opening) : openingSchema.parse(opening),
+          opening.kind === 'queue'
+            ? queueOpening.parse(opening)
+            : opening.kind === 'glossary'
+              ? glossaryOpening.parse(opening)
+              : openingSchema.parse(opening),
           as === undefined ? undefined : { login: accountLogin.parse(as.login) },
         ),
       // Checked too: the stack's numbers and branch come from GitHub.

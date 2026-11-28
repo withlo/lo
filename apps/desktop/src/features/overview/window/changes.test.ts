@@ -4,11 +4,12 @@
 // term refused meanwhile with its verb; Unlock term asking first where it dismisses suggestions; a
 // suggestion's own, or the oldest; and what failed, under the term's row where it's on screen,
 // else in a toast, with "Check again" where GitHub's answer was lost, until it no longer applies;
-// Accept over a definition edited since, a conflict.
+// Accept over a definition edited since, a conflict. In a glossary's tab, as on an overview's row.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Notices from '../../../window/commands/notices.tsx';
+import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
@@ -36,11 +37,24 @@ import { working, workingOn } from './working.ts';
 const TAB: PullTab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 
-const said = vi.hoisted(() => ({ pull: undefined as unknown, notes: [] as unknown[][] }));
+/** The repo's glossary's tab, as its own account, in place of the pull request's. */
+const GLOSSARY: GlossaryTab = {
+  id: TAB.id,
+  kind: 'glossary',
+  owner: 'rozed-dev',
+  repo: 'e2e',
+  login: 'tess-okafor',
+};
+
+const said = vi.hoisted(() => ({
+  pull: undefined as unknown,
+  tab: undefined as unknown,
+  notes: [] as unknown[][],
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
-  activeTab: () => TAB,
+  activeTab: () => said.tab,
 }));
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
   ...(await original<typeof Notices>()),
@@ -121,10 +135,11 @@ const EDITED: TermNow = {
   ],
 };
 
-/** Bucket's row, on screen, as the overview draws it. */
-function onScreen(): void {
+/** Bucket's row, on screen, as the overview draws it, or the glossary's tab (`glossary`). */
+function onScreen(glossary = false): void {
   const scroller = document.createElement('div');
-  scroller.className = 'lo-ov';
+  if (glossary) scroller.setAttribute('data-lo-glossary-pane', '');
+  else scroller.className = 'lo-ov';
   const row = document.createElement('div');
   row.setAttribute('data-lo-term-row', '');
   row.setAttribute('data-lo-term', 'bucket');
@@ -144,6 +159,7 @@ beforeEach(() => {
   sent = [];
   checked = [];
   said.notes = [];
+  said.tab = TAB;
   said.pull = {
     id: TAB.id,
     acting: { kind: 'account', login: 'rozed-bot' },
@@ -405,5 +421,34 @@ describe('a change that failed', () => {
     failure?.action.run();
     await landed();
     expect(checked).toEqual([]);
+  });
+});
+
+describe('in a glossary’s tab', () => {
+  it('runs on its rows as its account, and says what failed under the row there', async () => {
+    said.tab = GLOSSARY;
+    // Whoever a pull request's tab acts as, the glossary's tab acts as its own account.
+    said.pull = undefined;
+    given(true);
+    onScreen(true);
+    expect(lockReady(BUCKET)).toBe(true);
+    expect(suggestionReady(ROW)).toBe(true);
+    answer = () =>
+      Promise.resolve({
+        kind: 'refused',
+        why: 'push',
+        details: null,
+      } as const satisfies EditOutcome);
+    runChange(ROW, 'dismiss');
+    expect(sent).toEqual([
+      { kind: 'dismiss', suggestion: { from: 64, at: '2026-11-14T09:30:00Z' } },
+    ]);
+    expect(editRefusal(GLOSSARY, 'bucket')).toBe('Dismissing…');
+    await landed();
+    expect(changeFailure(TAB.id, 'bucket')).toMatchObject({
+      title: 'Couldn’t dismiss the suggestion',
+      reason: 'tess-okafor doesn’t have push access to rozed-dev/e2e.',
+    });
+    expect(said.notes).toEqual([]);
   });
 });

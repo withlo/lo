@@ -206,8 +206,11 @@ function BranchAtLeast({ name, base = false }: { name: string; base?: boolean })
   );
 }
 
-/** The chip for how the tab stands with GitHub: a button that opens its details, if it has any. */
-function ConnectionChip({ connection }: { connection: HeaderConnection }) {
+/**
+ * The chip for how the tab stands with GitHub: a button that opens its details, if it has any. A
+ * header of another kind of tab, as a glossary's, shows it too.
+ */
+export function ConnectionChip({ connection }: { connection: HeaderConnection }) {
   const [open, setOpen] = useState(false);
   // The chip as it's drawn now, for focus to come back to as its details end.
   const self = useRef<HTMLElement | null>(null);

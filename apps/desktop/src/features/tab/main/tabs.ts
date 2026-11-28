@@ -19,6 +19,8 @@ import {
   viewId,
   viewIds,
   type Choice,
+  type GlossaryOpening,
+  type GlossaryTab,
   type Moved,
   type Opening,
   type PullState,
@@ -35,10 +37,10 @@ import { findLayer, findTab, shows, tabKey, type TabKey } from './pulls.ts';
 export const RECENT: Tab = { id: 'recent', kind: 'recent' };
 
 /**
- * A tab main keeps: a pull request's, Settings' or a repository's merge queues'. A pull request's
- * also keeps the account it acts as and its repository's name as GitHub last gave it, which the
- * window isn't sent. Of its layers, only the one on screen is written: its views of the others, and
- * its stack, last while Lo runs.
+ * A tab main keeps: a pull request's, Settings', or a repository's merge queues' or glossary's. A
+ * pull request's also keeps the account it acts as and its repository's name as GitHub last gave
+ * it, which the window isn't sent. Of its layers, only the one on screen is written: its views of
+ * the others, and its stack, last while Lo runs.
  */
 type Kept =
   | (Extract<Tab, { kind: 'pull' }> & {
@@ -46,7 +48,8 @@ type Kept =
       repository?: string | undefined;
     })
   | Extract<Tab, { kind: 'settings' }>
-  | QueueTab;
+  | QueueTab
+  | GlossaryTab;
 type PullTab = Extract<Kept, { kind: 'pull' }>;
 
 /** What's kept with a pull request's tab beyond what the strip shows. */
@@ -76,9 +79,9 @@ export interface TabList {
    * opened in, at its layer; else one a tab's stack holds shows the first such tab, at that layer.
    * Settings when it's open shows its tab. A new pull request's tab keeps `as.login` as its
    * account, when given. A repository's merge queues open for an account shows their tab, at the
-   * branch asked for.
+   * branch asked for, and its glossary its tab.
    */
-  open(opening: Opening | QueueOpening, as?: { login: string }): string;
+  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
   /**
    * Closes `id`, or the tab on screen, with every view it has. Closing the tab on screen shows the
    * one after it, or the one before it at the end of the strip, or Recent once nothing is open.
@@ -297,6 +300,15 @@ export function createTabs(options: TabListOptions): TabList {
           else commit({ kept: state.kept.with(index, { ...found, branch }), active: found.id });
           return found.id;
         }
+        case 'glossary': {
+          const { owner, repo, login } = opening;
+          const found = state.kept.find((tab) => isSameTab(tab, { id: '', ...opening }));
+          if (found) {
+            show(found.id);
+            return found.id;
+          }
+          return add({ id: newId(), kind: 'glossary', owner, repo, login });
+        }
         default:
           opening satisfies never;
           throw new Error(`There’s no kind of tab for ${JSON.stringify(opening)}.`);
@@ -509,10 +521,13 @@ function sameName(one: string, other: string): boolean {
 
 /**
  * Whether `a` and `b` hold the same thing: both Settings, the same pull request, or the same
- * repository's merge queues as the same account.
+ * repository's merge queues, or glossary, as the same account.
  */
 function isSameTab(a: Kept, b: Kept): boolean {
-  if (a.kind === 'queue' && b.kind === 'queue') {
+  if (
+    (a.kind === 'queue' && b.kind === 'queue') ||
+    (a.kind === 'glossary' && b.kind === 'glossary')
+  ) {
     return sameName(a.owner, b.owner) && sameName(a.repo, b.repo) && sameName(a.login, b.login);
   }
   if (a.kind !== 'pull' || b.kind !== 'pull') return a.kind === b.kind;
@@ -530,6 +545,10 @@ function readRow(row: Row): Kept | undefined {
   if (kind === 'queue') {
     const read = tabSchema.safeParse({ id, kind, owner, repo, branch, login });
     return read.success && read.data.kind === 'queue' ? read.data : undefined;
+  }
+  if (kind === 'glossary') {
+    const read = tabSchema.safeParse({ id, kind, owner, repo, login });
+    return read.success && read.data.kind === 'glossary' ? read.data : undefined;
   }
   if (kind === 'pull' && !openingSchema.safeParse({ kind, owner, repo, number }).success) {
     return undefined;
@@ -610,6 +629,25 @@ function save(database: Database, { kept, active }: State): void {
             null,
             null,
             branch,
+          );
+          return;
+        }
+        case 'glossary': {
+          const { id, owner, repo, login } = tab;
+          insert.run(
+            id,
+            position,
+            'glossary',
+            owner,
+            repo,
+            null,
+            null,
+            null,
+            onScreen,
+            login,
+            null,
+            null,
+            null,
           );
           return;
         }

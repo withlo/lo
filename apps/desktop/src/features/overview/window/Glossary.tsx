@@ -2,11 +2,21 @@
 // document to draw (the definition, its tags, the one a Changed term replaces, who it's by, whether
 // the reader ignores it, and what its row holds expanded), with the term's menu, "Stop ignoring",
 // which rows are expanded and what a row and a card run; the line under the byline that says what
-// the pull request adds and changes, with "Go to glossary"; and the note under the Glossary heading
-// when they can't be used.
+// the pull request adds and changes, with "Go to glossary"; the note under the Glossary heading
+// when they can't be used; and the section's foot, once they're read: how many terms the repo's
+// glossary holds, and "Glossary", which shows it in its tab.
 
 import { sameDefinition, STORE_LIMITS, type Account } from '@lo/artifact';
-import { ago, Button, Callout, Collapse, Problem, Ticks, type ProblemAction } from '@lo/ui';
+import {
+  ago,
+  Button,
+  Callout,
+  Collapse,
+  HintButton,
+  Problem,
+  Ticks,
+  type ProblemAction,
+} from '@lo/ui';
 import {
   DefinitionPreview,
   OverviewLine,
@@ -22,6 +32,7 @@ import { useStore } from 'zustand';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import glossaryKeys from '../../glossary/keys.ts';
 import termKeys from '../../terms/keys.ts';
 import keys from '../keys.ts';
 import type { TermNow } from '../contract.ts';
@@ -48,7 +59,7 @@ import { working, workKey, type Working } from './working.ts';
 const GO_GLOSSARY = `${keys.feature}.goGlossary`;
 
 /** What a term's row and its card's suggestions run: its row's chevron, and "2 suggestions". */
-const COMMANDS: TermCommands = {
+export const COMMANDS: TermCommands = {
   expand: `${termKeys.feature}.expand`,
   history: `${termKeys.feature}.history`,
   accept: `${termKeys.feature}.accept`,
@@ -57,6 +68,9 @@ const COMMANDS: TermCommands = {
 
 /** Edit term, the term card's first hint. */
 const EDIT = 'terms.edit';
+
+/** `g l`, which shows the repo's glossary in its tab, from the Glossary section's foot. */
+const SHOW_GLOSSARY = `${glossaryKeys.feature}.show`;
 
 /**
  * What tab `tab`'s overview, of a pull request in `repo`, shows for each of its terms with the
@@ -77,16 +91,42 @@ export function useOverviewTerms(
     () => (terms?.kind === 'unreadable' ? <StoreNote tab={tab} why={terms.why} /> : undefined),
     [tab, terms],
   );
+  const foot = useMemo(
+    () => (terms?.kind === 'read' ? <Foot terms={terms} /> : undefined),
+    [terms],
+  );
   return useMemo(
     () =>
       definitions === undefined
         ? undefined
-        : shownWith(definitions, repo, now, note, expanded, {
-            work: (key) => work.get(workKey(tab, key)),
-            failure: (key) => failures.get(workKey(tab, key)),
-            drop: (key) => dropFailure(tab, key),
-          }),
-    [tab, definitions, repo, now, note, expanded, work, failures],
+        : {
+            ...shownWith(definitions, repo, now, note, expanded, {
+              work: (key) => work.get(workKey(tab, key)),
+              failure: (key) => failures.get(workKey(tab, key)),
+              drop: (key) => dropFailure(tab, key),
+            }),
+            foot,
+          },
+    [tab, definitions, repo, now, note, expanded, work, failures, foot],
+  );
+}
+
+/**
+ * The Glossary section's foot, once the repo's definitions are read: "214 terms in rozed-dev/e2e",
+ * and "Glossary" (`g l`), which shows them all in the glossary's tab.
+ */
+function Foot({ terms }: { terms: Extract<Definitions['terms'], { kind: 'read' }> }) {
+  const count = terms.terms.terms.size;
+  const { owner, name } = terms.repository;
+  return (
+    <>
+      <span className="text-fg-muted text-small">
+        {withoutBidi(
+          `${count.toLocaleString('en-US')} ${count === 1 ? 'term' : 'terms'} in ${owner}/${name}`,
+        )}
+      </span>
+      <HintButton command={SHOW_GLOSSARY}>Glossary</HintButton>
+    </>
   );
 }
 
@@ -139,31 +179,58 @@ function shownWith(
     commands: COMMANDS,
     problem(key) {
       const failure = changes.failure(key);
-      if (!failure) return undefined;
-      const { conflict, action } = failure;
-      if (conflict) {
-        return (
-          <AcceptConflict
-            theirs={conflict}
+      return (
+        failure && (
+          <ChangeProblem
+            failure={failure}
             stored={definitions.of(key)?.stored}
             now={now}
-            accept={action.run}
-            cancel={() => changes.drop(key)}
+            drop={() => changes.drop(key)}
           />
-        );
-      }
-      return (
-        <Problem
-          layout="inline"
-          tone="danger"
-          title={failure.title}
-          reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
-          details={failure.details}
-          action={{ label: action.label, onClick: action.run }}
-        />
+        )
       );
     },
   };
+}
+
+/**
+ * What failed of a change to a term, under its row: a conflict, as Edit term's is, where Accept
+ * found its definition edited since, whose Cancel takes it away (`drop`); else what failed, with
+ * its one thing to do. `stored` is the term as the tab's definitions hold it.
+ */
+export function ChangeProblem({
+  failure,
+  stored,
+  now,
+  drop,
+}: {
+  failure: ChangeFailure;
+  stored: StoredTerm | undefined;
+  now: number;
+  drop: () => void;
+}) {
+  const { conflict, action } = failure;
+  if (conflict) {
+    return (
+      <AcceptConflict
+        theirs={conflict}
+        stored={stored}
+        now={now}
+        accept={action.run}
+        cancel={drop}
+      />
+    );
+  }
+  return (
+    <Problem
+      layout="inline"
+      tone="danger"
+      title={failure.title}
+      reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
+      details={failure.details}
+      action={{ label: action.label, onClick: action.run }}
+    />
+  );
 }
 
 /**

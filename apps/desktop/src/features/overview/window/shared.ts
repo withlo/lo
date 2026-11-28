@@ -5,9 +5,11 @@
 // places and draws on its code blocks, with their popover and the comments written there; whether
 // a tab's overview has a block now, and when that may have changed; the stack's overview, which the
 // stack's tree has a row for, shown in place of the layer's own and back; what a term's switches,
-// "Ignore in this repo" and "Ignore in every repo", do to a term in the overview on screen; Edit
-// term, opened on a term there, and its other changes: a lock, and a suggestion accepted or
-// dismissed; and a term's row, which expands, and its history, which a term in the text goes to.
+// "Ignore in this repo" and "Ignore in every repo", do to a term in the overview on screen or the
+// repo's glossary's tab; Edit term, opened on a term there, and its other changes: a lock, and a
+// suggestion accepted or dismissed; a term's row, which expands, and its history, which a term in
+// the text goes to; and the repo's glossary's tab: `g l`, its list's keys, its filter, Next
+// suggestion, Show in glossary and Delete term.
 
 import type { StackTreeOverview } from '@lo/ui';
 import type { Target, TermTarget } from '@lo/ui/commands';
@@ -16,7 +18,6 @@ import { createElement, type ReactNode } from 'react';
 import type { Presence } from '../../../window/slots.tsx';
 import { settingNow, watchSetting } from '../../settings/window/shared.ts';
 import {
-  activeTab,
   showMiddle,
   useMiddle,
   usePull,
@@ -25,10 +26,30 @@ import {
 } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
 import { isLocked, lockReady, runChange, suggestionReady, unlockLabel } from './changes.ts';
-import { editRefusal, openEdit } from './edit.ts';
+import { accountOf, editRefusal, openEdit } from './edit.ts';
 import { Example } from './Example.tsx';
 import { markOf, newestHead, standingOf, type MarkKind } from './facts.ts';
 import { blockAt, drawnIn, onDrawn } from './follow.ts';
+import {
+  canClearFilter,
+  canFilter,
+  canMove,
+  canNextSuggestion,
+  canShowGlossary,
+  clearFilter,
+  focusFilter,
+  inGlossaryListed,
+  inGlossaryReady,
+  move,
+  moveToEnd,
+  nextSuggestion,
+  pageRows,
+  showGlossary as showGlossaryTab,
+  showInGlossary,
+  turnReady,
+  turnRow,
+} from './glossaries.ts';
+import { termsTab } from './here.ts';
 import { useStanding } from './hooks.ts';
 import type { IgnoredWhere } from './ignored.ts';
 import { ignoreTerm, termIgnored, termReady } from './ignoring.ts';
@@ -56,6 +77,7 @@ import {
   stackViewOf,
   type StackParts as Parts,
 } from './stacked.ts';
+import { deleteListed, deleteReady, openDelete } from './remove.ts';
 import { codeBlocksIn, labelOf } from './stale.ts';
 import { checked, revisions, states } from './store.ts';
 import {
@@ -397,18 +419,19 @@ export function turnTermIgnored(target: TermTarget, where: TermIgnored): void {
 
 /**
  * Whether Edit term can open on the term `target` names, by any name it goes by, in the definitions
- * of the repository of the pull request on screen, or why not, in a few words.
+ * of the repository of the pull request or the glossary on screen, or why not, in a few words.
  */
 export function termEditReady(target: TermTarget): true | string {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return '';
-  return editRefusal(tab, target.term);
+  const tab = termsTab();
+  return tab ? editRefusal(tab, target.term) : '';
 }
 
 /** Opens Edit term on the term `target` names, as `terms.edit` does, where it can. */
 export function editTerm(target: TermTarget): void {
-  const tab = activeTab();
-  if (tab?.kind === 'pull' && editRefusal(tab, target.term) === true) openEdit(tab.id, target.term);
+  const tab = termsTab();
+  if (tab && editRefusal(tab, target.term) === true) {
+    openEdit(tab.id, target.term, Date.now(), accountOf(tab));
+  }
 }
 
 /**
@@ -480,4 +503,107 @@ export function changeTerm(
   kind: 'lock' | 'unlock' | 'accept' | 'dismiss',
 ): void {
   runChange(target, kind);
+}
+
+/**
+ * Whether Show in glossary can act on the term `target` names, in the overview on screen, or why
+ * not: the repo's glossary has to hold it.
+ */
+export function termInGlossaryReady(target: TermTarget): true | string {
+  return inGlossaryReady(target);
+}
+
+/** Whether a term's menu lists Show in glossary: anywhere but the glossary's own tab. */
+export function termInGlossaryListed(): boolean {
+  return inGlossaryListed();
+}
+
+/**
+ * Shows the term `target` names in the repo's glossary's tab, its row expanded and landed on, as
+ * the tab's account: a place in that tab's history, so `⌃o` comes back.
+ */
+export function showTermInGlossary(target: TermTarget): Promise<void> {
+  return showInGlossary(target);
+}
+
+/** Whether Delete term can open on the term `target` names, on its row in the glossary, or why not. */
+export function termDeleteReady(target: TermTarget): true | string {
+  return deleteReady(target);
+}
+
+/** Whether a term's menu lists Delete term: in the glossary's tab. */
+export function termDeleteListed(): boolean {
+  return deleteListed();
+}
+
+/** Opens Delete term on the term `target` names, which deletes it once confirmed. */
+export function deleteTerm(target: TermTarget): void {
+  openDelete(target);
+}
+
+/** `g l`: whether the glossary of the repo of the tab on screen can be shown, or why not. */
+export function glossaryShowReady(): true | string {
+  return canShowGlossary();
+}
+
+/** `g l`: shows the glossary of the repo of the tab on screen, in its tab. */
+export function showGlossary(): Promise<void> {
+  return showGlossaryTab();
+}
+
+/** Whether the glossary's keys can move the keyboard between its terms, or why not. */
+export function glossaryMoveReady(): true | string {
+  return canMove();
+}
+
+/** Moves the keyboard `by` terms in the glossary on screen, or a page of them (`page`). */
+export function moveInGlossary(by: number | 'pageDown' | 'pageUp'): void {
+  if (by === 'pageDown') move(pageRows());
+  else if (by === 'pageUp') move(-pageRows());
+  else move(by);
+}
+
+/** Moves the keyboard to the glossary's first term, or its last. */
+export function moveToGlossaryEnd(end: 'first' | 'last'): void {
+  moveToEnd(end);
+}
+
+/** `l` and `h` in the glossary: whether the row `target` names would expand, or collapse. */
+export function glossaryTurnReady(target: TermTarget, open: boolean): true | string {
+  return turnReady(target, open);
+}
+
+/** `l` and `h` in the glossary: expands the row `target` names, or collapses it. */
+export function turnGlossaryRow(target: TermTarget, open: boolean): void {
+  turnRow(target, open);
+}
+
+/** Whether the glossary's field is there for `/` to go to, or why not. */
+export function glossaryFilterReady(): true | string {
+  return canFilter();
+}
+
+/** `/` in the glossary: to its field. */
+export function filterGlossary(): void {
+  focusFilter();
+}
+
+/** Whether the glossary has a filter for Clear filter to empty, or why not. */
+export function glossaryClearReady(): true | string {
+  return canClearFilter();
+}
+
+/** Empties the glossary's filter. */
+export function clearGlossaryFilter(): void {
+  clearFilter();
+}
+
+/** Whether a term in the glossary has a suggestion for Next suggestion, or why not. */
+export function nextSuggestionReady(): true | string {
+  return canNextSuggestion();
+}
+
+/** Expands the next term in the glossary that has a suggestion, and lands on it. */
+export function goToNextSuggestion(): void {
+  nextSuggestion();
 }

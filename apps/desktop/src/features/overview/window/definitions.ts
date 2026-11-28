@@ -179,7 +179,6 @@ export function definitionsOf(
   const marked: ShownTerm[] = [];
   const rest: ShownTerm[] = [];
   for (const term of shown.values()) (term.tag === undefined ? rest : marked).push(term);
-  const byName = (a: ShownTerm, b: ShownTerm) => COLLATOR.compare(a.name, b.name);
   marked.sort(byName);
   rest.sort(byName);
 
@@ -189,19 +188,7 @@ export function definitionsOf(
       if (own) return own;
       // A term the text links that only the repository's definitions hold.
       const stored = store && storedTerm(store, key);
-      if (!stored) return undefined;
-      return {
-        key,
-        name: stored.term,
-        source: 'store',
-        blocks: stored.blocks,
-        tag: undefined,
-        before: undefined,
-        stored,
-        byline: bylineOf(stored),
-        own: undefined,
-        ignored: ignoredBy(ignored, namesOf({ key, name: stored.term, stored })),
-      };
+      return stored && storedShown(stored, ignored, key);
     },
     marked,
     rest,
@@ -209,6 +196,30 @@ export function definitionsOf(
     changed: counted(marked, 'changed'),
     terms,
     subject,
+  };
+}
+
+/**
+ * What shows for `stored`, a term only the repository's definitions hold, as the overview's text
+ * names it by `key`, or as their own list does, by its own key: their definition, with who it's by,
+ * and no tag; plain text where the reader ignores it by any name it goes by, in `ignored`.
+ */
+export function storedShown(
+  stored: StoredTerm,
+  ignored: ReadonlySet<string>,
+  key: string = stored.key,
+): ShownTerm {
+  return {
+    key,
+    name: stored.term,
+    source: 'store',
+    blocks: stored.blocks,
+    tag: undefined,
+    before: undefined,
+    stored,
+    byline: bylineOf(stored),
+    own: undefined,
+    ignored: ignoredBy(ignored, namesOf({ key, name: stored.term, stored })),
   };
 }
 
@@ -231,6 +242,11 @@ export function glossaryOf(blocks: readonly OverviewBlock[]): Definition[] {
 
 /** The order of a glossary's terms, by name: the overview's glossary's own. */
 const COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/** The order of two terms in a glossary: by name, as the overview's glossary orders its own. */
+export function byName(a: Pick<ShownTerm, 'name'>, b: Pick<ShownTerm, 'name'>): number {
+  return COLLATOR.compare(a.name, b.name);
+}
 
 /** Whether a pull request in `state` can still change the repo's definitions: open or a draft. */
 export function isOpen(state: PullState): boolean {

@@ -18,8 +18,8 @@ export function stripViewId(tab: Tab): string {
  * How the strip draws `tab`, given what main said of each view, by id: a pull request's by the
  * pull request its view shows, a run's top layer's as the header names it, with its view still
  * opening until its title arrives, unless main has said it can't be shown or isn't opening it yet. A
- * stack's tab says how many layers it has. A pull request's or a merge queue's tab is `refreshing`
- * while it's read again, as the reader asked.
+ * stack's tab says how many layers it has. A pull request's, a merge queue's or a glossary's tab is
+ * `refreshing` while it's read again, as the reader asked.
  */
 export function stripTab(
   tab: Tab,
@@ -51,6 +51,8 @@ export function stripTab(
       return { kind: tab.kind, id: tab.id };
     case 'queue':
       return { kind: 'queue', id: tab.id, repo: tab.repo, branch: tab.branch, ...turning };
+    case 'glossary':
+      return { kind: 'glossary', id: tab.id, repo: tab.repo, ...turning };
     default:
       tab satisfies never;
       throw new Error(`A tab of an unknown kind: ${JSON.stringify(tab)}.`);

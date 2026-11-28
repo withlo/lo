@@ -1,5 +1,5 @@
-// What a term's switches act on, in the overview on screen: the term a target names, by any name it
-// goes by, in the pull request's repo; whether each switch is on for it; and turning one, with focus
+// What a term's switches act on, in the overview on screen or the repo's glossary's tab: the term a
+// target names, by any name it goes by, in the repo it's read in; whether each switch is on for it; and turning one, with focus
 // handed on from the term it was on, where that term goes: a use of it in the text turns to plain
 // words, so its block takes focus, or the overview itself where the pointer put focus on the term;
 // and its row leaves the list for the Ignored group, or comes back, so focus follows it to the
@@ -13,9 +13,8 @@ import { blockOf, focusTargetOf, termAt, type TermAt } from '@lo/ui/overview';
 import { activeTab } from '../../tab/window/shared.ts';
 import { namesOf, type TermNames } from './definitions.ts';
 import { drawnIn } from './follow.ts';
-import { definitionsNow } from './hooks.ts';
+import { termHere } from './here.ts';
 import { ignoring, isIgnored, stopIgnoring, turnIgnored, type IgnoredWhere } from './ignored.ts';
-import { repoOf } from './sections.ts';
 
 /** A term a switch acts on: the names it goes by, and the repo it's read in. */
 interface TermNow {
@@ -24,14 +23,12 @@ interface TermNow {
 }
 
 /**
- * The term `target` names in the overview of the pull request on screen, or why there's none to
+ * The term `target` names in the overview on screen or the glossary's tab, or why there's none to
  * act on: no words, since a term's switches are only where a term is.
  */
 function termNow(target: TermTarget): TermNow | string {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return '';
-  const term = definitionsNow(tab)?.of(target.term);
-  return term ? { names: namesOf(term), repo: repoOf(tab) } : '';
+  const found = termHere(target.term);
+  return found ? { names: namesOf(found.term), repo: found.repo } : '';
 }
 
 /** Whether a term's switches can act on `target`, or why not. */

@@ -550,14 +550,18 @@ export function useRun(id: string): Run | undefined {
   return useStore(tabsStore, (state) => runIn(state.tabs, id));
 }
 
+/** The tab open that holds view `id`, if one does. */
+export function tabHolding(id: string): Tab | undefined {
+  return tabsStore.getState().tabs.find((tab) => viewIds([tab]).includes(id));
+}
+
 /**
  * Shows the tab that holds view `id`, as a click on it in the strip does, for what opens in it to
  * be seen: settled once main has done so, or at once where it's on screen or no tab holds it.
  */
 export async function showTabOf(id: string): Promise<void> {
-  const { tabs, active } = tabsStore.getState();
-  const held = tabs.find((tab) => viewIds([tab]).includes(id));
-  if (!held || held.id === active) return;
+  const held = tabHolding(id);
+  if (!held || held.id === tabsStore.getState().active) return;
   await main().select({ id: held.id });
 }
 

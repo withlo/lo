@@ -1,6 +1,7 @@
 // The reader's refresh: `⌘R` or `F5` reads what the tab on screen shows from GitHub again, at once. Main
 // reads a pull request's tab's pull request and all it shows of it, what its middle views on
-// screen show first, and a merge queue's tab's queue. The tab's mark in the strip turns until
+// screen show first, a merge queue's tab's queue, and a glossary's tab the repository's
+// definitions. The tab's mark in the strip turns until
 // that's in, and for 400 ms at least, so a quick answer still shows it; asking again meanwhile asks
 // nothing more. Nothing here draws.
 
@@ -42,6 +43,7 @@ export function refreshable(): true | string {
       return true;
     }
     case 'queue':
+    case 'glossary':
       return true;
     case 'recent':
     case 'settings':

@@ -189,6 +189,11 @@ export interface OverviewTerms {
    * while nothing has.
    */
   readonly problem?: ((key: string) => ReactNode) | undefined;
+  /**
+   * What the Glossary section says after its terms, before the Ignored group: how many terms the
+   * repo's glossary holds, and the way to it.
+   */
+  readonly foot?: ReactNode;
 }
 
 /** What marks a term the reader can act on, in the text or as a glossary's row: its key. */

@@ -33,6 +33,13 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Find…                  | `⌘F` (macOS only) | In `diff` and `file`                                                                                    | `diff.find`              |
 | Next match             | `n`               | Vim's own key, in code views                                                                            | `diff.nextMatch`         |
 | Previous match         | `N`               | Vim's own key, in code views                                                                            | `diff.previousMatch`     |
+| Glossary               | `g l`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `glossary.show`          |
+| Next term              | `j`, `↓`          | In `glossary`                                                                                           | `glossary.down`          |
+| Previous term          | `k`, `↑`          | In `glossary`                                                                                           | `glossary.up`            |
+| First term             | `g g`, `Home`     | In `glossary`                                                                                           | `glossary.top`           |
+| Last term              | `G`, `End`        | In `glossary`                                                                                           | `glossary.bottom`        |
+| Page down              | `PgDn`            | In `glossary`                                                                                           | `glossary.pageDown`      |
+| Page up                | `PgUp`            | In `glossary`                                                                                           | `glossary.pageUp`        |
 | Go to view             | `Esc`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `keys.escape`            |
 | Back                   | `⌃o`              | Anywhere but `box`                                                                                      | `keys.back`              |
 | Forward                | `⌃i`              | Anywhere but `box`                                                                                      | `keys.forward`           |
@@ -76,23 +83,30 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 
 ## Review
 
-| Command                  | Keys                                                           | Where                                                                                  | ID                    |
-| ------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------- |
-| Mark viewed              | `e`                                                            | In `diff`; in code views, only in normal mode                                          | `diff.markViewed`     |
-| Approve and ship…        | `⌘⇧⏎`                                                          | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `merge.ship`          |
-| Go to glossary           | None: its control or the command palette                       | In `overview`                                                                          | `overview.goGlossary` |
-| Submit review…           | `⌘⏎`                                                           | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `review.submit`       |
-| Convert to GitHub stack… | `g S`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.convert`      |
-| Edit term…               | `i`                                                            | In `overview`                                                                          | `terms.edit`          |
-| Lock term                | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.lock`          |
-| Unlock term              | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.unlock`        |
-| Accept suggestion        | `a`                                                            | In `overview`; only on a row                                                           | `terms.accept`        |
-| Dismiss suggestion       | `x`                                                            | In `overview`; only on a row                                                           | `terms.dismiss`       |
-| Show history             | None: its control, its right-click menu or the command palette | In `overview`                                                                          | `terms.history`       |
-| Expand term              | `⏎`                                                            | In `overview`; only on a row                                                           | `terms.expand`        |
-| Ignore in this repo      | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.ignoreHere`    |
-| Ignore in every repo     | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.ignoreAll`     |
-| Mark viewed              | `e`                                                            | In `tree`                                                                              | `tree.markViewed`     |
+| Command                  | Keys                                                           | Where                                                                                  | ID                        |
+| ------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------- |
+| Mark viewed              | `e`                                                            | In `diff`; in code views, only in normal mode                                          | `diff.markViewed`         |
+| Expand term              | `l`, `→`                                                       | In `glossary`; only on a row                                                           | `glossary.open`           |
+| Collapse term            | `h`, `←`                                                       | In `glossary`; only on a row                                                           | `glossary.close`          |
+| Filter terms…            | `/`, `⌘F`                                                      | In `glossary`                                                                          | `glossary.filter`         |
+| Clear filter             | `⌘⌫`                                                           | In `glossary`                                                                          | `glossary.clearFilter`    |
+| Next suggestion          | None: its control or the command palette                       | In `glossary`                                                                          | `glossary.nextSuggestion` |
+| Approve and ship…        | `⌘⇧⏎`                                                          | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `merge.ship`              |
+| Go to glossary           | None: its control or the command palette                       | In `overview`                                                                          | `overview.goGlossary`     |
+| Submit review…           | `⌘⏎`                                                           | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `review.submit`           |
+| Convert to GitHub stack… | `g S`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.convert`          |
+| Edit term…               | `i`                                                            | In `overview` and `glossary`                                                           | `terms.edit`              |
+| Lock term                | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.lock`              |
+| Unlock term              | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.unlock`            |
+| Accept suggestion        | `a`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.accept`            |
+| Dismiss suggestion       | `x`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.dismiss`           |
+| Show history             | None: its control, its right-click menu or the command palette | In `overview`                                                                          | `terms.history`           |
+| Expand term              | `⏎`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.expand`            |
+| Show in glossary         | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.inGlossary`        |
+| Ignore in this repo      | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.ignoreHere`        |
+| Ignore in every repo     | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.ignoreAll`         |
+| Delete term…             | `d d`                                                          | In `glossary`; only on a row                                                           | `terms.remove`            |
+| Mark viewed              | `e`                                                            | In `tree`                                                                              | `tree.markViewed`         |
 
 ## Comments
 
@@ -380,6 +394,7 @@ it beats the key for the scope, so `z a` collapses the thread it's on, and the f
 | `references` | Named by `code`.                                                                      |
 | `threads`    | Named by `comments`.                                                                  |
 | `thread`     | Named by `comments`.                                                                  |
+| `glossary`   | Named by `glossary`.                                                                  |
 | `merge`      | Named by `merge`.                                                                     |
 | `commit`     | Named by `merge`.                                                                     |
 | `recent`     | Named by `open`.                                                                      |

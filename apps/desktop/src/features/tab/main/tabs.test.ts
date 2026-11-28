@@ -40,16 +40,25 @@ const fd = { kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 2212 } as const
 const bat = { kind: 'pull', owner: 'sharkdp', repo: 'bat', number: 7 } as const;
 const lo = { kind: 'pull', owner: 'withlo', repo: 'lo', number: 1 } as const;
 
-/** A tab as a short name: `fd#2212`, `settings`, `recent` or `fd queue main as tess`. */
+/**
+ * A tab as a short name: `fd#2212`, `settings`, `recent`, `fd queue main as tess` or `fd glossary
+ * as tess`.
+ */
 function nameOf(tab: Tab): string {
   if (tab.kind === 'pull') return `${tab.repo}#${tab.number}`;
   if (tab.kind === 'queue') return `${tab.repo} queue ${tab.branch} as ${tab.login}`;
+  if (tab.kind === 'glossary') return `${tab.repo} glossary as ${tab.login}`;
   return tab.kind;
 }
 
 /** fd's merge queues for `branch`, as `login` reads them. */
 function queue(branch: string, login = 'tess') {
   return { kind: 'queue', owner: 'sharkdp', repo: 'fd', branch, login } as const;
+}
+
+/** fd's glossary, as `login` reads it. */
+function glossary(login = 'tess') {
+  return { kind: 'glossary', owner: 'sharkdp', repo: 'fd', login } as const;
 }
 
 /** Each tab's short name, the one on screen starred. */
@@ -485,6 +494,95 @@ describe('a repository’s merge queues', () => {
     expect(() => insert(['c', 0, 'queue', 'sharkdp', 'fd', 1, 'tess', 'main'])).toThrow(refused);
     expect(() => insert(['d', 0, 'pull', 'sharkdp', 'fd', 1, null, 'main'])).toThrow(refused);
     expect(() => insert(['e', 0, 'settings', 'sharkdp', 'fd', null, null, null])).toThrow(refused);
+  });
+});
+
+describe('a repository’s glossary', () => {
+  it('opens in one tab for each repository and account, shown again when it’s open', () => {
+    const { tabs } = tabsOn(database());
+    expect(tabs.open(glossary())).toBe('t1');
+    tabs.open(fd);
+    expect(tabs.open({ ...glossary('TESS'), owner: 'SharkDP' })).toBe('t1');
+    expect(tabs.list().active).toBe('t1');
+    expect(tabs.open(glossary('ravi'))).toBe('t3');
+    tabs.open(queue('main'));
+    expect(names(tabs.list())).toEqual([
+      'fd glossary as tess',
+      'fd#2212',
+      'fd glossary as ravi',
+      '*fd queue main as tess',
+    ]);
+  });
+
+  it('comes back after a restart, read back as carefully as any outside value', () => {
+    const on = database();
+    const before = tabsOn(on).tabs;
+    before.open(fd);
+    before.open(glossary());
+    const after = tabsOn(on).tabs;
+    expect(after.list()).toEqual(before.list());
+    expect(names(after.list())).toEqual(['fd#2212', '*fd glossary as tess']);
+
+    const insert = on.prepare(
+      'INSERT INTO tab_tabs (id, position, kind, owner, repo, active, login) VALUES (?, ?, ?, ?, ?, 0, ?)',
+    );
+    insert.run('login', 5, 'glossary', 'sharkdp', 'fd', 'not a login!');
+    insert.run('repo', 6, 'glossary', 'sharkdp', '..', 'tess');
+    const logged: string[] = [];
+    const again = createTabs({ database: on, changed: () => {}, log: (line) => logged.push(line) });
+    expect(names(again.list())).toEqual(['fd#2212', '*fd glossary as tess']);
+    expect(logged).toHaveLength(2);
+  });
+
+  it('needs its account kept, and keeps no pull request or branch', () => {
+    const on = database();
+    const insert = (values: (string | number | null)[]) =>
+      on
+        .prepare(
+          'INSERT INTO tab_tabs (id, position, kind, owner, repo, number, login, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(...values);
+    const refused = 'CHECK constraint failed';
+    expect(() => insert(['a', 0, 'glossary', 'sharkdp', 'fd', null, null, null])).toThrow(refused);
+    expect(() => insert(['b', 0, 'glossary', 'sharkdp', 'fd', 1, 'tess', null])).toThrow(refused);
+    expect(() => insert(['c', 0, 'glossary', 'sharkdp', 'fd', null, 'tess', 'main'])).toThrow(
+      refused,
+    );
+    expect(() => insert(['d', 0, 'glossary', null, null, null, 'tess', null])).toThrow(refused);
+  });
+});
+
+describe('the migration that adds glossaries’ tabs', () => {
+  it('keeps every tab kept before it as it was', () => {
+    const before = Object.fromEntries(
+      // Those before it, and none after.
+      Object.entries(migrations).filter(([path]) => /\/00[1-5]-[^/]+\.sql$/.test(path)),
+    );
+    const on = openDatabase(':memory:');
+    migrate(on, before);
+    const insert = on.prepare(
+      'INSERT INTO tab_tabs (id, position, kind, owner, repo, number, title, state, active, login, repository, layer, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    insert.run(
+      'fd',
+      0,
+      'pull',
+      'sharkdp',
+      'fd',
+      2212,
+      'Honor jemalloc',
+      'open',
+      0,
+      'tess',
+      'sharkdp/fd',
+      2213,
+      null,
+    );
+    insert.run('s', 1, 'settings', null, null, null, null, null, 0, null, null, null, null);
+    insert.run('q', 2, 'queue', 'sharkdp', 'fd', null, null, null, 1, 'tess', null, null, 'main');
+    const rows = on.prepare('SELECT * FROM tab_tabs ORDER BY position').all();
+    migrate(on, migrations);
+    expect(on.prepare('SELECT * FROM tab_tabs ORDER BY position').all()).toEqual(rows);
   });
 });
 

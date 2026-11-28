@@ -96,7 +96,9 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
         expand={expands ? { command: commands.expand, target: rowTarget(own.key) } : undefined}
         expanded={expands && terms?.expanded?.(own.key) === true}
         details={
-          expands && shown.details ? detailsOf(own.key, shown, shown.details, commands) : undefined
+          expands && shown.details
+            ? termDetails(own.key, shown, shown.details, commands)
+            : undefined
         }
         problem={place === 'list' ? terms?.problem?.(own.key) : undefined}
         stop
@@ -132,6 +134,9 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
           {rest.map(listed)}
         </div>
       )}
+      {terms?.foot !== undefined && terms.foot !== null && (
+        <div className="lo-glossary__foot">{terms.foot}</div>
+      )}
       <Collapse open={ignored.length > 0}>
         {ignored.length > 0 && (
           <IgnoredGroup count={ignored.length}>
@@ -149,10 +154,28 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
 
 /**
  * The Ignored group: a fold's row, "Ignored" and how many, which opens and closes the rows of the
- * terms the reader ignores under it. It's closed whenever it's drawn anew.
+ * terms the reader ignores under it. It's closed whenever it's drawn anew, unless its caller keeps
+ * whether it's `open`, as a list whose keyboard reaches its rows only while it's open does, told
+ * each time its row turns it (`onOpenChange`).
  */
-function IgnoredGroup({ count, children }: { count: number; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function IgnoredGroup({
+  count,
+  open: kept,
+  onOpenChange,
+  children,
+}: {
+  count: number;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  children: ReactNode;
+}) {
+  const [own, setOwn] = useState(false);
+  const open = kept ?? own;
+  const setOpen = (turn: (was: boolean) => boolean) => {
+    const next = turn(open);
+    setOwn(next);
+    onOpenChange?.(next);
+  };
   const held = useId();
   return (
     <div className="lo-glossary__ignored" {...{ [IGNORED_ATTRIBUTE]: '' }}>
@@ -187,10 +210,11 @@ function rowTarget(key: string): TermTarget {
 }
 
 /**
- * What the row of a term the repo's definitions hold shows expanded: who its definition is by, its
- * lock, its other names, its suggestions and its earlier definitions, each with who it's by.
+ * What the row of `key`, a term the repo's definitions hold, shows expanded: who its definition is
+ * by, its lock, its other names, its suggestions, each with Accept and Dismiss as `commands` name
+ * them, and its earlier definitions, each with who it's by.
  */
-function detailsOf(
+export function termDetails(
   key: string,
   shown: TermShown,
   details: TermShownDetails,
@@ -225,7 +249,7 @@ function detailsOf(
 }
 
 /** A definition the repo's definitions hold, one paragraph, as words that run on from a tag. */
-function Opening({ blocks }: { blocks: readonly OverviewBlock[] }) {
+export function Opening({ blocks }: { blocks: readonly OverviewBlock[] }) {
   const [first] = blocks;
   return first?.kind === 'paragraph' ? <MarkdownInlines<Overview> nodes={first.children} /> : null;
 }
