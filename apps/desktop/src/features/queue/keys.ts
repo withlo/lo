@@ -8,8 +8,9 @@
 // confirmed; `a` turns auto-merge off at once for one waiting to join, and for one that left the
 // queue opens its tab and asks to turn auto-merge on there, as `a` in its merge panel does.
 //
-// Each has a control where its target is drawn: a row's buttons and its `⋯` menu, the hints in the
-// queue's status bar, the branch switch in its header, and the merge panel's button for the queue.
+// Each has a control where its target is drawn: a row's menu, from a right-click or its `⋯`, for
+// what changes the row, the hints in the queue's status bar for moving, opening and GitHub, the
+// branch switch in its header, and the merge panel's button for the queue.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -59,7 +60,6 @@ export default defineCommands(
     /** Removes the entry the keyboard is on, or the one right-clicked, from the queue, once confirmed. */
     remove: {
       label: 'Remove from merge queue…',
-      control: 'Remove… on a row of the merge queue',
       group: 'Merge',
       keys: ['x'],
       targets: ['row'],
@@ -73,7 +73,6 @@ export default defineCommands(
      */
     jump: {
       label: 'Move to front…',
-      control: 'Move to front… on a row of the merge queue',
       group: 'Merge',
       keys: ['J'],
       targets: ['row'],
@@ -87,7 +86,6 @@ export default defineCommands(
      */
     autoMerge: {
       label: 'Turn off auto-merge',
-      control: 'Turn off auto-merge on a row waiting to join the merge queue',
       group: 'Merge',
       keys: ['a'],
       targets: ['row'],

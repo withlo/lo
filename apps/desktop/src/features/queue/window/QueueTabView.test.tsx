@@ -2,8 +2,8 @@
 // A merge queue's tab, drawn from what main said of it: the queue's settings and the branches it
 // can show, its entries with those tested together grouped, those waiting to join, those Lo saw
 // leave with why, and what stands in for the queue when the branch has none, a read failed, or
-// GitHub left part of it out; each row's actions, its `⋯`, and what went wrong under it; and the
-// status bar's hints, which run what they name.
+// GitHub left part of it out; each row's `⋯`, what's at work in its place, and what went wrong
+// under it; and the status bar's hints, which run what they name.
 
 import { holdRegistry, menuSections, type Registry } from '@lo/ui/commands';
 import { act } from 'react';
@@ -369,51 +369,46 @@ describe('a merge queue’s tab', () => {
 });
 
 describe('a row’s actions', () => {
-  it('has each row’s actions, a move to the front only behind the front, and a `⋯` on every row', () => {
+  it('has a shy `⋯` at every row’s end, and none of the row’s actions as buttons of its own', () => {
     act(() => showQueue(stateOf(QUEUE)));
     const host = render();
-    expect(buttonsIn(host, 'queued-150')).toEqual(['Remove…', 'More actions for #150']);
-    expect(buttonsIn(host, 'queued-151')).toEqual([
-      'Move to front…',
-      'Remove…',
-      'More actions for #151',
-    ]);
-    expect(buttonsIn(host, 'waiting-153')).toEqual([
-      'Turn off auto-merge',
-      'More actions for #153',
-    ]);
-    expect(buttonsIn(host, 'left-149')).toEqual(['More actions for #149']);
+    for (const [key, number] of [
+      ['queued-150', 150],
+      ['queued-151', 151],
+      ['waiting-153', 153],
+      ['left-149', 149],
+    ] as const) {
+      expect(buttonsIn(host, key)).toEqual([`More actions for #${number}`]);
+      const more = host.querySelector(`[data-key="${key}"] button`);
+      // It shows on its row under the pointer, the keyboard's row, and with focus in it.
+      expect(more?.closest('.shy')).not.toBeNull();
+      expect(more?.closest('[data-shy-scope]')?.getAttribute('data-key')).toBe(key);
+    }
   });
 
-  it('offers a move to the front only to the repository’s admins', () => {
-    act(() => showQueue(stateOf({ ...QUEUE, admin: false })));
-    const host = render();
-    expect(buttonsIn(host, 'queued-151')).toEqual(['Remove…', 'More actions for #151']);
-  });
-
-  it('asks about a removal in the queue’s dialog', async () => {
+  it('asks about a removal from its menu in the queue’s dialog', async () => {
     act(() => showQueue(stateOf(QUEUE)));
-    const host = render();
-    act(() => buttonOf(host.querySelector('[data-key="queued-152"]'), 'Remove…')?.click());
+    render();
+    act(() => void registry.run('queue.remove', { kind: 'row', row: 'queued-152' }));
     expect(acting.getState().dialog?.sketch).toMatchObject({ kind: 'remove', number: 152 });
     await until(() => calls('queue.plan').length === 1);
     expect(calls('queue.plan')).toEqual([{ id: 'q', number: 152, kind: 'remove' }]);
   });
 
-  it('turns auto-merge off from a waiting row, its button busy meanwhile, and a toast says it went', async () => {
+  it('turns auto-merge off from a waiting row’s menu, saying so in place of its `⋯` meanwhile, and a toast says it went', async () => {
     let answer: ((acted: Acted) => void) | undefined;
     turningOff = () => new Promise((resolve) => (answer = resolve));
     act(() => showQueue(stateOf(QUEUE)));
     const host = render();
-    const off = () =>
-      buttonOf(host.querySelector('[data-key="waiting-153"]'), 'Turn off auto-merge');
-    act(() => off()?.click());
-    await until(() => off()?.getAttribute('aria-busy') === 'true');
+    const row = () => host.querySelector('[data-key="waiting-153"]');
+    act(() => void registry.run('queue.autoMerge', { kind: 'row', row: 'waiting-153' }));
     await until(() => calls('queue.autoMergeOff').length === 1);
     expect(calls('queue.autoMergeOff')).toEqual([{ id: 'q', number: 153 }]);
-    expect(off()?.textContent).toContain('Turning off…');
+    await until(() => row()?.textContent.includes('Turning off…') === true);
+    expect(buttonsIn(host, 'waiting-153')).toEqual([]);
     await act(async () => answer?.({ kind: 'autoMergeOff' }));
-    await until(() => off()?.getAttribute('aria-busy') === null);
+    await until(() => buttonsIn(host, 'waiting-153').length === 1);
+    expect(row()?.textContent).not.toContain('Turning off…');
     expect(notice()).toMatchObject({ title: 'Turned off auto-merge for #153', done: true });
   });
 
@@ -422,9 +417,7 @@ describe('a row’s actions', () => {
       Promise.resolve({ kind: 'refused', why: 'GitHub returned an error.', details: 'HTTP 502' });
     act(() => showQueue(stateOf(QUEUE)));
     const host = render();
-    act(() =>
-      buttonOf(host.querySelector('[data-key="waiting-153"]'), 'Turn off auto-merge')?.click(),
-    );
+    act(() => void registry.run('queue.autoMerge', { kind: 'row', row: 'waiting-153' }));
     await until(() => host.querySelector('[role="alert"]') !== null);
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Couldn’t turn off auto-merge');
@@ -477,18 +470,18 @@ describe('the status bar’s hints', () => {
     expect(dropTurns([false, false, false])).toEqual([3, 2, 1]);
   });
 
-  it('measures as one row: key chips first, then the dimmed hints from the right', () => {
-    // The row is 300 px wide; its hints take 420 with their chips, and each step given up saves 50.
+  it('measures as one row: key chips first, then the hints from the right', () => {
+    // The row is 200 px wide; its hints take 300 with their chips, and each step given up saves 50.
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
       configurable: true,
       get(this: HTMLElement) {
-        return measured(this) ? 300 : 0;
+        return measured(this) ? 200 : 0;
       },
     });
     Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
       configurable: true,
       get(this: HTMLElement) {
-        return measured(this) ? 420 - 50 * given(this) : 0;
+        return measured(this) ? 300 - 50 * given(this) : 0;
       },
     });
     onTestFinished(() => {
@@ -499,39 +492,29 @@ describe('the status bar’s hints', () => {
     act(() => focusedRows.set(TAB.id, 'waiting-153'));
     const host = render();
     const row = host.querySelector<HTMLElement>('footer .give-up')!;
-    expect(row.getAttribute('data-gave-up')).toBe('keys drop1 drop2');
-    // Move to front and Remove, dimmed on a pull request waiting to join, go first.
+    expect(row.getAttribute('data-gave-up')).toBe('keys drop1');
     const going = (turn: string) => row.querySelector(`[data-gives="${turn}"]`)?.textContent;
-    expect(going('drop1')).toContain('Move to front…');
-    expect(going('drop2')).toContain('Remove…');
-    expect(going('drop3')).toContain('Open on GitHub');
+    expect(going('drop1')).toContain('Open on GitHub');
+    expect(going('drop2')).toContain('Open');
   });
 
-  it('names the keys for the row the keyboard is on, each dimmed with why it can’t run', () => {
+  it('names the keys that move, open and go to GitHub, and leaves what changes a row to its menu', () => {
     act(() => showQueue(stateOf(QUEUE)));
     act(() => focusedRows.set(TAB.id, 'waiting-153'));
     const host = render();
-    const labels = hints(host).map(([label]) => label);
-    expect(labels).toEqual([
-      'Next',
-      'Previous',
-      'Open',
-      'Remove…',
-      'Move to front…',
-      'Turn off auto-merge',
-      'Open on GitHub',
+    expect(hints(host)).toEqual([
+      ['Next', null],
+      ['Previous', null],
+      ['Open', null],
+      ['Open on GitHub', null],
     ]);
-    const dimmed = Object.fromEntries(hints(host));
-    expect(dimmed['Remove…']).toBe('#153 is waiting to join');
-    expect(dimmed['Move to front…']).toBe('#153 is waiting to join');
-    expect(dimmed['Turn off auto-merge']).toBeNull();
   });
 
-  it('offers to turn auto-merge on for one that left', () => {
+  it('names the row’s menu’s auto-merge by what it does, as turning it on for one that left', () => {
     act(() => showQueue(stateOf(QUEUE)));
-    act(() => focusedRows.set(TAB.id, 'left-154'));
-    const host = render();
-    expect(hints(host).map(([label]) => label)).toContain('Turn on auto-merge…');
+    render();
+    expect(named('waiting-153')).toBe('Turn off auto-merge');
+    expect(named('left-154')).toBe('Turn on auto-merge…');
   });
 
   it('runs what it names', () => {
@@ -542,6 +525,13 @@ describe('the status bar’s hints', () => {
     expect(focusedRows.get(TAB.id)).toBe('queued-151');
   });
 });
+
+/** What row `row`'s menu names its auto-merge. */
+function named(row: string): string | undefined {
+  return menuSections(registry, { kind: 'row', row })
+    .flat()
+    .find(({ id }) => id === 'queue.autoMerge')?.label;
+}
 
 /** The commands a right-click on row `row` lists. */
 function listed(row: string): string[] {

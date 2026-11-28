@@ -224,15 +224,13 @@ describe('QueueTable', () => {
     expect(row(host, '4810').hasAttribute('data-focused')).toBe(false);
   });
 
-  it('shows a row’s actions on the keyboard’s row, and on one under the pointer or with focus in it', () => {
-    const host = render(<QueueTable label="Merge queue for main" items={items} />);
+  it('is the scope its row’s `⋯` shows in: the keyboard’s row, and one under the pointer or with focus in it', () => {
+    const host = render(<QueueTable label="Merge queue for main" items={items} focused="4806" />);
+    // Each row's end is drawn: what's in it, a shy `⋯`, shows by its row.
     const actions = row(host, '4810').querySelectorAll('[role="gridcell"]')[5];
-    expect(actions?.className).toContain('invisible');
-    expect(actions?.className).toContain('group-hover/row:visible');
-    expect(actions?.className).toContain('group-focus-within/row:visible');
-    expect(actions?.className).toContain('group-data-focused/row:visible');
-    // A key chip in it shows on the keyboard's row alone.
-    expect(row(host, '4810').hasAttribute('data-key-scope')).toBe(true);
+    expect(actions?.className).not.toContain('invisible');
+    expect(row(host, '4810').hasAttribute('data-shy-scope')).toBe(true);
+    expect(row(host, '4806').hasAttribute('data-shy-scope')).toBe(true);
   });
 
   it('says how each entry stands, in words and in its color', () => {

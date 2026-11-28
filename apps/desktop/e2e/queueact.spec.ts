@@ -132,17 +132,23 @@ test('`J` moves a pull request to the front of the queue, and `x` takes one out,
 }) => {
   test.setTimeout(60_000);
   await openQueue(page);
-  // The front entry has nowhere to move.
+  // Each row's actions are in its menu, from its `⋯`: the front entry has nowhere to move.
+  const menu = page.getByRole('menu');
   const front = queue(page).locator(`[data-key="${first}"]`);
-  await expect(front.getByRole('button', { name: /Remove…/ })).toBeVisible();
-  await expect(front.getByRole('button', { name: /Move to front…/ })).toHaveCount(0);
-  await expect(
-    front.getByRole('button', { name: `More actions for #${pulls.queuedSlow1.number}` }),
-  ).toBeVisible();
+  await front
+    .getByRole('button', { name: `More actions for #${pulls.queuedSlow1.number}` })
+    .click();
+  await expect(menu.getByRole('menuitem', { name: /^Remove…/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Move to front…/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   await focus(page, second);
   const row = queue(page).locator(`[data-key="${second}"]`);
-  await expect(row.getByRole('button', { name: /Move to front…/ })).toBeVisible();
-  await expect(row.getByRole('button', { name: /Remove…/ })).toBeVisible();
+  await row.getByRole('button', { name: `More actions for #${pulls.queuedSlow2.number}` }).click();
+  await expect(menu.getByRole('menuitem', { name: /^Move to front…/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Remove…/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 
   await page.keyboard.press('Shift+J');
   await expect(dialog(page)).toContainText(`Move #${pulls.queuedSlow2.number} to front?`);

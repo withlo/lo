@@ -891,11 +891,12 @@ trust.
   `za` does. The lane is as wide empty as full, so no mark coming or going moves a line.
 - **Threads.** You can reply, resolve and unresolve from the thread's buttons, and edit or delete
   your own comments from each one's `⋯`, which shows on the comment under the pointer or the
-  keyboard. A right-click on the thread, or on one of your comments, opens the same menu, and the
-  keys do all of it. A key acts on the thread `]t` landed on, or the only thread on screen on the
-  cursor's line, or under the file's header; where there's more than one, Lo says to pick one with
-  `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after the
-  card between lines, whose buttons add the reply to your pending review or post it at once. `x`
+  keyboard. The thread's own `⋯`, at its head, shows the same way on the card under the pointer or
+  the keyboard. A right-click on the thread, or on one of your comments, opens the same menu, and
+  the keys do all of it. A key acts on the thread `]t` landed on, or the only thread on screen on
+  the cursor's line, or under the file's header; where there's more than one, Lo says to pick one
+  with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
+  the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
   resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. `i`
   opens a box with your newest comment's text, and saving it replaces the comment on GitHub. `dd`
   asks first, showing the comment's first line, whether it leaves your pending review and whether
@@ -1185,7 +1186,9 @@ chain that changed since never leaves `⏎` doing nothing.
   be removed"), time in the queue and estimated time to merge. The entries GitHub is testing
   together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are marked, and
   a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A branch with no
-  queue says its PRs merge on their own.
+  queue says its PRs merge on their own. What can be done to an entry, as removing it, is in its
+  menu, from a right-click or the `⋯` that shows on the row under the pointer or the keyboard, each
+  with its key; the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was

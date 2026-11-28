@@ -397,14 +397,22 @@
 .lo-diffhead__letter[data-change="modified"],
 .lo-diffhead__letter[data-change="typeChanged"] { color: var(--lo-change-modified); }
 .lo-diffhead__letter[data-change="renamed"] { color: var(--lo-change-renamed); }
-/* The ⋯ last: the header's menu, under it. */
+/*
+ * The ⋯ last: the header's menu, under it. Every file has one, so it's shy, as a repeated row's is:
+ * it keeps its room, and shows on the header under the pointer, either half of it (`is-hover`), the
+ * one the keyboard is on, and while its menu is open, coming and going in a Tint.
+ */
 .lo-diffhead__more {
   display: grid; place-items: center;
   width: 20px; height: 20px; padding: 0; border: 0;
   border-radius: var(--lo-r-xs);
   background: none; color: var(--lo-fg-subtle);
   cursor: default;
+  opacity: 0;
+  transition: opacity var(--lo-dur-fast) var(--lo-ease-out);
 }
+.lo-diffhead:is(:hover, .is-hover, .is-keyed) .lo-diffhead__more,
+.lo-diffhead__more[aria-expanded="true"] { opacity: 1; }
 .lo-diffhead__more:hover { background: var(--lo-hover); color: var(--lo-fg); }
 /*
  * The keyboard on a header: one ring around the whole band, its sides only at the band's ends. The
