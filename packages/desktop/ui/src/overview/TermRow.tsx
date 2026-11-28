@@ -26,6 +26,7 @@ import { EmptyState } from '../EmptyState.tsx';
 import { UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
+import { Tag } from '../Tag.tsx';
 import { Chevron } from './Chevron.tsx';
 import type { TermWriter } from './TermByline.tsx';
 import type { TermHint } from './TermCard.tsx';
@@ -58,6 +59,12 @@ export interface TermEarlier {
   definition: ReactNode;
   /** Who it was by: a `TermByline`. */
   byline: ReactNode;
+  /**
+   * It's the term's definition in the glossary now, which leads its history where neither the
+   * row's definition nor its Before is it: after an "In the glossary" tag, and not muted as an
+   * earlier one is.
+   */
+  now?: boolean | undefined;
 }
 
 /** What a term's row holds expanded, from the store. */
@@ -388,7 +395,14 @@ function Earlier({ earlier, capped }: { earlier: readonly TermEarlier[]; capped:
               tabIndex={first ? -1 : undefined}
               className="flex min-w-0 flex-col gap-4 rounded-xs"
             >
-              <div className="text-fg-muted read-comment">{entry.definition}</div>
+              <div className={`read-comment ${entry.now === true ? '' : 'text-fg-muted'}`}>
+                {entry.now === true && (
+                  <>
+                    <Tag>In the glossary</Tag>{' '}
+                  </>
+                )}
+                {entry.definition}
+              </div>
               {entry.byline}
             </div>
           );

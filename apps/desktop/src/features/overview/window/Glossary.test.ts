@@ -189,6 +189,7 @@ describe('what a term shows', () => {
     const details = shownOf(own, false, Date.parse(AT) + DAY, REPO).details;
     expect(details?.earlier.map((each) => each.key)).toEqual(['now', '1']);
     expect(details?.earlier[0]).toMatchObject({
+      now: true,
       blocks: changed.blocks,
       byline: { by: { login: 'ravi-k' }, written: 'agent', pull: { number: 264 }, when: '1 d ago' },
     });
@@ -197,5 +198,6 @@ describe('what a term shows', () => {
     // Where the row shows it, with its byline, the history is its earlier definitions alone.
     const shown = shownOf(term({ stored: changed }), false, 0, REPO).details;
     expect(shown?.earlier.map((each) => each.key)).toEqual(['1']);
+    expect(shown?.earlier[0]?.now).toBeUndefined();
   });
 });

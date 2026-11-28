@@ -18,28 +18,24 @@ let madeFor: Element | undefined;
 
 /**
  * The target of the term `found`, in `overview`, with the block it's in, if it's in one, and
- * whether it's on the term's row, as `row` says: on it wherever it's found in its row unless told.
+ * whether it's the term's row.
  */
-export function termTarget(
-  overview: DrawnOverview,
-  found: TermAt,
-  row: boolean = found.row,
-): TermTarget {
+export function termTarget(overview: DrawnOverview, found: TermAt): TermTarget {
   madeFor = found.element;
   const article = overview.scroller()?.querySelector('.lo-ov__article');
   const block = article ? blockOf(article, found.element) : undefined;
   const at = block && targetOf(overview, block);
   const target: TermTarget = { kind: 'term', term: found.key };
   if (at?.kind === 'block') target.block = at.block;
-  if (row) target.row = true;
+  if (found.row) target.row = true;
   return target;
 }
 
 /**
  * What a key acts on for focus on `active`, if it's a term's, in `overview`: a use of the term in
- * the text, or its row. On the row's term only is it on the row, for the row's keys, as `⏎`
- * expanding it: on a link or control in what the row holds, its own keys go on working, as `⏎`
- * following the link, while the menu key still opens the term's menu.
+ * the text, or its row, wherever focus is in it, so the menu key and the palette offer the row's
+ * commands. On the row's term only is a key on the row (`onTerm`), as `⏎` expanding it: on a link or
+ * control in what the row holds, `⏎` follows it.
  */
 export function termKeyTarget(
   overview: DrawnOverview,
@@ -47,7 +43,9 @@ export function termKeyTarget(
 ): TermTarget | undefined {
   const found = termAt(active);
   if (!found || !overview.root.contains(found.element)) return undefined;
-  return termTarget(overview, found, found.row && active?.matches(ROW_TERM) === true);
+  const target = termTarget(overview, found);
+  if (found.row && active?.matches(ROW_TERM) === true) target.onTerm = true;
+  return target;
 }
 
 /** A term's row's term, which `Tab` stops at in the row. */

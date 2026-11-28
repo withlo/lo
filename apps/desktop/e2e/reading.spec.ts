@@ -1393,6 +1393,11 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(history).toContainText('as change 1 wrote them.');
     await expect(history).not.toContainText('Earlier changes aren’t listed.');
     await expect(term).toHaveAttribute('aria-expanded', 'true');
+    // The menu key there opens the row's menu, as a right-click does.
+    await page.keyboard.press('Shift+F10');
+    await expect(menu.getByRole('menuitem', { name: /^Collapse term/ })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Show history/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
   });
 
   await test.step('a click on its term and ⏎ on it collapse and expand it, and its menu names which', async () => {

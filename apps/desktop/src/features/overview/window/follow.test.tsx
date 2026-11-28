@@ -307,7 +307,7 @@ describe('Tab', () => {
     expect(followName(overview, glossary)).toBe('Collapse term');
   });
 
-  it('is on a row for its keys from the row’s term, and not from a control in what it holds', () => {
+  it('is a row’s anywhere in it, but on the row for its keys only from its term', () => {
     const bucket: TermShown = {
       source: 'store',
       name: 'Bucket',
@@ -330,12 +330,13 @@ describe('Tab', () => {
     const more = [...glossary.querySelectorAll('button')].find((button) =>
       button.textContent.startsWith('Show 1 more'),
     )!;
-    expect(termKeyTarget(overview, term)).toMatchObject({ term: 'bucket', row: true });
-    // `⏎` there presses the control, as following the block does, and the menu key still opens
-    // the term's menu.
-    const target = termKeyTarget(overview, more);
-    expect(target).toMatchObject({ kind: 'term', term: 'bucket' });
-    expect(target).not.toHaveProperty('row');
+    const onTerm = termKeyTarget(overview, term)!;
+    expect(onTerm).toMatchObject({ term: 'bucket', row: true, onTerm: true });
+    // In what the row holds, `⏎` presses the control, as following the block does (`isOn`), while
+    // the menu key and the palette offer the row's commands, as a right-click there does.
+    const inRow = termKeyTarget(overview, more)!;
+    expect(inRow).toMatchObject({ kind: 'term', term: 'bucket', row: true });
+    expect(inRow).not.toHaveProperty('onTerm');
   });
 
   it('says so in a block with nothing in it to go to', () => {

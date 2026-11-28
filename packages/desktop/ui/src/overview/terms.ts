@@ -96,6 +96,8 @@ export interface TermShownDefinition {
   readonly blocks: readonly OverviewBlock[];
   /** Who it's by. */
   readonly byline: TermBylineFacts;
+  /** It's the term's definition in the glossary now, leading its history: see `TermEarlier`. */
+  readonly now?: boolean | undefined;
 }
 
 /** What a term's row holds expanded, from the repo's definitions, as `TermRow`'s `details` draws. */

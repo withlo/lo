@@ -241,6 +241,30 @@ describe('TermRow', () => {
     expect(history().textContent).toContain('Earlier changes aren’t listed.');
   });
 
+  it('leads its history with the glossary’s definition now, tagged and not muted as an earlier one', () => {
+    held();
+    const host = render(
+      <TermRow
+        term="bucket"
+        definition="A pool."
+        expanded
+        details={{
+          earlier: [
+            { key: 'now', definition: 'A pool now.', byline: byline('1 d ago'), now: true },
+            ...earlier(1),
+          ],
+        }}
+      />,
+    );
+    const [now, before] = [
+      ...[...host.querySelectorAll('[role="group"]')].at(-1)!.querySelectorAll('.read-comment'),
+    ];
+    expect(now?.textContent).toBe('In the glossary A pool now.');
+    expect(now?.classList.contains('text-fg-muted')).toBe(false);
+    expect(before?.textContent).toBe('Definition 0');
+    expect(before?.classList.contains('text-fg-muted')).toBe(true);
+  });
+
   it('gives focus in what it holds back to the term as it collapses', () => {
     held();
     const details: TermDetails = {

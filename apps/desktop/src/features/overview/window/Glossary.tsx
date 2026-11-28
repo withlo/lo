@@ -167,7 +167,12 @@ function detailsOf(
     earlier: shown
       ? earlier
       : [
-          { key: 'now', blocks: stored.blocks, byline: bylineFacts(stored, now, repository) },
+          {
+            key: 'now',
+            blocks: stored.blocks,
+            byline: bylineFacts(stored, now, repository),
+            now: true,
+          },
           ...earlier,
         ],
     capped: changes.length >= STORE_LIMITS.changes,

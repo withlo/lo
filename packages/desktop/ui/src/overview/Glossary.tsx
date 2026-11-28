@@ -200,6 +200,7 @@ function detailsOf(shown: TermShown, details: TermShownDetails): TermDetails {
       key: earlier.key,
       definition: <Opening blocks={earlier.blocks} />,
       byline: <TermByline {...earlier.byline} />,
+      now: earlier.now,
     })),
     capped: details.capped,
   };
