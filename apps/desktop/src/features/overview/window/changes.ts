@@ -351,8 +351,8 @@ function settle(
 /**
  * Says the term isn't as the reader saw it, as main found it (`now`, null where it was deleted).
  * Accept over a definition edited since is a conflict, under the row, whose action accepts over
- * theirs; Unlock over suggestions that came since asks again. A term or a suggestion gone, which
- * nothing brings back, is said in a toast.
+ * theirs, unless the suggestion is gone too; Unlock over suggestions that came since asks again. A
+ * term or a suggestion gone, which nothing brings back, is said in a toast.
  */
 function stale(
   tab: string,
@@ -362,7 +362,18 @@ function stale(
   now: TermNow | null,
 ): void {
   const title = CHANGE_FAILED[change.kind];
-  if (now !== null && change.kind === 'accept' && !sameDefinition(now.definition, change.base)) {
+  // The suggestion gone since wins: there's nothing left to accept over theirs.
+  const offered =
+    change.kind !== 'accept' ||
+    (now?.suggestions ?? []).some(
+      (each) => each.from === change.suggestion.from && each.at === change.suggestion.at,
+    );
+  if (
+    now !== null &&
+    change.kind === 'accept' &&
+    offered &&
+    !sameDefinition(now.definition, change.base)
+  ) {
     const { suggestion, base } = change;
     show(tab, key, {
       title,

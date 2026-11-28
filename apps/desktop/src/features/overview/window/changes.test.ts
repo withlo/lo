@@ -106,7 +106,7 @@ function given(locked: boolean, suggestions = locked, definition = OURS): void {
 const OURS = 'The tokens a tenant has.';
 const THEIRS = 'What a tenant spends from.';
 
-/** Bucket as main found it, edited meanwhile to {@link THEIRS}. */
+/** Bucket as main found it, edited meanwhile to {@link THEIRS}, its suggestions as they were. */
 const EDITED: TermNow = {
   term: 'bucket',
   definition: THEIRS,
@@ -115,6 +115,10 @@ const EDITED: TermNow = {
   by: { login: 'ravi-k' },
   from: 'lo',
   at: '2026-11-27T09:30:00Z',
+  suggestions: [
+    { from: 70, at: '2026-11-20T09:30:00Z' },
+    { from: 64, at: '2026-11-14T09:30:00Z' },
+  ],
 };
 
 /** Bucket's row, on screen, as the overview draws it. */
@@ -306,7 +310,18 @@ describe('a suggestion', () => {
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
   });
 
-  it('gone since is said in a toast, with nothing to try again', async () => {
+  it('gone since is said in a toast, with nothing to try again, even with the definition edited too', async () => {
+    given(true);
+    onScreen();
+    const gone = { ...EDITED, suggestions: [{ from: 64, at: '2026-11-14T09:30:00Z' }] };
+    answer = () => Promise.resolve({ kind: 'changed', term: gone });
+    runChange({ ...ROW, suggestion: 70 }, 'accept');
+    await landed();
+    expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
+    expect(said.notes).toEqual([['Couldn’t accept the suggestion', SUGGESTION_GONE]]);
+  });
+
+  it('dismissed since is said in a toast too', async () => {
     given(true);
     onScreen();
     answer = () => Promise.resolve({ kind: 'changed', term: { ...EDITED, definition: OURS } });

@@ -300,6 +300,11 @@ export interface TermNow {
   by: Account;
   from: Origin;
   at: string;
+  /**
+   * Its suggestions, by the pull request that offered each and when, as a change other than an
+   * edit found them (`overview.change`), which may name one gone since.
+   */
+  suggestions?: { from: number; at: string }[];
 }
 
 /**

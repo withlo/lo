@@ -537,9 +537,10 @@ describe('overview.change', () => {
       suggestion: { from: 70, at: AT },
       base: 'The tokens a tenant has.',
     } as const;
+    // With its suggestions, which say the one it accepts is gone.
     expect(makeChange(input({ change: gone }))).toMatchObject({
       kind: 'changed',
-      term: { term: 'bucket', definition: 'The tokens a tenant has.' },
+      term: { term: 'bucket', definition: 'The tokens a tenant has.', suggestions: [] },
     });
     expect(makeChange(input({ bytes: encoder.encode('{"format":1,"terms":{}}') }))).toEqual({
       kind: 'changed',

@@ -168,8 +168,12 @@ export function makeChange(input: ChangeInput): EditMade {
   switch (made.kind) {
     case 'same':
       return made;
-    case 'stale':
-      return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
+    case 'stale': {
+      const { term } = made;
+      if (term === undefined) return { kind: 'changed', term: null };
+      const suggestions = term.suggestions.map(({ from, at }) => ({ from, at }));
+      return { kind: 'changed', term: { ...termNow(term), suggestions } };
+    }
     case 'changed':
       return written(made.store);
     default:
