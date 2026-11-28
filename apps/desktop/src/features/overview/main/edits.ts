@@ -254,10 +254,15 @@ export class Edits {
         return { kind: 'again' };
       case 'unsure': {
         // GitHub says only that something went wrong, which it says of a ref that moved since it
-        // was read, and of its own failures: the ref says which.
+        // was read, and of its own failures, which may have moved it: the ref says which, and
+        // whether it holds this commit, or one after it, someone else's.
         let now: OverviewRef;
+        let after = false;
         try {
           now = await this.#ref(client, editing);
+          if (now.kind === 'commit' && now.sha !== commit && now.sha !== parent) {
+            after = await holds(client, repository, now.sha, commit);
+          }
         } catch (error) {
           this.#writes.log(`reading ${STORE_REF} after a move that went wrong: ${describe(error)}`);
           return done({ kind: 'unconfirmed', commit, details: detailsOf(move.said) ?? null });
@@ -266,6 +271,8 @@ export class Edits {
           this.#writes.stores.wrote(acting, repository, ours, written);
           return done({ kind: 'saved' });
         }
+        // Read whole, after the turn.
+        if (after) return done({ kind: 'saved' }, true);
         const still = now.kind === 'commit' ? now.sha === parent : parent === undefined;
         if (!still) return { kind: 'again' };
         this.#writes.log(`moving ${repository.toString()}'s ${STORE_REF}: ${move.said}`);
@@ -370,16 +377,13 @@ export class Edits {
     return done({ kind: 'refused', why, details: detailsOf(said) ?? null });
   }
 
+  /**
+   * What an error the attempt threw comes to: a failure, with its cause. Only a write GitHub
+   * refused is a refusal, which the attempt says itself: a read of the ref, its tree or its file
+   * refused or not found isn't one.
+   */
   #failed(editing: Editing, error: unknown, what: string): EditOutcome {
     this.#writes.log(`${what} in ${editing.repository.toString()}: ${describe(error)}`);
-    const refused = termsRefusal(error);
-    if (refused) {
-      if (refused.why === 'push') {
-        const acting = { kind: 'account', login: editing.login } as const;
-        this.#writes.stores.access(acting, editing.repository, false);
-      }
-      return { kind: 'refused', why: refused.why, details: detailsOf(refused.said) ?? null };
-    }
     const cause = githubCause(
       causeOf(error, { login: editing.login, owner: editing.repository.owner, now: this.#now() }),
     );

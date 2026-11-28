@@ -106,9 +106,10 @@ function termOf(store: Store, key: string): StoreTerm {
 
 /**
  * A person's edit of a term, in Lo: its definition and the other forms that name it, by the account
- * signed in, at a time. It's human-written, from `lo`, and the definition it replaces goes first
- * among the term's changes. A locked term takes it too: a lock only turns merged pull requests'
- * changes into suggestions.
+ * signed in, at a time. A new definition is human-written, from `lo`, and the one it replaces goes
+ * first among the term's changes; an edit of the other forms alone leaves the definition as it was,
+ * and whose. A locked term takes it too: a lock only turns merged pull requests' changes into
+ * suggestions.
  */
 export interface TermEdit {
   /** The term as written, which an edit never renames: what adds it back if it was deleted. */
@@ -169,7 +170,12 @@ export function editTerm(store: Store, key: string, base: EditBase, edit: TermEd
     from: 'lo',
     at: edit.at,
   };
-  const defined = current ? withDefinition(store, key, given) : withTerm(store, edit.term, given);
+  // An edit of the other forms alone leaves the definition as it is, and whose it is.
+  const defined = !current
+    ? withTerm(store, edit.term, given)
+    : sameDefinition(current.definition, text)
+      ? store
+      : withDefinition(store, key, given);
   const next = withAliases(defined, key, aliases);
   // The store's own rules, on the term alone: its definition, its forms, who and when.
   const alone: Store = {

@@ -335,6 +335,17 @@ describe('editing a term', () => {
     expect(read(storeText(store)).names).toEqual(store.names);
   });
 
+  test('changes only the other forms of an edit of them alone: the definition stays whose it was, with no change kept', () => {
+    const before = read(FULL).terms.get('bucket')!;
+    const store = edited(
+      editTerm(read(FULL), 'bucket', BASE, edit('The tokens  a tenant has to spend.', ['pail'])),
+    );
+    const bucket = store.terms.get('bucket')!;
+    expect(bucket).toEqual({ ...before, aliases: ['pail'] });
+    expect(store.names.get('pail')).toBe('bucket');
+    expect(store.names.has('buckets')).toBe(false);
+  });
+
   test('changes nothing where the store holds the edit already, but for runs of spaces, however it came to', () => {
     expect(
       editTerm(read(FULL), 'bucket', BASE, edit('The tokens  a tenant has to spend.', ['Buckets'])),

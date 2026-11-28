@@ -355,6 +355,21 @@ describe('an edit of a term', () => {
     tab.close();
   });
 
+  it('fails, with push access as it was, where a read of the definitions is refused', async () => {
+    const { github, first } = githubWithFirst();
+    const { edits, last, tab } = editsWith(github);
+    github.answer.set('rozed-dev/e2e/git/matching-refs/lo/terms', () =>
+      Response.json({ message: 'Resource not accessible by integration' }, { status: 403 }),
+    );
+    expect(await edits.edit('rozed-bot', E2E, bucketEdit('Mine.'))).toMatchObject({
+      kind: 'failed',
+    });
+    expect(github.written).toEqual([]);
+    expect(github.held('rozed-dev/e2e', TERMS)).toBe(first);
+    expect(last()).toMatchObject({ push: true });
+    tab.close();
+  });
+
   it('says a rule of the repository’s blocks it, in GitHub’s words behind Details', async () => {
     const { github } = githubWithFirst();
     const { edits } = editsWith(github);
@@ -430,6 +445,19 @@ describe('an edit of a term', () => {
       cause: { kind: 'timeout' },
       details: null,
     });
+  });
+
+  it('is saved where GitHub says only that something went wrong, and the ref holds a commit after it', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    github.answer.set('graphql MoveTerms', async () => {
+      // It moved, and someone else's edit of it came on it, before GitHub answered.
+      github.point('rozed-dev/e2e', TERMS, github.written.at(-1)?.sha ?? '', 'commit');
+      await theirs(github, { bucket: termOf('bucket', 'Later.') });
+      return Response.json({ data: { updateRefs: null }, errors: [{ message: WENT_WRONG }] });
+    });
+    expect(await edits.edit('rozed-bot', E2E, bucketEdit('Mine.'))).toEqual({ kind: 'saved' });
+    expect(github.paths().filter((path) => path === 'graphql MoveTerms')).toHaveLength(1);
   });
 
   it('fails where GitHub says only that something went wrong, and the ref stayed', async () => {

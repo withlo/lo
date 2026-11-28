@@ -34,7 +34,7 @@ import {
 } from '../contract.ts';
 import { jpeg } from '../test/images.ts';
 import { runJob } from '../test/jobs.ts';
-import { checkOverview, makeEdit, parseOverview, readDraft } from './index.ts';
+import runner, { checkOverview, makeEdit, parseOverview, readDraft } from './index.ts';
 
 const COMMIT = 'a'.repeat(40);
 const encoder = new TextEncoder();
@@ -423,6 +423,10 @@ describe('overview.edit', () => {
       at: AT,
     },
     ...rest,
+  });
+
+  it('is made ahead of main’s other jobs, since a save waits on it in the account’s turn', () => {
+    expect(runner.jobs.edit?.asked).toBe(true);
   });
 
   it('writes the edit as a person’s, from Lo, with what it replaced in its changes', () => {

@@ -70,6 +70,9 @@ export default defineRunner(contract, {
     run: (input) => makeEdit(input),
     // The store read, the edit made, and the store written and read again: 2 MiB of JSON, twice.
     limits: { deadline: 30_000 },
+    // A save the reader waits on, made inside the account's turn of writes, which holds its reads
+    // and writes until it's done: never behind main's other jobs.
+    asked: true,
   },
 });
 
