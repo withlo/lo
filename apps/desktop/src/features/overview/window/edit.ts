@@ -15,10 +15,11 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
 import { pullOf, type PullTab } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
-import type { DraftRead } from '../jobs.ts';
+import type { DraftRead, StoredTerm } from '../jobs.ts';
 import { main, overviewJobs } from './main.ts';
 import { storeReason } from './says.ts';
 import { failureOf, storedTerm, storeStates, terms, type RepoName, type Terms } from './terms.ts';
+import { workingOn } from './working.ts';
 
 /** The most characters a definition is written in: a sentence or two. */
 export const DEFINITION_LIMIT = 400;
@@ -194,9 +195,25 @@ export function charactersIn(text: string): number {
  * Why term `name`, by any name it goes by, of pull request's tab `tab`'s repository's definitions
  * can't be edited now, as `terms.edit` refuses: without an account, before they're read, where
  * there are none or they can't be read, for a term they don't hold, without push access, offline,
- * and while an edit of it is saving. True where it can.
+ * and while an edit of it is saving, or another change to it is at work, by its verb: "Locking…".
+ * True where it can.
  */
 export function editRefusal(tab: PullTab, name: string): true | string {
+  const found = termRefusal(tab, name);
+  if (typeof found === 'string') return found;
+  const open = openNow();
+  if (open?.tab === tab.id && open.key === found.key && open.step.kind === 'working') {
+    return 'Saving…';
+  }
+  return workingOn(tab.id, found.key)?.verb ?? true;
+}
+
+/**
+ * The term `name` names, by any name it goes by, of tab `tab`'s repository's definitions, where
+ * the tab's account can change it, or why not, as {@link editRefusal} says, but while a change to
+ * it is at work.
+ */
+export function termRefusal(tab: PullTab, name: string): StoredTerm | string {
   const acting = pullOf(tab.id)?.acting;
   if (acting?.kind !== 'account') return 'Sign in to edit terms';
   const known = terms.get(tab.id);
@@ -228,11 +245,7 @@ export function editRefusal(tab: PullTab, name: string): true | string {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
   }
   if (known.problem?.kind === 'offline') return 'Offline';
-  const open = openNow();
-  if (open?.tab === tab.id && open.key === stored.key && open.step.kind === 'working') {
-    return 'Saving…';
-  }
-  return true;
+  return stored;
 }
 
 /**
@@ -681,7 +694,7 @@ function landOnceShown(tab: string, key: string, definition: string): void {
 }
 
 /** Why GitHub refused an edit, `why`, as the failure over the buttons says it. */
-function refusedReason(
+export function refusedReason(
   why: 'push' | 'rule' | 'changing',
   login: string | undefined,
   where: string,
