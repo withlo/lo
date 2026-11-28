@@ -1078,7 +1078,7 @@ for (const layout of ['split', 'inline'] as const) {
         return holding;
       }, mode);
       expect(held).toBe(true);
-      await page.evaluate(() => window.harness.frames(10));
+      await page.evaluate(() => window.waits.frames('ten frames more, in which nothing moves', 10));
       near([await lineTop(page, 30)], [row]);
     }
   });
