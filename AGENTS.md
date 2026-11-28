@@ -137,8 +137,9 @@ in its `imports` and `exports`, and to every edge in Nx's project graph. Also:
 - a `#name` import is one the `package.json`'s `imports` map;
 - an `import.meta.glob` counts as an import of each file it matches, so its patterns and its base
   start with `./` or `../`, and it has no option that changes what it matches;
-- nothing imports a source file in a folder the check skips (`node_modules`, `dist`, `fixtures` or a
-  hidden folder), since what that file imports isn't checked;
+- nothing imports a source file the check skips (one in `node_modules`, `dist`, `fixtures` or a
+  hidden folder, or one git ignores, such as a test run's results), since what that file imports
+  isn't checked;
 - `require` appears only in a call that names its module, such as `require('./x.js')`;
 - only the files that `scripts/boundaries/check.ts` lists use `createRequire` or `getBuiltinModule`,
   since what they load can't be followed;
