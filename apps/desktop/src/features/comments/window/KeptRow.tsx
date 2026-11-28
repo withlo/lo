@@ -5,7 +5,7 @@
 import { EmptyState, SettingsCommand, SettingsList, SettingsListItem } from '@lo/ui';
 import { useSyncExternalStore } from 'react';
 
-import { defineRow } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords } from '../../settings/window/shared.ts';
 import { onScreen, type Tab } from '../../tab/contract.ts';
 import { useTabs, useTabState } from '../../tab/window/shared.ts';
 import { keptAway } from './boxes.ts';
@@ -36,7 +36,7 @@ function Item({ view }: { view: Shown }) {
   );
 }
 
-function KeptDrafts({ label, description }: { label: string; description: string }) {
+function KeptDrafts({ label, description }: RowWords) {
   const { tabs } = useTabs();
   const views = tabs.flatMap((tab) => (tab.kind === 'pull' ? [onScreen(tab)] : []));
   // Whether any of them keeps a draft now, so it follows each view's.

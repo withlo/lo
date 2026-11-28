@@ -3,7 +3,12 @@
 
 import { Icon, Setting, SettingsCommand } from '@lo/ui';
 
-import { defineRow, settingRow, type ControlProps } from '../../settings/window/shared.ts';
+import {
+  defineRow,
+  type RowWords,
+  settingRow,
+  type ControlProps,
+} from '../../settings/window/shared.ts';
 import { zoom } from '../settings.ts';
 
 /**
@@ -31,7 +36,7 @@ function Zoom({ value }: ControlProps<number>) {
   );
 }
 
-function Licenses({ label, description }: { label: string; description: string }) {
+function Licenses({ label, description }: RowWords) {
   return (
     <Setting label={label} description={description}>
       <SettingsCommand command="app.licenses">Show</SettingsCommand>

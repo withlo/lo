@@ -61,6 +61,16 @@ describe('defineSetting', () => {
     });
   });
 
+  it('makes one with no line, where its label and options say it all', () => {
+    const setting = defineSetting('diff.layout', layout, 'split', 'split or inline', {
+      group: row.group,
+      label: row.label,
+      options: { split: 'Side by side', inline: 'Inline' },
+    });
+    expect(setting).not.toHaveProperty('description');
+    expect(setting.label).toBe('Diff layout');
+  });
+
   it('makes one the window may only read, when asked', () => {
     expect(
       defineSetting('diff.layout', layout, 'split', 'split or inline', { ...row, window: 'read' })

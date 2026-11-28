@@ -661,7 +661,6 @@ function reasonRow(
         kind: 'fail',
         glyph: 'unknown',
         title: 'Blocked by GitHub',
-        detail: 'GitHub gives no reason.',
         link: { label: ON_GITHUB, url: blocker.url },
       };
     default:

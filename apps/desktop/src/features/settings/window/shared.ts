@@ -14,7 +14,6 @@ import { defineSlot, defineView, type Presence, type View } from '../../../windo
 import {
   checkRowWords,
   contract,
-  groupNames,
   type Problem,
   type Setting,
   type SettingsGroup,
@@ -40,12 +39,18 @@ export interface RowAbout {
   readonly group: SettingsGroup;
   /** The row's label, in four words at most. */
   readonly label: string;
-  /** Its one line, with a full stop. */
-  readonly description: string;
+  /** Its one line, with a full stop, where its label, options and value don't say it all. */
+  readonly description?: string | undefined;
   /** The setting's key, for a row that's one setting, which a search finds it by too. */
   readonly settingKey?: string;
   /** More words a search finds it by, such as the names a list holds. */
   readonly words?: () => readonly string[];
+}
+
+/** A row's words, as {@link defineRow} hands them to its `render`: its label, and its line if any. */
+export interface RowWords {
+  readonly label: string;
+  readonly description: string | undefined;
 }
 
 /**
@@ -77,7 +82,7 @@ export function settingRow<T>(
     readonly list?: boolean;
     readonly actions?: (props: ControlProps<T>) => ReactNode;
     readonly command?: string;
-    readonly useLine?: () => string;
+    readonly useLine?: () => string | undefined;
     readonly present?: Presence;
   },
 ): View {
@@ -137,17 +142,17 @@ function aboutOf<T>(
  * A row of Settings that isn't one setting: a list, as the accounts are, or an action, as clearing
  * the cache is. Settings files it under `group`, and finds it by its label, its description and
  * `words`. `render` draws the row whole, given its words: a `Setting` with its controls, or a
- * `SettingsList`, from `@lo/ui`, so every row has the same anatomy. Its description is one line,
- * as a setting's is, and a row that breaks that fails as it's defined.
+ * `SettingsList`, from `@lo/ui`, so every row has the same anatomy. Its description, where it has
+ * one, is one line, as a setting's is, and a row that breaks that fails as it's defined.
  */
 export function defineRow(row: {
   readonly id: string;
   readonly group: SettingsGroup;
   readonly order: number;
   readonly label: string;
-  readonly description: string;
+  readonly description?: string;
   readonly words?: () => readonly string[];
-  readonly render: (about: { label: string; description: string }) => ReactNode;
+  readonly render: (about: RowWords) => ReactNode;
   /** Whether it's in Settings now, for a row of a feature a setting turns off. */
   readonly present?: Presence;
 }): View {
@@ -280,16 +285,14 @@ export interface ChoiceOption<T extends string> {
 /**
  * A setting of a few options, as a screen besides Settings offers it: the welcome offers the theme,
  * the diff's layout and how threads show in code as cards. All it says comes from the setting: its
- * key, its row's label, its options with their words in the row's order, and where its row is; and
- * from the feature, a line for each option's card where its picture can't say what it does. A
- * feature offers one of its settings this way, made in its `window/shared.ts` with
- * {@link choiceOf}, rather than handing the setting on; {@link useChoice} reads and changes it.
+ * key, its row's label and its options with their words in the row's order; and from the feature,
+ * a line for each option's card where its picture can't say what it does. A feature offers one of
+ * its settings this way, made in its `window/shared.ts` with {@link choiceOf}, rather than handing
+ * the setting on; {@link useChoice} reads and changes it.
  */
 export interface SettingChoice<T extends string> extends Changing<T> {
   readonly key: string;
   readonly label: string;
-  /** Where its row is, as a path: "Settings › Appearance". */
-  readonly place: string;
   readonly options: readonly ChoiceOption<T>[];
   /**
    * What the file holds of it, in `values`, what main said it holds: its own value, or its default
@@ -316,7 +319,6 @@ export function choiceOf<T extends string>(
     ...changingOf(setting),
     key: setting.key,
     label: setting.label,
-    place: `Settings › ${groupNames[group]}`,
     options: Object.entries(options).flatMap(([option, label]) => {
       const parsed = setting.schema.safeParse(option);
       if (!parsed.success) return [];

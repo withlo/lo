@@ -49,12 +49,13 @@ export const groupNames: Readonly<Record<SettingsGroup, string>> = {
 export const DESCRIPTION_MAX = 90;
 
 /**
- * Checks a row's words, a setting's or any other row's: a label, and one line of
- * {@link DESCRIPTION_MAX} characters at most that ends with a full stop. `what` names the row in
- * the error: "The setting theme".
+ * Checks a row's words, a setting's or any other row's: a label, and any line under it, one line of
+ * {@link DESCRIPTION_MAX} characters at most that ends with a full stop. A row has none where its
+ * label, options or value already say it. `what` names the row in the error: "The setting theme".
  */
-export function checkRowWords(what: string, label: string, description: string): void {
+export function checkRowWords(what: string, label: string, description: string | undefined): void {
   if (label.trim() === '') throw new Error(`${what} has no label.`);
+  if (description === undefined) return;
   if (description.length > DESCRIPTION_MAX || !description.endsWith('.')) {
     throw new Error(
       `The description of ${what.charAt(0).toLowerCase()}${what.slice(1)} is one line of ${DESCRIPTION_MAX} characters at most, ending with a full stop.`,
@@ -77,8 +78,11 @@ export interface Setting<T> {
    * "the", doesn't read as the thing: "Vim keys", "where pull requests open".
    */
   readonly named?: string;
-  /** One line under the label, with a full stop: what it changes that the label doesn't say. */
-  readonly description: string;
+  /**
+   * One line under the label, with a full stop: what it changes that the label, the options and the
+   * value don't say. None where they say it all, as for the theme.
+   */
+  readonly description?: string;
   /**
    * The words each of its values goes by, in the order its row offers them, for a setting that's a
    * choice of a few: `{ split: 'Side by side', inline: 'Inline' }`.
@@ -112,7 +116,7 @@ export interface SettingAbout<T> {
   readonly group: SettingsGroup | 'file';
   readonly label: string;
   readonly named?: string;
-  readonly description: string;
+  readonly description?: string;
   readonly options?: [T] extends [string] ? Readonly<Record<T, string>> : never;
   readonly window?: 'read' | 'write';
   readonly problems?: (value: T) => readonly string[];
@@ -121,7 +125,7 @@ export interface SettingAbout<T> {
 /**
  * Defines a setting, with its row in Settings: Settings draws the row from what this says, and
  * finds it by the same words. `schema` must accept `fallback`, and both must be JSON, since that is
- * what the file holds. The description is one line, of {@link DESCRIPTION_MAX} characters at most,
+ * what the file holds. A description is one line, of {@link DESCRIPTION_MAX} characters at most,
  * and ends with a full stop; each of `options` is a value the schema accepts, `fallback` among them.
  * A setting that breaks any of this fails as it's defined.
  */
@@ -149,9 +153,10 @@ export function defineSetting<T>(
       throw new Error(`The options of the setting ${key} are values its schema accepts.`);
     }
   }
-  const setting: Setting<T> = { key, schema, fallback, accepts, group, label, description, window };
+  const setting: Setting<T> = { key, schema, fallback, accepts, group, label, window };
   return {
     ...setting,
+    ...(description === undefined ? {} : { description }),
     ...(named === undefined ? {} : { named }),
     ...(options === undefined ? {} : { options }),
     ...(problems === undefined ? {} : { problems }),

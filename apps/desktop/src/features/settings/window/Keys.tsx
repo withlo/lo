@@ -6,10 +6,10 @@ import { useSyncExternalStore } from 'react';
 
 import { keymapState, subscribeKeymap } from '../../../window/commands/keymap.ts';
 import { useKeys } from '../../../window/commands/registry.ts';
-import { defineRow, useSettingsFile } from './shared.ts';
+import { defineRow, type RowWords, useSettingsFile } from './shared.ts';
 
 /** The keymap file's row: what it holds, where it is, beside the settings file, and what's wrong. */
-function KeymapFile({ label, description }: { label: string; description: string }) {
+function KeymapFile({ label, description }: RowWords) {
   // The keys follow the keymap file, and so does what's wrong with it.
   useKeys();
   const keymap = useSyncExternalStore(subscribeKeymap, keymapState);
@@ -41,7 +41,7 @@ function KeymapFile({ label, description }: { label: string; description: string
 }
 
 /** The row that shows every key, by area. */
-function Shortcuts({ label, description }: { label: string; description: string }) {
+function Shortcuts({ label, description }: RowWords) {
   return (
     <Setting label={label} description={description}>
       <SettingsCommand command="keys.help">Show</SettingsCommand>
@@ -64,7 +64,6 @@ export default [
     group: 'keyboard',
     order: 30,
     label: 'Keyboard shortcuts',
-    description: 'Every key, by the area it works in.',
     words: () => ['keys', 'help'],
     render: Shortcuts,
   }),

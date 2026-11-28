@@ -22,18 +22,15 @@ export function OverviewsStep(): ReactNode {
         line={
           <>
             A document that comes with a pull request. It says what changed and where to look.
-            <br />A coding agent writes it. The overview skill teaches Claude Code and Codex how.
+            <br />A coding agent writes it.
           </>
         }
       />
       <div className="flex flex-col gap-16">
         <OverviewExample />
-        <div className="flex flex-col gap-8">
-          <SetupList labelledBy={heading}>
-            <Slot slot={overviewRows} props={{}} />
-          </SetupList>
-          <p className="m-0 text-fg-muted text-small">Both are also in Settings › Pull requests.</p>
-        </div>
+        <SetupList labelledBy={heading}>
+          <Slot slot={overviewRows} props={{}} />
+        </SetupList>
       </div>
     </>
   );

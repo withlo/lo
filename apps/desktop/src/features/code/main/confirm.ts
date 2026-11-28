@@ -66,8 +66,7 @@ export function questionFor(subject: Subject): Question {
       ...asked,
       buttons: BUTTONS.repo,
       message: `Trust ${subject.repo}?`,
-      detail:
-        'Language servers read this repo’s code and settings. They aren’t sandboxed. Trust only repos whose code you’d run.',
+      detail: 'Language servers read this repo’s code and settings. They aren’t sandboxed.',
     };
   }
   return {
@@ -75,7 +74,7 @@ export function questionFor(subject: Subject): Question {
     buttons: BUTTONS.pull,
     message: `Trust #${subject.pull} from ${subject.from}?`,
     detail:
-      'Language servers read this pull request’s code and settings, at every revision. They aren’t sandboxed. Trust only code you’d run.',
+      'Language servers read this pull request’s code and settings, at every revision. They aren’t sandboxed.',
   };
 }
 
