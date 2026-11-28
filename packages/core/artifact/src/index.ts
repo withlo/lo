@@ -72,7 +72,6 @@ export {
 } from './store.ts';
 export {
   aliasesOf,
-  changeTerm,
   editTerm,
   emptyStore,
   fittedStoreText,
@@ -81,10 +80,9 @@ export {
   withDefinition,
   withSuggestion,
   withTerm,
-  type ChangeResult,
   type EditBase,
   type EditResult,
   type StoreDefinition,
-  type TermChange,
   type TermEdit,
 } from './edits.ts';
+export { changeTerm, type ChangeResult, type TermChange } from './changes.ts';
