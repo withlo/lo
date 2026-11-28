@@ -1,7 +1,8 @@
 // What narrows in Chromium itself, where it's laid out: jsdom lays nothing out. An out-of-date
 // overview's callout and a code block's flag are one column only where the button doesn't fit beside
 // the text, a path wraps only after a slash, a new thread's comment on its way has the one-line head
-// row its card will, lines or none, and a card's head never draws its words under its buttons.
+// row its card will, lines or none, and a card's head never draws its words under its buttons. And
+// the card under the pointer shows its head's `⋯`, and a comment's only with the pointer on it.
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
@@ -301,4 +302,27 @@ test('beside the lines, a new thread’s comment on its way has the one-line hea
   // line.
   expect(seen[0]!.sent.gaveUp).toContain('detail');
   expect(new Set(seen.map(({ sent }) => sent.height)).size).toBe(1);
+});
+
+test('the card under the pointer shows its head’s `⋯`, and a comment’s only with the pointer on that comment', async () => {
+  const page = await open();
+  const card = page.locator('#landed [data-thread-state]');
+  const head = card
+    .locator('.shy')
+    .filter({ has: page.getByRole('button', { name: 'More actions', exact: true }) });
+  const comment = card.locator('[data-comment="c1"]');
+  const mine = comment.locator('.shy');
+  await expect(head).toHaveCount(1);
+  await expect(mine).toHaveCount(1);
+  await card.scrollIntoViewIfNeeded();
+  await expect(head).toHaveCSS('opacity', '0');
+  await expect(mine).toHaveCSS('opacity', '0');
+  // On the card's head: its `⋯` shows, and the comment's stays hidden.
+  await card.hover({ position: { x: 24, y: 12 } });
+  await expect(head).toHaveCSS('opacity', '1');
+  await expect(mine).toHaveCSS('opacity', '0');
+  // On the comment: both.
+  await comment.hover();
+  await expect(mine).toHaveCSS('opacity', '1');
+  await expect(head).toHaveCSS('opacity', '1');
 });
