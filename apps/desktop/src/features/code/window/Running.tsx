@@ -5,7 +5,7 @@
 import { EmptyState, ServerWords, SettingsCommand, SettingsList, SettingsListItem } from '@lo/ui';
 import { Fragment, useEffect, useSyncExternalStore } from 'react';
 
-import { defineRow } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords } from '../../settings/window/shared.ts';
 import { onScreen, type Tab } from '../../tab/contract.ts';
 import { useTabs, useTabState } from '../../tab/window/shared.ts';
 import { catchUpServers, itemState, servers } from './servers.ts';
@@ -51,7 +51,7 @@ function Item({ view }: { view: Shown }) {
   );
 }
 
-function Servers({ label, description }: { label: string; description: string }) {
+function Servers({ label, description }: RowWords) {
   const { tabs } = useTabs();
   const views = tabs.flatMap((tab) => (tab.kind === 'pull' ? [onScreen(tab)] : []));
   // Which of them have servers now, as one string, so it follows each view's servers.
@@ -69,12 +69,7 @@ function Servers({ label, description }: { label: string; description: string })
   return (
     <SettingsList label={label} description={description}>
       {running === '' ? (
-        <EmptyState
-          fit="list"
-          icon="server"
-          title="No language servers running"
-          line="Language servers for open pull requests are listed here."
-        />
+        <EmptyState fit="list" icon="server" title="No language servers running" />
       ) : (
         <div role="list" aria-label="Language servers">
           {views.map((view) => (view.kind === 'pull' ? <Item key={view.id} view={view} /> : null))}

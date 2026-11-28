@@ -198,7 +198,7 @@ export function accountChoice(view: PullView | undefined, shown: Shown): Account
   const { logins } = view.problem;
   return {
     title: `Choose an account for #${shown.number}`,
-    line: `${logins.length} of your accounts can see it. The choice is remembered for every ${shown.owner} repo.`,
+    line: `The choice is remembered for every ${shown.owner} repo.`,
     logins,
   };
 }

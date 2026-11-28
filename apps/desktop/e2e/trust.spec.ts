@@ -213,8 +213,7 @@ test('trusts the repo only once main’s own dialog says Trust repo, and Setting
   expect(await dialogsAsked(app)).toEqual([
     {
       message: 'Trust rozed-dev/e2e?',
-      detail:
-        'Language servers read this repo’s code and settings. They aren’t sandboxed. Trust only repos whose code you’d run.',
+      detail: 'Language servers read this repo’s code and settings. They aren’t sandboxed.',
       buttons: ['Trust repo', 'Cancel'],
       defaultId: 1,
       cancelId: 1,

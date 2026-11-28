@@ -193,7 +193,7 @@ describe('a pull request’s tab that can’t show it', () => {
     expect(failureOf(asking, E2E)).toBe(undefined);
     expect(accountChoice(asking, E2E)).toEqual({
       title: 'Choose an account for #9',
-      line: '2 of your accounts can see it. The choice is remembered for every rozed-dev repo.',
+      line: 'The choice is remembered for every rozed-dev repo.',
       logins: ['rozed-bot', 'other'],
     });
     expect(accountChoice(view(), E2E)).toBe(undefined);

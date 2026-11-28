@@ -68,7 +68,7 @@ export function OpenOnChoice({ value, change }: Pick<ControlProps<OpenOn>, 'valu
  * The row's line: while there are overviews, what Overview opens on for a pull request with none;
  * while there are none and Overview is chosen, that a tab opens on the timeline.
  */
-export function useOpenOnLine(): string {
+export function useOpenOnLine(): string | undefined {
   const there = useMiddleIds().has(OVERVIEW);
   const value = useOpensOn();
   if (there) return 'With Overview, a pull request that has none opens on the timeline.';

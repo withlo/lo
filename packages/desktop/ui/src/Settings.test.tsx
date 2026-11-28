@@ -275,6 +275,31 @@ describe('Settings', () => {
     expect(bare?.querySelector('.col-start-2')).toBeNull();
   });
 
+  it('keeps a row with no line to one line, its control beside its label', () => {
+    const container = render(
+      <>
+        <Setting label="Theme" description="What it changes.">
+          <Button>Dark</Button>
+        </Setting>
+        <Setting label="Zoom" settingKey="window.zoom">
+          <Button>Reset</Button>
+        </Setting>
+        <SettingsList label="Servers" actions={<Button>Add</Button>}>
+          <div role="list" />
+        </SettingsList>
+      </>,
+    );
+    const [lined, plain, list] = container.querySelectorAll('.setting-row');
+    // With a line, the control spans the label's row and the line's.
+    expect(lined?.querySelector('.col-start-2')?.classList.contains('row-span-2')).toBe(true);
+    // Without one, it shares the label's row alone, and nothing describes the row.
+    expect(plain?.querySelector('.col-start-2')?.classList.contains('row-span-2')).toBe(false);
+    expect(plain?.querySelector('.col-start-2')?.classList.contains('row-start-1')).toBe(true);
+    expect(plain?.hasAttribute('aria-describedby')).toBe(false);
+    expect(list?.querySelector('.col-start-2')?.classList.contains('row-span-2')).toBe(false);
+    expect(list?.parentElement?.hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('uses only utilities Lo’s stylesheet has, and the design’s measures', async () => {
     const markup = renderToStaticMarkup(
       <>

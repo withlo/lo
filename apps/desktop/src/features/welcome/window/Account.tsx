@@ -119,10 +119,7 @@ export function AccountStep({ shown }: { shown: boolean }): ReactNode {
           <Mark className="size-mark-lg" />
         </span>
       )}
-      <div className="flex flex-col gap-8">
-        <h1 className="m-0 text-balance text-display">Review pull requests from the keyboard</h1>
-        <p className="m-0 text-fg-muted read-lead">Every action has a key.</p>
-      </div>
+      <h1 className="m-0 text-balance text-display">Review pull requests from the keyboard</h1>
       <div className="flex min-h-control-h flex-wrap items-center gap-8">
         {logins.length > 0 ? (
           <SetupDone size="md">{signedInAs(logins)}</SetupDone>

@@ -128,7 +128,10 @@ export function SettingsGroup({ id, title, children }: SettingsGroupProps) {
 export interface SettingProps {
   /** What it sets, in four words at most. */
   label: ReactNode;
-  /** One line under the label, of 90 characters at most: what it changes that the label doesn't. */
+  /**
+   * One line under the label, of 90 characters at most: what it changes that the label, the options
+   * and the value don't. None where they say it all.
+   */
   description?: ReactNode;
   /**
    * The setting's key in the settings file, `diff.layout`, shown after the label on hover and on
@@ -152,10 +155,11 @@ export interface SettingProps {
 }
 
 /**
- * One row of Settings: what it's called, one line on what it does, and its control at the end of
- * the row. Every row has this shape, whatever its control. The row is a group named by its label
- * and described by its line, so a screen reader says both as focus comes to its control. What's
- * said under it, a note or a `Problem`, comes and goes with the Open move.
+ * One row of Settings: what it's called, one line on what it does where the label, the options and
+ * the value don't say it, and its control at the end of the row. Every row has this shape, whatever
+ * its control. The row is a group named by its label and described by its line, so a screen reader
+ * says both as focus comes to its control. A row with no line has its control beside the label.
+ * What's said under it, a note or a `Problem`, comes and goes with the Open move.
  */
 export function Setting({
   label,
@@ -209,7 +213,9 @@ export function Setting({
         {below !== undefined && below !== null && <div className="pt-4">{below}</div>}
       </Collapse>
       {(children !== undefined || onReset !== undefined) && (
-        <div className="col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-8">
+        <div
+          className={`col-start-2 row-start-1 flex items-center justify-end gap-8 ${description === undefined ? '' : 'row-span-2'}`}
+        >
           {onReset !== undefined && (
             <Button
               variant="ghost"
@@ -297,7 +303,9 @@ export function SettingsList({
           )}
         </Collapse>
         {actions !== undefined && (
-          <div className="col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-8">
+          <div
+            className={`col-start-2 row-start-1 flex items-center justify-end gap-8 ${description === undefined ? '' : 'row-span-2'}`}
+          >
             {actions}
           </div>
         )}

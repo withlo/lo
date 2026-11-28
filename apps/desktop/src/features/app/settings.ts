@@ -16,7 +16,7 @@ import { defineSetting } from '../settings/contract.ts';
 export const gpu = defineSetting('app.gpu', z.boolean(), true, 'true or false', {
   group: 'file',
   label: 'Hardware acceleration',
-  description: 'Draws with the graphics card. A change applies at the next start.',
+  description: 'A change applies at the next start.',
   window: 'read',
 });
 
@@ -36,6 +36,5 @@ export const zoom = defineSetting(
   {
     group: 'appearance',
     label: 'Zoom',
-    description: 'The size of everything in the window.',
   },
 );

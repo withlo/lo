@@ -116,8 +116,7 @@ describe('the dialog', () => {
     expect(questionFor({ kind: 'repo', repo: 'fieldwork/atlas-api', id: 'R_1' })).toEqual({
       type: 'warning',
       message: 'Trust fieldwork/atlas-api?',
-      detail:
-        'Language servers read this repo’s code and settings. They aren’t sandboxed. Trust only repos whose code you’d run.',
+      detail: 'Language servers read this repo’s code and settings. They aren’t sandboxed.',
       buttons: ['Trust repo', 'Cancel'],
       defaultId: CANCEL,
       cancelId: CANCEL,
@@ -136,7 +135,7 @@ describe('the dialog', () => {
     });
     expect(question.message).toBe('Trust #4833 from sam-whit/atlas-api?');
     expect(question.detail).toBe(
-      'Language servers read this pull request’s code and settings, at every revision. They aren’t sandboxed. Trust only code you’d run.',
+      'Language servers read this pull request’s code and settings, at every revision. They aren’t sandboxed.',
     );
     expect(question.buttons).toEqual(['Trust pull request', 'Cancel']);
     expect(question.buttons.indexOf('Trust pull request')).toBe(TRUST);

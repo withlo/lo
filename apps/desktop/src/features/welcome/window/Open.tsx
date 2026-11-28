@@ -155,7 +155,6 @@ export function OpenStep({ shown }: { shown: boolean }): ReactNode {
           )
         }
         title="Open a pull request"
-        line="Paste a link from GitHub, or open a sample."
       />
       <form className="flex flex-col gap-8" onSubmit={submit}>
         {/* The field asks for `lo-field-w`: with less room beside it, as at 200 % zoom, it has the
