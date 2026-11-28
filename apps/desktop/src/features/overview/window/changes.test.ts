@@ -37,14 +37,18 @@ vi.mock('../../../window/commands/notices.tsx', async (original) => ({
   notify: (...args: unknown[]) => void said.notes.push(args),
 }));
 
-/** Bucket, locked or not, with suggestions from #70, the newer, and #64. */
-function given(locked: boolean, suggestions = locked): void {
-  const offered = (from: number, at: string) => ({
+/** A suggestion pull request `from` offered at `at`, as `terms.json` holds it. */
+function offered(from: number, at: string) {
+  return {
     definition: `Offered by pull request ${from}.`,
     by: { login: 'mona' },
     from: `#${from}`,
     at,
-  });
+  };
+}
+
+/** Bucket, locked or not, with suggestions from #70, the newer, and #64. */
+function given(locked: boolean, suggestions = locked): void {
   const read = readTerms(
     new TextEncoder().encode(
       JSON.stringify({
@@ -217,9 +221,8 @@ describe('a change that failed', () => {
     row.setAttribute('data-lo-term', 'bucket');
     scroller.append(row);
     document.body.append(scroller);
-    const at = (top: number, height: number) => () => new DOMRect(0, top, 600, height);
-    scroller.getBoundingClientRect = at(0, 800);
-    row.getBoundingClientRect = at(200, 40);
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+    row.getBoundingClientRect = () => new DOMRect(0, 200, 600, 40);
     answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
     runChange(BUCKET, 'lock');
     await landed();

@@ -441,14 +441,19 @@ test('an edit’s forms lose their spaces at either end, and those that are empt
   ).toEqual(['pail', 'token  bucket']);
 });
 
+/** A suggestion pull request `from` offered at `at`. */
+function offered(from: number, at: string) {
+  return { definition: `Offered by pull request ${from}.`, by: { login: 'mona' }, from, at };
+}
+
+/** The store a change made, as what's written reads back. */
+function changed(result: ReturnType<typeof changeTerm>): Store {
+  if (result.kind !== 'changed') throw new Error(`It came to ${result.kind}.`);
+  return read(storeText(result.store));
+}
+
 describe('changing a term in Lo', () => {
   const ELLE = { login: 'elle-kzn' };
-  const offered = (from: number, at: string) => ({
-    definition: `Offered by pull request ${from}.`,
-    by: { login: 'mona' },
-    from,
-    at,
-  });
   /** Bucket, locked, with suggestions from #12, the newer, and #10, and an earlier definition. */
   const locked = (): Store => {
     const store = withTerm(emptyStore(), 'Bucket', definition('The tokens a tenant has.'));
@@ -459,11 +464,6 @@ describe('changing a term in Lo', () => {
       suggestions: [offered(12, LATER), offered(10, AT)],
     });
     return { ...store, terms };
-  };
-  const changed = (result: ReturnType<typeof changeTerm>): Store => {
-    if (result.kind !== 'changed') throw new Error(`It came to ${result.kind}.`);
-    // What's written reads back as the store.
-    return read(storeText(result.store));
   };
 
   test('locks a term, by whoever locked it and when, and unlocks it, settling its suggestions', () => {
