@@ -37,6 +37,7 @@ import { blockId, blockIn, codeOf, type CodeAt } from './blocks.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
 import { main } from './main.ts';
 import { openings, overviewPlace } from './opening.ts';
+import { NOTHING_ON_TERM } from './says.ts';
 import { placeOnHead, placing, writtenIn } from './since.ts';
 import { hasStackOverview, stackStandingOf, subjects } from './stack.ts';
 import { showWholeStackAt } from './stacked.ts';
@@ -492,7 +493,7 @@ export function followOf(overview: DrawnOverview, block: HTMLElement): Follow | 
     // A term's row's term is a stop, for its own keys, and goes nowhere: one that expands is a
     // button, which `⏎` presses, as Expand term does.
     if (active.hasAttribute('data-lo-stop') && !active.hasAttribute('role')) {
-      return 'Nothing to open on a term';
+      return NOTHING_ON_TERM;
     }
     return { kind: 'activate', element: active };
   }

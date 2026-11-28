@@ -20,12 +20,14 @@ import { Button } from '../Button.tsx';
 import { Collapse } from '../Collapse.tsx';
 import { runControl } from '../commands/control.ts';
 import { CommandButton } from '../CommandButton.tsx';
+import { CommitName, plainName } from '../CommitName.tsx';
 import { withoutBidi } from '../controls.ts';
 import { EmptyState } from '../EmptyState.tsx';
 import { UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
 import { Chevron } from './Chevron.tsx';
+import type { TermWriter } from './TermByline.tsx';
 import type { TermHint } from './TermCard.tsx';
 import { TermBefore, TermTags, type TermMarks } from './TermTags.tsx';
 
@@ -62,8 +64,11 @@ export interface TermEarlier {
 export interface TermDetails {
   /** Who its definition is by: a `TermByline`. */
   byline?: ReactNode;
-  /** Who locked it, by login, and when, as Lo writes a time past: "Locked by elle-kzn · 2 d ago". */
-  locked?: { by: string; when: string } | undefined;
+  /**
+   * Who locked it, as a byline names them, and when, as Lo writes a time past: "Locked by elle-kzn ·
+   * 2 d ago".
+   */
+  locked?: { by: TermWriter; when: string } | undefined;
   /** The other names it goes by: "Also written as buckets, token bucket". */
   aliases?: readonly string[] | undefined;
   /** What merged pull requests offered for it, a locked term: oldest first. */
@@ -270,7 +275,7 @@ function Details({
       {byline}
       {locked !== undefined && (
         <div className="text-fg-muted text-small">
-          Locked by {withoutBidi(locked.by)} · <span className="lo-num">{locked.when}</span>
+          Locked by <Locker by={locked.by} /> · <span className="lo-num">{locked.when}</span>
         </div>
       )}
       {aliases.length > 0 && (
@@ -287,6 +292,20 @@ function Details({
       )}
       <Earlier earlier={earlier} capped={capped} />
     </div>
+  );
+}
+
+/**
+ * Who locked a term, as a byline names them: a login, or the name a commit gives, which anyone can
+ * write, quoted, cut short and "not verified".
+ */
+function Locker({ by }: { by: TermWriter }) {
+  if ('login' in by) return withoutBidi(by.login);
+  if (plainName(withoutBidi(by.name)) === '') return 'not verified';
+  return (
+    <>
+      <CommitName name={by.name} /> · not verified
+    </>
   );
 }
 

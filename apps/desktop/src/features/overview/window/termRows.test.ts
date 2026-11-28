@@ -10,9 +10,10 @@ import {
   joinsGlossary,
   NO_GLOSSARY,
   NOT_IN_GLOSSARY,
+  NOTHING_ON_TERM,
   STORE_TITLE,
 } from './says.ts';
-import { heldBy } from './termRows.ts';
+import { heldBy, rowReady } from './termRows.ts';
 import type { RepoTerms } from './terms.ts';
 
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
@@ -89,5 +90,24 @@ describe('what the repo’s glossary holds of a term', () => {
     expect(
       held('credit', { kind: 'unreadable', repository: REPO, why: { kind: 'tooMany' } }, OPEN),
     ).toBe(STORE_TITLE);
+  });
+});
+
+/** Whether Credit's row expands, with the terms `ignored`. */
+function creditReady(ignored: ReadonlySet<string>): true | string {
+  const definitions = definitionsOf(
+    glossaryOf(PARSED.tree.blocks),
+    PARSED.glossary,
+    READ,
+    OPEN,
+    ignored,
+  );
+  return rowReady(definitions, definitions.of('credit')!);
+}
+
+describe('whether a term’s row expands', () => {
+  it('does in the list, and says there’s nothing to open on a term in the Ignored group', () => {
+    expect(creditReady(new Set())).toBe(true);
+    expect(creditReady(new Set(['credit']))).toBe(NOTHING_ON_TERM);
   });
 });

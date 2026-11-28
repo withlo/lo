@@ -8,7 +8,6 @@ import {
   FORMAT,
   LIMITS,
   STORE_LIMITS,
-  type Account,
   type Finding,
   type SizeKind,
   type Sizes,
@@ -244,14 +243,12 @@ export const NO_GLOSSARY = 'This repo has no glossary';
 export const NOT_IN_GLOSSARY = 'Not in the glossary';
 export const NOT_IN_THIS_GLOSSARY = 'Not in this overview’s glossary';
 
+/** Why `⏎` on a term's row's term opens nothing: the row doesn't expand, as in the Ignored group. */
+export const NOTHING_ON_TERM = 'Nothing to open on a term';
+
 /** Why a term pull request `number` adds isn't in the repo's glossary yet. */
 export function joinsGlossary(number: number): string {
   return `Joins the glossary when #${number} merges`;
-}
-
-/** The words that say who a writer is, in a line: their login, or the name their commit gives. */
-export function writerName(by: Account): string {
-  return 'login' in by ? by.login : by.name;
 }
 
 /**

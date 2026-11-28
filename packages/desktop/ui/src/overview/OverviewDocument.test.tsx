@@ -1316,7 +1316,7 @@ function leaseAndCost(open: boolean): OverviewTerms {
         marks: { locked: true, suggestions: 1 },
         byline: by('ravi-k', 264, '3 d ago'),
         details: {
-          locked: { by: 'elle-kzn', when: '2 d ago' },
+          locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
           aliases: ['leases', 'lease time'],
           suggestions: [
             {

@@ -16,12 +16,12 @@ import {
   NO_GLOSSARY,
   NOT_IN_GLOSSARY,
   NOT_IN_THIS_GLOSSARY,
+  NOTHING_ON_TERM,
   problemReason,
   shortId,
   sizeRows,
   storeReason,
   tooLargeWords,
-  writerName,
   writtenText,
 } from './says.ts';
 
@@ -280,11 +280,7 @@ describe('why a term’s row can’t offer what the repo’s glossary holds', ()
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
     expect(NOT_IN_GLOSSARY).toBe('Not in the glossary');
     expect(NOT_IN_THIS_GLOSSARY).toBe('Not in this overview’s glossary');
+    expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
     expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
-  });
-
-  it('names a writer by their login, else the name their commit gives', () => {
-    expect(writerName({ login: 'elle-kzn' })).toBe('elle-kzn');
-    expect(writerName({ name: 'Ravi K' })).toBe('Ravi K');
   });
 });

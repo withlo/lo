@@ -9,7 +9,7 @@ import { createContext, useContext, type ReactNode, type RefObject } from 'react
 import type { Definition, OverviewBlock } from '@lo/artifact';
 
 import type { Anchors } from '../markdown/index.ts';
-import type { TermBylineFacts, TermBylineShown } from './TermByline.tsx';
+import type { TermBylineFacts, TermBylineShown, TermWriter } from './TermByline.tsx';
 import type { TermMarks } from './TermTags.tsx';
 
 export interface Glossary {
@@ -100,8 +100,8 @@ export interface TermShownDefinition {
 
 /** What a term's row holds expanded, from the repo's definitions, as `TermRow`'s `details` draws. */
 export interface TermShownDetails {
-  /** Who locked it, by name, and when, as Lo writes a time past: "2 d ago". */
-  readonly locked?: { readonly by: string; readonly when: string } | undefined;
+  /** Who locked it, as a byline names them, and when, as Lo writes a time past: "2 d ago". */
+  readonly locked?: { readonly by: TermWriter; readonly when: string } | undefined;
   /** The other names it goes by. */
   readonly aliases: readonly string[];
   /** What merged pull requests offered for it, a locked term, oldest first. */

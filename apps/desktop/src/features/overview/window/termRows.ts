@@ -18,6 +18,7 @@ import {
   NO_GLOSSARY,
   NOT_IN_GLOSSARY,
   NOT_IN_THIS_GLOSSARY,
+  NOTHING_ON_TERM,
   STORE_TITLE,
 } from './says.ts';
 import { openGlossary } from './sections.ts';
@@ -68,14 +69,20 @@ export function heldBy(definitions: Definitions, term: ShownTerm): true | string
 
 /**
  * Whether Expand term can act on `target`, a term's row in the overview's Glossary section, or why
- * not. A use of the term in the text has Show history instead, and a row in the Ignored group "Stop
- * ignoring": nothing to say there.
+ * not. A use of the term in the text has Show history instead: nothing to say there.
  */
 export function expandReady(target: TermTarget): true | string {
   if (target.row !== true) return '';
   const found = termIn(target);
-  if (!found || found.term.ignored) return '';
-  return heldBy(found.definitions, found.term);
+  return found ? rowReady(found.definitions, found.term) : '';
+}
+
+/**
+ * Whether the row of `term` expands, or why not: the repo's glossary holds it, and it's in the list,
+ * not the Ignored group, where "Stop ignoring" takes the chevron's place and `⏎` opens nothing.
+ */
+export function rowReady(definitions: Definitions, term: ShownTerm): true | string {
+  return term.ignored ? NOTHING_ON_TERM : heldBy(definitions, term);
 }
 
 /** Whether a term's menu lists Expand term: on its row, in the list. */

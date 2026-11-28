@@ -57,6 +57,19 @@ function earlier(count: number): TermEarlier[] {
   }));
 }
 
+/** What the expanded row of a term `by` locked says in its definition's column. */
+function locked(by: { login: string } | { name: string }): string {
+  return render(
+    <TermRow
+      term="bucket"
+      definition="A pool."
+      expand={EXPAND}
+      expanded
+      details={{ locked: { by, when: '2 d ago' }, earlier: [] }}
+    />,
+  ).querySelector('.lo-term-row__definition')!.textContent;
+}
+
 describe('TermRow', () => {
   it('draws the term, its tags, its definition and the one it replaces', () => {
     held();
@@ -160,7 +173,7 @@ describe('TermRow', () => {
         expanded
         details={{
           byline: byline('3 d ago'),
-          locked: { by: 'elle-kzn', when: '2 d ago' },
+          locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
           aliases: ['buckets', 'token bucket'],
           suggestions: [
             {
@@ -195,6 +208,15 @@ describe('TermRow', () => {
     expect(dismiss?.hasAttribute('aria-busy')).toBe(false);
     expect(dismiss?.textContent).toContain('Dismiss');
     expect(parts[1]?.textContent).toContain('Definition 0');
+  });
+
+  it('names who locked it as a byline does: a commit’s name quoted, cut short and not verified', () => {
+    held();
+    expect(locked({ login: 'elle-kzn' })).toContain('Locked by elle-kzn · 2 d ago');
+    expect(locked({ name: 'Elle "the admin" Kazan of the Glossary Team' })).toContain(
+      'Locked by “Elle the admin Kazan of…” · not verified · 2 d ago',
+    );
+    expect(locked({ name: '“·”' })).toContain('Locked by not verified · 2 d ago');
   });
 
   it('shows five earlier definitions, then the rest on asking, and says when there are no more', () => {
@@ -306,7 +328,7 @@ describe('TermRow', () => {
         focused
         details={{
           byline: byline('now'),
-          locked: { by: 'elle-kzn', when: 'now' },
+          locked: { by: { login: 'elle-kzn' }, when: 'now' },
           aliases: ['buckets'],
           suggestions: [
             { key: 's', definition: 'x', byline: byline('now'), accept: EXPAND, dismiss: EXPAND },

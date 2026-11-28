@@ -37,6 +37,7 @@ import {
   type DrawnOverview,
   type Scroll,
 } from './follow.ts';
+import { termKeyTarget } from './termMenu.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -151,6 +152,13 @@ function drawn(
   const stops = blockStops(page.querySelector('.lo-ov__article')!);
   return { overview, stops, tree };
 }
+
+/** An earlier definition of a term, `key`, with nothing in it but who it's by. */
+const earlierOne = (key: string) => ({
+  key,
+  blocks: [],
+  byline: { by: { login: 'octocat' }, written: 'agent' as const, when: '1 d ago' },
+});
 
 const kindOf = (tree: OverviewTree, block: HTMLElement | string) =>
   typeof block === 'string' ? block : tree.blocks[blockNumber(block)!]?.kind;
@@ -297,6 +305,37 @@ describe('Tab', () => {
     act(() => term.click());
     expect(open).toBe(true);
     expect(followName(overview, glossary)).toBe('Collapse term');
+  });
+
+  it('is on a row for its keys from the row’s term, and not from a control in what it holds', () => {
+    const bucket: TermShown = {
+      source: 'store',
+      name: 'Bucket',
+      blocks: [],
+      marks: {},
+      details: {
+        aliases: [],
+        suggestions: [],
+        earlier: ['6', '5', '4', '3', '2', '1'].map(earlierOne),
+        capped: false,
+      },
+    };
+    const { overview, stops } = drawn(undefined, {
+      of: (key) => (key === 'bucket' ? bucket : undefined),
+      expanded: () => true,
+      commands: { expand: 'terms.expand', history: 'terms.history', hints: [] },
+    });
+    const glossary = stops.at(-1)!;
+    const term = glossary.querySelector<HTMLElement>('.lo-term-row__term')!;
+    const more = [...glossary.querySelectorAll('button')].find((button) =>
+      button.textContent.startsWith('Show 1 more'),
+    )!;
+    expect(termKeyTarget(overview, term)).toMatchObject({ term: 'bucket', row: true });
+    // `⏎` there presses the control, as following the block does, and the menu key still opens
+    // the term's menu.
+    const target = termKeyTarget(overview, more);
+    expect(target).toMatchObject({ kind: 'term', term: 'bucket' });
+    expect(target).not.toHaveProperty('row');
   });
 
   it('says so in a block with nothing in it to go to', () => {

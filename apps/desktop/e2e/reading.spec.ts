@@ -1387,9 +1387,12 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(history).toContainText('Historythe accounts, as change 7 wrote them.');
     await expect(history).toContainText('as change 3 wrote them.');
     await expect(history).not.toContainText('as change 2 wrote them.');
-    await history.getByRole('button', { name: 'Show 2 more' }).click();
+    // `⏎` on a control in the row presses it, as in any block, and leaves the row expanded.
+    await history.getByRole('button', { name: 'Show 2 more' }).focus();
+    await page.keyboard.press('Enter');
     await expect(history).toContainText('as change 1 wrote them.');
     await expect(history).not.toContainText('Earlier changes aren’t listed.');
+    await expect(term).toHaveAttribute('aria-expanded', 'true');
   });
 
   await test.step('a click on its term and ⏎ on it collapse and expand it, and its menu names which', async () => {

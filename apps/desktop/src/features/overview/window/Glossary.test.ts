@@ -129,7 +129,7 @@ describe('what a term shows', () => {
     });
     const details = shownOf(term({ stored: held }), false, Date.parse(AT), REPO).details;
     expect(details).toMatchObject({
-      locked: { by: 'elle-kzn', when: '2 d ago' },
+      locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
       aliases: ['buckets', 'token bucket'],
       suggestions: [
         {
@@ -167,5 +167,35 @@ describe('what a term shows', () => {
     expect(shownOf(term({ stored: full }), false, 0, REPO).details?.capped).toBe(true);
     // A term they don't hold has nothing to expand.
     expect(shownOf(term({ stored: undefined }), false, 0, REPO).details).toBeUndefined();
+  });
+
+  it('leads its history with the repo’s definition now where neither the row nor its Before shows it', () => {
+    const changed = stored({
+      locked: { by: { name: 'Elle K' }, at: AT },
+      changes: [
+        {
+          definition: 'The tokens it had.',
+          blocks: definitionBlocks('The tokens it had.') ?? [],
+          written: 'agent',
+          by: { login: 'mona' },
+          from: 250,
+          at: AT,
+        },
+      ],
+    });
+    // A term a merged pull request changed that's changed since: the row has the overview's own
+    // definition, and no byline.
+    const own = term({ source: 'overview', tag: 'changed', stored: changed, byline: undefined });
+    const details = shownOf(own, false, Date.parse(AT) + DAY, REPO).details;
+    expect(details?.earlier.map((each) => each.key)).toEqual(['now', '1']);
+    expect(details?.earlier[0]).toMatchObject({
+      blocks: changed.blocks,
+      byline: { by: { login: 'ravi-k' }, written: 'agent', pull: { number: 264 }, when: '1 d ago' },
+    });
+    // Who locked it, by the name a commit gives, as a byline names them.
+    expect(details?.locked).toEqual({ by: { name: 'Elle K' }, when: '1 d ago' });
+    // Where the row shows it, with its byline, the history is its earlier definitions alone.
+    const shown = shownOf(term({ stored: changed }), false, 0, REPO).details;
+    expect(shown?.earlier.map((each) => each.key)).toEqual(['1']);
   });
 });
