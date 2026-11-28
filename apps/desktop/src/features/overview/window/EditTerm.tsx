@@ -13,6 +13,7 @@ import {
   Callout,
   CommitName,
   Dialog,
+  handOffFocus,
   Input,
   plainName,
   Ticks,
@@ -25,6 +26,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type KeyboardEvent,
   type ReactNode,
@@ -162,19 +164,47 @@ function Conflict({
 }
 
 /**
+ * {@link UNCHECKED}, with "Try again", busy while it reads. Read, the note goes, and focus on its
+ * button goes to `save`, the dialog's main button, which it was in the way of.
+ */
+function Unchecked({ busy, save }: { busy: boolean; save: RefObject<HTMLButtonElement | null> }) {
+  const again = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = again.current;
+    return () => handOffFocus([button], () => [save.current]);
+  }, [save]);
+  return (
+    <li className="flex items-center gap-8 text-danger text-small">
+      <span className="min-w-0">{UNCHECKED}</span>
+      <Button
+        ref={again}
+        variant="ghost"
+        size="sm"
+        busy={busy}
+        onClick={() => void checkDraftAgain()}
+      >
+        Try again
+      </Button>
+    </li>
+  );
+}
+
+/**
  * The dialog's body: everything but its foot. `field` is the definition's field, which the dialog
- * focuses as it opens.
+ * focuses as it opens, and `save` its main button.
  */
 function Body({
   open,
   notes,
   now,
   field,
+  save,
 }: {
   open: EditOpen;
   notes: readonly string[];
   now: number;
   field: RefObject<HTMLTextAreaElement | null>;
+  save: RefObject<HTMLButtonElement | null>;
 }) {
   const id = useId();
   const count = charactersIn(open.definition);
@@ -248,17 +278,16 @@ function Body({
       </div>
       {notes.length > 0 && (
         <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
-          {notes.map((note) => (
-            <li key={note} className="flex items-center gap-8 text-danger text-small">
-              <span className="min-w-0">{note}</span>
-              {/* Save is dimmed by it, and this is what's to be done about it. */}
-              {note === UNCHECKED && (
-                <Button variant="ghost" size="sm" onClick={checkDraftAgain}>
-                  Try again
-                </Button>
-              )}
-            </li>
-          ))}
+          {notes.map((note) =>
+            // Save is dimmed by it, and Try again is what's to be done about it.
+            note === UNCHECKED ? (
+              <Unchecked key={note} busy={open.rechecking} save={save} />
+            ) : (
+              <li key={note} className="text-danger text-small">
+                {note}
+              </li>
+            ),
+          )}
         </ul>
       )}
       {open.draftAt !== undefined && !held && (
@@ -358,7 +387,7 @@ export function EditTermDialog(): ReactNode {
     >
       {open && (
         // Each opening draws its own field, which takes the caret to its end once.
-        <Body key={open.session} open={open} notes={notes} now={now} field={field} />
+        <Body key={open.session} open={open} notes={notes} now={now} field={field} save={primary} />
       )}
     </Dialog>
   );

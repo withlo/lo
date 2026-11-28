@@ -40,6 +40,9 @@ let answers: EditOutcome[];
 let saves: number;
 /** Whether the background process fails to read what's written. */
 let unreadable: boolean;
+/** How many times it was asked to read what's written, and what each read waits for, if anything. */
+let reads: number;
+let gate: PromiseWithResolvers<void> | undefined;
 let held: PromiseWithResolvers<EditOutcome> | undefined;
 let undo: () => void;
 
@@ -52,6 +55,8 @@ beforeEach(() => {
   answers = [];
   saves = 0;
   unreadable = false;
+  reads = 0;
+  gate = undefined;
   held = undefined;
   forgetDrafts();
   const read = readTerms(
@@ -101,6 +106,8 @@ beforeEach(() => {
     },
     check: async () => ({ kind: 'saved' }),
     draft: async (input) => {
+      reads += 1;
+      await gate?.promise;
       if (unreadable) throw new Error('The background process stopped.');
       return readDraft(input);
     },
@@ -227,14 +234,29 @@ function save(): HTMLButtonElement {
   return found;
 }
 
-/** The dialog's notes, each with its button, if it has one. */
-function notes(): string[] {
-  return [...(dialog()?.querySelectorAll('[aria-label="Notes"] li') ?? [])].map(
-    (note) => note.textContent,
-  );
+/** What `element` says to a screen reader: its text, without what's hidden from one. */
+function heard(element: Element): string {
+  const copy = element.cloneNode(true);
+  if (!(copy instanceof Element)) return '';
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent;
 }
 
-test('says the definition can’t be checked where it couldn’t be read, with Save dimmed, and reads it again on Try again', async () => {
+/** The dialog's notes, each with its button, if it has one. */
+function notes(): string[] {
+  return [...(dialog()?.querySelectorAll('[aria-label="Notes"] li') ?? [])].map(heard);
+}
+
+/** The note's "Try again". */
+function again(): HTMLButtonElement {
+  const found = [
+    ...(dialog()?.querySelectorAll<HTMLButtonElement>('[aria-label="Notes"] button') ?? []),
+  ].find((button) => heard(button) === 'Try again');
+  if (!found) throw new Error('No Try again.');
+  return found;
+}
+
+test('says the definition can’t be checked where it couldn’t be read, with Save dimmed, and reads it again on Try again, once at a time, handing focus to Save', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await render();
   unreadable = true;
@@ -246,15 +268,22 @@ test('says the definition can’t be checked where it couldn’t be read, with S
   await landed();
   expect(saves).toBe(0);
 
+  // Busy while it reads: pressed again, it reads nothing more.
   unreadable = false;
-  const again = [
-    ...(dialog()?.querySelectorAll<HTMLButtonElement>('[aria-label="Notes"] button') ?? []),
-  ].find((button) => button.textContent === 'Try again');
-  act(() => {
-    again?.click();
-  });
+  gate = Promise.withResolvers();
+  const before = reads;
+  act(() => again().focus());
+  act(() => again().click());
+  act(() => again().click());
+  await landed();
+  expect(reads - before).toBe(1);
+  expect(again().getAttribute('aria-busy')).toBe('true');
+
+  // Read, the note goes, and focus goes from its button to Save.
+  await act(async () => gate?.resolve());
   await landed();
   expect(notes()).toEqual([]);
+  expect(document.activeElement).toBe(save());
   expect(save().getAttribute('aria-disabled')).toBeNull();
   act(() => save().click());
   await landed();

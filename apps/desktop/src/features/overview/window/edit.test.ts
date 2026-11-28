@@ -313,6 +313,41 @@ describe('Edit term', () => {
     expect(sent.map(({ definition }) => definition)).toEqual(['Mine.']);
   });
 
+  it('takes a read only into the opening it was asked for: never into another term’s with the same text', async () => {
+    const reads: { term: string; land: () => void }[] = [];
+    undo();
+    undo = editWith({
+      edit: async ({ edit }) => {
+        sent.push(edit);
+        return { kind: 'saved' };
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: (input) =>
+        new Promise((resolve) => {
+          reads.push({ term: input.term, land: () => resolve(readDraft(input)) });
+        }),
+    });
+    /** Lets the reads for `term` land. */
+    const land = async (term: string) => {
+      for (const read of reads.filter((each) => each.term === term)) read.land();
+      await settle();
+    };
+    // Bucket's other form "bucket" names bucket itself, which tenant's names another term.
+    openEdit(TAB.id, 'bucket');
+    changeAliases('bucket');
+    closeEdit();
+    openEdit(TAB.id, 'tenant');
+    changeDefinition('The tokens a tenant has.');
+    changeAliases('bucket');
+    await land('bucket');
+    const saving = saveEdit();
+    await land('tenant');
+    await saving;
+    await land('tenant');
+    expect(sent).toEqual([]);
+    expect(notes()).toEqual(['“bucket” is another term']);
+  });
+
   it('saves nothing where the dialog closed and opened again, on another term’s draft, while Save waited for the read', async () => {
     const reads: (() => void)[] = [];
     undo();
