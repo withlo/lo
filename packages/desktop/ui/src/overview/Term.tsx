@@ -157,6 +157,9 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   if (fromCard && !menuOpen) setFromCard(false);
   const fromTerm = menuOpen && !fromCard;
   if (fromTerm && open) setOpen(false);
+  useEffect(() => {
+    if (fromTerm) clearTimeout(timer.current);
+  }, [fromTerm]);
   // Ignored, its card goes, and doesn't come back by itself once it's a term again.
   if (ignored && open) setOpen(false);
   useEffect(() => {

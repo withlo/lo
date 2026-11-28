@@ -287,9 +287,9 @@ export function holdPlace(scroller: HTMLElement): () => void {
 // belongs and its opener brings it into view as it always does. Something shown as the contents
 // grow, as a box opening again as the block's code comes, keeps them from being cut off: what's
 // asked to be shown counts until two frames on, by when what it grew is laid out and measured. And
-// what the reader opens in it, by a key or the pointer, as a comment box on a line, makes room for
-// itself wherever it opens, as it does in the diff: the block takes the height it grows by, rather
-// than cutting off the lines it pushes down.
+// what the reader changes in it, by a key or the pointer, as a comment box they open on a line, type
+// in or close, changes its height as it would in the diff: it takes its contents' height then,
+// rather than cutting off the lines a box pushes down, or leaving the room one leaves.
 
 /** Whether what `shown` says is shown reaches down past `foot` on the page. */
 function reachesPast(shown: Shown, foot: number): boolean {
@@ -422,26 +422,31 @@ export function holdHeight(
     return view.end <= bottom + 0.5;
   };
 
-  /**
-   * What was shown in it lately while it wasn't cut, until two frames on, and whether the reader
-   * asked for it, by a key or the pointer just before.
-   */
-  const showing = new Map<Shown, boolean>();
+  /** What was shown in it lately while it wasn't cut, until two frames on. */
+  const showing = new Set<Shown>();
   const page = box.ownerDocument.defaultView ?? window;
   const frames = new Set<number>();
-  /** When the reader last pressed a key Lo's commands take, or the pointer. */
+  /** When the reader last pressed a key or the pointer, anywhere in the window. */
   let input = Number.NEGATIVE_INFINITY;
   const onInput = () => {
     input = performance.now();
   };
-  const inputs = [KEY_EVENT, 'pointerdown'];
+  const inputs = ['keydown', 'pointerdown'];
   for (const type of inputs) {
     page.addEventListener(type, onInput, { capture: true, passive: true });
   }
 
   /**
-   * Takes the contents' height, unless that would move something on screen and nobody asked, or
-   * opened or showed something in them that it would cut off.
+   * Whether its contents changing size now is the reader's doing: just after their key or press,
+   * with focus in it, or something just shown in it, as a comment box they open, type in or close.
+   */
+  const theirs = () =>
+    performance.now() - input < INPUT_RUNS &&
+    (box.contains(box.ownerDocument.activeElement) || showing.size > 0);
+
+  /**
+   * Takes the contents' height, unless that would move something on screen and nobody asked,
+   * changed them or showed something in them that it would cut off.
    */
   const settle = (asked: boolean) => {
     const now = natural();
@@ -449,10 +454,10 @@ export function holdHeight(
       setCut(false);
       return;
     }
-    const foot = box.getBoundingClientRect().top + held;
     const shown =
-      now > held && [...showing].some(([each, theirs]) => theirs || reachesPast(each, foot));
-    if (!asked && !shown && !taking(now)) {
+      now > held &&
+      [...showing].some((each) => reachesPast(each, box.getBoundingClientRect().top + held));
+    if (!asked && !shown && !theirs() && !taking(now)) {
       setCut(now > held);
       return;
     }
@@ -493,7 +498,7 @@ export function holdHeight(
       if (reachesPast(each, (clip ?? box).getBoundingClientRect().bottom)) settle(true);
       return;
     }
-    showing.set(each, performance.now() - input < INPUT_RUNS);
+    showing.add(each);
     const first = page.requestAnimationFrame(() => {
       frames.delete(first);
       const second = page.requestAnimationFrame(() => {

@@ -629,8 +629,9 @@ screen, with more under it, whose code comes taller than the room it kept, keeps
 nothing you're reading moves: the rest is cut off above "Show whole block", between two lines, never
 through one. It shows whole when you press that, when your cursor goes into the part cut off, and
 when a thread or a comment box opens on a line there, first, so it opens under its line. A comment
-box or a thread you open anywhere in a block makes room for itself, as in the diff: the lines under
-it move down, and none is cut off. Every block and link can be reached and opened from the keyboard.
+box you open, type in or close anywhere in a block changes its height as in the diff: the lines
+under it move, and none is cut off. Every block and link can be reached and opened from the
+keyboard.
 
 ### When the PR moves on
 

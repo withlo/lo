@@ -981,10 +981,11 @@ each picture it has drawn by its address: the empty disc, then the Swap, once.
   `reveal` honours), so its ring shows whole above the pane's foot. What cuts off what it holds, as
   an overview's code block keeping its height as its code comes, shows it whole first: a code view
   says what it's showing (`askToShow`) as its cursor moves and before a thread or a box opens on a
-  line, and the holder lets go when that's in the part cut off, or when the reader opened it, by a
-  key or the pointer, wherever it is: what it pushes down is never cut off. A holder cuts what it
-  holds between two rows, never through one, where its contents mark their rows (`ROWS_ATTRIBUTE`),
-  as a code view's lines are.
+  line, and the holder lets go when that's in the part cut off. What the reader changes in it, by a
+  key or the pointer, as a box they open, type in or close, it takes at once, wherever it is: what a
+  box pushes down is never cut off, and a box closed leaves no room. A holder cuts what it holds
+  between two lines, never through one, where its contents mark their rows (`ROWS_ATTRIBUTE`), as a
+  code view's lines are.
 - **A box that grows keeps its foot in view**, as an editor keeps its caret. With focus in it, a box
   that grows as a line is typed, its preview is drawn or its text wraps in less width scrolls its
   pane the least that keeps `lo-sp-8` under it. One that shrinks moves nothing, and one whose foot

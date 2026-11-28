@@ -9,8 +9,8 @@
 // on screen with more under it, contents grown taller are cut off until the reader asks to see
 // them whole, its width changes, taking their height moves nothing, or something in them is shown
 // in the part cut off, which also keeps contents that grow past it as it's shown from being cut;
-// what the reader opens in them makes room for itself; and contents made of rows are cut between
-// two of them.
+// what the reader changes in them, by a key or the pointer, it takes, uncut and leaving no room;
+// and contents made of rows are cut between two of them.
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -546,29 +546,49 @@ describe('a block’s height', () => {
   });
 
   it.each([
-    ['a key, as the key listener tells of it', () => new Event(KEY_EVENT)],
+    ['a key', () => new KeyboardEvent('keydown', { key: 'c' })],
     ['the pointer', () => new Event('pointerdown')],
-  ])(
-    'takes contents that grow as the reader opens something in them, uncut, though it shows whole: %s',
-    (_, input) => {
-      const frames = framesOf();
-      const block = blockOf(100, { top: 50 });
-      // Shown well inside its foot, at 150: without the reader, what it pushes down is cut off.
-      askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
-      frames.run();
-      block.grow(200);
-      expect(block.height()).toBe(100);
-      expect(block.cuts).toEqual([true]);
-      // A box the reader opens on a line makes room for itself, as in the diff.
-      block.held.release();
-      window.dispatchEvent(input());
-      askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
-      frames.run();
-      block.grow(300);
-      expect(block.height()).toBe(300);
-      expect(block.cuts).toEqual([true, false]);
-    },
-  );
+  ])('takes what the reader changes in it, uncut and leaving no room: %s', (_, input) => {
+    const frames = framesOf();
+    const block = blockOf(100, { top: 50 });
+    // Shown well inside its foot, at 150, with nobody's input: what it pushes down is cut off.
+    askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
+    frames.run();
+    block.grow(200);
+    expect(block.height()).toBe(100);
+    expect(block.cuts).toEqual([true]);
+    block.held.release();
+    expect(block.cuts).toEqual([true, false]);
+    // A box the reader opens on a line makes room for itself, as in the diff.
+    window.dispatchEvent(input());
+    askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
+    frames.run();
+    block.grow(300);
+    expect(block.height()).toBe(300);
+    // Typed in, with focus in it, it grows; closed, it leaves no room.
+    const field = document.createElement('input');
+    block.inner.append(field);
+    document.body.append(block.box);
+    onTestFinished(() => block.box.remove());
+    field.focus();
+    frames.run();
+    frames.run();
+    window.dispatchEvent(input());
+    block.grow(340);
+    expect(block.height()).toBe(340);
+    window.dispatchEvent(input());
+    block.grow(200);
+    expect(block.height()).toBe(200);
+    expect(block.cuts).toEqual([true, false]);
+  });
+
+  it('holds what changes after the reader’s input elsewhere, with nothing of theirs in it', () => {
+    const block = blockOf(100, { top: 50 });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+    block.grow(200);
+    expect(block.height()).toBe(100);
+    expect(block.cuts).toEqual([true]);
+  });
 
   it('cuts contents made of rows at the edge between two, never through one', () => {
     const block = blockOf(100, { top: 50 });
