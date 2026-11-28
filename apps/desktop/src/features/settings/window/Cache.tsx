@@ -10,7 +10,7 @@ import { client } from '../../../window/ipc.ts';
 import { contract, type CacheUsage } from '../contract.ts';
 import { cacheCap, CACHE_CAP_MAX, GB } from '../settings.ts';
 import { wholeNumber } from './format.ts';
-import { defineRow, settingRow, useSetting, type ControlProps } from './shared.ts';
+import { defineRow, type RowWords, settingRow, useSetting, type ControlProps } from './shared.ts';
 import { cacheStore, measureCache } from './storage.ts';
 
 /** The size limit, in GB, as a field: what's typed counts when the field is left or `⏎` is pressed. */
@@ -75,7 +75,6 @@ function Usage({
     return gaveUp ? (
       <Problem
         title="Can’t use the cache folder"
-        reason="The folder hasn’t opened."
         action={{ label: 'Check again', onClick: again }}
       />
     ) : (
@@ -104,7 +103,7 @@ function Usage({
 }
 
 /** The cache's row: what it holds, how full it is, "Clear cache", and its folder in Finder. */
-function Cache({ label, description }: { label: string; description: string }) {
+function Cache({ label, description }: RowWords) {
   const cap = useSetting(cacheCap);
   const usage = useStore(cacheStore, (state) => state.usage);
   const [tries, setTries] = useState(0);
@@ -184,7 +183,7 @@ export default [
     group: 'storage',
     order: 10,
     label: 'Cache',
-    description: 'Local copies of repos and data saved from GitHub, so pull requests open fast.',
+    description: 'Local copies of repos and data saved from GitHub.',
     words: () => ['clear', 'local copies', 'git', 'folder', 'Finder', 'file manager'],
     render: Cache,
   }),

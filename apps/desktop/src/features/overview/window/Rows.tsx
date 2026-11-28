@@ -19,7 +19,7 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 
 import { useKeys } from '../../../window/commands/registry.ts';
-import { defineRow, useSettingChange } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords, useSettingChange } from '../../settings/window/shared.ts';
 import { on } from '../settings.ts';
 import { keyOf } from './labels.ts';
 import { overviews } from './shared.ts';
@@ -111,7 +111,7 @@ export function SkillStep() {
 }
 
 /** The skill's row in Settings: what it's for, where it stands for each agent, and installing it. */
-function Skill({ label, description }: { label: string; description: string }) {
+function Skill({ label, description }: RowWords) {
   const { state, installing, failed } = useSkill();
   return (
     <Setting
@@ -177,7 +177,7 @@ export const SkillRow = defineRow({
  * The command that installs the skill from a terminal, by the version of the checker Lo's own skill
  * runs, with a button that copies it, as `yc` does.
  */
-function InstallCommand({ label, description }: { label: string; description: string }) {
+function InstallCommand({ label, description }: RowWords) {
   useKeys();
   const copied = useStore(skillStore, (state) => state.copied);
   useEffect(() => {

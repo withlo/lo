@@ -1299,10 +1299,10 @@ On first launch, Lo shows a welcome: six steps, walked with "Continue", "Back" a
 or with `⏎` and `⇧⏎`. It opens by itself until it's finished or an account is signed in, and
 "Welcome to Lo" in the Help menu, the command palette and Settings opens it again.
 
-1. **An account.** The Lo mark, which unmelds once, a headline and a line on what Lo is for. "Sign
-   in with GitHub…" (`⏎`) starts GitHub's device flow, and "Import from GitHub CLI" is there when
-   `gh` is found. When Git is missing or too old, a notice says how to install it, with a "Check
-   again" button that finds Git without restarting Lo.
+1. **An account.** The Lo mark, which unmelds once, and a headline on what Lo is for. "Sign in with
+   GitHub…" (`⏎`) starts GitHub's device flow, and "Import from GitHub CLI" is there when `gh` is
+   found. When Git is missing or too old, a notice says how to install it, with a "Check again"
+   button that finds Git without restarting Lo.
 2. **The look.** The theme, the diff's layout and how threads show in code, each a row of cards with
    a small drawing of what it does. A card changes the setting as it's pressed, and Continue changes
    nothing.

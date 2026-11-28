@@ -86,7 +86,8 @@ test('a first launch shows the welcome over Recent, and its six steps are walked
 }) => {
   await test.step('the first step is over Recent, with sign-in ready', async () => {
     await expect(heading(page)).toHaveText('Review pull requests from the keyboard');
-    await expect(step(page)).toContainText('Every action has a key.');
+    // The heading says what Lo is for, with no line under it.
+    await expect(step(page).locator('h1 + p')).toHaveCount(0);
     // The step's main button has focus and shows its key.
     await expect(signIn(page)).toBeFocused();
     await expect(signIn(page)).toContainText(mac ? '⏎' : 'Enter');
@@ -357,7 +358,10 @@ test.describe('zoomed in', () => {
   }) => {
     await expect(heading(page)).toHaveText('Review pull requests from the keyboard');
     await sizeWindow(app, 720, 480);
-    /** How far the heading's last line is above the line under it, and how many lines it takes. */
+    /**
+     * How far the heading's last line is above the line under it, for a step that has one, and how
+     * many lines the heading takes.
+     */
     const apart = () =>
       heading(page).evaluate((title) => {
         const line = title.parentElement?.nextElementSibling;
@@ -366,11 +370,14 @@ test.describe('zoomed in', () => {
             Number.parseFloat(getComputedStyle(title).lineHeight),
         );
         return {
-          gap: (line?.getBoundingClientRect().top ?? 0) - title.getBoundingClientRect().bottom,
+          gap: line
+            ? line.getBoundingClientRect().top - title.getBoundingClientRect().bottom
+            : null,
           lines,
         };
       });
     let wrapped = 0;
+    const lined: string[] = [];
     for (const each of ['look', 'keys', 'overviews', 'setup', 'open']) {
       await go(page).click();
       await expect(welcome(page).locator(`[data-welcome-step="${each}"]:not([inert])`)).toHaveCount(
@@ -378,10 +385,14 @@ test.describe('zoomed in', () => {
       );
       // The heading's row and its line, 6 px apart, however many lines the heading takes.
       const { gap, lines } = await apart();
-      expect(gap, each).toBeGreaterThanOrEqual(6);
-      if (lines > 1) wrapped += 1;
+      if (gap !== null) {
+        lined.push(each);
+        expect(gap, each).toBeGreaterThanOrEqual(6);
+        if (lines > 1) wrapped += 1;
+      }
     }
-    // At least one heading wraps there, as "An overview explains a pull request" does.
+    expect(lined).toEqual(['keys', 'overviews']);
+    // At least one heading with a line wraps there, as "An overview explains a pull request" does.
     expect(wrapped).toBeGreaterThan(0);
 
     // The last step: the field has the line, and its buttons start the next together, 8 px under it.

@@ -360,7 +360,7 @@ describe('Cache', () => {
       });
     }
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      'Can’t use the cache folder The folder hasn’t opened.',
+      'Can’t use the cache folder',
     );
     // Asked to look again, it asks main again.
     const asked = bridge.calls.length;

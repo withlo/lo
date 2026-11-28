@@ -395,10 +395,10 @@ the window find them with `import.meta.glob`.
   a `service.ts` or a feature's `uses` goes unprovided, or while features use each other's services,
   and only the feature a service is named for may provide it.
 - `settings.ts` declares the settings the feature has, each with
-  `defineSetting(key, schema, default, accepts, { group, label, description, options? })` from
+  `defineSetting(key, schema, default, accepts, { group, label, description?, options? })` from
   `settings/contract.ts`: a flat key (`diff.layout`), what its value may be as a Zod schema, the
   value without one, what it accepts in words, and its row: the group of Settings it's in (or
-  `'file'` for one only in the file), its label, its one line of at most 90 characters, and the
+  `'file'` for one only in the file), its label, its line of at most 90 characters, if any, and the
   words for each option of a choice. The settings feature reads `settings.json` from the config
   folder as JSON with comments and trailing commas (`jsonc-parser`), watches it, reports a value a
   schema refuses and uses the default, and keeps every key no feature declared. To change a setting,
@@ -411,7 +411,7 @@ the window find them with `import.meta.glob`.
   the value it asked for while a change of it from the window is saving, then main's, so two quick
   changes never come back as two more. Features put their rows of Settings in the `settings.rows`
   slot: `settingRow(setting, { order })` draws a setting's row from the setting itself, and
-  `defineRow` makes any other, such as a list, with the same one line. A row whose line depends on
+  `defineRow` makes any other, such as a list, with a line the same way. A row whose line depends on
   what's there takes `useLine`, a hook for it, while search still reads the setting's own line, and
   a row that comes and goes with a part of Lo takes that part's `present`. A screen besides Settings
   that offers a setting of a few options, as the welcome does, takes it as a `SettingChoice`: the

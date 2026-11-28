@@ -14,7 +14,6 @@ export const layout = defineSetting(
   {
     group: 'pullRequests',
     label: 'Diff layout',
-    description: 'How a diff shows its old and new sides.',
     options: { split: 'Side by side', inline: 'Inline' },
   },
 );
@@ -32,7 +31,6 @@ export const whitespace = defineSetting(
     group: 'pullRequests',
     label: 'Whitespace changes',
     named: 'the whitespace setting',
-    description: 'Lines that differ only in spacing or indentation.',
     options: { show: 'Show', hide: 'Hide' },
   },
 );
