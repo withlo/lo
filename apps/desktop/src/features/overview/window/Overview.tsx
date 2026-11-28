@@ -153,7 +153,7 @@ function Body({
       return (
         <MiddlePlaceholder
           tab={tab}
-          status={standing.kind === 'reading' ? 'Fetching overview…' : 'Checking overview…'}
+          status={`${standing.kind === 'reading' ? 'Fetching' : 'Checking'} ${subject === 'stack' ? 'stack overview' : 'overview'}…`}
           skeleton={<OverviewSkeleton />}
         />
       );

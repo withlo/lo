@@ -108,9 +108,7 @@ describe('the Collapsed sections row', () => {
   it('says what it holds, and that there are none with nothing listed', () => {
     const { container } = drawn();
     expect(container.textContent).toContain('Collapsed sections');
-    expect(container.textContent).toContain(
-      'Overview sections that start collapsed, by heading. The tl;dr always shows.',
-    );
+    expect(container.textContent).toContain('Overview sections that start collapsed, by heading.');
     expect(container.textContent).toContain('No collapsed sections');
   });
 

@@ -142,7 +142,7 @@ export class Queues {
     if (!pull) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
     const { acting, repository } = pull;
     if (acting === undefined) {
-      throw new IpcError('unavailable', 'Lo is still working out which account this tab uses.');
+      throw new IpcError('unavailable', 'Which account this tab uses isn’t known yet.');
     }
     if (acting.kind !== 'account') {
       throw new IpcError('refused', 'Sign in to open the merge queue');

@@ -196,10 +196,10 @@ export function planRefusal(refusal: ReviewRefusal): SendRefusal {
     case 'otherRevision':
     case 'ownPullRequest':
     case 'nothingToSubmit':
-      return { kind: 'github', message: `Lo can’t send that: ${refusal.refusal}.` };
+      return { kind: 'github', message: `It can’t be sent: ${refusal.refusal}.` };
     default:
       refusal satisfies never;
-      return { kind: 'github', message: 'Lo can’t send that.' };
+      return { kind: 'github', message: 'It can’t be sent.' };
   }
 }
 

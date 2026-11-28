@@ -369,5 +369,5 @@ class Unanswered extends Error {
 /** Why `signal` aborted, as an error. */
 export function abortedBy(signal: AbortSignal): Error {
   const reason: unknown = signal.reason;
-  return reason instanceof Error ? reason : new Error('Lo gave up on the check.');
+  return reason instanceof Error ? reason : new Error('The check was stopped.');
 }

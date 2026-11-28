@@ -8,12 +8,14 @@ import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { refuse } from '../../../window/commands/notices.tsx';
+import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { NO_TEXT_APP, TEXT_APP_QUERY, UNSUPPORTED } from '../../../window/explain.ts';
 import { client } from '../../../window/ipc.ts';
 import { defineSlot, defineView, type Presence, type View } from '../../../window/slots.tsx';
 import {
   checkRowWords,
   contract,
+  SETTINGS_SIZE_LIMIT,
   type Problem,
   type Setting,
   type SettingsGroup,
@@ -379,6 +381,32 @@ export function useSettingChange<T>(setting: Setting<T>): Changed<T> {
   return { value, change, problem };
 }
 
+/** Why the settings file didn't open, as a reason and what the system said, behind Details. */
+export function unopened(error: unknown): { reason: string; details: string | undefined } {
+  if (!(error instanceof IpcError)) return { reason: '', details: String(error) };
+  const said = error.message === '' ? undefined : error.message;
+  switch (error.code) {
+    case 'missing':
+      return { reason: 'It doesn’t exist until a setting changes.', details: undefined };
+    case 'notFile':
+      return { reason: 'It isn’t a plain file.', details: undefined };
+    case 'executable':
+      // Opening it could run it.
+      return {
+        reason: 'It’s executable. Clear its execute permission to open it from here.',
+        details: undefined,
+      };
+    case 'tooLarge':
+      return { reason: `It’s over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB.`, details: undefined };
+    case 'noApp':
+      return { reason: NO_TEXT_APP, details: TEXT_APP_QUERY };
+    case 'unsupported':
+      return { reason: UNSUPPORTED, details: undefined };
+    default:
+      return { reason: '', details: said };
+  }
+}
+
 /**
  * Opens the settings file in the system's text editor, so the person can fix what's wrong in it,
  * as "Open `settings.json`" does. When it can't be opened, a toast says why.
@@ -388,11 +416,8 @@ export async function openSettingsFile(): Promise<void> {
     await client(contract).openFile();
   } catch (error) {
     console.error("Lo couldn't open the settings file:", error);
-    refuse(
-      error instanceof IpcError && error.code === 'unopened'
-        ? error.message
-        : 'Couldn’t open `settings.json`',
-    );
+    const { reason, details } = unopened(error);
+    notify('Couldn’t open `settings.json`', reason, { details });
   }
 }
 

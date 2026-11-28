@@ -532,7 +532,7 @@ export class Installer {
     if (free === undefined || free >= needed) return;
     throw new DownloadError(
       'space',
-      `Lo needs ${megabytes(needed)} free for it, and the disk has ${megabytes(free)}.`,
+      `It needs ${megabytes(needed)} free, and the disk has ${megabytes(free)}.`,
     );
   }
 

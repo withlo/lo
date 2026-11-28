@@ -136,7 +136,7 @@ export const tab = z.discriminatedUnion('kind', [
       branch: branchName,
       login,
     })
-    .refine(isRepository, 'Not a repository on github.com.'),
+    .refine(isRepository, 'Not a repo on github.com.'),
 ]);
 export type Tab = z.output<typeof tab>;
 
@@ -300,7 +300,7 @@ export const queueOpening = z
     branch: branchName,
     login,
   })
-  .refine(isRepository, 'Not a repository on github.com.');
+  .refine(isRepository, 'Not a repo on github.com.');
 export type QueueOpening = z.output<typeof queueOpening>;
 
 /**

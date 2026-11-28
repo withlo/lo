@@ -6,13 +6,39 @@
 
 import { realpath, stat } from 'node:fs/promises';
 
-import {
-  textEditorCommand,
-  type Launch,
-  type Linux,
-  type OpenResult,
-} from '../../../main/editor.ts';
-import { errorCode, SETTINGS_SIZE_LIMIT } from './file.ts';
+import { textEditorCommand, type Launch, type Linux } from '../../../main/editor.ts';
+import { SETTINGS_SIZE_LIMIT } from '../contract.ts';
+import { errorCode } from './file.ts';
+
+/**
+ * What opening the settings file came to: it opened, or why not: there's none yet (`missing`),
+ * its path couldn't be followed (`unresolved`), it isn't a plain file (`notFile`), it could run
+ * (`executable`) or is over the size limit (`tooLarge`), there's no app for text (`noApp`, on
+ * Linux) or no way to open one on this system (`unsupported`), or the app didn't start
+ * (`launch`). `said` is what the system said, as it came.
+ */
+export type SettingsOpened =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly why: SettingsUnopened;
+      readonly said?: string | undefined;
+    };
+
+/** Why the settings file didn't open, as {@link SettingsOpened} says. */
+export type SettingsUnopened =
+  | 'missing'
+  | 'unresolved'
+  | 'notFile'
+  | 'executable'
+  | 'tooLarge'
+  | 'noApp'
+  | 'unsupported'
+  | 'launch';
+
+function said(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Opens the settings file at `path` as text, or says why it didn't. A file that isn't there yet is
@@ -21,49 +47,28 @@ import { errorCode, SETTINGS_SIZE_LIMIT } from './file.ts';
 export async function openSettingsFile(
   path: string,
   options: { platform: NodeJS.Platform; launch: Launch; linux: Linux; editor?: string | undefined },
-): Promise<OpenResult> {
+): Promise<SettingsOpened> {
   let resolved: string;
   try {
     resolved = await realpath(path);
   } catch (error) {
-    return {
-      ok: false,
-      reason:
-        errorCode(error) === 'ENOENT'
-          ? 'There’s no settings file yet.'
-          : 'Lo couldn’t find the settings file.',
-    };
+    return errorCode(error) === 'ENOENT'
+      ? { ok: false, why: 'missing' }
+      : { ok: false, why: 'unresolved', said: said(error) };
   }
   const info = await stat(resolved).catch(() => undefined);
   if (!info?.isFile()) {
-    return { ok: false, reason: 'The settings file isn’t a plain file, so Lo didn’t open it.' };
+    return { ok: false, why: 'notFile' };
   }
-  if ((info.mode & 0o111) !== 0) {
-    return {
-      ok: false,
-      reason:
-        'The settings file is executable, so Lo won’t open it, which could run it. Clear its execute permission to open it from here.',
-    };
-  }
-  if (info.size > SETTINGS_SIZE_LIMIT) {
-    return {
-      ok: false,
-      // A toast's line: the reason alone.
-      reason: `settings.json is over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB`,
-    };
-  }
+  // Opening it could run it.
+  if ((info.mode & 0o111) !== 0) return { ok: false, why: 'executable' };
+  if (info.size > SETTINGS_SIZE_LIMIT) return { ok: false, why: 'tooLarge' };
   const opener = await textEditorCommand(options.platform, resolved, options);
-  if (!opener) {
-    const reason =
-      options.platform === 'linux'
-        ? 'Lo couldn’t find the app for text files (`xdg-mime query default text/plain`), so it didn’t open the settings file.'
-        : 'Lo can’t open the settings file on this system.';
-    return { ok: false, reason };
-  }
+  if (!opener) return { ok: false, why: options.platform === 'linux' ? 'noApp' : 'unsupported' };
   try {
     await options.launch(opener.command, opener.args);
-  } catch {
-    return { ok: false, reason: 'Lo couldn’t open the settings file in a text editor.' };
+  } catch (error) {
+    return { ok: false, why: 'launch', said: said(error) };
   }
   return { ok: true };
 }

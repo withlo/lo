@@ -140,7 +140,7 @@ export function removalFailure(error: unknown): string {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   const path = error instanceof Error && 'path' in error ? error.path : undefined;
   const where = typeof path === 'string' ? path : 'its folder';
-  if (code === 'EACCES' || code === 'EPERM') return `Lo isn’t allowed to delete ${where}.`;
+  if (code === 'EACCES' || code === 'EPERM') return `Deleting ${where} isn’t allowed.`;
   if (code === 'EBUSY') return `A program is using ${where}.`;
   const message = error instanceof Error ? error.message : String(error);
   return /[.!?]$/.test(message) ? message : `${message}.`;

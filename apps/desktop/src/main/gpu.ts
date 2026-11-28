@@ -7,7 +7,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
 import { gpu } from '../features/app/settings.ts';
-import { SETTINGS_SIZE_LIMIT } from '../features/settings/main/file.ts';
+import { SETTINGS_SIZE_LIMIT } from '../features/settings/contract.ts';
 import { parseSettings } from '../features/settings/main/text.ts';
 
 /**

@@ -36,7 +36,7 @@ let kept: Settings | undefined;
 const clearers = new Set<() => void>();
 
 function settings(): Settings {
-  if (!kept) throw new IpcError('unavailable', 'Lo isn’t keeping the settings file yet.');
+  if (!kept) throw new IpcError('unavailable', 'settings.json isn’t read yet.');
   return kept;
 }
 
@@ -82,7 +82,8 @@ export default defineFeature(contract, {
         linux: { query, env: process.env, home: app.getPath('home') },
         editor: keymapEditor({ packaged: app.isPackaged, env: process.env }),
       });
-      if (!result.ok) throw new IpcError('unopened', result.reason);
+      // Why, as the code; what the system said, if anything, behind Details.
+      if (!result.ok) throw new IpcError(result.why, result.said ?? '');
     },
     cacheUsage: (_input, { git }) => measure(git),
     clearCache: (_input, { git, use }) => clear(git, use(github), [...clearers]),

@@ -53,28 +53,29 @@ describe('opening the settings file', () => {
   });
 
   it('refuses, starting nothing, a file that isn’t there, isn’t plain, is too big or can run', async () => {
-    expect(await open()).toEqual({ ok: false, reason: 'There’s no settings file yet.' });
+    expect(await open()).toEqual({ ok: false, why: 'missing' });
     mkdirSync(path);
-    expect(await open()).toMatchObject({ ok: false, reason: expect.stringMatching(/plain file/) });
+    expect(await open()).toEqual({ ok: false, why: 'notFile' });
     rmSync(path, { recursive: true });
     writeFileSync(path, 'x'.repeat(1024 * 1024 + 1));
-    expect(await open()).toEqual({ ok: false, reason: 'settings.json is over 1 MB' });
+    expect(await open()).toEqual({ ok: false, why: 'tooLarge' });
     writeFileSync(path, '{}');
     chmodSync(path, 0o755);
-    expect(await open()).toMatchObject({ ok: false, reason: expect.stringMatching(/executable/) });
+    expect(await open()).toEqual({ ok: false, why: 'executable' });
     expect(started).not.toHaveBeenCalled();
   });
 
   it('says so when the system’s opener fails, or there’s none', async () => {
     writeFileSync(path, '{}');
     started.mockRejectedValueOnce(new Error('open failed'));
-    expect(await open()).toEqual({
-      ok: false,
-      reason: 'Lo couldn’t open the settings file in a text editor.',
-    });
+    expect(await open()).toEqual({ ok: false, why: 'launch', said: 'open failed' });
     expect(await openSettingsFile(path, { platform: 'win32', launch: started, linux })).toEqual({
       ok: false,
-      reason: 'Lo can’t open the settings file on this system.',
+      why: 'unsupported',
+    });
+    expect(await openSettingsFile(path, { platform: 'linux', launch: started, linux })).toEqual({
+      ok: false,
+      why: 'noApp',
     });
   });
 });

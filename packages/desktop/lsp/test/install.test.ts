@@ -591,7 +591,7 @@ describe('a toolchain', () => {
     });
     const error = await failure(installer.install('rust', rust(LAYERS)));
     expect(error.problem).toBe('space');
-    expect(error.message).toBe('Lo needs 1 MB free for it, and the disk has 1 MB.');
+    expect(error.message).toBe('It needs 1 MB free, and the disk has 1 MB.');
     expect(asked).toEqual([]);
     expect(left()).toEqual([]);
   });

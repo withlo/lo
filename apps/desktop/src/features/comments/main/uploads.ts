@@ -209,7 +209,7 @@ export class Uploads {
         // Nothing was sent: say only why.
         return {
           kind: 'failed',
-          message: `Lo sent nothing, since it couldn’t first read whether ${login} can write to ${owner}/${name}: ${sentence(describe(error))}`,
+          message: `Whether ${login} can write to ${owner}/${name} couldn’t be read: ${sentence(describe(error))}`,
         };
       }
       if (target.canWrite === false) {
@@ -232,7 +232,7 @@ export class Uploads {
         const why = sentence(describe(error));
         return {
           kind: 'failed',
-          message: `GitHub took no upload with Lo’s sign-in, and Lo couldn’t read gh’s: ${why}`,
+          message: `GitHub took no upload with Lo’s sign-in, and gh’s couldn’t be read: ${why}`,
         };
       }
       if (token === undefined) return { kind: 'refused', refusal: { kind: 'needsGh' } };
@@ -245,7 +245,7 @@ export class Uploads {
         return { kind: 'failed', message: sentence(explainUploadError(error, `${owner}/${name}`)) };
       }
       this.#options.log(`uploading a file: ${describe(error)}`);
-      return { kind: 'failed', message: `Lo couldn’t upload it: ${sentence(describe(error))}` };
+      return { kind: 'failed', message: sentence(describe(error)) };
     }
   }
 

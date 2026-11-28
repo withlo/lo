@@ -492,7 +492,7 @@ describe('changing a setting', () => {
     const refused = await refusal(settings.set('anything', deep));
     expect(refused?.code).toBe('unwritable');
     expect(refused?.message).toBe(
-      'Lo didn’t change anything: the new value, written into the settings file, wouldn’t read back as Settings shows it, so Lo left the file as it was.',
+      'Couldn’t change anything. The new value wouldn’t read back as Settings shows it, so settings.json is unchanged.',
     );
     expect(contents()).toBe(text);
     expect(log).not.toHaveBeenCalled();
@@ -546,12 +546,12 @@ describe('changing a setting', () => {
     const refused = await refusal(settings.set('theme', 'system'));
     expect(refused?.code).toBe('unwritable');
     expect(refused?.message).toBe(
-      'Lo didn’t change theme, since the settings file has it more than once. Take out all but one, and Lo can change it.',
+      'Couldn’t change theme. settings.json has it more than once. Take out all but one.',
     );
     // The file is the cause, which editing it fixes.
     expect(refused).toMatchObject({
       inFile: true,
-      why: 'The settings file has theme more than once, and Lo changes it only once it has one.',
+      why: 'settings.json has theme more than once.',
     });
     expect(contents()).toBe(text);
     // Another setting changes, and the one given twice still says what Settings shows.
@@ -596,16 +596,14 @@ describe('changing a setting', () => {
     settings.declare(theme);
     const refused = await refusal(settings.set('theme', 'dark'));
     expect(refused?.code).toBe('unwritable');
-    expect(refused?.message).toContain(
-      'Lo didn’t change theme, since the settings file has a problem.',
-    );
+    expect(refused?.message).toContain('Couldn’t change theme. settings.json isn’t valid JSON.');
     expect(refused?.message).toContain('isn’t valid JSON');
     // What's in the file is the cause, which editing it fixes, and why alone, for a caller to say.
     expect(refused).toBeInstanceOf(Unwritten);
     expect(refused).toMatchObject({ inFile: true });
     // What's wrong alone: saving the file isn't what applies a change Lo couldn't make.
     expect(refused instanceof Unwritten && refused.why).toMatch(
-      /^The settings file isn’t valid JSON \(.+\)\.$/,
+      /^settings\.json isn’t valid JSON\. .+ at line \d+, column \d+\.$/,
     );
     expect(contents()).toBe('{ "theme": "light", ');
     // Fixed by hand, a change goes through.
@@ -644,7 +642,7 @@ describe('changing a setting', () => {
     const refused = await refusal(settings.set('theme', 'dark'));
     expect(refused?.code).toBe('unwritable');
     expect(refused?.message).toBe(
-      'Lo didn’t change theme, since the settings file has a problem. The settings file isn’t valid JSON (Lo expected a comma at line 4, column 3).',
+      'Couldn’t change theme. settings.json isn’t valid JSON. A comma is missing at line 4, column 3.',
     );
     expect(refused instanceof Unwritten && refused.said).toEqual({
       reason: '`settings.json` isn’t valid JSON.',
@@ -698,7 +696,7 @@ describe('changing a setting', () => {
     const refused = await refusal(settings.set('diff.layout', 'inline'));
     expect(refused?.code).toBe('unwritable');
     expect(refused?.message).toBe(
-      'Lo didn’t change diff.layout: the settings file kept changing while Lo saved it.',
+      'Couldn’t change diff.layout. settings.json kept changing while it was saved.',
     );
     expect(saves).toBe(3);
     expect(JSON.parse(contents())).toEqual({ theme: 'dark', saves: 'xxx' });
@@ -749,10 +747,10 @@ describe('changing a setting', () => {
       if (process.getuid?.() === 0) return;
       const refused = await refusal(settings.set('theme', 'light'));
       expect(refused?.code).toBe('unwritable');
-      expect(refused?.message).toBe('Lo couldn’t save theme to the settings file (EACCES).');
+      expect(refused?.message).toBe('Couldn’t save theme to settings.json (EACCES).');
       // The disk is the cause, not what the file holds.
       expect(refused).toMatchObject({
-        why: 'Lo couldn’t write the settings file (EACCES).',
+        why: 'settings.json couldn’t be written (EACCES).',
         inFile: false,
       });
       expect(log).toHaveBeenCalled();
@@ -771,7 +769,7 @@ describe('changing a setting', () => {
     settings.declare(note);
     const refused = await refusal(settings.set('note', 'y'.repeat(200)));
     expect(refused?.code).toBe('unwritable');
-    expect(refused?.message).toContain('too big');
+    expect(refused?.message).toBe('Couldn’t change note. settings.json would be over 1 MB.');
   });
 
   it('finishes a change being written before it stops', async () => {
@@ -838,10 +836,10 @@ describe('a setting only main changes', () => {
       const refused = await refusal(settings.update(names, (now) => [...now, 'sh']));
       expect(refused?.code).toBe('unwritable');
       expect(refused?.message).toBe(
-        'Lo didn’t change code.names: the settings file holds one that isn’t a list of names, which Lo won’t replace. Fix it there, or take it out.',
+        'Couldn’t change code.names. settings.json holds one that isn’t a list of names. Fix it there, or take it out.',
       );
       expect(refused).toMatchObject({
-        why: 'The settings file’s code.names isn’t a list of names, and Lo won’t replace it.',
+        why: 'settings.json’s code.names isn’t a list of names.',
         inFile: true,
       });
       expect(contents()).toBe(text);

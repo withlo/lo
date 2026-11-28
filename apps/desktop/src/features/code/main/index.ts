@@ -481,7 +481,7 @@ function install(
   go: Toolchain | undefined,
 ) {
   const installing = serverInstaller(context);
-  if (!installing) throw new Error('Lo has no cache to download language servers into.');
+  if (!installing) throw new Error('No cache to download language servers into.');
   const pinned = pinnedIn(MANIFEST, id);
   if (!pinned) throw new Error(`Lo’s list of language servers has no ${id}.`);
   return installing.install(id, pinned, {
@@ -503,7 +503,7 @@ async function installToolchain(
   signal: AbortSignal,
 ): Promise<Toolchain> {
   const installing = toolchainsInstaller(context);
-  if (!installing) throw new Error('Lo has no cache to download toolchains into.');
+  if (!installing) throw new Error('No cache to download toolchains into.');
   const pinned = pinnedIn(SYSTEM_TOOLCHAINS, id);
   if (!pinned) throw new Error(`Lo’s list of toolchains has no ${id}.`);
   let downloaded = false;
@@ -743,7 +743,7 @@ export default defineFeature(contract, {
     async removeToolchain({ id }, context) {
       if (!toolchainHost) throw new IpcError('unavailable', 'Lo is starting, or quitting.');
       if (!Object.hasOwn(SYSTEM_TOOLCHAINS, id)) {
-        throw new IpcError('missing', 'Lo has no toolchain with that id.');
+        throw new IpcError('missing', 'No toolchain has that id.');
       }
       try {
         await removeToolchain(toolchainHost, id);

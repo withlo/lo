@@ -252,7 +252,7 @@ export function compareTo(
   const view = views.get(tab);
   if (!view || view.status !== 'ready') {
     if (view?.problem) return { why: problemWords(view, view.problem).title };
-    return { why: 'Lo hasn’t read the pull request’s revisions yet.' };
+    return { why: 'The revisions aren’t read yet' };
   }
   const coming = comparisonComing(tab);
   if (sameCompared(coming, compared)) return 'coming';

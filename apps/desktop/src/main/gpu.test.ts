@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { SETTINGS_SIZE_LIMIT } from '../features/settings/main/file.ts';
+import { SETTINGS_SIZE_LIMIT } from '../features/settings/contract.ts';
 import { hardwareAcceleration, settingsText } from './gpu.ts';
 
 let folder: string;

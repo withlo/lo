@@ -132,7 +132,7 @@ function waitingFor(id: number): { userCode: string; page: string } {
     throw new IpcError('over', 'This sign-in isn’t waiting for its code any more.');
   }
   if (waiting.page !== `${settings.urls.web.replace(/\/+$/, '')}/login/device`) {
-    throw new IpcError('refused', `Lo won’t open ${waiting.page}.`);
+    throw new IpcError('refused', `${waiting.page} isn’t GitHub’s sign-in page.`);
   }
   return waiting;
 }
@@ -189,7 +189,7 @@ export default defineFeature(contract, {
     async remove({ login }) {
       const accounts = await feature().github.accounts();
       if (!accounts.some(({ account }) => sameLogin(account.login, login))) {
-        throw new IpcError('missing', `Lo isn’t signed in to ${login}.`);
+        throw new IpcError('missing', `${login} isn’t one of your accounts.`);
       }
       try {
         await feature().github.remove(login);
@@ -220,7 +220,7 @@ export default defineFeature(contract, {
         await openPage(page);
       } catch (error) {
         log(`opening GitHub's page: ${String(error)}`);
-        throw new IpcError('unopened', `Lo couldn’t open ${page}. Open it in your browser.`);
+        throw new IpcError('unopened', `Open ${page} in your browser.`);
       }
     },
     async ghAccounts() {
@@ -247,7 +247,8 @@ export default defineFeature(contract, {
       const state = (await service.accounts()).find(({ account }) =>
         sameLogin(account.login, login),
       );
-      if (state === undefined) throw new IpcError('missing', `Lo isn’t signed in to ${login}.`);
+      if (state === undefined)
+        throw new IpcError('missing', `${login} isn’t one of your accounts.`);
       if (state.signedOut !== undefined) {
         throw new IpcError('signedOut', `${state.account.login} is signed out.`);
       }

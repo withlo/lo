@@ -122,7 +122,7 @@ function read(text: string): Tree {
   if (tooDeep(text)) {
     return wrong(
       `\`settings.json\` nests over ${SETTINGS_DEPTH_LIMIT} levels deep.`,
-      `The settings file nests objects and lists over ${SETTINGS_DEPTH_LIMIT} levels deep.`,
+      `settings.json nests objects and lists over ${SETTINGS_DEPTH_LIMIT} levels deep.`,
     );
   }
   const errors: ParseError[] = [];
@@ -135,14 +135,14 @@ function read(text: string): Tree {
       problem: `Line ${line}, column ${column} isn’t valid JSON.`,
       reason: '`settings.json` isn’t valid JSON.',
       details: `${printParseErrorCode(first.error)} at line ${line}, column ${column}`,
-      cause: `The settings file isn’t valid JSON (${what(first)} at line ${line}, column ${column}).`,
+      cause: `settings.json isn’t valid JSON. ${what(first)} at line ${line}, column ${column}.`,
     };
   }
   if (root === undefined) return { ok: true, root, values: {}, repeated: [] };
   if (root.type !== 'object') {
     return wrong(
       '`settings.json` isn’t a JSON object.',
-      'The settings file should hold one JSON object, such as { "theme": "dark" }.',
+      'settings.json isn’t one JSON object, such as { "theme": "dark" }.',
     );
   }
   const pairs = entries(root);
@@ -216,46 +216,46 @@ function place(error: ParseError, text: string): { line: number; column: number 
   return { line, column: before.length - before.lastIndexOf('\n') };
 }
 
-/** What `error` is, in words: "Lo expected a comma". */
+/** What `error` is, in words: "A comma is missing". */
 function what(error: ParseError): string {
   const code = printParseErrorCode(error.error);
   switch (code) {
     case 'InvalidSymbol':
-      return 'Lo found something JSON doesn’t have';
+      return 'Something JSON doesn’t have is there';
     case 'InvalidNumberFormat':
-      return 'a number isn’t written as JSON writes one';
+      return 'A number isn’t written as JSON writes one';
     case 'PropertyNameExpected':
-      return 'Lo expected a key in double quotes';
+      return 'A key in double quotes is missing';
     case 'ValueExpected':
-      return 'Lo expected a value';
+      return 'A value is missing';
     case 'ColonExpected':
-      return 'Lo expected a colon';
+      return 'A colon is missing';
     case 'CommaExpected':
-      return 'Lo expected a comma';
+      return 'A comma is missing';
     case 'CloseBraceExpected':
-      return 'Lo expected a closing }';
+      return 'A closing } is missing';
     case 'CloseBracketExpected':
-      return 'Lo expected a closing ]';
+      return 'A closing ] is missing';
     case 'EndOfFileExpected':
-      return 'Lo expected nothing more after the object';
+      return 'Something follows the object';
     case 'UnexpectedEndOfComment':
-      return 'a /* comment isn’t closed';
+      return 'A /* comment isn’t closed';
     case 'UnexpectedEndOfString':
-      return 'a string isn’t closed';
+      return 'A string isn’t closed';
     case 'UnexpectedEndOfNumber':
-      return 'a number ends too soon';
+      return 'A number ends too soon';
     case 'InvalidUnicode':
-      return 'a \\u escape isn’t four hex digits';
+      return 'A \\u escape isn’t four hex digits';
     case 'InvalidEscapeCharacter':
-      return 'a string has a \\ escape JSON doesn’t';
+      return 'A string has a \\ escape JSON doesn’t';
     case 'InvalidCharacter':
-      return 'a string holds a tab or another control character, which JSON writes escaped';
+      return 'A string holds a tab or another control character, which JSON writes escaped';
     case 'InvalidCommentToken':
     case '<unknown ParseErrorCode>':
-      return 'Lo found something it can’t read';
+      return 'Something can’t be read';
     default:
       code satisfies never;
-      return 'Lo found something it can’t read';
+      return 'Something can’t be read';
   }
 }
 
@@ -307,9 +307,9 @@ function json(value: Json, step: string, indent: string | undefined, eol: string
 export function editSettings(text: string, key: string, value: Json): string {
   if (text.startsWith(BOM)) return `${BOM}${editSettings(text.slice(1), key, value)}`;
   const tree = read(text);
-  if (!tree.ok) throw new SettingsUneditable('the settings file has a problem');
+  if (!tree.ok) throw new SettingsUneditable('settings.json has a problem.');
   if (tree.repeated.includes(key)) {
-    throw new SettingsUneditable('the settings file has it more than once');
+    throw new SettingsUneditable('settings.json has it more than once.');
   }
   const { root } = tree;
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
@@ -359,7 +359,7 @@ export function editSettings(text: string, key: string, value: Json): string {
     !isDeepStrictEqual(after.repeated, tree.repeated)
   ) {
     throw new SettingsUneditable(
-      'the new value, written into the settings file, wouldn’t read back as Settings shows it, so Lo left the file as it was',
+      'The new value wouldn’t read back as Settings shows it, so settings.json is unchanged.',
     );
   }
   return changed;

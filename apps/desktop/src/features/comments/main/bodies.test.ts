@@ -64,7 +64,7 @@ describe('readBodies', () => {
       Promise.reject(new GithubError({ kind: 'notFound', message: 'Not Found' })),
     );
     await expect(readBodies(sources, 't1', ['IC_1'], { description: false })).rejects.toMatchObject(
-      { code: 'failed', message: expect.stringContaining('Lo couldn’t read the comments') },
+      { code: 'failed', message: expect.stringContaining('Couldn’t read the comments') },
     );
   });
 });

@@ -255,7 +255,7 @@ describe('uploading', () => {
     expect(await uploads.upload('t1', 'u1', 'shot.png', PNG)).toEqual({
       kind: 'failed',
       message:
-        "Lo sent nothing, since it couldn’t first read whether rozed-bot can write to rozed-dev/e2e: couldn't reach GitHub: net::ERR_CONNECTION_RESET.",
+        "Whether rozed-bot can write to rozed-dev/e2e couldn’t be read: couldn't reach GitHub: net::ERR_CONNECTION_RESET.",
     });
     expect(sent).toEqual([]);
   });
@@ -344,7 +344,7 @@ describe('gh’s sign-in, when GitHub won’t take Lo’s for uploads', () => {
     expect(await uploads.upload('t1', 'u1', 'shot.png', PNG)).toEqual({
       kind: 'failed',
       message:
-        "GitHub took no upload with Lo’s sign-in, and Lo couldn’t read gh’s: gh didn't answer within 10 s, so Lo stopped it.",
+        "GitHub took no upload with Lo’s sign-in, and gh’s couldn’t be read: gh didn't answer within 10 s, so Lo stopped it.",
     });
     expect(logged.join('\n')).not.toContain(GH_TOKEN);
   });

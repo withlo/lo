@@ -92,7 +92,7 @@ export class SignIns {
       if (!USER_CODE.test(codes.userCode)) {
         return this.#end(
           running,
-          failed(id, 'refused', 'GitHub’s answer had a code Lo can’t show.'),
+          failed(id, 'refused', 'GitHub’s answer had a code that can’t be shown.'),
         );
       }
       running.codes = codes;
@@ -211,10 +211,10 @@ function failure(id: number, error: unknown, log: (message: string) => void): Si
   }
   if (error instanceof GithubError) {
     if (error.detail.kind === 'network') {
-      return failed(id, 'offline', `Lo couldn’t reach GitHub: ${error.message}`);
+      return failed(id, 'offline', `Couldn’t reach GitHub: ${error.message}`);
     }
     return failed(id, 'refused', `GitHub refused the sign-in: ${error.message}`);
   }
   log(`signing in: ${error instanceof Error ? error.message : String(error)}`);
-  return failed(id, 'failed', 'Lo couldn’t keep the account. Try signing in again.');
+  return failed(id, 'failed', 'The account couldn’t be kept. Try signing in again.');
 }

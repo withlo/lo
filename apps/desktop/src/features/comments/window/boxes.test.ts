@@ -2543,27 +2543,31 @@ describe('changing a new comment’s lines on a code block', () => {
     expect(onPull.get(VIEW)).toEqual([]);
   });
 
-  test('a send that can’t go once its lines are placed lets the box go, which says why', async () => {
-    const { drawn, target, box } = await blockOn(5, 5);
-    drawn.composer.replace(0, 0, 'Look here');
-    await marked();
-    overview.cold = true;
-    const held: (() => void)[] = [];
-    overview.held = held;
-    void changingLines('lineBelow').run(target);
-    void send(box, 'review');
-    said.pull = pull({
-      connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: 'down' },
-    });
-    held[0]!();
-    await vi.waitFor(() => expect(drawn.composer.held).toBe(false));
-    expect(asked('comments.send')).toEqual([]);
-    expect(box.state).toMatchObject({ busy: false, place: onLines(5, 6) });
-    expect(notesOf(box.state)[0]).toMatchObject({
-      title: 'Couldn’t send the comment',
-      text: 'Offline.',
-    });
-  });
+  // In the guide's reason for the cause, not the header chip's words ("No response").
+  test.each([
+    ['offline', 'Offline.'],
+    ['timeout', 'GitHub didn’t respond.'],
+  ] as const)(
+    'a send that can’t go once its lines are placed lets the box go, which says why: %s',
+    async (kind, text) => {
+      const { drawn, target, box } = await blockOn(5, 5);
+      drawn.composer.replace(0, 0, 'Look here');
+      await marked();
+      overview.cold = true;
+      const held: (() => void)[] = [];
+      overview.held = held;
+      void changingLines('lineBelow').run(target);
+      void send(box, 'review');
+      said.pull = pull({
+        connection: { kind: 'offline', retryAt: null, cause: { kind }, error: 'down' },
+      });
+      held[0]!();
+      await vi.waitFor(() => expect(drawn.composer.held).toBe(false));
+      expect(asked('comments.send')).toEqual([]);
+      expect(box.state).toMatchObject({ busy: false, place: onLines(5, 6) });
+      expect(notesOf(box.state)[0]).toMatchObject({ title: 'Couldn’t send the comment', text });
+    },
+  );
 
   test('a send while the box moves back posts it on the lines it went back to', async () => {
     const onFile = await blockOn(4, 4, 'new', changedToFive);

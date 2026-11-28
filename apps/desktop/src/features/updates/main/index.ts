@@ -29,7 +29,7 @@ const stops: (() => void)[] = [];
 
 /** Where updates stand, once the feature has started. */
 function running(): Updates {
-  if (!updates) throw new IpcError('unavailable', 'Lo hasn’t started checking for updates yet.');
+  if (!updates) throw new IpcError('unavailable', 'Checking for updates hasn’t started yet.');
   return updates;
 }
 

@@ -78,7 +78,7 @@ export function fileSinceOf(
           kind: 'opaque',
           path,
           pushed,
-          why: diffed?.why ?? 'Lo couldn’t compare its lines.',
+          why: diffed?.why ?? 'Its lines couldn’t be compared.',
         };
       }
       return { kind: 'changed', path, pushed, changes: changesOf(diffed.diff) };
@@ -86,7 +86,7 @@ export function fileSinceOf(
     default:
       // From main: say Lo can't tell, rather than guess.
       text satisfies never;
-      return { kind: 'unknown', why: 'Lo couldn’t tell how the file changed.' };
+      return { kind: 'unknown', why: 'How the file changed isn’t known.' };
   }
 }
 

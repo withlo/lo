@@ -58,19 +58,19 @@ describe('a list kept per repo', () => {
       repos: [{ repo: 'rozed-dev/lo', entries: ['Rollout'] }],
     });
     expect(problems).toEqual([
-      'overview.collapsed’s entry 2 under “*” isn’t text, so Lo ignores it.',
-      'overview.collapsed’s entry 3 under “*” is empty, so Lo ignores it.',
-      'overview.collapsed’s entry 4 under “*” is longer than 200 characters, so Lo ignores it.',
-      'overview.collapsed has “not a repo”, which isn’t a repo, so Lo ignores it.',
-      'overview.collapsed’s “rozed-dev/e2e” isn’t a list, so Lo ignores it.',
+      'overview.collapsed’s entry 2 under “*” isn’t text, so it’s ignored.',
+      'overview.collapsed’s entry 3 under “*” is empty, so it’s ignored.',
+      'overview.collapsed’s entry 4 under “*” is longer than 200 characters, so it’s ignored.',
+      'overview.collapsed has “not a repo”, which isn’t a repo, so it’s ignored.',
+      'overview.collapsed’s “rozed-dev/e2e” isn’t a list, so it’s ignored.',
     ]);
     // Past five, the rest are counted.
     const many = read({ '*': [1, 2, 3, 4, 5, 6, 7] });
     expect(many.problems).toHaveLength(6);
-    expect(many.problems.at(-1)).toBe('overview.collapsed has 2 more entries Lo ignores.');
+    expect(many.problems.at(-1)).toBe('overview.collapsed has 2 more ignored entries.');
     // Settings reports them as the setting's own.
     expect(collapsed.problems?.({ '*': [1] })).toEqual([
-      'overview.collapsed’s entry 1 under “*” isn’t text, so Lo ignores it.',
+      'overview.collapsed’s entry 1 under “*” isn’t text, so it’s ignored.',
     ]);
   });
 });
@@ -152,7 +152,7 @@ describe('a term’s other names', () => {
     expect(ignored.key).toBe('overview.ignored');
     expect(ignored.fallback).toEqual({});
     expect(ignored.problems?.({ '*': [7] })).toEqual([
-      'overview.ignored’s entry 1 under “*” isn’t text, so Lo ignores it.',
+      'overview.ignored’s entry 1 under “*” isn’t text, so it’s ignored.',
     ]);
   });
 });
@@ -195,10 +195,10 @@ describe('how long an entry may be', () => {
     expect(entryMax('overview.ignored')).toBe(1_024);
     expect(readScoped({ '*': [term] }, 'overview.ignored').scoped.every).toEqual([term]);
     expect(readScoped({ '*': [`${term}a`] }, 'overview.ignored').problems).toEqual([
-      'overview.ignored’s entry 1 under “*” is longer than 1,024 characters, so Lo ignores it.',
+      'overview.ignored’s entry 1 under “*” is longer than 1,024 characters, so it’s ignored.',
     ]);
     expect(read({ '*': ['a'.repeat(201)] }).problems).toEqual([
-      'overview.collapsed’s entry 1 under “*” is longer than 200 characters, so Lo ignores it.',
+      'overview.collapsed’s entry 1 under “*” is longer than 200 characters, so it’s ignored.',
     ]);
   });
 });

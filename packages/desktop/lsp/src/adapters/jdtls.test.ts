@@ -307,15 +307,13 @@ describe('jdtlsCheckoutProblem', () => {
     mkdirSync(join(root, '.settings'));
     // Plainly: what the repository holds, and why that keeps Java's server off it.
     expect(await jdtlsCheckoutProblem(root)).toBe(
-      'The repository commits Eclipse’s .settings folder at its root. ' +
+      'The repo commits Eclipse’s .settings folder at its root. ' +
         'Java’s server would read its settings from that folder, and write to it.',
     );
 
     const file = tempFolder();
     writeFileSync(join(file, '.Settings'), '');
-    expect(await jdtlsCheckoutProblem(file)).toMatch(
-      /^The repository commits Eclipse’s \.Settings /,
-    );
+    expect(await jdtlsCheckoutProblem(file)).toMatch(/^The repo commits Eclipse’s \.Settings /);
 
     const link = tempFolder();
     symlinkSync(tempFolder(), join(link, '.SETTINGS'));

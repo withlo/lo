@@ -166,6 +166,3 @@ export async function textEditorCommand(
   }
   return undefined;
 }
-
-/** What opening a file came to: it did, or why it didn't, in words to show. */
-export type OpenResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };

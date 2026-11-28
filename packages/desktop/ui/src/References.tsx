@@ -49,9 +49,9 @@ function filesIn(count: number): string {
   return `${count} ${count === 1 ? 'file' : 'files'}`;
 }
 
-/** "1 more is outside this repository.", "3 more are outside this repository." */
+/** "1 more is outside this repo.", "3 more are outside this repo." */
 function outsideOf(count: number): string {
-  return `${count} more ${count === 1 ? 'is' : 'are'} outside this repository.`;
+  return `${count} more ${count === 1 ? 'is' : 'are'} outside this repo.`;
 }
 
 /**
