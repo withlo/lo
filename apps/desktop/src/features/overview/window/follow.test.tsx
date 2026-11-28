@@ -16,8 +16,10 @@ import {
   sectionsOf,
   type OverviewFolds,
   type OverviewTerms,
+  type TermShown,
 } from '@lo/ui/overview';
 
+import { createRegistry } from '../../../window/commands/registry.ts';
 import { blockId } from './blocks.ts';
 import {
   blockAt,
@@ -35,6 +37,7 @@ import {
   type DrawnOverview,
   type Scroll,
 } from './follow.ts';
+import { termKeyTarget } from './termMenu.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -118,7 +121,10 @@ function foldsOf(...names: string[]): (tree: OverviewTree) => OverviewFolds {
   });
 }
 
-/** The example overview, drawn, as the keys find it, with its sections folding as `folds` says. */
+/**
+ * The example overview, drawn, as the keys find it, with its sections folding as `folds` says, and
+ * its terms shown as `terms` says.
+ */
 function drawn(
   folds?: (tree: OverviewTree) => OverviewFolds,
   terms?: OverviewTerms,
@@ -146,6 +152,13 @@ function drawn(
   const stops = blockStops(page.querySelector('.lo-ov__article')!);
   return { overview, stops, tree };
 }
+
+/** An earlier definition of a term, `key`, with nothing in it but who it's by. */
+const earlierOne = (key: string) => ({
+  key,
+  blocks: [],
+  byline: { by: { login: 'octocat' }, written: 'agent' as const, when: '1 d ago' },
+});
 
 const kindOf = (tree: OverviewTree, block: HTMLElement | string) =>
   typeof block === 'string' ? block : tree.blocks[blockNumber(block)!]?.kind;
@@ -251,6 +264,79 @@ describe('Tab', () => {
     expect(followOf(overview, glossary)).toBe('Nothing to open on a term');
     expect(followName(overview, glossary)).toBeUndefined();
     expect(nextLink(overview, 1)).toBe(glossary);
+  });
+
+  it('presses a row’s term that expands, named by what it does there now', () => {
+    let open = false;
+    const expanding = defineCommands('terms', {
+      expand: { label: 'Expand term', group: 'Review', keys: ['enter'], targets: ['term'] },
+    });
+    release = holdRegistry(
+      createRegistry(
+        handlers(expanding, {
+          expand: {
+            run: () => {
+              open = !open;
+            },
+            labelled: () => (open ? 'Collapse term' : undefined),
+          },
+        }),
+        'mac',
+      ),
+    );
+    const bucket: TermShown = {
+      source: 'store',
+      name: 'Bucket',
+      blocks: [],
+      marks: {},
+      details: { aliases: [], suggestions: [], earlier: [], capped: false },
+    };
+    const { overview, stops } = drawn(undefined, {
+      of: (key) => (key === 'bucket' ? bucket : undefined),
+      expanded: () => open,
+      commands: { expand: 'terms.expand', history: 'terms.history' },
+    });
+    const glossary = stops.at(-1)!;
+    const term = glossary.querySelector<HTMLElement>('.lo-term-row__term')!;
+    term.focus();
+    expect(followName(overview, glossary)).toBe('Expand term');
+    const found = followOf(overview, glossary);
+    expect(found).toEqual({ kind: 'activate', element: term });
+    act(() => term.click());
+    expect(open).toBe(true);
+    expect(followName(overview, glossary)).toBe('Collapse term');
+  });
+
+  it('is a row’s anywhere in it, but on the row for its keys only from its term', () => {
+    const bucket: TermShown = {
+      source: 'store',
+      name: 'Bucket',
+      blocks: [],
+      marks: {},
+      details: {
+        aliases: [],
+        suggestions: [],
+        earlier: ['6', '5', '4', '3', '2', '1'].map(earlierOne),
+        capped: false,
+      },
+    };
+    const { overview, stops } = drawn(undefined, {
+      of: (key) => (key === 'bucket' ? bucket : undefined),
+      expanded: () => true,
+      commands: { expand: 'terms.expand', history: 'terms.history' },
+    });
+    const glossary = stops.at(-1)!;
+    const term = glossary.querySelector<HTMLElement>('.lo-term-row__term')!;
+    const more = [...glossary.querySelectorAll('button')].find((button) =>
+      button.textContent.startsWith('Show 1 more'),
+    )!;
+    const onTerm = termKeyTarget(overview, term)!;
+    expect(onTerm).toMatchObject({ term: 'bucket', row: true, onTerm: true });
+    // In what the row holds, `⏎` presses the control, as following the block does (`isOn`), while
+    // the menu key and the palette offer the row's commands, as a right-click there does.
+    const inRow = termKeyTarget(overview, more)!;
+    expect(inRow).toMatchObject({ kind: 'term', term: 'bucket', row: true });
+    expect(inRow).not.toHaveProperty('onTerm');
   });
 
   it('says so in a block with nothing in it to go to', () => {

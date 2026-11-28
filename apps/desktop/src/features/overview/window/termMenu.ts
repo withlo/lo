@@ -16,16 +16,40 @@ import { drawnIn, targetOf, type DrawnOverview } from './follow.ts';
  */
 let madeFor: Element | undefined;
 
-/** The target of the term `found`, in `overview`, with the block it's in, if it's in one. */
+/**
+ * The target of the term `found`, in `overview`, with the block it's in, if it's in one, and
+ * whether it's the term's row.
+ */
 export function termTarget(overview: DrawnOverview, found: TermAt): TermTarget {
   madeFor = found.element;
   const article = overview.scroller()?.querySelector('.lo-ov__article');
   const block = article ? blockOf(article, found.element) : undefined;
   const at = block && targetOf(overview, block);
-  return at?.kind === 'block'
-    ? { kind: 'term', term: found.key, block: at.block }
-    : { kind: 'term', term: found.key };
+  const target: TermTarget = { kind: 'term', term: found.key };
+  if (at?.kind === 'block') target.block = at.block;
+  if (found.row) target.row = true;
+  return target;
 }
+
+/**
+ * What a key acts on for focus on `active`, if it's a term's, in `overview`: a use of the term in
+ * the text, or its row, wherever focus is in it, so the menu key and the palette offer the row's
+ * commands. On the row's term only is a key on the row (`onTerm`), as `⏎` expanding it: on a link or
+ * control in what the row holds, `⏎` follows it.
+ */
+export function termKeyTarget(
+  overview: DrawnOverview,
+  active: Element | null,
+): TermTarget | undefined {
+  const found = termAt(active);
+  if (!found || !overview.root.contains(found.element)) return undefined;
+  const target = termTarget(overview, found);
+  if (found.row && active?.matches(ROW_TERM) === true) target.onTerm = true;
+  return target;
+}
+
+/** A term's row's term, which `Tab` stops at in the row. */
+const ROW_TERM = '.lo-term-row__term';
 
 /** The menu of a term in the overview on screen, as its card opens it and stays open with it. */
 export const termMenu: TermMenu = {

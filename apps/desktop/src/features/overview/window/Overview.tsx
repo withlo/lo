@@ -71,7 +71,7 @@ import { folds, headTarget } from './sections.ts';
 import { Shown } from './Shown.tsx';
 import type { Showing } from './stack.ts';
 import { CantShow, NoneInRun, NoOverview, ReadFailed } from './States.tsx';
-import { termTarget } from './termMenu.ts';
+import { termKeyTarget, termTarget } from './termMenu.ts';
 import { blockPinned } from './threaded.ts';
 
 /**
@@ -341,8 +341,8 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
         const drawn = drawnIn(tab.id);
         if (!drawn) return NO_TARGET;
         const active = document.activeElement;
-        const term = termAt(active);
-        if (term && drawn.root.contains(term.element)) return termTarget(drawn, term);
+        const term = termKeyTarget(drawn, active);
+        if (term) return term;
         const heading = active ? headTarget(drawn, active) : undefined;
         if (heading) return heading;
         const block = focusedBlock(drawn);

@@ -8,9 +8,15 @@ import {
   copyLabel,
   definitionsLine,
   findingPlace,
+  GLOSSARY_READING,
   invalidSummary,
+  joinsGlossary,
   newerDetails,
   NEWER_REASON,
+  NO_GLOSSARY,
+  NOT_IN_GLOSSARY,
+  NOT_IN_THIS_GLOSSARY,
+  NOTHING_ON_TERM,
   problemReason,
   shortId,
   sizeRows,
@@ -265,5 +271,16 @@ describe('repo definitions that can’t be used', () => {
       again: false,
     });
     expect(storeReason({ kind: 'failed', code: 'crashed' })).toEqual({ cause: '', again: true });
+  });
+});
+
+describe('why a term’s row can’t offer what the repo’s glossary holds', () => {
+  it('says the glossary is being read, missing, or without the term, and when one joins it', () => {
+    expect(GLOSSARY_READING).toBe('Reading the glossary…');
+    expect(NO_GLOSSARY).toBe('This repo has no glossary');
+    expect(NOT_IN_GLOSSARY).toBe('Not in the glossary');
+    expect(NOT_IN_THIS_GLOSSARY).toBe('Not in this overview’s glossary');
+    expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
+    expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
   });
 });

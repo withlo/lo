@@ -87,7 +87,7 @@ const ravi = (when: string, pull?: number) => (
 
 const DETAILS: TermDetails = {
   byline: ravi('3 d ago', 264),
-  locked: { by: 'elle-kzn', when: '2 d ago' },
+  locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
   aliases: ['buckets', 'token bucket'],
   suggestions: [
     {

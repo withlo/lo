@@ -571,11 +571,11 @@ const next = (count: number): number => count + 1;
 /**
  * A focused block's chip: a button for each thing its keys do there, with the key, named by what
  * it does on the block, as its handler's `named` says: "Open link" for `⏎` on prose that links to
- * a page, "Expand" on the Ignored group's row, "Next tab" for `→` on tabs. What they do, and their
- * names, follow what has focus in the block, so the chip is drawn again as focus moves from one of
- * its links or controls to another, and as one of them opens or closes what it's beside
- * (`aria-expanded`). A press leaves focus on the block, and never reaches the block itself, so a
- * fold's title doesn't take it as a click of its own.
+ * a page, "Expand" on the Ignored group's row, "Collapse term" on a glossary's expanded row, "Next
+ * tab" for `→` on tabs. What they do, and their names, follow what has focus in the block, so the
+ * chip is drawn again as focus moves from one of its links or controls to another, and as one of
+ * them opens or closes what it's beside (`aria-expanded`). A press leaves focus on the block, and
+ * never reaches the block itself, so a fold's title doesn't take it as a click of its own.
  */
 function Hints({ hints, fold }: { hints: readonly BlockHint[]; fold: boolean }) {
   const own = useRef<HTMLSpanElement>(null);

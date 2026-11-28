@@ -19,8 +19,15 @@ import {
   useRendering,
   type Rendering,
 } from '../markdown/index.ts';
+import type { TermTarget as TermCommandTarget } from '../commands/targets.ts';
 import { TermCard, type TermHint } from './TermCard.tsx';
-import { TERM_ATTRIBUTE, useGlossary, type TermMenu, type TermShown } from './terms.ts';
+import {
+  TERM_ATTRIBUTE,
+  useGlossary,
+  type TermCommands,
+  type TermMenu,
+  type TermShown,
+} from './terms.ts';
 
 /** How long the pointer rests on a term before its card opens, and leaves before it closes. */
 export const HOVER_OPEN_MS = 300;
@@ -230,6 +237,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         </span>
         <HoverCard
           open={false}
+          termKey={term.key}
           anchor={element}
           container={container}
           definition={definition}
@@ -291,12 +299,15 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         // It stays while the menu it opened is open, wherever the pointer and focus have gone
         // meanwhile, and stays closed while the term's own is.
         open={menuOpen ? fromCard : open}
+        termKey={term.key}
         anchor={element}
         container={container}
         definition={definition}
         shown={shown}
         rendering={card}
         menu={menu !== undefined}
+        commands={terms?.commands}
+        listed={listed}
         hints={terms?.hints?.(term.key)}
         keys={keyed}
         onClose={() => now(false)}
@@ -310,6 +321,8 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
 
 interface HoverCardProps {
   open: boolean;
+  /** The term's key, which what its card runs acts on. */
+  termKey: string;
   anchor: RefObject<HTMLSpanElement | null>;
   container: RefObject<HTMLElement | null>;
   /** The overview's own definition, if its glossary has one. */
@@ -320,6 +333,10 @@ interface HoverCardProps {
   rendering: Rendering<Overview>;
   /** The term has a menu: the card draws its `⋯`, which opens it as a right-click does. */
   menu: boolean;
+  /** What its suggestions' link runs, on the term. Without it, it has none. */
+  commands?: TermCommands | undefined;
+  /** The term has a row in the overview's glossary, which its suggestions' link goes to. */
+  listed?: boolean | undefined;
   /** The hints in its foot, each shown while its command can run. */
   hints?: readonly TermHint[] | undefined;
   /** The term has keyboard focus: the hints show their keys. */
@@ -338,12 +355,15 @@ interface HoverCardProps {
  */
 function HoverCard({
   open,
+  termKey,
   anchor,
   container,
   definition,
   shown,
   rendering,
   menu,
+  commands,
+  listed = false,
   hints,
   keys,
   onClose,
@@ -352,6 +372,8 @@ function HoverCard({
   onContextMenu,
 }: HoverCardProps) {
   const own = shown?.source !== 'store';
+  const target: TermCommandTarget = { kind: 'term', term: termKey };
+  const suggested = shown?.marks.locked === true ? (shown.marks.suggestions ?? 0) : 0;
   // The overview's own shows its opening paragraph, the repo's whole: it's one paragraph.
   const blocks = shown?.blocks ?? definition?.children ?? [];
   const [first, ...rest] = blocks;
@@ -387,6 +409,11 @@ function HoverCard({
                   more={own && first?.kind === 'paragraph' && rest.length > 0}
                   before={shown?.before && <Inlines blocks={shown.before} />}
                   byline={shown?.byline}
+                  suggestions={
+                    commands && listed && suggested > 0
+                      ? { count: suggested, command: commands.history, target }
+                      : undefined
+                  }
                   hints={hints}
                   keys={keys}
                 />

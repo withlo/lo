@@ -18,13 +18,17 @@ import {
 
 import { Button } from '../Button.tsx';
 import { Collapse } from '../Collapse.tsx';
+import { runControl } from '../commands/control.ts';
 import { CommandButton } from '../CommandButton.tsx';
+import { CommitName, plainName } from '../CommitName.tsx';
 import { withoutBidi } from '../controls.ts';
 import { EmptyState } from '../EmptyState.tsx';
 import { UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
+import { Tag } from '../Tag.tsx';
 import { Chevron } from './Chevron.tsx';
+import type { TermWriter } from './TermByline.tsx';
 import type { TermHint } from './TermCard.tsx';
 import { TermBefore, TermTags, type TermMarks } from './TermTags.tsx';
 
@@ -55,14 +59,23 @@ export interface TermEarlier {
   definition: ReactNode;
   /** Who it was by: a `TermByline`. */
   byline: ReactNode;
+  /**
+   * It's the term's definition in the glossary now, which leads its history where neither the
+   * row's definition nor its Before is it: after an "In the glossary" tag, and not muted as an
+   * earlier one is.
+   */
+  now?: boolean | undefined;
 }
 
 /** What a term's row holds expanded, from the store. */
 export interface TermDetails {
   /** Who its definition is by: a `TermByline`. */
   byline?: ReactNode;
-  /** Who locked it, by login, and when, as Lo writes a time past: "Locked by elle-kzn · 2 d ago". */
-  locked?: { by: string; when: string } | undefined;
+  /**
+   * Who locked it, as a byline names them, and when, as Lo writes a time past: "Locked by elle-kzn ·
+   * 2 d ago".
+   */
+  locked?: { by: TermWriter; when: string } | undefined;
   /** The other names it goes by: "Also written as buckets, token bucket". */
   aliases?: readonly string[] | undefined;
   /** What merged pull requests offered for it, a locked term: oldest first. */
@@ -119,8 +132,8 @@ export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chil
  * A term's row in a glossary. It draws what it's given. Its end controls show on the row under the
  * pointer or with focus, and keep their room otherwise; neither is a stop for `Tab`, since the
  * term's own keys do what they do: `⏎` expands, `Menu` opens its menu. So the term is a button that
- * says whether the row is expanded, and focus in what the row holds expanded goes back to it as
- * the row collapses.
+ * says whether the row is expanded, which a click on it expands and collapses as its chevron does,
+ * and focus in what the row holds expanded goes back to it as the row collapses.
  */
 export function TermRow({
   term,
@@ -195,6 +208,16 @@ export function TermRow({
             aria-expanded={expand === undefined ? undefined : expanded}
             aria-controls={expand !== undefined && open ? held : undefined}
             className="lo-term-row__term"
+            // A click does what its chevron does, as a button's does, but for one that ends a
+            // drag selecting its words.
+            onClick={
+              expand === undefined
+                ? undefined
+                : (event) => {
+                    if (selecting(event.currentTarget)) return;
+                    runControl(expand.command, expand.target);
+                  }
+            }
           >
             {name}
           </span>
@@ -232,6 +255,17 @@ export function TermRow({
   );
 }
 
+/** Whether words in `element` are selected, as a drag across them ends. */
+function selecting(element: Element): boolean {
+  const selection = element.ownerDocument.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.rangeCount > 0 &&
+    element.contains(selection.getRangeAt(0).commonAncestorContainer)
+  );
+}
+
 /** What a term's row holds expanded, `lo-sp-8` apart, under its definition. */
 function Details({
   id,
@@ -248,7 +282,7 @@ function Details({
       {byline}
       {locked !== undefined && (
         <div className="text-fg-muted text-small">
-          Locked by {withoutBidi(locked.by)} · <span className="lo-num">{locked.when}</span>
+          Locked by <Locker by={locked.by} /> · <span className="lo-num">{locked.when}</span>
         </div>
       )}
       {aliases.length > 0 && (
@@ -265,6 +299,20 @@ function Details({
       )}
       <Earlier earlier={earlier} capped={capped} />
     </div>
+  );
+}
+
+/**
+ * Who locked a term, as a byline names them: a login, or the name a commit gives, which anyone can
+ * write, quoted, cut short and "not verified".
+ */
+function Locker({ by }: { by: TermWriter }) {
+  if ('login' in by) return withoutBidi(by.login);
+  if (plainName(withoutBidi(by.name)) === '') return 'not verified';
+  return (
+    <>
+      <CommitName name={by.name} /> · not verified
+    </>
   );
 }
 
@@ -347,7 +395,14 @@ function Earlier({ earlier, capped }: { earlier: readonly TermEarlier[]; capped:
               tabIndex={first ? -1 : undefined}
               className="flex min-w-0 flex-col gap-4 rounded-xs"
             >
-              <div className="text-fg-muted read-comment">{entry.definition}</div>
+              <div className={`read-comment ${entry.now === true ? '' : 'text-fg-muted'}`}>
+                {entry.now === true && (
+                  <>
+                    <Tag>In the glossary</Tag>{' '}
+                  </>
+                )}
+                {entry.definition}
+              </div>
               {entry.byline}
             </div>
           );
