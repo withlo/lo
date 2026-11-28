@@ -1186,7 +1186,9 @@ chain that changed since never leaves `⏎` doing nothing.
   be removed"), time in the queue and estimated time to merge. The entries GitHub is testing
   together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are marked, and
   a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A branch with no
-  queue says its PRs merge on their own.
+  queue says its PRs merge on their own. What can be done to an entry, as removing it, is in its
+  menu, from a right-click or the `⋯` that shows on the row under the pointer or the keyboard, each
+  with its key; the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was
