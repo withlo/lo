@@ -18,60 +18,6 @@ async function open(): Promise<Page> {
   app = await launch(await harness());
   const page = await app.firstWindow();
   await page.waitForSelector('#frame .give-up');
-  await page.evaluate(() => {
-    const log: string[] = [];
-    (window as unknown as { probe: string[] }).probe = log;
-    const now = () => Math.round(performance.now());
-    const tipOf = (node: Node) =>
-      node instanceof HTMLElement
-        ? (node.querySelector('.tooltip') ?? (node.matches('.tooltip') ? node : null))
-        : null;
-    new MutationObserver((records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          const tip = tipOf(node);
-          if (tip) log.push(`${now()} +tip ${tip.textContent}`);
-        }
-        for (const node of record.removedNodes) {
-          const tip = tipOf(node);
-          if (tip) log.push(`${now()} -tip ${tip.textContent}`);
-        }
-        if (
-          record.type === 'attributes' &&
-          record.target instanceof HTMLElement &&
-          record.target.matches('.tooltip')
-        ) {
-          const name = record.attributeName!;
-          log.push(
-            `${now()} ${record.target.hasAttribute(name) ? '' : 'no '}${name} ${record.target.textContent}`,
-          );
-        }
-      }
-    }).observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['data-ending-style', 'data-open', 'data-closed'],
-    });
-    const button = () => document.querySelector('#header button');
-    for (const type of ['pointerover', 'pointerout']) {
-      document.addEventListener(
-        type,
-        (event) => {
-          const e = event as PointerEvent;
-          if (button()?.contains(e.target as Node))
-            log.push(
-              `${now()} ${type} ${Math.round(e.clientX)},${Math.round(e.clientY)} trusted ${e.isTrusted}`,
-            );
-        },
-        true,
-      );
-    }
-    const hovered = [...document.querySelectorAll(':hover')].at(-1);
-    log.push(
-      `${now()} at open hovering ${hovered?.localName}#${hovered?.id}.${String(hovered?.className).slice(0, 30)}`,
-    );
-  });
   return page;
 }
 
@@ -132,24 +78,17 @@ function status(page: Page): Promise<{ apart: boolean; whole: boolean; heard: bo
   });
 }
 
-/** What the merge status's tooltip says, pointed at. */
+/**
+ * What the merge status's tooltip says, pointed at. The pointer goes off the status first, and the
+ * tooltip it had goes, so the one read is the one that opens now.
+ */
 async function statusTip(page: Page): Promise<string> {
-  await page.mouse.move(0, 0);
-  await page.locator('#header button').first().hover();
   const tip = page.locator('.tooltip');
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  await page.locator('#header button').first().hover();
   await expect(tip).toBeVisible();
-  const read = await tip.evaluate((element) => ({
-    text: element.textContent ?? '',
-    ending: element.hasAttribute('data-ending-style'),
-    closed: element.hasAttribute('data-closed'),
-    at: Math.round(performance.now()),
-  }));
-  const log = await page.evaluate(() => (window as unknown as { probe: string[] }).probe.splice(0));
-  const box = await page.locator('#header button').first().boundingBox();
-  console.log(
-    `PROBE read ${JSON.stringify(read)} button ${JSON.stringify(box)}\n  ${log.join('\n  ')}`,
-  );
-  return read.text;
+  return (await tip.textContent()) ?? '';
 }
 
 /** What the header's first row had given up at one width, whether its title was cut, and how wide. */
@@ -224,32 +163,51 @@ test('narrowed from 1440 to 600 px, the header’s first row gives up its key ch
   expect([apart, heard]).toEqual([true, true]);
 });
 
-for (const run of [1, 2, 3, 4, 5, 6])
-  test(`the header’s first row says what it gave up in the merge status’s tooltip, gives up the status’s words only once its title is as short as it gets, and nothing in it is drawn over another ${run}`, async () => {
-    const page = await open();
-    expect(await at(page, 1440, TOP)).toEqual(['']);
-    expect(await status(page)).toEqual({ apart: true, whole: true, heard: true });
-    expect(await statusTip(page)).toContain('Merge panel');
-    // The key chips go, and the detail, still heard and in the tooltip; the title and the verdict
-    // stay whole.
-    const [detail] = await fittedAt(page, [await widestGivingUp(page, 2)]);
-    expect([detail!.steps, detail!.cut]).toEqual([['keys', 'detail'], false]);
-    expect(await status(page)).toEqual({ apart: true, whole: true, heard: true });
-    expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
-    // The verdict's words go only once the title is as short as it gets: a pixel wider, they're there.
-    const widest = await widestGivingUp(page, 4);
-    const [title] = await fittedAt(page, [widest + 1]);
-    expect(title!.steps).toEqual(['keys', 'detail', 'cut']);
-    expect(title!.title).toBeLessThanOrEqual(49);
-    // At last the verdict, which leaves its dot beside "Submit review…", what it says its tooltip.
-    const [words] = await fittedAt(page, [widest]);
-    expect(words!.steps).toEqual(ORDER);
-    const narrow = await status(page);
-    expect([narrow.apart, narrow.heard]).toEqual([true, true]);
-    expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
-    // And back, as the room grows.
-    expect(await at(page, 1440, TOP)).toEqual(['']);
+test('the header’s first row says what it gave up in the merge status’s tooltip, gives up the status’s words only once its title is as short as it gets, and nothing in it is drawn over another', async () => {
+  const page = await open();
+  expect(await at(page, 1440, TOP)).toEqual(['']);
+  expect(await status(page)).toEqual({ apart: true, whole: true, heard: true });
+  expect(await statusTip(page)).toContain('Merge panel');
+  // The key chips go, and the detail, still heard and in the tooltip; the title and the verdict
+  // stay whole.
+  const [detail] = await fittedAt(page, [await widestGivingUp(page, 2)]);
+  expect([detail!.steps, detail!.cut]).toEqual([['keys', 'detail'], false]);
+  expect(await status(page)).toEqual({ apart: true, whole: true, heard: true });
+  expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
+  // The verdict's words go only once the title is as short as it gets: a pixel wider, they're there.
+  const widest = await widestGivingUp(page, 4);
+  const [title] = await fittedAt(page, [widest + 1]);
+  expect(title!.steps).toEqual(['keys', 'detail', 'cut']);
+  expect(title!.title).toBeLessThanOrEqual(49);
+  // At last the verdict, which leaves its dot beside "Submit review…", what it says its tooltip.
+  const [words] = await fittedAt(page, [widest]);
+  expect(words!.steps).toEqual(ORDER);
+  const narrow = await status(page);
+  expect([narrow.apart, narrow.heard]).toEqual([true, true]);
+  expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
+  // And back, as the room grows.
+  expect(await at(page, 1440, TOP)).toEqual(['']);
+});
+
+test('the merge status’s tooltip, pointed at again before it has gone, says what its row has given up since it opened', async () => {
+  const page = await open();
+  // A tooltip takes a second to go here, so the pointer is back well before it has.
+  await page.addStyleTag({
+    content: '.tooltip[data-ending-style] { transition-duration: 1s !important; }',
   });
+  const width = await widestGivingUp(page, 2);
+  expect(await at(page, 1440, TOP)).toEqual(['']);
+  expect(await statusTip(page)).toContain('Merge panel');
+  // The row gives up the status's detail, and the pointer goes off the status and back.
+  const [detail] = await fittedAt(page, [width]);
+  expect(detail!.steps).toEqual(['keys', 'detail']);
+  const box = (await page.locator('#header button').first().boundingBox())!;
+  await page.mouse.move(0, 0);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('.tooltip')).toContainText(
+    'Ready to merge · Merge commit into comments/base',
+  );
+});
 
 test('narrowed from 640 to 160 px, a diff’s note gives up its control, then its facts after the first one at a time, each only once it doesn’t fit, as what’s given up but still heard takes no room', async () => {
   const page = await open();
