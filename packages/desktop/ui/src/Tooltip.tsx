@@ -1,9 +1,11 @@
 import { Tooltip as Base } from '@base-ui/react/tooltip';
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useRef,
+  useState,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -83,6 +85,10 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
   const setTrigger = useCallback((element: HTMLElement | null) => {
     trigger.current = element;
   }, []);
+  // How many times it has opened. Its label is drawn again each time, so a label read as it opens,
+  // as the merge status's is, is read again when it opens before it has gone, rather than saying
+  // what it said the time before.
+  const [opened, setOpened] = useState(0);
   return (
     <Base.Root
       disabled={label === null}
@@ -92,7 +98,7 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
         // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
         else if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
           details.cancel();
-        }
+        } else setOpened((count) => count + 1);
       }}
     >
       <Base.Trigger ref={setTrigger} render={children} delay={TOOLTIP_DELAY} />
@@ -104,7 +110,7 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
                 <Glyphs text={label} />
               </span>
             ) : (
-              label
+              <Fragment key={opened}>{label}</Fragment>
             )}
             {keys !== undefined && keys.length > 0 && <Key keys={keys} quiet decorative />}
           </Base.Popup>

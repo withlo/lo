@@ -78,11 +78,15 @@ function status(page: Page): Promise<{ apart: boolean; whole: boolean; heard: bo
   });
 }
 
-/** What the merge status's tooltip says, pointed at. */
+/**
+ * What the merge status's tooltip says, pointed at. The pointer goes off the status first, and the
+ * tooltip it had goes, so the one read is the one that opens now.
+ */
 async function statusTip(page: Page): Promise<string> {
-  await page.mouse.move(0, 0);
-  await page.locator('#header button').first().hover();
   const tip = page.locator('.tooltip');
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  await page.locator('#header button').first().hover();
   await expect(tip).toBeVisible();
   return (await tip.textContent()) ?? '';
 }
@@ -183,6 +187,26 @@ test('the header’s first row says what it gave up in the merge status’s tool
   expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
   // And back, as the room grows.
   expect(await at(page, 1440, TOP)).toEqual(['']);
+});
+
+test('the merge status’s tooltip, pointed at again before it has gone, says what its row has given up since it opened', async () => {
+  const page = await open();
+  // A tooltip takes a second to go here, so the pointer is back well before it has.
+  await page.addStyleTag({
+    content: '.tooltip[data-ending-style] { transition-duration: 1s !important; }',
+  });
+  const width = await widestGivingUp(page, 2);
+  expect(await at(page, 1440, TOP)).toEqual(['']);
+  expect(await statusTip(page)).toContain('Merge panel');
+  // The row gives up the status's detail, and the pointer goes off the status and back.
+  const [detail] = await fittedAt(page, [width]);
+  expect(detail!.steps).toEqual(['keys', 'detail']);
+  const box = (await page.locator('#header button').first().boundingBox())!;
+  await page.mouse.move(0, 0);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('.tooltip')).toContainText(
+    'Ready to merge · Merge commit into comments/base',
+  );
 });
 
 test('narrowed from 640 to 160 px, a diff’s note gives up its control, then its facts after the first one at a time, each only once it doesn’t fit, as what’s given up but still heard takes no room', async () => {
