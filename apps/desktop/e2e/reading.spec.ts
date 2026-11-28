@@ -1726,6 +1726,108 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
   });
 });
 
+/** {@link HISTORY}, Tenant with a second suggestion, the newer, from #72. */
+const OFFERED = JSON.stringify({
+  format: 1,
+  terms: {
+    ...JSON.parse(HISTORY).terms,
+    tenant: {
+      ...JSON.parse(HISTORY).terms.tenant,
+      suggestions: [
+        {
+          definition: 'the accounts that share a quota.',
+          by: { login: 'mona' },
+          from: '#72',
+          at: '2026-11-23T09:00:00Z',
+        },
+        ...JSON.parse(HISTORY).terms.tenant.suggestions,
+      ],
+    },
+  },
+});
+
+test('locks a term from its menu and unlocks it, its row tagged as it goes, and accepts or dismisses a suggestion in its row, by its own button and by a', async ({
+  page,
+  ref,
+}) => {
+  ref.holds = { kind: 'made', overview: overviewOf({ 'artifact.md': DEFINING }) };
+  ref.terms = overviewOf({ 'terms.json': OFFERED });
+  await open(page);
+  await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
+  await overviewTab(page).click();
+  const shown = overview(page, 'shown');
+  await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
+    'Adds 2 definitions',
+    { timeout: 20_000 },
+  );
+  const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
+  const row = (name: string) =>
+    rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
+  const credit = row('Credit').locator('.lo-term-row__term');
+  const tags = row('Credit').locator('.lo-term-row__head');
+  const menu = page.getByRole('menu');
+  const item = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+  const messages = () => ref.moves?.map(({ message }) => message);
+
+  await test.step('Lock term from a row’s menu is at work while it’s written, then the row is tagged Locked', async () => {
+    const answer = Promise.withResolvers<void>();
+    ref.moving = answer.promise;
+    await credit.click({ button: 'right' });
+    await item('Lock term').click();
+    await credit.click({ button: 'right' });
+    await expect(item('Lock term')).toHaveAttribute('aria-disabled', 'true');
+    await expect(item('Lock term')).toContainText('Locking…');
+    await page.keyboard.press('Escape');
+    answer.resolve();
+    await expect(tags).toContainText('Locked', { timeout: 20_000 });
+    expect(messages()).toEqual(['Lock "Credit"']);
+    expect(storedOf(ref, 'credit')).toMatchObject({ locked: { by: { login: 'rozed-bot' } } });
+  });
+
+  await test.step('its menu then offers Unlock term, which takes the tag away', async () => {
+    await credit.click({ button: 'right' });
+    await expect(item('Lock term')).toHaveCount(0);
+    await item('Unlock term').click();
+    await expect(tags).not.toContainText('Locked', { timeout: 20_000 });
+    expect(messages()).toEqual(['Lock "Credit"', 'Unlock "Credit"']);
+    expect(storedOf(ref, 'credit')).not.toHaveProperty('locked');
+  });
+
+  await test.step('a suggestion’s Dismiss takes it from the row, and a on the row’s term accepts the oldest, its definition now', async () => {
+    const tenant = row('Tenant').locator('.lo-term-row__term');
+    const suggestions = row('Tenant')
+      .locator('[role="group"]')
+      .filter({ hasText: /^Suggestions/ });
+    await tenant.focus();
+    await page.keyboard.press('Enter');
+    await expect(suggestions).toContainText('the accounts that share a quota.');
+    await suggestions
+      .getByRole('button', { name: /^Dismiss/ })
+      .last()
+      .click();
+    await expect(suggestions).not.toContainText('the accounts that share a quota.', {
+      timeout: 20_000,
+    });
+    await expect(suggestions).toContainText('who a quota is counted for.');
+    await tenant.focus();
+    await page.keyboard.press('a');
+    await expect(suggestions).toHaveCount(0, { timeout: 20_000 });
+    expect(messages()?.slice(2)).toEqual([
+      'Dismiss a suggestion for "Tenant"',
+      'Accept a suggestion for "Tenant"',
+    ]);
+    expect(storedOf(ref, 'tenant')).toMatchObject({
+      definition: 'who a quota is counted for.',
+      written: 'agent',
+      by: { login: 'octocat' },
+      from: '#70',
+      locked: { by: { login: 'elle-kzn' } },
+    });
+    // Suggestions are left out of the file where there are none.
+    expect(storedOf(ref, 'tenant')).not.toHaveProperty('suggestions');
+  });
+});
+
 test.describe('with the Glossary in every repo’s list of sections that start collapsed', () => {
   test.use({ settings: JSON.stringify({ 'overview.collapsed': { '*': ['Glossary'] } }) });
 
