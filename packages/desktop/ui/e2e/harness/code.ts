@@ -630,6 +630,13 @@ const harness = {
   threadsMode(mode: ThreadsMode): void {
     view().setThreadsMode(mode);
   },
+  /**
+   * Holds what's at the top of the screen there while the view measures, as a file's lines landing
+   * from the local copy do.
+   */
+  holdTop(): boolean {
+    return view().holdTop(view().viewport());
+  },
   /** Pins thread `id`'s popover, beside lines, as a key does. */
   pin(id: string): boolean {
     return view().pinThread(id);

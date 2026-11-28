@@ -970,7 +970,8 @@ export interface DiffView extends KeySource {
    * the screen while the change is measured, as `scrollTo` does. Unlike `scrollTo`, it keeps the
    * page through the change and doesn't choose where the reader is: a cursor a key just moved stays
    * where the key took the screen, which is what `viewport()` reads, and side by side the spacer
-   * pass keeps it on screen, as after any key.
+   * pass keeps it on screen, as after any key. Threads showing another way (`setThreadsMode`) end
+   * the hold, and a jump's: the cursor's row stays where it is instead.
    */
   holdTop(viewport: Viewport): boolean;
   /**

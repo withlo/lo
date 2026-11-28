@@ -1058,6 +1058,32 @@ for (const layout of ['split', 'inline'] as const) {
   });
 }
 
+for (const layout of ['split', 'inline'] as const) {
+  test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there`, async () => {
+    const page = await open(layout);
+    // A tall thread under line 22, between line 20 at the top of the screen and the cursor's line.
+    await page.evaluate(() => {
+      window.harness.threadsMode('between');
+      window.harness.threads([{ id: 'tall', line: 22, height: 156 }], true);
+      window.harness.cursor(30);
+    });
+    await frames(page);
+    const row = await lineTop(page, 30);
+    expect(row).toBeGreaterThan(156);
+    for (const mode of ['beside', 'between'] as const) {
+      // Line 20 held at the top, as when a file's lines land from the local copy, as threads go.
+      const held = await page.evaluate((next) => {
+        const holding = window.harness.holdTop();
+        window.harness.threadsMode(next);
+        return holding;
+      }, mode);
+      expect(held).toBe(true);
+      await page.evaluate(() => window.waits.frames('ten frames more, in which nothing moves', 10));
+      near([await lineTop(page, 30)], [row]);
+    }
+  });
+}
+
 /**
  * The page side by side with every line long enough to wrap, new line 20 the first under the
  * pinned header, 10 px below it.
