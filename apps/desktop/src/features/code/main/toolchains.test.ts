@@ -283,7 +283,7 @@ it('refuses a checkout by what each toolchain reads there, then by what the serv
   expect(await checkoutRefusal(java, root)).toBeUndefined();
   mkdirSync(join(root, '.settings'));
   expect(await checkoutRefusal(java, root)).toBe(
-    'The repository commits Eclipse’s .settings folder at its root. Java’s server would read its settings from that folder, and write to it.',
+    'The repo commits Eclipse’s .settings folder at its root. Java’s server would read its settings from that folder, and write to it.',
   );
   // A server that reads nothing there itself starts.
   expect(await checkoutRefusal(SHIPPED[0]!, root)).toBeUndefined();
@@ -310,8 +310,11 @@ it('names the toolchain and why, when one can’t download or was removed', () =
     'The Temurin JDK couldn’t download. The download isn’t the file Lo pinned: its SHA-256 is another.',
   );
   expect(
-    toolchainFailure('dotnet', new DownloadError('space', 'Lo needs 877 MB free.')).message,
-  ).toBe('The .NET SDK couldn’t download. Lo needs 877 MB free.');
+    toolchainFailure(
+      'dotnet',
+      new DownloadError('space', 'It needs 877 MB free, and the disk has 12 MB.'),
+    ).message,
+  ).toBe('The .NET SDK couldn’t download. It needs 877 MB free, and the disk has 12 MB.');
   expect(removedMessage('go')).toBe('Go was removed. Restart downloads it again.');
 });
 
@@ -320,7 +323,7 @@ it('says why a toolchain’s files weren’t deleted', () => {
     code: 'EACCES',
     path: '/lo/toolchains/go',
   });
-  expect(removalFailure(denied)).toBe('Lo isn’t allowed to delete /lo/toolchains/go.');
+  expect(removalFailure(denied)).toBe('Deleting /lo/toolchains/go isn’t allowed.');
   const busy = Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
   expect(removalFailure(busy)).toBe('A program is using its folder.');
   expect(removalFailure(new Error('The disk is full'))).toBe('The disk is full.');

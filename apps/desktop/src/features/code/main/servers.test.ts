@@ -802,7 +802,7 @@ describe('checkouts a server won’t run on', () => {
   const refusing: PoolOptions['checkout'] = (each, folder) =>
     Promise.resolve(each === CSHARP && folder === '/cache/a/x/pull-2' ? WHY : undefined);
 
-  const REFUSED = { kind: 'refused', why: `Lo won’t run csharp on this checkout. ${WHY}` };
+  const REFUSED = { kind: 'refused', why: `csharp won’t run on this checkout. ${WHY}` };
 
   it('starts none on a checkout its toolchain refuses, and says why', async () => {
     const { pool, started } = standIns({}, refusing);
@@ -852,8 +852,8 @@ describe('checkouts a server won’t run on', () => {
     // A folder's name says it too, and the reason still gets its first sentence.
     const rust =
       '/src/won’t run/.cargo/config.toml is a Cargo config above the checkout, which cargo reads.';
-    expect(whyRefused('Go', go)).toBe(`Lo won’t run Go on this checkout. ${go}`);
-    expect(whyRefused('Rust', rust)).toBe(`Lo won’t run Rust on this checkout. ${rust}`);
+    expect(whyRefused('Go', go)).toBe(`Go won’t run on this checkout. ${go}`);
+    expect(whyRefused('Rust', rust)).toBe(`Rust won’t run on this checkout. ${rust}`);
     expect(whyRefused('C#', 'x'.repeat(500))).toHaveLength(400);
   });
 
@@ -884,7 +884,7 @@ describe('checkouts a server won’t run on', () => {
     expect(started).toEqual([]);
     expect(pool.shown('a/x', 'ts')?.state).toEqual({
       kind: 'failed',
-      why: { kind: 'error', message: 'Lo couldn’t check this checkout (EIO: i/o error, scandir).' },
+      why: { kind: 'error', message: 'Couldn’t check this checkout: EIO: i/o error, scandir.' },
     });
     expect(pool.find('a/x', 'ts', root.folder)).toEqual({ kind: 'failed' });
 
@@ -968,7 +968,7 @@ describe('checkouts a server won’t run on', () => {
     expect(existsSync(marker)).toBe(false);
     expect(pool.shown('a/x', 'csharp')?.state).toEqual({
       kind: 'refused',
-      why: 'Lo won’t run csharp on this checkout. The checkout’s global.json names folders to look for an SDK in, so it could choose a .NET SDK other than Lo’s.',
+      why: 'csharp won’t run on this checkout. The checkout’s global.json names folders to look for an SDK in, so it could choose a .NET SDK other than Lo’s.',
     });
   });
 
@@ -1004,7 +1004,7 @@ describe('checkouts a server won’t run on', () => {
     expect(started).toEqual([]);
     expect(pool.shown('a/x', 'csharp')?.state).toEqual({
       kind: 'refused',
-      why: `Lo won’t run csharp on this checkout. ${join(folder, 'Directory.Build.props')} is in a folder above the checkout, and MSBuild would read it for every project below it.`,
+      why: `csharp won’t run on this checkout. ${join(folder, 'Directory.Build.props')} is in a folder above the checkout, and MSBuild would read it for every project below it.`,
     });
   });
 });
@@ -1108,7 +1108,7 @@ describe('waiting for room', () => {
 
   it('starts the next in line as soon as one on screen is refused, or fails', async () => {
     const WHY = 'The checkout’s .cargo/config.toml has an [env] table.';
-    const REFUSED = { kind: 'refused', why: `Lo won’t run b on this checkout. ${WHY}` };
+    const REFUSED = { kind: 'refused', why: `b won’t run on this checkout. ${WHY}` };
     const { pool, running, last } = sixOnScreen((each) =>
       Promise.resolve(each === B ? WHY : undefined),
     );
@@ -1139,7 +1139,7 @@ describe('waiting for room', () => {
     expect(running()).toEqual(['a', 'b', 'c', 'd']);
     expect(pool.shown('r/1', 'f')?.state).toEqual({
       kind: 'refused',
-      why: `Lo won’t run f on this checkout. ${WHY}`,
+      why: `f won’t run on this checkout. ${WHY}`,
     });
     expect(pool.shown('r/1', 'e')?.state).toEqual({ kind: 'waiting', count: 4, next: true });
 
@@ -1148,7 +1148,7 @@ describe('waiting for room', () => {
     await settle();
     expect(pool.shown('r/1', 'e')?.state).toEqual({
       kind: 'refused',
-      why: `Lo won’t run e on this checkout. ${WHY}`,
+      why: `e won’t run on this checkout. ${WHY}`,
     });
     expect(pool.shown('r/1', 'f')?.state).toEqual({ kind: 'waiting', count: 4, next: true });
   });

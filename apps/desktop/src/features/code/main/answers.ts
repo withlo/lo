@@ -69,7 +69,7 @@ export interface Answering {
   readonly render: RenderHover;
 }
 
-export const BY_NAME = 'By name: may include other things called this.';
+export const BY_NAME = 'Matched by name';
 
 /** A file of a view, asked about. */
 export interface Asked {

@@ -12,12 +12,17 @@
 // window's `set` refuses it.
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { settingValue, type Problem, type Setting, type SettingsState } from '../contract.ts';
+import {
+  SETTINGS_SIZE_LIMIT,
+  settingValue,
+  type Problem,
+  type Setting,
+  type SettingsState,
+} from '../contract.ts';
 import { Unwritten, type SettingsStore } from '../service.ts';
 import {
   errorCode,
   readSettings,
-  SETTINGS_SIZE_LIMIT,
   SettingsChanged,
   shorten,
   signature,
@@ -323,20 +328,15 @@ export function createSettings(options: SettingsOptions): Settings {
         take(fresh);
         update();
         if (fresh.kind === 'problem') {
-          throw new Unwritten(
-            `Lo didn’t change ${key}, since the settings file has a problem. ${fresh.cause}`,
-            fresh.cause,
-            true,
-            {
-              reason: fresh.reason,
-              ...(fresh.details === undefined ? {} : { details: fresh.details }),
-            },
-          );
+          throw new Unwritten(`Couldn’t change ${key}. ${fresh.cause}`, fresh.cause, true, {
+            reason: fresh.reason,
+            ...(fresh.details === undefined ? {} : { details: fresh.details }),
+          });
         }
         if (fresh.kind === 'ok' && fresh.repeated.includes(key)) {
           throw new Unwritten(
-            `Lo didn’t change ${key}, since the settings file has it more than once. Take out all but one, and Lo can change it.`,
-            `The settings file has ${key} more than once, and Lo changes it only once it has one.`,
+            `Couldn’t change ${key}. settings.json has it more than once. Take out all but one.`,
+            `settings.json has ${key} more than once.`,
             true,
             { reason: twice(key) },
           );
@@ -345,8 +345,8 @@ export function createSettings(options: SettingsOptions): Settings {
         const current = Object.hasOwn(values, key) ? entry.check(values[key]) : undefined;
         if (from === 'current' && current && !current.ok) {
           throw new Unwritten(
-            `Lo didn’t change ${key}: the settings file holds one that isn’t ${entry.accepts}, which Lo won’t replace. Fix it there, or take it out.`,
-            `The settings file’s ${key} isn’t ${entry.accepts}, and Lo won’t replace it.`,
+            `Couldn’t change ${key}. settings.json holds one that isn’t ${entry.accepts}. Fix it there, or take it out.`,
+            `settings.json’s ${key} isn’t ${entry.accepts}.`,
             true,
             { reason: wrong(entry, values[key]) },
           );
@@ -363,24 +363,21 @@ export function createSettings(options: SettingsOptions): Settings {
         } catch (error) {
           if (error instanceof SettingsUneditable) {
             // What the file's text holds kept Lo from changing it.
-            throw new Unwritten(
-              `Lo didn’t change ${key}: ${error.message}.`,
-              `Lo couldn’t change ${key} in the settings file: ${error.message}.`,
-              true,
-              { details: error.message },
-            );
+            throw new Unwritten(`Couldn’t change ${key}. ${error.message}`, error.message, true, {
+              details: error.message,
+            });
           }
           log("Lo couldn't change the settings file's text:", error);
           throw new Unwritten(
-            `Lo didn’t change ${key}: the settings file’s text couldn’t be changed.`,
-            'Lo couldn’t change the settings file’s text.',
+            `Couldn’t change ${key}. settings.json’s text couldn’t be changed.`,
+            'settings.json’s text couldn’t be changed.',
             false,
           );
         }
         if (Buffer.byteLength(text) > SETTINGS_SIZE_LIMIT) {
           throw new Unwritten(
-            `Lo didn’t change ${key}: the settings file would be too big.`,
-            `The settings file would be over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB.`,
+            `Couldn’t change ${key}. settings.json would be over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB.`,
+            `settings.json would be over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB.`,
             true,
             { reason: `\`settings.json\` would be over ${SETTINGS_SIZE_LIMIT / 1024 ** 2} MB.` },
           );
@@ -393,8 +390,8 @@ export function createSettings(options: SettingsOptions): Settings {
             // change is made again on top of it.
             if (attempt < WRITE_ATTEMPTS) continue;
             throw new Unwritten(
-              `Lo didn’t change ${key}: the settings file kept changing while Lo saved it.`,
-              'The settings file kept changing while Lo saved it.',
+              `Couldn’t change ${key}. settings.json kept changing while it was saved.`,
+              'settings.json kept changing while it was saved.',
               false,
               { reason: '`settings.json` kept changing while it was saved.' },
             );
@@ -403,8 +400,8 @@ export function createSettings(options: SettingsOptions): Settings {
           const code = errorCode(error);
           const failed = code ? ` (${code})` : '';
           throw new Unwritten(
-            `Lo couldn’t save ${key} to the settings file${failed}.`,
-            `Lo couldn’t write the settings file${failed}.`,
+            `Couldn’t save ${key} to settings.json${failed}.`,
+            `settings.json couldn’t be written${failed}.`,
             false,
             code === undefined ? {} : { details: code },
           );

@@ -2036,7 +2036,7 @@ with trust: highlighting, the diff, comments and the syntax index work the same 
   trust what it then trusts.
 - A failed ask is said where it was asked, in the banner or the status item's details, and the
   button comes back: `settingsFile` when what the settings file holds kept Lo from writing it, then
-  what to do, with "Open the settings file", which opens it as text as the keymap file is opened
+  what to do, with "Open `settings.json`", which opens it as text as the keymap file is opened
   (`settings/main/open.ts`), until the settings change; `unsaved` when the disk did; and `asking`
   while main asks about another view, whose window main brings forward. Asked from the palette with
   the banner gone, it's said in a note.
@@ -2091,9 +2091,9 @@ parse them under `@lo/syntax`'s limits.
   window, which every tab is in. Definitions are found by name among the tree's blobs and ranked by
   `@lo/syntax`, 100 at most; references are the blobs whose names include it, 2,000 files at most,
   each blob looked through once by `code.find` jobs for where, whatever paths hold it, and what's
-  found goes to every one of them, 5,000 uses at most, "By name"; the hover is the top definition's
-  line; the outline is the file's definitions, nested. An answer names its file by the side's commit
-  and path, and the first 10 come with 30 lines around them.
+  found goes to every one of them, 5,000 uses at most, "Matched by name"; the hover is the top
+  definition's line; the outline is the file's definitions, nested. An answer names its file by the
+  side's commit and path, and the first 10 come with 30 lines around them.
 - The window asks from the diff and the whole file, on either side, through the diff feature's
   `codeViews` (`code/window/navigate.ts`), and a new question cancels the last of its kind. `gd`
   opens a peek under the line, which comes on screen whole by the least scroll; one whose code is

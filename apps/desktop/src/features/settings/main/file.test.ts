@@ -19,14 +19,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import {
-  readSettings,
-  SETTINGS_SIZE_LIMIT,
-  SettingsChanged,
-  signature,
-  writeSettings,
-  written,
-} from './file.ts';
+import { readSettings, SettingsChanged, signature, writeSettings, written } from './file.ts';
+import { SETTINGS_SIZE_LIMIT } from '../contract.ts';
 
 // The file system as it is, with its opens and renames watched where a test asks.
 vi.mock('node:fs/promises', async (importOriginal) => {

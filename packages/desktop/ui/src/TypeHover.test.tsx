@@ -523,13 +523,13 @@ describe('TypeHover', () => {
 });
 
 describe('TypeHoverWaiting', () => {
-  it('says the server is still starting, and what the syntax index knows of the word', () => {
+  it('says the server is still starting, and what the code index knows of the word', () => {
     const host = render(
       <TypeHoverWaiting server="TypeScript" known={{ name: 'take', kind: 'method' }} />,
     );
     const card = host.querySelector('[role="tooltip"]')!;
     expect(card.textContent).toBe(
-      'TypeScript is still starting. The syntax index knows take as a method.',
+      'TypeScript is still starting. The code index knows take as a method.',
     );
     expect(card.querySelector('code')?.textContent).toBe('take');
     // The wait is a ring turning, and says nothing to a screen reader the words don't.
@@ -541,7 +541,7 @@ describe('TypeHoverWaiting', () => {
       <TypeHoverWaiting server="Go" known={{ name: 'Reader', kind: 'interface' }} />,
     );
     expect(host.textContent).toBe(
-      'Go is still starting. The syntax index knows Reader as an interface.',
+      'Go is still starting. The code index knows Reader as an interface.',
     );
   });
 
@@ -553,7 +553,7 @@ describe('TypeHoverWaiting', () => {
       />,
     );
     expect(host.textContent).toBe(
-      'TypeU+200BScript is still starting. The syntax index knows taU+202Eke as a method.',
+      'TypeU+200BScript is still starting. The code index knows taU+202Eke as a method.',
     );
     expect(host.querySelector('code')?.textContent).toBe('taU+202Eke');
   });

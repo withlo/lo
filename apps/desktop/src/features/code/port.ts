@@ -112,7 +112,7 @@ export interface References {
   name: string | null;
   answers: CodeAnswer[];
   more: boolean;
-  /** "By name: may include other things called this." */
+  /** "Matched by name". */
   note?: string;
   outside?: number;
   fallback?: string;

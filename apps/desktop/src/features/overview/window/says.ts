@@ -238,7 +238,7 @@ export const OWN_DEFINITIONS = 'These definitions are this overview’s own.';
  * it as the pull request merges, or one the overview's own glossary doesn't list, which has no row
  * in it.
  */
-export const GLOSSARY_READING = 'Reading the glossary…';
+export const GLOSSARY_READING = 'Reading glossary…';
 export const NO_GLOSSARY = 'This repo has no glossary';
 export const NOT_IN_GLOSSARY = 'Not in the glossary';
 export const NOT_IN_THIS_GLOSSARY = 'Not in this overview’s glossary';

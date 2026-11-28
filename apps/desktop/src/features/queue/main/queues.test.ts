@@ -172,7 +172,7 @@ describe('opening a merge queue', () => {
     queues.start();
     expect(() => queues.show('anonymous', 'main')).toThrow('Sign in to open the merge queue');
     expect(() => queues.show('choosing', 'main')).toThrow(
-      'Lo is still working out which account this tab uses.',
+      'Which account this tab uses isn’t known yet.',
     );
     expect(() => queues.show('closed', 'main')).toThrow(
       'There’s no pull request’s tab with that id.',

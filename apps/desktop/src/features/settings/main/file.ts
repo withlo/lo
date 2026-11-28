@@ -13,10 +13,8 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
+import { SETTINGS_SIZE_LIMIT } from '../contract.ts';
 import { parseSettings, type Parsed } from './text.ts';
-
-/** The most Lo reads of the settings file, in bytes. A longer file is left unread. */
-export const SETTINGS_SIZE_LIMIT = 1024 * 1024;
 
 /** What reading the settings file came to. */
 export type Read =
@@ -120,7 +118,7 @@ export class SettingsChanged extends Error {
   override name = 'SettingsChanged';
 
   constructor() {
-    super('The settings file changed while Lo was writing it.');
+    super('settings.json changed while it was written.');
   }
 }
 

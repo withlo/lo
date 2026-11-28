@@ -57,7 +57,7 @@ import {
 import { Answers } from '../../../window/answers.ts';
 import { announce, notice, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
-import { offlineLabel } from '../../../window/explain.ts';
+import { explain, offlineLabel } from '../../../window/explain.ts';
 import { client } from '../../../window/ipc.ts';
 import {
   diffStateOf,
@@ -2336,14 +2336,17 @@ function letGo(box: Box): void {
 
 /**
  * Why nothing sends for view `view` now, as a send main refused would say it: its account is
- * signed out, it's in a layer of a stack, or it's offline. Nothing for any other reason, which the
- * box says itself.
+ * signed out, it's in a layer of a stack, or GitHub gives it no answer, in the reason the guide
+ * gives that cause ("Offline.", "GitHub didn’t respond."), or the chip's words where it has none.
+ * Nothing for any other reason, which the box says itself.
  */
 function unsent(view: string): Refusal | undefined {
   if (pullOf(view)?.acting?.kind !== 'account') return { kind: 'signIn' };
   if (runOf(view)) return { kind: 'run' };
-  const away = offline(view);
-  return away === undefined ? undefined : { kind: 'github', message: `${away}.` };
+  const connection = pullOf(view)?.connection;
+  if (connection?.kind !== 'offline') return undefined;
+  const { cause } = connection;
+  return { kind: 'github', message: explain(cause) ?? `${offlineLabel(cause)}.` };
 }
 
 /**

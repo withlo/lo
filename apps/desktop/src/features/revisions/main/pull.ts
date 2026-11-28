@@ -313,7 +313,7 @@ export class RevisionsTab {
     if (this.#login === undefined) {
       throw new IpcError('refused', 'Revisions show only for a signed-in account.');
     }
-    if (!revisions) throw new IpcError('unavailable', 'Lo hasn’t read the revisions yet.');
+    if (!revisions) throw new IpcError('unavailable', 'The revisions aren’t read yet.');
     if (this.#info?.local.kind === 'noGit') {
       throw new IpcError('unavailable', 'Git wasn’t found');
     }
@@ -1083,7 +1083,7 @@ export class RevisionsTab {
     if (!tip) {
       throw new Uncompared(
         { kind: 'noBase', head },
-        `Lo doesn’t know where ${label}’s base branch was`,
+        `Where ${label}’s base branch was isn’t known`,
       );
     }
     const tipOid = parseOid(tip.commit);

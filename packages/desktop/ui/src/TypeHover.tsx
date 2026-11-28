@@ -273,7 +273,7 @@ function withArticle(kind: string): string {
 }
 
 /**
- * The card when the language server is still starting: the wait, and what the syntax index knows of
+ * The card when the language server is still starting: the wait, and what the code index knows of
  * the word meanwhile, so `K` is never an empty box.
  */
 export function TypeHoverWaiting({
@@ -299,7 +299,7 @@ export function TypeHoverWaiting({
         {known !== undefined && (
           <>
             {' '}
-            The syntax index knows{' '}
+            The code index knows{' '}
             <code className="text-fg code-small">
               <ShownText text={known.name} />
             </code>{' '}

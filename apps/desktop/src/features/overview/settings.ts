@@ -137,11 +137,11 @@ export function readScoped(
     // The key as the file writes it, for the person editing it.
     const named = `“${scope.slice(0, 140)}”`;
     if (scope !== EVERY && !REPO.test(scope)) {
-      ignored.push(`${key} has ${named}, which isn’t a repo, so Lo ignores it.`);
+      ignored.push(`${key} has ${named}, which isn’t a repo, so it’s ignored.`);
       continue;
     }
     if (!Array.isArray(list)) {
-      ignored.push(`${key}’s ${named} isn’t a list, so Lo ignores it.`);
+      ignored.push(`${key}’s ${named} isn’t a list, so it’s ignored.`);
       continue;
     }
     const entries: string[] = [];
@@ -149,7 +149,7 @@ export function readScoped(
       if (readable(entry, max)) entries.push(entry);
       else
         ignored.push(
-          `${key}’s entry ${at + 1} under ${named} ${whyNot(entry, max)}, so Lo ignores it.`,
+          `${key}’s entry ${at + 1} under ${named} ${whyNot(entry, max)}, so it’s ignored.`,
         );
     }
     if (scope === EVERY) every = entries;
@@ -159,7 +159,7 @@ export function readScoped(
   const problems = ignored.slice(0, NAMED);
   if (ignored.length > NAMED) {
     const more = ignored.length - NAMED;
-    problems.push(`${key} has ${more} more ${more === 1 ? 'entry' : 'entries'} Lo ignores.`);
+    problems.push(`${key} has ${more} more ignored ${more === 1 ? 'entry' : 'entries'}.`);
   }
   return { scoped: { every, repos }, problems };
 }
@@ -398,7 +398,7 @@ export const collapsed = defineSetting(
   {
     group: 'pullRequests',
     label: 'Collapsed sections',
-    description: 'Overview sections that start collapsed, by heading. The tl;dr always shows.',
+    description: 'Overview sections that start collapsed, by heading.',
     problems: (value) => readScoped(value, 'overview.collapsed').problems,
   },
 );

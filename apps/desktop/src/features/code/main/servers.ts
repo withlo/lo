@@ -243,18 +243,18 @@ interface Entry {
 }
 
 /**
- * What a server's status says when Lo won't run it on a checkout: that it won't, then why, as
+ * What a server's status says when Lo won't run it on a checkout: that it won't run, then why, as
  * `reason`. What refused it gives the reason alone, so the first sentence is always said once.
  */
 export function whyRefused(name: string, reason: string): string {
-  return clip(`Lo won’t run ${name} on this checkout. ${reason}`);
+  return clip(`${name} won’t run on this checkout. ${reason}`);
 }
 
 /** What a failed server's status says when Lo couldn't look at its checkout. */
 function lookFailed(error: unknown): ServerState {
   return {
     kind: 'failed',
-    why: { kind: 'error', message: clip(`Lo couldn’t check this checkout (${describe(error)}).`) },
+    why: { kind: 'error', message: clip(`Couldn’t check this checkout: ${describe(error)}.`) },
   };
 }
 
@@ -1039,7 +1039,7 @@ export class ServerPool {
         void this.#queue(entry, entry.root);
         return false;
       }
-      await this.#end(victim, `Lo runs ${count} language servers at most`);
+      await this.#end(victim, `at most ${count} language servers run at once`);
     }
   }
 

@@ -130,7 +130,7 @@ export function pullCommentIn(
   if (timeline.leftOut > 0) {
     throw new GithubError({
       kind: 'inconsistent',
-      message: 'Lo can’t find the comment among the timeline’s newest events.',
+      message: 'The comment isn’t among the timeline’s newest events.',
     });
   }
   return undefined;

@@ -226,7 +226,7 @@ export function changeable(
   const known = terms.get(tab.id);
   switch (known.kind) {
     case 'reading':
-      return 'Reading the glossary…';
+      return 'Reading glossary…';
     case 'none':
       return 'This repo has no glossary';
     case 'unreadable':
@@ -237,7 +237,7 @@ export function changeable(
       break;
     default:
       known satisfies never;
-      return 'Reading the glossary…';
+      return 'Reading glossary…';
   }
   // A glossary's tab shows no copy its last read failed after, but offline: nothing to change.
   if (tab.kind === 'glossary' && known.problem !== null && known.problem.kind !== 'offline') {

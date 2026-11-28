@@ -15,7 +15,7 @@ export const repoName = z
   .string()
   .max(140)
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}$/)
-  .refine((name) => !/\/\.{1,2}$/.test(name), 'is no repository GitHub allows');
+  .refine((name) => !/\/\.{1,2}$/.test(name), 'is no repo GitHub allows');
 
 /** A node ID as GitHub gives one, such as `R_kgDOVleUfQ`, which stays with what it names. */
 export const nodeId = z
@@ -105,19 +105,19 @@ function described(entry: unknown, at: number): string {
 
 /** Why Lo can't read `entry`, an object, in words. */
 function why(entry: object): string {
-  if (!('id' in entry)) return 'has no id, which Lo checks the repository by';
+  if (!('id' in entry)) return 'has no id, which the repo is checked by';
   if ('pull' in entry) {
     const issue = pullEntry.safeParse(entry).error?.issues[0];
-    return `isn’t a pull request Lo reads${issue ? `: ${issueText(issue)}` : ''}`;
+    return `isn’t a pull request entry${issue ? `: ${issueText(issue)}` : ''}`;
   }
   const issue = repoEntry.safeParse(entry).error?.issues[0];
-  return `isn’t a repository Lo reads${issue ? `: ${issueText(issue)}` : ''}`;
+  return `isn’t a repo entry${issue ? `: ${issueText(issue)}` : ''}`;
 }
 
 /** A Zod issue in a few words, naming where it is. */
 function issueText(issue: z.core.$ZodIssue): string {
   if (issue.code === 'unrecognized_keys')
-    return `it has ${issue.keys.join(', ')}, which Lo doesn’t know`;
+    return `it has ${issue.keys.join(', ')}, which an entry doesn’t take`;
   const where = issue.path.join('.');
   return where === '' ? issue.message : `${where} ${issue.message}`;
 }
@@ -165,13 +165,15 @@ export function readTrusted(value: readonly unknown[]): {
     }
     const object = typeof entry === 'object' && entry !== null && !Array.isArray(entry);
     ignored.push(
-      `${described(entry, at)} ${object ? why(entry) : 'isn’t an object'}, so Lo ignores it.`,
+      `${described(entry, at)} ${object ? why(entry) : 'isn’t an object'}, so it’s ignored.`,
     );
   }
   const problems = ignored.slice(0, NAMED);
   if (ignored.length > NAMED) {
     const more = ignored.length - NAMED;
-    problems.push(`Lo ignores ${more} more ${more === 1 ? 'entry' : 'entries'} of code.trusted.`);
+    problems.push(
+      `${more} more ${more === 1 ? 'entry of code.trusted is' : 'entries of code.trusted are'} ignored.`,
+    );
   }
   return { entries, problems };
 }

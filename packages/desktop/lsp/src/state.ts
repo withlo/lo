@@ -53,7 +53,7 @@ export function failureMessage(failure: Failure): string {
     case 'memory':
       return `It ran out of memory at ${size(failure.cap)}.`;
     case 'memoryUnread':
-      return 'Lo couldn’t read how much memory it used, so it stopped it.';
+      return 'Its memory use couldn’t be read, so it was stopped.';
     default:
       throw new Error(`a failure Lo doesn’t know: ${JSON.stringify(failure satisfies never)}`);
   }

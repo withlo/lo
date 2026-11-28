@@ -99,7 +99,7 @@ let stopBefore: (() => void) | undefined;
 
 /** The watcher, which starts with the feature. */
 function watching(): Watcher {
-  if (!watcher) throw new IpcError('unavailable', 'Lo hasn’t started its tabs yet.');
+  if (!watcher) throw new IpcError('unavailable', 'Tabs aren’t ready yet.');
   return watcher;
 }
 
@@ -201,7 +201,7 @@ export default defineFeature(contract, {
     },
     async openExternal({ url }) {
       // The contract refuses anything else; this holds even if it's loosened.
-      if (!isGithubPage(url)) throw new IpcError('refused', 'Lo opens only pages on github.com.');
+      if (!isGithubPage(url)) throw new IpcError('refused', 'Only pages on github.com open.');
       // In the system's browser, or the program `LO_BROWSER` names in a build run from source.
       await openPage(url);
     },

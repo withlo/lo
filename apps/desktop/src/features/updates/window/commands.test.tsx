@@ -118,7 +118,7 @@ describe('Check for updates', () => {
 
   it('says why when main refused, or couldn’t be asked', async () => {
     answers['updates.check'] = () => {
-      throw new IpcError('unavailable', 'Lo hasn’t started checking for updates yet.');
+      throw new IpcError('unavailable', 'Checking for updates hasn’t started yet.');
     };
     await run('updates.check');
     expect(notice()).toMatchObject({ title: 'Couldn’t check for updates', body: '' });

@@ -217,7 +217,7 @@ export class TrustAsker<W extends AskWindow = AskWindow> {
     const current = this.#current;
     if (current) {
       if (current.request.view === request.view) {
-        throw new IpcError('busy', 'Lo is already asking whether to trust it.');
+        throw new IpcError('busy', 'A question about trusting it is already open.');
       }
       if (current.step === 'asking' && current.window) this.#options.focus?.(current.window);
       const { repo, pull } = current.request;
@@ -250,7 +250,7 @@ export class TrustAsker<W extends AskWindow = AskWindow> {
     if (request.pull !== null && request.pull !== view.number) {
       throw new IpcError('invalid', `That tab is of #${view.number}, not #${request.pull}.`);
     }
-    if (!window) throw new IpcError('unavailable', 'Lo has no window to ask in.');
+    if (!window) throw new IpcError('unavailable', 'No window is open to ask in.');
     const stop = window.onClosed(() => gone.abort());
     const step = (now: Trusting | undefined) => {
       asked.step = now;

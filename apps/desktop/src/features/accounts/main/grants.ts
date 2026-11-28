@@ -41,7 +41,7 @@ export interface Keychain {
 
 /** What Lo tells someone on Linux whose system has no keyring that works. */
 const NO_KEYRING =
-  'Lo keeps your GitHub token in a keyring, such as GNOME Keyring or KWallet, and none answered. Install or unlock one, then start Lo again.';
+  'Your GitHub token is kept in a keyring, such as GNOME Keyring or KWallet, and none answered. Install or unlock one, then start Lo again.';
 
 /** How Chromium marks, on Linux, what it encrypted with its built-in key rather than a keyring's. */
 const BUILT_IN_KEY = new TextEncoder().encode('v10');
@@ -69,11 +69,11 @@ export async function keychainProblem(
   keychain: Keychain,
 ): Promise<string | undefined> {
   if (!(await storage.isAsyncEncryptionAvailable())) {
-    return 'Lo can’t reach the system’s keychain to keep your GitHub token safe.';
+    return 'The system’s keychain, which keeps your GitHub token safe, can’t be reached.';
   }
   if (keychain.testRun) return undefined;
   if (keychain.mockKeychain) {
-    return 'Lo was started with a stand-in keychain (--use-mock-keychain), which would leave your GitHub token unprotected.';
+    return 'This copy of Lo started with --use-mock-keychain, a stand-in keychain that would leave your GitHub token unprotected.';
   }
   return undefined;
 }

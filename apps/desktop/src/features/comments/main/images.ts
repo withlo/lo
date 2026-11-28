@@ -336,7 +336,7 @@ export class Images {
     } catch {
       // What the header said would be in the error, and it may be the token, so the error is left
       // behind.
-      throw new ImageError('failed', `Lo couldn’t ask ${address.host} for it`);
+      throw new ImageError('failed', `${address.host} couldn’t be asked for it`);
     }
     try {
       return await this.#fetch(this.#route(address), {
@@ -352,7 +352,7 @@ export class Images {
         'failed',
         isTimeout(error, signal)
           ? `it took longer than ${this.#limits.deadline / 1000} s`
-          : `Lo couldn’t reach ${address.host}`,
+          : `${address.host} couldn’t be reached`,
       );
     }
   }

@@ -48,6 +48,9 @@ export const groupNames: Readonly<Record<SettingsGroup, string>> = {
 /** The most a setting's description may run to: one line of Settings. */
 export const DESCRIPTION_MAX = 90;
 
+/** The most Lo reads of the settings file, in bytes. A longer file is left unread. */
+export const SETTINGS_SIZE_LIMIT = 1024 * 1024;
+
 /**
  * Checks a row's words, a setting's or any other row's: a label, and any line under it, one line of
  * {@link DESCRIPTION_MAX} characters at most that ends with a full stop. A row has none where its
@@ -226,8 +229,9 @@ export const contract = defineContract('settings', {
     },
     /**
      * Opens the settings file as text in the system's editor, so the person can fix it. It takes
-     * no path: only the settings file can be opened this way. Refused, with why, for a file that
-     * isn't there, isn't a plain file within the limit, or is executable (`unopened`).
+     * no path: only the settings file can be opened this way. Refused, with why as the code, for
+     * a file that isn't there, isn't a plain file within the limit, or is executable, as
+     * `SettingsOpened` in `main/open.ts` says.
      */
     openFile: { input: z.undefined(), reply: reply<void>() },
     /** How much room the local copies take. */

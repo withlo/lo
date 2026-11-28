@@ -173,7 +173,7 @@ export function launchJdtls(
 ): Launch {
   const pinned = Object.hasOwn(manifest, JDTLS.id) ? manifest[JDTLS.id] : undefined;
   if (pinned === undefined) throw new Error(`Lo’s list of language servers has no ${JDTLS.id}.`);
-  if (platform === undefined) throw new Error('Lo has no Java server for this system.');
+  if (platform === undefined) throw new Error('No Java server is made for this system.');
   for (const path of [installed.folder, installed.entry, jdk.entry]) {
     if (!isAbsolute(path)) throw new Error(`${path} isn’t an absolute path.`);
   }
@@ -448,5 +448,5 @@ export async function jdtlsCheckoutProblem(root: string): Promise<string | undef
   const names = await readdir(root);
   const settings = names.find((name) => foldName(name) === '.settings');
   if (settings === undefined) return undefined;
-  return `The repository commits Eclipse’s ${settings} folder at its root. Java’s server would read its settings from that folder, and write to it.`;
+  return `The repo commits Eclipse’s ${settings} folder at its root. Java’s server would read its settings from that folder, and write to it.`;
 }

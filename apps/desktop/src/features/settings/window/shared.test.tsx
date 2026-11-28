@@ -16,6 +16,7 @@ import {
   settingRow,
   shownAtOnce,
   type ShownAtOnce,
+  unopened,
   useChoice,
   useProblems,
   useKnownSetting,
@@ -397,5 +398,26 @@ describe('choiceOf and useChoice', () => {
     // The file changed: what it was about may be gone.
     act(() => showSettings(state({ theme: 'dark' }, [{ message: 'Fixed' }])));
     expect(shown.text()).toBe('split on file: split');
+  });
+});
+
+describe('unopened', () => {
+  it('says why the settings file didn’t open, with what the system said behind Details', () => {
+    expect(unopened(new IpcError('missing', ''))).toEqual({
+      reason: 'It doesn’t exist until a setting changes.',
+      details: undefined,
+    });
+    expect(unopened(new IpcError('tooLarge', '')).reason).toBe('It’s over 1 MB.');
+    expect(unopened(new IpcError('executable', '')).reason).toBe(
+      'It’s executable. Clear its execute permission to open it from here.',
+    );
+    expect(unopened(new IpcError('noApp', ''))).toEqual({
+      reason: 'No app is set for text files.',
+      details: 'xdg-mime query default text/plain',
+    });
+    expect(unopened(new IpcError('launch', 'spawn ENOENT'))).toEqual({
+      reason: '',
+      details: 'spawn ENOENT',
+    });
   });
 });

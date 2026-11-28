@@ -106,10 +106,10 @@ interface Checkout {
 }
 
 /**
- * What the status bar says, after "Lo couldn't check out this PR's head:", of a checkout made again
- * that a server finds unusable too.
+ * What the status bar says, after "Couldn’t check out this pull request’s head:", of a checkout
+ * made again that a server finds unusable too.
  */
-const STILL_UNUSABLE = 'the checkout Lo made again isn’t usable either';
+const STILL_UNUSABLE = 'the checkout made again isn’t usable either';
 
 /** The lowercase key servers of `repo` are kept by. */
 export function repoKey(repo: string): string {
@@ -289,7 +289,7 @@ export class ServingViews {
     if (!followed || !input)
       throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
     if (input.trust !== 'trusted' || input.head === undefined) {
-      throw new IpcError('refused', 'Language servers don’t run on this PR.');
+      throw new IpcError('refused', 'Language servers don’t run on this pull request.');
     }
     const adapter = this.#options.adapters().find((each) => each.id === server);
     if (!adapter) throw new IpcError('missing', 'There’s no language server by that name.');
@@ -622,7 +622,7 @@ export class ServingViews {
           kind: 'failed',
           why: {
             kind: 'error',
-            message: clip(`Lo couldn’t check out this PR’s head: ${checkout.failed}`),
+            message: clip(`Couldn’t check out this pull request’s head: ${checkout.failed}`),
           },
         };
       } else if (state === undefined && onScreen && input.trust === 'trusted') {

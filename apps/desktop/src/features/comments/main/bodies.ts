@@ -34,7 +34,7 @@ export async function readBodies(
     return await poller.renderedBodies(pull, posts, { description });
   } catch (error) {
     if (error instanceof GithubError) {
-      throw new IpcError('failed', `Lo couldn’t read the comments: ${error.message}`);
+      throw new IpcError('failed', `Couldn’t read the comments: ${error.message}`);
     }
     throw error;
   }

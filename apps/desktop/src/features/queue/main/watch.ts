@@ -315,7 +315,7 @@ export class QueueWatch {
         return this.#view;
       }
     }
-    return this.#view ?? 'Lo hasn’t read the queue yet.';
+    return this.#view ?? 'The queue isn’t read yet.';
   }
 
   /**
@@ -354,7 +354,7 @@ export class QueueWatch {
         return this.#waiting;
       }
     }
-    return this.#waiting ?? 'Lo hasn’t read those waiting to join yet.';
+    return this.#waiting ?? 'Those waiting to join aren’t read yet.';
   }
 
   /**

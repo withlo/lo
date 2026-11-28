@@ -127,7 +127,7 @@ describe('answers from the syntax index', () => {
       column: 17,
     });
     expect(found.name).toBe('parse');
-    expect(found.note).toBe('By name: may include other things called this.');
+    expect(found.note).toBe('Matched by name');
     expect(found.answers.map(({ path, line, column }) => ({ path, line, column }))).toEqual([
       { path: 'src/format.ts', line: 1, column: 9 },
       // The stand-in for tree-sitter finds the name in the import's path too.

@@ -264,7 +264,7 @@ describe("Linux's built-in key, and other stand-in keychains", () => {
     const storage = new FakeStorage();
     storage.available = false;
     expect(await keychainProblem(storage, { ...mac, testRun: true })).toContain(
-      'can’t reach the system’s keychain',
+      'keychain, which keeps your GitHub token safe, can’t be reached',
     );
   });
 
@@ -288,7 +288,9 @@ describe("Linux's built-in key, and other stand-in keychains", () => {
     const { grants: kept, storage } = grants({ keychain: { ...mac, mockKeychain: true } });
     expect(await kept.problem()).toContain('stand-in keychain');
     storage.available = false;
-    expect(await kept.problem()).toContain('can’t reach the system’s keychain');
+    expect(await kept.problem()).toContain(
+      'keychain, which keeps your GitHub token safe, can’t be reached',
+    );
   });
 
   it("takes a keyring's grant that no longer decrypts, once only the built-in key answers, for want of a keyring", async () => {

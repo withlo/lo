@@ -119,21 +119,19 @@ describe('parseSettings', () => {
       // The parser's own words.
       details: 'ValueExpected at line 1, column 12',
       // And what's wrong alone, for what says what to do in its own words.
-      cause: 'The settings file isn’t valid JSON (Lo expected a value at line 1, column 12).',
+      cause: 'settings.json isn’t valid JSON. A value is missing at line 1, column 12.',
     });
     // Lines are counted past comments, at the key the comma should come before.
     expect(problemOf(parseSettings(`${COMMENTED.slice(0, -2)}  "x": 1\n}\n`))).toBe(
       'Line 9, column 3 isn’t valid JSON.',
     );
     expect(causeOf('{ "theme": "dark" /* open')).toContain(
-      'a /* comment isn’t closed at line 1, column 19',
+      'A /* comment isn’t closed at line 1, column 19',
     );
     expect(causeOf("{ 'theme': 'dark' }")).toContain(
-      'Lo found something JSON doesn’t have at line 1, column 3',
+      'Something JSON doesn’t have is there at line 1, column 3',
     );
-    expect(causeOf('{ "theme": "dark" } {}')).toContain(
-      'Lo expected nothing more after the object',
-    );
+    expect(causeOf('{ "theme": "dark" } {}')).toContain('Something follows the object');
   });
 
   it('says so when the text is JSON but not one object', () => {
@@ -315,20 +313,20 @@ describe('editSettings', () => {
   it('changes nothing it can’t change exactly: a key the file has twice, or a file it can’t read', () => {
     const twice = '{ "theme": "dark", "theme": "light" }';
     expect(() => editSettings(twice, 'theme', 'system')).toThrow(
-      new SettingsUneditable('the settings file has it more than once'),
+      new SettingsUneditable('settings.json has it more than once.'),
     );
     // Another key changes, and the one given twice says what it did.
     expect(editSettings(twice, 'x', 1)).toBe('{ "theme": "dark", "theme": "light", "x": 1 }');
     for (const text of ['{ "theme": ', '[]', `{ "x": ${JSON.stringify(nested(200))} }`]) {
       expect(() => editSettings(text, 'theme', 'dark')).toThrow(
-        new SettingsUneditable('the settings file has a problem'),
+        new SettingsUneditable('settings.json has a problem.'),
       );
     }
   });
 
   it('reads each change back, and makes none that would read as anything but what was meant', () => {
     const wrong = new SettingsUneditable(
-      'the new value, written into the settings file, wouldn’t read back as Settings shows it, so Lo left the file as it was',
+      'The new value wouldn’t read back as Settings shows it, so settings.json is unchanged.',
     );
     // A value that would take the file past the depth Lo reads.
     expect(() => editSettings(COMMENTED, 'later', nested(SETTINGS_DEPTH_LIMIT))).toThrow(wrong);

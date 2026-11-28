@@ -38,6 +38,7 @@ import { OverviewView } from './Overview.tsx';
 import { folds, isCollapsed, openShown } from './sections.ts';
 import { blockInOverview, blockKey } from './shared.ts';
 import { OverviewStatus } from './Status.tsx';
+import { stackStates, subjects } from './stack.ts';
 import { checked, publish, readAgain, states } from './store.ts';
 
 /** The middle view the tab opened on, as Settings said, and the tab on screen. */
@@ -560,6 +561,21 @@ describe('as the tab opens', () => {
     expect(view.querySelector('[data-lo-overview="checking"]')).not.toBeNull();
     expect(status()?.textContent).toBe('Checking overview…');
     expect(status()?.querySelector('.lo-ov-skeleton')).toBe(skeleton);
+  });
+
+  it('names the stack overview while it checks the stack’s', () => {
+    tabs.opened = 'diff.view';
+    const tab = tabOf();
+    subjects.set(tab.id, 'stack');
+    stackStates.set(tab.id, stateOf(tab));
+    onTestFinished(() => {
+      subjects.set(tab.id, 'pull');
+      stackStates.set(tab.id, undefined);
+    });
+    const view = render(tab);
+    expect(view.querySelector('[data-lo-overview] [role="status"]')?.textContent).toBe(
+      'Checking stack overview…',
+    );
   });
 
   it('shows the overview as it is, with no wait, in a tab that opened on another view', () => {

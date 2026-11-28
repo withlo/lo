@@ -98,7 +98,7 @@ describe('ReferencesHead', () => {
       />,
     );
     expect(outside.textContent).toBe(
-      'RateLimitedError14 in 6 files · TypeScript3 more are outside this repository.',
+      'RateLimitedError14 in 6 files · TypeScript3 more are outside this repo.',
     );
     const one = render(
       <ReferencesHead
@@ -109,7 +109,7 @@ describe('ReferencesHead', () => {
         outside={1}
       />,
     );
-    expect(one.textContent).toContain('1 more is outside this repository.');
+    expect(one.textContent).toContain('1 more is outside this repo.');
   });
 });
 

@@ -130,7 +130,7 @@ describe('comparing another pair', () => {
 
   it('can’t be before the revisions are read', () => {
     expect(compareTo('unread', first)).toEqual({
-      why: 'Lo hasn’t read the pull request’s revisions yet.',
+      why: 'The revisions aren’t read yet',
     });
   });
 });
