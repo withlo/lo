@@ -86,14 +86,19 @@ test('`gq` opens the queue of the branch a pull request goes into, those tested 
   await expect(joining).toContainText('Auto-merge is on');
   await expect(joining).toContainText('checks running');
 
-  // The row the keyboard is on shows its actions, and the status bar a button for each key.
+  // The row the keyboard is on shows its `⋯`, whose menu has what changes the row, and the status
+  // bar a button for each of the keys that move, open and go to GitHub.
+  const own = group.locator(`[data-key="${slow1}"]`);
   await expect(
-    group.locator(`[data-key="${slow1}"]`).getByRole('button', { name: /Remove…/ }),
+    own.getByRole('button', { name: `More actions for #${pulls.queuedSlow1.number}` }),
   ).toBeVisible();
+  await expect(own.locator('.shy')).toHaveCSS('opacity', '1');
+  await expect(own.getByRole('button', { name: /Remove…/ })).toHaveCount(0);
   const hints = queue(page).locator('footer');
-  for (const hint of ['Open', 'Remove…', 'Open on GitHub']) {
+  for (const hint of ['Next', 'Previous', 'Open', 'Open on GitHub']) {
     await expect(hints.getByRole('button', { name: hint, exact: true })).toBeVisible();
   }
+  await expect(hints.getByRole('button', { name: 'Remove…', exact: true })).toHaveCount(0);
 });
 
 test('`j` and `k` move, `⏎` opens the pull request the keyboard is on, and `Tab` shows the next branch’s queue', async ({

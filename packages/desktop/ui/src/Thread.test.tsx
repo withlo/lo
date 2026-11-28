@@ -312,7 +312,7 @@ describe('Thread', () => {
     expect(buttons(host, 'Delete')).toHaveLength(0);
     // Only your comments are where it shows, under the pointer or with focus in them.
     expect(
-      [...host.querySelectorAll('[data-shy-scope]')].map((each) =>
+      [...host.querySelectorAll('[data-comment][data-shy-scope]')].map((each) =>
         each.getAttribute('data-comment'),
       ),
     ).toEqual(['m1', 'm2']);
@@ -377,6 +377,19 @@ describe('Thread', () => {
     host.addEventListener('contextmenu', (event) => asked.push(event));
     click(host.querySelector('button[aria-label="More actions"]')!);
     expect(asked).toHaveLength(1);
+  });
+
+  it('shows its head’s `⋯` only on the card it’s in, open or collapsed, as each card has one', () => {
+    for (const open of [true, false]) {
+      const host = render(<Thread {...PROPS} open={open} menu />);
+      const more = host.querySelector('button[aria-label="More actions"]')!;
+      // Shy, with the card as its scope: under the pointer, with focus in it, the keyboard on it.
+      expect(more.closest('.shy')).not.toBeNull();
+      expect(more.closest('[data-shy-scope]')).toBe(host.querySelector('[role="group"]'));
+      cleanUp();
+    }
+    // Without a menu, the card is no scope.
+    expect(render(<Thread {...PROPS} />).querySelector('[data-shy-scope]')).toBeNull();
   });
 
   it('collapses from its head, with the key in the tooltip, and rings the thread the keyboard is on', () => {

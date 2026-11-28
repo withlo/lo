@@ -42,8 +42,8 @@ export interface QueueEntry {
   /** It's a GitHub stack queued as one: how many layers, and which: "#4818–#4821". */
   stack?: { layers: number; range: string } | undefined;
   /**
-   * What to do about it, such as removing it, at the row's end. They show on the row the keyboard
-   * is on, and on one under the pointer or with focus in it.
+   * The row's end: its `⋯`, `shy`, whose menu has what to do about it, such as removing it, and
+   * what's at work in its place while something asked of it is.
    */
   actions?: ReactNode;
   /** A line under the row, across it, such as why what was asked of it didn't go. */
@@ -69,7 +69,7 @@ export interface WaitingEntry {
   yours?: boolean | undefined;
   /** What it waits on: "needs approval", "checks running". Nothing when it waits on nothing more. */
   until: string;
-  /** What to do about it, such as turning auto-merge off, as an entry's actions show. */
+  /** Its end, its `⋯` or what's at work, as an entry's. */
   actions?: ReactNode;
   /** A line under the row, across it. */
   note?: ReactNode;
@@ -101,7 +101,7 @@ export interface LeftEntry {
   inQueue?: string | undefined;
   /** GitHub left part of why it left out. */
   partial?: boolean | undefined;
-  /** What to do about it, as an entry's actions show. */
+  /** Its end, its `⋯`, as an entry's. */
   actions?: ReactNode;
   /** A line under the row, across it. */
   note?: ReactNode;
@@ -147,9 +147,11 @@ const row = cva(
   },
 );
 
-/** The last cell of a row: its actions, on the keyboard's row, under the pointer or with focus. */
-const actionsCell =
-  'invisible flex min-w-0 items-center justify-end gap-4 group-hover/row:visible group-focus-within/row:visible group-data-focused/row:visible';
+/**
+ * The last cell of a row: its `⋯`, which shows on the keyboard's row, under the pointer or with
+ * focus in it (`shy`), or what's at work.
+ */
+const actionsCell = 'flex min-w-0 items-center justify-end gap-4';
 
 const STATES: Readonly<Record<QueueState, { word: string; tone: string }>> = {
   running: { word: 'Checks running', tone: 'text-queue' },
@@ -334,8 +336,8 @@ function Row({ id, rowKey, yours, focused, onClick, onOpen, children }: RowProps
       role="row"
       data-key={rowKey}
       data-yours={yours === true ? '' : undefined}
-      // Its actions' key chips show on the keyboard's row alone.
-      data-key-scope=""
+      // Its `⋯` shows on the keyboard's row, under the pointer or with focus in it.
+      data-shy-scope=""
       data-focused={focused ? '' : undefined}
       className={row({ focused })}
       onClick={() => onClick?.(rowKey)}
@@ -514,10 +516,8 @@ function pullRequests(count: number): string {
  * Lo saw leave, each with why. It's one focusable element, as the threads panel's list is: the row
  * the keyboard is on is its active descendant, tinted, and has a ring while the table has keyboard
  * focus. A double click opens a row. Its keys and key scope go on it as attributes, such as
- * `onKeyDown` and `data-lo-scope`.
- *
- * It's the container its rows fit to (`queue-columns`): narrower, the rows' actions give up their
- * key chips (`queue-chip`), then their labels (`queue-label`), so a row never wraps or clips.
+ * `onKeyDown` and `data-lo-scope`. Each row's end is its `⋯`, whose menu has what can be done to
+ * it, or what's at work in its place.
  */
 export function QueueTable({
   label,
@@ -548,7 +548,7 @@ export function QueueTable({
       aria-label={label}
       tabIndex={0}
       aria-activedescendant={active === undefined ? undefined : ids(active.key)}
-      className={`group/list @container flex flex-col gap-6 ${className}`}
+      className={`group/list flex flex-col gap-6 ${className}`}
       {...rest}
     >
       <div

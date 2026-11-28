@@ -689,7 +689,8 @@
    and while the menu it opened is open. A scope is the nearest element marked `data-shy-scope`, and
    it's the keyboard's while it has `data-focused`. Hidden, it keeps its room, so nothing beside it
    moves as it shows, and it's never out of `Tab`'s reach: focus on it shows it. It comes and goes
-   in a hover's Tint. */
+   in a hover's Tint. A scope inside another, as a comment in a thread's card, shows its own only
+   as it's shown itself: the card under the pointer shows its head's `⋯`, and not every comment's. */
 @utility shy {
   opacity: 0;
   transition-property: opacity;
@@ -698,6 +699,11 @@
   [data-shy-scope]:is(:hover, [data-focused], :focus-visible, :has(:focus-visible)) &,
   &:has([aria-expanded='true']) {
     opacity: 1;
+  }
+  [data-shy-scope]:is(:hover, [data-focused], :focus-visible, :has(:focus-visible))
+    [data-shy-scope]:not(:hover, [data-focused], :focus-visible, :has(:focus-visible))
+    &:not(:has([aria-expanded='true'])) {
+    opacity: 0;
   }
 }
 
@@ -968,37 +974,17 @@
 }
 
 /* A row of the merge queue, and its head: its place, the pull request, its state, how long it's been
-   queued, when it should merge, and what to do about it. The state takes a list's column of
-   people, the times a list's column of times, and the actions what two buttons and a ⋯ take with
-   their keys. The table is the container (`@container`): narrower, the actions give up their key
-   chips (`queue-chip`), then their labels (`queue-label`), leaving the ⋯, so a row never wraps or
-   clips, and the title keeps 320px. Every column but the title's takes 470px with the row's
-   padding and gaps, so the actions keep their chips (248px) from 1038px, and their labels (208px)
-   from 998px. */
+   queued, when it should merge, and its end. The state takes a list's column of people, the times a
+   list's column of times, and the end its `⋯`, or what's at work in its place, "Turning off…"
+   beside its spinner at the widest, so a row never wraps or clips and nothing moves as it comes
+   and goes. */
 @utility queue-columns {
-  --queue-actions: calc(var(--lo-sp-64) * 3 + var(--lo-sp-48) + var(--lo-sp-8));
   display: grid;
   grid-template-columns:
     calc(var(--lo-sp-40) + var(--lo-sp-4)) minmax(0, 1fr) var(--lo-list-who-w)
-    var(--lo-list-when-w) var(--lo-list-when-w) var(--queue-actions);
+    var(--lo-list-when-w) var(--lo-list-when-w) calc(var(--lo-sp-64) + var(--lo-sp-32));
   align-items: center;
   gap: var(--lo-sp-12);
-  @container (width < 1038px) {
-    --queue-actions: calc(var(--lo-sp-64) * 3 + var(--lo-sp-16));
-  }
-  @container (width < 998px) {
-    --queue-actions: var(--lo-sp-24);
-  }
-}
-@utility queue-chip {
-  @container (width < 1038px) {
-    display: none !important;
-  }
-}
-@utility queue-label {
-  @container (width < 998px) {
-    display: none !important;
-  }
 }
 
 /* A peek: its answers beside its code, with a head and a foot across both. A single answer has no

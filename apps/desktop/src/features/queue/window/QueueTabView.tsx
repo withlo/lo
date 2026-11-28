@@ -1,26 +1,25 @@
 // A merge queue's tab: the repository, the branch and the queue's settings, with a switch of the
 // branches it can show; the queue's entries in order, those tested together in a group, then those
 // waiting to join, then those Lo saw leave and why; and a status bar of its own, with when the
-// queue was last checked and a hint for each of the queue's keys, which runs it when clicked. A
-// row's actions show on the row the keyboard is on, and on one under the pointer: an entry's
-// removal and its move to the front, the auto-merge of one waiting to join, and a `⋯` that opens
-// the row's menu. A double click opens a row's pull request. What was asked of a row that didn't
-// go shows under it, with what can be done about it.
+// queue was last checked and a hint for each of the keys that move, open and go to GitHub, which
+// runs it when clicked. A row's actions are in its menu, from a right-click or the `⋯` that shows
+// on the row the keyboard is on and on one under the pointer: an entry's removal and its move to
+// the front, and the auto-merge of one waiting to join, each with its key. A double click opens a
+// row's pull request. What was asked of a row that's at work says so in place of its `⋯`, and
+// what didn't go shows under it, with what can be done about it.
 
 import {
   Branch,
-  Button,
   duration,
   EmptyState,
   HintButton,
   HintRow,
-  Key,
-  keyAria,
   Loading,
   MoreButton,
   Problem,
   QueueTable,
   SegmentedControl,
+  Spinner,
   StatusBar,
   StatusItem,
   StatusKeys,
@@ -95,106 +94,34 @@ function target(key: string): { kind: 'row'; row: string } {
 }
 
 /**
- * A row's button for command `id` on the row `row`: its words, and its key on the row the keyboard
- * is on alone, else in its tooltip; dimmed with why while it can't run, and busy, saying
- * `working`, while what it started is at work.
+ * The end of a row: the `⋯` that opens its menu, as a right-click on it does, where its actions
+ * are, each with its key: the move to the front and the removal of an entry, and the auto-merge of
+ * one waiting to join. It's `shy`, on the row under the pointer, the one the keyboard is on and
+ * while its menu is open. While what was asked of the row is at work, that says so in its place.
  */
-function RowButton({
-  id,
-  row,
-  busy,
-  working,
-  children,
-}: {
-  id: string;
-  row: string;
-  busy: boolean;
-  working: string;
-  children: string;
-}) {
-  const control = controlOf(id, target(row));
-  if (!control) return null;
-  // At work, it's busy, not dimmed with what's at work.
-  const off = busy ? undefined : control.off;
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      // The table has the keyboard: its rows' buttons are for the pointer.
-      tabIndex={-1}
-      busy={busy}
-      working={working}
-      align="end"
-      disabled={off !== undefined}
-      // Its key, with its words, where it has one: its words alone would only say them again.
-      hint={off ?? (control.keys === undefined ? null : children)}
-      hintKeys={control.keys}
-      {...keyAria(control.keys, control.shortcut)}
-      onClick={(event) => {
-        // The row's own click would move the keyboard to it under the dialog this opens.
-        event.stopPropagation();
-        if (off === undefined && !busy) runControl(id, target(row));
-      }}
-    >
-      {children}
-      {control.keys && (
-        // Narrow, the key goes first, so the row's words still fit.
-        <span className="contents queue-chip">
-          <Key keys={control.keys} when="focus" decorative />
-        </span>
-      )}
-    </Button>
-  );
+function RowEnd({ number, working }: { number: number; working?: Working | undefined }) {
+  if (working !== undefined) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-6 whitespace-nowrap text-fg-muted text-small">
+        <Spinner />
+        {workingWord(working)}
+      </span>
+    );
+  }
+  return <MoreButton label={`More actions for #${number}`} shy />;
 }
 
-/** The `⋯` at a row's end, which opens the row's menu, as a right-click on it does. */
-function More({ number }: { number: number }) {
-  return <MoreButton label={`More actions for #${number}`} />;
-}
-
-/**
- * The queue's entries, with what can be done to each: its move to the front, for an `admin`,
- * unless it's there already, and its removal, each busy while it's at work; and what went wrong
- * with what was asked of it, under it.
- */
+/** The queue's entries, each with its `⋯`, and what went wrong with what was asked of it, under it. */
 function withEntryActions(
   items: readonly QueueItem[],
-  admin: boolean,
   working: (number: number) => Working | undefined,
   noteOf: (number: number) => ReactNode,
 ): QueueItem[] {
-  const withActions = <E extends { key: string; position: number; number: number }>(entry: E) => {
-    const at = working(entry.number);
-    return {
-      ...entry,
-      actions: (
-        <>
-          <span className="flex queue-label items-center gap-4">
-            {admin && (entry.position > 1 || at === 'jump') && (
-              <RowButton
-                id="queue.jump"
-                row={entry.key}
-                busy={at === 'jump'}
-                working={workingWord('jump')}
-              >
-                Move to front…
-              </RowButton>
-            )}
-            <RowButton
-              id="queue.remove"
-              row={entry.key}
-              busy={at === 'remove'}
-              working={workingWord('remove')}
-            >
-              Remove…
-            </RowButton>
-          </span>
-          <More number={entry.number} />
-        </>
-      ),
-      note: noteOf(entry.number),
-    };
-  };
+  const withActions = <E extends { number: number }>(entry: E) => ({
+    ...entry,
+    actions: <RowEnd number={entry.number} working={working(entry.number)} />,
+    note: noteOf(entry.number),
+  });
   return items.map((item) =>
     item.kind === 'entry'
       ? { kind: 'entry', entry: withActions(item.entry) }
@@ -202,7 +129,7 @@ function withEntryActions(
   );
 }
 
-/** Those waiting to join, with the button that turns auto-merge off, busy while it's at work. */
+/** Those waiting to join, each with its `⋯`, or its auto-merge turning off at work. */
 function withWaitingActions(
   waiting: readonly TableWaiting[],
   working: (number: number) => Working | undefined,
@@ -210,21 +137,7 @@ function withWaitingActions(
 ): TableWaiting[] {
   return waiting.map((entry) => ({
     ...entry,
-    actions: (
-      <>
-        <span className="flex queue-label items-center">
-          <RowButton
-            id="queue.autoMerge"
-            row={entry.key}
-            busy={working(entry.number) === 'autoMergeOff'}
-            working={workingWord('autoMergeOff')}
-          >
-            Turn off auto-merge
-          </RowButton>
-        </span>
-        <More number={entry.number} />
-      </>
-    ),
+    actions: <RowEnd number={entry.number} working={working(entry.number)} />,
     note: noteOf(entry.number),
   }));
 }
@@ -236,7 +149,7 @@ function withLeftActions(
 ): TableLeft[] {
   return left.map((entry) => ({
     ...entry,
-    actions: <More number={entry.number} />,
+    actions: <RowEnd number={entry.number} />,
     note: noteOf(entry.number),
   }));
 }
@@ -385,7 +298,7 @@ function Body({ tab, state, now }: { tab: QueueTab; state: QueueState; now: numb
         <>
           <QueueTable
             label={`Merge queue for ${withoutBidi(tab.branch)}`}
-            items={withEntryActions(itemsOf(read.entries, now), read.admin, working, noteOf)}
+            items={withEntryActions(itemsOf(read.entries, now), working, noteOf)}
             waiting={withWaitingActions(waitingOf(read.waiting), working, noteOf)}
             left={withLeftActions(leftOf(read.left, now, openPage), noteOf)}
             more={
@@ -473,31 +386,25 @@ interface Hint {
  * What the status bar's hints give up after their key chips, a hint at a time: the one whose turn
  * is `drop1` first. One turn for each hint.
  */
-const DROPS = ['drop1', 'drop2', 'drop3', 'drop4', 'drop5', 'drop6', 'drop7'];
+const DROPS = ['drop1', 'drop2', 'drop3', 'drop4'];
 
 /**
- * The status bar's hints: a button for each of the queue's keys, named as the row the keyboard is
- * on has it, each dimmed with why it can't run on it. The row measures itself, as the table does:
+ * The status bar's hints: a button for each of the keys that move between the rows, open the one
+ * the keyboard is on, and go to GitHub, where the queue's own page is while the keyboard is on
+ * none, each dimmed with why it can't run. What changes a row, its removal, its move to the front
+ * and its auto-merge, is in its menu, with its key. The row measures itself, as the table does:
  * where it doesn't fit beside the bar's facts, it gives up its key chips, each hint giving its key
  * in its tooltip, then hints from the right, dimmed ones first. The facts on the left never shrink.
  */
-function Hints({ tab, read }: { tab: QueueTab; read: QueueRead | undefined }) {
+function Hints({ tab }: { tab: QueueTab }) {
   // Drawn again as what's at work, and the row the keyboard is on, change what each can do.
   useStore(acting, (value) => value.working);
   useTabState(focusedRows, tab.id);
   const on: Target = rowTarget(tab.id);
-  const row = on.kind === 'row' ? rowsOf(read).find((each) => each.key === on.row) : undefined;
   const hints: readonly Hint[] = [
     { command: 'queue.down', label: 'Next', onRow: false },
     { command: 'queue.up', label: 'Previous', onRow: false },
     { command: 'queue.open', label: 'Open', onRow: true },
-    { command: 'queue.remove', label: 'Remove…', onRow: true },
-    { command: 'queue.jump', label: 'Move to front…', onRow: true },
-    {
-      command: 'queue.autoMerge',
-      label: row?.kind === 'left' ? 'Turn on auto-merge…' : 'Turn off auto-merge',
-      onRow: true,
-    },
     { command: 'queue.openOnGithub', label: 'Open on GitHub', onRow: true },
   ];
   const turns = dropTurns(
@@ -644,7 +551,7 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
         }
         end={
           <>
-            <Hints tab={tab} read={read} />
+            <Hints tab={tab} />
             <HeldKeys />
           </>
         }
