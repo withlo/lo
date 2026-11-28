@@ -6,6 +6,7 @@
 // else in a toast, with "Check again" where GitHub's answer was lost, until it no longer applies;
 // Accept over a definition edited since, a conflict. In a glossary's tab, as on an overview's row.
 
+import { IGNORED_ATTRIBUTE } from '@lo/ui/overview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Notices from '../../../window/commands/notices.tsx';
@@ -46,19 +47,30 @@ const GLOSSARY: GlossaryTab = {
   login: 'tess-okafor',
 };
 
+/** Another repo's pull request's tab, whose definitions hold a term of the same key. */
+const OTHER: PullTab = { id: 't2', kind: 'pull', owner: 'rozed-dev', repo: 'other', number: 5 };
+
 const said = vi.hoisted(() => ({
   pull: undefined as unknown,
   tab: undefined as unknown,
+  open: [] as { id: string }[],
   notes: [] as unknown[][],
+  /** What each toast's action runs, in the order they showed. */
+  actions: [] as (() => void)[],
 }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
   activeTab: () => said.tab,
+  tabHolding: (id: string) => said.open.find((tab) => tab.id === id),
 }));
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
   ...(await original<typeof Notices>()),
-  notify: (...args: unknown[]) => void said.notes.push(args),
+  notify: (...args: Parameters<typeof Notices.notify>) => {
+    said.notes.push(args);
+    const action = args[2]?.action;
+    if (action) said.actions.push(action.onClick);
+  },
 }));
 
 /** A suggestion pull request `from` offered at `at`, as `terms.json` holds it. */
@@ -71,8 +83,11 @@ function offered(from: number, at: string) {
   };
 }
 
-/** Bucket, locked or not, with suggestions from #70, the newer, and #64, defined `definition`. */
-function given(locked: boolean, suggestions = locked, definition = OURS): void {
+/**
+ * Bucket, locked or not, with suggestions from #70, the newer, and #64, defined `definition`, in
+ * the definitions of tab `tab`.
+ */
+function given(locked: boolean, suggestions = locked, definition = OURS, tab = TAB.id): void {
   const read = readTerms(
     new TextEncoder().encode(
       JSON.stringify({
@@ -102,7 +117,7 @@ function given(locked: boolean, suggestions = locked, definition = OURS): void {
     ),
   );
   if (!read.ok) throw new Error(read.problem.message);
-  terms.set(TAB.id, {
+  terms.set(tab, {
     kind: 'read',
     repository: REPO,
     terms: {
@@ -135,15 +150,25 @@ const EDITED: TermNow = {
   ],
 };
 
-/** Bucket's row, on screen, as the overview draws it, or the glossary's tab (`glossary`). */
-function onScreen(glossary = false): void {
+/**
+ * Bucket's row, on screen, as the overview draws it, or the glossary's tab (`glossary`); in the
+ * Ignored group, open, where the reader ignores the term (`ignored`).
+ */
+function onScreen({ glossary = false, ignored = false } = {}): void {
   const scroller = document.createElement('div');
   if (glossary) scroller.setAttribute('data-lo-glossary-pane', '');
   else scroller.className = 'lo-ov';
   const row = document.createElement('div');
   row.setAttribute('data-lo-term-row', '');
   row.setAttribute('data-lo-term', 'bucket');
-  scroller.append(row);
+  if (ignored) {
+    const group = document.createElement('div');
+    group.setAttribute(IGNORED_ATTRIBUTE, '');
+    group.append(row);
+    scroller.append(group);
+  } else {
+    scroller.append(row);
+  }
   document.body.append(scroller);
   scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
   row.getBoundingClientRect = () => new DOMRect(0, 200, 600, 40);
@@ -159,7 +184,9 @@ beforeEach(() => {
   sent = [];
   checked = [];
   said.notes = [];
+  said.actions = [];
   said.tab = TAB;
+  said.open = [TAB];
   said.pull = {
     id: TAB.id,
     acting: { kind: 'account', login: 'rozed-bot' },
@@ -274,6 +301,26 @@ describe('unlocking a term', () => {
     given(true);
     failure?.action.run();
     expect(unlockAsking.getState().asking?.dismissing).toHaveLength(2);
+  });
+
+  it('asks again from a toast in the tab it failed in, whichever is on screen, and not once that tab has closed', async () => {
+    given(true, false);
+    answer = () => Promise.resolve({ kind: 'changed', term: EDITED });
+    runChange(BUCKET, 'unlock');
+    await landed();
+    given(true);
+    const [again = () => {}] = said.actions;
+    // Another repo's tab on screen, its definitions with a locked term of the same key.
+    said.tab = OTHER;
+    said.open = [TAB, OTHER];
+    given(true, true, OURS, OTHER.id);
+    again();
+    expect(unlockAsking.getState().asking).toMatchObject({ tab: TAB.id, key: 'bucket' });
+    cancelUnlock();
+    said.open = [OTHER];
+    again();
+    expect(unlockAsking.getState().asking).toBeUndefined();
+    expect(sent).toEqual([{ kind: 'unlock', dismissing: [] }]);
   });
 });
 
@@ -408,6 +455,27 @@ describe('a change that failed', () => {
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
   });
 
+  it('says so in a toast where the term’s row is in the Ignored group, which draws no failure', async () => {
+    given(false);
+    onScreen({ ignored: true });
+    answer = () =>
+      Promise.resolve({
+        kind: 'refused',
+        why: 'push',
+        details: null,
+      } as const satisfies EditOutcome);
+    runChange(BUCKET, 'lock');
+    await landed();
+    expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
+    expect(said.notes).toEqual([
+      [
+        'Couldn’t lock the term',
+        'rozed-bot doesn’t have push access to rozed-dev/e2e.',
+        expect.objectContaining({ action: expect.objectContaining({ label: 'Try again' }) }),
+      ],
+    ]);
+  });
+
   it('checks again only while nothing else is at work on the term', async () => {
     given(false);
     onScreen();
@@ -430,7 +498,7 @@ describe('in a glossary’s tab', () => {
     // Whoever a pull request's tab acts as, the glossary's tab acts as its own account.
     said.pull = undefined;
     given(true);
-    onScreen(true);
+    onScreen({ glossary: true });
     expect(lockReady(BUCKET)).toBe(true);
     expect(suggestionReady(ROW)).toBe(true);
     answer = () =>

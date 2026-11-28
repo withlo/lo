@@ -34,7 +34,7 @@ const GLOSSARY_ATTRIBUTE = 'data-lo-glossary';
 const MARKED_ATTRIBUTE = 'data-lo-marked';
 
 /** What marks the Ignored group, which holds the rows of the terms the reader ignores. */
-const IGNORED_ATTRIBUTE = 'data-lo-ignored';
+export const IGNORED_ATTRIBUTE = 'data-lo-ignored';
 
 /** What marks the Ignored group's own row, which opens and closes it. */
 const IGNORED_FOLD_ATTRIBUTE = 'data-lo-ignored-fold';

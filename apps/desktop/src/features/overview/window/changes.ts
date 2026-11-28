@@ -2,20 +2,21 @@
 // at once, main writing it as an edit is, with what the reader saw it change, and is at work, its
 // control saying its verb ("Locking…"), until the definitions the tab shows hold it. Unlock term on
 // a term with suggestions asks first, since they're dismissed with the lock ("Unlock term…").
-// What failed says so under the term's row where the row is on screen, else in a toast, with "Try
-// again", or "Check again" where GitHub's answer was lost, which reads the definitions and sends
-// nothing; and a definition changed since Accept's reader saw it is a conflict there, as Edit
-// term's is. A failure under a row goes once it no longer applies to the term as the definitions
-// hold it: once the term is locked, or unlocked, as it failed to be, or the suggestion is gone.
+// What failed says so under the term's row where the row is on screen, but for the Ignored group's,
+// else in a toast, with "Try again", or "Check again" where GitHub's answer was lost, which reads
+// the definitions and sends nothing: each in the tab it was asked in, whichever is on screen. A
+// definition changed since Accept's reader saw it is a conflict there, as Edit term's is. A failure
+// under a row goes once it no longer applies to the term as the definitions hold it: once the term
+// is locked, or unlocked, as it failed to be, or the suggestion is gone.
 
 import { sameDefinition } from '@lo/artifact';
 import type { TermTarget } from '@lo/ui/commands';
-import { TERM_ATTRIBUTE } from '@lo/ui/overview';
+import { IGNORED_ATTRIBUTE, TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { notify } from '../../../window/commands/notices.tsx';
-import { activeTab } from '../../tab/window/shared.ts';
+import { activeTab, tabHolding } from '../../tab/window/shared.ts';
 import type { EditOutcome, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import { accountOf, editRefusal, failedOf } from './edit.ts';
@@ -115,22 +116,30 @@ interface Asked {
   readonly repository: RepoName;
 }
 
+/** A term as `tab`'s definitions hold it, and as a change to it is asked of there. */
+interface Found {
+  readonly stored: StoredTerm;
+  readonly asked: Asked;
+}
+
 /**
- * The tab on screen, a pull request's or a glossary's, and the term `target` names in its
- * definitions, as asked of there, if they hold it.
+ * The term `name` names in the definitions of `tab`, a pull request's or a glossary's, as asked of
+ * there, if they hold it.
  */
-function termOf(
-  target: TermTarget,
-): { tab: TermsTab; stored: StoredTerm; asked: Asked } | undefined {
-  const tab = termsTab();
-  if (!tab) return undefined;
+function termIn(tab: TermsTab, name: string): Found | undefined {
   const known = terms.get(tab.id);
   if (known.kind !== 'read') return undefined;
-  const stored = storedTerm(known.terms, target.term);
+  const stored = storedTerm(known.terms, name);
   if (!stored) return undefined;
   const { key, term } = stored;
   const asked = { tab: tab.id, key, term, login: accountOf(tab), repository: known.repository };
-  return { tab, stored, asked };
+  return { stored, asked };
+}
+
+/** The term `target` names in the definitions of the tab on screen, if they hold it. */
+function termOf(target: TermTarget): Found | undefined {
+  const tab = termsTab();
+  return tab && termIn(tab, target.term);
 }
 
 /** Whether Lock term, or Unlock term, can run on `target`, or why not, as Edit term says. */
@@ -183,8 +192,22 @@ export function suggestionReady(target: TermTarget): true | string {
  */
 export function runChange(target: TermTarget, kind: Kind): void {
   const found = termOf(target);
-  if (!found) return;
-  const { stored, asked } = found;
+  if (found) changeFound(found, target, kind);
+}
+
+/**
+ * Unlock term… again, from what failed of an unlock: on the term `asked` names, in the tab it was
+ * asked in, whichever tab is on screen; nothing once that tab has closed, or no longer holds it.
+ */
+function unlockAgain(asked: Asked): void {
+  const tab = tabHolding(asked.tab);
+  if (tab?.id !== asked.tab || (tab.kind !== 'pull' && tab.kind !== 'glossary')) return;
+  const found = termIn(tab, asked.key);
+  if (found) changeFound(found, { kind: 'term', term: asked.key }, 'unlock');
+}
+
+/** Runs `kind` on the term `found`, of which `target` names the suggestion, as `runChange` does. */
+function changeFound({ stored, asked }: Found, target: TermTarget, kind: Kind): void {
   let change: TermChange;
   switch (kind) {
     case 'lock':
@@ -382,10 +405,7 @@ function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
       title,
       reason: NEW_SUGGESTIONS,
       details: undefined,
-      action: {
-        label: 'Unlock term…',
-        run: () => runChange({ kind: 'term', term: key }, 'unlock'),
-      },
+      action: { label: 'Unlock term…', run: () => unlockAgain(asked) },
       applies: (stored) => stored?.locked !== undefined,
     });
     return;
@@ -505,7 +525,7 @@ function show(tab: string, key: string, failure: ChangeFailure): void {
 
 /**
  * Whether the row of term `key` is on screen now, in the overview's Glossary section or in the
- * glossary's tab.
+ * glossary's tab: not in the Ignored group, whose rows say nothing under them.
  */
 function rowOnScreen(key: string): boolean {
   if (typeof document === 'undefined') return false;
@@ -514,7 +534,7 @@ function rowOnScreen(key: string): boolean {
   );
   return [...rows].some((row) => {
     const scroller = row.closest('.lo-ov, [data-lo-glossary-pane]');
-    if (!scroller) return false;
+    if (!scroller || row.closest(`[${IGNORED_ATTRIBUTE}]`)) return false;
     const [box, view] = [row.getBoundingClientRect(), scroller.getBoundingClientRect()];
     return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
   });
