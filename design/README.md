@@ -282,9 +282,9 @@ where the action's target is.
   one frame: a tab that goes to its timeline by itself as it opens, before its wait shows. The key
   that steps through them follows it. It's `md` in the header alone, and `sm` everywhere else: a
   panel's toolbar, a box's head, a Settings row. While it can't be changed it's `disabled`, and
-  `why` is each segment's tooltip, as the Files panel's "Reading files…" is; its key chip goes
-  meanwhile, keeping its room. One thing on or off, as "Changed files only" is, stays a toggle of
-  its own.
+  `why` is each segment's tooltip, as the Files panel's "Reading files…" is; its key chip stays,
+  dimmed with it, as a dimmed `Button`'s does, so it never blinks out. One thing on or off, as
+  "Changed files only" is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -616,10 +616,11 @@ that floats.
   its key. A command that does one of two things is named by which it would do there, from its
   handler's `named`: "Unresolve" on a resolved thread, "Expand" on one drawn collapsed (a
   `ThreadTarget`'s `collapsed`). A focused overview block's chip names its buttons the same way:
-  "Open link" for `⏎` on prose that links to a page, "Next tab" for `→` on tabs. A menu that can
-  list more than the window holds, such as the tabs that don't fit, takes `long`: it grows to a
-  palette's list at most, and scrolls. A switch of Lo's in a menu shows a check: "Ignore in this
-  repo".
+  "Open link" for `⏎` on prose that links to a page, "Expand" or "Collapse" on a fold or on a
+  control that opens and closes what it's beside (`aria-expanded`), as the Glossary's Ignored row,
+  "Next tab" for `→` on tabs. A menu that can list more than the window holds, such as the tabs that
+  don't fit, takes `long`: it grows to a palette's list at most, and scrolls. A switch of Lo's in a
+  menu shows a check: "Ignore in this repo".
 - **Keyboard shortcuts** lists a run of commands that differ only by number, such as Tab 1 to Tab 8,
   as one row, "Tab 1–8" with `⌘1`–`⌘8`: each declares the same `series`. The palette still lists
   each.
@@ -980,7 +981,10 @@ each picture it has drawn by its address: the empty disc, then the Swap, once.
   `reveal` honours), so its ring shows whole above the pane's foot. What cuts off what it holds, as
   an overview's code block keeping its height as its code comes, shows it whole first: a code view
   says what it's showing (`askToShow`) as its cursor moves and before a thread or a box opens on a
-  line, and the holder lets go when that's in the part cut off.
+  line, and the holder lets go when that's in the part cut off, or when the reader opened it, by a
+  key or the pointer, wherever it is: what it pushes down is never cut off. A holder cuts what it
+  holds between two rows, never through one, where its contents mark their rows (`ROWS_ATTRIBUTE`),
+  as a code view's lines are.
 - **A box that grows keeps its foot in view**, as an editor keeps its caret. With focus in it, a box
   that grows as a line is typed, its preview is drawn or its text wraps in less width scrolls its
   pane the least that keeps `lo-sp-8` under it. One that shrinks moves nothing, and one whose foot

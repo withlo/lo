@@ -49,13 +49,13 @@ export interface SegmentedControlProps<T extends string> {
   /** `sm` in panel toolbars and Settings' rows. */
   size?: 'md' | 'sm' | undefined;
   /**
-   * The key that steps through the segments, as this system shows it, after the control, and only
-   * while it can be changed.
+   * The key that steps through the segments, as this system shows it, after the control: dimmed
+   * with it while it can't be changed.
    */
   keys?: readonly string[] | undefined;
   /**
    * It can't be changed now, as a comment box's Write | Preview while its comment is sent: dimmed,
-   * the chosen segment still marked.
+   * its key chip too, the chosen segment still marked.
    */
   disabled?: boolean | undefined;
   /**
@@ -186,7 +186,12 @@ export function SegmentedControl<T extends string>({
   };
 
   return (
-    <span className="inline-flex flex-none items-center gap-6">
+    // Dimmed, it's marked so for its key chip, which dims with its segments as a dimmed `Button`'s
+    // does (`key-cap`).
+    <span
+      data-disabled={disabled ? '' : undefined}
+      className={`inline-flex flex-none items-center gap-6 ${disabled ? 'text-fg-disabled' : ''}`}
+    >
       <div
         role={kind === 'views' ? 'tablist' : 'radiogroup'}
         aria-label={label}
@@ -243,11 +248,9 @@ export function SegmentedControl<T extends string>({
           );
         })}
       </div>
-      {/* While it can't be changed, neither can its key change it: the chip goes, keeping its
-          room, so nothing beside it moves. */}
-      {keys !== undefined && (
-        <Key keys={keys} decorative className={disabled ? 'invisible' : undefined} />
-      )}
+      {/* While it can't be changed, neither can its key change it: the chip stays, dimmed with
+          the segments, so nothing beside it moves or blinks out meanwhile. */}
+      {keys !== undefined && <Key keys={keys} decorative />}
     </span>
   );
 }

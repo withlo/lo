@@ -24,7 +24,7 @@
 // read needs; the room goes once it's off screen, or as what grows later makes it unneeded.
 
 import { KEY_EVENT } from '../commands/index.ts';
-import { SHOW_EVENT, type Shown, shownIn } from '../reveal.ts';
+import { ROWS_ATTRIBUTE, SHOW_EVENT, type Shown, shownIn } from '../reveal.ts';
 import { articleBlocks } from './moving.ts';
 
 /** What keeps an overview's place: told as a block in it changes height. */
@@ -275,16 +275,21 @@ export function holdPlace(scroller: HTMLElement): () => void {
 //
 // Otherwise, wholly on screen with something under it, it keeps its height: contents grown taller
 // are cut off, and a row of its own under them, in the room the block had, shows them whole when
-// the reader asks; contents grown shorter leave room under them. It takes its contents' height once
-// that moves nothing again, when the reader asks, or when its width changes, which only the
-// reader's window or page does.
+// the reader asks; contents grown shorter leave room under them. Contents made of rows, as code's
+// lines and the threads between them (`ROWS_ATTRIBUTE`), are cut off at the edge between two rows,
+// never through one, the room under that edge left empty. It takes its contents' height once that
+// moves nothing again, when the reader asks, or when its width changes, which only the reader's
+// window or page does.
 //
 // It takes it too as soon as what's in it shows something in the part cut off (`askToShow`): the
 // cursor of its code going there, by any key, or a thread or a comment box opening on a line there,
 // however it was asked for. It does at once, before what opens is placed, so that opens where it
 // belongs and its opener brings it into view as it always does. Something shown as the contents
 // grow, as a box opening again as the block's code comes, keeps them from being cut off: what's
-// asked to be shown counts until two frames on, by when what it grew is laid out and measured.
+// asked to be shown counts until two frames on, by when what it grew is laid out and measured. And
+// what the reader opens in it, by a key or the pointer, as a comment box on a line, makes room for
+// itself wherever it opens, as it does in the diff: the block takes the height it grows by, rather
+// than cutting off the lines it pushes down.
 
 /** Whether what `shown` says is shown reaches down past `foot` on the page. */
 function reachesPast(shown: Shown, foot: number): boolean {
@@ -292,9 +297,48 @@ function reachesPast(shown: Shown, foot: number): boolean {
   return span !== undefined && span.bottom > foot + 0.5;
 }
 
-/** A block's height, held: `release` gives it its contents' height now, as the reader asked. */
+/**
+ * Where on the page contents cut off at `foot` end, so that no row is cut through, of those the
+ * elements of rows in `inner` hold (`ROWS_ATTRIBUTE`): in the row `foot` would cut, the top of the
+ * first of its lines of text or boxes it would cut, so a line that wraps is cut between two of its
+ * lines; else `foot` itself.
+ */
+function rowEdge(inner: Element, foot: number): number {
+  for (const rows of inner.querySelectorAll(`[${ROWS_ATTRIBUTE}]`)) {
+    for (const row of rows.children) {
+      const { top, bottom } = row.getBoundingClientRect();
+      if (top >= foot - 0.5) break;
+      if (bottom > foot + 0.5) return edgeIn(row, foot) ?? top;
+    }
+  }
+  return foot;
+}
+
+/**
+ * In `row`, where a cut at `foot` cuts through none of what it draws: the top of the highest of its
+ * lines of text, and the boxes in it, that `foot` would cut, or `foot` where it cuts none. Nothing
+ * where the page can't say where they are.
+ */
+function edgeIn(row: Element, foot: number): number | undefined {
+  const range = row.ownerDocument.createRange();
+  if (typeof range.getClientRects !== 'function') return undefined;
+  range.selectNodeContents(row);
+  let edge = foot;
+  for (const each of range.getClientRects()) {
+    if (each.height > 0 && each.top < foot - 0.5 && each.bottom > foot + 0.5) {
+      edge = Math.min(edge, each.top);
+    }
+  }
+  return edge;
+}
+
+/**
+ * A block's height, held: `release` gives it its contents' height now, as the reader asked; `edge`
+ * ends the part shown of contents cut off between two rows, once the row under them is drawn.
+ */
 export interface HeldHeight {
   release(): void;
+  edge(): void;
   stop(): void;
 }
 
@@ -314,10 +358,30 @@ export function holdHeight(
   let held = natural();
   let width = box.getBoundingClientRect().width;
   let isCut = false;
+  /** What holds the contents, which cuts them off. */
+  const clip = inner.parentElement;
+
+  /**
+   * Ends the part shown of contents cut off at the edge between two rows, above the one the foot
+   * would cut through, leaving the room under it empty. Read once the row under the contents is
+   * drawn, and again as they change.
+   */
+  const edge = () => {
+    if (!clip) return;
+    clip.style.maxHeight = '';
+    if (!isCut) return;
+    const { top, bottom } = clip.getBoundingClientRect();
+    const at = rowEdge(inner, bottom);
+    if (at > top + 0.5 && at < bottom - 0.5) clip.style.maxHeight = `${at - top}px`;
+  };
 
   const setCut = (now: boolean) => {
-    if (now === isCut) return;
+    if (now === isCut) {
+      if (now) edge();
+      return;
+    }
     isCut = now;
+    if (!now) edge();
     cut(now);
   };
   const hold = (height: number) => {
@@ -358,14 +422,26 @@ export function holdHeight(
     return view.end <= bottom + 0.5;
   };
 
-  /** What was shown in it lately while it wasn't cut, until two frames on. */
-  const showing = new Set<Shown>();
+  /**
+   * What was shown in it lately while it wasn't cut, until two frames on, and whether the reader
+   * asked for it, by a key or the pointer just before.
+   */
+  const showing = new Map<Shown, boolean>();
   const page = box.ownerDocument.defaultView ?? window;
   const frames = new Set<number>();
+  /** When the reader last pressed a key Lo's commands take, or the pointer. */
+  let input = Number.NEGATIVE_INFINITY;
+  const onInput = () => {
+    input = performance.now();
+  };
+  const inputs = [KEY_EVENT, 'pointerdown'];
+  for (const type of inputs) {
+    page.addEventListener(type, onInput, { capture: true, passive: true });
+  }
 
   /**
    * Takes the contents' height, unless that would move something on screen and nobody asked, or
-   * showed something in them that it would cut off.
+   * opened or showed something in them that it would cut off.
    */
   const settle = (asked: boolean) => {
     const now = natural();
@@ -373,9 +449,9 @@ export function holdHeight(
       setCut(false);
       return;
     }
+    const foot = box.getBoundingClientRect().top + held;
     const shown =
-      now > held &&
-      [...showing].some((each) => reachesPast(each, box.getBoundingClientRect().top + held));
+      now > held && [...showing].some(([each, theirs]) => theirs || reachesPast(each, foot));
     if (!asked && !shown && !taking(now)) {
       setCut(now > held);
       return;
@@ -414,11 +490,10 @@ export function holdHeight(
     const each = shownIn(event);
     if (!each) return;
     if (isCut) {
-      const clip = inner.parentElement ?? box;
-      if (reachesPast(each, clip.getBoundingClientRect().bottom)) settle(true);
+      if (reachesPast(each, (clip ?? box).getBoundingClientRect().bottom)) settle(true);
       return;
     }
-    showing.add(each);
+    showing.set(each, performance.now() - input < INPUT_RUNS);
     const first = page.requestAnimationFrame(() => {
       frames.delete(first);
       const second = page.requestAnimationFrame(() => {
@@ -433,15 +508,18 @@ export function holdHeight(
 
   return {
     release: () => settle(true),
+    edge,
     stop() {
       contents.disconnect();
       sized.disconnect();
       seen?.disconnect();
       box.removeEventListener(SHOW_EVENT, show);
+      for (const type of inputs) page.removeEventListener(type, onInput, { capture: true });
       for (const frame of frames) page.cancelAnimationFrame(frame);
       frames.clear();
       showing.clear();
       box.style.height = '';
+      if (clip) clip.style.maxHeight = '';
     },
   };
 }

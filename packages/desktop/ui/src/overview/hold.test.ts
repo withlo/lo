@@ -8,7 +8,9 @@
 // bottom edge, above its top with the scroll taking the change, and with nothing under it; wholly
 // on screen with more under it, contents grown taller are cut off until the reader asks to see
 // them whole, its width changes, taking their height moves nothing, or something in them is shown
-// in the part cut off, which also keeps contents that grow past it as it's shown from being cut.
+// in the part cut off, which also keeps contents that grow past it as it's shown from being cut;
+// what the reader opens in them makes room for itself; and contents made of rows are cut between
+// two of them.
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -541,6 +543,90 @@ describe('a block’s height', () => {
     block.grow(400);
     expect(block.height()).toBe(300);
     expect(block.cuts).toEqual([true]);
+  });
+
+  it.each([
+    ['a key, as the key listener tells of it', () => new Event(KEY_EVENT)],
+    ['the pointer', () => new Event('pointerdown')],
+  ])(
+    'takes contents that grow as the reader opens something in them, uncut, though it shows whole: %s',
+    (_, input) => {
+      const frames = framesOf();
+      const block = blockOf(100, { top: 50 });
+      // Shown well inside its foot, at 150: without the reader, what it pushes down is cut off.
+      askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
+      frames.run();
+      block.grow(200);
+      expect(block.height()).toBe(100);
+      expect(block.cuts).toEqual([true]);
+      // A box the reader opens on a line makes room for itself, as in the diff.
+      block.held.release();
+      window.dispatchEvent(input());
+      askToShow(block.inner, () => ({ top: 90, bottom: 130 }));
+      frames.run();
+      block.grow(300);
+      expect(block.height()).toBe(300);
+      expect(block.cuts).toEqual([true, false]);
+    },
+  );
+
+  it('cuts contents made of rows at the edge between two, never through one', () => {
+    const block = blockOf(100, { top: 50 });
+    // Rows 40 tall from the block's top, at 50: its foot, at 150, falls in the third.
+    const rows = document.createElement('div');
+    rows.setAttribute('data-lo-rows', '');
+    const tops = [50, 90, 130, 170];
+    for (const [index] of tops.entries()) {
+      const row = document.createElement('div');
+      Object.defineProperty(row, 'getBoundingClientRect', {
+        value: () => new DOMRect(0, tops[index], 600, 40),
+      });
+      rows.append(row);
+    }
+    block.inner.append(rows);
+    block.grow(200);
+    expect(block.cuts).toEqual([true]);
+    // Once its row of its own is drawn, what's shown ends at the third row's top.
+    block.held.edge();
+    expect(block.box.style.maxHeight).toBe('80px');
+    // Grown again, still cut, it's read again: a foot between two rows cuts none.
+    tops.splice(0, tops.length, 50, 110, 150, 190);
+    block.grow(240);
+    expect(block.box.style.maxHeight).toBe('');
+    tops.splice(0, tops.length, 50, 90, 130, 170);
+    block.grow(260);
+    expect(block.box.style.maxHeight).toBe('80px');
+    // Shown whole, nothing's cut.
+    block.held.release();
+    expect(block.cuts).toEqual([true, false]);
+    expect(block.box.style.maxHeight).toBe('');
+  });
+
+  it('cuts a row whose line wraps between two of its lines of text', () => {
+    const block = blockOf(100, { top: 50 });
+    const rows = document.createElement('div');
+    rows.setAttribute('data-lo-rows', '');
+    const wrapped = document.createElement('div');
+    Object.defineProperty(wrapped, 'getBoundingClientRect', {
+      value: () => new DOMRect(0, 50, 600, 120),
+    });
+    rows.append(wrapped);
+    block.inner.append(rows);
+    // Its text's lines, 30 tall, as the page lays them out: the foot, at 150, cuts the fourth.
+    const lines = [50, 80, 110, 140].map((top) => new DOMRect(0, top, 600, 30));
+    const range = document.createRange();
+    Object.defineProperty(range, 'getClientRects', {
+      value: () => (range.startContainer === wrapped ? lines : []),
+    });
+    const made = vi.spyOn(document, 'createRange').mockReturnValue(range);
+    onTestFinished(() => made.mockRestore());
+    block.grow(200);
+    block.held.edge();
+    expect(block.box.style.maxHeight).toBe('90px');
+    // A foot between two of its lines cuts none.
+    lines.splice(0, lines.length, new DOMRect(0, 50, 600, 100), new DOMRect(0, 150, 600, 20));
+    block.held.edge();
+    expect(block.box.style.maxHeight).toBe('');
   });
 
   it('forgets what was shown in it two frames on', () => {

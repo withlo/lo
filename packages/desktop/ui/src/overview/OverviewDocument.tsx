@@ -6,6 +6,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -564,16 +565,37 @@ const FRAMED: ReadonlySet<OverviewBlock['kind']> = new Set([
 /** A chip that offers nothing, as every block but the focused one has. */
 const NO_HINTS: readonly BlockHint[] = [];
 
+/** The next count, for a component that draws again when told to. */
+const next = (count: number): number => count + 1;
+
 /**
  * A focused block's chip: a button for each thing its keys do there, with the key, named by what
  * it does on the block, as its handler's `named` says: "Open link" for `⏎` on prose that links to
- * a page, "Next tab" for `→` on tabs. A press leaves focus on the block, and never reaches the
- * block itself, so a fold's title doesn't take it as a click of its own.
+ * a page, "Expand" on the Ignored group's row, "Next tab" for `→` on tabs. What they do, and their
+ * names, follow what has focus in the block, so the chip is drawn again as focus moves from one of
+ * its links or controls to another, and as one of them opens or closes what it's beside
+ * (`aria-expanded`). A press leaves focus on the block, and never reaches the block itself, so a
+ * fold's title doesn't take it as a click of its own.
  */
 function Hints({ hints, fold }: { hints: readonly BlockHint[]; fold: boolean }) {
-  if (hints.length === 0) return null;
+  const own = useRef<HTMLSpanElement>(null);
+  const [, redraw] = useReducer(next, 0);
+  const shown = hints.length > 0;
+  useLayoutEffect(() => {
+    const block = own.current?.closest('[data-lo-block]');
+    if (!block) return undefined;
+    const moved = () => redraw();
+    const turned = new MutationObserver(moved);
+    turned.observe(block, { subtree: true, attributes: true, attributeFilter: ['aria-expanded'] });
+    block.addEventListener('focusin', moved);
+    return () => {
+      turned.disconnect();
+      block.removeEventListener('focusin', moved);
+    };
+  }, [shown]);
+  if (!shown) return null;
   return (
-    <span className="lo-block__hints" onClick={(event) => event.stopPropagation()}>
+    <span ref={own} className="lo-block__hints" onClick={(event) => event.stopPropagation()}>
       {hints.map((hint) => (
         <HintButton key={hint.command} command={hint.command} target={hint.target}>
           {fold ? <FoldWords /> : heldRegistry()?.named(hint.command, hint.target ?? NO_TARGET)}

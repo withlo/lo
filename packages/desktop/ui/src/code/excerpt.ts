@@ -41,6 +41,7 @@ import {
   type Target,
 } from '../commands/index.ts';
 import { handOffFocus } from '../focus.ts';
+import { ROWS_ATTRIBUTE } from '../reveal.ts';
 import type {
   BoxFrame,
   ComposeOptions,
@@ -451,7 +452,8 @@ class Excerpt implements ExcerptView {
         doc: text.join('\n'),
         extensions: [
           codeEditor(init.nonce, () => this.#tell()),
-          EditorView.contentAttributes.of({ 'aria-label': init.path }),
+          // Its lines, and the threads and boxes between them, are rows a block cuts between.
+          EditorView.contentAttributes.of({ 'aria-label': init.path, [ROWS_ATTRIBUTE]: '' }),
           sides.map((side) => this.#numbers(side)),
           threadLane(),
           marking((doc, first, last) => this.#marks(doc, first, last)),

@@ -101,6 +101,13 @@ export function askToShow(from: Element, shown: Shown): void {
   from.dispatchEvent(new CustomEvent<Shown>(SHOW_EVENT, { bubbles: true, detail: shown }));
 }
 
+/**
+ * Marks an element whose children are rows, as a code view's lines and what's drawn between them:
+ * a block that keeps its height cuts off what grew in it at the edge between two of them, never
+ * through one (`holdHeight`).
+ */
+export const ROWS_ATTRIBUTE = 'data-lo-rows';
+
 /** What `event`, one {@link askToShow} sent, says is being shown, if it's one. */
 export function shownIn(event: Event): Shown | undefined {
   const shown: unknown = event instanceof CustomEvent ? event.detail : undefined;
