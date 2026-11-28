@@ -80,6 +80,7 @@ export {
   withDefinition,
   withSuggestion,
   withTerm,
+  withoutTerm,
   type EditBase,
   type EditResult,
   type StoreDefinition,

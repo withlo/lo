@@ -33,6 +33,7 @@ import {
   glossaryIn,
   HOVER_CLOSE_MS,
   HOVER_OPEN_MS,
+  IgnoredGroup,
   isStop,
   linksIn,
   OverviewDocument,
@@ -1254,6 +1255,40 @@ describe('with the repo’s definitions', () => {
     )!;
     click(stop);
     expect(stopIgnoring).toHaveBeenCalledWith('weight');
+  });
+
+  it('draws its foot after the terms, before the Ignored group', () => {
+    const page = render(
+      <OverviewDocument
+        tree={defining('weight', 'limit')}
+        terms={{
+          ...shownTerms({ weight: ownTerm('weight', true), limit: ownTerm('limit', false) }),
+          foot: <span>214 terms in rozed-dev/e2e</span>,
+        }}
+      />,
+    );
+    const glossary = page.querySelector('[data-lo-glossary]')!;
+    const foot = glossary.querySelector('.lo-glossary__foot')!;
+    expect(foot.textContent).toBe('214 terms in rozed-dev/e2e');
+    const rows = [...glossary.querySelectorAll('[data-lo-term-row]')];
+    expect(rows.at(0)?.compareDocumentPosition(foot)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const group = glossary.querySelector('[data-lo-ignored]')!;
+    expect(foot.compareDocumentPosition(group)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('keeps the Ignored group open or closed as its caller says, and says as its row turns it', () => {
+    const turned = vi.fn<(open: boolean) => void>();
+    const page = render(
+      <IgnoredGroup count={1} open onOpenChange={turned}>
+        <span>weight</span>
+      </IgnoredGroup>,
+    );
+    const fold = page.querySelector<HTMLElement>('[data-lo-ignored-fold]')!;
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    click(fold);
+    expect(turned).toHaveBeenCalledWith(false);
+    // Until its caller says otherwise.
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('goes to the Ignored group’s row for the glossary when the reader ignores every term', () => {

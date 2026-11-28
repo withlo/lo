@@ -12,6 +12,7 @@ import {
   withDefinition,
   withSuggestion,
   withTerm,
+  withoutTerm,
   type EditBase,
   type EditResult,
   type StoreDefinition,
@@ -239,6 +240,18 @@ describe('changing the store', () => {
     expect(suggestions).toHaveLength(STORE_LIMITS.suggestions);
     expect(suggestions[0]!.from).toBe(STORE_LIMITS.suggestions + 5);
     expect(parseStore(storeText(locked)).ok).toBe(true);
+  });
+
+  test('deletes a term with every name it goes by, and leaves the rest as they were', () => {
+    const store = read(FULL);
+    const without = withoutTerm(store, 'bucket');
+    expect([...without.terms.keys()]).toEqual(['token']);
+    expect([...without.names]).toEqual([['token', 'token']]);
+    expect(storeText(read(storeText(without)))).toBe(storeText(without));
+    expect(storeText(store)).toBe(storeText(read(FULL)));
+    // One it doesn't hold, by its own key or an alias's, changes nothing.
+    expect(withoutTerm(store, 'tenant')).toBe(store);
+    expect(withoutTerm(store, 'buckets')).toBe(store);
   });
 
   test('suggests a change only to a locked term', () => {

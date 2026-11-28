@@ -663,6 +663,16 @@ export class TabStore {
     void this.#stores.read(acting, repository, { priority: soon, shown });
   }
 
+  /**
+   * Reads them, if they're due, as what the tab waits on, as a glossary's tab does: in a turn ahead
+   * of reads in the background. `shown` as the tab is shown, which reads ones older than 30 s.
+   */
+  readShown(shown: boolean): void {
+    const [acting, repository] = [this.#acting, this.#repository];
+    if (this.#closed || !acting || !repository) return;
+    void this.#stores.read(acting, repository, { priority: 'foreground', shown });
+  }
+
   /** Says the overview's read failed for `problem`, so they weren't read either. */
   failed(problem: Problem): void {
     const [acting, repository] = [this.#acting, this.#repository];

@@ -1,9 +1,9 @@
 /**
  * Changes to the repository's definitions, the store, each made as a new store: a term added, a
  * term's definition replaced, with the one it had kept first among its changes, a change suggested
- * for a locked term, and a person's edit of a term in Lo. And the store written as `terms.json`, as
- * {@link parseStore} reads it back. The workflow makes the first three when a pull request merges,
- * and Lo the last; nothing changes a store in place.
+ * for a locked term, and a person's edit of a term in Lo, or their deleting it. And the store
+ * written as `terms.json`, as {@link parseStore} reads it back. The workflow makes the first three
+ * when a pull request merges, and Lo the last two; nothing changes a store in place.
  */
 
 import { utf8Length } from './source.ts';
@@ -96,6 +96,19 @@ export function withSuggestion(store: Store, key: string, suggestion: Suggestion
     ].slice(0, STORE_LIMITS.suggestions),
   });
   return { ...store, terms };
+}
+
+/**
+ * `store` without the term `key`, a term's key, and every name it goes by, its history and
+ * suggestions with it: a person's Delete term, in Lo. A store that doesn't hold it is the same
+ * store.
+ */
+export function withoutTerm(store: Store, key: string): Store {
+  if (!store.terms.has(key)) return store;
+  const terms = new Map(store.terms);
+  terms.delete(key);
+  const names = new Map([...store.names].filter(([, owner]) => owner !== key));
+  return { format: store.format, terms, names };
 }
 
 function termOf(store: Store, key: string): StoreTerm {

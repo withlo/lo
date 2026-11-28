@@ -1,8 +1,9 @@
 // The overview feature in main: for each pull request's tab, its overview and its repository's
 // definitions, read from GitHub's REST API as the tab's account and sent to the window each time
-// they change, with their files on request; and an edit of a term of the definitions, written as
-// the tab's account. What's read is kept in the database, which clearing the cache empties. While
-// Settings turns overviews off, and until Lo has read the settings file, nothing is read.
+// they change, with their files on request; for each glossary's tab, its repository's definitions,
+// the same way; and an edit of a term of the definitions, or its deletion, written as the tab's
+// account. What's read is kept in the database, which clearing the cache empties. While Settings
+// turns overviews off, and until Lo has read the settings file, nothing is read.
 
 import { isOnScreen, RepoRef, type GithubClient, type ReadPriorityNow } from '@lo/github';
 
@@ -14,7 +15,7 @@ import { watchPresence } from '../../../main/screen.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
-import type { Acting } from '../../tab/contract.ts';
+import type { Acting, GlossaryOpening } from '../../tab/contract.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { contract as overviewJobs } from '../jobs.ts';
@@ -23,6 +24,7 @@ import { auto, collapsed, ignored, on as overviewsOn } from '../settings.ts';
 import { Blobs } from './blobs.ts';
 import { codeReply, readKey } from './code.ts';
 import { Edits } from './edits.ts';
+import { GlossaryTabs } from './glossaries.ts';
 import { LayerReads } from './layers.ts';
 import { SavedRefs } from './saved.ts';
 import { installSkill, skillState } from './skill.ts';
@@ -35,6 +37,8 @@ const followed = new Map<string, OverviewTab>();
 const stacks = new Map<string, OverviewTab>();
 /** Each followed tab's repository's definitions. */
 const definitions = new Map<string, TabStore>();
+/** Each glossary's tab's, once the feature has started. */
+let glossaries: GlossaryTabs | undefined;
 const stops: (() => void)[] = [];
 /** Whether overviews are on, as the settings file says: off until Lo has read it. */
 const switched = new Overviews();
@@ -69,9 +73,14 @@ function tabOf(id: string): OverviewTab {
   return tab;
 }
 
+/** Tab `id`'s repository's definitions: a pull request's tab's or a glossary's tab's. */
+function storeOf(id: string): TabStore | undefined {
+  return definitions.get(id) ?? glossaries?.store(id);
+}
+
 function definitionsOf(id: string): TabStore {
-  const store = definitions.get(id);
-  if (!store) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
+  const store = storeOf(id);
+  if (!store) throw new IpcError('missing', 'There’s no tab with that id.');
   return store;
 }
 
@@ -80,6 +89,10 @@ function editorOf(
   context: FeatureContext<typeof contract>,
   id: string,
 ): { login: string; repository: RepoRef } {
+  const glossary = glossaries?.tab(id);
+  if (glossary) {
+    return { login: glossary.login, repository: new RepoRef(glossary.owner, glossary.repo) };
+  }
   const info = context.use(tabs).pull(id);
   if (!info || !definitions.has(id)) {
     throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -107,9 +120,40 @@ async function readAs<T>(
 }
 
 /** Lo came back on screen, or went off it. */
-function setForeground(front: boolean): void {
+function setForeground(context: FeatureContext<typeof contract>, front: boolean): void {
   foreground = front;
   for (const tab of [...followed.values(), ...stacks.values()]) tab.setForeground(front);
+  followGlossaries(context);
+}
+
+/** Follows the glossaries' tabs open, while overviews are on. */
+function followGlossaries(context: FeatureContext<typeof contract>): void {
+  glossaries?.follow(context.use(tabs).list(), switched.on(), foreground);
+}
+
+/**
+ * The glossary tab `id` shows, as it shows it, or the one of the base repository of pull request's
+ * tab `id`'s pull request, as the account it acts as.
+ */
+function glossaryFor(context: FeatureContext<typeof contract>, id: string): GlossaryOpening {
+  const service = context.use(tabs);
+  const shown = service.list().tabs.find((tab) => tab.id === id);
+  if (shown?.kind === 'glossary') {
+    const { owner, repo, login } = shown;
+    return { kind: 'glossary', owner, repo, login };
+  }
+  const info = service.pull(id);
+  if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
+  if (info.acting?.kind !== 'account') {
+    throw new IpcError('refused', 'Sign in to open the glossary');
+  }
+  // A fork's pull request's is its base repository's.
+  return {
+    kind: 'glossary',
+    owner: info.repository.owner,
+    repo: info.repository.name,
+    login: info.acting.login,
+  };
 }
 
 /** Tab `id`'s overview, its stack's with `stack`. */
@@ -144,6 +188,7 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
       },
       read: (login, request) => readAs(context, { kind: 'account', login }, request, 'foreground'),
       make: (input) => background.edit(input),
+      remove: (input) => background.remove(input),
       stores,
       log,
     }),
@@ -263,6 +308,7 @@ function turn(context: FeatureContext<typeof contract>, now: boolean): void {
         .tabs.flatMap((tab) => (tab.kind === 'pull' ? [tab.id] : [])),
     follow: (id) => follow(context, id),
   });
+  followGlossaries(context);
 }
 
 export default defineFeature(contract, {
@@ -342,7 +388,7 @@ export default defineFeature(contract, {
       const repo = new RepoRef(info.repository.owner, info.repository.name);
       return keptIn(context).layers.lines(info.acting, repo, layers);
     },
-    currentStore: ({ id }) => definitions.get(id)?.state(),
+    currentStore: ({ id }) => storeOf(id)?.state(),
     storeFile: ({ id, file }) => definitionsOf(id).file(file),
     retryStore({ id }) {
       return definitionsOf(id).retry();
@@ -355,6 +401,11 @@ export default defineFeature(contract, {
       const { login, repository } = editorOf(context, id);
       return keptIn(context).edits.check(login, repository, commit);
     },
+    deleteTerm({ id, key, term }, context) {
+      const { login, repository } = editorOf(context, id);
+      return keptIn(context).edits.remove(login, repository, key, term);
+    },
+    showGlossary: ({ id }, context) => context.use(tabs).open(glossaryFor(context, id)),
     currentSkill: () => skillState(process.env),
     installSkill({ agents }, { publish }) {
       const results = installSkill(agents, process.env);
@@ -365,15 +416,22 @@ export default defineFeature(contract, {
   start(context) {
     const service = context.use(tabs);
     const { blobs, saved, stacked, stores, layers } = keptIn(context);
+    glossaries = new GlossaryTabs({
+      stores: () => keptIn(context).stores,
+      publish: (state) => context.publish('store', state),
+    });
     stops.push(
-      watchPresence((presence) => setForeground(isOnScreen(presence))),
+      watchPresence((presence) => setForeground(context, isOnScreen(presence))),
       service.onPull((id) => follow(context, id)),
       service.onTabs(() => {
         for (const id of followed.keys()) follow(context, id);
+        followGlossaries(context);
       }),
       // The reader's refresh of a pull request's tab reads its overview again too, as Try again
       // does, ahead of GitHub's `x-poll-interval`: the reader asked.
       service.onRefresh((id) => followed.get(id)?.retry(), ['overview']),
+      // And a glossary's tab reads its definitions again.
+      service.onRefresh((id) => glossaries?.store(id)?.retry()),
       // What was read from GitHub goes with the rest of the cache.
       context.use(clearing).onClear(() => {
         blobs.clear();
@@ -394,6 +452,8 @@ export default defineFeature(contract, {
   stop() {
     for (const stop of stops.splice(0)) stop();
     for (const id of [...followed.keys(), ...definitions.keys()]) unfollow(id);
+    glossaries?.stop();
+    glossaries = undefined;
     switched.reset();
   },
 });

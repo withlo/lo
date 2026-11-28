@@ -1,6 +1,7 @@
 export {
   STRIP_ATTRIBUTE,
   TabBar,
+  type GlossaryTab,
   type PullTab,
   type RecentTab,
   type QueueTab,
@@ -58,7 +59,12 @@ export {
   type BannerPlace,
   type BannerProps,
 } from './Banner.tsx';
-export { PRHeader, type HeaderConnection, type PRHeaderProps } from './PRHeader.tsx';
+export {
+  ConnectionChip,
+  PRHeader,
+  type HeaderConnection,
+  type PRHeaderProps,
+} from './PRHeader.tsx';
 export { Branch, type BranchProps } from './Branch.tsx';
 export { LinkButton } from './LinkButton.tsx';
 export {

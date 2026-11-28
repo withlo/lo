@@ -1,23 +1,30 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
-// its row. Edit term opens on it; its row expands, and from the text it goes to its row to show its
-// history; its menu's two switches show it as plain text, in this repo or in every repo. Each
-// through what the overview shares; they go with overviews, as Settings turns them off, and come
-// back.
+// its row, or its row in the repo's glossary's tab. Edit term opens on it; its row expands, and
+// from the text it goes to its row to show its history; from an overview it goes to its row in the
+// glossary's tab; its menu's two switches show it as plain text, in this repo or in every repo; and
+// in the glossary's tab, Delete term deletes it. Each through what the overview shares; they go
+// with overviews, as Settings turns them off, and come back.
 
 import { handlers, type TermTarget } from '@lo/ui/commands';
 
 import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import {
+  deleteTerm,
   editTerm,
   followOverviews,
   isTermExpanded,
   isTermIgnored,
   showTermHistory,
+  showTermInGlossary,
+  termDeleteListed,
+  termDeleteReady,
   termEditReady,
   termExpandListed,
   termExpandReady,
   termHistoryReady,
+  termInGlossaryListed,
+  termInGlossaryReady,
   termSwitchReady,
   turnTermExpanded,
   turnTermIgnored,
@@ -56,10 +63,21 @@ export default {
       enabled: termSwitchReady,
       checked: (target) => isTermIgnored(target, 'repo'),
     },
+    inGlossary: {
+      run: showTermInGlossary,
+      enabled: termInGlossaryReady,
+      // In the glossary's tab, the term is there already.
+      listed: termInGlossaryListed,
+    },
     ignoreAll: {
       run: (target) => turnTermIgnored(target, 'every'),
       enabled: termSwitchReady,
       checked: (target) => isTermIgnored(target, 'every'),
+    },
+    remove: {
+      run: deleteTerm,
+      enabled: termDeleteReady,
+      listed: termDeleteListed,
     },
   }),
   start() {

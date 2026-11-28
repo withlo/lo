@@ -191,6 +191,22 @@ describe('history', () => {
     expect(history.entries()).toEqual([]);
   });
 
+  test('records a jump to another tab in that tab’s history, so Back there goes to the tab it left', () => {
+    const history = new History();
+    viewer(history, 'pull', 'overview');
+    const glossary = viewer(history, 'glossary', 'tab');
+    history.tab('pull');
+    history.record(block('b1'));
+    const left: Entry = { view: 'tab', at: { kind: 'tab', tab: 'pull' } };
+    history.recordIn('glossary', left);
+    // The tab it was asked from keeps its own as it was.
+    expect(history.entries()).toEqual([block('b1')]);
+    history.tab('glossary');
+    expect(history.canBack()).toBe(true);
+    expect(history.back()).toEqual(left);
+    expect(glossary.shown).toEqual([left.at]);
+  });
+
   test('keeps the last 100 places, as Vim does', () => {
     const history = new History();
     viewer(history, '', 'diff');

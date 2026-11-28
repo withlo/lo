@@ -25,7 +25,7 @@ import { Tooltip } from './Tooltip.tsx';
 import { useControl } from './useControl.ts';
 
 /** A tab in the strip: a pull request's (or a whole stack's), or one of Lo's own. */
-export type Tab = PullTab | RecentTab | SettingsTab | QueueTab;
+export type Tab = PullTab | RecentTab | SettingsTab | QueueTab | GlossaryTab;
 
 /** A pull request, or a whole stack, open in a tab. */
 export interface PullTab {
@@ -69,6 +69,16 @@ export interface QueueTab {
   repo: string;
   /** The branch whose queue it shows. */
   branch: string;
+  /** Whether it's being read again, as the reader asked: a spinner takes its icon's place. */
+  refreshing?: boolean | undefined;
+}
+
+/** A repository's glossary: every term its definitions hold. */
+export interface GlossaryTab {
+  kind: 'glossary';
+  id: string;
+  /** The repository's name, without its owner. */
+  repo: string;
   /** Whether it's being read again, as the reader asked: a spinner takes its icon's place. */
   refreshing?: boolean | undefined;
 }
@@ -892,6 +902,8 @@ export function labelOf(item: Tab): string {
       return 'Settings';
     case 'queue':
       return `${item.repo} Merge queue · ${withoutBidi(item.branch)}`;
+    case 'glossary':
+      return `${item.repo} Glossary`;
     default:
       item satisfies never;
       throw new Error(`A tab of an unknown kind: ${JSON.stringify(item)}.`);
@@ -987,7 +999,10 @@ function isLoading(item: PullTab): boolean {
 
 /** Whether a tab is being read again, as the reader asked. */
 function isRefreshing(item: Tab): boolean {
-  return (item.kind === 'pull' || item.kind === 'queue') && item.refreshing === true;
+  return (
+    (item.kind === 'pull' || item.kind === 'queue' || item.kind === 'glossary') &&
+    item.refreshing === true
+  );
 }
 
 /**
@@ -1067,6 +1082,14 @@ function TabLabel({ tab: item, selected, fade }: { tab: Tab; selected: boolean; 
           )}
           <span className="max-w-1/2 min-w-16 shrink truncate text-fg-muted">{item.repo}</span>
           <span className={title}>Merge queue · {withoutBidi(item.branch)}</span>
+        </>
+      );
+    case 'glossary':
+      return (
+        <>
+          {isRefreshing(item) ? <Spinner /> : <Icon name="book-a" size={12} />}
+          <span className="max-w-1/2 min-w-16 shrink truncate text-fg-muted">{item.repo}</span>
+          <span className={title}>Glossary</span>
         </>
       );
     default:

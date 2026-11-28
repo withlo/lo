@@ -34,7 +34,7 @@ import {
 } from '../contract.ts';
 import { jpeg } from '../test/images.ts';
 import { runJob } from '../test/jobs.ts';
-import runner, { checkOverview, makeEdit, parseOverview, readDraft } from './index.ts';
+import runner, { checkOverview, makeEdit, makeRemoval, parseOverview, readDraft } from './index.ts';
 
 const COMMIT = 'a'.repeat(40);
 const encoder = new TextEncoder();
@@ -501,5 +501,40 @@ describe('overview.edit', () => {
     await expect(
       runJob('overview.edit', input({ bytes: new Uint8Array(STORE_BYTES + 1) })),
     ).rejects.toThrow('invalid');
+  });
+});
+
+describe('overview.remove', () => {
+  it('is made ahead of main’s other jobs, since a delete waits on it in the account’s turn', () => {
+    expect(runner.jobs.remove?.asked).toBe(true);
+  });
+
+  it('deletes the term with its other names, and says where there was none to delete', () => {
+    const edited = makeEdit({
+      bytes: store('The tokens a tenant has.'),
+      key: 'bucket',
+      base: { definition: 'The tokens a tenant has.', aliases: [] },
+      edit: {
+        term: 'bucket',
+        definition: 'D.',
+        aliases: ['buckets'],
+        login: 'ravi-k',
+        at: '2026-11-28T12:00:00Z',
+      },
+    });
+    if (edited.kind !== 'edited') throw new Error('Not edited.');
+    const made = makeRemoval({ bytes: encoder.encode(edited.text), key: 'bucket' });
+    expect(made.kind).toBe('edited');
+    if (made.kind !== 'edited') return;
+    expect(JSON.parse(made.text)).toEqual({ format: 1, terms: {} });
+    expect(makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket' })).toEqual({
+      kind: 'same',
+    });
+  });
+
+  it('says where the file can’t be read as the store', () => {
+    expect(
+      makeRemoval({ bytes: encoder.encode('{"format":2,"terms":{}}'), key: 'bucket' }),
+    ).toMatchObject({ kind: 'unreadable', problem: { code: expect.any(String) } });
   });
 });

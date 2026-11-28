@@ -8,7 +8,7 @@ import { RepoRef, type GithubClient } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import type { Acting } from '../../tab/contract.ts';
-import { makeEdit } from '../background/index.ts';
+import { makeEdit, makeRemoval } from '../background/index.ts';
 import type { StoreState, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
@@ -84,6 +84,7 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
     read: <T>(_login: string, request: (client: GithubClient) => Promise<T>): Promise<T> =>
       turn(() => request(github.client)),
     make: async (input) => makeEdit(input),
+    remove: async (input) => makeRemoval(input),
     stores,
     log: (line) => lines.push(line),
     now: () => NOW,
@@ -511,6 +512,50 @@ describe('an edit of a term', () => {
     expect(await edits.edit('rozed-bot', E2E, bucketEdit('Mine.'))).toEqual({
       kind: 'unreadable',
       why: { kind: 'notStore', why: 'missing' },
+    });
+    expect(github.written).toEqual([]);
+  });
+});
+
+describe('deleting a term', () => {
+  it('is one commit of terms.json without it, its other names and its history, the ref moved to it', async () => {
+    const { github, first } = githubWithFirst();
+    const { edits, last, tab } = editsWith(github);
+    expect(await edits.edit('rozed-bot', E2E, bucketEdit('Mine.', { aliases: ['pail'] }))).toEqual({
+      kind: 'saved',
+    });
+    const edited = heldIn(github).commit;
+    expect(await edits.remove('rozed-bot', E2E, 'bucket', 'bucket')).toEqual({ kind: 'saved' });
+    expect(github.written.map(({ message, parents }) => ({ message, parents }))).toEqual([
+      { message: 'Edit "bucket"', parents: [first] },
+      { message: 'Delete "bucket"', parents: [edited] },
+    ]);
+    const { commit, store } = heldIn(github);
+    expect([...store.terms.keys()]).toEqual(['tenant']);
+    expect(store.names.has('pail')).toBe(false);
+    // Taken as read: the tab has it at once.
+    expect(last()).toMatchObject({ found: { kind: 'file', commit } });
+    tab.close();
+  });
+
+  it('settles as saved, writing nothing, where it’s gone already or there are no definitions', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    expect(await edits.remove('rozed-bot', E2E, 'quota', 'quota')).toEqual({ kind: 'saved' });
+    expect(
+      await edits.remove('rozed-bot', new RepoRef('rozed-dev', 'none'), 'quota', 'quota'),
+    ).toEqual({ kind: 'saved' });
+    expect(github.written).toEqual([]);
+  });
+
+  it('writes nothing without push access, and says so', async () => {
+    const { github } = githubWithFirst();
+    github.permissions.set('rozed-dev/e2e', 'READ');
+    const { edits } = editsWith(github);
+    expect(await edits.remove('rozed-bot', E2E, 'bucket', 'bucket')).toEqual({
+      kind: 'refused',
+      why: 'push',
+      details: null,
     });
     expect(github.written).toEqual([]);
   });

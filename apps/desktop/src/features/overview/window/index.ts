@@ -5,7 +5,7 @@
 // rows, with the command that installs it from a terminal, which `yc` copies; and the setting that
 // turns overviews off, which takes every one of these away, and on again, with the reader's rows
 // for writing them automatically, for the sections that start collapsed and for the glossary terms
-// ignored.
+// ignored. A repo's glossary's tab is drawn here too, and Delete term, which only it offers.
 
 import { handlers, type Target } from '@lo/ui/commands';
 import type { OverviewSection } from '@lo/ui/overview';
@@ -22,6 +22,7 @@ import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   dialogs,
+  kinds,
   middle,
   onActiveTab,
   runOf,
@@ -34,6 +35,7 @@ import keys from '../keys.ts';
 import { auto, on } from '../settings.ts';
 import { CollapsedRow, IgnoredRow } from './Lists.tsx';
 import { copyPrompt, promptNow } from './copy.ts';
+import { DeleteTermDialog } from './DeleteTerm.tsx';
 import { EditTermDialog } from './EditTerm.tsx';
 import { blockCode } from './copying.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
@@ -41,6 +43,7 @@ import { main, tabs } from './main.ts';
 import { standingOf } from './facts.ts';
 import { followMarkers, keepMarkersOnly } from './markers.ts';
 import { OverviewMark } from './Mark.tsx';
+import { GlossaryTabView } from './GlossaryTab.tsx';
 import { OverviewView } from './Overview.tsx';
 import { InstallCommandRow, OverviewsRow, SkillRow, SkillStep } from './Rows.tsx';
 import {
@@ -526,6 +529,19 @@ export default {
       order: 50,
       render: () => createElement(EditTermDialog),
       present: overviews,
+    }),
+    defineView(dialogs, {
+      id: 'overview.deleteTerm',
+      order: 51,
+      render: () => createElement(DeleteTermDialog),
+      present: overviews,
+    }),
+    // A repo's glossary is drawn in its tab, and in no other. With overviews off, it says so.
+    defineView(kinds, {
+      id: 'overview.glossaryTab',
+      order: 0,
+      render: ({ tab }) =>
+        tab.kind === 'glossary' ? createElement(GlossaryTabView, { tab }) : null,
     }),
   ],
   start() {

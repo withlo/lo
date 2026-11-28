@@ -1,13 +1,17 @@
 // The keys of what a glossary's term offers, wherever a term is: in an overview's text, its card,
-// and its row in the overview's Glossary section: Edit term, first in its menu and in its card's
-// foot. `⏎` on its row expands it, where on the term in the text it goes to the row. Going to its
-// history from the text, and its menu's switches, which show it as plain text in the repo it's read
-// in or in every repo, have none.
+// its row in the overview's Glossary section, and its row in the repo's glossary's tab: Edit term,
+// first in its menu and in its card's foot. `⏎` on its row expands it, where on the term in the
+// text it goes to the row. `d d` on its row in the glossary's tab deletes it, once confirmed. Going
+// to its history from the text, to its row in the glossary's tab from an overview, and its menu's
+// switches, which show it as plain text in the repo it's read in or in every repo, have none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
 /** In the overview, where its terms are. */
 const overview: When = { scope: 'overview' };
+
+/** Where a term is: in the overview, or in the glossary's tab. */
+const anywhere: When = { scope: ['overview', 'glossary'] };
 
 export default defineCommands('terms', {
   /**
@@ -19,7 +23,7 @@ export default defineCommands('terms', {
     group: 'Review',
     keys: ['i'],
     targets: ['term'],
-    when: overview,
+    when: anywhere,
     control: 'Edit… in a term’s card',
     menu: { on: 'term', order: 10 },
   },
@@ -49,9 +53,21 @@ export default defineCommands('terms', {
     group: 'Review',
     keys: ['enter'],
     targets: ['term'],
-    when: { scope: 'overview', on: 'row' },
+    when: { scope: ['overview', 'glossary'], on: 'row' },
     // Where a use of the term has Show history.
     menu: { on: 'term', order: 31 },
+  },
+  /**
+   * Shows the term's row in the repo's glossary's tab, as the tab's account: its filter cleared, the
+   * row expanded and landed on. A place in that tab's history, so `⌃o` comes back.
+   */
+  inGlossary: {
+    label: 'Show in glossary',
+    group: 'Review',
+    keys: [],
+    targets: ['term'],
+    when: overview,
+    menu: { on: 'term', order: 40 },
   },
   /**
    * Whether the term is in the list of terms the reader ignores in this repo
@@ -63,7 +79,7 @@ export default defineCommands('terms', {
     group: 'Review',
     keys: [],
     targets: ['term'],
-    when: overview,
+    when: anywhere,
     toggle: 'switch',
     // After what's done to the term itself, set apart from it.
     menu: { on: 'term', order: 60, apart: true },
@@ -74,8 +90,22 @@ export default defineCommands('terms', {
     group: 'Review',
     keys: [],
     targets: ['term'],
-    when: overview,
+    when: anywhere,
     toggle: 'switch',
     menu: { on: 'term', order: 61 },
+  },
+  /**
+   * Deletes the term from the repo's definitions, with its other names, its suggestions and its
+   * earlier definitions, once its dialog is confirmed, as the tab's account: on its row in the
+   * glossary's tab.
+   */
+  remove: {
+    label: 'Delete term…',
+    group: 'Review',
+    keys: ['d d'],
+    targets: ['term'],
+    when: { scope: 'glossary', on: 'row' },
+    // Last, set apart from the switches.
+    menu: { on: 'term', order: 90, apart: true },
   },
 });

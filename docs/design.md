@@ -236,9 +236,10 @@ and the whole-file view.
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
-  stack's list included, and it shows the newest push; a merge queue's tab reads its queue. Its
-  requests wait their turn and for the rate limit as polls do, and the tab's mark in the strip turns
-  until they're in, and for 400 ms at least, so a quick answer still shows it.
+  stack's list included, and it shows the newest push; a merge queue's tab reads its queue, and a
+  glossary's tab its repo's definitions. Its requests wait their turn and for the rate limit as
+  polls do, and the tab's mark in the strip turns until they're in, and for 400 ms at least, so a
+  quick answer still shows it.
 
 ### The local copy
 

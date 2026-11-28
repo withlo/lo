@@ -1,9 +1,10 @@
 // The overview's jobs: reading `artifact.md`, checking the overview against what main read of its
 // commit and code, and reading the repository's definitions, each drawn as the overview draws its
 // glossary's; and for an edit of a term, reading the definition being written, and making the edit
-// in `terms.json` for main to write. Pure work on what the window and main send: nothing here
-// reads the repository, the disk or the network. The readers the check runs with answer only from what main read, and fail
-// what it didn't, which leaves that figure or code unread.
+// in `terms.json` for main to write, as for deleting a term. Pure work on what the window and main
+// send: nothing here reads the repository, the disk or the network. The readers the check runs
+// with answer only from what main read, and fail what it didn't, which leaves that figure or code
+// unread.
 
 import {
   aliasesOf,
@@ -18,6 +19,7 @@ import {
   parseStore,
   SIZE_ONLY,
   termKey,
+  withoutTerm,
   type CheckedArtifact,
   type CodeReader,
   type FileAnswer,
@@ -37,6 +39,8 @@ import {
   type EditInput,
   type EditMade,
   type Parsed,
+  type Removed,
+  type RemoveInput,
   type TermsRead,
 } from '../jobs.ts';
 
@@ -72,6 +76,12 @@ export default defineRunner(contract, {
     limits: { deadline: 30_000 },
     // A save the reader waits on, made inside the account's turn of writes, which holds its reads
     // and writes until it's done: never behind main's other jobs.
+    asked: true,
+  },
+  remove: {
+    run: (input) => makeRemoval(input),
+    // As an edit's: the store read, and written and read again.
+    limits: { deadline: 30_000 },
     asked: true,
   },
 });
@@ -154,16 +164,35 @@ export function makeEdit(input: EditInput): EditMade {
     case 'edited': {
       const text = fittedStoreText(made.store);
       if (text === undefined) return { kind: 'tooLarge' };
-      // What's written is what the store reads: anything else would leave the definitions
-      // unreadable to every reader.
-      const again = parseStore(new TextEncoder().encode(text));
-      if (!again.ok) return { kind: 'unreadable', problem: again.problem };
-      return { kind: 'edited', text };
+      return written(text);
     }
     default:
       made satisfies never;
       throw new Error('An edit came to nothing known.');
   }
+}
+
+/**
+ * The term `input` names deleted from its `terms.json`, as `overview.remove` makes it: the file,
+ * written again without it and read back as the store; or `same`, where it holds no such term.
+ */
+export function makeRemoval(input: RemoveInput): Removed {
+  const read = parseStore(input.bytes);
+  if (!read.ok) return { kind: 'unreadable', problem: read.problem };
+  const store = withoutTerm(read.store, input.key);
+  if (store === read.store) return { kind: 'same' };
+  const text = fittedStoreText(store);
+  return text === undefined ? { kind: 'tooLarge' } : written(text);
+}
+
+/**
+ * `text`, the store written again, as main is to write it, once it reads back as the store:
+ * anything else would leave the definitions unreadable to every reader.
+ */
+function written(text: string): Extract<EditMade, { kind: 'edited' | 'unreadable' }> {
+  const again = parseStore(new TextEncoder().encode(text));
+  if (!again.ok) return { kind: 'unreadable', problem: again.problem };
+  return { kind: 'edited', text };
 }
 
 /**

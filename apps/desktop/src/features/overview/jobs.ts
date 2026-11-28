@@ -187,6 +187,16 @@ export const editInput = z.strictObject({
 });
 export type EditInput = z.output<typeof editInput>;
 
+/** What `overview.remove` takes: `terms.json` as main read it, and the key of the term to delete. */
+export const removeInput = z.strictObject({
+  bytes: byteArray(STORE_BYTES),
+  key: z.string().min(1).max(TERM_TEXT),
+});
+export type RemoveInput = z.output<typeof removeInput>;
+
+/** What deleting a term from `terms.json` came to, as making an edit can: never `changed` or `refused`. */
+export type Removed = Exclude<EditMade, { kind: 'changed' | 'refused' }>;
+
 /**
  * What making an edit in `terms.json` came to: `edited`, the file with it, within the store's size,
  * which reads back as the store; `same`, where it holds the edit already; `changed`, where the term
@@ -251,6 +261,14 @@ export const contract = defineJobs('overview', {
   edit: {
     input: editInput,
     reply: reply<EditMade>(),
+  },
+  /**
+   * Deletes a term from `terms.json`, as main read it, for main to write: `same` where it holds no
+   * such term, as one deleted already.
+   */
+  remove: {
+    input: removeInput,
+    reply: reply<Removed>(),
   },
 });
 

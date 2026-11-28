@@ -102,7 +102,7 @@ function creditReady(ignored: ReadonlySet<string>): true | string {
     OPEN,
     ignored,
   );
-  return rowReady(definitions, definitions.of('credit')!);
+  return rowReady({ term: definitions.of('credit')!, definitions });
 }
 
 describe('whether a term’s row expands', () => {

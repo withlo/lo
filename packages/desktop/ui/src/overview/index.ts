@@ -37,7 +37,14 @@ export {
   type TermShownDefinition,
   type TermShownDetails,
 } from './terms.ts';
-export { glossaryIn, termRowIn, type GlossaryParts } from './Glossary.tsx';
+export {
+  glossaryIn,
+  IgnoredGroup,
+  Opening as DefinitionOpening,
+  termDetails,
+  termRowIn,
+  type GlossaryParts,
+} from './Glossary.tsx';
 export { cardsOpen, closeCards, HOVER_CLOSE_MS, HOVER_OPEN_MS } from './Term.tsx';
 export { lineRange } from './placeholders.tsx';
 export {
@@ -88,4 +95,8 @@ export {
   type TermMark,
   type TermMarks,
 } from './TermTags.tsx';
-export { DefinitionPreview, type DefinitionPreviewProps } from './DefinitionPreview.tsx';
+export {
+  DefinitionPreview,
+  DefinitionsAsText,
+  type DefinitionPreviewProps,
+} from './DefinitionPreview.tsx';
