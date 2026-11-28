@@ -30,6 +30,12 @@ export const EDIT_TITLE = 'Edit term';
 /** What a failure says over the buttons. */
 export const SAVE_FAILED = 'Couldn’t save the term';
 
+/**
+ * The note for an edit the background process couldn't read, which dims Save: the note's "Try
+ * again" reads it again.
+ */
+export const UNCHECKED = 'The definition can’t be checked';
+
 /** What it says when GitHub's answer was lost, and the store couldn't be read to tell. */
 export const SAVE_UNCONFIRMED = 'Save not confirmed';
 
@@ -92,6 +98,8 @@ export interface EditOpen {
    * (`undefined`) where it couldn't be read, or wasn't, being past the store's limits.
    */
   readonly read: { readonly for: string; readonly value: DraftRead | undefined } | undefined;
+  /** Whether {@link UNCHECKED}'s "Try again" is reading the edit again. */
+  readonly rechecking: boolean;
 }
 
 /** What the dialog has written, as its read of it names it. */
@@ -276,6 +284,7 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
       step: { kind: 'ask' },
       conflict: draft?.conflict,
       read: undefined,
+      rechecking: false,
     },
   });
   void readDraft();
@@ -304,6 +313,7 @@ function unread(open: EditOpen): boolean {
 async function readDraft(again = false): Promise<void> {
   const open = openNow();
   if (!open) return;
+  const { session } = open;
   const asked = writtenOf(open);
   if (open.read?.for === asked && !(again && open.read.value === undefined)) return;
   const aliases = aliasesIn(open.aliases);
@@ -315,7 +325,28 @@ async function readDraft(again = false): Promise<void> {
       console.error('Lo couldn’t read the definition being written:', error);
     }
   }
-  setOpen((now) => (writtenOf(now) === asked ? { ...now, read: { for: asked, value } } : now));
+  // Read for this opening's term, whose name its other forms are read against: never another's.
+  setOpen((now) =>
+    now.session === session && writtenOf(now) === asked
+      ? { ...now, read: { for: asked, value } }
+      : now,
+  );
+}
+
+/**
+ * "Try again" on {@link UNCHECKED}: reads the edit as written again, whose read failed, once at a
+ * time: pressed again while it reads, it does nothing.
+ */
+export async function checkDraftAgain(): Promise<void> {
+  const open = openNow();
+  if (!open || open.rechecking) return;
+  const { session } = open;
+  setOpen((now) => ({ ...now, rechecking: true }));
+  try {
+    await readDraft(true);
+  } finally {
+    setOpen((now) => (now.session === session ? { ...now, rechecking: false } : now));
+  }
 }
 
 /** The definition as written, as one paragraph, unless the fields are held. */
@@ -445,7 +476,7 @@ export function editNotes(
   if (open.read === undefined) return notes;
   const read = open.read.value;
   if (!read) {
-    if (notes.length === 0) notes.push('Can’t check the definition');
+    if (notes.length === 0) notes.push(UNCHECKED);
     return notes;
   }
   const { definition } = read;
