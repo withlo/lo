@@ -20,7 +20,7 @@ import {
   type Rendering,
 } from '../markdown/index.ts';
 import type { TermTarget as TermCommandTarget } from '../commands/targets.ts';
-import { TermCard } from './TermCard.tsx';
+import { TermCard, type TermHint } from './TermCard.tsx';
 import {
   TERM_ATTRIBUTE,
   useGlossary,
@@ -82,7 +82,8 @@ function useMenuOpen(
  * and describes the term to screen readers. With the repo's definitions, it shows what the
  * overview shows for the term: the repo's definition or its own, its tags, the definition a
  * Changed term replaces, and who it's by. With a menu, the card has its `⋯`, and stays open while
- * the menu is. A term the reader ignores is plain text, its underline gone in a Tint.
+ * the menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term
+ * the reader ignores is plain text, its underline gone in a Tint.
  */
 export function Term({ term, children }: { term: TermTarget; children: ReactNode }) {
   const { glossary, container, terms } = useGlossary();
@@ -90,10 +91,8 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   const element = useRef<HTMLSpanElement | null>(null);
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // While the term has focus, its card stays, wherever the pointer goes, and its foot's hints show
-  // their keys.
+  // While the term has focus, its card stays, wherever the pointer goes.
   const focused = useRef(false);
-  const [keyed, setKeyed] = useState(false);
   // `Esc` closed the card, and focus hasn't left the term since: what stops watching for it to.
   const dismissed = useRef<(() => void) | undefined>(undefined);
 
@@ -156,7 +155,20 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   const shown = terms?.of(term.key);
   const ignored = shown?.ignored === true;
   const menu = terms?.menu;
+  // With keyboard focus, its card's hints show their keys.
+  const [keyed, setKeyed] = useState(false);
   const menuOpen = useMenuOpen(menu, term.key, element);
+  // Its menu, while it's open, opened from its card (the card's `⋯`, or a right-click on it), which
+  // stays open with it. Opened from the term itself, by a right-click or the menu key, the menu
+  // would cover the card's name and tags: the card closes at once, and doesn't open again while the
+  // menu is open. The term stays tinted meanwhile either way.
+  const [fromCard, setFromCard] = useState(false);
+  if (fromCard && !menuOpen) setFromCard(false);
+  const fromTerm = menuOpen && !fromCard;
+  if (fromTerm && open) setOpen(false);
+  useEffect(() => {
+    if (fromTerm) clearTimeout(timer.current);
+  }, [fromTerm]);
   // Ignored, its card goes, and doesn't come back by itself once it's a term again.
   if (ignored && open) setOpen(false);
   useEffect(() => {
@@ -211,6 +223,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
     if (event.defaultPrevented || !menu) return;
     if (menu.open(term.key, element.current, { x: event.clientX, y: event.clientY })) {
       event.preventDefault();
+      setFromCard(true);
     }
   };
 
@@ -283,8 +296,9 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         {children}
       </span>
       <HoverCard
-        // It stays while its menu is open, wherever the pointer and focus have gone meanwhile.
-        open={open || menuOpen}
+        // It stays while the menu it opened is open, wherever the pointer and focus have gone
+        // meanwhile, and stays closed while the term's own is.
+        open={menuOpen ? fromCard : open}
         termKey={term.key}
         anchor={element}
         container={container}
@@ -294,6 +308,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         menu={menu !== undefined}
         commands={terms?.commands}
         listed={listed}
+        hints={terms?.hints?.(term.key)}
         keys={keyed}
         onClose={() => now(false)}
         onPointerEnter={() => clearTimeout(timer.current)}
@@ -318,11 +333,13 @@ interface HoverCardProps {
   rendering: Rendering<Overview>;
   /** The term has a menu: the card draws its `⋯`, which opens it as a right-click does. */
   menu: boolean;
-  /** What the card's foot and its suggestions run, on the term. Without them, neither shows. */
+  /** What its suggestions' link runs, on the term. Without it, it has none. */
   commands?: TermCommands | undefined;
   /** The term has a row in the overview's glossary, which its suggestions' link goes to. */
   listed?: boolean | undefined;
-  /** The term has keyboard focus: the foot's hints show their keys. */
+  /** The hints in its foot, each shown while its command can run. */
+  hints?: readonly TermHint[] | undefined;
+  /** The term has keyboard focus: the hints show their keys. */
   keys?: boolean | undefined;
   onClose: () => void;
   onPointerEnter: () => void;
@@ -347,7 +364,8 @@ function HoverCard({
   menu,
   commands,
   listed = false,
-  keys = false,
+  hints,
+  keys,
   onClose,
   onPointerEnter,
   onPointerLeave,
@@ -396,7 +414,7 @@ function HoverCard({
                       ? { count: suggested, command: commands.history, target }
                       : undefined
                   }
-                  hints={commands?.hints.map((hint) => ({ ...hint, target }))}
+                  hints={hints}
                   keys={keys}
                 />
               </MarkdownProvider>

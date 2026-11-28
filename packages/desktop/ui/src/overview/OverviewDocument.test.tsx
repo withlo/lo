@@ -538,7 +538,57 @@ describe('blocks', () => {
     page = focusedOn(-1);
     expect(page.querySelector('.lo-block__hints, .is-focused')).toBeNull();
   });
+
+  it('names the chip’s keys anew as focus moves in the block and what has it opens or closes', async () => {
+    onTestFinished(
+      holdRegistry(
+        new Registry({
+          system: 'mac',
+          commands: commandsOf(BLOCK_KEYS).map((each) => ({
+            ...each,
+            handler:
+              each.id === 'overview.follow' ? { run() {}, named: namedByFocus } : { run() {} },
+          })),
+        }),
+      ),
+    );
+    const tree = defining('weight', 'limit');
+    const at = tree.blocks.findIndex((block) => block.kind === 'glossary');
+    const page = render(
+      <OverviewDocument
+        tree={tree}
+        focused={at}
+        hints={onBlock}
+        terms={shownTerms({
+          weight: ownTerm('weight', true),
+          limit: ownTerm('limit', false),
+        })}
+      />,
+    );
+    const block = page.querySelector<HTMLElement>('.is-focused')!;
+    expect(block.querySelector('[data-lo-glossary]')).not.toBeNull();
+    expect(hints(block)).toEqual(['Next link⇥', 'Open link⏎']);
+    // The Ignored group's row takes focus: `⏎` expands it.
+    const fold = block.querySelector<HTMLElement>('[data-lo-ignored-fold]')!;
+    act(() => fold.focus());
+    expect(hints(block)).toEqual(['Next link⇥', 'Expand⏎']);
+    click(fold);
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    // It hears the change as its observer does, a microtask on.
+    await act(async () => {});
+    expect(hints(block)).toEqual(['Next link⇥', 'Collapse⏎']);
+    // Back on a term's row, it's what that does.
+    act(() => rowOf(page, 'limit').querySelector<HTMLElement>('.lo-term-row__term')!.focus());
+    expect(hints(block)).toEqual(['Next link⇥', 'Open link⏎']);
+  });
 });
+
+/** `⏎` named by what has focus, as the overview's handler names it. */
+function namedByFocus(): string {
+  const expanded = document.activeElement?.getAttribute('aria-expanded');
+  if (expanded === null || expanded === undefined) return 'Open link';
+  return expanded === 'true' ? 'Collapse' : 'Expand';
+}
 
 const example = () => fixture('valid/example');
 const term = (page: HTMLElement) => page.querySelector<HTMLElement>('.lo-term')!;
@@ -1259,6 +1309,53 @@ describe('with the repo’s definitions', () => {
     });
     expect(use.className).toBe('lo-term move-tint');
   });
+
+  it('closes a term’s card at once as the term’s own menu opens, and keeps it closed meanwhile', () => {
+    let opened: { key: string; from: Element | null } | undefined;
+    const listeners = new Set<() => void>();
+    const tell = (next: typeof opened) => {
+      opened = next;
+      for (const listener of listeners) listener();
+    };
+    const menu: TermMenu = {
+      open: () => false,
+      isOpen: (key, element) => opened?.key === key && opened.from === element,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const page = render(
+      <OverviewDocument tree={defining('cost')} terms={{ ...shownTerms({}), menu }} />,
+    );
+    const use = term(page);
+    vi.useFakeTimers();
+    move(document.body, use);
+    act(() => {
+      vi.advanceTimersByTime(HOVER_OPEN_MS);
+    });
+    expect(card()).not.toBeNull();
+
+    // A right-click on the term, or the menu key on it, opens its menu from the window: the card
+    // goes, and the term stays tinted.
+    act(() => tell({ key: 'cost', from: use }));
+    expect(card()).toBeNull();
+    expect(use.className).toBe('lo-term is-active move-tint');
+    // The pointer resting on it doesn't bring the card back while the menu is open.
+    move(use, document.body);
+    move(document.body, use);
+    act(() => {
+      vi.advanceTimersByTime(HOVER_OPEN_MS);
+    });
+    expect(card()).toBeNull();
+
+    // Closed, giving focus back to the term, the card follows the term again.
+    move(use, document.body);
+    act(() => tell(undefined));
+    expect(card()).toBeNull();
+    focus(use);
+    expect(card()).not.toBeNull();
+  });
 });
 
 /** The commands a term's row and card run, which a test's registry records the runs of. */
@@ -1268,11 +1365,7 @@ const TERM_KEYS = defineCommands('terms', {
 });
 
 /** What the overview's terms run, by their ids. */
-const TERM_COMMANDS = {
-  expand: 'terms.expand',
-  history: 'terms.history',
-  hints: [{ command: 'terms.history', label: 'History' }],
-} as const;
+const TERM_COMMANDS = { expand: 'terms.expand', history: 'terms.history' } as const;
 
 /** Holds a registry of `TERM_KEYS` for the test, which can't run on `refused`; lists each run. */
 function heldTerms(refused: readonly string[] = []): Target[] {
@@ -1337,6 +1430,9 @@ function leaseAndCost(open: boolean): OverviewTerms {
     }),
     expanded: (key) => open && key === 'lease',
     commands: TERM_COMMANDS,
+    hints: (key) => [
+      { command: 'terms.history', target: { kind: 'term', term: key }, label: 'History' },
+    ],
   };
 }
 

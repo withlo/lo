@@ -41,12 +41,14 @@ import { readTermsAgain, type RepoName, type StoreFailure } from './terms.ts';
 /** The command that goes to the Glossary section, from the line under the byline. */
 const GO_GLOSSARY = `${keys.feature}.goGlossary`;
 
-/** What a term's row and card run: its row's chevron, and its card's "History" and suggestions. */
+/** What a term's row and its card's suggestions run: its row's chevron, and "2 suggestions". */
 const COMMANDS: TermCommands = {
   expand: `${termKeys.feature}.expand`,
   history: `${termKeys.feature}.history`,
-  hints: [{ command: `${termKeys.feature}.history`, label: 'History' }],
 };
+
+/** Edit term, the term card's first hint. */
+const EDIT = 'terms.edit';
 
 /**
  * What tab `tab`'s overview, of a pull request in `repo`, shows for each of its terms with the
@@ -98,6 +100,12 @@ function shownWith(
     },
     note,
     menu: termMenu,
+    // Each shown while its command can run: Edit term with push access, History while the term has
+    // a row with what the glossary holds.
+    hints: (key) => [
+      { command: EDIT, target: { kind: 'term', term: key }, label: 'Edit…' },
+      { command: COMMANDS.history, target: { kind: 'term', term: key }, label: 'History' },
+    ],
     stopIgnoring(key) {
       const term = definitions.of(key);
       if (term) stopIgnoringTerm(repo, namesOf(term), key);

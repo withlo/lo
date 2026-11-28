@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -62,7 +63,10 @@ const toolingAliases = new Map([
 ]);
 
 const sourceFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-/** Dependencies, build output and test data. Folders starting with a dot are skipped too. */
+/**
+ * Dependencies, build output and test data. Folders starting with a dot are skipped too, and so is
+ * whatever git ignores (`gitIgnored`), such as a test run's results.
+ */
 const skippedFolders = new Set(['node_modules', 'dist', 'fixtures']);
 
 /**
@@ -122,8 +126,11 @@ interface From {
 }
 
 type Target =
-  /** `file`, relative to the workspace's root, is where a path lands in it. */
-  | { kind: 'project'; project: Project; file?: string }
+  /**
+   * `file`, relative to the workspace's root, is where a path lands in it, and `ignored` whether
+   * git ignores it, so the check skips it.
+   */
+  | { kind: 'project'; project: Project; file?: string; ignored?: boolean }
   | { kind: 'node' }
   | { kind: 'electron' }
   /** A module chosen at run time. */
@@ -189,6 +196,7 @@ export function checkBoundaries(
 ): Violation[] {
   // Real paths throughout, so that a path through a symlink lands in the folder it points to.
   const root = realpathSync(workspaceRoot);
+  const ignored = gitIgnored(root);
   const violations = checkTags(root, projects);
   const byPackage = new Map(projects.map((project) => [project.packageName, project]));
   const byName = new Map(projects.map((project) => [project.name, project]));
@@ -255,7 +263,9 @@ export function checkBoundaries(
     const installed = installedAt(real);
     if (installed) return declared(installed.name, installed.rest, installed.owner);
     const project = projectAt(real);
-    return project ? { kind: 'project', project, file: toSlashes(relative(root, real)) } : outside;
+    if (!project) return outside;
+    const file = toSlashes(relative(root, real));
+    return { kind: 'project', project, file, ignored: ignored(file) };
   };
 
   /**
@@ -434,7 +444,7 @@ export function checkBoundaries(
 
   for (const project of projects) {
     const folder = join(root, project.root);
-    for (const file of sourceFiles(folder, project.root, roots)) {
+    for (const file of sourceFiles(folder, project.root, roots, ignored)) {
       const path = toSlashes(relative(root, file));
       const from: From = {
         project,
@@ -570,6 +580,9 @@ function problem({ project: from, test, code }: From, target: Target): string | 
     const skipped = target.file === undefined ? undefined : skippedFolder(to, target.file);
     if (skipped !== undefined) {
       return `that's in ${skipped}/, which the check skips, so what that file imports isn't checked. Move it out of ${skipped}/`;
+    }
+    if (target.ignored && target.file !== undefined && sourceFile.test(target.file)) {
+      return `git ignores it, so the check skips it, and what that file imports isn't checked. Have git track it`;
     }
     const inner = code || target.file === undefined ? undefined : codeInternal(target.file);
     if (inner !== undefined) {
@@ -1014,24 +1027,64 @@ export function realPath(path: string): string {
   return join(realpathSync(existing), ...missing);
 }
 
-/** The project's source files, leaving out projects nested inside it. */
+/**
+ * The project's source files, leaving out projects nested inside it and what git ignores,
+ * `ignored`, which takes paths relative to the workspace's root, as `root` is.
+ */
 export function* sourceFiles(
   folder: string,
   root: string,
   roots: ReadonlySet<string>,
+  ignored: (path: string) => boolean = () => false,
 ): Generator<string> {
   const entries = readdirSync(folder, { withFileTypes: true });
   for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name, 'en'))) {
     const path = join(folder, entry.name);
+    const inWorkspace = `${root}/${entry.name}`;
     if (entry.isDirectory()) {
       if (entry.name.startsWith('.') || skippedFolders.has(entry.name)) continue;
-      const nested = `${root}/${entry.name}`;
-      if (roots.has(nested)) continue;
-      yield* sourceFiles(path, nested, roots);
-    } else if (entry.isFile() && sourceFile.test(entry.name)) {
+      if (roots.has(inWorkspace) || ignored(inWorkspace)) continue;
+      yield* sourceFiles(path, inWorkspace, roots, ignored);
+    } else if (entry.isFile() && sourceFile.test(entry.name) && !ignored(inWorkspace)) {
       yield path;
     }
   }
+}
+
+/**
+ * Whether git ignores a path in the workspace at `root`, given relative to it: a file, or one in a
+ * folder it ignores. Outside a git repository, or without git, it ignores nothing.
+ */
+export function gitIgnored(root: string): (path: string) => boolean {
+  let listed: string;
+  try {
+    // Every file git ignores, a folder it ignores whole as one entry ending in a slash.
+    listed = execFileSync(
+      'git',
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 256 * 1024 * 1024,
+      },
+    );
+  } catch {
+    return () => false;
+  }
+  const folders = new Set<string>();
+  const files = new Set<string>();
+  for (const entry of listed.split('\0')) {
+    if (entry.endsWith('/')) folders.add(entry.slice(0, -1));
+    else if (entry !== '') files.add(entry);
+  }
+  return (path) => {
+    if (files.has(path)) return true;
+    for (let at = path; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/')))) {
+      if (folders.has(at)) return true;
+    }
+    return false;
+  };
 }
 
 export function toSlashes(path: string): string {

@@ -1,9 +1,10 @@
 // What a term's switches act on, in the overview on screen: the term a target names, by any name it
 // goes by, in the pull request's repo; whether each switch is on for it; and turning one, with focus
 // handed on from the term it was on, where that term goes: a use of it in the text turns to plain
-// words, so its block takes focus, and its row leaves the list for the Ignored group, or comes
-// back, so focus follows it to the list, else goes to a row beside it. "Stop ignoring" on a row in
-// the group hands focus on the same way.
+// words, so its block takes focus, or the overview itself where the pointer put focus on the term;
+// and its row leaves the list for the Ignored group, or comes back, so focus follows it to the
+// list, else goes to a row beside it. "Stop ignoring" on a row in the group hands focus on the same
+// way.
 
 import { handOffFocus } from '@lo/ui';
 import type { TermTarget } from '@lo/ui/commands';
@@ -57,12 +58,17 @@ export function ignoreTerm(target: TermTarget, where: IgnoredWhere): void {
   const before = ignoring.shownNow();
   const was = isIgnored(before, 'repo', found.repo, found.names);
   const focused = termAt(document.activeElement);
-  const article = focusedArticle();
-  const handing = article && focused?.key === target.term ? focused : undefined;
-  // A use of it in the text that's about to be plain words gives its block focus first.
-  if (article && handing && !handing.row && !was) {
-    const block = blockOf(article, handing.element);
-    if (block) focusTargetOf(block).focus({ preventScroll: true });
+  const shown = focusedOverview();
+  const handing = shown && focused?.key === target.term ? focused : undefined;
+  // A use of it in the text that's about to be plain words hands focus on first: to its block where
+  // the keyboard had it, ring and all; where the pointer put it, as a right-click does, to the
+  // overview itself, as a click in it gives it, drawing no ring. The term stays on the page, so the
+  // window's catch, for what leaves it, wouldn't.
+  if (shown && handing && !handing.row && !was) {
+    const block = handing.element.matches(':focus-visible')
+      ? blockOf(shown.article, handing.element)
+      : undefined;
+    (block ? focusTargetOf(block) : shown.scroller).focus({ preventScroll: true });
   }
   turnIgnored(found.repo, found.names, where);
   if (handing?.row) handOnFrom(handing);
@@ -79,12 +85,16 @@ export function stopIgnoringTerm(repo: string, names: TermNames, key: string): v
   if (focused?.row && focused.key === key) handOnFrom(focused);
 }
 
-/** The article of the overview on screen, if it's drawn and has focus somewhere in it. */
-function focusedArticle(): Element | undefined {
+/**
+ * The overview on screen, the element that scrolls it and its article, if it's drawn and has focus
+ * somewhere in its article.
+ */
+function focusedOverview(): { scroller: HTMLElement; article: Element } | undefined {
   const tab = activeTab();
   const overview = tab?.kind === 'pull' ? drawnIn(tab.id) : undefined;
-  const article = overview?.scroller()?.querySelector('.lo-ov__article');
-  return article?.contains(document.activeElement) ? article : undefined;
+  const scroller = overview?.scroller();
+  const article = scroller?.querySelector('.lo-ov__article');
+  return scroller && article?.contains(document.activeElement) ? { scroller, article } : undefined;
 }
 
 /** The Ignored group of a Glossary section, which holds the rows of the terms ignored. */

@@ -508,8 +508,10 @@ export function followOf(overview: DrawnOverview, block: HTMLElement): Follow | 
 
 /**
  * What `⏎` on `block` is called, by what it does there: "Open link" where it follows a link or a
- * part, and a fold's "Expand" or "Collapse", as a collapsed section's "Expand". Nothing where it
- * goes to code, which its label says, or where there's nothing to follow.
+ * part, and a fold's "Expand" or "Collapse", as a collapsed section's "Expand", and those of a
+ * control in it that opens and closes what it's beside, as the Ignored group's row; a term's row's
+ * term by Expand term's own words, "Expand term", then "Collapse term". Nothing where it goes to
+ * code, which its label says, or where there's nothing to follow.
  */
 export function followName(overview: DrawnOverview, block: HTMLElement): string | undefined {
   const found = followOf(overview, block);
@@ -524,6 +526,8 @@ export function followName(overview: DrawnOverview, block: HTMLElement): string 
   if (block instanceof HTMLDetailsElement && found.element === focusTargetOf(block)) {
     return block.open ? 'Collapse' : 'Expand';
   }
+  const expanded = found.kind === 'activate' ? found.element.getAttribute('aria-expanded') : null;
+  if (expanded !== null) return expanded === 'true' ? 'Collapse' : 'Expand';
   return 'Open link';
 }
 

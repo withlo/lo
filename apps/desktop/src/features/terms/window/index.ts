@@ -1,17 +1,20 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
-// its row. Its row expands, and from the text it goes to its row to show its history. Its menu's two
-// switches show it as plain text, in this repo or in every repo. Each through what the overview
-// shares; they go with overviews, as Settings turns them off, and come back.
+// its row. Edit term opens on it; its row expands, and from the text it goes to its row to show its
+// history; its menu's two switches show it as plain text, in this repo or in every repo. Each
+// through what the overview shares; they go with overviews, as Settings turns them off, and come
+// back.
 
 import { handlers, type TermTarget } from '@lo/ui/commands';
 
 import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import {
+  editTerm,
   followOverviews,
   isTermExpanded,
   isTermIgnored,
   showTermHistory,
+  termEditReady,
   termExpandListed,
   termExpandReady,
   termHistoryReady,
@@ -31,6 +34,10 @@ function expandName(target: TermTarget): string | undefined {
 
 export default {
   commands: handlers(keys, {
+    edit: {
+      run: editTerm,
+      enabled: termEditReady,
+    },
     history: {
       run: showTermHistory,
       enabled: termHistoryReady,

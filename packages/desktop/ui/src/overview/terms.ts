@@ -1,7 +1,8 @@
 /**
  * The overview's glossary, as its document reads it: each defined term by its key, with ids of the
  * document's own for its entry; what shows for each with the repo's definitions, and whether the
- * reader ignores it; the term's menu; and the term the reader last went to from the text.
+ * reader ignores it; the term's menu and its card's hints; and the term the reader last went to
+ * from the text.
  */
 
 import { createContext, useContext, type ReactNode, type RefObject } from 'react';
@@ -10,6 +11,7 @@ import type { Definition, OverviewBlock } from '@lo/artifact';
 
 import type { Anchors } from '../markdown/index.ts';
 import type { TermBylineFacts, TermBylineShown, TermWriter } from './TermByline.tsx';
+import type { TermHint } from './TermCard.tsx';
 import type { TermMarks } from './TermTags.tsx';
 
 export interface Glossary {
@@ -115,7 +117,7 @@ export interface TermShownDetails {
 }
 
 /**
- * The commands a term offers from its row and its card, by their ids, which run on the term: whoever
+ * The commands a term's row and its card's suggestions run, by their ids, on the term: whoever
  * shows the overview declares them.
  */
 export interface TermCommands {
@@ -123,8 +125,6 @@ export interface TermCommands {
   readonly expand: string;
   /** Show history: "2 suggestions" in a term's card. */
   readonly history: string;
-  /** The hints in a term's card's foot, in order, each shown only while its command can run. */
-  readonly hints: readonly { readonly command: string; readonly label?: ReactNode }[];
 }
 
 /**
@@ -162,13 +162,18 @@ export interface OverviewTerms {
   /** The terms' menu. Without it, a term has none, and its card and row no `⋯`. */
   readonly menu?: TermMenu | undefined;
   /**
+   * The hints in the foot of the card of the term `key` names: "Edit…" `i`. Each shows only while
+   * its command can run.
+   */
+  readonly hints?: ((key: string) => readonly TermHint[]) | undefined;
+  /**
    * "Stop ignoring" was pressed on the row of the term `key` names, in the Ignored group: both its
    * switches turn off.
    */
   readonly stopIgnoring?: ((key: string) => void) | undefined;
   /** Whether the row of the term `key` names is expanded. */
   readonly expanded?: ((key: string) => boolean) | undefined;
-  /** What a term's row and card run. Without them, a row has no chevron and a card no foot. */
+  /** What a term's row and its card's suggestions run. Without them, a row has no chevron. */
   readonly commands?: TermCommands | undefined;
 }
 

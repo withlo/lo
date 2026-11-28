@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -50,6 +51,8 @@ interface Workspace {
   projects?: Project[];
   edges?: Edge[];
   licenses?: boolean;
+  /** A `.gitignore` for the workspace, which makes it a git repository. */
+  gitignore?: string;
 }
 
 /** Writes a made-up workspace to a temporary folder and checks it. */
@@ -59,9 +62,14 @@ function checkWorkspace({
   projects = everyProject,
   edges = [],
   licenses: withLicenses = true,
+  gitignore,
 }: Workspace): Violation[] {
   const root = mkdtempSync(join(tmpdir(), 'lo-boundaries-'));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  if (gitignore !== undefined) {
+    execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'ignore' });
+    writeFileSync(join(root, '.gitignore'), gitignore);
+  }
   for (const { root: folder } of projects) mkdirSync(join(root, folder), { recursive: true });
   for (const [path, source] of Object.entries({ ...(withLicenses ? licenses : {}), ...files })) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -864,6 +872,27 @@ describe('resolution', () => {
     ]);
   });
 
+  test("nothing imports a source file git ignores, since the check skips it and its imports aren't checked", () => {
+    expect(
+      checkWorkspace({
+        files: {
+          'packages/desktop/ui/src/local.ts': `export const local = 1;`,
+          'packages/desktop/ui/src/local.json': `{}`,
+          'packages/desktop/ui/src/index.ts': [
+            `import { local } from './local.ts';`,
+            `import settings from './local.json';`,
+          ].join('\n'),
+        },
+        gitignore: 'local.*\n',
+      }),
+    ).toEqual([
+      violation(
+        'packages/desktop/ui/src/index.ts:1',
+        "imports ./local.ts: git ignores it, so the check skips it, and what that file imports isn't checked",
+      ),
+    ]);
+  });
+
   test('a glob is checked as an import of each file it matches, and only one that can be followed passes', () => {
     expect(
       check({
@@ -1372,6 +1401,18 @@ test('dependencies, build output, test data and hidden folders are skipped', () 
       'packages/core/github/src/fixtures/hostile.ts': `import { app } from 'electron'; ((`,
     }),
   ).toEqual([]);
+});
+
+test("what git ignores is skipped, such as a test run's results", () => {
+  const files = {
+    'packages/desktop/ui/test-results/run/bundle.js': `const load = require(name);`,
+    'packages/core/github/src/scratch.ts': `import { readFile } from 'node:fs';`,
+  };
+  expect(checkWorkspace({ files })).toEqual([
+    violation('packages/core/github/src/scratch.ts:1', 'imports node:fs'),
+    violation('packages/desktop/ui/test-results/run/bundle.js:1', 'require'),
+  ]);
+  expect(checkWorkspace({ files, gitignore: 'test-results/\nscratch.ts\n' })).toEqual([]);
 });
 
 test("a file that doesn't parse is reported, since its imports can't be checked", () => {

@@ -294,7 +294,7 @@ describe('Tab', () => {
     const { overview, stops } = drawn(undefined, {
       of: (key) => (key === 'bucket' ? bucket : undefined),
       expanded: () => open,
-      commands: { expand: 'terms.expand', history: 'terms.history', hints: [] },
+      commands: { expand: 'terms.expand', history: 'terms.history' },
     });
     const glossary = stops.at(-1)!;
     const term = glossary.querySelector<HTMLElement>('.lo-term-row__term')!;
@@ -323,7 +323,7 @@ describe('Tab', () => {
     const { overview, stops } = drawn(undefined, {
       of: (key) => (key === 'bucket' ? bucket : undefined),
       expanded: () => true,
-      commands: { expand: 'terms.expand', history: 'terms.history', hints: [] },
+      commands: { expand: 'terms.expand', history: 'terms.history' },
     });
     const glossary = stops.at(-1)!;
     const term = glossary.querySelector<HTMLElement>('.lo-term-row__term')!;
@@ -416,6 +416,25 @@ describe('following a block', () => {
     // Nothing to follow: no name, and its label says it can't.
     const tabs = stops.find((stop) => kindOf(tree, stop) === 'tabs')!;
     expect(followName(overview, tabs)).toBeUndefined();
+  });
+
+  it('names a control that opens and closes what it’s beside by what it would do: the Ignored group', () => {
+    const ignored: OverviewTerms = {
+      of: (key) =>
+        key === 'bucket'
+          ? { source: 'overview', name: 'Bucket', blocks: [], marks: {}, ignored: true }
+          : undefined,
+    };
+    const { overview, stops } = drawn(undefined, ignored);
+    const glossary = stops.at(-1)!;
+    const fold = glossary.querySelector<HTMLElement>('[data-lo-ignored-fold]')!;
+    glossary.focus();
+    fold.focus();
+    expect(followOf(overview, glossary)).toEqual({ kind: 'activate', element: fold });
+    expect(followName(overview, glossary)).toBe('Expand');
+    act(() => fold.click());
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    expect(followName(overview, glossary)).toBe('Collapse');
   });
 
   it('names → by what it steps: Next tab on tabs, and a walkthrough’s own label', () => {
