@@ -6,12 +6,16 @@
 // what its view showed then, such as the diff's comparison, which the view shows again before the
 // place. Back and Forward skip a place that's where the tab is now. Whether there's anywhere to go
 // back or forward to is asked without going, so Back and Forward dim where there's nowhere, and
-// who listens hears each change.
+// who listens hears each change. A jump that takes the reader to another tab leaves a place in that
+// tab's history that's the tab they came from (`tab`), so Back goes back there.
 
 import { plainTarget, type Place, type Span, type Target } from './targets.ts';
 
-/** The views history's places are in. */
-export type View = 'diff' | 'file' | 'overview' | 'timeline';
+/**
+ * The views history's places are in, and `tab`: another tab, as a `TabTarget` names it, which a
+ * jump from it to this tab left.
+ */
+export type View = 'diff' | 'file' | 'overview' | 'timeline' | 'tab';
 
 /**
  * A place in a tab: a view, where in it, and what the view showed then, as the view names it, when
@@ -145,8 +149,17 @@ export class History {
    * entry isn't recorded, so walking back keeps the places ahead.
    */
   record(from: Entry): void {
+    this.recordIn(this.current, from);
+  }
+
+  /**
+   * Records `from` in tab `tab`'s history, as {@link record} does in the current tab's: for a jump
+   * to tab `tab` from another, which isn't current yet, as `from`, a place of the `tab` view, names
+   * the tab it left.
+   */
+  recordIn(tab: string, from: Entry): void {
     if (this.revealing) return;
-    const list = this.list();
+    const list = this.listOf(tab);
     list.entries.length = Math.min(list.index + 1, list.entries.length);
     this.push(list, from);
     list.index = list.entries.length;
@@ -224,10 +237,14 @@ export class History {
   }
 
   private list(): List {
-    let list = this.lists.get(this.current);
+    return this.listOf(this.current);
+  }
+
+  private listOf(tab: string): List {
+    let list = this.lists.get(tab);
     if (!list) {
       list = { entries: [], index: 0 };
-      this.lists.set(this.current, list);
+      this.lists.set(tab, list);
     }
     return list;
   }

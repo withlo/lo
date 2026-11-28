@@ -2,11 +2,12 @@
 // document to draw (the definition, its tags, the one a Changed term replaces, who it's by, whether
 // the reader ignores it, and what its row holds expanded), with the term's menu, "Stop ignoring",
 // which rows are expanded and what a row and a card run; the line under the byline that says what
-// the pull request adds and changes, with "Go to glossary"; and the note under the Glossary heading
-// when they can't be used.
+// the pull request adds and changes, with "Go to glossary"; the note under the Glossary heading
+// when they can't be used; and the section's foot, once they're read: how many terms the repo's
+// glossary holds, and "Glossary", which shows it in its tab.
 
 import { STORE_LIMITS, type Account } from '@lo/artifact';
-import { ago, Collapse, Problem, Ticks, type ProblemAction } from '@lo/ui';
+import { ago, Collapse, HintButton, Problem, Ticks, type ProblemAction } from '@lo/ui';
 import {
   OverviewLine,
   type OverviewTerms,
@@ -20,6 +21,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import glossaryKeys from '../../glossary/keys.ts';
 import termKeys from '../../terms/keys.ts';
 import keys from '../keys.ts';
 import type { StoredTerm } from '../jobs.ts';
@@ -50,6 +52,9 @@ const COMMANDS: TermCommands = {
 /** Edit term, the term card's first hint. */
 const EDIT = 'terms.edit';
 
+/** `g l`, which shows the repo's glossary in its tab, from the Glossary section's foot. */
+const SHOW_GLOSSARY = `${glossaryKeys.feature}.show`;
+
 /**
  * What tab `tab`'s overview, of a pull request in `repo`, shows for each of its terms with the
  * repo's definitions, `definitions` (`useDefinitions`), once it shows, and the note its Glossary
@@ -67,10 +72,35 @@ export function useOverviewTerms(
     () => (terms?.kind === 'unreadable' ? <StoreNote tab={tab} why={terms.why} /> : undefined),
     [tab, terms],
   );
+  const foot = useMemo(
+    () => (terms?.kind === 'read' ? <Foot terms={terms} /> : undefined),
+    [terms],
+  );
   return useMemo(
     () =>
-      definitions === undefined ? undefined : shownWith(definitions, repo, now, note, expanded),
-    [definitions, repo, now, note, expanded],
+      definitions === undefined
+        ? undefined
+        : { ...shownWith(definitions, repo, now, note, expanded), foot },
+    [definitions, repo, now, note, expanded, foot],
+  );
+}
+
+/**
+ * The Glossary section's foot, once the repo's definitions are read: "214 terms in rozed-dev/e2e",
+ * and "Glossary" (`g l`), which shows them all in the glossary's tab.
+ */
+function Foot({ terms }: { terms: Extract<Definitions['terms'], { kind: 'read' }> }) {
+  const count = terms.terms.terms.size;
+  const { owner, name } = terms.repository;
+  return (
+    <>
+      <span className="text-fg-muted text-small">
+        {withoutBidi(
+          `${count.toLocaleString('en-US')} ${count === 1 ? 'term' : 'terms'} in ${owner}/${name}`,
+        )}
+      </span>
+      <HintButton command={SHOW_GLOSSARY}>Glossary</HintButton>
+    </>
   );
 }
 

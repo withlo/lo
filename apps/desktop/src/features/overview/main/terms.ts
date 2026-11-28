@@ -12,11 +12,13 @@
 // request opened without an account reads them once. What was read is kept, so they show at once
 // the next time, offline too. The window reads the file in the background process. With a commit
 // of them, whether the account may change them, once, and again as Retry reads them; and what an
-// edit wrote is taken as read (`edits.ts`). Nothing here calls Electron.
+// edit wrote is taken as read (`edits.ts`), which a read that began before it and found a commit
+// it comes after never puts back. Nothing here calls Electron.
 
 import { STORE_FILE, STORE_REF } from '@lo/artifact';
 import {
   blobBytes,
+  holds,
   rootTree,
   termsAccess,
   watchRef,
@@ -282,6 +284,10 @@ export class Stores {
   readonly #reads: StoreReads;
   readonly #now: () => number;
   readonly #entries = new Map<string, RepoStore>();
+  /** How many times an edit has written or found the definitions, which names each time. */
+  #writes = 0;
+  /** The commit of each repository's definitions, by its key, an edit last wrote or found. */
+  readonly #written = new Map<string, { readonly at: number; readonly commit: string }>();
 
   constructor(reads: StoreReads) {
     this.#reads = reads;
@@ -325,6 +331,10 @@ export class Stores {
    */
   wrote(acting: Acting, repository: RepoRef, found: StoreFound, bytes: Uint8Array | null): void {
     const now = this.#now();
+    this.#writes += 1;
+    if (found.kind === 'file') {
+      this.#written.set(repository.key, { at: this.#writes, commit: found.commit });
+    }
     this.#entry(acting, repository);
     const entries = [...this.#entries.values()].filter((entry) =>
       entry.repository.equals(repository),
@@ -477,42 +487,74 @@ export class Stores {
    * commit, whether the account may change them, if that's not known, or `force` asks again.
    */
   async #turn(entry: RepoStore, client: GithubClient, force: boolean): Promise<void> {
+    const since = this.#writes;
     const ref = await this.#ask(entry, client);
-    await this.#read(entry, client, ref);
+    const read = await this.#read(entry, client, ref);
+    if (read && !(await this.#older(entry, client, ref, since))) {
+      this.#take(entry, read.found, read.bytes);
+    }
     if (ref.kind === 'commit' && entry.acting?.kind === 'account') {
       if (force || entry.push === undefined) await this.#access(entry, client);
     }
   }
 
-  async #read(entry: RepoStore, client: GithubClient, ref: OverviewRef): Promise<void> {
-    if (ref.kind === 'none') {
-      this.#take(entry, { kind: 'none' }, null);
-      return;
-    }
+  /**
+   * What the ref, `ref`, holds, for the turn to take: nothing where what's kept is it already, as
+   * read just now.
+   */
+  async #read(
+    entry: RepoStore,
+    client: GithubClient,
+    ref: OverviewRef,
+  ): Promise<{ found: StoreFound; bytes: Uint8Array | null } | undefined> {
+    if (ref.kind === 'none') return { found: { kind: 'none' }, bytes: null };
     if (ref.kind === 'other') {
-      this.#take(
-        entry,
-        { kind: 'unreadable', object: ref.sha, why: 'notCommit', size: null },
-        null,
-      );
-      return;
+      return {
+        found: { kind: 'unreadable', object: ref.sha, why: 'notCommit', size: null },
+        bytes: null,
+      };
     }
     const known = entry.found;
     if (known.kind === 'unreadable' && known.object === ref.sha) {
-      this.#take(entry, known, null);
-      return;
+      return { found: known, bytes: null };
     }
     const kept = (id: string) => this.file(entry.repository, id);
     if (known.kind === 'file' && known.commit === ref.sha) {
       // Kept as read unless another account's older read, a write that failed or the cap took it
       // since: then the file is read again.
-      if (this.#keeps(entry, known)) return;
+      if (this.#keeps(entry, known)) return undefined;
       const bytes = await storeBytes(client, entry.repository, known.id, kept);
-      this.#take(entry, { ...known, size: bytes.length }, bytes);
-      return;
+      return { found: { ...known, size: bytes.length }, bytes };
     }
-    const read = await storeAt(client, entry.repository, ref.sha, kept);
-    this.#take(entry, read.found, read.bytes);
+    return storeAt(client, entry.repository, ref.sha, kept);
+  }
+
+  /**
+   * Whether `ref`, what a read that began after `since` writes found, is older than a commit an edit
+   * wrote or found since, which it would put back: none, or a commit that one comes after, as
+   * GitHub says. Where GitHub can't say, it's taken as older, and read again as it falls due.
+   */
+  async #older(
+    entry: RepoStore,
+    client: GithubClient,
+    ref: OverviewRef,
+    since: number,
+  ): Promise<boolean> {
+    const { repository } = entry;
+    for (;;) {
+      const written = this.#written.get(repository.key);
+      if (written === undefined || written.at <= since) return false;
+      if (ref.kind === 'none') return true;
+      if (ref.kind !== 'commit' || ref.sha === written.commit) return false;
+      try {
+        if (await holds(client, repository, written.commit, ref.sha)) return true;
+      } catch (error) {
+        this.#reads.log(`comparing ${repository.toString()}'s definitions: ${describe(error)}`);
+        return true;
+      }
+      // Newer than that write: unless another came as GitHub was asked.
+      if (this.#written.get(repository.key) === written) return false;
+    }
   }
 
   /**
@@ -661,6 +703,16 @@ export class TabStore {
       return now === 'background' ? 'background' : 'next';
     };
     void this.#stores.read(acting, repository, { priority: soon, shown });
+  }
+
+  /**
+   * Reads them, if they're due, as what the tab waits on, as a glossary's tab does: in a turn ahead
+   * of reads in the background. `shown` as the tab is shown, which reads ones older than 30 s.
+   */
+  readShown(shown: boolean): void {
+    const [acting, repository] = [this.#acting, this.#repository];
+    if (this.#closed || !acting || !repository) return;
+    void this.#stores.read(acting, repository, { priority: 'foreground', shown });
   }
 
   /** Says the overview's read failed for `problem`, so they weren't read either. */

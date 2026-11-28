@@ -147,6 +147,35 @@
   box-shadow: var(--lo-ring-inset);
 }
 
+/*
+ * The Glossary section's foot, after its rows and before the Ignored group: how many terms the
+ * repo's glossary holds, and the way to it, on the rows' own inset.
+ */
+.lo-glossary__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lo-sp-8);
+  min-height: 42px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--lo-border-subtle);
+}
+
+/* A glossary's tab's rows come into view under its pinned field, never behind it. */
+.lo-glossary-tab .lo-term-row {
+  scroll-margin-top: calc(var(--lo-sp-16) + var(--lo-control-h) + var(--lo-sp-12));
+  /* A row off screen is neither laid out nor painted, in a list of as many as the store's 5,000
+     terms: it keeps the height it last had, a collapsed row's till then. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--lo-sp-48);
+}
+
+/* A glossary's tab, while its terms are first read: a term's place in its row, 96 × 14 px. */
+.lo-glossary-tab__skeleton {
+  width: calc(var(--lo-sp-64) + var(--lo-sp-32));
+  height: calc(var(--lo-sp-12) + var(--lo-sp-2));
+}
+
 /* A term the reader ignores, in the text: its words, as those around it, with nothing to point at. */
 .lo-term.is-plain,
 .lo-term.is-plain:hover {
@@ -897,13 +926,16 @@
   padding-inline: 0;
 }
 
-/* A definition as it will read, in Edit term (`DefinitionPreview`): as a term's card draws it. */
+/*
+ * A definition as it will read, in Edit term (`DefinitionPreview`): as a term's card draws it. The
+ * repo's glossary draws its definitions so too (`DefinitionsAsText`), at its rows' size.
+ */
 .lo-definition-preview {
   font: 400 13px/20px var(--lo-font-ui);
   color: var(--lo-fg);
   overflow-wrap: anywhere;
 }
-.lo-definition-preview code {
+:is(.lo-definition-preview, .lo-definitions-text) code {
   font-family: var(--lo-font-mono);
   font-variant-ligatures: none;
   font-size: var(--lo-code-inline-size);
@@ -914,6 +946,6 @@
   text-decoration-color: var(--lo-accent-line);
   text-underline-offset: 3px;
 }
-.lo-definition-preview .lo-term {
+:is(.lo-definition-preview, .lo-definitions-text) .lo-term {
   cursor: text;
 }

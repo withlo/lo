@@ -4,13 +4,21 @@
 // only once nothing it holds takes text: a comment box or a code view nested in it is a scope of
 // its own, so their fields don't count, but a field of its own does, and then it comes off.
 //
+// - `glossary`: a repo's glossary's list of terms, under its filter field.
 // - `noMatch`: Settings' "No settings match" state, with its Clear search, under the search field.
 // - `overview`: the overview's blocks, links and states; its code is a `file` view of its own.
 // - `recent`: Recent's list of pull requests, under its filter field.
 // - `threads`: the threads panel's list and its empty state, under the filter.
 // - `tree`: the file tree's rows, under its controls.
 
-export const FIELDLESS: readonly string[] = ['noMatch', 'overview', 'recent', 'threads', 'tree'];
+export const FIELDLESS: readonly string[] = [
+  'glossary',
+  'noMatch',
+  'overview',
+  'recent',
+  'threads',
+  'tree',
+];
 
 // The commands that run everywhere but in a field, which keeps their key, as one that edits text.
 //

@@ -6,6 +6,7 @@ import {
   emptyStore,
   fittedStoreText,
   parseStore,
+  removeTerm,
   sameDefinition,
   STORE_LIMITS,
   storeText,
@@ -239,6 +240,33 @@ describe('changing the store', () => {
     expect(suggestions).toHaveLength(STORE_LIMITS.suggestions);
     expect(suggestions[0]!.from).toBe(STORE_LIMITS.suggestions + 5);
     expect(parseStore(storeText(locked)).ok).toBe(true);
+  });
+
+  test('deletes a term with every name it goes by, and leaves the rest as they were', () => {
+    const store = read(FULL);
+    const base: EditBase = {
+      definition: 'The tokens a tenant has to spend.',
+      aliases: ['BUCKETS'],
+    };
+    const made = removeTerm(store, 'bucket', base);
+    if (made.kind !== 'deleted') throw new Error(`The delete came to ${made.kind}.`);
+    const without = made.store;
+    expect([...without.terms.keys()]).toEqual(['token']);
+    expect([...without.names]).toEqual([['token', 'token']]);
+    expect(storeText(read(storeText(without)))).toBe(storeText(without));
+    expect(storeText(store)).toBe(storeText(read(FULL)));
+    // One it doesn't hold, by its own key or an alias's, is gone already.
+    expect(removeTerm(store, 'tenant', base)).toEqual({ kind: 'same' });
+    expect(removeTerm(store, 'buckets', base)).toEqual({ kind: 'same' });
+  });
+
+  test('deletes nothing of a term changed since the delete started, and says what it is now', () => {
+    const store = read(FULL);
+    const bucket = store.terms.get('bucket');
+    const older: EditBase = { definition: 'The tokens a tenant has.', aliases: ['buckets'] };
+    expect(removeTerm(store, 'bucket', older)).toEqual({ kind: 'changed', term: bucket });
+    const fewer: EditBase = { definition: 'The tokens a tenant has to spend.', aliases: [] };
+    expect(removeTerm(store, 'bucket', fewer)).toEqual({ kind: 'changed', term: bucket });
   });
 
   test('suggests a change only to a locked term', () => {

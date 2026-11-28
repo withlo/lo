@@ -175,6 +175,11 @@ export interface OverviewTerms {
   readonly expanded?: ((key: string) => boolean) | undefined;
   /** What a term's row and its card's suggestions run. Without them, a row has no chevron. */
   readonly commands?: TermCommands | undefined;
+  /**
+   * What the Glossary section says after its terms, before the Ignored group: how many terms the
+   * repo's glossary holds, and the way to it.
+   */
+  readonly foot?: ReactNode;
 }
 
 /** What marks a term the reader can act on, in the text or as a glossary's row: its key. */

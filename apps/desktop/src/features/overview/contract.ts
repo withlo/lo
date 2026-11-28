@@ -201,10 +201,11 @@ export const storeFound = z.discriminatedUnion('kind', [
 export type StoreFound = z.output<typeof storeFound>;
 
 /**
- * A pull request's tab's repository's definitions, sent each time they change:
+ * A tab's repository's definitions, sent each time they change: a pull request's tab's, or a
+ * glossary's tab's:
  *
- * - `repository`: whose they are: the pull request's base repository, a fork's pull request's
- *   included;
+ * - `repository`: whose they are: a pull request's base repository, a fork's pull request's
+ *   included, or the glossary's;
  * - `found`: what `refs/lo/terms` held when main last read it;
  * - `saved`: whether that's what main kept from an earlier read, and GitHub hasn't said since;
  * - `checkedAt`: when GitHub last said what the ref holds, or null if it hasn't since Lo started;
@@ -213,9 +214,10 @@ export type StoreFound = z.output<typeof storeFound>;
  *   null until main has asked GitHub, which it does as it reads a commit of them, and without an
  *   account.
  *
- * Main reads them with the overview, while it has one to show, as the tab's account, in a turn
- * after the overview's read: every 5 minutes while the tab is on screen, and as it's shown if they
- * weren't read in the last 30 s.
+ * Main reads them as the tab's account: with a pull request's overview, while it has one to show,
+ * in a turn after the overview's read, and for a glossary's tab, in a turn ahead of reads in the
+ * background; every 5 minutes while the tab is on screen, and as it's shown if they weren't read in
+ * the last 30 s.
  */
 export const storeState = z.strictObject({
   id: tabId,
@@ -651,8 +653,8 @@ export const contract = defineContract('overview', {
      */
     layerLines: { input: byLayers, reply: reply<(string | null)[]>() },
     /**
-     * What main has of a pull request's tab's repository's definitions now, which `store` then
-     * keeps up to date.
+     * What main has of a pull request's or a glossary's tab's repository's definitions now, which
+     * `store` then keeps up to date.
      */
     currentStore: { input: byId, reply: reply<StoreState | undefined>() },
     /**
@@ -689,6 +691,29 @@ export const contract = defineContract('overview', {
       reply: reply<EditOutcome>(),
     },
     /**
+     * Deletes the term `key`, written `term`, from the tab's repository's definitions, with its
+     * other names, its suggestions and its earlier definitions, as the tab's account, where it's as
+     * `base` says it was as the delete started: written as an edit is, `saved` where it's gone
+     * already, `changed` with what it is now where it isn't. Refused as `refused` without an
+     * account.
+     */
+    deleteTerm: {
+      input: z.strictObject({
+        id: tabId,
+        key: z.string().min(1).max(TERM_TEXT),
+        term: z.string().min(1).max(TERM_TEXT),
+        base: editBase,
+      }),
+      reply: reply<EditOutcome>(),
+    },
+    /**
+     * Shows the glossary of tab `id`'s repository, as its account, in a tab of its own: from a pull
+     * request's tab, its base repository's, the one open for them, else a new one; from a
+     * glossary's tab, that one. Replies with the id of the tab that shows it. Refused as `refused`
+     * for a pull request's tab that acts as nobody.
+     */
+    showGlossary: { input: byId, reply: reply<string>() },
+    /**
      * Where the overview skill goes, for each coding agent, and whether it's there now, which the
      * `skill` topic then keeps up to date.
      */
@@ -708,7 +733,7 @@ export const contract = defineContract('overview', {
     state: overviewState,
     /** The overview of the stack a pull request's tab follows, each time it changes. */
     stackState: overviewState,
-    /** A pull request's tab's repository's definitions, each time what main has of them changes. */
+    /** A tab's repository's definitions, each time what main has of them changes. */
     store: storeState,
     /** Where the overview skill is, each time installing it changes that. */
     skill: skillState,

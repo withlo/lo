@@ -1,9 +1,9 @@
 /**
  * Changes to the repository's definitions, the store, each made as a new store: a term added, a
  * term's definition replaced, with the one it had kept first among its changes, a change suggested
- * for a locked term, and a person's edit of a term in Lo. And the store written as `terms.json`, as
- * {@link parseStore} reads it back. The workflow makes the first three when a pull request merges,
- * and Lo the last; nothing changes a store in place.
+ * for a locked term, and a person's edit of a term in Lo, or their deleting it. And the store
+ * written as `terms.json`, as {@link parseStore} reads it back. The workflow makes the first three
+ * when a pull request merges, and Lo the last two; nothing changes a store in place.
  */
 
 import { utf8Length } from './source.ts';
@@ -96,6 +96,29 @@ export function withSuggestion(store: Store, key: string, suggestion: Suggestion
     ].slice(0, STORE_LIMITS.suggestions),
   });
   return { ...store, terms };
+}
+
+/**
+ * What deleting a term came to: `deleted`, the store without it; `same`, where the store doesn't
+ * hold it, however it went; or `changed`, where it isn't as the delete started from it (another
+ * definition, or other forms), with what it is now.
+ */
+export type RemoveResult =
+  { kind: 'deleted'; store: Store } | { kind: 'same' } | { kind: 'changed'; term: StoreTerm };
+
+/**
+ * `store` without the term `key`, a term's key, and every name it goes by, its history and
+ * suggestions with it, where it's as `base` says it was as the delete started: a person's Delete
+ * term, in Lo. Else what it is now, so a change made since is never deleted unseen.
+ */
+export function removeTerm(store: Store, key: string, base: NonNullable<EditBase>): RemoveResult {
+  const current = store.terms.get(key);
+  if (!current) return { kind: 'same' };
+  if (!isAsBase(current, base)) return { kind: 'changed', term: current };
+  const terms = new Map(store.terms);
+  terms.delete(key);
+  const names = new Map([...store.names].filter(([, owner]) => owner !== key));
+  return { kind: 'deleted', store: { format: store.format, terms, names } };
 }
 
 function termOf(store: Store, key: string): StoreTerm {

@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import { readDraft, readTerms } from '../background/index.ts';
@@ -539,5 +540,32 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(TAB, 'bucket')).toBe('Reading the glossary…');
     terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
     expect(editRefusal(TAB, 'bucket')).toBe('This repo has no glossary');
+  });
+
+  it('in a glossary’s tab, acts as its account, which a term only an overview defines can’t join, nor a copy a failed read kept', () => {
+    const glossary: GlossaryTab = {
+      id: TAB.id,
+      kind: 'glossary',
+      owner: 'rozed-dev',
+      repo: 'e2e',
+      login: 'tess-okafor',
+    };
+    // Whoever a pull request's tab acts as, the glossary's tab acts as its own account.
+    acting(undefined);
+    expect(editRefusal(glossary, 'buckets')).toBe(true);
+    expect(editRefusal(glossary, 'quota')).toBe('Not in the glossary');
+    const known = terms.get(TAB.id);
+    if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+    terms.set(TAB.id, {
+      ...known,
+      problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },
+    });
+    expect(editRefusal(glossary, 'bucket')).toBe('Offline');
+    // A copy kept from before a read that failed for more than being offline isn't changed.
+    terms.set(TAB.id, { ...known, problem: { kind: 'failed', message: 'Not Found', retryAt: 5 } });
+    expect(editRefusal(glossary, 'bucket')).toBe('The glossary can’t be read');
+    terms.set(TAB.id, known);
+    expect(openEdit(glossary.id, 'bucket', 1_000, glossary.login)).toBe(true);
+    expect(open()).toMatchObject({ login: 'tess-okafor', key: 'bucket' });
   });
 });
