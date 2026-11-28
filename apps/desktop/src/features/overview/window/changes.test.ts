@@ -188,17 +188,22 @@ describe('a suggestion', () => {
 });
 
 describe('a change that failed', () => {
-  it('says so in a toast where the row isn’t on screen, with Try again', async () => {
+  it('says so in a toast where the row isn’t on screen, with Try again, but not where the term went', async () => {
     given(false);
     answer = () => Promise.resolve({ kind: 'changed', term: null });
     runChange(BUCKET, 'lock');
     await landed();
     expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
+    answer = () =>
+      Promise.resolve({ kind: 'failed', cause: { kind: 'offline' }, details: 'fetch failed' });
+    runChange(BUCKET, 'lock');
+    await landed();
     expect(said.notes).toEqual([
+      ['Couldn’t lock the term', TERM_DELETED, { details: undefined, action: undefined }],
       [
         'Couldn’t lock the term',
-        TERM_DELETED,
-        { details: undefined, action: { label: 'Try again', onClick: expect.any(Function) } },
+        expect.any(String),
+        { details: 'fetch failed', action: { label: 'Try again', onClick: expect.any(Function) } },
       ],
     ]);
   });
@@ -225,7 +230,7 @@ describe('a change that failed', () => {
       action: { label: 'Check again' },
     });
     expect(said.notes).toEqual([]);
-    failure?.action.run();
+    failure?.action?.run();
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
     await landed();
     expect(checked).toEqual(['c'.repeat(40)]);

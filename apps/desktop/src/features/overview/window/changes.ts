@@ -50,12 +50,16 @@ export const CHANGE_UNCONFIRMED: Readonly<Record<Kind, string>> = {
 export const TERM_DELETED = 'This term was deleted elsewhere.';
 export const SUGGESTION_GONE = 'This suggestion was accepted or dismissed elsewhere.';
 
-/** A change that failed, under its term's row: what failed, why, and the one thing to do. */
+/**
+ * A change that failed, under its term's row: what failed, why, and the one thing to do, if there's
+ * one: none where the term or the suggestion went meanwhile, which trying again can't change.
+ */
 export interface ChangeFailure {
   readonly title: string;
   readonly reason: string | undefined;
   readonly details: string | undefined;
-  readonly action: { readonly label: 'Try again' | 'Check again'; readonly run: () => void };
+  readonly action:
+    { readonly label: 'Try again' | 'Check again'; readonly run: () => void } | undefined;
 }
 
 /** The failures shown under rows, by the tab and the term's key (`workKey`). */
@@ -201,13 +205,13 @@ function settle(
   outcome: EditOutcome,
 ): void {
   const again = () => void send(tab, key, term, change);
-  const failed = (reason: string | undefined, details: string | null | undefined) => {
+  const failed = (reason: string | undefined, details: string | null | undefined, retry = true) => {
     setWorking(tab, key, undefined);
     show(tab, key, {
       title: CHANGE_FAILED[change.kind],
       reason,
       details: details ?? undefined,
-      action: { label: 'Try again', run: again },
+      action: retry ? { label: 'Try again', run: again } : undefined,
     });
   };
   switch (outcome.kind) {
@@ -215,7 +219,7 @@ function settle(
       untilShown(tab, key, change);
       return;
     case 'changed':
-      failed(outcome.term === null ? TERM_DELETED : SUGGESTION_GONE, null);
+      failed(outcome.term === null ? TERM_DELETED : SUGGESTION_GONE, null, false);
       return;
     case 'refused': {
       const known = terms.get(tab);
@@ -323,9 +327,10 @@ function show(tab: string, key: string, failure: ChangeFailure): void {
     setFailure(tab, key, failure);
     return;
   }
+  const { action } = failure;
   notify(failure.title, failure.reason ?? '', {
     details: failure.details,
-    action: { label: failure.action.label, onClick: failure.action.run },
+    action: action && { label: action.label, onClick: action.run },
   });
 }
 

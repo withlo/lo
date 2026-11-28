@@ -141,7 +141,7 @@ function shownWith(
             title={failure.title}
             reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
             details={failure.details}
-            action={{ label: failure.action.label, onClick: failure.action.run }}
+            action={failure.action && { label: failure.action.label, onClick: failure.action.run }}
           />
         )
       );
