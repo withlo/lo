@@ -62,7 +62,7 @@ function Problems() {
 export function matches(row: RowAbout, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const text = [row.label, row.description, row.settingKey ?? '', ...(row.words?.() ?? [])]
+  const text = [row.label, row.description ?? '', row.settingKey ?? '', ...(row.words?.() ?? [])]
     .join('\n')
     .toLowerCase();
   return words.every((word) => text.includes(word));

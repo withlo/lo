@@ -10,6 +10,39 @@ This file covers every string a person reads: the window, the menus and the syst
 - **Each pair** is a string Lo shipped and its rewrite, with the file it came from. Paths start at
   `apps/desktop/src/features/` unless they start with `packages/`.
 
+## Cut first
+
+Most copy that reads badly shouldn’t be on the screen at all, and better words only make the wrong
+string read well. So before a string’s words, ask whether it should be there. Read it beside what’s
+on screen with it, the label, the value and the button: what it repeats shows only there. Ask these
+in order, and stop at the first that cuts it.
+
+1. **Does the reader need it?** Only what the reader needs for what they’re doing reaches the
+   screen. Notes for the people who build Lo, open design questions, demo controls and marks for
+   sample data stay in the code and its docs. A blocker, an approval or a piece of evidence stays
+   when it changes what the reader does.
+2. **Does it need to exist?** A line earns its place only when what it sits beside means nothing
+   without it. Where the label, the options or the value already say it, it goes. A unit on a bare
+   value stays: a bare “30” needs its “s”.
+3. **Does it answer a worry the reader never had?** A line that rules out a failure, such as a bug
+   that was fixed, goes. So does one that defends how Lo is built (“so pull requests open fast”), or
+   hedges about something that works.
+4. **Cut what failed, and keep the rest.** Cut whole clauses, not words. If nothing is left, delete
+   the element: the line, the empty prop, the paragraph. Never leave a stub.
+
+What stays:
+
+- **A consequence, at the moment of choosing:** “They aren’t sandboxed.” Keep the consequence and
+  cut the permission slip, a line on when the reader may press a button they can already see: “Trust
+  only repos whose code you’d run.”
+- **A fact the reader can’t see,** of scope or of what happens by itself: “Each downloads the first
+  time a language server needs it.”
+- **What an empty list means,** and what to do: “Pull requests you open are listed here.”
+- **The unit, scale or format** of a bare value: the “%” after Zoom’s 100.
+
+A string that matters only in a rare state shows in that state, not on the page all the time. The
+rules and shapes below then word what’s left.
+
 ## Rules
 
 1. **The thing is the subject, not Lo.** “Couldn’t send the comment”, not “Lo couldn’t send your
@@ -18,7 +51,8 @@ This file covers every string a person reads: the window, the menus and the syst
    version’s name starts a string with “Lo”. Say “you” only where a line is unclear without it:
    “Offline”, not “You’re offline”. Never “we” or “I”.
 2. **One fact, one action.** A title says what happened. A reason follows only if it changes what
-   the reader does. The button is the next step. Nothing restates the title.
+   the reader does. The button is the next step. Nothing restates the title, or what sits beside it:
+   a label, a value, another line.
 3. **The reader’s words.** Where [Terms](#terms) names a thing, use its word. No refs, job names,
    status codes, milliseconds or names from the code. GitHub’s and Git’s own text sits behind
    Details.
@@ -33,7 +67,8 @@ This file covers every string a person reads: the window, the menus and the syst
      fact: “Merge not confirmed”.
    - Reassurance: “Nothing was sent”, “You can close this”, “Your browser stays the default”.
    - Narration: “Lo keeps”, “tries again by itself”, “the tab shows how it ends”. Don’t announce
-     what happens by itself. Show the state on the thing.
+     what the reader will see happen: show the state on the thing. A fact they can’t see stays, even
+     of what happens by itself: “Each downloads the first time a language server needs it.”
 6. **One word per thing.** An action keeps its name from command to button to result: “Merge #264”,
    “Merging…”, “Merged #264”.
 
@@ -346,6 +381,8 @@ the commands ([README](README.md#empty-states)).
 
 - **Offer the action here.** Never say where else it lives: “from the status bar”, “in the command
   palette”.
+- **No line that the row above says.** A list in a Settings row is described by the row: its empty
+  state is the title alone.
 - **A filter with nothing left:** “No matches”, with “Clear filter”. A search names what was typed:
   No commands match “queue”
 - **Never:** “Nothing to show yet”, a paragraph on what the feature is.
@@ -397,15 +434,17 @@ carries a risk.
   only after success, “Back” only to an earlier step.
 - **While it works,** the primary shows progress: “Merging…”. If it fails, an error sits above the
   buttons and the primary reads “Try again”.
+- **The body is the consequence,** never advice on when to press: “Trust only repos whose code you’d
+  run” goes.
 - **Never:** “Are you sure”, “Yes”, “No”, “OK”, what won’t happen, how to close the dialog.
 
 `code/main/confirm.ts`:
 
-|         | Before                                                                                                                                                                                                                                                               | After                                                                                                              |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Title   | Trust rozed-dev/e2e?                                                                                                                                                                                                                                                 | Trust rozed-dev/e2e?                                                                                               |
-| Body    | Lo will check out its pull requests and run language servers on them. The servers read its code and settings. Lo limits what they run, but they aren’t sandboxed. The repo’s settings can still steer them. A file that exploits a bug in one could run code as you. | Language servers read this repo’s code and settings. They aren’t sandboxed. Trust only repos whose code you’d run. |
-| Buttons | Trust · Cancel                                                                                                                                                                                                                                                       | Trust repo · Cancel                                                                                                |
+|         | Before                                                                                                                                                                                                                                                               | After                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Title   | Trust rozed-dev/e2e?                                                                                                                                                                                                                                                 | Trust rozed-dev/e2e?                                                        |
+| Body    | Lo will check out its pull requests and run language servers on them. The servers read its code and settings. Lo limits what they run, but they aren’t sandboxed. The repo’s settings can still steer them. A file that exploits a bug in one could run code as you. | Language servers read this repo’s code and settings. They aren’t sandboxed. |
+| Buttons | Trust · Cancel                                                                                                                                                                                                                                                       | Trust repo · Cancel                                                         |
 
 ### Refusal
 
@@ -497,14 +536,16 @@ One label per command, the same everywhere. Only a control on the thing may fill
 
 ### Setting description
 
-One row in Settings: a label, a description and a control.
+One row in Settings: a label and a control, and a description only where they need one.
 
-| Part        | Limit                                                        | Example                            |
-| ----------- | ------------------------------------------------------------ | ---------------------------------- |
-| Label       | Four words: the thing set. A switch reads true when it’s on. | Check for updates automatically    |
-| Description | One line: what it changes that the label doesn’t say.        | Checks at startup, then every 6 h. |
-| Options     | One or two words each, and not repeated in the description.  | Dark · Light · System              |
+| Part        | Limit                                                                                    | Example                            |
+| ----------- | ---------------------------------------------------------------------------------------- | ---------------------------------- |
+| Label       | Four words: the thing set. A switch reads true when it’s on.                             | Check for updates automatically    |
+| Description | One line, optional: what it changes that the label, the options and the value don’t say. | Checks at startup, then every 6 h. |
+| Options     | One or two words each, and not repeated in the description.                              | Dark · Light · System              |
 
+- **No description** where it would say the label again: Theme beside Dark · Light · System, Zoom
+  beside its percentage.
 - **A group’s name** is one or two words: Appearance, Pull requests.
 - **An offer’s switch** names what’s offered: “Offer GitHub stacks”. Its row turns back on what
   “Dismiss for all stacks” turned off.
@@ -523,32 +564,31 @@ One row in Settings: a label, a description and a control.
 One screen of the welcome, with one job: sign in, choose the look, choose keys, learn what an
 overview is, set up, open a pull request.
 
-| Part    | Limit                                                                                              | Example                                           |
-| ------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Heading | Six words, no full stop: the step’s job. The first step’s says what Lo is for.                     | Review pull requests from the keyboard            |
-| Line    | One: what the reader gets, or where to change it later. Two on a step that explains a part of Lo.  | Each of these is also in Settings › Integrations. |
-| Row     | A label of six words, one line and one button. Once it’s done, its state takes the button’s place. | Overview skill · “Install”, then “Installed”      |
-| Buttons | “Continue” and “Skip” on every step, and “Back” from the second step on. Only these words.         | Continue                                          |
+| Part    | Limit                                                                                                          | Example                                      |
+| ------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Heading | Six words, no full stop: the step’s job. The first step’s says what Lo is for.                                 | Review pull requests from the keyboard       |
+| Line    | One, optional: a fact the step’s heading, rows and cards don’t show. Two on a step that explains a part of Lo. | Single keys and the mouse work with both.    |
+| Row     | A label of six words, one line and one button. Once it’s done, its state takes the button’s place.             | Overview skill · “Install”, then “Installed” |
+| Buttons | “Continue” and “Skip” on every step, and “Back” from the second step on. Only these words.                     | Continue                                     |
 
 - **Continue** goes to the next step with what’s set. **Skip** leaves the welcome from any step.
   **Back** goes to the step before.
 - **The last step** has “Done” in place of Continue, and no Skip.
 - **A step’s own action** is its command, by its label: “Sign in with GitHub…”.
 - **A choice’s cards** are named like options: “Standard”, “Vim keys”.
-- **A choice names its place:** the path, alone, at the end of its group’s label (“Settings › Pull
-  requests”), or in the step’s line where the step has one choice (“Also in Settings › Keyboard.”).
 - **A card has a line only for what its picture can’t show,** such as what a click does.
 - **A step that’s done says so in place:** “Signed in as ravi-k”, “Installed”.
 - **Progress** has no words on screen. To a screen reader it’s “Step 2 of 6”.
 - **Never:** “Welcome!”, “Let’s get started”, “You’re all set”, “Next”, “Not now”, “Later”,
-  “optional”, “if you like”, a list of features, what Lo will do later.
+  “optional”, “if you like”, a list of features, what Lo will do later, where else a choice lives
+  (“Also in Settings › Keyboard”), when a choice takes effect.
 
 `welcome/window/Account.tsx` and `welcome/window/Setup.tsx`:
 
 |         | Before                                                                                                                        | After                                                                                             |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Heading | Review pull requests from the keyboard.                                                                                       | Review pull requests from the keyboard                                                            |
-| Line    | Lo reads whole stacks, shows the overviews your coding agent writes, and has a key for every action.                          | Every action has a key.                                                                           |
+| Line    | Lo reads whole stacks, shows the overviews your coding agent writes, and has a key for every action.                          | None. The heading says it.                                                                        |
 | Row     | Send PR links to Lo · Lets a link router such as Finicky hand GitHub PR links to Lo. Your browser stays the default. · Set up | Send pull request links to Lo · Pull request links clicked in other apps open in Lo. · Show rules |
 
 ### Result
@@ -653,7 +693,8 @@ Never “new 12”, “old 3” or “L12”. A path with its line, `src/utils.t
 
 ## Before and after
 
-More pairs, by the rule each one shows.
+More pairs, by the rule each one shows. A list of changes gives each as `file:line`, before → after
+or “Cut”, and the question or rule it failed.
 
 **Steps are a list.** `welcome/window/routers.ts`
 
@@ -703,32 +744,67 @@ More pairs, by the rule each one shows.
 
 The short ones:
 
-| File                            | Before                                                                 | After                                        |
-| ------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------- |
-| `merge/window/MergeConfirm.tsx` | Lo deletes no branches; the repo’s own setting applies.                | Cut. It says what won’t happen.              |
-| `merge/window/MergeConfirm.tsx` | Checking #264 with GitHub before it’s sent. Cancel stops it.           | Checking…                                    |
-| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                  | No message. Back is dimmed.                  |
-| `comments/window/writing.ts`    | Offline. Lo keeps this as a draft until you send it.                   | Offline                                      |
-| `comments/window/writing.ts`    | Suggestions work on the new side only, since GitHub applies them there | New side only                                |
-| `updates/window/Offer.tsx`      | Lo 0.2.0 is out                                                        | Lo 0.2.0 is available                        |
-| `updates/window/Offer.tsx`      | Install                                                                | Update                                       |
-| `settings/window/Cache.tsx`     | Clear the cache                                                        | Clear cache                                  |
-| `settings/keys.ts`              | Open Settings                                                          | Settings                                     |
-| `comments/keys.ts`              | Resolve or unresolve the thread                                        | Resolve thread, then Unresolve thread        |
-| `merge/keys.ts`                 | Turn auto-merge on or off                                              | Turn on auto-merge, then Turn off auto-merge |
-| `comments/keys.ts`              | Load the newer push                                                    | Show r5                                      |
-| `merge/keys.ts`                 | Next unresolved conversation                                           | Next unresolved thread                       |
-| `code/keys.ts`                  | Trust this PR…                                                         | Trust pull request…                          |
-| `open/keys.ts`                  | Review a pull request                                                  | Open pull request…                           |
-| `open/keys.ts`                  | Open the link on the clipboard                                         | Paste link                                   |
-| `stacks/window/Stack.tsx`       | Make this a GitHub stack…                                              | Convert to GitHub stack…                     |
-| `queue/window/acting.ts`        | Take #264 out of the merge queue for main?                             | Remove #264 from merge queue?                |
-| `queue/window/rows.ts`          | 1 h 5 min                                                              | 1 h                                          |
+| File                            | Before                                                                                 | After                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `merge/window/MergeConfirm.tsx` | Lo deletes no branches; the repo’s own setting applies.                                | Cut. It says what won’t happen.                                |
+| `merge/window/MergeConfirm.tsx` | Checking #264 with GitHub before it’s sent. Cancel stops it.                           | Checking…                                                      |
+| `app/settings.ts`               | Zoom · The size of everything in the window.                                           | Cut. The label and its percentage say it.                      |
+| `settings/window/Cache.tsx`     | Local copies of repos and data saved from GitHub, so pull requests open fast.          | Local copies of repos and data saved from GitHub.              |
+| `code/window/Running.tsx`       | No language servers running · Language servers for open pull requests are listed here. | No language servers running. The row above says what’s listed. |
+| `keys/window/index.ts`          | A toast titled “Back”: There's nowhere to go back to.                                  | No message. Back is dimmed.                                    |
+| `comments/window/writing.ts`    | Offline. Lo keeps this as a draft until you send it.                                   | Offline                                                        |
+| `comments/window/writing.ts`    | Suggestions work on the new side only, since GitHub applies them there                 | New side only                                                  |
+| `updates/window/Offer.tsx`      | Lo 0.2.0 is out                                                                        | Lo 0.2.0 is available                                          |
+| `updates/window/Offer.tsx`      | Install                                                                                | Update                                                         |
+| `settings/window/Cache.tsx`     | Clear the cache                                                                        | Clear cache                                                    |
+| `settings/keys.ts`              | Open Settings                                                                          | Settings                                                       |
+| `comments/keys.ts`              | Resolve or unresolve the thread                                                        | Resolve thread, then Unresolve thread                          |
+| `merge/keys.ts`                 | Turn auto-merge on or off                                                              | Turn on auto-merge, then Turn off auto-merge                   |
+| `comments/keys.ts`              | Load the newer push                                                                    | Show r5                                                        |
+| `merge/keys.ts`                 | Next unresolved conversation                                                           | Next unresolved thread                                         |
+| `code/keys.ts`                  | Trust this PR…                                                                         | Trust pull request…                                            |
+| `open/keys.ts`                  | Review a pull request                                                                  | Open pull request…                                             |
+| `open/keys.ts`                  | Open the link on the clipboard                                                         | Paste link                                                     |
+| `stacks/window/Stack.tsx`       | Make this a GitHub stack…                                                              | Convert to GitHub stack…                                       |
+| `queue/window/acting.ts`        | Take #264 out of the merge queue for main?                                             | Remove #264 from merge queue?                                  |
+| `queue/window/rows.ts`          | 1 h 5 min                                                                              | 1 h                                                            |
 
 ## Before a string ships
 
-1. Lo does nothing in it. It starts with “Lo” only to name a version.
-2. Where Terms names the thing, it uses that row’s Write word and none of that row’s Never words.
-3. It fits its shape’s limits.
-4. Nothing is said twice, hedged or reassured.
-5. It has no straight quote, no three dots, no semicolon and no bracket.
+1. It got past [Cut first](#cut-first): the reader needs it, nothing beside it says it already, and
+   it answers no worry the reader didn’t have.
+2. Lo does nothing in it. It starts with “Lo” only to name a version.
+3. Where Terms names the thing, it uses that row’s Write word and none of that row’s Never words.
+4. It fits its shape’s limits.
+5. Nothing is said twice, hedged or reassured.
+6. It has no straight quote, no three dots, no semicolon and no bracket.
+
+## Sources
+
+[Cut first](#cut-first), and reading a string beside what’s on screen with it, take their questions
+and some of their wording from the clean-copy skill in
+[petekp/claude-code-setup](https://github.com/petekp/claude-code-setup), under the MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2024 Pete Petrash
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

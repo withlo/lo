@@ -387,7 +387,8 @@ describe('when it opens', () => {
     expect(onScreen().querySelector('h1')?.textContent).toBe(
       'Review pull requests from the keyboard',
     );
-    expect(onScreen().textContent).toContain('Every action has a key.');
+    // The heading says what Lo is for, with no line under it.
+    expect(onScreen().querySelector('h1 + p')).toBeNull();
     expect(shown.under.hasAttribute('inert')).toBe(true);
     expect(welcomeStore.getState().shown).toBe(true);
   });
@@ -552,6 +553,9 @@ describe('walking it', () => {
   it('ends with Done, and no Skip, on the last step', async () => {
     const { bridge } = await first();
     await goTo('open');
+    // Its heading has no line: the field, its buttons and the sample say what to do.
+    expect(onScreen().querySelector('h1')?.textContent).toBe('Open a pull request');
+    expect(onScreen().querySelector('h1')?.parentElement?.nextElementSibling).toBeNull();
     expect(button('Skip').disabled).toBe(true);
     click(button('Done'));
     await settle();
@@ -805,11 +809,13 @@ const threadsDefault = THREADS[threadsFallback];
 const threadsOther = threadsFallback === 'beside' ? 'between' : 'beside';
 
 describe('the look step', () => {
-  it('offers the theme, the diff’s layout and how threads show as cards, named by their settings, with their places', async () => {
+  it('offers the theme, the diff’s layout and how threads show as cards, named by their settings', async () => {
     await first();
     await goTo('look');
-    expect(onScreen().querySelector('h1')?.textContent).toBe('Choose how Lo looks');
-    expect(onScreen().textContent).toContain('Each choice takes effect at once.');
+    const heading = onScreen().querySelector('h1');
+    expect(heading?.textContent).toBe('Choose how Lo looks');
+    // No line under the heading: the cards say it all.
+    expect(heading?.parentElement?.nextElementSibling).toBeNull();
     // Nothing on file: each setting's default is chosen.
     expect(groups()).toEqual([
       { name: 'Theme', cards: ['Dark', 'Light', 'System'], chosen: 'System' },
@@ -820,8 +826,8 @@ describe('the look step', () => {
         chosen: threadsDefault,
       },
     ]);
-    expect(onScreen().textContent).toContain('Settings › Appearance');
-    expect(onScreen().textContent).toContain('Settings › Pull requests');
+    // Nor where else each is set.
+    expect(onScreen().textContent).not.toContain('Settings ›');
     // Each card has its picture, which a screen reader skips.
     const pictures = onScreen().querySelectorAll('[role="radio"] [aria-hidden="true"].rounded-sm');
     expect(pictures).toHaveLength(7);
@@ -940,6 +946,10 @@ describe('the keys step', () => {
     const cards = [...onScreen().querySelectorAll('[role="radio"]')];
     expect(cards.map((card) => card.textContent.slice(0, 8))).toEqual(['Standard', 'Vim keys']);
     expect(cards.map((card) => card.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    // Its line is what the cards can't show, and not where else it's set.
+    expect(onScreen().querySelector('h1')?.parentElement?.nextElementSibling?.textContent).toBe(
+      'Single keys and the mouse work with both.',
+    );
   });
 
   it('keeps the last card pressed while the setting is being written, and writes each in turn', async () => {
@@ -1030,7 +1040,7 @@ describe('the overviews step', () => {
     const said = heading?.parentElement?.nextElementSibling;
     expect(said?.textContent).toBe(
       'A document that comes with a pull request. It says what changed and where to look.' +
-        'A coding agent writes it. The overview skill teaches Claude Code and Codex how.',
+        'A coding agent writes it.',
     );
     expect(said?.querySelectorAll('br')).toHaveLength(1);
     // The example: heard as what it shows, and nothing in it reached.
@@ -1059,9 +1069,9 @@ describe('the overviews step', () => {
         (row) => row.querySelector('.text-ui-strong')?.textContent,
       ),
     ).toEqual(['Show overviews', 'Open pull requests on']);
-    expect(list?.nextElementSibling?.textContent).toBe(
-      'Both are also in Settings › Pull requests.',
-    );
+    // Nothing after them, such as where else they're set.
+    expect(list?.nextElementSibling).toBeNull();
+    expect(onScreen().textContent).not.toContain('Settings ›');
     expect(bridge.calls.some(([channel]) => channel === 'settings.set')).toBe(false);
   });
 });
@@ -1076,7 +1086,9 @@ describe('the set-up step', () => {
       'Send pull request links to Lo',
     ]);
     expect(rows[0]?.textContent).toContain('Opens a pull request from a terminal with lo <link>.');
-    expect(onScreen().textContent).toContain('Each of these is also in Settings › Integrations.');
+    // The heading has no line: the rows say what each is.
+    expect(onScreen().querySelector('h1')?.parentElement?.nextElementSibling).toBeNull();
+    expect(onScreen().textContent).not.toContain('Settings ›');
   });
 
   it('installs the lo command through the open feature, and says so where the button was', async () => {

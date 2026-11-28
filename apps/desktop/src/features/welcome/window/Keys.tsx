@@ -366,10 +366,7 @@ export function KeysStep(): ReactNode {
   const chosen = typeof pressed === 'boolean' ? pressed : vim;
   return (
     <>
-      <StepHeading
-        title="Choose your keys"
-        line="Single keys and the mouse work with both. Also in Settings › Keyboard."
-      />
+      <StepHeading title="Choose your keys" line="Single keys and the mouse work with both." />
       <Choices
         label="Keys"
         items={EDITING}

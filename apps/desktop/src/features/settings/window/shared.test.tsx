@@ -174,13 +174,13 @@ describe('changeSetting', () => {
 });
 
 /** Defining the row test.version with `description` as its line. */
-const versionRow = (description: string) => () =>
+const versionRow = (description?: string) => () =>
   defineRow({
     id: 'test.version',
     group: 'about',
     order: 1,
     label: 'Lo',
-    description,
+    ...(description === undefined ? {} : { description }),
     render: () => 'a',
   });
 
@@ -225,12 +225,14 @@ describe('settingRow and defineRow', () => {
     expect(() => settingRow(name, { order: 1 })).toThrow('needs a control of its own');
   });
 
-  it('refuse a row with no line, one past 90 characters, or one without a full stop', () => {
+  it('refuse an empty line, one past 90 characters, or one without a full stop, and take none', () => {
     const said = 'The description of the row test.version is one line of 90 characters at most';
     expect(versionRow('')).toThrow(said);
     expect(versionRow(`${'x'.repeat(90)}.`)).toThrow(said);
     expect(versionRow('No full stop')).toThrow(said);
     expect(versionRow('The version in use.')).not.toThrow();
+    // A row whose label and control say it all has no line.
+    expect(versionRow()).not.toThrow();
   });
 });
 
@@ -342,11 +344,10 @@ describe('choiceOf and useChoice', () => {
     );
   }
 
-  it('say what the setting says of itself: its key, label, options and place in Settings', () => {
+  it('say what the setting says of itself: its key, label and options', () => {
     expect(choice).toMatchObject({
       key: 'diff.layout',
       label: 'Diff layout',
-      place: 'Settings › Pull requests',
       options: [
         { value: 'split', label: 'Side by side' },
         { value: 'inline', label: 'Inline' },

@@ -1,7 +1,6 @@
 // The welcome's second step: how Lo looks, chosen by looking. Each setting is a group of cards, a
-// picture of each option over its name, named by the setting's own label, with its place in
-// Settings at the end of the label's row. A press writes the setting at once, and the window
-// follows it, so Continue writes nothing.
+// picture of each option over its name, named by the setting's own label. A press writes the
+// setting at once, and the window follows it, so Continue writes nothing.
 
 import {
   Choices,
@@ -22,7 +21,7 @@ import { StepHeading } from './Heading.tsx';
 import { welcomeStore } from './store.ts';
 
 /**
- * A setting's group of cards: its label and its place in Settings, then a card for each option,
+ * A setting's group of cards: its label, then a card for each option,
  * with `picture` drawing what it looks like, and its line where the feature gave it one. It shows
  * the card last pressed while the setting is being written, then what's on file, and under it the
  * `Problem` its row in Settings shows when the file refused it.
@@ -54,10 +53,7 @@ function Group<T extends string>({
         // at once and `⏎` goes on.
         {...(first ? { 'data-welcome-focus': true } : {})}
       >
-        <div className="flex items-baseline justify-between gap-16">
-          <span className="text-fg text-ui-strong">{choice.label}</span>
-          <span className="text-fg-muted text-small">{choice.place}</span>
-        </div>
+        <span className="text-fg text-ui-strong">{choice.label}</span>
         <Choices
           across
           label={choice.label}
@@ -76,7 +72,7 @@ function Group<T extends string>({
 export function LookStep(): ReactNode {
   return (
     <>
-      <StepHeading title="Choose how Lo looks" line="Each choice takes effect at once." />
+      <StepHeading title="Choose how Lo looks" />
       <div className="flex flex-col gap-16">
         <Group first choice={themeChoice} picture={(theme) => <ThemePicture theme={theme} />} />
         <Group choice={layoutChoice} picture={(layout) => <LayoutPicture layout={layout} />} />

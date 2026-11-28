@@ -7,12 +7,12 @@
 import { Problem, SettingsList, ToolchainList } from '@lo/ui';
 import { useEffect, useState } from 'react';
 
-import { defineRow } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords } from '../../settings/window/shared.ts';
 import type { Toolchain } from '../contract.ts';
 import { main } from './main.ts';
 import { notRemoved, rowsOf } from './rows.ts';
 
-function Toolchains({ label, description }: { label: string; description: string }) {
+function Toolchains({ label, description }: RowWords) {
   const [listed, setListed] = useState<readonly Toolchain[]>();
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const [failed, setFailed] = useState<{ id: string; why: string }>();

@@ -6,7 +6,7 @@ import { Button, Setting, SettingsCommand, SetupItem, SetupList } from '@lo/ui';
 import { useEffect, useId, type ReactNode } from 'react';
 
 import { Slot } from '../../../window/slots.tsx';
-import { defineRow } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords } from '../../settings/window/shared.ts';
 import {
   findCommand,
   installCommand,
@@ -74,13 +74,7 @@ export function LinksStep() {
   );
 }
 
-/** A row of Settings: its label and line, as `defineRow` gives them. */
-interface RowProps {
-  label: string;
-  description: string;
-}
-
-function Links({ label, description }: RowProps) {
+function Links({ label, description }: RowWords) {
   return (
     <Setting label={label} description={description}>
       <Button onClick={showRules}>Show rules</Button>
@@ -88,7 +82,7 @@ function Links({ label, description }: RowProps) {
   );
 }
 
-function Welcome({ label, description }: RowProps) {
+function Welcome({ label, description }: RowWords) {
   return (
     <Setting label={label} description={description}>
       <SettingsCommand command="welcome.show">Show</SettingsCommand>
@@ -115,7 +109,6 @@ export const WelcomeRow = defineRow({
   // After the version (10) and automatic checks (20), before the licenses (40).
   order: 30,
   label: 'Welcome to Lo',
-  description: 'Opens the welcome again, at its first step.',
   words: () => ['welcome', 'set up', 'tour', 'start'],
   render: Welcome,
 });
@@ -124,11 +117,7 @@ export function SetupStep(): ReactNode {
   const heading = useId();
   return (
     <>
-      <StepHeading
-        id={heading}
-        title="Use Lo with your other tools"
-        line="Each of these is also in Settings › Integrations."
-      />
+      <StepHeading id={heading} title="Use Lo with your other tools" />
       <SetupList labelledBy={heading}>
         <Slot slot={setup} props={{}} />
       </SetupList>

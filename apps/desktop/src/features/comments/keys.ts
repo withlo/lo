@@ -168,7 +168,7 @@ export default defineCommands(
      */
     openThread: {
       label: 'Show thread',
-      description: 'Opens the thread on the cursor’s line and moves into it.',
+      description: 'The thread on the cursor’s line.',
       control: 'the marker beside a thread’s lines',
       group: 'Comments',
       keys: ['enter'],

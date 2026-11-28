@@ -281,7 +281,7 @@ test('rules Lo doesn’t check, and a block it may not see all of, are said and 
     ],
   });
   expect(rows.map((row) => [row.title, row.detail])).toEqual([
-    ['Blocked by GitHub', 'GitHub gives no reason.'],
+    ['Blocked by GitHub', undefined],
     ['Commits must be signed', 'Not checked.'],
     ['e4/gated is locked', 'Not checked.'],
     ['Another rule on e4/gated', 'Not checked.'],

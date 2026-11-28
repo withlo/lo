@@ -6,7 +6,7 @@ import { ago, Button, Problem, Setting, SettingsCommand } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { defineRow, settingRow } from '../../settings/window/shared.ts';
+import { defineRow, type RowWords, settingRow } from '../../settings/window/shared.ts';
 import type { UpdateState } from '../contract.ts';
 import { check as checkSetting } from '../settings.ts';
 import { check, checkWay } from './actions.ts';
@@ -192,10 +192,10 @@ function BuildLabel({ build }: { build: Build }) {
 }
 
 /**
- * This Lo's version, with what names its build beside it, and its line, with the button that asks
- * GitHub for a newer one.
+ * This Lo's version, with what names its build beside it, and the button that asks GitHub for a
+ * newer one. What a check found shows under it.
  */
-function Version({ description }: { label: string; description: string }) {
+function Version({ description }: RowWords) {
   const version = useStore(updatesStore, (state) => state.version);
   const build = useStore(updatesStore, (state) => state.build);
   const checking = useStore(updatesStore, (state) => state.checking);
@@ -243,7 +243,6 @@ export default [
     group: 'about',
     order: 10,
     label: 'Lo',
-    description: 'The version in use, and any update available.',
     words: () => [
       'version',
       'updates',
