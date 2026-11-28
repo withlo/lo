@@ -33,6 +33,7 @@ import {
   PATH_LIMIT,
   STORE_BYTES,
   TERM_TEXT,
+  termChange,
   type Entry,
   type TermNow,
 } from './contract.ts';
@@ -187,6 +188,36 @@ export const editInput = z.strictObject({
 });
 export type EditInput = z.output<typeof editInput>;
 
+/** What `overview.change` takes: `terms.json` as main read it, and the change to the term `key`. */
+export const changeInput = z.strictObject({
+  bytes: byteArray(STORE_BYTES),
+  key: z.string().min(1).max(TERM_TEXT),
+  change: termChange,
+  /** The account it's by. */
+  login,
+  /** When, as an RFC 3339 time in UTC, to the second. */
+  at: z.string().max(40),
+});
+export type ChangeInput = z.output<typeof changeInput>;
+
+/**
+ * What `overview.remove` takes: `terms.json` as main read it, the key of the term to delete, and
+ * the term as the delete started from it.
+ */
+export const removeInput = z.strictObject({
+  bytes: byteArray(STORE_BYTES),
+  key: z.string().min(1).max(TERM_TEXT),
+  base: editBase,
+});
+export type RemoveInput = z.output<typeof removeInput>;
+
+/**
+ * What deleting a term from `terms.json` came to, as making an edit can, but never `refused`: and
+ * `changed` always with what the term is now, since one deleted already is `same`.
+ */
+export type Removed =
+  Exclude<EditMade, { kind: 'changed' | 'refused' }> | { kind: 'changed'; term: TermNow };
+
 /**
  * What making an edit in `terms.json` came to: `edited`, the file with it, within the store's size,
  * which reads back as the store; `same`, where it holds the edit already; `changed`, where the term
@@ -251,6 +282,23 @@ export const contract = defineJobs('overview', {
   edit: {
     input: editInput,
     reply: reply<EditMade>(),
+  },
+  /**
+   * Makes a change to a term in `terms.json`, as main read it, for main to write, as `edit` makes an
+   * edit: `changed` where the term, or the suggestion it accepts, is gone.
+   */
+  change: {
+    input: changeInput,
+    reply: reply<EditMade>(),
+  },
+  /**
+   * Deletes a term from `terms.json`, as main read it, for main to write: `same` where it holds no
+   * such term, as one deleted already; where it isn't as the delete started from it, what it is
+   * now.
+   */
+  remove: {
+    input: removeInput,
+    reply: reply<Removed>(),
   },
 });
 

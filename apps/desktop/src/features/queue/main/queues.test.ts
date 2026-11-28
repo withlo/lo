@@ -6,7 +6,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AccountState, GithubEvent } from '../../accounts/service.ts';
-import type { Acting, Opening, QueueOpening, QueueTab, Tab, Tabs } from '../../tab/contract.ts';
+import type {
+  Acting,
+  GlossaryOpening,
+  Opening,
+  QueueOpening,
+  QueueTab,
+  Tab,
+  Tabs,
+} from '../../tab/contract.ts';
 import { Queues, type QueuesOptions, type TabSource } from './queues.ts';
 
 beforeEach(() => {
@@ -49,7 +57,7 @@ function harness(pulls: Readonly<Record<string, Acting | undefined>> = {}) {
   let accounts = [account('tess-okafor'), account('rozed-bot')];
   /** While checks are held, each read of the accounts answers only when `answer` says. */
   const checks = { held: false, waiting: [] as (() => void)[] };
-  const opened: [Opening | QueueOpening, { login: string } | undefined][] = [];
+  const opened: [Opening | QueueOpening | GlossaryOpening, { login: string } | undefined][] = [];
   const asked: string[] = [];
   let made = 0;
   const setTabs = (next: Tabs) => {

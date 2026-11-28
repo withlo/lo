@@ -75,6 +75,7 @@ export {
   editTerm,
   emptyStore,
   fittedStoreText,
+  removeTerm,
   sameDefinition,
   storeText,
   withDefinition,
@@ -82,6 +83,8 @@ export {
   withTerm,
   type EditBase,
   type EditResult,
+  type RemoveResult,
   type StoreDefinition,
   type TermEdit,
 } from './edits.ts';
+export { changeTerm, type ChangeResult, type SuggestionName, type TermChange } from './changes.ts';

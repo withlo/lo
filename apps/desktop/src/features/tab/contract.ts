@@ -112,6 +112,8 @@ function isRepository({ owner, repo }: { owner: string; repo: string }) {
  * - `settings`, Lo's settings, open in one tab at most.
  * - `queue`, a repository's merge queues as an account sees them, one branch's at a time: one tab
  *   for each repository and account, which keeps the branch it shows.
+ * - `glossary`, a repository's glossary, every term its definitions hold, as an account reads and
+ *   changes them: one tab for each repository and account.
  */
 export const tab = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -137,11 +139,23 @@ export const tab = z.discriminatedUnion('kind', [
       login,
     })
     .refine(isRepository, 'Not a repo on github.com.'),
+  z
+    .strictObject({
+      id: tabId,
+      kind: z.literal('glossary'),
+      owner: pullRequest.owner,
+      repo: pullRequest.repo,
+      login,
+    })
+    .refine(isRepository, 'Not a repo on github.com.'),
 ]);
 export type Tab = z.output<typeof tab>;
 
 /** A repository's merge queues' tab. */
 export type QueueTab = Extract<Tab, { kind: 'queue' }>;
+
+/** A repository's glossary's tab. */
+export type GlossaryTab = Extract<Tab, { kind: 'glossary' }>;
 
 /** Every kind of tab. */
 export type Kind = Tab['kind'];
@@ -302,6 +316,21 @@ export const queueOpening = z
   })
   .refine(isRepository, 'Not a repo on github.com.');
 export type QueueOpening = z.output<typeof queueOpening>;
+
+/**
+ * What a repository's glossary's tab opens on: the repository, and the account it reads and
+ * changes its definitions as. Only main opens one, for the overview, so the account is one main
+ * chose, never the window.
+ */
+export const glossaryOpening = z
+  .strictObject({
+    kind: z.literal('glossary'),
+    owner: pullRequest.owner,
+    repo: pullRequest.repo,
+    login,
+  })
+  .refine(isRepository, 'Not a repository on github.com.');
+export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**
  * How many tabs the strip shows, the first in the order, while others are folded into its "N

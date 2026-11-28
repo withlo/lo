@@ -14,6 +14,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 
 import { Button } from '../Button.tsx';
@@ -23,7 +24,7 @@ import { CommandButton } from '../CommandButton.tsx';
 import { CommitName, plainName } from '../CommitName.tsx';
 import { withoutBidi } from '../controls.ts';
 import { EmptyState } from '../EmptyState.tsx';
-import { UNFOCUSABLE } from '../focus.ts';
+import { handOffFocus, UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
 import { Tag } from '../Tag.tsx';
@@ -49,6 +50,8 @@ export interface TermSuggestion {
   dismiss?: Pick<TermHint, 'command' | 'target'> | undefined;
   /** Accept or Dismiss is at work on it, until the store shows it: "Accepting…", "Dismissing…". */
   busy?: 'accept' | 'dismiss' | undefined;
+  /** The keys of Accept and Dismiss act on it, so its buttons give them: the term's oldest. */
+  keyed?: boolean | undefined;
 }
 
 /** One of a term's earlier definitions, which an edit, an accepted suggestion or a merge replaced. */
@@ -248,9 +251,34 @@ export function TermRow({
           )}
         </div>
         <Collapse open={problem !== undefined && problem !== null} className="lo-term-row__problem">
-          {problem !== undefined && problem !== null && <div className="pt-8">{problem}</div>}
+          {problem !== undefined && problem !== null && (
+            <RowProblem term={own}>{problem}</RowProblem>
+          )}
         </Collapse>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What failed of a change to the term, under its row. As it goes, as its Try again does, focus in
+ * it goes to the term, not to the page.
+ */
+function RowProblem({
+  term,
+  children,
+}: {
+  term: RefObject<HTMLSpanElement | null>;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    return () => handOffFocus([element], () => [term.current]);
+  }, [term]);
+  return (
+    <div ref={box} className="pt-8">
+      {children}
     </div>
   );
 }
@@ -329,21 +357,52 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** A suggestion: its definition and byline, with Accept and Dismiss at its end. */
+/** A suggestion's Accept and Dismiss, in `element`. */
+function actionsOf(element: Element | null): HTMLButtonElement[] {
+  return element
+    ? [...element.querySelectorAll<HTMLButtonElement>('[data-lo-actions] button')]
+    : [];
+}
+
+/**
+ * A suggestion: its definition and byline, with Accept and Dismiss at its end, which give their
+ * keys only where the keys act on it. As it goes, accepted or dismissed, focus on its buttons goes
+ * to the same button of the suggestion that takes its place, else to the term, not to the page.
+ */
 function Suggested({ suggestion }: { suggestion: TermSuggestion }) {
-  const { definition, byline, accept, dismiss, busy } = suggestion;
+  const { definition, byline, accept, dismiss, busy, keyed = false } = suggestion;
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    return () => {
+      const list = element?.parentElement;
+      if (!element || !list) return;
+      const mine = actionsOf(element);
+      const at = mine.findIndex((each) => each === element.ownerDocument.activeElement);
+      // By its place, since what comes after it may be drawn anew.
+      const place = [...list.children].indexOf(element);
+      const term = element
+        .closest('[data-lo-term-row]')
+        ?.querySelector<HTMLElement>('.lo-term-row__term');
+      handOffFocus([element], () => {
+        const theirs = actionsOf(list.isConnected ? (list.children[place] ?? null) : null);
+        return [theirs[Math.max(at, 0)], term];
+      });
+    };
+  }, []);
   return (
-    <div className="flex items-start gap-8">
+    <div ref={box} className="flex items-start gap-8">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         <div className="text-fg read-comment">{definition}</div>
         {byline}
       </div>
-      <div className="flex flex-none items-start gap-4">
+      <div data-lo-actions="" className="flex flex-none items-start gap-4">
         {accept !== undefined && (
           <CommandButton
             size="sm"
             command={accept.command}
             target={accept.target}
+            keyless={!keyed}
             busy={busy === 'accept'}
             working="Accepting…"
           >
@@ -355,6 +414,7 @@ function Suggested({ suggestion }: { suggestion: TermSuggestion }) {
             size="sm"
             command={dismiss.command}
             target={dismiss.target}
+            keyless={!keyed}
             busy={busy === 'dismiss'}
             working="Dismissing…"
           >

@@ -1,17 +1,18 @@
-// A term's row in an overview's Glossary section, expanded or not: which rows each tab has
-// expanded, by their term's key, kept while the tab is open, across revisions; whether Expand term
-// can act on a row and Show history on a term in the text, or why not; and Show history, which goes
-// from a term in the text, or its card, to its row, expanding the section and the row, and lands on
-// it, the tab's history keeping where the reader was so `⌃o` comes back.
+// A term's row in an overview's Glossary section, or the repo's glossary's tab, expanded or not:
+// which rows each tab has expanded, by their term's key, kept while the tab is open, across
+// revisions; whether Expand term can act on a row and Show history on a term in the text, or why
+// not; and Show history, which goes from a term in the text, or its card, to its row, expanding the
+// section and the row, and lands on it, the tab's history keeping where the reader was so `⌃o` comes
+// back.
 
 import type { TermTarget } from '@lo/ui/commands';
 import { closeCards } from '@lo/ui/overview';
 import { flushSync } from 'react-dom';
 
-import { activeTab, tabState, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, tabState } from '../../tab/window/shared.ts';
 import { isOpen, type Definitions, type ShownTerm } from './definitions.ts';
 import { drawnIn, goToTermRow, hereIn } from './follow.ts';
-import { definitionsNow } from './hooks.ts';
+import { termHere, termsTab, type TermHere } from './here.ts';
 import {
   GLOSSARY_READING,
   joinsGlossary,
@@ -25,22 +26,6 @@ import { openGlossary } from './sections.ts';
 
 /** Each tab's terms whose rows are expanded, by the keys its overviews name them by. */
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
-
-/** A term in the overview on screen, with its tab and the definitions it's shown with. */
-interface TermIn {
-  readonly tab: PullTab;
-  readonly definitions: Definitions;
-  readonly term: ShownTerm;
-}
-
-/** The term `target` names in the overview of the pull request on screen, if it shows one. */
-function termIn(target: TermTarget): TermIn | undefined {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return undefined;
-  const definitions = definitionsNow(tab);
-  const term = definitions?.of(target.term);
-  return definitions && term ? { tab, definitions, term } : undefined;
-}
 
 /**
  * Whether the repo's glossary holds `term`, so its row has what it holds to show, or why not: it's
@@ -68,40 +53,53 @@ export function heldBy(definitions: Definitions, term: ShownTerm): true | string
 }
 
 /**
- * Whether Expand term can act on `target`, a term's row in the overview's Glossary section, or why
- * not. A use of the term in the text has Show history instead: nothing to say there.
+ * Whether Expand term can act on `target`, a term's row in the overview's Glossary section or the
+ * repo's glossary's tab, or why not. A use of the term in the text has Show history instead:
+ * nothing to say there.
  */
 export function expandReady(target: TermTarget): true | string {
   if (target.row !== true) return '';
-  const found = termIn(target);
-  return found ? rowReady(found.definitions, found.term) : '';
+  const found = termHere(target.term);
+  return found ? rowReady(found) : '';
 }
 
 /**
- * Whether the row of `term` expands, or why not: the repo's glossary holds it, and it's in the list,
- * not the Ignored group, where "Stop ignoring" takes the chevron's place and `⏎` opens nothing.
+ * Whether the row of the term `here` expands, or why not: the repo's glossary holds it, and it's in
+ * the list, not the Ignored group, where "Stop ignoring" takes the chevron's place and `⏎` opens
+ * nothing. Every term a glossary's tab lists is the repo's glossary's.
  */
-export function rowReady(definitions: Definitions, term: ShownTerm): true | string {
-  return term.ignored ? NOTHING_ON_TERM : heldBy(definitions, term);
+export function rowReady({
+  term,
+  definitions,
+}: Pick<TermHere, 'term' | 'definitions'>): true | string {
+  if (term.ignored) return NOTHING_ON_TERM;
+  return definitions ? heldBy(definitions, term) : true;
 }
 
 /** Whether a term's menu lists Expand term: on its row, in the list. */
 export function expandListed(target: TermTarget): boolean {
-  return target.row === true && termIn(target)?.term.ignored !== true;
+  return target.row === true && termHere(target.term)?.term.ignored !== true;
 }
 
 /** Whether the row of the term `target` names is expanded, in the tab on screen. */
 export function isExpanded(target: TermTarget): boolean {
-  const tab = activeTab();
-  return tab?.kind === 'pull' && expandedRows.get(tab.id).has(target.term);
+  const tab = termsTab();
+  return tab !== undefined && expandedRows.get(tab.id).has(target.term);
 }
 
-/** Expands the row of the term `target` names, or collapses it. */
-export function turnExpanded(target: TermTarget): void {
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return;
-  const next = new Set(expandedRows.get(tab.id));
-  if (!next.delete(target.term)) next.add(target.term);
+/**
+ * Expands the row of the term `target` names, or collapses it; with `to`, only to that: `true`
+ * expands it, if it isn't, `false` collapses it.
+ */
+export function turnExpanded(target: TermTarget, to?: boolean): void {
+  const tab = termsTab();
+  if (!tab) return;
+  const rows = expandedRows.get(tab.id);
+  const open = to ?? !rows.has(target.term);
+  if (open === rows.has(target.term)) return;
+  const next = new Set(rows);
+  if (open) next.add(target.term);
+  else next.delete(target.term);
   expandedRows.set(tab.id, next);
 }
 
@@ -113,8 +111,8 @@ export function turnExpanded(target: TermTarget): void {
  */
 export function historyReady(target: TermTarget): true | string {
   if (target.row === true) return '';
-  const found = termIn(target);
-  if (!found || found.term.ignored || !drawnIn(found.tab.id)) return '';
+  const found = termHere(target.term);
+  if (!found?.definitions || found.term.ignored || !drawnIn(found.tab.id)) return '';
   if (found.term.own === undefined) return NOT_IN_THIS_GLOSSARY;
   return heldBy(found.definitions, found.term);
 }

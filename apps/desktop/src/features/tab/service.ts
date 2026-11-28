@@ -8,6 +8,7 @@ import type {
   Opening,
   PullState,
   QueueOpening,
+  GlossaryOpening,
   Stack,
   Tabs,
 } from './contract.ts';
@@ -97,9 +98,10 @@ export interface TabService {
    * Settings when it's open shows its tab. A new pull request's tab acts as `as.login` when given,
    * an account that can see its repository, and otherwise works out its account itself. A
    * repository's merge queues open in one tab for each repository and account, which shows the
-   * branch asked for: the tab open for them shows it, else a new one does.
+   * branch asked for: the tab open for them shows it, else a new one does. A repository's glossary
+   * opens the same way, one tab for each repository and account.
    */
-  open(opening: Opening | QueueOpening, as?: { login: string }): string;
+  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
   /**
    * Keeps the stack the pull request's tab of view `id` holds, `undefined` once it holds none, so a
    * link to any of its layers shows that tab, at that layer, and the window's title says where in

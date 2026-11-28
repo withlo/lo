@@ -201,10 +201,11 @@ export const storeFound = z.discriminatedUnion('kind', [
 export type StoreFound = z.output<typeof storeFound>;
 
 /**
- * A pull request's tab's repository's definitions, sent each time they change:
+ * A tab's repository's definitions, sent each time they change: a pull request's tab's, or a
+ * glossary's tab's:
  *
- * - `repository`: whose they are: the pull request's base repository, a fork's pull request's
- *   included;
+ * - `repository`: whose they are: a pull request's base repository, a fork's pull request's
+ *   included, or the glossary's;
  * - `found`: what `refs/lo/terms` held when main last read it;
  * - `saved`: whether that's what main kept from an earlier read, and GitHub hasn't said since;
  * - `checkedAt`: when GitHub last said what the ref holds, or null if it hasn't since Lo started;
@@ -213,9 +214,10 @@ export type StoreFound = z.output<typeof storeFound>;
  *   null until main has asked GitHub, which it does as it reads a commit of them, and without an
  *   account.
  *
- * Main reads them with the overview, while it has one to show, as the tab's account, in a turn
- * after the overview's read: every 5 minutes while the tab is on screen, and as it's shown if they
- * weren't read in the last 30 s.
+ * Main reads them as the tab's account: with a pull request's overview, while it has one to show,
+ * in a turn after the overview's read, and for a glossary's tab, in a turn ahead of reads in the
+ * background; every 5 minutes while the tab is on screen, and as it's shown if they weren't read in
+ * the last 30 s.
  */
 export const storeState = z.strictObject({
   id: tabId,
@@ -240,6 +242,9 @@ export const TERM_TEXT = 1_024;
 /** The most other forms an edit takes: more than the store holds, which it then refuses. */
 export const ALIASES_LIMIT = 50;
 
+/** The most suggestions an unlock dismisses: as many as a locked term holds (`STORE_LIMITS`). */
+export const SUGGESTIONS_LIMIT = 50;
+
 /** A term's definition, and the other forms that name it, as an edit started from them. */
 export const editBase = z.strictObject({
   definition: z.string().max(DEFINITION_TEXT),
@@ -261,6 +266,33 @@ export const termEdit = z.strictObject({
 });
 export type TermEdit = z.output<typeof termEdit>;
 
+/** A suggestion, named by the pull request that offered it and when. */
+const suggestionName = z.strictObject({
+  from: z.number().int().positive(),
+  at: z.string().max(40),
+});
+
+/**
+ * A change to a term of the repository's definitions besides an edit, which runs at once, each with
+ * what the reader saw it change (`@lo/artifact`'s `TermChange`): locking it; unlocking it, which
+ * dismisses the suggestions the reader saw it have; and accepting one of its suggestions over the
+ * definition the reader saw, or dismissing one.
+ */
+export const termChange = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('lock') }),
+  z.strictObject({
+    kind: z.literal('unlock'),
+    dismissing: z.array(suggestionName).max(SUGGESTIONS_LIMIT),
+  }),
+  z.strictObject({
+    kind: z.literal('accept'),
+    suggestion: suggestionName,
+    base: z.string().max(DEFINITION_TEXT),
+  }),
+  z.strictObject({ kind: z.literal('dismiss'), suggestion: suggestionName }),
+]);
+export type TermChange = z.output<typeof termChange>;
+
 /** A term as the repository's definitions hold it now, as an edit found it changed since. */
 export interface TermNow {
   term: string;
@@ -270,6 +302,11 @@ export interface TermNow {
   by: Account;
   from: Origin;
   at: string;
+  /**
+   * Its suggestions, by the pull request that offered each and when, as a change other than an
+   * edit found them (`overview.change`), which may name one gone since.
+   */
+  suggestions?: { from: number; at: string }[];
 }
 
 /**
@@ -651,8 +688,8 @@ export const contract = defineContract('overview', {
      */
     layerLines: { input: byLayers, reply: reply<(string | null)[]>() },
     /**
-     * What main has of a pull request's tab's repository's definitions now, which `store` then
-     * keeps up to date.
+     * What main has of a pull request's or a glossary's tab's repository's definitions now, which
+     * `store` then keeps up to date.
      */
     currentStore: { input: byId, reply: reply<StoreState | undefined>() },
     /**
@@ -680,6 +717,20 @@ export const contract = defineContract('overview', {
       reply: reply<EditOutcome>(),
     },
     /**
+     * Makes `change` to the term `key`, written `term`, of the tab's repository's definitions, as
+     * the tab's account, as `editTerm` writes an edit, in turn with the edits. A term deleted
+     * meanwhile, or a suggestion it accepts that's gone, comes back as `changed`.
+     */
+    changeTerm: {
+      input: z.strictObject({
+        id: tabId,
+        key: z.string().min(1).max(TERM_TEXT),
+        term: z.string().min(1).max(TERM_TEXT),
+        change: termChange,
+      }),
+      reply: reply<EditOutcome>(),
+    },
+    /**
      * Settles an edit whose answer was lost (`unconfirmed`) by reading the tab's repository's
      * definitions: `saved` where `refs/lo/terms` holds `commit` or a commit after it, `failed` where
      * it doesn't, and `unconfirmed` again where that read fails too. Nothing is written.
@@ -688,6 +739,29 @@ export const contract = defineContract('overview', {
       input: z.strictObject({ id: tabId, commit: oid }),
       reply: reply<EditOutcome>(),
     },
+    /**
+     * Deletes the term `key`, written `term`, from the tab's repository's definitions, with its
+     * other names, its suggestions and its earlier definitions, as the tab's account, where it's as
+     * `base` says it was as the delete started: written as an edit is, `saved` where it's gone
+     * already, `changed` with what it is now where it isn't. Refused as `refused` without an
+     * account.
+     */
+    deleteTerm: {
+      input: z.strictObject({
+        id: tabId,
+        key: z.string().min(1).max(TERM_TEXT),
+        term: z.string().min(1).max(TERM_TEXT),
+        base: editBase,
+      }),
+      reply: reply<EditOutcome>(),
+    },
+    /**
+     * Shows the glossary of tab `id`'s repository, as its account, in a tab of its own: from a pull
+     * request's tab, its base repository's, the one open for them, else a new one; from a
+     * glossary's tab, that one. Replies with the id of the tab that shows it. Refused as `refused`
+     * for a pull request's tab that acts as nobody.
+     */
+    showGlossary: { input: byId, reply: reply<string>() },
     /**
      * Where the overview skill goes, for each coding agent, and whether it's there now, which the
      * `skill` topic then keeps up to date.
@@ -708,7 +782,7 @@ export const contract = defineContract('overview', {
     state: overviewState,
     /** The overview of the stack a pull request's tab follows, each time it changes. */
     stackState: overviewState,
-    /** A pull request's tab's repository's definitions, each time what main has of them changes. */
+    /** A tab's repository's definitions, each time what main has of them changes. */
     store: storeState,
     /** Where the overview skill is, each time installing it changes that. */
     skill: skillState,

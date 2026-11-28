@@ -1,5 +1,5 @@
-// Edit term in the window: the dialog's state, one at a time, for a term of a pull request's tab's
-// repository's definitions; the draft of each term, kept until the window closes; what the edit
+// Edit term in the window: the dialog's state, one at a time, for a term of the definitions of a
+// pull request's tab's repository, or a glossary's tab's; the draft of each term, kept until the window closes; what the edit
 // being written reads as, from the background process; the notes that dim Save, and why it's
 // dimmed without one; and saving, as main writes it, with what came of it: saved, which closes the
 // dialog; the term changed since it opened, which goes back to asking with theirs, for "Save mine";
@@ -13,12 +13,14 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
-import { pullOf, type PullTab } from '../../tab/window/shared.ts';
+import { pullOf } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
-import type { DraftRead } from '../jobs.ts';
+import type { DraftRead, StoredTerm } from '../jobs.ts';
+import type { TermsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import { storeReason } from './says.ts';
 import { failureOf, storedTerm, storeStates, terms, type RepoName, type Terms } from './terms.ts';
+import { workingOn } from './working.ts';
 
 /** The most characters a definition is written in: a sentence or two. */
 export const DEFINITION_LIMIT = 400;
@@ -75,7 +77,7 @@ export interface EditConflict {
 export interface EditOpen {
   /** Which opening of the dialog it is: what a save answered after it closed no longer settles. */
   readonly session: number;
-  /** The pull request's tab whose repository's definitions hold the term. */
+  /** The tab, a pull request's or a glossary's, whose repository's definitions hold the term. */
   readonly tab: string;
   readonly repository: RepoName;
   /** The account it's saved as, the tab's. */
@@ -198,15 +200,29 @@ export function charactersIn(text: string): number {
   return count;
 }
 
+/** The account tab `tab` acts as, if it acts as one: a glossary's tab's own, a pull request's tab's. */
+export function accountOf(tab: TermsTab): string | undefined {
+  return tab.kind === 'glossary' ? tab.login : pullAccount(tab.id);
+}
+
+/** The account pull request's tab `tab` acts as, if it acts as one. */
+function pullAccount(tab: string): string | undefined {
+  const acting = pullOf(tab)?.acting;
+  return acting?.kind === 'account' ? acting.login : undefined;
+}
+
 /**
- * Why term `name`, by any name it goes by, of pull request's tab `tab`'s repository's definitions
- * can't be edited now, as `terms.edit` refuses: without an account, before they're read, where
- * there are none or they can't be read, for a term they don't hold, without push access, offline,
- * and while an edit of it is saving. True where it can.
+ * Term `name`, by any name it goes by, of tab `tab`'s repository's definitions, a pull request's
+ * tab's or a glossary's, as the store holds it, where it can be changed now; else why not, as a
+ * term's commands that write refuse: without an account, before they're read, where there are none
+ * or they can't be read, for a term they don't hold, without push access, offline, and while
+ * another change to it is at work, by its verb: "Locking…".
  */
-export function editRefusal(tab: PullTab, name: string): true | string {
-  const acting = pullOf(tab.id)?.acting;
-  if (acting?.kind !== 'account') return 'Sign in to edit terms';
+export function changeable(
+  tab: TermsTab,
+  name: string,
+): { stored: StoredTerm; repository: RepoName } | string {
+  if (accountOf(tab) === undefined) return 'Sign in to edit terms';
   const known = terms.get(tab.id);
   switch (known.kind) {
     case 'reading':
@@ -223,10 +239,16 @@ export function editRefusal(tab: PullTab, name: string): true | string {
       known satisfies never;
       return 'Reading the glossary…';
   }
+  // A glossary's tab shows no copy its last read failed after, but offline: nothing to change.
+  if (tab.kind === 'glossary' && known.problem !== null && known.problem.kind !== 'offline') {
+    return 'The glossary can’t be read';
+  }
   const stored = storedTerm(known.terms, name);
   if (!stored) {
     // A term of the overview's own: a new one joins as its pull request merges.
-    const open = tab.state === undefined || tab.state === 'open' || tab.state === 'draft';
+    const open =
+      tab.kind === 'pull' &&
+      (tab.state === undefined || tab.state === 'open' || tab.state === 'draft');
     return open
       ? `Joins the glossary when #${tab.layer ?? tab.number} merges`
       : 'Not in the glossary';
@@ -236,8 +258,21 @@ export function editRefusal(tab: PullTab, name: string): true | string {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
   }
   if (known.problem?.kind === 'offline') return 'Offline';
+  const working = workingOn(tab.id, stored.key);
+  if (working) return working.verb;
+  return { stored, repository: known.repository };
+}
+
+/**
+ * Why term `name`, by any name it goes by, of tab `tab`'s repository's definitions can't be edited
+ * now, as `terms.edit` refuses: as {@link changeable} says, and while an edit of it is saving. True
+ * where it can.
+ */
+export function editRefusal(tab: TermsTab, name: string): true | string {
+  const found = changeable(tab, name);
+  if (typeof found === 'string') return found;
   const open = openNow();
-  if (open?.tab === tab.id && open.key === stored.key && open.step.kind === 'working') {
+  if (open?.tab === tab.id && open.key === found.stored.key && open.step.kind === 'working') {
     return 'Saving…';
   }
   return true;
@@ -245,15 +280,19 @@ export function editRefusal(tab: PullTab, name: string): true | string {
 
 /**
  * Opens Edit term on term `name`, by any name it goes by, of tab `tab`'s repository's definitions,
- * with its draft if one was kept, else as the store holds it. Nothing opens where they aren't read
- * or don't hold it.
+ * with its draft if one was kept, else as the store holds it, to save as `login`, a pull request's
+ * tab's account unless it says. Nothing opens where they aren't read or don't hold it.
  */
-export function openEdit(tab: string, name: string, now = Date.now()): boolean {
+export function openEdit(
+  tab: string,
+  name: string,
+  now = Date.now(),
+  login = pullAccount(tab),
+): boolean {
   const known = readTerms(tab);
   const stored = known && storedTerm(known.terms, name);
   if (!known || !stored) return false;
   const { key } = stored;
-  const acting = pullOf(tab)?.acting;
   const draft = drafts.get(draftKey(known.repository, key));
   sessions += 1;
   editStore.setState({
@@ -261,7 +300,7 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
       session: sessions,
       tab,
       repository: known.repository,
-      login: acting?.kind === 'account' ? acting.login : undefined,
+      login,
       key,
       term: stored.term,
       base: draft ? draft.base : { definition: stored.definition, aliases: [...stored.aliases] },
@@ -609,11 +648,8 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
     }
     return;
   }
-  const failed = (reason: string | undefined, details: string | null) =>
-    editStore.setState({
-      open: { ...open, step: { kind: 'failed', reason, details: details ?? undefined } },
-    });
-  const where = `${asked.repository.owner}/${asked.repository.name}`;
+  const failed = (reason: string | undefined, details: string | undefined) =>
+    editStore.setState({ open: { ...open, step: { kind: 'failed', reason, details } } });
   switch (outcome.kind) {
     case 'saved':
       drafts.delete(draftKey(open.repository, open.key));
@@ -635,30 +671,13 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
       void readTheirs();
       return;
     case 'refused':
-      failed(refusedReason(outcome.why, asked.login, where), outcome.details);
-      return;
     case 'invalid':
-      failed(outcome.message, null);
-      return;
-    case 'unreadable': {
-      const { why } = outcome;
-      const failure =
-        why.kind === 'store'
-          ? failureOf(why.problem)
-          : why.kind === 'notStore'
-            ? { kind: 'notStore' as const, why: why.why }
-            : { kind: 'tooLarge' as const };
-      if (failure.kind === 'problem') {
-        failed(undefined, null);
-        return;
-      }
-      const said = storeReason(failure);
-      failed(said.cause || undefined, said.details ?? null);
+    case 'unreadable':
+    case 'failed': {
+      const { reason, details } = failedOf(outcome, asked.login, asked.repository);
+      failed(reason, details);
       return;
     }
-    case 'failed':
-      failed(explain(outcome.cause), outcome.details);
-      return;
     case 'unconfirmed':
       editStore.setState({
         open: {
@@ -674,7 +693,47 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
       return;
     default:
       outcome satisfies never;
-      failed(undefined, null);
+      failed(undefined, undefined);
+  }
+}
+
+/**
+ * Why a change to a term failed, as the failure over a dialog's buttons says it: its reason, and
+ * GitHub's own words behind Details. `login` is the account it was asked as, of `repository`'s
+ * definitions.
+ */
+export function failedOf(
+  outcome: Extract<EditOutcome, { kind: 'refused' | 'invalid' | 'unreadable' | 'failed' }>,
+  login: string | undefined,
+  repository: RepoName,
+): { reason: string | undefined; details: string | undefined } {
+  switch (outcome.kind) {
+    case 'refused': {
+      const where = `${repository.owner}/${repository.name}`;
+      return {
+        reason: refusedReason(outcome.why, login, where),
+        details: outcome.details ?? undefined,
+      };
+    }
+    case 'invalid':
+      return { reason: outcome.message, details: undefined };
+    case 'unreadable': {
+      const { why } = outcome;
+      const failure =
+        why.kind === 'store'
+          ? failureOf(why.problem)
+          : why.kind === 'notStore'
+            ? { kind: 'notStore' as const, why: why.why }
+            : { kind: 'tooLarge' as const };
+      if (failure.kind === 'problem') return { reason: undefined, details: undefined };
+      const said = storeReason(failure);
+      return { reason: said.cause || undefined, details: said.details };
+    }
+    case 'failed':
+      return { reason: explain(outcome.cause), details: outcome.details ?? undefined };
+    default:
+      outcome satisfies never;
+      return { reason: undefined, details: undefined };
   }
 }
 

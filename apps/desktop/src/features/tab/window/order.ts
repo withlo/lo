@@ -25,6 +25,8 @@ function nameOf(tab: Tab): string {
       return 'Settings';
     case 'queue':
       return `${tab.repo} merge queue for ${withoutBidi(tab.branch)}`;
+    case 'glossary':
+      return `${tab.repo} glossary`;
     default:
       tab satisfies never;
       throw new Error(`A tab of an unknown kind: ${JSON.stringify(tab)}.`);

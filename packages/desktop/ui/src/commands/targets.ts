@@ -136,6 +136,11 @@ export interface TermTarget {
    * it, it follows the link.
    */
   onTerm?: true;
+  /**
+   * One of the term's suggestions, by the pull request that offered it, which offers one at most:
+   * what its own Accept and Dismiss act on, where `a` and `x` take the oldest.
+   */
+  suggestion?: number;
 }
 
 export interface TabTarget {
@@ -362,6 +367,7 @@ export function plainTarget(target: Target): Target {
       if (target.block !== undefined) term.block = target.block;
       if (target.row === true) term.row = true;
       if (target.onTerm === true) term.onTerm = true;
+      if (target.suggestion !== undefined) term.suggestion = target.suggestion;
       return term;
     }
     case 'tab':

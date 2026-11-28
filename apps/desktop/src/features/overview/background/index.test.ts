@@ -21,6 +21,7 @@ import {
   FIGURES_LIMIT,
   FILE_BYTES,
   SVG_BYTES,
+  type ChangeInput,
   type CheckInput,
   type EditInput,
 } from '../jobs.ts';
@@ -29,12 +30,20 @@ import {
   DEFINITION_TEXT,
   PATH_LIMIT,
   STORE_BYTES,
+  SUGGESTIONS_LIMIT,
   TERM_TEXT,
   type Entry,
 } from '../contract.ts';
 import { jpeg } from '../test/images.ts';
 import { runJob } from '../test/jobs.ts';
-import runner, { checkOverview, makeEdit, parseOverview, readDraft } from './index.ts';
+import runner, {
+  checkOverview,
+  makeChange,
+  makeEdit,
+  makeRemoval,
+  parseOverview,
+  readDraft,
+} from './index.ts';
 
 const COMMIT = 'a'.repeat(40);
 const encoder = new TextEncoder();
@@ -82,6 +91,7 @@ describe('the limits the jobs take things to', () => {
     expect(FIGURE_HEAD).toBe(CHECKS_FIGURE_HEAD);
     expect(SVG_BYTES).toBe(LIMITS.svg);
     expect(DEFINITION_TEXT).toBe(STORE_LIMITS.definition);
+    expect(SUGGESTIONS_LIMIT).toBe(STORE_LIMITS.suggestions);
     expect(TERM_TEXT).toBe(LIMITS.argument);
   });
 });
@@ -501,5 +511,104 @@ describe('overview.edit', () => {
     await expect(
       runJob('overview.edit', input({ bytes: new Uint8Array(STORE_BYTES + 1) })),
     ).rejects.toThrow('invalid');
+  });
+});
+
+describe('overview.change', () => {
+  const AT = '2026-11-28T12:00:00Z';
+  const input = (rest: Partial<ChangeInput> = {}): ChangeInput => ({
+    bytes: store('The tokens a tenant has.'),
+    key: 'bucket',
+    change: { kind: 'lock' },
+    login: 'ravi-k',
+    at: AT,
+    ...rest,
+  });
+
+  it('is made ahead of main’s other jobs, as an edit is', () => {
+    expect(runner.jobs.change?.asked).toBe(true);
+  });
+
+  it('writes the change as who made it, and says where the file holds it already', () => {
+    const made = makeChange(input());
+    if (made.kind !== 'edited') throw new Error('Not changed.');
+    expect(JSON.parse(made.text)).toMatchObject({
+      terms: { bucket: { locked: { by: { login: 'ravi-k' }, at: AT } } },
+    });
+    expect(makeChange(input({ bytes: encoder.encode(made.text) }))).toEqual({ kind: 'same' });
+  });
+
+  it('gives the term as it is now where its suggestion went since, and none where it was deleted', () => {
+    const gone = {
+      kind: 'accept',
+      suggestion: { from: 70, at: AT },
+      base: 'The tokens a tenant has.',
+    } as const;
+    // With its suggestions, which say the one it accepts is gone.
+    expect(makeChange(input({ change: gone }))).toMatchObject({
+      kind: 'changed',
+      term: { term: 'bucket', definition: 'The tokens a tenant has.', suggestions: [] },
+    });
+    expect(makeChange(input({ bytes: encoder.encode('{"format":1,"terms":{}}') }))).toEqual({
+      kind: 'changed',
+      term: null,
+    });
+  });
+
+  it('refuses a file it can’t read, and takes only an account’s login', async () => {
+    expect(makeChange(input({ bytes: encoder.encode('{"format":2,"terms":{}}') }))).toMatchObject({
+      kind: 'unreadable',
+    });
+    await expect(runJob('overview.change', input({ login: 'Ravi K' }))).rejects.toThrow('invalid');
+  });
+});
+
+describe('overview.remove', () => {
+  it('is made ahead of main’s other jobs, since a delete waits on it in the account’s turn', () => {
+    expect(runner.jobs.remove?.asked).toBe(true);
+  });
+
+  it('deletes the term with its other names, and says where there was none to delete', () => {
+    const edited = makeEdit({
+      bytes: store('The tokens a tenant has.'),
+      key: 'bucket',
+      base: { definition: 'The tokens a tenant has.', aliases: [] },
+      edit: {
+        term: 'bucket',
+        definition: 'D.',
+        aliases: ['buckets'],
+        login: 'ravi-k',
+        at: '2026-11-28T12:00:00Z',
+      },
+    });
+    if (edited.kind !== 'edited') throw new Error('Not edited.');
+    const bytes = encoder.encode(edited.text);
+    const base = { definition: 'D.', aliases: ['buckets'] };
+    const made = makeRemoval({ bytes, key: 'bucket', base });
+    expect(made.kind).toBe('edited');
+    if (made.kind !== 'edited') return;
+    expect(JSON.parse(made.text)).toEqual({ format: 1, terms: {} });
+    expect(makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket', base })).toEqual({
+      kind: 'same',
+    });
+  });
+
+  it('deletes nothing of a term changed since the delete started, and says what it is now', () => {
+    const bytes = store('The tokens a tenant has.');
+    const base = { definition: 'What it was.', aliases: [] };
+    expect(makeRemoval({ bytes, key: 'bucket', base })).toMatchObject({
+      kind: 'changed',
+      term: { term: 'bucket', definition: 'The tokens a tenant has.', aliases: [] },
+    });
+  });
+
+  it('says where the file can’t be read as the store', () => {
+    expect(
+      makeRemoval({
+        bytes: encoder.encode('{"format":2,"terms":{}}'),
+        key: 'bucket',
+        base: { definition: 'D.', aliases: [] },
+      }),
+    ).toMatchObject({ kind: 'unreadable', problem: { code: expect.any(String) } });
   });
 });

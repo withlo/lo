@@ -2,6 +2,7 @@
 // A term's row in a glossary: the term and its tags, its definition, its end controls, and what it
 // holds expanded.
 
+import { act, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { missingRules } from '../../test/classes.ts';
@@ -45,6 +46,13 @@ function held(expanded: () => boolean = () => false): Ran[] {
   return ran;
 }
 
+/** Lets focus that's handed on, a microtask on, land. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 const byline = (when: string) => (
   <TermByline by={{ login: 'ravi-k' }} written="agent" pull={{ number: 264 }} when={when} />
 );
@@ -55,6 +63,33 @@ function earlier(count: number): TermEarlier[] {
     definition: `Definition ${at}`,
     byline: byline(`${at + 1} d ago`),
   }));
+}
+
+/** A suggestion `key`, with Accept and Dismiss, whose keys act on it where it's `keyed`. */
+function offered(key: string, keyed = false) {
+  return {
+    key,
+    definition: `Offered as ${key}.`,
+    byline: byline('1 h ago'),
+    accept: { command: 'terms.accept', target: BUCKET },
+    dismiss: { command: 'terms.dismiss', target: BUCKET },
+    keyed,
+  };
+}
+
+/** Bucket's row, expanded, with the suggestions `keys`, and `problem` under it. */
+function offering(keys: readonly string[], problem?: ReactNode) {
+  return (
+    <TermRow
+      term="bucket"
+      definition="A pool."
+      expand={EXPAND}
+      expanded
+      details={{ suggestions: keys.map((key) => offered(key)), earlier: [] }}
+      problem={problem}
+      stop
+    />
+  );
 }
 
 /** What the expanded row of a term `by` locked says in its definition's column. */
@@ -328,6 +363,44 @@ describe('TermRow', () => {
     expect(buttons.map((button) => button.textContent)).toEqual(['Stop ignoring']);
     click(buttons[0]!);
     expect(stopped).toHaveBeenCalledOnce();
+  });
+
+  it('gives Accept’s and Dismiss’s keys only on the suggestion they act on', () => {
+    held();
+    const host = render(
+      <TermRow
+        term="bucket"
+        definition="A pool."
+        expand={EXPAND}
+        expanded
+        details={{ suggestions: [offered('s1', true), offered('s2', false)], earlier: [] }}
+      />,
+    );
+    const keys = [...host.querySelectorAll('[data-lo-actions] button')].map((button) =>
+      button.getAttribute('aria-keyshortcuts'),
+    );
+    expect(keys).toEqual(['a', 'x', null, null]);
+  });
+
+  it('hands focus on as a suggestion goes, to the same button of the one in its place, else to the term, and as the problem under it goes', async () => {
+    held();
+    const host = render(offering(['s1', 's2']));
+    const term = host.querySelector<HTMLElement>('.lo-term-row__term')!;
+    const actions = () => [...host.querySelectorAll<HTMLButtonElement>('[data-lo-actions] button')];
+    focus(actions()[1]!);
+    // The one that takes its place may be drawn anew.
+    rerender(host, offering(['s2 again']));
+    await settle();
+    expect(document.activeElement).toBe(actions()[1]);
+    rerender(host, offering([]));
+    await settle();
+    expect(document.activeElement).toBe(term);
+
+    rerender(host, offering([], <button type="button">Try again</button>));
+    focus(host.querySelector<HTMLButtonElement>('.lo-term-row__problem button')!);
+    rerender(host, offering([]));
+    await settle();
+    expect(document.activeElement).toBe(term);
   });
 
   it('draws a problem under the row, and tints the row a jump reached', () => {
