@@ -201,7 +201,7 @@ function Filter({
 /** Eight rows' skeletons, as the list will lay them out, while the definitions are first read. */
 function RowsSkeleton() {
   return (
-    <Skeletons status="Reading the glossary…">
+    <Skeletons status="Reading glossary…">
       {Array.from({ length: 8 }, (_, at) => (
         <div key={at} className="lo-term-row">
           <div className="lo-term-row__grid">

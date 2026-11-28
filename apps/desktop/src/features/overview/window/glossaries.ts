@@ -319,7 +319,7 @@ export function focusFilter(): void {
 export function canFilter(): true | string {
   const tab = glossaryOnScreen();
   if (!tab) return 'Open the glossary first';
-  return drawn?.field() ? true : 'Reading the glossary…';
+  return drawn?.field() ? true : 'Reading glossary…';
 }
 
 /** Whether there's a filter for Clear filter to empty, or why not. */
@@ -340,7 +340,7 @@ export function canNextSuggestion(): true | string {
   const tab = glossaryOnScreen();
   if (!tab) return 'Open the glossary first';
   const list = listNow(tab);
-  if (!list) return 'Reading the glossary…';
+  if (!list) return 'Reading glossary…';
   return list.suggestions > 0 ? true : 'No suggestions';
 }
 
@@ -442,7 +442,7 @@ export function inGlossaryReady(target: TermTarget): true | string {
   if (acting.kind !== 'account') return 'Sign in to open the glossary';
   switch (here.terms.kind) {
     case 'reading':
-      return 'Reading the glossary…';
+      return 'Reading glossary…';
     case 'none':
       return 'This repo has no glossary';
     case 'unreadable':
@@ -453,7 +453,7 @@ export function inGlossaryReady(target: TermTarget): true | string {
       break;
     default:
       here.terms satisfies never;
-      return 'Reading the glossary…';
+      return 'Reading glossary…';
   }
   if (here.term.stored !== undefined) return true;
   const open = tab.state === undefined || tab.state === 'open' || tab.state === 'draft';

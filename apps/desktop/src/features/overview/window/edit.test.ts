@@ -537,7 +537,7 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(TAB, 'bucket')).toBe('Sign in to edit terms');
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
-    expect(editRefusal(TAB, 'bucket')).toBe('Reading the glossary…');
+    expect(editRefusal(TAB, 'bucket')).toBe('Reading glossary…');
     terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
     expect(editRefusal(TAB, 'bucket')).toBe('This repo has no glossary');
   });

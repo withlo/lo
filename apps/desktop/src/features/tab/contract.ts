@@ -329,7 +329,7 @@ export const glossaryOpening = z
     repo: pullRequest.repo,
     login,
   })
-  .refine(isRepository, 'Not a repository on github.com.');
+  .refine(isRepository, 'Not a repo on github.com.');
 export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**

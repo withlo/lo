@@ -167,7 +167,7 @@ describe('Delete term', () => {
     given({ push: false });
     expect(deleteReady(ROW)).toBe('Needs push access to rozed-dev/e2e');
     terms.set(TAB.id, { kind: 'reading' });
-    expect(deleteReady(ROW)).toBe('Reading the glossary…');
+    expect(deleteReady(ROW)).toBe('Reading glossary…');
   });
 
   it('comes back as the term is now where it changed since it opened, and then deletes that', async () => {

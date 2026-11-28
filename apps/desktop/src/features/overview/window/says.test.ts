@@ -276,7 +276,7 @@ describe('repo definitions that can’t be used', () => {
 
 describe('why a term’s row can’t offer what the repo’s glossary holds', () => {
   it('says the glossary is being read, missing, or without the term, and when one joins it', () => {
-    expect(GLOSSARY_READING).toBe('Reading the glossary…');
+    expect(GLOSSARY_READING).toBe('Reading glossary…');
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
     expect(NOT_IN_GLOSSARY).toBe('Not in the glossary');
     expect(NOT_IN_THIS_GLOSSARY).toBe('Not in this overview’s glossary');
