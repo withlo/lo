@@ -121,7 +121,7 @@ export function removeTerm(store: Store, key: string, base: NonNullable<EditBase
   return { kind: 'deleted', store: { format: store.format, terms, names } };
 }
 
-function termOf(store: Store, key: string): StoreTerm {
+export function termOf(store: Store, key: string): StoreTerm {
   const term = store.terms.get(key);
   if (!term) throw new Error(`The store has no term ${JSON.stringify(key)}.`);
   return term;

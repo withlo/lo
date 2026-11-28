@@ -39,6 +39,7 @@ export {
 } from './terms.ts';
 export {
   glossaryIn,
+  IGNORED_ATTRIBUTE,
   IgnoredGroup,
   Opening as DefinitionOpening,
   termDetails,

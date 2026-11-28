@@ -189,6 +189,7 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
       read: (login, request) => readAs(context, { kind: 'account', login }, request, 'foreground'),
       make: (input) => background.edit(input),
       remove: (input) => background.remove(input),
+      change: (input) => background.change(input),
       stores,
       log,
     }),
@@ -396,6 +397,10 @@ export default defineFeature(contract, {
     editTerm({ id, edit }, context) {
       const { login, repository } = editorOf(context, id);
       return keptIn(context).edits.edit(login, repository, edit);
+    },
+    changeTerm({ id, key, term, change }, context) {
+      const { login, repository } = editorOf(context, id);
+      return keptIn(context).edits.change(login, repository, key, term, change);
     },
     checkEdit({ id, commit }, context) {
       const { login, repository } = editorOf(context, id);

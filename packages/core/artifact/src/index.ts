@@ -87,3 +87,4 @@ export {
   type StoreDefinition,
   type TermEdit,
 } from './edits.ts';
+export { changeTerm, type ChangeResult, type SuggestionName, type TermChange } from './changes.ts';

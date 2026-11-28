@@ -20,6 +20,7 @@ import type { TermsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import { storeReason } from './says.ts';
 import { failureOf, storedTerm, storeStates, terms, type RepoName, type Terms } from './terms.ts';
+import { workingOn } from './working.ts';
 
 /** The most characters a definition is written in: a sentence or two. */
 export const DEFINITION_LIMIT = 400;
@@ -214,7 +215,8 @@ function pullAccount(tab: string): string | undefined {
  * Term `name`, by any name it goes by, of tab `tab`'s repository's definitions, a pull request's
  * tab's or a glossary's, as the store holds it, where it can be changed now; else why not, as a
  * term's commands that write refuse: without an account, before they're read, where there are none
- * or they can't be read, for a term they don't hold, without push access, and offline.
+ * or they can't be read, for a term they don't hold, without push access, offline, and while
+ * another change to it is at work, by its verb: "Locking…".
  */
 export function changeable(
   tab: TermsTab,
@@ -256,6 +258,8 @@ export function changeable(
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
   }
   if (known.problem?.kind === 'offline') return 'Offline';
+  const working = workingOn(tab.id, stored.key);
+  if (working) return working.verb;
   return { stored, repository: known.repository };
 }
 

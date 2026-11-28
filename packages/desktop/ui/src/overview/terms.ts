@@ -100,6 +100,12 @@ export interface TermShownDefinition {
   readonly byline: TermBylineFacts;
   /** It's the term's definition in the glossary now, leading its history: see `TermEarlier`. */
   readonly now?: boolean | undefined;
+  /** For a suggestion, the pull request that offered it, which its Accept and Dismiss name it by. */
+  readonly from?: number | undefined;
+  /** For a suggestion, Accept or Dismiss at work on it, until the store shows it. */
+  readonly busy?: 'accept' | 'dismiss' | undefined;
+  /** For a suggestion, the one `a` and `x` take, whose buttons give those keys: the oldest. */
+  readonly keyed?: boolean | undefined;
 }
 
 /** What a term's row holds expanded, from the repo's definitions, as `TermRow`'s `details` draws. */
@@ -125,6 +131,9 @@ export interface TermCommands {
   readonly expand: string;
   /** Show history: "2 suggestions" in a term's card. */
   readonly history: string;
+  /** Accept suggestion and Dismiss suggestion: a suggestion's own buttons, in its term's row. */
+  readonly accept?: string | undefined;
+  readonly dismiss?: string | undefined;
 }
 
 /**
@@ -175,6 +184,11 @@ export interface OverviewTerms {
   readonly expanded?: ((key: string) => boolean) | undefined;
   /** What a term's row and its card's suggestions run. Without them, a row has no chevron. */
   readonly commands?: TermCommands | undefined;
+  /**
+   * What failed of a change to the term `key` names, said under its row, as a `Problem`: none
+   * while nothing has.
+   */
+  readonly problem?: ((key: string) => ReactNode) | undefined;
   /**
    * What the Glossary section says after its terms, before the Ignored group: how many terms the
    * repo's glossary holds, and the way to it.

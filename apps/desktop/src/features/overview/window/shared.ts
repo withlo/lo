@@ -6,9 +6,10 @@
 // a tab's overview has a block now, and when that may have changed; the stack's overview, which the
 // stack's tree has a row for, shown in place of the layer's own and back; what a term's switches,
 // "Ignore in this repo" and "Ignore in every repo", do to a term in the overview on screen or the
-// repo's glossary's tab; Edit term, opened on a term there; a term's row, which expands, and its
-// history, which a term in the text goes to; and the repo's glossary's tab: `g l`, its list's keys,
-// its filter, Next suggestion, Show in glossary and Delete term.
+// repo's glossary's tab; Edit term, opened on a term there, and its other changes: a lock, and a
+// suggestion accepted or dismissed; a term's row, which expands, and its history, which a term in
+// the text goes to; and the repo's glossary's tab: `g l`, its list's keys, its filter, Next
+// suggestion, Show in glossary and Delete term.
 
 import type { StackTreeOverview } from '@lo/ui';
 import type { Target, TermTarget } from '@lo/ui/commands';
@@ -24,6 +25,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
+import { isLocked, lockReady, runChange, suggestionReady, unlockLabel } from './changes.ts';
 import { accountOf, editRefusal, openEdit } from './edit.ts';
 import { Example } from './Example.tsx';
 import { markOf, newestHead, standingOf, type MarkKind } from './facts.ts';
@@ -466,6 +468,41 @@ export function termHistoryReady(target: TermTarget): true | string {
  */
 export function showTermHistory(target: TermTarget): void {
   showHistory(target);
+}
+
+/** Whether Lock term, or Unlock term, can run on the term `target` names, or why not. */
+export function termLockReady(target: TermTarget): true | string {
+  return lockReady(target);
+}
+
+/** Whether the term `target` names is locked, in the repo's definitions. */
+export function isTermLocked(target: TermTarget): boolean {
+  return isLocked(target);
+}
+
+/** What Unlock term says on the term `target` names: "Unlock term…" where it asks first. */
+export function termUnlockLabel(target: TermTarget): string | undefined {
+  return unlockLabel(target);
+}
+
+/**
+ * Whether Accept suggestion, or Dismiss suggestion, can run on `target`, a term's row, on the
+ * suggestion it names or its oldest, or why not.
+ */
+export function termSuggestionReady(target: TermTarget): true | string {
+  return suggestionReady(target);
+}
+
+/**
+ * Locks the term `target` names, or unlocks it, asking first where that dismisses suggestions, or
+ * accepts or dismisses the suggestion it names, or its oldest: at once, at work until the
+ * definitions show it.
+ */
+export function changeTerm(
+  target: TermTarget,
+  kind: 'lock' | 'unlock' | 'accept' | 'dismiss',
+): void {
+  runChange(target, kind);
 }
 
 /**

@@ -46,6 +46,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
+import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
@@ -53,6 +54,7 @@ import { useSetting } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import { showTabOf, tabHolding, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
+import { changeFailures, dropFailure, type ChangeFailure } from './changes.ts';
 import { namesOf, type ShownTerm } from './definitions.ts';
 import {
   cursorIn,
@@ -71,7 +73,7 @@ import {
   setDrawn,
   type GlossaryList,
 } from './glossaries.ts';
-import { shownOf } from './Glossary.tsx';
+import { ChangeProblem, COMMANDS, shownOf } from './Glossary.tsx';
 import { useNow } from './hooks.ts';
 import { stopIgnoringTerm } from './ignoring.ts';
 import { useIgnoredKeys } from './ignored.ts';
@@ -87,6 +89,7 @@ import {
   type RepoTerms,
   type StoreFailure,
 } from './terms.ts';
+import { working, workKey, type Working } from './working.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
 function keyOf(id: string): string[] | undefined {
@@ -268,8 +271,9 @@ function rowTarget(key: string): TermTarget {
 
 /**
  * A term's row in the list. Drawn again only as its term, whether the keyboard is on it or whether
- * it's expanded changes, or, while it's expanded, the time its details count from: a list of the
- * store's 5,000 terms isn't drawn again whole each time the keyboard moves.
+ * it's expanded changes, a change to it is at work or failed, or, while it's expanded or says what
+ * failed, the time its details count from: a list of the store's 5,000 terms isn't drawn again
+ * whole each time the keyboard moves.
  */
 const Row = memo(function Row({
   tab,
@@ -279,17 +283,26 @@ const Row = memo(function Row({
   expanded,
   now,
   repository,
+  work,
+  failure,
 }: {
   tab: GlossaryTab;
   term: ShownTerm;
   ignored: boolean;
   focused: boolean;
   expanded: boolean;
-  /** The time its details count from: 0 while it's collapsed, when it shows none. */
+  /** The time its details count from: 0 while it's collapsed and fine, when it shows none. */
   now: number;
   repository: RepoName | undefined;
+  /** A change to it at work: a lock, an unlock, or a suggestion accepted or dismissed. */
+  work: Working | undefined;
+  /** What failed of a change to it, said under the row. */
+  failure: ChangeFailure | undefined;
 }) {
-  const shown = useMemo(() => shownOf(term, false, now, repository), [term, now, repository]);
+  const shown = useMemo(
+    () => shownOf(term, false, now, repository, work),
+    [term, now, repository, work],
+  );
   const { key } = term;
   return (
     <TermRow
@@ -307,7 +320,19 @@ const Row = memo(function Row({
       menu
       expand={ignored ? undefined : { command: 'terms.expand', target: rowTarget(key) }}
       expanded={!ignored && expanded}
-      details={!ignored && shown.details ? termDetails(shown, shown.details) : undefined}
+      details={
+        !ignored && shown.details ? termDetails(key, shown, shown.details, COMMANDS) : undefined
+      }
+      problem={
+        !ignored && failure ? (
+          <ChangeProblem
+            failure={failure}
+            stored={term.stored}
+            now={now}
+            drop={() => dropFailure(tab.id, key)}
+          />
+        ) : undefined
+      }
       ignored={ignored}
       onStopIgnoring={() => stopIgnoringTerm(repoOf(tab), namesOf(term), key)}
       focused={focused}
@@ -331,9 +356,12 @@ function Rows({
   const open = useTabState(groupsOpen, tab.id);
   const filter = useTabState(filters, tab.id);
   const known = useTabState(terms, tab.id);
+  const work = useStore(working, (state) => state.at);
+  const failures = useStore(changeFailures, (state) => state.at);
   const repository = known.kind === 'read' ? known.repository : undefined;
   const row = (term: ShownTerm, ignored: boolean) => {
     const unfolded = !ignored && expanded.has(term.key);
+    const failure = failures.get(workKey(tab.id, term.key));
     return (
       <Row
         key={term.key}
@@ -342,8 +370,10 @@ function Rows({
         ignored={ignored}
         focused={term.key === cursor}
         expanded={unfolded}
-        now={unfolded ? now : 0}
+        now={unfolded || failure ? now : 0}
         repository={repository}
+        work={work.get(workKey(tab.id, term.key))}
+        failure={failure}
       />
     );
   };

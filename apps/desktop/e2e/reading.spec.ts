@@ -1726,6 +1726,170 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
   });
 });
 
+/**
+ * {@link HISTORY}, Tenant with a second suggestion, the newer, from #72; and Quota, locked with a
+ * suggestion, which no overview here uses.
+ */
+const OFFERED = JSON.stringify({
+  format: 1,
+  terms: {
+    ...JSON.parse(HISTORY).terms,
+    tenant: {
+      ...JSON.parse(HISTORY).terms.tenant,
+      suggestions: [
+        {
+          definition: 'the accounts that share a quota.',
+          by: { login: 'mona' },
+          from: '#72',
+          at: '2026-11-23T09:00:00Z',
+        },
+        ...JSON.parse(HISTORY).terms.tenant.suggestions,
+      ],
+    },
+    quota: {
+      term: 'Quota',
+      definition: 'how many credits a tenant may spend in a minute.',
+      written: 'agent',
+      by: { login: 'octocat' },
+      from: '#66',
+      at: '2026-11-19T09:00:00Z',
+      locked: { by: { login: 'elle-kzn' }, at: '2026-11-21T09:00:00Z' },
+      suggestions: [
+        {
+          definition: 'how many credits a tenant may spend in an hour.',
+          by: { login: 'octocat' },
+          from: '#73',
+          at: '2026-11-24T09:00:00Z',
+        },
+      ],
+    },
+  },
+});
+
+test('locks a term from its menu and unlocks it, its row tagged as it goes, asking first where that dismisses suggestions, and accepts or dismisses a suggestion in its row, by its own button and by a; and does so in the glossary’s tab', async ({
+  page,
+  ref,
+}) => {
+  ref.holds = { kind: 'made', overview: overviewOf({ 'artifact.md': DEFINING }) };
+  ref.terms = overviewOf({ 'terms.json': OFFERED });
+  await open(page);
+  await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
+  await overviewTab(page).click();
+  const shown = overview(page, 'shown');
+  await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
+    'Adds 2 definitions',
+    { timeout: 20_000 },
+  );
+  const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
+  const row = (name: string) =>
+    rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
+  const credit = row('Credit').locator('.lo-term-row__term');
+  const tags = row('Credit').locator('.lo-term-row__head');
+  const menu = page.getByRole('menu');
+  const item = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+  const messages = () => ref.moves?.map(({ message }) => message);
+
+  await test.step('Lock term from a row’s menu is at work while it’s written, then the row is tagged Locked', async () => {
+    const answer = Promise.withResolvers<void>();
+    ref.moving = answer.promise;
+    await credit.click({ button: 'right' });
+    await item('Lock term').click();
+    await credit.click({ button: 'right' });
+    await expect(item('Lock term')).toHaveAttribute('aria-disabled', 'true');
+    await expect(item('Lock term')).toContainText('Locking…');
+    await page.keyboard.press('Escape');
+    answer.resolve();
+    await expect(tags).toContainText('Locked', { timeout: 20_000 });
+    expect(messages()).toEqual(['Lock "Credit"']);
+    expect(storedOf(ref, 'credit')).toMatchObject({ locked: { by: { login: 'rozed-bot' } } });
+  });
+
+  await test.step('its menu then offers Unlock term, which takes the tag away', async () => {
+    await credit.click({ button: 'right' });
+    await expect(item('Lock term')).toHaveCount(0);
+    await item('Unlock term').click();
+    await expect(tags).not.toContainText('Locked', { timeout: 20_000 });
+    expect(messages()).toEqual(['Lock "Credit"', 'Unlock "Credit"']);
+    expect(storedOf(ref, 'credit')).not.toHaveProperty('locked');
+  });
+
+  await test.step('Unlock term… on a term with suggestions asks first, saying how many it dismisses; Esc leaves it locked', async () => {
+    await row('Tenant').locator('.lo-term-row__term').click({ button: 'right' });
+    await item('Unlock term…').click();
+    const dialog = page.getByRole('dialog', { name: 'Unlock Tenant?' });
+    await expect(dialog).toContainText('Its 2 suggestions are dismissed.');
+    await expect(dialog.getByRole('button', { name: /^Unlock term/ })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(messages()).toHaveLength(2);
+  });
+
+  await test.step('a suggestion’s Dismiss takes it from the row, and a on the row’s term accepts the oldest, its definition now', async () => {
+    const tenant = row('Tenant').locator('.lo-term-row__term');
+    const suggestions = row('Tenant')
+      .locator('[role="group"]')
+      .filter({ hasText: /^Suggestions/ });
+    await tenant.focus();
+    await page.keyboard.press('Enter');
+    await expect(suggestions).toContainText('the accounts that share a quota.');
+    await suggestions
+      .getByRole('button', { name: /^Dismiss/ })
+      .last()
+      .click();
+    await expect(suggestions).not.toContainText('the accounts that share a quota.', {
+      timeout: 20_000,
+    });
+    await expect(suggestions).toContainText('who a quota is counted for.');
+    await tenant.focus();
+    await page.keyboard.press('a');
+    await expect(suggestions).toHaveCount(0, { timeout: 20_000 });
+    expect(messages()?.slice(2)).toEqual([
+      'Dismiss a suggestion for "Tenant"',
+      'Accept a suggestion for "Tenant"',
+    ]);
+    expect(storedOf(ref, 'tenant')).toMatchObject({
+      definition: 'who a quota is counted for.',
+      written: 'agent',
+      by: { login: 'octocat' },
+      from: '#70',
+      locked: { by: { login: 'elle-kzn' } },
+    });
+    // Suggestions are left out of the file where there are none.
+    expect(storedOf(ref, 'tenant')).not.toHaveProperty('suggestions');
+  });
+
+  await test.step('in the glossary’s tab, a row’s menu locks its term, and x on the keyboard’s row dismisses its suggestion', async () => {
+    const tab = page.locator('[data-lo-glossary-tab]');
+    const header = tab.locator('header');
+    const list = tab.getByRole('listbox', { name: 'Terms' });
+    const option = (name: string) =>
+      list
+        .getByRole('option')
+        .filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
+    await page.keyboard.press('g');
+    await page.keyboard.press('l');
+    await expect(list).toBeFocused({ timeout: 20_000 });
+    await expect(header).toContainText('3 terms · 2 locked');
+    await option('Credit').locator('.lo-term-row__term').click({ button: 'right' });
+    await item('Lock term').click();
+    // Its row, drawn again as its term changes, tagged.
+    await expect(option('Credit').locator('.lo-term-row__head')).toContainText('Locked', {
+      timeout: 20_000,
+    });
+    await expect(header).toContainText('3 terms · 3 locked');
+    await option('Quota').locator('.lo-term-row__term').click();
+    await expect(list).toBeFocused();
+    await expect(option('Quota').locator('.lo-term-row__head')).toContainText('1 suggestion');
+    await page.keyboard.press('x');
+    await expect(option('Quota').locator('.lo-term-row__head')).not.toContainText('suggestion', {
+      timeout: 20_000,
+    });
+    await expect(header.getByRole('button', { name: /suggestion/ })).toHaveCount(0);
+    expect(messages()?.slice(4)).toEqual(['Lock "Credit"', 'Dismiss a suggestion for "Quota"']);
+    expect(storedOf(ref, 'quota')).not.toHaveProperty('suggestions');
+  });
+});
+
 /** The repo's definitions with Quota too, which no overview here uses. */
 const GLOSSARY = JSON.stringify({
   format: 1,

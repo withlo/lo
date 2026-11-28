@@ -33,6 +33,7 @@ import {
   PATH_LIMIT,
   STORE_BYTES,
   TERM_TEXT,
+  termChange,
   type Entry,
   type TermNow,
 } from './contract.ts';
@@ -187,6 +188,18 @@ export const editInput = z.strictObject({
 });
 export type EditInput = z.output<typeof editInput>;
 
+/** What `overview.change` takes: `terms.json` as main read it, and the change to the term `key`. */
+export const changeInput = z.strictObject({
+  bytes: byteArray(STORE_BYTES),
+  key: z.string().min(1).max(TERM_TEXT),
+  change: termChange,
+  /** The account it's by. */
+  login,
+  /** When, as an RFC 3339 time in UTC, to the second. */
+  at: z.string().max(40),
+});
+export type ChangeInput = z.output<typeof changeInput>;
+
 /**
  * What `overview.remove` takes: `terms.json` as main read it, the key of the term to delete, and
  * the term as the delete started from it.
@@ -268,6 +281,14 @@ export const contract = defineJobs('overview', {
    */
   edit: {
     input: editInput,
+    reply: reply<EditMade>(),
+  },
+  /**
+   * Makes a change to a term in `terms.json`, as main read it, for main to write, as `edit` makes an
+   * edit: `changed` where the term, or the suggestion it accepts, is gone.
+   */
+  change: {
+    input: changeInput,
     reply: reply<EditMade>(),
   },
   /**

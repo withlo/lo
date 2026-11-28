@@ -8,7 +8,7 @@ import { RepoRef, type GithubClient } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import type { Acting } from '../../tab/contract.ts';
-import { makeEdit, makeRemoval } from '../background/index.ts';
+import { makeChange, makeEdit, makeRemoval } from '../background/index.ts';
 import type { StoreState, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
@@ -84,6 +84,7 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
     read: <T>(_login: string, request: (client: GithubClient) => Promise<T>): Promise<T> =>
       turn(() => request(github.client)),
     make: async (input) => makeEdit(input),
+    change: async (input) => makeChange(input),
     remove: async (input) => makeRemoval(input),
     stores,
     log: (line) => lines.push(line),
@@ -514,6 +515,43 @@ describe('an edit of a term', () => {
       why: { kind: 'notStore', why: 'missing' },
     });
     expect(github.written).toEqual([]);
+  });
+});
+
+describe('a change to a term', () => {
+  it('is written as an edit is: a lock by the account, at GitHub’s time, then unlocked', async () => {
+    const { github, first } = githubWithFirst();
+    const { edits } = editsWith(github);
+    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', { kind: 'lock' })).toEqual({
+      kind: 'saved',
+    });
+    expect(github.written).toEqual([
+      { sha: expect.any(String), message: 'Lock "bucket"', parents: [first] },
+    ]);
+    expect(heldIn(github).store.terms.get('bucket')?.locked).toEqual({
+      by: { login: 'rozed-bot' },
+      at: '2026-11-28T12:00:00Z',
+    });
+    const unlock = { kind: 'unlock' as const, dismissing: [] };
+    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', unlock)).toEqual({
+      kind: 'saved',
+    });
+    expect(github.written[1]?.message).toBe('Unlock "bucket"');
+    expect(heldIn(github).store.terms.get('bucket')?.locked).toBeUndefined();
+  });
+
+  it('comes back changed, writing nothing, where there’s no term to change', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    expect(await edits.change('rozed-bot', E2E, 'quota', 'quota', { kind: 'lock' })).toEqual({
+      kind: 'changed',
+      term: null,
+    });
+    const none = new FakeGithub();
+    expect(
+      await editsWith(none).edits.change('rozed-bot', E2E, 'bucket', 'bucket', { kind: 'lock' }),
+    ).toEqual({ kind: 'changed', term: null });
+    expect([...github.written, ...none.written]).toEqual([]);
   });
 });
 

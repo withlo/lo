@@ -1,13 +1,14 @@
 // The overview's jobs: reading `artifact.md`, checking the overview against what main read of its
 // commit and code, and reading the repository's definitions, each drawn as the overview draws its
-// glossary's; and for an edit of a term, reading the definition being written, and making the edit
-// in `terms.json` for main to write, as for deleting a term. Pure work on what the window and main
-// send: nothing here reads the repository, the disk or the network. The readers the check runs
-// with answer only from what main read, and fail what it didn't, which leaves that figure or code
-// unread.
+// glossary's; and for an edit of a term, reading the definition being written, and making the edit,
+// or another change to a term, in `terms.json` for main to write, as for deleting a term. Pure work
+// on what the window and main send: nothing here reads the repository, the disk or the network. The
+// readers the check runs with answer only from what main read, and fail what it didn't, which
+// leaves that figure or code unread.
 
 import {
   aliasesOf,
+  changeTerm,
   checkArtifact,
   definitionBlocks,
   editTerm,
@@ -35,6 +36,7 @@ import {
   codeFiles,
   contract,
   treeEntries,
+  type ChangeInput,
   type CheckInput,
   type DraftRead,
   type Drawn,
@@ -78,6 +80,12 @@ export default defineRunner(contract, {
     limits: { deadline: 30_000 },
     // A save the reader waits on, made inside the account's turn of writes, which holds its reads
     // and writes until it's done: never behind main's other jobs.
+    asked: true,
+  },
+  change: {
+    run: (input) => makeChange(input),
+    // As an edit.
+    limits: { deadline: 30_000 },
     asked: true,
   },
   remove: {
@@ -157,6 +165,33 @@ export function makeEdit(input: EditInput): EditMade {
     default:
       made satisfies never;
       throw new Error('An edit came to nothing known.');
+  }
+}
+
+/**
+ * The change `input` names made in its `terms.json`, as `overview.change` makes it, as an edit is
+ * made: `changed` where the term isn't as the reader saw it, with the term as it is now.
+ */
+export function makeChange(input: ChangeInput): EditMade {
+  const read = parseStore(input.bytes);
+  if (!read.ok) return { kind: 'unreadable', problem: read.problem };
+  const made = changeTerm(read.store, input.key, input.change, { login: input.login }, input.at);
+  switch (made.kind) {
+    case 'same':
+      return made;
+    case 'stale': {
+      const { term } = made;
+      if (term === undefined) return { kind: 'changed', term: null };
+      const suggestions = term.suggestions.map(({ from, at }) => ({ from, at }));
+      return { kind: 'changed', term: { ...termNow(term), suggestions } };
+    }
+    case 'changed': {
+      const text = fittedStoreText(made.store);
+      return text === undefined ? { kind: 'tooLarge' } : written(text);
+    }
+    default:
+      made satisfies never;
+      throw new Error('A change came to nothing known.');
   }
 }
 
