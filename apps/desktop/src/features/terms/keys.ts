@@ -1,8 +1,9 @@
 // The keys of what a glossary's term offers, wherever a term is: in an overview's text, its card,
 // and its row in the overview's Glossary section: Edit term, first in its menu and in its card's
-// foot. `⏎` on its row expands it, where on the term in the text it goes to the row. Going to its
-// history from the text, and its menu's switches, which show it as plain text in the repo it's read
-// in or in every repo, have none.
+// foot, then Lock term. `⏎` on its row expands it, where on the term in the text it goes to the
+// row, and `a` and `x` there accept and dismiss its oldest suggestion. Locking it, going to its
+// history from the text, and its menu's switches, which show it as plain text in the repo it's
+// read in or in every repo, have none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -22,6 +23,40 @@ export default defineCommands('terms', {
     when: overview,
     control: 'Edit… in a term’s card',
     menu: { on: 'term', order: 10 },
+  },
+  /**
+   * Locks the term, so merged pull requests only suggest changes to it, or unlocks it, which
+   * settles its suggestions, saved to the repo's definitions at once as Edit term saves. The
+   * handler names it by what it would do: "Unlock term" on one locked.
+   */
+  lock: {
+    label: 'Lock term',
+    group: 'Review',
+    keys: [],
+    targets: ['term'],
+    when: overview,
+    menu: { on: 'term', order: 20 },
+  },
+  /**
+   * Makes a suggestion a merged pull request offered the term's definition, under its own byline,
+   * the one it replaces going to its history; or drops it. A suggestion's own buttons act on it;
+   * `a` and `x`, on a term's row, on its oldest.
+   */
+  accept: {
+    label: 'Accept suggestion',
+    control: 'Accept on a suggestion in a term’s row',
+    group: 'Review',
+    keys: ['a'],
+    targets: ['term'],
+    when: { scope: 'overview', on: 'row' },
+  },
+  dismiss: {
+    label: 'Dismiss suggestion',
+    control: 'Dismiss on a suggestion in a term’s row',
+    group: 'Review',
+    keys: ['x'],
+    targets: ['term'],
+    when: { scope: 'overview', on: 'row' },
   },
   /**
    * Goes from a term in the text, or its card, to its row in the overview's Glossary section, and

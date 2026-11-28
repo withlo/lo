@@ -218,8 +218,11 @@ function settle(
       failed(outcome.term === null ? TERM_DELETED : SUGGESTION_GONE, null);
       return;
     case 'refused': {
-      const repository = pullOf(tab)?.repository;
-      const where = repository ? `${repository.owner}/${repository.name}` : 'the repo';
+      const known = terms.get(tab);
+      const where =
+        known.kind === 'reading'
+          ? 'the repo'
+          : `${known.repository.owner}/${known.repository.name}`;
       const acting = pullOf(tab)?.acting;
       const login = acting?.kind === 'account' ? acting.login : undefined;
       failed(refusedReason(outcome.why, login, where), outcome.details);

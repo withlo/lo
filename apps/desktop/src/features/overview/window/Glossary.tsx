@@ -16,6 +16,7 @@ import {
   type TermWriter,
 } from '@lo/ui/overview';
 import { useMemo, useState, type ReactNode } from 'react';
+import { useStore } from 'zustand';
 
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
@@ -33,10 +34,12 @@ import {
   STORE_TITLE,
   storeReason,
 } from './says.ts';
+import { changeFailures, type ChangeFailure } from './changes.ts';
 import { readAction } from './States.tsx';
 import { termMenu } from './termMenu.ts';
 import { expandedRows } from './termRows.ts';
 import { readTermsAgain, type RepoName, type StoreFailure } from './terms.ts';
+import { working, workKey, type Working } from './working.ts';
 
 /** The command that goes to the Glossary section, from the line under the byline. */
 const GO_GLOSSARY = `${keys.feature}.goGlossary`;
@@ -45,6 +48,8 @@ const GO_GLOSSARY = `${keys.feature}.goGlossary`;
 const COMMANDS: TermCommands = {
   expand: `${termKeys.feature}.expand`,
   history: `${termKeys.feature}.history`,
+  accept: `${termKeys.feature}.accept`,
+  dismiss: `${termKeys.feature}.dismiss`,
 };
 
 /** Edit term, the term card's first hint. */
@@ -62,6 +67,8 @@ export function useOverviewTerms(
 ): OverviewTerms | undefined {
   const now = useNow(true, 60_000);
   const expanded = useTabState(expandedRows, tab);
+  const work = useStore(working, (state) => state.at);
+  const failures = useStore(changeFailures, (state) => state.at);
   const { terms } = definitions ?? {};
   const note = useMemo(
     () => (terms?.kind === 'unreadable' ? <StoreNote tab={tab} why={terms.why} /> : undefined),
@@ -69,15 +76,26 @@ export function useOverviewTerms(
   );
   return useMemo(
     () =>
-      definitions === undefined ? undefined : shownWith(definitions, repo, now, note, expanded),
-    [definitions, repo, now, note, expanded],
+      definitions === undefined
+        ? undefined
+        : shownWith(definitions, repo, now, note, expanded, {
+            work: (key) => work.get(workKey(tab, key)),
+            failure: (key) => failures.get(workKey(tab, key)),
+          }),
+    [tab, definitions, repo, now, note, expanded, work, failures],
   );
+}
+
+/** The changes to each term of a tab's definitions at work, and what failed of them, by its key. */
+interface Changes {
+  readonly work: (key: string) => Working | undefined;
+  readonly failure: (key: string) => ChangeFailure | undefined;
 }
 
 /**
  * What the document shows for each term of `definitions`, each worked out once, as asked for, with
  * the terms' menu, "Stop ignoring", which turns off both of a term's switches in `repo`, the rows
- * `expanded`, and what a row and a card run.
+ * `expanded`, what a row and a card run, and what `changes` are at work and failed.
  */
 function shownWith(
   definitions: Definitions,
@@ -85,6 +103,7 @@ function shownWith(
   now: number,
   note: ReactNode,
   expanded: ReadonlySet<string>,
+  changes: Changes,
 ): OverviewTerms {
   const { terms } = definitions;
   const reading = terms.kind === 'reading';
@@ -94,7 +113,7 @@ function shownWith(
     of(key) {
       if (known.has(key)) return known.get(key);
       const term = definitions.of(key);
-      const shown = term && shownOf(term, reading, now, repository);
+      const shown = term && shownOf(term, reading, now, repository, changes.work(term.key));
       known.set(key, shown);
       return shown;
     },
@@ -112,6 +131,21 @@ function shownWith(
     },
     expanded: (key) => expanded.has(key),
     commands: COMMANDS,
+    problem(key) {
+      const failure = changes.failure(key);
+      return (
+        failure && (
+          <Problem
+            layout="inline"
+            tone="danger"
+            title={failure.title}
+            reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
+            details={failure.details}
+            action={{ label: failure.action.label, onClick: failure.action.run }}
+          />
+        )
+      );
+    },
   };
 }
 
@@ -124,6 +158,7 @@ export function shownOf(
   reading: boolean,
   now: number,
   repository: RepoName | undefined,
+  work?: Working,
 ): TermShown {
   const { stored } = term;
   return {
@@ -139,7 +174,7 @@ export function shownOf(
     byline: reading ? { reading: true } : term.byline && bylineFacts(term.byline, now, repository),
     ignored: term.ignored,
     // Its byline is the repo's definition's, there while the row or what it replaces shows it.
-    details: stored && detailsOf(stored, term.byline !== undefined, now, repository),
+    details: stored && detailsOf(stored, term.byline !== undefined, now, repository, work),
   };
 }
 
@@ -155,6 +190,7 @@ function detailsOf(
   shown: boolean,
   now: number,
   repository: RepoName | undefined,
+  work: Working | undefined,
 ): TermShownDetails {
   const { locked, aliases, suggestions, changes } = stored;
   const earlier = changes.map((change, at) => ({
@@ -171,6 +207,12 @@ function detailsOf(
       key: `${at} ${suggestion.from} ${suggestion.at}`,
       blocks: suggestion.blocks,
       byline: bylineFacts({ ...suggestion, written: 'agent' }, now, repository),
+      from: suggestion.from,
+      // Accepting or dismissing it, until the store shows it.
+      busy:
+        (work?.kind === 'accept' || work?.kind === 'dismiss') && work.from === suggestion.from
+          ? work.kind
+          : undefined,
     })),
     earlier: shown
       ? earlier

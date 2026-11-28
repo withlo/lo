@@ -22,6 +22,7 @@ import {
   ReachedContext,
   TERM_ATTRIBUTE,
   useGlossary,
+  type TermCommands,
   type TermShown,
   type TermShownDetails,
 } from './terms.ts';
@@ -94,7 +95,10 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
         menu={terms?.menu !== undefined}
         expand={expands ? { command: commands.expand, target: rowTarget(own.key) } : undefined}
         expanded={expands && terms?.expanded?.(own.key) === true}
-        details={expands && shown.details ? detailsOf(shown, shown.details) : undefined}
+        details={
+          expands && shown.details ? detailsOf(own.key, shown, shown.details, commands) : undefined
+        }
+        problem={place === 'list' ? terms?.problem?.(own.key) : undefined}
         stop
         ignored={place === 'ignored'}
         onStopIgnoring={() => terms?.stopIgnoring?.(own.key)}
@@ -186,7 +190,17 @@ function rowTarget(key: string): TermTarget {
  * What the row of a term the repo's definitions hold shows expanded: who its definition is by, its
  * lock, its other names, its suggestions and its earlier definitions, each with who it's by.
  */
-function detailsOf(shown: TermShown, details: TermShownDetails): TermDetails {
+function detailsOf(
+  key: string,
+  shown: TermShown,
+  details: TermShownDetails,
+  commands: TermCommands,
+): TermDetails {
+  /** A suggestion's own Accept or Dismiss, on it, by the pull request that offered it. */
+  const on = (command: string | undefined, from: number | undefined) =>
+    command === undefined || from === undefined
+      ? undefined
+      : { command, target: { ...rowTarget(key), suggestion: from } };
   return {
     byline: shown.byline && <TermByline {...shown.byline} />,
     locked: details.locked,
@@ -195,6 +209,9 @@ function detailsOf(shown: TermShown, details: TermShownDetails): TermDetails {
       key: suggestion.key,
       definition: <Opening blocks={suggestion.blocks} />,
       byline: <TermByline {...suggestion.byline} />,
+      accept: on(commands.accept, suggestion.from),
+      dismiss: on(commands.dismiss, suggestion.from),
+      busy: suggestion.busy,
     })),
     earlier: details.earlier.map((earlier) => ({
       key: earlier.key,
