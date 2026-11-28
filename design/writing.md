@@ -17,10 +17,10 @@ string read well. So before a string’s words, ask whether it should be there. 
 on screen with it, the label, the value and the button: what it repeats shows only there. Ask these
 in order, and stop at the first that cuts it.
 
-1. **Does the reader need it?** Only what the reader needs to review and merge reaches the screen.
-   Notes for the people who build Lo, open design questions, demo controls and marks for sample data
-   stay in the code and its docs. A blocker, an approval or a piece of evidence stays when it
-   changes what the reader does.
+1. **Does the reader need it?** Only what the reader needs for what they’re doing reaches the
+   screen. Notes for the people who build Lo, open design questions, demo controls and marks for
+   sample data stay in the code and its docs. A blocker, an approval or a piece of evidence stays
+   when it changes what the reader does.
 2. **Does it need to exist?** A line earns its place only when what it sits beside means nothing
    without it. Where the label, the options or the value already say it, it goes. A unit on a bare
    value stays: a bare “30” needs its “s”.
