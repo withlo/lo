@@ -117,6 +117,25 @@ async function settle(): Promise<void> {
   for (let round = 0; round < 5; round++) await Promise.resolve();
 }
 
+/** Waits until saving has been sent: once the edit as written has been read. */
+async function sending(): Promise<void> {
+  for (let round = 0; round < 50 && open().step.kind !== 'working'; round++) {
+    await Promise.resolve();
+  }
+  expect(open().step).toEqual({ kind: 'working' });
+}
+
+/** Bucket as elle-kzn changed it meanwhile, with no other forms. */
+const THEIRS: TermNow = {
+  term: 'bucket',
+  definition: 'Theirs, with `code`.',
+  aliases: [],
+  written: 'human',
+  by: { login: 'elle-kzn' },
+  from: 'lo',
+  at: '2026-11-28T11:58:00Z',
+};
+
 let undo: () => void;
 
 beforeEach(() => {
@@ -142,6 +161,7 @@ beforeEach(() => {
 afterEach(() => {
   undo();
   forgetDrafts();
+  vi.restoreAllMocks();
 });
 
 /** The notes over the buttons now. */
@@ -177,6 +197,19 @@ describe('Edit term', () => {
     openEdit(TAB.id, 'bucket');
     changeDefinition('What a tenant\nspends\r\nfrom.');
     expect(open().definition).toBe('What a tenant spends from.');
+  });
+
+  it('counts a definition’s length against the store’s limit in bytes too, and its other forms against theirs', async () => {
+    openEdit(TAB.id, 'bucket');
+    // 300 characters of 8 bytes each: 2,400 bytes, past the 2,048 a definition may be.
+    changeDefinition('👍🏽'.repeat(300));
+    await settle();
+    expect(notes()).toEqual(['Too long by 44 characters']);
+    expect(saveOff(open(), notes())).toBe('Too long by 44 characters');
+    changeDefinition('👍🏽'.repeat(256));
+    changeAliases(Array.from({ length: 21 }, (_, index) => `pail ${index}`).join(', '));
+    await settle();
+    expect(notes()).toEqual(['At most 20 other forms']);
   });
 
   it('notes what can’t be saved, each dimming Save, the first its reason', async () => {
@@ -230,16 +263,34 @@ describe('Edit term', () => {
     expect(open().draftAt).toBeUndefined();
   });
 
+  it('waits for the edit as written to be read before it saves, and saves none that can’t be read', async () => {
+    openEdit(TAB.id, 'bucket');
+    await settle();
+    // Saved before what's typed is read: the notes are of what was read before.
+    changeDefinition('In a [bukket](term:bukket).');
+    await saveEdit();
+    expect(sent).toEqual([]);
+    expect(notes()).toEqual(['No term matches “bukket”']);
+
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    undo();
+    undo = editWith({
+      edit: async ({ edit }) => {
+        sent.push(edit);
+        return { kind: 'saved' };
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: () => Promise.reject(new Error('refused')),
+    });
+    changeDefinition('Mine.');
+    await saveEdit();
+    expect(sent).toEqual([]);
+    expect(notes()).toEqual(['Couldn’t check the definition']);
+    expect(saveOff(open(), notes())).toBe('Couldn’t check the definition');
+  });
+
   it('comes back over the field with theirs, changed since, and “Save mine” saves over theirs', async () => {
-    const theirs: TermNow = {
-      term: 'bucket',
-      definition: 'Theirs, with `code`.',
-      aliases: [],
-      written: 'human',
-      by: { login: 'elle-kzn' },
-      from: 'lo',
-      at: '2026-11-28T11:58:00Z',
-    };
+    const theirs = THEIRS;
     answers.push({ kind: 'changed', term: theirs });
     openEdit(TAB.id, 'bucket');
     changeDefinition('Mine.');
@@ -255,6 +306,21 @@ describe('Edit term', () => {
     await saveEdit();
     expect(sent.at(-1)?.base).toEqual({ definition: 'Theirs, with `code`.', aliases: [] });
     expect(editStore.getState().open).toBeUndefined();
+  });
+
+  it('keeps a conflict with the draft Cancel keeps: opened again, it’s over the field, with “Save mine”', async () => {
+    answers.push({ kind: 'changed', term: THEIRS });
+    openEdit(TAB.id, 'bucket');
+    changeDefinition('Mine.');
+    await saveEdit();
+    closeEdit();
+    openEdit(TAB.id, 'bucket');
+    expect(open()).toMatchObject({
+      definition: 'Mine.',
+      base: { definition: 'Theirs, with `code`.', aliases: [] },
+      conflict: { term: THEIRS },
+    });
+    expect(saveLabel(open())).toBe('Save mine');
   });
 
   it('adds back a term deleted since', async () => {
@@ -308,6 +374,37 @@ describe('Edit term', () => {
     expect(open().step).toMatchObject({ kind: 'failed', reason: 'GitHub didn’t respond.' });
   });
 
+  it('holds the fields while it isn’t known whether it saved, and a check that lands after it closed and opened again leaves it be', async () => {
+    const commit = 'c'.repeat(40);
+    answers.push({ kind: 'unconfirmed', commit, details: 'fetch failed' });
+    openEdit(TAB.id, 'bucket', 1_000);
+    changeDefinition('Mine.');
+    closeEdit(2_000);
+    openEdit(TAB.id, 'bucket', 3_000);
+    await saveEdit();
+    expect(open().step).toMatchObject({ kind: 'unconfirmed' });
+    changeDefinition('Mine, and more.');
+    changeAliases('pail');
+    discardDraft();
+    expect(open()).toMatchObject({ definition: 'Mine.', aliases: 'buckets', draftAt: 2_000 });
+
+    // Check again, and the dialog closed and opened again while it looks.
+    const looked = Promise.withResolvers<EditOutcome>();
+    undo();
+    undo = editWith({
+      edit: async () => ({ kind: 'saved' }),
+      check: () => looked.promise,
+      draft: async (input) => readDraft(input),
+    });
+    const checking = checkEdit();
+    closeEdit();
+    openEdit(TAB.id, 'bucket');
+    changeDefinition('Mine, typed after.');
+    looked.resolve({ kind: 'saved' });
+    await checking;
+    expect(open()).toMatchObject({ definition: 'Mine, typed after.', step: { kind: 'ask' } });
+  });
+
   it('stays open while it saves', async () => {
     const answer = Promise.withResolvers<EditOutcome>();
     undo();
@@ -316,11 +413,16 @@ describe('Edit term', () => {
       check: async () => ({ kind: 'saved' }),
       draft: async (input) => readDraft(input),
     });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB.id, 'bucket', 1_000);
     changeDefinition('Mine.');
+    closeEdit(2_000);
+    // A draft saved as it was reopened keeps "Discard draft" from the fields while it saves.
+    openEdit(TAB.id, 'bucket', 3_000);
     const saving = saveEdit();
+    await sending();
     closeEdit();
-    expect(open().step).toEqual({ kind: 'working' });
+    discardDraft();
+    expect(open()).toMatchObject({ step: { kind: 'working' }, definition: 'Mine.' });
     expect(editRefusal(TAB, 'bucket')).toBe('Saving…');
     answer.resolve({ kind: 'saved' });
     await saving;

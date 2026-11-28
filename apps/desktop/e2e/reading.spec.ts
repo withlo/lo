@@ -1473,6 +1473,13 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
     await expect(save).toHaveAttribute('aria-disabled', 'true');
     await expect(save).toHaveAttribute('aria-description', 'Nothing changed');
     await field.fill(ours);
+    // Typed in the middle, each key goes where the caret is, as the dialog draws again.
+    await field.evaluate((element) => {
+      if (element instanceof HTMLTextAreaElement) element.setSelectionRange(4, 4);
+    });
+    await page.keyboard.type('very ');
+    await expect(field).toHaveValue(`the very ${ours.slice(4)}`);
+    await field.fill(ours);
     await expect(save).not.toHaveAttribute('aria-disabled');
     await expect(dialog.getByRole('region', { name: 'Preview' })).toContainText(ours);
     await page.keyboard.press('Escape');

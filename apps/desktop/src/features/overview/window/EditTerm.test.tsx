@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+// Edit term as it's drawn: the caret stays where it's put as the dialog draws again; the fields are
+// held, and "Discard draft" gone, while it saves and while it isn't known whether it did; and a
+// conflict says who changed the term, a git name quoted and not verified, and their other forms
+// where they aren't those written.
+
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+
+import { createRegistry } from '../../../window/commands/registry.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
+import { readDraft, readTerms } from '../background/index.ts';
+import type { EditOutcome, TermNow } from '../contract.ts';
+import {
+  changeDefinition,
+  closeEdit,
+  editStore,
+  editWith,
+  forgetDrafts,
+  openEdit,
+  saveEdit,
+} from './edit.ts';
+import { EditTermDialog } from './EditTerm.tsx';
+import { storeStates, terms } from './terms.ts';
+
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  pullOf: () => ({ id: 't1', acting: { kind: 'account', login: 'ravi-k' } }),
+}));
+
+const TAB: PullTab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
+const REPO = { owner: 'rozed-dev', name: 'e2e' };
+
+/** What main answers each edit with, and its answer to the next, once it's given. */
+let answers: EditOutcome[];
+let held: PromiseWithResolvers<EditOutcome> | undefined;
+let undo: () => void;
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  createRegistry([], 'mac');
+});
+
+beforeEach(() => {
+  answers = [];
+  held = undefined;
+  forgetDrafts();
+  const read = readTerms(
+    new TextEncoder().encode(
+      JSON.stringify({
+        format: 1,
+        terms: {
+          bucket: {
+            term: 'bucket',
+            definition: 'The tokens a tenant has.',
+            aliases: ['buckets'],
+            written: 'agent',
+            by: { login: 'elle-kzn' },
+            from: '#80',
+            at: '2026-11-11T09:30:00Z',
+          },
+        },
+      }),
+    ),
+  );
+  if (!read.ok) throw new Error(read.problem.message);
+  terms.set(TAB.id, {
+    kind: 'read',
+    repository: REPO,
+    terms: {
+      format: read.format,
+      terms: new Map(read.terms.map((term) => [term.key, term])),
+      names: new Map(read.names),
+    },
+    saved: false,
+    checkedAt: 1,
+    problem: null,
+  });
+  storeStates.set(TAB.id, {
+    id: TAB.id,
+    repository: REPO,
+    found: { kind: 'file', commit: 'a'.repeat(40), id: 'b'.repeat(40), size: 10 },
+    saved: false,
+    checkedAt: 1,
+    problem: null,
+    push: true,
+  });
+  undo = editWith({
+    edit: () => held?.promise ?? Promise.resolve(answers.shift() ?? { kind: 'saved' }),
+    check: async () => ({ kind: 'saved' }),
+    draft: async (input) => readDraft(input),
+  });
+});
+
+afterEach(() => {
+  act(() => forgetDrafts());
+  undo();
+});
+
+/** Draws the dialog, open on bucket, and lets what it reads land. */
+async function render(): Promise<void> {
+  const host = document.createElement('div');
+  host.id = 'root';
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  act(() => root.render(<EditTermDialog />));
+  await act(async () => {
+    openEdit(TAB.id, 'bucket', Date.parse('2026-11-28T12:00:00Z'));
+    await Promise.resolve();
+  });
+}
+
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="edit-term"]');
+
+function field(): HTMLTextAreaElement {
+  const found = dialog()?.querySelector('textarea');
+  if (!found) throw new Error('No definition field.');
+  return found;
+}
+
+function aliases(): HTMLInputElement {
+  const found = dialog()?.querySelector('input');
+  if (!found) throw new Error('No other forms field.');
+  return found;
+}
+
+/** "Discard draft", where the dialog has it. */
+function discard(): HTMLButtonElement[] {
+  return [...(dialog()?.querySelectorAll('button') ?? [])].filter(
+    (button) => button.textContent === 'Discard draft',
+  );
+}
+
+/** Types `text` where the caret is in the definition's field, as a keyboard would. */
+function type(text: string): void {
+  const element = field();
+  const at = element.selectionStart;
+  const value = `${element.value.slice(0, at)}${text}${element.value.slice(element.selectionEnd)}`;
+  act(() => {
+    // The element's own setter is React's, which wouldn't hear the change: the prototype's is the
+    // browser's.
+    Reflect.set(HTMLTextAreaElement.prototype, 'value', value, element);
+    element.setSelectionRange(at + text.length, at + text.length);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+/** Lets the background process's reads land, and draws what they say. */
+async function landed(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 10; round++) await Promise.resolve();
+  });
+}
+
+test('puts the caret at the end as it opens, and leaves it where it’s put as the dialog draws again', async () => {
+  await render();
+  const end = 'The tokens a tenant has.'.length;
+  expect(field().selectionStart).toBe(end);
+  // Typed in the middle: the caret stays after what was typed, as what's typed is read.
+  act(() => field().setSelectionRange(4, 4));
+  type('few ');
+  expect(field().value).toBe('The few tokens a tenant has.');
+  expect(field().selectionStart).toBe(8);
+  await landed();
+  expect(field().selectionStart).toBe(8);
+  type('x');
+  expect(field().selectionStart).toBe(9);
+  // A selection made stays one as the dialog draws again.
+  act(() => field().setSelectionRange(4, 7));
+  await act(async () => changeDefinition(field().value));
+  await landed();
+  expect([field().selectionStart, field().selectionEnd]).toEqual([4, 7]);
+});
+
+test('holds the fields, with no “Discard draft”, while it saves and while it isn’t known whether it did', async () => {
+  await render();
+  act(() => changeDefinition('Mine.'));
+  act(() => closeEdit(Date.parse('2026-11-28T12:00:00Z')));
+  await act(async () => {
+    openEdit(TAB.id, 'bucket', Date.parse('2026-11-28T12:01:00Z'));
+    await Promise.resolve();
+  });
+  expect(discard()).toHaveLength(1);
+  expect(field().readOnly).toBe(false);
+
+  held = Promise.withResolvers();
+  let saving: Promise<void> = Promise.resolve();
+  await act(async () => {
+    saving = saveEdit();
+    for (let round = 0; round < 10; round++) await Promise.resolve();
+  });
+  expect(editStore.getState().open?.step.kind).toBe('working');
+  expect(field().readOnly).toBe(true);
+  expect(aliases().readOnly).toBe(true);
+  expect(discard()).toHaveLength(0);
+
+  await act(async () => {
+    held?.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
+    await saving;
+  });
+  expect(editStore.getState().open?.step.kind).toBe('unconfirmed');
+  expect(field().readOnly).toBe(true);
+  expect(aliases().readOnly).toBe(true);
+  expect(discard()).toHaveLength(0);
+});
+
+test('says who changed the term meanwhile, a git name quoted and not verified, and their other forms where they aren’t those written', async () => {
+  const theirs: TermNow = {
+    term: 'bucket',
+    definition: 'Theirs.',
+    aliases: [],
+    written: 'agent',
+    by: { name: '"Mona" · lo-bot' },
+    from: 12,
+    at: '2026-11-28T11:58:00Z',
+  };
+  answers.push({ kind: 'changed', term: theirs });
+  await render();
+  act(() => changeDefinition('Mine.'));
+  await act(async () => {
+    await saveEdit();
+  });
+  await landed();
+  const callout = dialog()?.querySelector('[role="status"]');
+  expect(callout?.querySelector('p')?.textContent).toMatch(
+    /^Changed by “Mona lo-bot” · not verified · /,
+  );
+  expect(callout?.textContent).toContain('Theirs.');
+  // Theirs has none, and the field has buckets: Save mine would write it back.
+  expect(callout?.textContent).toContain('No other forms');
+
+  answers.push({ kind: 'changed', term: { ...theirs, aliases: ['buckets'] } });
+  await act(async () => {
+    await saveEdit();
+  });
+  await landed();
+  expect(dialog()?.querySelector('[role="status"]')?.textContent).not.toContain('other forms');
+  expect(dialog()?.querySelector('[role="status"]')?.textContent).not.toContain('Also written');
+});

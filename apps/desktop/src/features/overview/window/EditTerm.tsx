@@ -4,14 +4,17 @@
 // notes that dim Save, and a draft kept from before with "Discard draft". "Save" (`⌘⏎`) says
 // "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes and focus goes
 // back where it was. A term changed since it opened comes back over the field, theirs as it reads,
-// with "Save mine"; a failure says why, with "Try again"; and an answer lost, "Check again", which
-// only looks.
+// with its other forms where they aren't those written, and "Save mine"; a failure says why, with
+// "Try again"; and an answer lost, "Check again", which only looks. While it's saved, and while it
+// isn't known whether it was, the fields are held as they are.
 
 import {
   Button,
   Callout,
+  CommitName,
   Dialog,
   Input,
+  plainName,
   Ticks,
   type DialogAction,
   type ProblemProps,
@@ -19,6 +22,7 @@ import {
 import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import { DefinitionPreview } from '@lo/ui/overview';
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -32,9 +36,10 @@ import { registry } from '../../../window/commands/registry.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import {
+  aliasesText,
   changeAliases,
   changeDefinition,
-  changedLine,
+  changedAgo,
   charactersIn,
   checkEdit,
   closeEdit,
@@ -43,13 +48,16 @@ import {
   discardDraft,
   draftLine,
   EDIT_TITLE,
+  editHeld,
   editNotes,
   editStore,
+  formsDiffer,
   SAVE_FAILED,
   SAVE_UNCONFIRMED,
   saveEdit,
   saveLabel,
   saveOff,
+  tooLongBy,
   type EditConflict,
   type EditOpen,
 } from './edit.ts';
@@ -78,8 +86,42 @@ function isSave(event: KeyboardEvent): boolean {
     : event.ctrlKey && !event.metaKey;
 }
 
-/** The term changed since the dialog opened: who by and when, then theirs as it reads. */
-function Conflict({ conflict, now }: { conflict: EditConflict; now: number }) {
+/**
+ * "Changed by elle-kzn · 2 min ago": who changed the term, by their login, or by the name their
+ * commit gave, quoted, cut short and not verified, as a term's byline draws it; and when.
+ */
+function Changed({ term, now }: { term: NonNullable<EditConflict['term']>; now: number }) {
+  const { by } = term;
+  const when = changedAgo(term, now);
+  return (
+    <p className="m-0 text-fg text-ui-strong">
+      {'login' in by ? (
+        `Changed by ${by.login}`
+      ) : plainName(by.name) === '' ? (
+        'Changed · not verified'
+      ) : (
+        <>
+          Changed by <CommitName name={by.name} /> · not verified
+        </>
+      )}
+      {when !== undefined && ` · ${when}`}
+    </p>
+  );
+}
+
+/**
+ * The term changed since the dialog opened: who by and when, then theirs as it reads, and its
+ * other forms where they aren't those `written`, which "Save mine" would write over.
+ */
+function Conflict({
+  conflict,
+  written,
+  now,
+}: {
+  conflict: EditConflict;
+  written: string;
+  now: number;
+}) {
   const { term } = conflict;
   if (!term) {
     return (
@@ -90,7 +132,7 @@ function Conflict({ conflict, now }: { conflict: EditConflict; now: number }) {
   }
   return (
     <Callout tone="warning" role="status">
-      <p className="m-0 text-fg text-ui-strong">{changedLine(term, now)}</p>
+      <Changed term={term} now={now} />
       <div className="mt-4">
         {conflict.read?.ok ? (
           <DefinitionPreview blocks={conflict.read.blocks} />
@@ -98,6 +140,13 @@ function Conflict({ conflict, now }: { conflict: EditConflict; now: number }) {
           <p className="lo-selectable m-0 text-fg">{term.definition}</p>
         )}
       </div>
+      {formsDiffer(term, written) && (
+        <p className="lo-selectable m-0 mt-4 text-fg-muted text-small">
+          {term.aliases.length > 0
+            ? `Also written as ${aliasesText(term.aliases)}`
+            : 'No other forms'}
+        </p>
+      )}
     </Callout>
   );
 }
@@ -119,25 +168,31 @@ function Body({
 }) {
   const id = useId();
   const count = charactersIn(open.definition);
-  const read = open.read?.value.definition;
-  const held = open.step.kind === 'working';
+  const over = tooLongBy(open.definition) > 0;
+  const read = open.read?.value?.definition;
+  const held = editHeld(open);
+  // Called as the field comes and goes, never again as the dialog draws: the caret goes to the end
+  // once, as it opens, and stays where it's put after.
+  const placed = useCallback(
+    (element: HTMLTextAreaElement | null) => {
+      if (element) {
+        const end = element.value.length;
+        element.setSelectionRange(end, end);
+      }
+      field.current = element;
+    },
+    [field],
+  );
   return (
     <>
-      {open.conflict && <Conflict conflict={open.conflict} now={now} />}
+      {open.conflict && <Conflict conflict={open.conflict} written={open.aliases} now={now} />}
       <div className="flex flex-col gap-6">
         <h3 id={`${id}-term`} className="lo-selectable m-0 text-fg read-h3">
           {open.term}
         </h3>
         <textarea
           id={`${id}-definition`}
-          ref={(element) => {
-            // Focused as it opens, with the caret at the end.
-            if (element && field.current !== element) {
-              const end = element.value.length;
-              element.setSelectionRange(end, end);
-            }
-            field.current = element;
-          }}
+          ref={placed}
           aria-label="Definition"
           aria-describedby={`${id}-holds`}
           value={open.definition}
@@ -158,7 +213,7 @@ function Body({
               </span>
             ))}
           </span>
-          <span className={`lo-num flex-none ${count > DEFINITION_LIMIT ? 'text-danger' : ''}`}>
+          <span className={`lo-num flex-none ${over ? 'text-danger' : ''}`}>
             {count} / {DEFINITION_LIMIT}
           </span>
         </div>
@@ -188,7 +243,7 @@ function Body({
           ))}
         </ul>
       )}
-      {open.draftAt !== undefined && (
+      {open.draftAt !== undefined && !held && (
         <p className="m-0 flex items-center gap-8 text-fg-muted text-small">
           <span className="min-w-0 truncate">{draftLine(open.draftAt, now)}</span>
           <Button variant="ghost" size="sm" onClick={discardDraft}>
@@ -283,7 +338,10 @@ export function EditTermDialog(): ReactNode {
       container={document.getElementById('root')}
       testId="edit-term"
     >
-      {open && <Body open={open} notes={notes} now={now} field={field} />}
+      {open && (
+        // Each opening draws its own field, which takes the caret to its end once.
+        <Body key={open.session} open={open} notes={notes} now={now} field={field} />
+      )}
     </Dialog>
   );
 }

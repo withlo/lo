@@ -6,6 +6,7 @@
 // failed, with why; or not known, which "Check again" settles by reading the store, sending
 // nothing.
 
+import { STORE_LIMITS } from '@lo/artifact';
 import { ago, land, type DialogState } from '@lo/ui';
 import { TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
@@ -35,8 +36,13 @@ export const SAVE_UNCONFIRMED = 'Save not confirmed';
 export interface EditDraft {
   readonly definition: string;
   readonly aliases: string;
-  /** The term as the edit started from it. */
+  /** The term as the edit started from it, or theirs after a conflict. */
   readonly base: EditBase | null;
+  /**
+   * The term changed since the edit started, where saving found it so: reopened, it says so again,
+   * with "Save mine", so a draft never writes over theirs unseen.
+   */
+  readonly conflict: EditConflict | undefined;
   /** When it was last changed. */
   readonly at: number;
 }
@@ -61,6 +67,8 @@ export interface EditConflict {
 
 /** The dialog, open on a term. */
 export interface EditOpen {
+  /** Which opening of the dialog it is: what a save answered after it closed no longer settles. */
+  readonly session: number;
   /** The pull request's tab whose repository's definitions hold the term. */
   readonly tab: string;
   readonly repository: RepoName;
@@ -78,8 +86,24 @@ export interface EditOpen {
   readonly draftAt: number | undefined;
   readonly step: EditStep;
   readonly conflict: EditConflict | undefined;
-  /** What the edit as written reads as, and the text it was read for. */
-  readonly read: { readonly for: string; readonly value: DraftRead } | undefined;
+  /**
+   * What the edit as written reads as, and the text it was read for ({@link writtenOf}): none
+   * (`undefined`) where it couldn't be read, or wasn't, being past the store's limits.
+   */
+  readonly read: { readonly for: string; readonly value: DraftRead | undefined } | undefined;
+}
+
+/** What the dialog has written, as its read of it names it. */
+function writtenOf(open: Pick<EditOpen, 'definition' | 'aliases'>): string {
+  return `${open.definition}\n${open.aliases}`;
+}
+
+/**
+ * Whether the fields are held as they are: while they're saved, and while it isn't known whether
+ * they were, so what's typed is never what a save that landed closes over.
+ */
+export function editHeld(open: Pick<EditOpen, 'step'>): boolean {
+  return open.step.kind === 'working' || open.step.kind === 'unconfirmed';
 }
 
 export const editStore = createStore<{ open: EditOpen | undefined }>()(() => ({
@@ -110,6 +134,12 @@ export function editWith(using: EditCalls): () => void {
 
 /** Each term's draft, by its repository and key, until the window closes. */
 const drafts = new Map<string, EditDraft>();
+
+/** How many times the dialog has opened, which names each opening. */
+let sessions = 0;
+
+/** A save waiting for the edit as written to be read, which another press doesn't start again. */
+let waiting = false;
 
 function draftKey(repository: RepoName, key: string): string {
   return `${repository.owner}/${repository.name}`.toLowerCase() + `\n${key}`;
@@ -217,8 +247,10 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
   const { key } = stored;
   const acting = pullOf(tab)?.acting;
   const draft = drafts.get(draftKey(known.repository, key));
+  sessions += 1;
   editStore.setState({
     open: {
+      session: sessions,
       tab,
       repository: known.repository,
       login: acting?.kind === 'account' ? acting.login : undefined,
@@ -229,7 +261,7 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
       aliases: draft?.aliases ?? aliasesText(stored.aliases),
       draftAt: draft && Math.min(draft.at, now),
       step: { kind: 'ask' },
-      conflict: undefined,
+      conflict: draft?.conflict,
       read: undefined,
     },
   });
@@ -237,43 +269,45 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
   return true;
 }
 
-/** Reads the edit as written in the background process, unless it's read already. */
+/**
+ * Reads the edit as written in the background process, unless it's read already, or is past the
+ * store's limits, which the notes say without it.
+ */
 async function readDraft(): Promise<void> {
   const open = openNow();
   if (!open) return;
-  const asked = `${open.definition}\n${open.aliases}`;
+  const asked = writtenOf(open);
   if (open.read?.for === asked) return;
-  let value: DraftRead;
-  try {
-    value = await calls.draft({
-      term: open.term,
-      definition: open.definition,
-      aliases: aliasesIn(open.aliases),
-    });
-  } catch (error) {
-    console.error('Lo couldn’t read the definition being written:', error);
-    return;
+  const aliases = aliasesIn(open.aliases);
+  let value: DraftRead | undefined;
+  if (tooLongBy(open.definition) === 0 && aliases.length <= STORE_LIMITS.aliases) {
+    try {
+      value = await calls.draft({ term: open.term, definition: open.definition, aliases });
+    } catch (error) {
+      console.error('Lo couldn’t read the definition being written:', error);
+    }
   }
-  setOpen((now) =>
-    `${now.definition}\n${now.aliases}` === asked ? { ...now, read: { for: asked, value } } : now,
-  );
+  setOpen((now) => (writtenOf(now) === asked ? { ...now, read: { for: asked, value } } : now));
 }
 
-/** The definition as written, as one paragraph. */
+/** The definition as written, as one paragraph, unless the fields are held. */
 export function changeDefinition(text: string): void {
-  setOpen((open) => ({ ...open, definition: oneParagraph(text), draftAt: undefined }));
+  setOpen((open) =>
+    editHeld(open) ? open : { ...open, definition: oneParagraph(text), draftAt: undefined },
+  );
   void readDraft();
 }
 
+/** The other forms as written, unless the fields are held. */
 export function changeAliases(text: string): void {
-  setOpen((open) => ({ ...open, aliases: text, draftAt: undefined }));
+  setOpen((open) => (editHeld(open) ? open : { ...open, aliases: text, draftAt: undefined }));
   void readDraft();
 }
 
-/** "Discard draft": the saved definition back, and the draft gone. */
+/** "Discard draft": the saved definition back, and the draft gone; not while the fields are held. */
 export function discardDraft(): void {
   const open = openNow();
-  if (!open) return;
+  if (!open || editHeld(open)) return;
   drafts.delete(draftKey(open.repository, open.key));
   const stored = readTerms(open.tab)?.terms.terms.get(open.key);
   const base = stored ? { definition: stored.definition, aliases: [...stored.aliases] } : open.base;
@@ -298,6 +332,14 @@ export function discardDraft(): void {
 function keysOf(names: readonly string[]): string[] {
   const keys = names.map((name) => name.replace(/\s+/g, ' ').trim().toLowerCase());
   return [...new Set(keys)].toSorted();
+}
+
+/**
+ * Whether `term`'s other forms aren't those `written` in the dialog: what "Save mine" would write
+ * over, which the conflict shows.
+ */
+export function formsDiffer(term: Pick<TermNow, 'aliases'>, written: string): boolean {
+  return JSON.stringify(keysOf(term.aliases)) !== JSON.stringify(keysOf(aliasesIn(written)));
 }
 
 /** Whether the edit as written is the term as it started: nothing to save. */
@@ -327,6 +369,7 @@ export function closeEdit(now = Date.now()): void {
       definition: open.definition,
       aliases: open.aliases,
       base: open.base,
+      conflict: open.conflict,
       // Reopened and closed as it was, it's as old as it was.
       at: same ? kept.at : now,
     });
@@ -334,20 +377,49 @@ export function closeEdit(now = Date.now()): void {
   editStore.setState({ open: undefined });
 }
 
+/** A grapheme's bytes of UTF-8. */
+function bytesOf(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
 /**
- * The notes over the buttons, each of which dims Save: past the length a definition is written in;
- * what it holds that a definition can't; a link to a term the definitions don't hold; and another
- * form that's another term's.
+ * How many characters `text` is past what a definition may be, as {@link charactersIn} counts them:
+ * past {@link DEFINITION_LIMIT}, or past the store's limit in bytes of UTF-8, which a script of
+ * several bytes a character reaches first. None within both.
+ */
+export function tooLongBy(text: string): number {
+  const each = [...graphemes.segment(text)].map(({ segment }) => segment);
+  let bytes = bytesOf(text);
+  let cut = 0;
+  for (let at = each.length - 1; at >= 0 && bytes > STORE_LIMITS.definition; at -= 1) {
+    bytes -= bytesOf(each[at] ?? '');
+    cut += 1;
+  }
+  return Math.max(each.length - DEFINITION_LIMIT, cut);
+}
+
+/**
+ * The notes over the buttons, each of which dims Save: past the length a definition may be; more
+ * other forms than a term has; what it holds that a definition can't; a link to a term the
+ * definitions don't hold; another form that's another term's; and an edit that couldn't be read.
+ * They're of the edit as last read, which the next read, a moment on, brings up to date.
  */
 export function editNotes(
-  open: Pick<EditOpen, 'key' | 'definition' | 'read'>,
+  open: Pick<EditOpen, 'key' | 'definition' | 'aliases' | 'read'>,
   names: ReadonlyMap<string, string> | undefined,
 ): string[] {
   const notes: string[] = [];
-  const over = charactersIn(open.definition) - DEFINITION_LIMIT;
+  const over = tooLongBy(open.definition);
   if (over > 0) notes.push(`Too long by ${over} ${over === 1 ? 'character' : 'characters'}`);
-  const read = open.read?.value;
-  if (!read) return notes;
+  if (aliasesIn(open.aliases).length > STORE_LIMITS.aliases) {
+    notes.push(`At most ${STORE_LIMITS.aliases} other forms`);
+  }
+  if (open.read === undefined) return notes;
+  const read = open.read.value;
+  if (!read) {
+    if (notes.length === 0) notes.push('Couldn’t check the definition');
+    return notes;
+  }
   const { definition } = read;
   if (!definition.ok) notes.push(holdsNote(definition.what, definition.why));
   else if (names) {
@@ -401,11 +473,10 @@ export function dialogStateOf(step: EditStep): DialogState {
   }
 }
 
-/** "Changed by elle-kzn · 2 min ago", over the field, for a term changed since it opened. */
-export function changedLine(term: TermNow, now: number): string {
-  const by = 'login' in term.by ? term.by.login : term.by.name;
+/** When a term changed since the dialog opened was changed, as "2 min ago", if it says. */
+export function changedAgo(term: Pick<TermNow, 'at'>, now: number): string | undefined {
   const at = Date.parse(term.at);
-  return Number.isNaN(at) ? `Changed by ${by}` : `Changed by ${by} · ${ago(at, now)}`;
+  return Number.isNaN(at) ? undefined : ago(at, now);
 }
 
 /** "Draft from 12 min ago", over the buttons, for a draft kept from before. */
@@ -418,8 +489,19 @@ export function draftLine(at: number, now: number): string {
  * of the term as it started, or of theirs after a conflict, or adding it back for one deleted.
  */
 export async function saveEdit(): Promise<void> {
-  const open = openNow();
-  if (!open || open.step.kind === 'working') return;
+  let open = openNow();
+  if (!open || open.step.kind === 'working' || waiting) return;
+  // The notes are of the edit as last read: Save waits for it as written now.
+  if (open.read?.for !== writtenOf(open)) {
+    waiting = true;
+    try {
+      await readDraft();
+    } finally {
+      waiting = false;
+    }
+    open = openNow();
+    if (!open || open.step.kind === 'working' || open.read?.for !== writtenOf(open)) return;
+  }
   const notes = editNotes(open, readTerms(open.tab)?.terms.names);
   if (saveOff(open, notes) !== undefined) return;
   const edit: TermEdit = {
@@ -462,10 +544,21 @@ export async function checkEdit(): Promise<void> {
   settle(open, outcome);
 }
 
-/** Takes what saving `asked`, the dialog as it was sent, came to, if it's still open on it. */
+/**
+ * Takes what saving `asked`, the dialog as it was sent, came to, if it's still open as it was sent.
+ * Closed since, as it may be while it isn't known whether it was saved, only a save that landed
+ * counts: its draft goes, if that's what was sent, and nothing else of the dialog's.
+ */
 function settle(asked: EditOpen, outcome: EditOutcome): void {
   const open = openNow();
-  if (!open || open.tab !== asked.tab || open.key !== asked.key) return;
+  if (open?.session !== asked.session) {
+    const key = draftKey(asked.repository, asked.key);
+    const kept = drafts.get(key);
+    if (outcome.kind === 'saved' && kept && writtenOf(kept) === writtenOf(asked)) {
+      drafts.delete(key);
+    }
+    return;
+  }
   const failed = (reason: string | undefined, details: string | null) =>
     editStore.setState({
       open: { ...open, step: { kind: 'failed', reason, details: details ?? undefined } },
