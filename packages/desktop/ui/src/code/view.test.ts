@@ -17,6 +17,7 @@ import {
   Registry,
 } from '../commands/index.ts';
 import { iconElement } from '../iconElement.ts';
+import { menuOpener } from '../opener.ts';
 import type {
   BoxFrame,
   ComposeOptions,
@@ -2330,16 +2331,39 @@ describe('headers and notes', () => {
     );
     const more = right.querySelector('.lo-diffhead__more')!;
     expect(more.getAttribute('aria-label')).toBe('More actions for a.ts');
-    // The `⋯` opens the header's menu, as a right-click on the header does.
+    // The `⋯` opens the header's menu, as a right-click on the header does, as its opener, which
+    // the menu says is expanded while it's open, so the `⋯` stays in sight.
+    let opener: Element | undefined;
+    on.menu.mockImplementationOnce(() => {
+      opener = menuOpener();
+    });
     more.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(on.menu).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'header', file: 'a' }),
       expect.any(Number),
       expect.any(Number),
     );
+    expect(opener).toBe(more);
+    expect(menuOpener()).toBeUndefined();
     // A file with no text changes draws no counts.
     shown.setHeader('a', { additions: 0, deletions: 0, counted: false, tags: ['binary'] });
     expect(leftHeader().querySelector('.lo-stat')).toBeNull();
+  });
+
+  test('the pointer on either half of a header is on the whole band, which shows its `⋯`', () => {
+    open();
+    expect(halves()).toHaveLength(0);
+    // On the path, in the left column: the right column's half, with the `⋯`, takes it too.
+    leftHeader()
+      .querySelector('.lo-path')!
+      .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(halves()).toHaveLength(2);
+    expect(headerOf('h:0').classList.contains('is-hover')).toBe(true);
+    // Off the header, neither.
+    document
+      .querySelector('.cm-content[aria-label="After"] .cm-line')!
+      .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(halves()).toHaveLength(0);
   });
 
   test('the keyboard on a header rings its band in both columns, focus there or not, and on a line in neither', async () => {
@@ -5188,6 +5212,11 @@ describe('its place on the page', () => {
 /** The first file's header, as the left column draws it. */
 function leftHeader(): Element {
   return document.querySelector('.cm-content[aria-label="Before"] [data-row="h:0"]')!;
+}
+
+/** The halves of the first file's header the pointer is on, one in each column. */
+function halves(): NodeListOf<Element> {
+  return document.querySelectorAll('[data-row="h:0"].lo-diffhead.is-hover');
 }
 
 /** How many columns ring the first file's header. */

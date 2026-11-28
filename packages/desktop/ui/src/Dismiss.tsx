@@ -3,7 +3,7 @@ import type { HTMLAttributes, MouseEvent, ReactNode, Ref } from 'react';
 import { Button } from './Button.tsx';
 import { Callout } from './Callout.tsx';
 import { Icon } from './Icon.tsx';
-import { openMenuUnder, pressedByKey } from './MoreButton.tsx';
+import { openMenuUnder, pressedByKey } from './opener.ts';
 
 /** What Dismiss is named, and its tooltip. */
 export const DISMISS = 'Dismiss';

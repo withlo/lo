@@ -13,7 +13,8 @@ import { Registry } from './commands/registry.ts';
 import type { LineTarget } from './commands/targets.ts';
 import { HintButton } from './HintButton.tsx';
 import { HintRow } from './HintRow.tsx';
-import { menuOpenedByKey, menuOpener, MoreButton } from './MoreButton.tsx';
+import { MoreButton } from './MoreButton.tsx';
+import { menuOpenedByKey, menuOpener } from './opener.ts';
 import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
 import { useControl } from './useControl.ts';
 

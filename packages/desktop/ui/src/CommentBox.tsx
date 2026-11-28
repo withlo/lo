@@ -19,7 +19,7 @@ import type { IconName } from './icons.ts';
 import { onVim, vimOn } from './vim.ts';
 import { Key } from './Key.tsx';
 import { Meter } from './Meter.tsx';
-import { openMenuUnder, pressedByKey } from './MoreButton.tsx';
+import { openMenuUnder, pressedByKey } from './opener.ts';
 import { useDetails } from './Problem.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
 import { Spinner } from './Spinner.tsx';

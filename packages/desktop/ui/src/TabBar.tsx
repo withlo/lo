@@ -18,7 +18,7 @@ import { ContextMenu, type ContextMenuAnchor } from './ContextMenu.tsx';
 import { withoutBidi } from './controls.ts';
 import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
-import { pressedByKey } from './MoreButton.tsx';
+import { pressedByKey } from './opener.ts';
 import { motionReduced, whenSettled } from './motion.ts';
 import { Skeleton, Spinner } from './Spinner.tsx';
 import { Tooltip } from './Tooltip.tsx';
