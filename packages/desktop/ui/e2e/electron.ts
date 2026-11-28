@@ -1,5 +1,5 @@
 // A spec's page: built from its harness into a folder of its own, and opened in a copy of Electron,
-// one window that's never shown. On Linux each worker opens its pages on an X display of its own
+// one window, shown only on Linux. There each worker opens its pages on an X display of its own
 // (`@lo/testing/display`), so another worker's windows never take its focus or the pointer. As a
 // file, the page loads its script as a plain one: Chromium loads no module from a `file:` address.
 // A spec waits for a frame, or for what a frame brings, only through the page's `window.waits`,
@@ -36,9 +36,11 @@ export const test = base.extend<object, { display: string | undefined }>({
 export { expect } from '@playwright/test';
 
 /**
- * Electron's side: one window, never shown, with the page. Never shown, the page could be taken as
- * in the background, which holds back its frames and timers, so it's never throttled: a spec
- * waiting for a frame gets one.
+ * Electron's side: one window with the page. On Linux it's shown, on the worker's own display,
+ * where no one sees it. There, a window that's never shown draws 60 frames a second while nothing
+ * on the page changes, but only about one a second while something does, so a spec waited about a
+ * second for each frame it asked for. A shown one draws 60 a second either way, throttled or not.
+ * On macOS a window that's never shown draws as fast as a shown one, so it isn't shown.
  */
 const MAIN = `
 const { app, BrowserWindow } = require('electron');
@@ -48,12 +50,7 @@ app.whenReady().then(() => {
     width: 1200,
     height: 900,
     show: process.platform === 'linux',
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      backgroundThrottling: false,
-    },
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   void window.loadFile(join(__dirname, 'index.html'));
 });
