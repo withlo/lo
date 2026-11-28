@@ -52,6 +52,7 @@ import { dragEdge, limitOf, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
 import { fitSides, shareOf, SIDE_MIN } from '../fit.ts';
+import { openingFrom } from '../opener.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip } from './handles.ts';
 import { type Tip, TIPPED, tips } from './tip.ts';
 import type {
@@ -4452,17 +4453,21 @@ class View implements DiffView {
     if (!target) return;
     event.preventDefault();
     const at = more.getBoundingClientRect();
-    this.#on.menu(target, at.left, at.bottom);
+    // It says it's expanded while its menu is open, so it stays in sight once the pointer leaves.
+    openingFrom(more, false, () => this.#on.menu(target, at.left, at.bottom));
   };
 
   /**
-   * The pointer over a row that reads as one across both sides, the button under a file's header
-   * or collapsed lines: both columns' halves take its hover, as one target.
+   * The pointer over a row that reads as one across both sides, a file's header, the button under
+   * it or collapsed lines: both columns' halves take its hover, as one target, so a header's `⋯`
+   * shows with the pointer on either half.
    */
   readonly #hoverRow = (event: MouseEvent): void => {
     const row =
       event.type === 'mouseover' && event.target instanceof Element
-        ? event.target.closest<HTMLElement>('.lo-filerow[data-row], .lo-collapsed[data-row]')
+        ? event.target.closest<HTMLElement>(
+            '.lo-diffhead[data-row], .lo-filerow[data-row], .lo-collapsed[data-row]',
+          )
         : null;
     const key = row && this.dom.contains(row) ? row.dataset.row : undefined;
     if (key === this.#hovered) return;

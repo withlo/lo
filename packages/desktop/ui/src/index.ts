@@ -33,15 +33,8 @@ export {
   type ToastTone,
 } from './Toast.tsx';
 export { HERE, KeyHelp, type KeyHelpProblem, type KeyHelpProps } from './KeyHelp.tsx';
-export {
-  menuOpenedByKey,
-  menuOpener,
-  MORE_ACTIONS,
-  MoreButton,
-  openMenuUnder,
-  pressedByKey,
-  type MoreButtonProps,
-} from './MoreButton.tsx';
+export { MORE_ACTIONS, MoreButton, type MoreButtonProps } from './MoreButton.tsx';
+export { menuOpenedByKey, menuOpener, openMenuUnder, pressedByKey } from './opener.ts';
 export {
   DISMISS,
   DismissButton,
