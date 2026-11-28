@@ -1,17 +1,28 @@
 // The repo's definitions in a tab's overview: what each of its terms shows with them, for the
-// document to draw (the definition, its tags, the one a Changed term replaces, who it's by, and
-// whether the reader ignores it), with the term's menu and "Stop ignoring"; the line under the
-// byline that says what the pull request adds and changes, with "Go to glossary"; and the note
-// under the Glossary heading when they can't be used.
+// document to draw (the definition, its tags, the one a Changed term replaces, who it's by, whether
+// the reader ignores it, and what its row holds expanded), with the term's menu, "Stop ignoring",
+// which rows are expanded and what a row and a card run; the line under the byline that says what
+// the pull request adds and changes, with "Go to glossary"; and the note under the Glossary heading
+// when they can't be used.
 
+import { STORE_LIMITS, type Account } from '@lo/artifact';
 import { ago, Collapse, Problem, Ticks, type ProblemAction } from '@lo/ui';
-import { OverviewLine, type OverviewTerms, type TermShown } from '@lo/ui/overview';
+import {
+  OverviewLine,
+  type OverviewTerms,
+  type TermCommands,
+  type TermShown,
+  type TermShownDetails,
+  type TermWriter,
+} from '@lo/ui/overview';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { usePull, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import termKeys from '../../terms/keys.ts';
 import keys from '../keys.ts';
+import type { StoredTerm } from '../jobs.ts';
 import { namesOf, type Definitions, type ShownTerm, type TermByline } from './definitions.ts';
 import { useNow } from './hooks.ts';
 import { stopIgnoringTerm } from './ignoring.ts';
@@ -24,10 +35,17 @@ import {
 } from './says.ts';
 import { readAction } from './States.tsx';
 import { termMenu } from './termMenu.ts';
+import { expandedRows } from './termRows.ts';
 import { readTermsAgain, type RepoName, type StoreFailure } from './terms.ts';
 
 /** The command that goes to the Glossary section, from the line under the byline. */
 const GO_GLOSSARY = `${keys.feature}.goGlossary`;
+
+/** What a term's row and its card's suggestions run: its row's chevron, and "2 suggestions". */
+const COMMANDS: TermCommands = {
+  expand: `${termKeys.feature}.expand`,
+  history: `${termKeys.feature}.history`,
+};
 
 /** Edit term, the term card's first hint. */
 const EDIT = 'terms.edit';
@@ -43,26 +61,30 @@ export function useOverviewTerms(
   definitions: Definitions | undefined,
 ): OverviewTerms | undefined {
   const now = useNow(true, 60_000);
+  const expanded = useTabState(expandedRows, tab);
   const { terms } = definitions ?? {};
   const note = useMemo(
     () => (terms?.kind === 'unreadable' ? <StoreNote tab={tab} why={terms.why} /> : undefined),
     [tab, terms],
   );
   return useMemo(
-    () => (definitions === undefined ? undefined : shownWith(definitions, repo, now, note)),
-    [definitions, repo, now, note],
+    () =>
+      definitions === undefined ? undefined : shownWith(definitions, repo, now, note, expanded),
+    [definitions, repo, now, note, expanded],
   );
 }
 
 /**
  * What the document shows for each term of `definitions`, each worked out once, as asked for, with
- * the terms' menu, and "Stop ignoring", which turns off both of a term's switches in `repo`.
+ * the terms' menu, "Stop ignoring", which turns off both of a term's switches in `repo`, the rows
+ * `expanded`, and what a row and a card run.
  */
 function shownWith(
   definitions: Definitions,
   repo: string,
   now: number,
   note: ReactNode,
+  expanded: ReadonlySet<string>,
 ): OverviewTerms {
   const { terms } = definitions;
   const reading = terms.kind === 'reading';
@@ -78,12 +100,18 @@ function shownWith(
     },
     note,
     menu: termMenu,
-    // Shown while Edit term can open on it: with push access.
-    hints: (key) => [{ command: EDIT, target: { kind: 'term', term: key }, label: 'Edit…' }],
+    // Each shown while its command can run: Edit term with push access, History while the term has
+    // a row with what the glossary holds.
+    hints: (key) => [
+      { command: EDIT, target: { kind: 'term', term: key }, label: 'Edit…' },
+      { command: COMMANDS.history, target: { kind: 'term', term: key }, label: 'History' },
+    ],
     stopIgnoring(key) {
       const term = definitions.of(key);
       if (term) stopIgnoringTerm(repo, namesOf(term), key);
     },
+    expanded: (key) => expanded.has(key),
+    commands: COMMANDS,
   };
 }
 
@@ -110,6 +138,52 @@ export function shownOf(
     before: term.before?.blocks,
     byline: reading ? { reading: true } : term.byline && bylineFacts(term.byline, now, repository),
     ignored: term.ignored,
+    // Its byline is the repo's definition's, there while the row or what it replaces shows it.
+    details: stored && detailsOf(stored, term.byline !== undefined, now, repository),
+  };
+}
+
+/**
+ * What the row of `stored`, a term the repo's definitions hold, shows expanded: who locked it, its
+ * other names, its suggestions, oldest first, each a merged pull request's overview's, and its
+ * earlier definitions, newest first, each with who it's by. Led by their definition now, where
+ * neither the row nor what it replaces shows it (`shown` false), as for a term a merged pull request
+ * changed that's changed again since.
+ */
+function detailsOf(
+  stored: StoredTerm,
+  shown: boolean,
+  now: number,
+  repository: RepoName | undefined,
+): TermShownDetails {
+  const { locked, aliases, suggestions, changes } = stored;
+  const earlier = changes.map((change, at) => ({
+    // Counted from the oldest kept: what tells each from the others in the list now.
+    key: String(changes.length - at),
+    blocks: change.blocks,
+    byline: bylineFacts(change, now, repository),
+  }));
+  return {
+    locked: locked && { by: writerOf(locked.by), when: ago(Date.parse(locked.at), now) },
+    aliases,
+    // The repo's definitions keep the newest first.
+    suggestions: suggestions.toReversed().map((suggestion, at) => ({
+      key: `${at} ${suggestion.from} ${suggestion.at}`,
+      blocks: suggestion.blocks,
+      byline: bylineFacts({ ...suggestion, written: 'agent' }, now, repository),
+    })),
+    earlier: shown
+      ? earlier
+      : [
+          {
+            key: 'now',
+            blocks: stored.blocks,
+            byline: bylineFacts(stored, now, repository),
+            now: true,
+          },
+          ...earlier,
+        ],
+    capped: changes.length >= STORE_LIMITS.changes,
   };
 }
 
@@ -117,7 +191,7 @@ export function shownOf(
 function bylineFacts(byline: TermByline, now: number, repository: RepoName | undefined) {
   const { by, written, from, at } = byline;
   return {
-    by: 'login' in by ? { login: by.login } : { name: by.name },
+    by: writerOf(by),
     written,
     pull:
       typeof from === 'number'
@@ -125,6 +199,11 @@ function bylineFacts(byline: TermByline, now: number, repository: RepoName | und
         : undefined,
     when: ago(Date.parse(at), now),
   };
+}
+
+/** Who wrote or locked a definition, as a byline draws them: a login, or a commit's name. */
+function writerOf(by: Account): TermWriter {
+  return 'login' in by ? { login: by.login } : { name: by.name };
 }
 
 /** Opens pull request `number` of the repo the definitions are in, in its tab. */
