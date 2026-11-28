@@ -269,18 +269,33 @@ export function openEdit(tab: string, name: string, now = Date.now()): boolean {
   return true;
 }
 
+/** Whether the edit as written is within the store's limits, past which it isn't read. */
+function withinLimits(open: Pick<EditOpen, 'definition' | 'aliases'>): boolean {
+  return tooLongBy(open.definition) === 0 && aliasesIn(open.aliases).length <= STORE_LIMITS.aliases;
+}
+
+/**
+ * Whether the edit as written is still to be read before it's saved: it isn't read yet, or its
+ * read failed, which Save tries again.
+ */
+function unread(open: EditOpen): boolean {
+  if (open.read?.for !== writtenOf(open)) return true;
+  return open.read.value === undefined && withinLimits(open);
+}
+
 /**
  * Reads the edit as written in the background process, unless it's read already, or is past the
- * store's limits, which the notes say without it.
+ * store's limits, which the notes say without it. A read that failed is tried again only when
+ * `again` says, as Save does.
  */
-async function readDraft(): Promise<void> {
+async function readDraft(again = false): Promise<void> {
   const open = openNow();
   if (!open) return;
   const asked = writtenOf(open);
-  if (open.read?.for === asked) return;
+  if (open.read?.for === asked && !(again && open.read.value === undefined)) return;
   const aliases = aliasesIn(open.aliases);
   let value: DraftRead | undefined;
-  if (tooLongBy(open.definition) === 0 && aliases.length <= STORE_LIMITS.aliases) {
+  if (withinLimits(open)) {
     try {
       value = await calls.draft({ term: open.term, definition: open.definition, aliases });
     } catch (error) {
@@ -417,7 +432,7 @@ export function editNotes(
   if (open.read === undefined) return notes;
   const read = open.read.value;
   if (!read) {
-    if (notes.length === 0) notes.push('Couldn’t check the definition');
+    if (notes.length === 0) notes.push('Can’t check the definition');
     return notes;
   }
   const { definition } = read;
@@ -491,16 +506,20 @@ export function draftLine(at: number, now: number): string {
 export async function saveEdit(): Promise<void> {
   let open = openNow();
   if (!open || open.step.kind === 'working' || waiting) return;
-  // The notes are of the edit as last read: Save waits for it as written now.
-  if (open.read?.for !== writtenOf(open)) {
+  // The notes are of the edit as last read: Save waits for it as written now, and reads again
+  // one whose read failed.
+  if (unread(open)) {
+    const { session } = open;
     waiting = true;
     try {
-      await readDraft();
+      await readDraft(true);
     } finally {
       waiting = false;
     }
     open = openNow();
-    if (!open || open.step.kind === 'working' || open.read?.for !== writtenOf(open)) return;
+    // Closed meanwhile, and opened again, maybe on another term's draft: nobody asked to save it.
+    if (open?.session !== session || open.step.kind === 'working') return;
+    if (open.read?.for !== writtenOf(open)) return;
   }
   const notes = editNotes(open, readTerms(open.tab)?.terms.names);
   if (saveOff(open, notes) !== undefined) return;

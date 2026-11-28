@@ -78,9 +78,17 @@ function shortcut(keys: string): string | undefined {
 /** What a definition may hold, as it's written. */
 const HOLDS = ['`code`', '[words](code:src/cost.ts#L12)', '[words](term:bucket)'];
 
-/** Whether `event` is `⌘⏎` on macOS, `Ctrl+⏎` elsewhere. */
+/** Whether a key is part of an IME composition, including the keydown that starts one. */
+function composing(event: KeyboardEvent): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229;
+}
+
+/**
+ * Whether `event` is `⌘⏎` on macOS, `Ctrl+⏎` elsewhere: never while an input method composes,
+ * whose text isn't in the field until it's committed.
+ */
 function isSave(event: KeyboardEvent): boolean {
-  if (event.key !== 'Enter' || event.altKey || event.shiftKey) return false;
+  if (event.key !== 'Enter' || event.altKey || event.shiftKey || composing(event)) return false;
   return registry().system === 'mac'
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;
@@ -199,8 +207,10 @@ function Body({
           readOnly={held}
           onChange={(event) => changeDefinition(event.currentTarget.value)}
           onKeyDown={(event) => {
-            // One paragraph: `⏎` types nothing.
-            if (event.key === 'Enter' && !isSave(event)) event.preventDefault();
+            // One paragraph: `⏎` types nothing, but an input method's commits what it composed.
+            if (event.key === 'Enter' && !composing(event) && !isSave(event)) {
+              event.preventDefault();
+            }
           }}
           className="grow-3-8 w-full min-w-0 resize-none rounded-sm border border-border bg-bg-well px-8 py-6 text-fg read-comment placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong focus-visible:shadow-ring"
         />

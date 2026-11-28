@@ -35,6 +35,8 @@ const REPO = { owner: 'rozed-dev', name: 'e2e' };
 
 /** What main answers each edit with, and its answer to the next, once it's given. */
 let answers: EditOutcome[];
+/** How many edits main was asked to save. */
+let saves: number;
 let held: PromiseWithResolvers<EditOutcome> | undefined;
 let undo: () => void;
 
@@ -45,6 +47,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   answers = [];
+  saves = 0;
   held = undefined;
   forgetDrafts();
   const read = readTerms(
@@ -88,7 +91,10 @@ beforeEach(() => {
     push: true,
   });
   undo = editWith({
-    edit: () => held?.promise ?? Promise.resolve(answers.shift() ?? { kind: 'saved' }),
+    edit: () => {
+      saves += 1;
+      return held?.promise ?? Promise.resolve(answers.shift() ?? { kind: 'saved' });
+    },
     check: async () => ({ kind: 'saved' }),
     draft: async (input) => readDraft(input),
   });
@@ -151,6 +157,17 @@ function type(text: string): void {
   });
 }
 
+/** Presses ⏎ in the definition’s field as `init` says: whether nothing stopped what it does. */
+function press(init: KeyboardEventInit): boolean {
+  let done = true;
+  act(() => {
+    done = field().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }),
+    );
+  });
+  return done;
+}
+
 /** Lets the background process's reads land, and draws what they say. */
 async function landed(): Promise<void> {
   await act(async () => {
@@ -176,6 +193,21 @@ test('puts the caret at the end as it opens, and leaves it where it’s put as t
   await act(async () => changeDefinition(field().value));
   await landed();
   expect([field().selectionStart, field().selectionEnd]).toEqual([4, 7]);
+});
+
+test('saves nothing on ⌘⏎ while an input method composes, and lets its ⏎ commit what it composed', async () => {
+  await render();
+  act(() => changeDefinition('Mine'));
+  await landed();
+  expect(press({ metaKey: true, isComposing: true })).toBe(true);
+  expect(press({ isComposing: true })).toBe(true);
+  await landed();
+  expect(saves).toBe(0);
+  // Composed, ⏎ types nothing, and ⌘⏎ saves.
+  expect(press({})).toBe(false);
+  press({ metaKey: true });
+  await landed();
+  expect(saves).toBe(1);
 });
 
 test('holds the fields, with no “Discard draft”, while it saves and while it isn’t known whether it did', async () => {

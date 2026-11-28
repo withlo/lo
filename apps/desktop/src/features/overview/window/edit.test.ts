@@ -285,8 +285,68 @@ describe('Edit term', () => {
     changeDefinition('Mine.');
     await saveEdit();
     expect(sent).toEqual([]);
-    expect(notes()).toEqual(['Couldn’t check the definition']);
-    expect(saveOff(open(), notes())).toBe('Couldn’t check the definition');
+    expect(notes()).toEqual(['Can’t check the definition']);
+    expect(saveOff(open(), notes())).toBe('Can’t check the definition');
+  });
+
+  it('reads again on Save an edit whose read failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let failing = true;
+    undo();
+    undo = editWith({
+      edit: async ({ edit }) => {
+        sent.push(edit);
+        return { kind: 'saved' };
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: async (input) => {
+        if (failing) throw new Error('refused');
+        return readDraft(input);
+      },
+    });
+    openEdit(TAB.id, 'bucket');
+    changeDefinition('Mine.');
+    await settle();
+    expect(saveOff(open(), notes())).toBe('Can’t check the definition');
+    failing = false;
+    await saveEdit();
+    expect(sent.map(({ definition }) => definition)).toEqual(['Mine.']);
+  });
+
+  it('saves nothing where the dialog closed and opened again, on another term’s draft, while Save waited for the read', async () => {
+    const reads: (() => void)[] = [];
+    undo();
+    undo = editWith({
+      edit: async ({ edit }) => {
+        sent.push(edit);
+        return { kind: 'saved' };
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: (input) =>
+        new Promise((resolve) => {
+          reads.push(() => resolve(readDraft(input)));
+        }),
+    });
+    openEdit(TAB.id, 'tenant');
+    changeDefinition('Whoever pays.');
+    closeEdit();
+    openEdit(TAB.id, 'bucket');
+    changeDefinition('Mine.');
+    const saving = saveEdit();
+    closeEdit();
+    openEdit(TAB.id, 'tenant');
+    // The draft's read lands first, then the one Save waits for.
+    reads.pop()?.();
+    await settle();
+    for (const read of reads.splice(0)) read();
+    await saving;
+    await settle();
+    expect(sent).toEqual([]);
+    expect(open()).toMatchObject({
+      key: 'tenant',
+      definition: 'Whoever pays.',
+      step: { kind: 'ask' },
+    });
   });
 
   it('comes back over the field with theirs, changed since, and “Save mine” saves over theirs', async () => {
