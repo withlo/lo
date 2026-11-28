@@ -521,18 +521,18 @@ A feature that needs set-up adds a step to the welcome flow and a row in Setting
   an `icon`, a `title` of six words at most, a `description` of one line, and one small button as
   its child. Once it's done, pass what to say as `done` ("Installed"), and it takes the button's
   place, so the row never changes height.
-- A row that's a setting has no `icon`: the setting's label, a line, and the control its row in
-  Settings has, which writes it as it's changed. The step that says what an overview is has two, in
-  the `welcome.overviewRows` slot.
+- A row that's a setting has no `icon`: the setting's label, its line if it has one, and the control
+  its row in Settings has, which writes it as it's changed. The step that says what an overview is
+  has two, in the `welcome.overviewRows` slot.
 - `below` is what the button's last press left to say, under the row's line: a step still to take
   ("Add `/opt/lo/bin` to your PATH."), or a `Problem` where it failed. It comes and goes as
   `Collapse` moves. A row says how its own press went, and no toast says it again.
 - `SetupDone` is the same mark and word by itself, for a step that's done outside a row: "Signed in
   as ravi-k".
-- A step that sets a setting shows its options as cards (`Choices`), named by the setting's own
-  option labels, with the one on file chosen, and its place in Settings at the end of the group's
-  label row. A press writes the setting at once and Continue writes nothing, so walking the welcome
-  without choosing changes nothing. A switch is a `Switch` on a row, never two cards.
+- A step that sets a setting shows its options as cards (`Choices`), under the setting's label and
+  named by its own option labels, with the one on file chosen. A press writes the setting at once
+  and Continue writes nothing, so walking the welcome without choosing changes nothing. A switch is
+  a `Switch` on a row, never two cards.
 - A card's `picture` is what its option looks like, drawn from tokens, 64 px high: bars for lines of
   code, the diff's own grounds, the real icon for a mark. Never a screenshot or an image file, and
   no words in it. A picture follows the theme; only a picture of a theme pins one. Use one where
@@ -850,17 +850,19 @@ in that order. At the foot of the list, "Open `settings.json`" and "Open keymap 
 
 A preference is a setting with a row. The menu bar and the palette may toggle it, and never own it.
 
-- **The row.** Each row is a `Setting`: its label, in four words at most, and one line under it, and
-  its control at the end. Its key (`diff.layout`) shows beside the label under the pointer or focus.
-  "Reset" shows beside the control while the setting isn't its default. What's wrong with a value is
-  a line under the row's own line, and the result of something the row did goes under it, as a
-  `Problem` when it failed. A change the settings file refused is that `Problem`: "Couldn’t change
-  the theme", the file's reason, and "Open `settings.json`" or "Try again", with main's own words
-  behind Details. It stays until the value or the file changes.
+- **The row.** Each row is a `Setting`: its label, in four words at most, one line under it where
+  the label, the options and the value don't say enough, and its control at the end. Its key
+  (`diff.layout`) shows beside the label under the pointer or focus. "Reset" shows beside the
+  control while the setting isn't its default. What's wrong with a value is a line under the row's
+  own line, and the result of something the row did goes under it, as a `Problem` when it failed. A
+  change the settings file refused is that `Problem`: "Couldn’t change the theme", the file's
+  reason, and "Open `settings.json`" or "Try again", with main's own words behind Details. It stays
+  until the value or the file changes.
 - **The line is at most 90 characters,** ending with a full stop, on what the setting does. It never
   says "Lo", "This setting" or what the default is: the row's Reset says that. `defineSetting` and
-  `defineRow` refuse a missing or longer one. A path or a command goes under the line, not in its
-  place.
+  `defineRow` refuse a longer one. A row has none where it would say the label again, as Theme's
+  options and Zoom's percentage say theirs, and its label and control then share one line. A path or
+  a command goes under the line, not in its place.
 - **The control is drawn from the setting.** A setting on or off is a `Switch`; one with a few
   options is a `SegmentedControl` of them. Anything else has a control of its own. A setting a key
   also changes elsewhere gives that key in its control's tooltip, not as a chip on the row, since
