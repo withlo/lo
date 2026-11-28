@@ -172,6 +172,8 @@ describe('what a term shows', () => {
       [270, undefined],
       [272, 'dismiss'],
     ]);
+    // `a` and `x` take the oldest, whose buttons give those keys.
+    expect(dismissing?.suggestions.map(({ keyed }) => keyed)).toEqual([true, false]);
     // Lock term at work on the term leaves its suggestions be.
     const locking = shownOf(term({ stored: held }), false, 0, REPO, {
       kind: 'lock',

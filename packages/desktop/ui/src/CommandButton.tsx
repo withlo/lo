@@ -21,6 +21,11 @@ export interface CommandButtonProps extends Omit<
    * as "Show whitespace changes" does "Hide whitespace changes".
    */
   hint?: string | undefined;
+  /**
+   * Its tooltip leaves the command's key out, where the key acts on something else: a suggestion's
+   * Accept, where `a` takes the term's oldest.
+   */
+  keyless?: boolean | undefined;
 }
 
 /**
@@ -35,16 +40,18 @@ export function CommandButton({
   target = NO_TARGET,
   children,
   hint,
+  keyless = false,
   ...button
 }: CommandButtonProps) {
   const why = useId();
   const control = useControl(command, target);
   if (!control) return null;
   const { off } = control;
+  const keys = keyless ? undefined : control.keys;
   // What its tooltip says: why it can't run, or the command's label with its key, or the words of
   // its own `hint`, or the label in full beside words of its own. Nothing, where it says the label.
   const ownWords = hint !== undefined || (children !== undefined && children !== control.label);
-  const tip = off ?? (ownWords || control.keys !== undefined ? (hint ?? control.label) : null);
+  const tip = off ?? (ownWords || keys !== undefined ? (hint ?? control.label) : null);
   return (
     <>
       <Button
@@ -52,8 +59,8 @@ export function CommandButton({
         disabled={off !== undefined}
         aria-describedby={off ? why : undefined}
         hint={tip === null ? null : <Ticks text={tip} />}
-        hintKeys={off === undefined ? control.keys : undefined}
-        hintShortcut={off === undefined ? control.shortcut : undefined}
+        hintKeys={off === undefined ? keys : undefined}
+        hintShortcut={off === undefined && !keyless ? control.shortcut : undefined}
         onClick={() => runControl(command, target)}
       >
         {children ?? <Ticks text={control.label} />}

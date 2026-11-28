@@ -1746,7 +1746,7 @@ const OFFERED = JSON.stringify({
   },
 });
 
-test('locks a term from its menu and unlocks it, its row tagged as it goes, and accepts or dismisses a suggestion in its row, by its own button and by a', async ({
+test('locks a term from its menu and unlocks it, its row tagged as it goes, asking first where that dismisses suggestions, and accepts or dismisses a suggestion in its row, by its own button and by a', async ({
   page,
   ref,
 }) => {
@@ -1791,6 +1791,17 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, and 
     await expect(tags).not.toContainText('Locked', { timeout: 20_000 });
     expect(messages()).toEqual(['Lock "Credit"', 'Unlock "Credit"']);
     expect(storedOf(ref, 'credit')).not.toHaveProperty('locked');
+  });
+
+  await test.step('Unlock term… on a term with suggestions asks first, saying how many it dismisses; Esc leaves it locked', async () => {
+    await row('Tenant').locator('.lo-term-row__term').click({ button: 'right' });
+    await item('Unlock term…').click();
+    const dialog = page.getByRole('dialog', { name: 'Unlock Tenant?' });
+    await expect(dialog).toContainText('Its 2 suggestions are dismissed.');
+    await expect(dialog.getByRole('button', { name: /^Unlock term/ })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(messages()).toHaveLength(2);
   });
 
   await test.step('a suggestion’s Dismiss takes it from the row, and a on the row’s term accepts the oldest, its definition now', async () => {

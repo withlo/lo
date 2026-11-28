@@ -102,7 +102,7 @@ function isSave(event: KeyboardEvent): boolean {
  * "Changed by elle-kzn · 2 min ago": who changed the term, by their login, or by the name their
  * commit gave, quoted, cut short and not verified, as a term's byline draws it; and when.
  */
-function Changed({ term, now }: { term: NonNullable<EditConflict['term']>; now: number }) {
+export function Changed({ term, now }: { term: NonNullable<EditConflict['term']>; now: number }) {
   const { by } = term;
   const when = changedAgo(term, now);
   return (

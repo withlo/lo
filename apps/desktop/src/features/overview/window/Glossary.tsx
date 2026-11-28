@@ -5,9 +5,10 @@
 // the pull request adds and changes, with "Go to glossary"; and the note under the Glossary heading
 // when they can't be used.
 
-import { STORE_LIMITS, type Account } from '@lo/artifact';
-import { ago, Collapse, Problem, Ticks, type ProblemAction } from '@lo/ui';
+import { sameDefinition, STORE_LIMITS, type Account } from '@lo/artifact';
+import { ago, Button, Callout, Collapse, Problem, Ticks, type ProblemAction } from '@lo/ui';
 import {
+  DefinitionPreview,
   OverviewLine,
   type OverviewTerms,
   type TermCommands,
@@ -23,6 +24,7 @@ import { contract as tabContract } from '../../tab/contract.ts';
 import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import termKeys from '../../terms/keys.ts';
 import keys from '../keys.ts';
+import type { TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import { namesOf, type Definitions, type ShownTerm, type TermByline } from './definitions.ts';
 import { useNow } from './hooks.ts';
@@ -34,7 +36,8 @@ import {
   STORE_TITLE,
   storeReason,
 } from './says.ts';
-import { changeFailures, type ChangeFailure } from './changes.ts';
+import { changeFailures, dropFailure, type ChangeFailure } from './changes.ts';
+import { Changed } from './EditTerm.tsx';
 import { readAction } from './States.tsx';
 import { termMenu } from './termMenu.ts';
 import { expandedRows } from './termRows.ts';
@@ -81,6 +84,7 @@ export function useOverviewTerms(
         : shownWith(definitions, repo, now, note, expanded, {
             work: (key) => work.get(workKey(tab, key)),
             failure: (key) => failures.get(workKey(tab, key)),
+            drop: (key) => dropFailure(tab, key),
           }),
     [tab, definitions, repo, now, note, expanded, work, failures],
   );
@@ -90,6 +94,8 @@ export function useOverviewTerms(
 interface Changes {
   readonly work: (key: string) => Working | undefined;
   readonly failure: (key: string) => ChangeFailure | undefined;
+  /** Takes the failure under the term's row away, as a conflict's Cancel does. */
+  readonly drop: (key: string) => void;
 }
 
 /**
@@ -133,20 +139,73 @@ function shownWith(
     commands: COMMANDS,
     problem(key) {
       const failure = changes.failure(key);
-      return (
-        failure && (
-          <Problem
-            layout="inline"
-            tone="danger"
-            title={failure.title}
-            reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
-            details={failure.details}
-            action={failure.action && { label: failure.action.label, onClick: failure.action.run }}
+      if (!failure) return undefined;
+      const { conflict, action } = failure;
+      if (conflict) {
+        return (
+          <AcceptConflict
+            theirs={conflict}
+            stored={definitions.of(key)?.stored}
+            now={now}
+            accept={action.run}
+            cancel={() => changes.drop(key)}
           />
-        )
+        );
+      }
+      return (
+        <Problem
+          layout="inline"
+          tone="danger"
+          title={failure.title}
+          reason={failure.reason === undefined ? undefined : <Ticks text={failure.reason} />}
+          details={failure.details}
+          action={{ label: action.label, onClick: action.run }}
+        />
       );
     },
   };
+}
+
+/**
+ * Accept over a definition edited since the reader saw it, under the term's row, as Edit term's
+ * conflict is: who changed it and when, theirs as it reads, and Accept suggestion, which accepts
+ * over theirs, or Cancel, which leaves theirs. Theirs reads as the store draws it once the tab's
+ * definitions hold it.
+ */
+function AcceptConflict({
+  theirs,
+  stored,
+  now,
+  accept,
+  cancel,
+}: {
+  theirs: TermNow;
+  stored: StoredTerm | undefined;
+  now: number;
+  accept: () => void;
+  cancel: () => void;
+}) {
+  const drawn = stored && sameDefinition(stored.definition, theirs.definition) ? stored : undefined;
+  return (
+    <Callout tone="warning" role="status">
+      <Changed term={theirs} now={now} />
+      <div className="mt-4">
+        {drawn ? (
+          <DefinitionPreview blocks={drawn.blocks} />
+        ) : (
+          <p className="lo-selectable m-0 text-fg">{theirs.definition}</p>
+        )}
+      </div>
+      <div className="mt-8 flex gap-8">
+        <Button size="sm" onClick={accept}>
+          Accept suggestion
+        </Button>
+        <Button size="sm" variant="ghost" onClick={cancel}>
+          Cancel
+        </Button>
+      </div>
+    </Callout>
+  );
 }
 
 /**
@@ -204,7 +263,10 @@ function detailsOf(
     aliases,
     // The repo's definitions keep the newest first.
     suggestions: suggestions.toReversed().map((suggestion, at) => ({
-      key: `${at} ${suggestion.from} ${suggestion.at}`,
+      // A pull request offers one at most: its place in the list changes as others go.
+      key: `${suggestion.from} ${suggestion.at}`,
+      // `a` and `x` take the oldest.
+      keyed: at === 0,
       blocks: suggestion.blocks,
       byline: bylineFacts({ ...suggestion, written: 'agent' }, now, repository),
       from: suggestion.from,

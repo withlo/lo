@@ -35,6 +35,7 @@ import { auto, on } from '../settings.ts';
 import { CollapsedRow, IgnoredRow } from './Lists.tsx';
 import { copyPrompt, promptNow } from './copy.ts';
 import { EditTermDialog } from './EditTerm.tsx';
+import { UnlockTermDialog } from './UnlockTerm.tsx';
 import { blockCode } from './copying.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
 import { main, tabs } from './main.ts';
@@ -525,6 +526,12 @@ export default {
       id: 'overview.editTerm',
       order: 50,
       render: () => createElement(EditTermDialog),
+      present: overviews,
+    }),
+    defineView(dialogs, {
+      id: 'overview.unlockTerm',
+      order: 55,
+      render: () => createElement(UnlockTermDialog),
       present: overviews,
     }),
   ],

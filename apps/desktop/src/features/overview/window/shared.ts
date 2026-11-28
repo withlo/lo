@@ -24,7 +24,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
-import { isLocked, lockReady, runChange, suggestionReady } from './changes.ts';
+import { isLocked, lockReady, runChange, suggestionReady, unlockLabel } from './changes.ts';
 import { editRefusal, openEdit } from './edit.ts';
 import { Example } from './Example.tsx';
 import { markOf, newestHead, standingOf, type MarkKind } from './facts.ts';
@@ -457,6 +457,11 @@ export function isTermLocked(target: TermTarget): boolean {
   return isLocked(target);
 }
 
+/** What Unlock term says on the term `target` names: "Unlock term…" where it asks first. */
+export function termUnlockLabel(target: TermTarget): string | undefined {
+  return unlockLabel(target);
+}
+
 /**
  * Whether Accept suggestion, or Dismiss suggestion, can run on `target`, a term's row, on the
  * suggestion it names or its oldest, or why not.
@@ -466,8 +471,9 @@ export function termSuggestionReady(target: TermTarget): true | string {
 }
 
 /**
- * Locks the term `target` names, or unlocks it, or accepts or dismisses the suggestion it names,
- * or its oldest: at once, at work until the definitions show it.
+ * Locks the term `target` names, or unlocks it, asking first where that dismisses suggestions, or
+ * accepts or dismisses the suggestion it names, or its oldest: at once, at work until the
+ * definitions show it.
  */
 export function changeTerm(
   target: TermTarget,

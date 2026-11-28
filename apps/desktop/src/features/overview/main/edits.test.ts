@@ -531,7 +531,8 @@ describe('a change to a term', () => {
       by: { login: 'rozed-bot' },
       at: '2026-11-28T12:00:00Z',
     });
-    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', { kind: 'unlock' })).toEqual({
+    const unlock = { kind: 'unlock' as const, dismissing: [] };
+    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', unlock)).toEqual({
       kind: 'saved',
     });
     expect(github.written[1]?.message).toBe('Unlock "bucket"');

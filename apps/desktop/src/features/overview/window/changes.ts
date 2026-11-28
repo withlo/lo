@@ -1,9 +1,14 @@
 // Lock term and Unlock term, and Accept suggestion and Dismiss suggestion, in the window: each runs
-// at once, main writing it as an edit is, and is at work, its control saying its verb ("Locking…"),
-// until the definitions the tab shows hold it. What failed says so under the term's row where the
-// row is on screen, else in a toast, with "Try again", or "Check again" where GitHub's answer was
-// lost, which reads the definitions and sends nothing.
+// at once, main writing it as an edit is, with what the reader saw it change, and is at work, its
+// control saying its verb ("Locking…"), until the definitions the tab shows hold it. Unlock term on
+// a term with suggestions asks first, since they're dismissed with the lock ("Unlock term…").
+// What failed says so under the term's row where the row is on screen, else in a toast, with "Try
+// again", or "Check again" where GitHub's answer was lost, which reads the definitions and sends
+// nothing; and a definition changed since Accept's reader saw it is a conflict there, as Edit
+// term's is. A failure under a row goes once it no longer applies to the term as the definitions
+// hold it: once the term is locked, or unlocked, as it failed to be, or the suggestion is gone.
 
+import { sameDefinition } from '@lo/artifact';
 import type { TermTarget } from '@lo/ui/commands';
 import { TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
@@ -12,7 +17,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { notify } from '../../../window/commands/notices.tsx';
 import { explain } from '../../../window/explain.ts';
 import { activeTab, pullOf, type PullTab } from '../../tab/window/shared.ts';
-import type { EditOutcome, TermChange } from '../contract.ts';
+import type { EditOutcome, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import { editRefusal, refusedReason } from './edit.ts';
 import { main } from './main.ts';
@@ -46,20 +51,24 @@ export const CHANGE_UNCONFIRMED: Readonly<Record<Kind, string>> = {
   dismiss: 'Dismiss not confirmed',
 };
 
-/** Why it failed, where a term or a suggestion went meanwhile. */
+/** Why it failed, where the term isn't as the reader saw it. */
 export const TERM_DELETED = 'This term was deleted elsewhere.';
 export const SUGGESTION_GONE = 'This suggestion was accepted or dismissed elsewhere.';
+export const DEFINITION_EDITED = 'Its definition was edited elsewhere.';
+export const NEW_SUGGESTIONS = 'It has new suggestions.';
 
 /**
- * A change that failed, under its term's row: what failed, why, and the one thing to do, if there's
- * one: none where the term or the suggestion went meanwhile, which trying again can't change.
+ * A change that failed, under its term's row: what failed, why, and the one thing to do; and, for
+ * Accept over a definition edited since, theirs (`conflict`), which its action accepts over.
+ * `applies` says whether it still does, to the term as the definitions hold it.
  */
 export interface ChangeFailure {
   readonly title: string;
   readonly reason: string | undefined;
   readonly details: string | undefined;
-  readonly action:
-    { readonly label: 'Try again' | 'Check again'; readonly run: () => void } | undefined;
+  readonly action: { readonly label: string; readonly run: () => void };
+  readonly conflict?: TermNow | undefined;
+  readonly applies: (stored: StoredTerm | undefined) => boolean;
 }
 
 /** The failures shown under rows, by the tab and the term's key (`workKey`). */
@@ -110,9 +119,14 @@ export function lockReady(target: TermTarget): true | string {
   return tab?.kind === 'pull' ? editRefusal(tab, target.term) : '';
 }
 
-/** Whether the term `target` names is locked: its menu says "Unlock term". */
+/** Whether the term `target` names is locked: its menu has Unlock term, not Lock term. */
 export function isLocked(target: TermTarget): boolean {
   return termOf(target)?.stored.locked !== undefined;
+}
+
+/** What Unlock term says on the term `target` names: "Unlock term…" where it asks first. */
+export function unlockLabel(target: TermTarget): string | undefined {
+  return (termOf(target)?.stored.suggestions.length ?? 0) > 0 ? 'Unlock term…' : undefined;
 }
 
 /**
@@ -143,20 +157,82 @@ export function suggestionReady(target: TermTarget): true | string {
   return found && suggestionOf(found.stored, target) ? true : '';
 }
 
-/** Runs `kind` on the term `target` names: a lock, an unlock, or on its suggestion. */
+/**
+ * Runs `kind` on the term `target` names, with the term as the reader sees it: a lock; an unlock,
+ * which asks first where it would dismiss suggestions; or accepting or dismissing its suggestion.
+ */
 export function runChange(target: TermTarget, kind: Kind): void {
   const found = termOf(target);
   if (!found) return;
   const { tab, stored } = found;
   let change: TermChange;
-  if (kind === 'lock' || kind === 'unlock') {
-    change = { kind };
-  } else {
-    const offered = suggestionOf(stored, target);
-    if (!offered) return;
-    change = { kind, suggestion: { from: offered.from, at: offered.at } };
+  switch (kind) {
+    case 'lock':
+      change = { kind };
+      break;
+    case 'unlock': {
+      const dismissing = stored.suggestions.map(nameOf);
+      if (dismissing.length > 0) {
+        unlockAsking.setState({
+          asking: { tab: tab.id, key: stored.key, term: stored.term, dismissing },
+        });
+        return;
+      }
+      change = { kind, dismissing };
+      break;
+    }
+    case 'accept':
+    case 'dismiss': {
+      const offered = suggestionOf(stored, target);
+      if (!offered) return;
+      change =
+        kind === 'accept'
+          ? { kind, suggestion: nameOf(offered), base: stored.definition }
+          : { kind, suggestion: nameOf(offered) };
+      break;
+    }
+    default:
+      kind satisfies never;
+      return;
   }
   void send(tab.id, stored.key, stored.term, change);
+}
+
+/** A suggestion's name: the pull request that offered it, and when. */
+function nameOf({ from, at }: { from: number; at: string }): SuggestionName {
+  return { from, at };
+}
+
+/** A suggestion, by the pull request that offered it and when. */
+type SuggestionName = Extract<TermChange, { kind: 'dismiss' }>['suggestion'];
+
+/** Unlock term asking first: the term, and the suggestions it would dismiss, as the reader saw it. */
+export interface UnlockAsking {
+  readonly tab: string;
+  readonly key: string;
+  readonly term: string;
+  readonly dismissing: readonly SuggestionName[];
+}
+
+/** The Unlock term question, while it's asked. */
+export const unlockAsking = createStore<{ asking: UnlockAsking | undefined }>()(() => ({
+  asking: undefined,
+}));
+
+/** Unlocks the term the question asks about, dismissing the suggestions it gave. */
+export function confirmUnlock(): void {
+  const { asking } = unlockAsking.getState();
+  if (!asking) return;
+  unlockAsking.setState({ asking: undefined });
+  void send(asking.tab, asking.key, asking.term, {
+    kind: 'unlock',
+    dismissing: [...asking.dismissing],
+  });
+}
+
+/** Leaves the term locked, and the question. */
+export function cancelUnlock(): void {
+  unlockAsking.setState({ asking: undefined });
 }
 
 /** Sends `change` to term `key`, written `term`, of tab `tab`'s definitions, and takes what came. */
@@ -184,6 +260,7 @@ async function send(tab: string, key: string, term: string, change: TermChange):
 
 /** "Check again": whether the definitions hold `commit`, the change's, sending nothing. */
 async function check(tab: string, key: string, term: string, change: TermChange, commit: string) {
+  if (workingOn(tab, key)) return;
   setFailure(tab, key, undefined);
   setWorking(tab, key, { kind: change.kind, verb: CHANGE_VERB[change.kind] });
   let outcome: EditOutcome;
@@ -204,14 +281,15 @@ function settle(
   change: TermChange,
   outcome: EditOutcome,
 ): void {
-  const again = () => void send(tab, key, term, change);
-  const failed = (reason: string | undefined, details: string | null | undefined, retry = true) => {
+  const applies = (stored: StoredTerm | undefined) => !holds(stored, change);
+  const failed = (reason: string | undefined, details: string | null | undefined) => {
     setWorking(tab, key, undefined);
     show(tab, key, {
       title: CHANGE_FAILED[change.kind],
       reason,
       details: details ?? undefined,
-      action: retry ? { label: 'Try again', run: again } : undefined,
+      action: { label: 'Try again', run: () => void send(tab, key, term, change) },
+      applies,
     });
   };
   switch (outcome.kind) {
@@ -219,7 +297,8 @@ function settle(
       untilShown(tab, key, change);
       return;
     case 'changed':
-      failed(outcome.term === null ? TERM_DELETED : SUGGESTION_GONE, null, false);
+      setWorking(tab, key, undefined);
+      stale(tab, key, term, change, outcome.term);
       return;
     case 'refused': {
       const known = terms.get(tab);
@@ -260,6 +339,7 @@ function settle(
           label: 'Check again',
           run: () => void check(tab, key, term, change, outcome.commit),
         },
+        applies,
       });
       return;
     default:
@@ -268,11 +348,66 @@ function settle(
   }
 }
 
-/** Whether the definitions tab `tab` shows hold `change` to term `key`. */
-function shows(tab: string, key: string, change: TermChange): boolean {
-  const known = terms.get(tab);
-  if (known.kind !== 'read') return false;
-  const stored = known.terms.terms.get(key);
+/**
+ * Says the term isn't as the reader saw it, as main found it (`now`, null where it was deleted).
+ * Accept over a definition edited since is a conflict, under the row, whose action accepts over
+ * theirs; Unlock over suggestions that came since asks again. A term or a suggestion gone, which
+ * nothing brings back, is said in a toast.
+ */
+function stale(
+  tab: string,
+  key: string,
+  term: string,
+  change: TermChange,
+  now: TermNow | null,
+): void {
+  const title = CHANGE_FAILED[change.kind];
+  if (now !== null && change.kind === 'accept' && !sameDefinition(now.definition, change.base)) {
+    const { suggestion, base } = change;
+    show(tab, key, {
+      title,
+      reason: DEFINITION_EDITED,
+      details: undefined,
+      action: {
+        label: 'Accept suggestion',
+        run: () => void send(tab, key, term, { ...change, base: now.definition }),
+      },
+      conflict: now,
+      // Theirs, or the reader's while the definitions shown are read again.
+      applies: (stored) =>
+        stored !== undefined &&
+        offers(stored, suggestion) &&
+        (sameDefinition(stored.definition, now.definition) ||
+          sameDefinition(stored.definition, base)),
+    });
+    return;
+  }
+  if (now !== null && change.kind === 'unlock') {
+    show(tab, key, {
+      title,
+      reason: NEW_SUGGESTIONS,
+      details: undefined,
+      action: {
+        label: 'Unlock term…',
+        run: () => runChange({ kind: 'term', term: key }, 'unlock'),
+      },
+      applies: (stored) => stored?.locked !== undefined,
+    });
+    return;
+  }
+  notify(title, now === null ? TERM_DELETED : SUGGESTION_GONE);
+}
+
+/** Whether `stored` offers the suggestion `named`. */
+function offers(stored: StoredTerm, named: SuggestionName): boolean {
+  return stored.suggestions.some((each) => each.from === named.from && each.at === named.at);
+}
+
+/**
+ * Whether the term as the definitions hold it, `stored` (undefined where they don't), holds
+ * `change`, or nothing is left for it to do.
+ */
+function holds(stored: StoredTerm | undefined, change: TermChange): boolean {
   if (!stored) return true;
   switch (change.kind) {
     case 'lock':
@@ -281,13 +416,24 @@ function shows(tab: string, key: string, change: TermChange): boolean {
       return stored.locked === undefined;
     case 'accept':
     case 'dismiss':
-      return !stored.suggestions.some(
-        (each) => each.from === change.suggestion.from && each.at === change.suggestion.at,
-      );
+      return !offers(stored, change.suggestion);
     default:
       change satisfies never;
       return true;
   }
+}
+
+/** The term `key` as tab `tab`'s definitions hold it, or undefined; null while they're read. */
+function heldNow(tab: string, key: string): StoredTerm | undefined | null {
+  const known = terms.get(tab);
+  if (known.kind === 'reading') return null;
+  return known.kind === 'read' ? known.terms.terms.get(key) : undefined;
+}
+
+/** Whether the definitions tab `tab` shows hold `change` to term `key`. */
+function shows(tab: string, key: string, change: TermChange): boolean {
+  const stored = heldNow(tab, key);
+  return stored !== null && holds(stored, change);
 }
 
 /** Keeps `change` at work on term `key` until tab `tab`'s definitions show it, or a while. */
@@ -319,6 +465,33 @@ function setFailure(tab: string, key: string, failure: ChangeFailure | undefined
   if (failure) at.set(workKey(tab, key), failure);
   else if (!at.delete(workKey(tab, key))) return;
   changeFailures.setState({ at });
+  if (failure) followFailures();
+}
+
+/** Takes away the failure under term `key`'s row in tab `tab`, as a conflict's Cancel does. */
+export function dropFailure(tab: string, key: string): void {
+  setFailure(tab, key, undefined);
+}
+
+let following = false;
+
+/**
+ * Takes away each failure under a row once it no longer applies to its term as the definitions
+ * hold it, as they're read again: none while they're being read.
+ */
+function followFailures(): void {
+  if (following) return;
+  following = true;
+  terms.subscribe(() => {
+    const { at } = changeFailures.getState();
+    const left = new Map(at);
+    for (const [where, failure] of at) {
+      const [tab = '', key = ''] = where.split('\n');
+      const stored = heldNow(tab, key);
+      if (stored !== null && !failure.applies(stored)) left.delete(where);
+    }
+    if (left.size !== at.size) changeFailures.setState({ at: left });
+  });
 }
 
 /** Says `failure` under term `key`'s row, where it's on screen in tab `tab`, else in a toast. */
@@ -327,10 +500,11 @@ function show(tab: string, key: string, failure: ChangeFailure): void {
     setFailure(tab, key, failure);
     return;
   }
+  // A conflict's toast says why alone: theirs is shown with the term.
   const { action } = failure;
   notify(failure.title, failure.reason ?? '', {
     details: failure.details,
-    action: action && { label: action.label, onClick: action.run },
+    action: failure.conflict ? undefined : { label: action.label, onClick: action.run },
   });
 }
 

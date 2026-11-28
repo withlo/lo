@@ -240,6 +240,9 @@ export const TERM_TEXT = 1_024;
 /** The most other forms an edit takes: more than the store holds, which it then refuses. */
 export const ALIASES_LIMIT = 50;
 
+/** The most suggestions an unlock dismisses: as many as a locked term holds (`STORE_LIMITS`). */
+export const SUGGESTIONS_LIMIT = 50;
+
 /** A term's definition, and the other forms that name it, as an edit started from them. */
 export const editBase = z.strictObject({
   definition: z.string().max(DEFINITION_TEXT),
@@ -261,17 +264,30 @@ export const termEdit = z.strictObject({
 });
 export type TermEdit = z.output<typeof termEdit>;
 
+/** A suggestion, named by the pull request that offered it and when. */
+const suggestionName = z.strictObject({
+  from: z.number().int().positive(),
+  at: z.string().max(40),
+});
+
 /**
- * A change to a term of the repository's definitions besides an edit, which runs at once: locking
- * it, unlocking it, which settles its suggestions, and accepting or dismissing one of its
- * suggestions, named by the pull request that offered it and when (`@lo/artifact`'s `TermChange`).
+ * A change to a term of the repository's definitions besides an edit, which runs at once, each with
+ * what the reader saw it change (`@lo/artifact`'s `TermChange`): locking it; unlocking it, which
+ * dismisses the suggestions the reader saw it have; and accepting one of its suggestions over the
+ * definition the reader saw, or dismissing one.
  */
 export const termChange = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.enum(['lock', 'unlock']) }),
+  z.strictObject({ kind: z.literal('lock') }),
   z.strictObject({
-    kind: z.enum(['accept', 'dismiss']),
-    suggestion: z.strictObject({ from: z.number().int().positive(), at: z.string().max(40) }),
+    kind: z.literal('unlock'),
+    dismissing: z.array(suggestionName).max(SUGGESTIONS_LIMIT),
   }),
+  z.strictObject({
+    kind: z.literal('accept'),
+    suggestion: suggestionName,
+    base: z.string().max(DEFINITION_TEXT),
+  }),
+  z.strictObject({ kind: z.literal('dismiss'), suggestion: suggestionName }),
 ]);
 export type TermChange = z.output<typeof termChange>;
 

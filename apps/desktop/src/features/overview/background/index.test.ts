@@ -30,6 +30,7 @@ import {
   DEFINITION_TEXT,
   PATH_LIMIT,
   STORE_BYTES,
+  SUGGESTIONS_LIMIT,
   TERM_TEXT,
   type Entry,
 } from '../contract.ts';
@@ -83,6 +84,7 @@ describe('the limits the jobs take things to', () => {
     expect(FIGURE_HEAD).toBe(CHECKS_FIGURE_HEAD);
     expect(SVG_BYTES).toBe(LIMITS.svg);
     expect(DEFINITION_TEXT).toBe(STORE_LIMITS.definition);
+    expect(SUGGESTIONS_LIMIT).toBe(STORE_LIMITS.suggestions);
     expect(TERM_TEXT).toBe(LIMITS.argument);
   });
 });
@@ -530,7 +532,11 @@ describe('overview.change', () => {
   });
 
   it('gives the term as it is now where its suggestion went since, and none where it was deleted', () => {
-    const gone = { kind: 'accept', suggestion: { from: 70, at: AT } } as const;
+    const gone = {
+      kind: 'accept',
+      suggestion: { from: 70, at: AT },
+      base: 'The tokens a tenant has.',
+    } as const;
     expect(makeChange(input({ change: gone }))).toMatchObject({
       kind: 'changed',
       term: { term: 'bucket', definition: 'The tokens a tenant has.' },

@@ -104,6 +104,8 @@ export interface TermShownDefinition {
   readonly from?: number | undefined;
   /** For a suggestion, Accept or Dismiss at work on it, until the store shows it. */
   readonly busy?: 'accept' | 'dismiss' | undefined;
+  /** For a suggestion, the one `a` and `x` take, whose buttons give those keys: the oldest. */
+  readonly keyed?: boolean | undefined;
 }
 
 /** What a term's row holds expanded, from the repo's definitions, as `TermRow`'s `details` draws. */

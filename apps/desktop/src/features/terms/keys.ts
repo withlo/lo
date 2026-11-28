@@ -1,9 +1,9 @@
 // The keys of what a glossary's term offers, wherever a term is: in an overview's text, its card,
 // and its row in the overview's Glossary section: Edit term, first in its menu and in its card's
-// foot, then Lock term. `⏎` on its row expands it, where on the term in the text it goes to the
-// row, and `a` and `x` there accept and dismiss its oldest suggestion. Locking it, going to its
-// history from the text, and its menu's switches, which show it as plain text in the repo it's
-// read in or in every repo, have none.
+// foot, then Lock term or Unlock term. `⏎` on its row expands it, where on the term in the text it
+// goes to the row, and `a` and `x` there accept and dismiss its oldest suggestion. Locking it and
+// unlocking it, going to its history from the text, and its menu's switches, which show it as plain
+// text in the repo it's read in or in every repo, have none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -25,12 +25,23 @@ export default defineCommands('terms', {
     menu: { on: 'term', order: 10 },
   },
   /**
-   * Locks the term, so merged pull requests only suggest changes to it, or unlocks it, which
-   * settles its suggestions, saved to the repo's definitions at once as Edit term saves. The
-   * handler names it by what it would do: "Unlock term" on one locked.
+   * Locks the term, so merged pull requests only suggest changes to it, saved to the repo's
+   * definitions at once as Edit term saves. A locked term's menu has Unlock term in its place.
    */
   lock: {
     label: 'Lock term',
+    group: 'Review',
+    keys: [],
+    targets: ['term'],
+    when: overview,
+    menu: { on: 'term', order: 20 },
+  },
+  /**
+   * Unlocks the term, which dismisses its suggestions, since only a locked term holds any: where
+   * it has some, it asks first, and says so, "Unlock term…".
+   */
+  unlock: {
+    label: 'Unlock term',
     group: 'Review',
     keys: [],
     targets: ['term'],

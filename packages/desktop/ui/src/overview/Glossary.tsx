@@ -212,6 +212,7 @@ function detailsOf(
       accept: on(commands.accept, suggestion.from),
       dismiss: on(commands.dismiss, suggestion.from),
       busy: suggestion.busy,
+      keyed: suggestion.keyed,
     })),
     earlier: details.earlier.map((earlier) => ({
       key: earlier.key,

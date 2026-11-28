@@ -1,8 +1,9 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
-// its row. Edit term opens on it, and Lock term locks it and unlocks it; its row expands, with its
-// suggestions to accept or dismiss, and from the text it goes to its row to show its history; its
-// menu's two switches show it as plain text, in this repo or in every repo. Each through what the
-// overview shares; they go with overviews, as Settings turns them off, and come back.
+// its row. Edit term opens on it, Lock term locks it and Unlock term unlocks it; its row expands,
+// with its suggestions to accept or dismiss, and from the text it goes to its row to show its
+// history; its menu's two switches show it as plain text, in this repo or in every repo. Each
+// through what the overview shares; they go with overviews, as Settings turns them off, and come
+// back.
 
 import { handlers, type TermTarget } from '@lo/ui/commands';
 
@@ -22,6 +23,7 @@ import {
   termHistoryReady,
   termLockReady,
   termSuggestionReady,
+  termUnlockLabel,
   termSwitchReady,
   turnTermExpanded,
   turnTermIgnored,
@@ -30,11 +32,6 @@ import keys from '../keys.ts';
 
 /** Every command of the terms', which go with overviews. */
 const COMMANDS = Object.keys(keys.commands).map((name) => `${keys.feature}.${name}`);
-
-/** What Lock term is called on the term `target` names: "Unlock term" on one locked. */
-function lockName(target: TermTarget): string | undefined {
-  return isTermLocked(target) ? 'Unlock term' : undefined;
-}
 
 /** What Expand term is called on the row `target` names: "Collapse term" on one expanded. */
 function expandName(target: TermTarget): string | undefined {
@@ -47,11 +44,19 @@ export default {
       run: editTerm,
       enabled: termEditReady,
     },
+    // Each is there only where it does something: a menu that said Lock term on a term locked
+    // since does nothing, and says nothing.
     lock: {
-      run: (target) => changeTerm(target, isTermLocked(target) ? 'unlock' : 'lock'),
-      enabled: termLockReady,
-      named: lockName,
-      labelled: lockName,
+      run: (target) => changeTerm(target, 'lock'),
+      enabled: (target) => (isTermLocked(target) ? '' : termLockReady(target)),
+      listed: (target) => !isTermLocked(target),
+    },
+    unlock: {
+      run: (target) => changeTerm(target, 'unlock'),
+      enabled: (target) => (isTermLocked(target) ? termLockReady(target) : ''),
+      listed: isTermLocked,
+      named: termUnlockLabel,
+      labelled: termUnlockLabel,
     },
     accept: {
       run: (target) => changeTerm(target, 'accept'),

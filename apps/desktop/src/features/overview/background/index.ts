@@ -159,7 +159,7 @@ export function makeEdit(input: EditInput): EditMade {
 
 /**
  * The change `input` names made in its `terms.json`, as `overview.change` makes it, as an edit is
- * made: `changed` where the term, or the suggestion it accepts, is gone, with the term as it is now.
+ * made: `changed` where the term isn't as the reader saw it, with the term as it is now.
  */
 export function makeChange(input: ChangeInput): EditMade {
   const read = parseStore(input.bytes);
@@ -168,7 +168,7 @@ export function makeChange(input: ChangeInput): EditMade {
   switch (made.kind) {
     case 'same':
       return made;
-    case 'gone':
+    case 'stale':
       return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
     case 'changed':
       return written(made.store);

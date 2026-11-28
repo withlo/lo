@@ -466,17 +466,39 @@ describe('changing a term in Lo', () => {
     return { ...store, terms };
   };
 
-  test('locks a term, by whoever locked it and when, and unlocks it, settling its suggestions', () => {
+  test('locks a term, by whoever locked it and when, and unlocks it, dismissing the suggestions the reader saw', () => {
     const plain = withTerm(emptyStore(), 'Bucket', definition('The tokens a tenant has.'));
     const lockedNow = changed(changeTerm(plain, 'bucket', { kind: 'lock' }, ELLE, LATER));
     expect(lockedNow.terms.get('bucket')?.locked).toEqual({ by: ELLE, at: LATER });
     expect(changeTerm(lockedNow, 'bucket', { kind: 'lock' }, ELLE, LATER)).toEqual({
       kind: 'same',
     });
-    const unlocked = changed(changeTerm(locked(), 'bucket', { kind: 'unlock' }, ELLE, LATER));
+    const seen = { kind: 'unlock', dismissing: [offered(10, AT), offered(12, LATER)] } as const;
+    const unlocked = changed(changeTerm(locked(), 'bucket', seen, ELLE, LATER));
     expect(unlocked.terms.get('bucket')).toMatchObject({ suggestions: [] });
     expect(unlocked.terms.get('bucket')?.locked).toBeUndefined();
-    expect(changeTerm(plain, 'bucket', { kind: 'unlock' }, ELLE, LATER)).toEqual({ kind: 'same' });
+    expect(changeTerm(plain, 'bucket', seen, ELLE, LATER)).toEqual({ kind: 'same' });
+  });
+
+  test('unlocks nothing where it would dismiss a suggestion the reader didn’t see', () => {
+    const store = locked();
+    const unseen = { kind: 'unlock', dismissing: [offered(10, AT)] } as const;
+    expect(changeTerm(store, 'bucket', unseen, ELLE, LATER)).toEqual({
+      kind: 'stale',
+      term: store.terms.get('bucket'),
+    });
+  });
+
+  test('accepts nothing over a definition changed since the reader saw it', () => {
+    const store = locked();
+    const over = { kind: 'accept', suggestion: offered(10, AT), base: 'Theirs.' } as const;
+    expect(changeTerm(store, 'bucket', over, ELLE, LATER)).toEqual({
+      kind: 'stale',
+      term: store.terms.get('bucket'),
+    });
+    // The same text, but for its runs of spaces, is what the reader saw.
+    const spaced = { ...over, base: 'The tokens  a tenant has. ' };
+    expect(changeTerm(store, 'bucket', spaced, ELLE, LATER).kind).toBe('changed');
   });
 
   test('accepts a suggestion as the definition, under its own byline, the old one first among its changes', () => {
@@ -484,7 +506,7 @@ describe('changing a term in Lo', () => {
       changeTerm(
         locked(),
         'bucket',
-        { kind: 'accept', suggestion: { from: 10, at: AT } },
+        { kind: 'accept', suggestion: { from: 10, at: AT }, base: 'The tokens a tenant has.' },
         ELLE,
         LATER,
       ),
@@ -504,7 +526,7 @@ describe('changing a term in Lo', () => {
       changeTerm(
         accepted,
         'bucket',
-        { kind: 'accept', suggestion: { from: 10, at: AT } },
+        { kind: 'accept', suggestion: { from: 10, at: AT }, base: 'The tokens a tenant has.' },
         ELLE,
         LATER,
       ),
@@ -536,9 +558,9 @@ describe('changing a term in Lo', () => {
     ).toEqual({ kind: 'same' });
   });
 
-  test('says what it changes is gone: the term deleted, or the suggestion it accepts dismissed', () => {
+  test('says the term isn’t as the reader saw it: deleted, or the suggestion it accepts dismissed', () => {
     expect(changeTerm(emptyStore(), 'bucket', { kind: 'lock' }, ELLE, LATER)).toEqual({
-      kind: 'gone',
+      kind: 'stale',
       term: undefined,
     });
     const store = locked();
@@ -546,10 +568,10 @@ describe('changing a term in Lo', () => {
       changeTerm(
         store,
         'bucket',
-        { kind: 'accept', suggestion: { from: 11, at: AT } },
+        { kind: 'accept', suggestion: { from: 11, at: AT }, base: 'The tokens a tenant has.' },
         ELLE,
         LATER,
       ),
-    ).toEqual({ kind: 'gone', term: store.terms.get('bucket') });
+    ).toEqual({ kind: 'stale', term: store.terms.get('bucket') });
   });
 });
