@@ -27,6 +27,7 @@ import { EmptyState } from '../EmptyState.tsx';
 import { handOffFocus, UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
+import { reveal } from '../reveal.ts';
 import { Tag } from '../Tag.tsx';
 import { Chevron } from './Chevron.tsx';
 import type { TermWriter } from './TermByline.tsx';
@@ -109,7 +110,10 @@ export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chil
   expanded?: boolean | undefined;
   /** What it holds expanded. */
   details?: TermDetails | undefined;
-  /** What went wrong with what was asked of it, under the row: an inline `Problem`. */
+  /**
+   * What went wrong with what was asked of it, under its definition: an inline `Problem`. As it
+   * comes, it's brought into view, wherever in the row the reader is.
+   */
   problem?: ReactNode;
   /**
    * It's in the Ignored group, in `lo-fg-muted`, with "Stop ignoring" in its chevron's place, which
@@ -162,8 +166,11 @@ export function TermRow({
   const held = useId();
   const name = withoutBidi(term);
   const open = expanded && details !== undefined;
+  const failed = problem !== undefined && problem !== null;
   const own = useRef<HTMLSpanElement | null>(null);
   const shown = useRef<HTMLDivElement>(null);
+  const lead = useRef<HTMLDivElement>(null);
+  const said = useRef<HTMLDivElement>(null);
   // The term is the caller's too, as `termRef`.
   const termElement = useCallback(
     (element: HTMLSpanElement | null) => {
@@ -179,6 +186,7 @@ export function TermRow({
     const box = shown.current;
     if (box?.contains(box.ownerDocument.activeElement) === true) own.current?.focus();
   }, [open]);
+  useSeen(failed, lead, said);
   const tags = <TermTags {...marks} />;
   const tagged =
     marks !== undefined &&
@@ -226,9 +234,21 @@ export function TermRow({
           </span>
           {tagged && <div className="flex flex-wrap gap-6">{tags}</div>}
         </div>
-        <div id={definitionId} className="lo-term-row__definition">
-          {definition}
-          {before !== undefined && <TermBefore>{before}</TermBefore>}
+        <div className="lo-term-row__definition">
+          <div ref={lead} className="lo-term-row__lead">
+            {/* What describes the term in the text: its definition, not what failed. */}
+            <div id={definitionId}>
+              {definition}
+              {before !== undefined && <TermBefore>{before}</TermBefore>}
+            </div>
+            <Collapse open={failed}>
+              {failed && (
+                <RowProblem term={own} box={said}>
+                  {problem}
+                </RowProblem>
+              )}
+            </Collapse>
+          </div>
           <Collapse open={open}>
             {details !== undefined && <Details id={held} details={details} box={shown} />}
           </Collapse>
@@ -250,37 +270,67 @@ export function TermRow({
             )
           )}
         </div>
-        <Collapse open={problem !== undefined && problem !== null} className="lo-term-row__problem">
-          {problem !== undefined && problem !== null && (
-            <RowProblem term={own}>{problem}</RowProblem>
-          )}
-        </Collapse>
       </div>
     </div>
   );
 }
 
 /**
- * What failed of a change to the term, under its row. As it goes, as its Try again does, focus in
- * it goes to the term, not to the page.
+ * What failed of a change to the term, under its definition. As it goes, as its Try again does,
+ * focus in it goes to the term, not to the page.
  */
 function RowProblem({
   term,
+  box,
   children,
 }: {
   term: RefObject<HTMLSpanElement | null>;
+  box: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
-  const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = box.current;
     return () => handOffFocus([element], () => [term.current]);
-  }, [term]);
+  }, [term, box]);
   return (
-    <div ref={box} className="pt-8">
+    <div ref={box} className="lo-term-row__said pt-8">
       {children}
     </div>
   );
+}
+
+/**
+ * Brings what failed, `said`, into view as it comes, with the definition it's under (`lead`) where
+ * both fit, and keeps it there until it has opened: the pane may have no room to scroll to it before,
+ * and an overview scrolls to hold what's under it in place. What's there as the row is drawn moves
+ * nothing.
+ */
+function useSeen(
+  failed: boolean,
+  lead: RefObject<HTMLDivElement | null>,
+  said: RefObject<HTMLDivElement | null>,
+): void {
+  const was = useRef(failed);
+  useLayoutEffect(() => {
+    if (failed === was.current) return undefined;
+    was.current = failed;
+    const [whole, box] = [lead.current, said.current];
+    const opening = box?.parentElement;
+    if (!failed || !whole || !box || !opening) return undefined;
+    const show = () => {
+      reveal(whole);
+      reveal(box);
+    };
+    show();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    // Told after the overview's own observer of its article, which was there first.
+    const watch = new ResizeObserver(() => {
+      show();
+      if (opening.offsetHeight >= box.offsetHeight) watch.disconnect();
+    });
+    watch.observe(opening);
+    return () => watch.disconnect();
+  }, [failed, lead, said]);
 }
 
 /** Whether words in `element` are selected, as a drag across them ends. */
@@ -344,12 +394,15 @@ function Locker({ by }: { by: TermWriter }) {
   );
 }
 
-/** A labelled part of what a row holds expanded: Suggestions, History. */
+/**
+ * A labelled part of what a row holds expanded: Suggestions, History. Its label is `lo-sp-16` under
+ * what's before it, and `lo-sp-4` over its own.
+ */
 function Part({ label, children }: { label: string; children: ReactNode }) {
   const id = useId();
   return (
-    <div role="group" aria-labelledby={id} className="flex flex-col gap-8">
-      <div id={id} className="label-caps text-fg-muted text-label">
+    <div role="group" aria-labelledby={id} className="mt-8 flex flex-col gap-8">
+      <div id={id} className="-mb-4 label-caps text-fg-muted text-label">
         {label}
       </div>
       {children}
@@ -365,9 +418,10 @@ function actionsOf(element: Element | null): HTMLButtonElement[] {
 }
 
 /**
- * A suggestion: its definition and byline, with Accept and Dismiss at its end, which give their
- * keys only where the keys act on it. As it goes, accepted or dismissed, focus on its buttons goes
- * to the same button of the suggestion that takes its place, else to the term, not to the page.
+ * A suggestion: its definition and byline, with Accept and Dismiss at its end, or under them where
+ * that leaves them too narrow, which give their keys only where the keys act on it. As it goes,
+ * accepted or dismissed, focus on its buttons goes to the same button of the suggestion that takes
+ * its place, else to the term, not to the page.
  */
 function Suggested({ suggestion }: { suggestion: TermSuggestion }) {
   const { definition, byline, accept, dismiss, busy, keyed = false } = suggestion;
@@ -391,8 +445,8 @@ function Suggested({ suggestion }: { suggestion: TermSuggestion }) {
     };
   }, []);
   return (
-    <div ref={box} className="flex items-start gap-8">
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
+    <div ref={box} className="flex flex-wrap items-start gap-x-8 gap-y-6">
+      <div className="lo-term-row__offered flex min-w-0 flex-col gap-4">
         <div className="text-fg read-comment">{definition}</div>
         {byline}
       </div>

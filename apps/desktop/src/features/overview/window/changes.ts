@@ -2,12 +2,13 @@
 // at once, main writing it as an edit is, with what the reader saw it change, and is at work, its
 // control saying its verb ("Locking…"), until the definitions the tab shows hold it. Unlock term on
 // a term with suggestions asks first, since they're dismissed with the lock ("Unlock term…").
-// What failed says so under the term's row where the row is on screen, but for the Ignored group's,
-// else in a toast, with "Try again", or "Check again" where GitHub's answer was lost, which reads
-// the definitions and sends nothing: each in the tab it was asked in, whichever is on screen. A
-// definition changed since Accept's reader saw it is a conflict there, as Edit term's is. A failure
-// under a row goes once it no longer applies to the term as the definitions hold it: once the term
-// is locked, or unlocked, as it failed to be, or the suggestion is gone.
+// What failed says so in the term's row, under its definition, where any of the row is on screen,
+// but for the Ignored group's, and the row brings it into view; else in a toast; with "Try again", or
+// "Check again" where GitHub's answer was lost, which reads the definitions and sends nothing: each
+// in the tab it was asked in, whichever is on screen. A definition changed since Accept's reader saw
+// it is a conflict there, as Edit term's is. A failure in a row goes once it no longer applies to the
+// term as the definitions hold it: once the term is locked, or unlocked, as it failed to be, or the
+// suggestion is gone.
 
 import { sameDefinition } from '@lo/artifact';
 import type { TermTarget } from '@lo/ui/commands';
@@ -58,7 +59,7 @@ export const DEFINITION_EDITED = 'Its definition was edited elsewhere.';
 export const NEW_SUGGESTIONS = 'It has new suggestions.';
 
 /**
- * A change that failed, under its term's row: what failed, why, and the one thing to do; and, for
+ * A change that failed, in its term's row: what failed, why, and the one thing to do; and, for
  * Accept over a definition edited since, theirs (`conflict`), which its action accepts over.
  * `applies` says whether it still does, to the term as the definitions hold it.
  */
@@ -71,7 +72,7 @@ export interface ChangeFailure {
   readonly applies: (stored: StoredTerm | undefined) => boolean;
 }
 
-/** The failures shown under rows, by the tab and the term's key (`workKey`). */
+/** The failures shown in rows, by the tab and the term's key (`workKey`). */
 export const changeFailures = createStore<{ at: ReadonlyMap<string, ChangeFailure> }>()(() => ({
   at: new Map(),
 }));
@@ -362,7 +363,7 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
 
 /**
  * Says the term isn't as the reader saw it, as main found it (`now`, null where it was deleted).
- * Accept over a definition edited since is a conflict, under the row, whose action accepts over
+ * Accept over a definition edited since is a conflict, in the row, whose action accepts over
  * theirs, unless the suggestion is gone too; Unlock over suggestions that came since asks again. A
  * term or a suggestion gone, which nothing brings back, is said in a toast.
  */
@@ -470,7 +471,7 @@ function untilShown(tab: string, key: string, change: TermChange): void {
   }, SHOW_WAIT);
 }
 
-/** The failure under term `key`'s row in tab `tab`, if one's shown there. */
+/** The failure in term `key`'s row in tab `tab`, if one's shown there. */
 export function changeFailure(tab: string, key: string): ChangeFailure | undefined {
   return changeFailures.getState().at.get(workKey(tab, key));
 }
@@ -483,7 +484,7 @@ function setFailure(tab: string, key: string, failure: ChangeFailure | undefined
   if (failure) followFailures();
 }
 
-/** Takes away the failure under term `key`'s row in tab `tab`, as a conflict's Cancel does. */
+/** Takes away the failure in term `key`'s row in tab `tab`, as a conflict's Cancel does. */
 export function dropFailure(tab: string, key: string): void {
   setFailure(tab, key, undefined);
 }
@@ -491,7 +492,7 @@ export function dropFailure(tab: string, key: string): void {
 let following = false;
 
 /**
- * Takes away each failure under a row once it no longer applies to its term as the definitions
+ * Takes away each failure in a row once it no longer applies to its term as the definitions
  * hold it, as they're read again: none while they're being read.
  */
 function followFailures(): void {
@@ -509,7 +510,7 @@ function followFailures(): void {
   });
 }
 
-/** Says `failure` under term `key`'s row, where it's on screen in tab `tab`, else in a toast. */
+/** Says `failure` in term `key`'s row, where it's on screen in tab `tab`, else in a toast. */
 function show(tab: string, key: string, failure: ChangeFailure): void {
   if (activeTab()?.id === tab && rowOnScreen(key)) {
     setFailure(tab, key, failure);
@@ -524,8 +525,9 @@ function show(tab: string, key: string, failure: ChangeFailure): void {
 }
 
 /**
- * Whether the row of term `key` is on screen now, in the overview's Glossary section or in the
- * glossary's tab: not in the Ignored group, whose rows say nothing under them.
+ * Whether any of the row of term `key` is on screen now, in the overview's Glossary section or in
+ * the glossary's tab: not in the Ignored group, whose rows say nothing of what failed. A long row
+ * brings what it says into view.
  */
 function rowOnScreen(key: string): boolean {
   if (typeof document === 'undefined') return false;
