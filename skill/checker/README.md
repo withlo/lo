@@ -48,11 +48,48 @@ or pushes to, in the background, as it goes on with its work. `install --repo [<
 Run again, it updates what it wrote, and leaves the rest: a hook's file that has the hook already
 stays as you or a formatter laid it out, and a file at the workflow's path that Lo didn't write is
 refused, as is a link there or at a folder above it. On Codex, each person approves the hook once,
-in `/hooks`.
+in `/hooks`, and again when its command changes, which the install then says.
 
-`"overview.auto": false` turns it off: in the clone's `.lo/settings.json` for everyone, or in your
-own `~/.config/lo/settings.json` (Linux: `$XDG_CONFIG_HOME/lo/settings.json`) for you alone, which
-Lo's Settings › Pull requests sets too.
+`"overview.auto": false` turns it off: in the repository's `.lo/settings.json` for everyone, or in
+your own `~/.config/lo/settings.json` (Linux: `$XDG_CONFIG_HOME/lo/settings.json`) for you alone,
+which Lo's Settings › Pull requests sets too. The repository's is read from the branch a pull
+request merges into, as the clone last fetched it, or as GitHub has it when the clone can't say.
+When neither can, nothing starts. A pull request's own copy changes nothing until it merges.
+
+#### What the hook trusts
+
+The hook runs as you, outside your agent's sandbox.
+
+- **On Codex,** it's the hook on the repository's default branch, as the clone last fetched it: the
+  branch of `origin` that `origin/HEAD` points to. The checked-out tree's copy never runs, so a pull
+  request you check out can't change it. Its command looks for `node`, `git` and `gh` from outside
+  the clone, and leaves out the folders of your `PATH` that are in it, or in a checkout it's in, as
+  a worktree in its clone is. The command you approve in `/hooks` does this, and stays the same from
+  one version to the next. It trusts whoever can push to that branch, the clone's own git folder,
+  and the rest of the environment you started Codex in: it drops `NODE_OPTIONS`, and git's variables
+  but `GIT_CONFIG_*`.
+  - A pull request's own `node`, `git` or `gh` can still run where your `PATH` has a folder of
+    another checkout, such as a worktree elsewhere or the clone it's of; a program that's a link to
+    a file in the clone; a folder reached by a link through one in the clone, which can lead
+    anywhere; or, in a clone in your home folder, a folder of the home folder's own, when that's a
+    clone too. On Windows, it can where your `PATH` names a folder of the clone's in full.
+  - Where there's no `origin/HEAD`, or no hook there, nothing runs.
+    `git remote set-head origin --auto` sets it. Run that again once the default branch is renamed:
+    until you do, it's the branch with the old name, and whoever makes one by that name chooses the
+    hook.
+  - On a disk that ignores case, as a Mac's and Windows' do, git can fetch a branch named `Main`
+    over `origin/main`, so there it trusts whoever can push any branch to `origin`.
+  - Where a version manager has them only for the clone's folder, nothing runs.
+  - In a clone of a fork, it's the fork's default branch.
+  - Before 0.1.14, the command ran the checked-out tree's hook. Once you've installed over one of
+    those, have everyone who uses Codex in the repository approve the new command. Until they do,
+    they've approved the old one, so a pull request that puts it back runs its own hook.
+- **On Claude Code,** it's the hook in the checked-out tree. Claude Code reads the command from the
+  tree's `.claude/settings.json`, so a pull request that changes that file, or the hook, changes
+  what runs once you check it out. No command Lo could write there prevents that. Before you run
+  Claude Code on a pull request you don't trust, read what it changes in `.claude`.
+
+On both, the skill's own instructions are the checked-out tree's.
 
 ### For yourself
 

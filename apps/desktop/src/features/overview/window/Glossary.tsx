@@ -134,7 +134,7 @@ function Foot({ terms }: { terms: Extract<Definitions['terms'], { kind: 'read' }
 interface Changes {
   readonly work: (key: string) => Working | undefined;
   readonly failure: (key: string) => ChangeFailure | undefined;
-  /** Takes the failure under the term's row away, as a conflict's Cancel does. */
+  /** Takes the failure in the term's row away, as a conflict's Cancel does. */
   readonly drop: (key: string) => void;
 }
 
@@ -194,7 +194,7 @@ function shownWith(
 }
 
 /**
- * What failed of a change to a term, under its row: a conflict, as Edit term's is, where Accept
+ * What failed of a change to a term, in its row: a conflict, as Edit term's is, where Accept
  * found its definition edited since, whose Cancel takes it away (`drop`); else what failed, with
  * its one thing to do. `stored` is the term as the tab's definitions hold it.
  */
@@ -234,7 +234,7 @@ export function ChangeProblem({
 }
 
 /**
- * Accept over a definition edited since the reader saw it, under the term's row, as Edit term's
+ * Accept over a definition edited since the reader saw it, in the term's row, as Edit term's
  * conflict is: who changed it and when, theirs as it reads, and Accept suggestion, which accepts
  * over theirs, or Cancel, which leaves theirs. Theirs reads as the store draws it once the tab's
  * definitions hold it.

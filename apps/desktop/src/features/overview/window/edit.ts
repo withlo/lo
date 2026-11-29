@@ -484,37 +484,49 @@ export function tooLongBy(text: string): number {
 }
 
 /**
- * The notes over the buttons, each of which dims Save: past the length a definition may be; more
- * other forms than a term has; what it holds that a definition can't; a link to a term the
- * definitions don't hold; another form that's another term's; and an edit that couldn't be read.
- * They're of the edit as last read, which the next read, a moment on, brings up to date.
+ * A note that dims Save, and what it's about, which is where it shows: under the definition, under
+ * its other forms, or, where the edit couldn't be read, over the buttons.
+ */
+export interface EditNote {
+  readonly about: 'definition' | 'aliases' | 'reading';
+  readonly text: string;
+}
+
+/**
+ * The notes, each of which dims Save: past the length a definition may be; more other forms than a
+ * term has; what it holds that a definition can't; a link to a term the definitions don't hold;
+ * another form that's another term's; and an edit that couldn't be read. They're of the edit as last
+ * read, which the next read, a moment on, brings up to date.
  */
 export function editNotes(
   open: Pick<EditOpen, 'key' | 'definition' | 'aliases' | 'read'>,
   names: ReadonlyMap<string, string> | undefined,
-): string[] {
-  const notes: string[] = [];
+): EditNote[] {
+  const notes: EditNote[] = [];
+  const add = (about: EditNote['about'], text: string) => notes.push({ about, text });
   const over = tooLongBy(open.definition);
-  if (over > 0) notes.push(`Too long by ${over} ${over === 1 ? 'character' : 'characters'}`);
+  if (over > 0) add('definition', `Too long by ${over} ${over === 1 ? 'character' : 'characters'}`);
   if (aliasesIn(open.aliases).length > STORE_LIMITS.aliases) {
-    notes.push(`At most ${STORE_LIMITS.aliases} other forms`);
+    add('aliases', `At most ${STORE_LIMITS.aliases} other forms`);
   }
   if (open.read === undefined) return notes;
   const read = open.read.value;
   if (!read) {
-    if (notes.length === 0) notes.push(UNCHECKED);
+    if (notes.length === 0) add('reading', UNCHECKED);
     return notes;
   }
   const { definition } = read;
-  if (!definition.ok) notes.push(holdsNote(definition.what, definition.why));
+  if (!definition.ok) add('definition', holdsNote(definition.what, definition.why));
   else if (names) {
     for (const key of definition.terms) {
-      if (!names.has(key) && key !== open.key) notes.push(`No term matches “${key}”`);
+      if (!names.has(key) && key !== open.key) add('definition', `No term matches “${key}”`);
     }
   }
   for (const alias of read.aliases) {
     const owner = names?.get(alias.key);
-    if (owner !== undefined && owner !== open.key) notes.push(`“${alias.name}” is another term`);
+    if (owner !== undefined && owner !== open.key) {
+      add('aliases', `“${alias.name}” is another term`);
+    }
   }
   return notes;
 }
@@ -530,8 +542,8 @@ function holdsNote(what: string, why: string | null): string {
 }
 
 /** Why Save is dimmed, if it is: the first note, or nothing written, or nothing changed. */
-export function saveOff(open: EditOpen, notes: readonly string[]): string | undefined {
-  if (notes.length > 0) return notes[0];
+export function saveOff(open: EditOpen, notes: readonly EditNote[]): string | undefined {
+  if (notes[0]) return notes[0].text;
   if (open.definition.trim() === '') return 'Write a definition first';
   if (unchanged(open)) return 'Nothing changed';
   return undefined;

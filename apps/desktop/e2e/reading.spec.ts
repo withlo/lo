@@ -1824,13 +1824,38 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
     expect(messages()).toHaveLength(2);
   });
 
+  await test.step('Accept over a definition edited elsewhere says so under the definition, brought into view though only the row’s end was on screen, and Cancel leaves theirs', async () => {
+    const tenant = row('Tenant').locator('.lo-term-row__term');
+    await tenant.focus();
+    await page.keyboard.press('Enter');
+    const accept = row('Tenant').getByRole('button', { name: /^Accept/ });
+    await expect(accept).toHaveCount(2);
+    const edited = JSON.parse(OFFERED);
+    edited.terms.tenant.definition = 'the accounts one quota covers.';
+    edited.terms.tenant.by = { login: 'elle-kzn' };
+    ref.terms = overviewOf({ 'terms.json': JSON.stringify(edited) });
+    // The row's definition above the top of the screen, and its last suggestion on it.
+    await accept.last().evaluate((element) => {
+      const view = element.closest('.lo-ov');
+      if (!(element instanceof HTMLElement) || !view) throw new Error('not in the overview');
+      view.scrollTop += element.getBoundingClientRect().top - view.getBoundingClientRect().top - 8;
+      element.focus({ preventScroll: true });
+    });
+    await expect(tenant).not.toBeInViewport();
+    await page.keyboard.press('Enter');
+    const conflict = row('Tenant').getByRole('status').filter({ hasText: 'Changed by elle-kzn' });
+    await expect(conflict).toBeInViewport({ ratio: 1, timeout: 20_000 });
+    await expect(conflict).toContainText('the accounts one quota covers.');
+    await conflict.getByRole('button', { name: 'Cancel' }).click();
+    await expect(conflict).toHaveCount(0);
+    expect(messages()).toHaveLength(2);
+  });
+
   await test.step('a suggestion’s Dismiss takes it from the row, and a on the row’s term accepts the oldest, its definition now', async () => {
     const tenant = row('Tenant').locator('.lo-term-row__term');
     const suggestions = row('Tenant')
       .locator('[role="group"]')
       .filter({ hasText: /^Suggestions/ });
-    await tenant.focus();
-    await page.keyboard.press('Enter');
     await expect(suggestions).toContainText('the accounts that share a quota.');
     await suggestions
       .getByRole('button', { name: /^Dismiss/ })

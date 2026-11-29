@@ -1,12 +1,12 @@
 // Edit term, in the tab feature's `tab.dialogs` slot: the term, which can't be renamed; its
 // definition, one paragraph written in a field that grows from three lines to eight, with what it
-// may hold and how long it is under it; the definition as it will read; its other forms; then the
-// notes that dim Save, and a draft kept from before with "Discard draft". "Save" (`⌘⏎`) says
-// "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes and focus goes
-// back where it was. A term changed since it opened comes back over the field, theirs as it reads,
-// with its other forms where they aren't those written, and "Save mine"; a failure says why, with
-// "Try again"; and an answer lost, "Check again", which only looks. While it's saved, and while it
-// isn't known whether it was, the fields are held as they are.
+// may hold and how long it is under it; the definition as it will read; its other forms; the notes
+// that dim Save, each under the field it's about; and a draft kept from before with "Discard draft".
+// "Save" (`⌘⏎`) says "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes
+// and focus goes back where it was. A term changed since it opened comes back over the field, theirs
+// as it reads, with its other forms where they aren't those written, and "Save mine"; a failure says
+// why, with "Try again"; and an answer lost, "Check again", which only looks. While it's saved, and
+// while it isn't known whether it was, the fields are held as they are.
 
 import {
   Button,
@@ -64,6 +64,7 @@ import {
   tooLongBy,
   UNCHECKED,
   type EditConflict,
+  type EditNote,
   type EditOpen,
 } from './edit.ts';
 import { useNow } from './hooks.ts';
@@ -190,6 +191,20 @@ function Unchecked({ busy, save }: { busy: boolean; save: RefObject<HTMLButtonEl
   );
 }
 
+/** The notes about a field, under it, if it has any: what dims Save. */
+function Notes({ id, notes }: { id: string; notes: readonly EditNote[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <ul id={id} aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
+      {notes.map(({ text }) => (
+        <li key={text} className="text-danger text-small">
+          {text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * The dialog's body: everything but its foot. `field` is the definition's field, which the dialog
  * focuses as it opens, and `save` its main button.
@@ -202,7 +217,7 @@ function Body({
   save,
 }: {
   open: EditOpen;
-  notes: readonly string[];
+  notes: readonly EditNote[];
   now: number;
   field: RefObject<HTMLTextAreaElement | null>;
   save: RefObject<HTMLButtonElement | null>;
@@ -212,6 +227,9 @@ function Body({
   const over = tooLongBy(open.definition) > 0;
   const read = open.read?.value?.definition;
   const held = editHeld(open);
+  const ofDefinition = notes.filter(({ about }) => about === 'definition');
+  const ofAliases = notes.filter(({ about }) => about === 'aliases');
+  const unchecked = notes.some(({ about }) => about === 'reading');
   // Called as the field comes and goes, never again as the dialog draws: the caret goes to the end
   // once, as it opens, and stays where it's put after.
   const placed = useCallback(
@@ -235,7 +253,9 @@ function Body({
           id={`${id}-definition`}
           ref={placed}
           aria-label="Definition"
-          aria-describedby={`${id}-holds`}
+          aria-describedby={
+            ofDefinition.length > 0 ? `${id}-holds ${id}-definition-notes` : `${id}-holds`
+          }
           value={open.definition}
           readOnly={held}
           onChange={(event) => changeDefinition(event.currentTarget.value)}
@@ -260,6 +280,7 @@ function Body({
             {count} / {DEFINITION_LIMIT}
           </span>
         </div>
+        <Notes id={`${id}-definition-notes`} notes={ofDefinition} />
       </div>
       <section aria-label="Preview" className="flex flex-col gap-6">
         <h4 className="m-0 label-caps text-fg-muted text-label">Preview</h4>
@@ -273,22 +294,16 @@ function Body({
           id={`${id}-aliases`}
           value={open.aliases}
           placeholder="buckets, token bucket"
+          aria-describedby={ofAliases.length > 0 ? `${id}-aliases-notes` : undefined}
           readOnly={held}
           onChange={(event) => changeAliases(event.currentTarget.value)}
         />
+        <Notes id={`${id}-aliases-notes`} notes={ofAliases} />
       </div>
-      {notes.length > 0 && (
+      {unchecked && (
+        // Save is dimmed by it, and Try again is what's to be done about it.
         <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
-          {notes.map((note) =>
-            // Save is dimmed by it, and Try again is what's to be done about it.
-            note === UNCHECKED ? (
-              <Unchecked key={note} busy={open.rechecking} save={save} />
-            ) : (
-              <li key={note} className="text-danger text-small">
-                {note}
-              </li>
-            ),
-          )}
+          <Unchecked busy={open.rechecking} save={save} />
         </ul>
       )}
       {open.draftAt !== undefined && !held && (

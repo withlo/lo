@@ -23,6 +23,7 @@ beforeAll(() => {
 
 let release: (() => void) | undefined;
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanUp();
   release?.();
   release = undefined;
@@ -77,7 +78,7 @@ function offered(key: string, keyed = false) {
   };
 }
 
-/** Bucket's row, expanded, with the suggestions `keys`, and `problem` under it. */
+/** Bucket's row, expanded, with the suggestions `keys`, and `problem` in it. */
 function offering(keys: readonly string[], problem?: ReactNode) {
   return (
     <TermRow
@@ -90,6 +91,11 @@ function offering(keys: readonly string[], problem?: ReactNode) {
       stop
     />
   );
+}
+
+/** Bucket's row, collapsed, with `problem` in it, if there's one. */
+function saying(problem?: string) {
+  return <TermRow term="bucket" definition="A pool." problem={problem} />;
 }
 
 /** What the expanded row of a term `by` locked says in its definition's column. */
@@ -133,8 +139,8 @@ describe('TermRow', () => {
     expect(row.querySelector('.lo-term-row__head')?.textContent).toBe(
       'bucketChangedLocked2 suggestions',
     );
-    const definition = row.querySelector('.lo-term-row__definition')!;
-    expect(definition.id).toBe('definition');
+    const definition = row.querySelector('#definition')!;
+    expect(definition.closest('.lo-term-row__definition')).not.toBeNull();
     expect(definition.textContent).toBe('A token pool.Before A queue.');
     const buttons = [...row.querySelectorAll<HTMLButtonElement>('.lo-term-row__end button')];
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
@@ -397,17 +403,56 @@ describe('TermRow', () => {
     expect(document.activeElement).toBe(term);
 
     rerender(host, offering([], <button type="button">Try again</button>));
-    focus(host.querySelector<HTMLButtonElement>('.lo-term-row__problem button')!);
+    focus(host.querySelector<HTMLButtonElement>('.lo-term-row__said button')!);
     rerender(host, offering([]));
     await settle();
     expect(document.activeElement).toBe(term);
   });
 
-  it('draws a problem under the row, and tints the row a jump reached', () => {
+  it('draws a problem between its definition and its details, out of what describes the term in the text', () => {
+    held();
     const host = render(
-      <TermRow term="bucket" definition="A pool." problem="Couldn’t save" reached focused />,
+      <TermRow
+        term="bucket"
+        definition="A pool."
+        before="A queue."
+        definitionId="definition"
+        expand={EXPAND}
+        expanded
+        details={{ byline: byline('now'), earlier: [] }}
+        problem="Couldn’t save"
+      />,
     );
-    expect(host.querySelector('.lo-term-row__problem')?.textContent).toBe('Couldn’t save');
+    expect(host.querySelector('#definition')?.textContent).toBe('A pool.Before A queue.');
+    const column = host.querySelector('.lo-term-row__definition')?.textContent;
+    expect(column).toMatch(/^A pool\.Before A queue\.Couldn’t save.*ravi-k/);
+  });
+
+  it('brings a problem that comes into view, and moves nothing for one there as it’s drawn', () => {
+    const drawn = render(saying('Couldn’t lock'));
+    const host = render(saying());
+    for (const each of [drawn, host]) {
+      Object.defineProperties(each, {
+        scrollHeight: { value: 2000 },
+        clientHeight: { value: 400 },
+      });
+      each.style.overflowY = 'auto';
+    }
+    // The problem, 80 px tall, starts 900 px down what the box scrolls.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const top = this.classList.contains('lo-term-row__said') ? 900 - host.scrollTop : 0;
+      return DOMRect.fromRect({ y: top, height: top === 0 ? 400 : 80 });
+    });
+    rerender(drawn, saying('Couldn’t lock'));
+    expect(drawn.scrollTop).toBe(0);
+    rerender(host, saying('Couldn’t unlock'));
+    expect(host.scrollTop).toBe(580);
+  });
+
+  it('tints the row a jump reached, and says it’s the one the keyboard is on', () => {
+    const host = render(<TermRow term="bucket" definition="A pool." reached focused />);
     expect(host.querySelector('.lo-term-row__grid')?.classList).toContain('is-target');
     expect(host.querySelector('[data-lo-term-row]')?.hasAttribute('data-focused')).toBe(true);
   });

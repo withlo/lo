@@ -185,7 +185,7 @@ export interface OverviewTerms {
   /** What a term's row and its card's suggestions run. Without them, a row has no chevron. */
   readonly commands?: TermCommands | undefined;
   /**
-   * What failed of a change to the term `key` names, said under its row, as a `Problem`: none
+   * What failed of a change to the term `key` names, said in its row, as a `Problem`: none
    * while nothing has.
    */
   readonly problem?: ((key: string) => ReactNode) | undefined;
