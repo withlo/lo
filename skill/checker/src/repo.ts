@@ -109,6 +109,10 @@ export const CLAUDE_COMMAND = `node "$CLAUDE_PROJECT_DIR/${SKILL_FOLDER}/hook.mj
  * is fetched. Then it imports the text and calls its `main` with the input. Whatever's missing or
  * fails, it does nothing.
  *
+ * First it drops git's own variables, such as `GIT_DIR`, which name another repository or its
+ * programs, for itself and the hook. It keeps `GIT_CONFIG_*`, since a repository another user owns,
+ * as in a container, may be one git reads only by a `safe.directory` there.
+ *
  * A shell reads it inside double quotes, and `cmd` bare, so it has none of what either reads as its
  * own: no space or line break, and none of `"`, `$`, `` ` ``, `\`, `%`, `!`, `<`, `>`, `|`, `&` and
  * `^`. That's why each `const` takes its value from a list: `const[x]` needs no space.
@@ -119,6 +123,7 @@ const CODEX_SCRIPT = [
   "const{existsSync,readFileSync,realpathSync}=require('fs');",
   "const{dirname,join}=require('path');",
   "const{fileURLToPath}=require('url');",
+  "Object.keys(process.env).forEach(function(name){const[upper]=[name.toUpperCase()];if(upper.startsWith('GIT_'))if(upper.startsWith('GIT_CONFIG_')===false)delete(process.env[name])});",
   "process.env.GIT_NO_LAZY_FETCH='1';",
   'const[input]=[readFileSync(0)];',
   'const{cwd}=JSON.parse(input);',
@@ -144,10 +149,20 @@ const CODEX_SCRIPT = [
  * where they lead, whatever the disk makes of case. Then it drops `NODE_OPTIONS`, which may name a
  * file to load, leaves the clone, and has Node run the script it's given. Outside a clone, it does
  * nothing; and it's quiet whatever happens, as without Node.
+ *
+ * The clone may be in another's checked-out tree, as a worktree or a submodule is, and the path have
+ * folders of that one's: so it leaves out those in the outermost. A home folder that's a clone isn't
+ * that, unless it's the session's, since most of what a person runs is in it. Where everything is in
+ * a clone, at the disk's root, it does nothing. A `HOME` that isn't a whole path is none.
+ *
+ * It can't tell a folder of the clone's in another worktree, elsewhere; a program that's a link to
+ * one of the clone's; or a folder reached by a link through one of the clone's that leads out.
  */
 const CODEX_START = [
-  'CDPATH=; set -f; top=$(pwd -P)',
-  'until [ -e "$top/.git" ] || [ -z "$top" ]; do top=${top%/*}; done',
+  'CDPATH=; set -f; home=; case $HOME in /*) home=$HOME ;; esac',
+  'top=; up=$(pwd -P); up=${up%/}',
+  'until [ -n "$top" ] && [ "$up/" -ef "$home" ]; do [ -e "$up/.git" ] && top=$up',
+  '[ -n "$up" ] || break; up=${up%/*}; done',
   '[ -n "$top" ] || exit 0',
   'IFS=:; path=',
   'for dir in $PATH; do case $dir in /*) ;; *) continue ;; esac',
@@ -155,6 +170,7 @@ const CODEX_START = [
   'for up in "$dir" "$real"; do until [ -z "$up" ] || [ "$up" -ef "$top" ]; do up=${up%/*}; done',
   '[ -z "$up" ] || continue 2; done',
   'path=$path:$real; done',
+  '[ -n "$path" ] || exit 0',
   'PATH=${path#:}; export PATH; unset NODE_OPTIONS',
   'cd / && node -e "$1" 2>/dev/null',
   'exit 0',

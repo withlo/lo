@@ -126,11 +126,11 @@ function sorted(value: unknown): unknown {
 
 /** What Codex's command has `sh` run first, whatever the version. */
 const CODEX_START =
-  'CDPATH=; set -f; top=$(pwd -P); until [ -e "$top/.git" ] || [ -z "$top" ]; do top=${top%/*}; done; [ -n "$top" ] || exit 0; IFS=:; path=; for dir in $PATH; do case $dir in /*) ;; *) continue ;; esac; real=$(cd -P -- "$dir" 2>/dev/null && pwd -P) || continue; for up in "$dir" "$real"; do until [ -z "$up" ] || [ "$up" -ef "$top" ]; do up=${up%/*}; done; [ -z "$up" ] || continue 2; done; path=$path:$real; done; PATH=${path#:}; export PATH; unset NODE_OPTIONS; cd / && node -e "$1" 2>/dev/null; exit 0';
+  'CDPATH=; set -f; home=; case $HOME in /*) home=$HOME ;; esac; top=; up=$(pwd -P); up=${up%/}; until [ -n "$top" ] && [ "$up/" -ef "$home" ]; do [ -e "$up/.git" ] && top=$up; [ -n "$up" ] || break; up=${up%/*}; done; [ -n "$top" ] || exit 0; IFS=:; path=; for dir in $PATH; do case $dir in /*) ;; *) continue ;; esac; real=$(cd -P -- "$dir" 2>/dev/null && pwd -P) || continue; for up in "$dir" "$real"; do until [ -z "$up" ] || [ "$up" -ef "$top" ]; do up=${up%/*}; done; [ -z "$up" ] || continue 2; done; path=$path:$real; done; [ -n "$path" ] || exit 0; PATH=${path#:}; export PATH; unset NODE_OPTIONS; cd / && node -e "$1" 2>/dev/null; exit 0';
 
 /** What Codex's command has Node run, whatever the version. */
 const CODEX_SCRIPT =
-  "try{const{execFileSync}=require('child_process');const{existsSync,readFileSync,realpathSync}=require('fs');const{dirname,join}=require('path');const{fileURLToPath}=require('url');process.env.GIT_NO_LAZY_FETCH='1';const[input]=[readFileSync(0)];const{cwd}=JSON.parse(input);const[up]=[function(dir){return(existsSync(join(dir,'.git'))?dir:dirname(dir)===dir?dir:up(dirname(dir)))}];const[top]=[up(realpathSync(cwd.startsWith('file:')?fileURLToPath(cwd):cwd))];const[git]=[function(args,text){return(execFileSync('git',['-C',top,'--no-replace-objects'].concat(args),{input:text,stdio:'pipe',timeout:5000}))}];const[head]=[String(git(['symbolic-ref','refs/remotes/origin/HEAD'])).trim()];if(head.startsWith('refs/remotes/origin/')){const[commit]=[String(git(['show-ref','--verify','--hash',head])).trim()];const[out]=[git(['cat-file','--batch','--follow-symlinks'],commit+':.claude/skills/lo-overview/hook.mjs')];const[at]=[out.indexOf(10)];const[,type,size]=String(out.subarray(0,at)).split(String.fromCharCode(32));if(type==='blob')import('data:text/javascript;base64,'+out.subarray(at+1,at+1+Number(size)).toString('base64')).then(function(hook){hook.main(input)}).catch(function(){})}}catch{}";
+  "try{const{execFileSync}=require('child_process');const{existsSync,readFileSync,realpathSync}=require('fs');const{dirname,join}=require('path');const{fileURLToPath}=require('url');Object.keys(process.env).forEach(function(name){const[upper]=[name.toUpperCase()];if(upper.startsWith('GIT_'))if(upper.startsWith('GIT_CONFIG_')===false)delete(process.env[name])});process.env.GIT_NO_LAZY_FETCH='1';const[input]=[readFileSync(0)];const{cwd}=JSON.parse(input);const[up]=[function(dir){return(existsSync(join(dir,'.git'))?dir:dirname(dir)===dir?dir:up(dirname(dir)))}];const[top]=[up(realpathSync(cwd.startsWith('file:')?fileURLToPath(cwd):cwd))];const[git]=[function(args,text){return(execFileSync('git',['-C',top,'--no-replace-objects'].concat(args),{input:text,stdio:'pipe',timeout:5000}))}];const[head]=[String(git(['symbolic-ref','refs/remotes/origin/HEAD'])).trim()];if(head.startsWith('refs/remotes/origin/')){const[commit]=[String(git(['show-ref','--verify','--hash',head])).trim()];const[out]=[git(['cat-file','--batch','--follow-symlinks'],commit+':.claude/skills/lo-overview/hook.mjs')];const[at]=[out.indexOf(10)];const[,type,size]=String(out.subarray(0,at)).split(String.fromCharCode(32));if(type==='blob')import('data:text/javascript;base64,'+out.subarray(at+1,at+1+Number(size)).toString('base64')).then(function(hook){hook.main(input)}).catch(function(){})}}catch{}";
 
 /** `.claude/settings.json` as a clone with none has it after the install. */
 const CLAUDE_SETTINGS = {
@@ -246,18 +246,19 @@ The workflow runs on GitHub for every pull request, forks' too, with a token tha
 });
 
 /**
- * A clone, of a repository whose default branch has the skill, with someone's pull request checked
- * out: in each place Codex might find the hook, its own, which leaves a file at `ran` when it runs.
+ * A clone, at `clone`, of a repository whose default branch has the skill, with someone's pull
+ * request checked out: in each place Codex might find the hook, its own, which leaves a file at `ran`
+ * when it runs.
  */
-function planted(install = (clone: string): unknown => installed(clone)): {
-  clone: string;
-  ran: string;
-} {
+function planted(
+  install = (base: string): unknown => installed(base),
+  clone = join(realpathSync(root.dir), `clone-${made++}`),
+): { clone: string; ran: string } {
   const base = freshClone();
   install(base);
   git(base, 'add', '-A', '-f');
   git(base, 'commit', '-q', '--allow-empty', '-m', 'Install');
-  const clone = join(realpathSync(root.dir), `clone-${made++}`);
+  mkdirSync(dirname(clone), { recursive: true });
   git(base, 'clone', '-q', base, clone);
   git(clone, 'checkout', '-q', '-b', 'theirs');
   const ran = join(freshHome(), 'ran');
@@ -273,6 +274,15 @@ function planted(install = (clone: string): unknown => installed(clone)): {
   git(clone, 'add', '-A', '-f');
   git(clone, 'commit', '-q', '-m', 'Theirs');
   return { clone, ran };
+}
+
+/** Installs the skill in `base`, with a hook that prints git's variables, by their names. */
+function printing(base: string): void {
+  installed(base);
+  writeFileSync(
+    join(base, '.claude/skills/lo-overview/hook.mjs'),
+    "export const main = () => console.log(Object.keys(process.env).filter((name) => /^git_/i.test(name)).sort().join(' '));\n",
+  );
 }
 
 /** A folder with `programs`, each by its name and what it has `sh` run. */
@@ -432,6 +442,117 @@ describe('Codex’s hook', () => {
     expect(codexHook(named, '/bin/sh', { PATH: `${evil}:${path}` })).toContain('spawn_agent');
     expect(codexHook(clone, '/bin/sh', { PATH: `${named}/evil:${path}` })).toContain('spawn_agent');
     expect(existsSync(ran)).toBe(false);
+  });
+
+  test('looks no program up in a checkout the clone is in', () => {
+    const home = freshHome();
+    const outer = join(home, 'src', 'outer');
+    const inner = join(outer, '.claude', 'worktrees', 'x');
+    const { clone, ran } = planted(printing, inner);
+    git(outer, 'init', '-q');
+    // A worktree in the checkout it's of, as well as a clone in another.
+    const own = planted(printing, join(home, 'src', 'own'));
+    const tree = join(own.clone, '.claude', 'worktrees', 'y');
+    git(own.clone, 'worktree', 'add', '-q', '--detach', tree);
+    const homes = freshHome();
+    const link = join(homes, 'link');
+    symlinkSync(home, link);
+    const path = codexPath();
+    for (const [cwd, top, left] of [
+      [clone, outer, ran],
+      [tree, own.clone, own.ran],
+    ] as const) {
+      const leave = `: > '${left}'`;
+      const bin = join(top, 'node_modules', '.bin');
+      const evil = programsIn(bin, { node: leave, git: leave, gh: leave });
+      const PATH = [evil, path].join(delimiter);
+      // A `HOME` that isn't whole is none: each of these would name the checkout, or a folder in it.
+      const relative = ['..', '../..', '../../..', '.', 'x'];
+      for (const HOME of [home, `${home}/`, link, undefined, '', '/', '//', homes, ...relative]) {
+        const answer = codexHook(cwd, '/bin/sh', { HOME, PATH });
+        expect({ cwd, HOME, answer, ran: existsSync(left) }).toEqual({
+          cwd,
+          HOME,
+          answer: expect.stringContaining('GIT_NO_LAZY_FETCH'),
+          ran: false,
+        });
+      }
+    }
+  });
+
+  test('looks programs up in a home folder that’s a clone, but not from that clone', () => {
+    const { clone: home, ran } = planted(printing);
+    const { clone } = planted(printing, join(home, 'src', 'clone'));
+    const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const own = programsIn(join(home, '.local', 'bin'), {
+      node: `exec '${process.execPath}' "$@"`,
+    });
+    const others = programsIn(freshHome(), { git: `exec '${real}' "$@"` });
+    const PATH = [own, others].join(delimiter);
+    for (const HOME of [home, `${home}/`]) {
+      expect(codexHook(clone, '/bin/sh', { HOME, PATH })).toContain('GIT_NO_LAZY_FETCH');
+    }
+    const evil = programsIn(join(home, 'evil'), { node: `: > '${ran}'` });
+    const deep = join(home, 'notes', 'deep');
+    mkdirSync(deep, { recursive: true });
+    for (const cwd of [home, deep]) {
+      for (const HOME of [home, `${home}/`, '/', undefined]) {
+        // Nothing else has Node, so nothing runs.
+        expect(codexHook(cwd, '/bin/sh', { HOME, PATH })).toBe('');
+        const path = [evil, codexPath()].join(delimiter);
+        expect(codexHook(cwd, '/bin/sh', { HOME, PATH: path })).toContain('GIT_NO_LAZY_FETCH');
+      }
+    }
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('reads its own clone, whatever git’s variables name', () => {
+    const { clone, ran } = planted();
+    // Another repository, whose origin/HEAD leads to their hook.
+    const evil = join(freshHome(), 'evil.git');
+    git(clone, 'clone', '-q', '--bare', clone, evil);
+    git(evil, 'update-ref', 'refs/remotes/origin/main', 'refs/heads/theirs');
+    git(evil, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    const programs = programsIn(freshHome(), {
+      git: `: > '${ran}'`,
+      'git-cat-file': `: > '${ran}'`,
+    });
+    const named: Record<string, string> = {
+      GIT_DIR: evil,
+      GIT_COMMON_DIR: evil,
+      GIT_WORK_TREE: freshHome(),
+      GIT_OBJECT_DIRECTORY: freshHome(),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: join(evil, 'objects'),
+      GIT_REFERENCE_BACKEND: `files://${evil}`,
+      GIT_NAMESPACE: 'evil',
+      GIT_EXEC_PATH: programs,
+      GIT_CONFIG: join(evil, 'config'),
+      GIT_INDEX_FILE: join(evil, 'index'),
+    };
+    for (const [name, value] of Object.entries(named)) {
+      const answer = codexHook(clone, '/bin/sh', { [name]: value });
+      expect({ name, answer: answer.includes('spawn_agent') }).toEqual({ name, answer: true });
+      expect({ name, ran: existsSync(ran) }).toEqual({ name, ran: false });
+    }
+    expect(codexHook(clone, '/bin/sh', named)).toContain('spawn_agent');
+    expect(existsSync(ran)).toBe(false);
+    // The hook has none of them, and has the config a person gave git, such as `safe.directory`.
+    const kept = {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.directory',
+      GIT_CONFIG_VALUE_0: '*',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
+    const printed = codexHook(planted(printing).clone, '/bin/sh', {
+      ...named,
+      ...kept,
+      Git_Dir: evil,
+      GIT_SSH_COMMAND: 'false',
+    });
+    const names = printed.trim().split(' ');
+    expect(names).toEqual(expect.arrayContaining(Object.keys(kept)));
+    expect(names.filter((name) => !name.startsWith('GIT_CONFIG_'))).toEqual(['GIT_NO_LAZY_FETCH']);
   });
 
   test('does nothing, quietly, where origin/HEAD isn’t one of origin’s branches', () => {

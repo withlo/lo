@@ -62,11 +62,17 @@ The hook runs as you, outside your agent's sandbox.
 
 - **On Codex,** it's the hook on the repository's default branch, as the clone last fetched it: the
   branch of `origin` that `origin/HEAD` points to. The checked-out tree's copy never runs, so a pull
-  request you check out can't change it, nor have it run a program of its own: `node`, `git` and
-  `gh` are looked for outside the clone, and in no folder of the clone's that your `PATH` has. The
-  command you approve in `/hooks` does this, and stays the same from one version to the next. It
-  trusts whoever can push to that branch, the clone's own git folder, and the environment you
-  started Codex in, but for `NODE_OPTIONS`.
+  request you check out can't change it. Its command looks for `node`, `git` and `gh` from outside
+  the clone, and leaves out the folders of your `PATH` that are in it, or in a checkout it's in, as
+  a worktree in its clone is. The command you approve in `/hooks` does this, and stays the same from
+  one version to the next. It trusts whoever can push to that branch, the clone's own git folder,
+  and the rest of the environment you started Codex in: it drops `NODE_OPTIONS`, and git's variables
+  but `GIT_CONFIG_*`.
+  - A pull request's own `node`, `git` or `gh` can still run where your `PATH` has a folder of
+    another checkout, such as a worktree elsewhere or the clone it's of; a program that's a link to
+    a file in the clone; a folder reached by a link through one in the clone, which can lead
+    anywhere; or, in a clone in your home folder, a folder of the home folder's own, when that's a
+    clone too. On Windows, it can where your `PATH` names a folder of the clone's in full.
   - Where there's no `origin/HEAD`, or no hook there, nothing runs.
     `git remote set-head origin --auto` sets it. Run that again once the default branch is renamed:
     until you do, it's the branch with the old name, and whoever makes one by that name chooses the
@@ -75,7 +81,6 @@ The hook runs as you, outside your agent's sandbox.
     over `origin/main`, so there it trusts whoever can push any branch to `origin`.
   - Where a version manager has them only for the clone's folder, nothing runs.
   - In a clone of a fork, it's the fork's default branch.
-  - On Windows, a folder of the clone's that your `PATH` names in full is looked in.
   - Before 0.1.14, the command ran the checked-out tree's hook. Once you've installed over one of
     those, have everyone who uses Codex in the repository approve the new command. Until they do,
     they've approved the old one, so a pull request that puts it back runs its own hook.
