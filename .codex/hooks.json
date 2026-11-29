@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|mcp__.*__create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs\"",
+            "commandWindows": "node .agents/skills/lo-overview/hook.mjs",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
