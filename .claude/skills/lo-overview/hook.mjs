@@ -11,8 +11,9 @@
  * - the call opened no pull request and pushed no branch: a push of `refs/lo/*` alone is the
  *   overview's own, which would otherwise start another for ever;
  * - the push changed nothing, failed, was a dry run or only deleted;
- * - `overview.auto` is `false` in the repository's `.lo/settings.json` or in the person's Lo
- *   settings file (`~/.config/lo/settings.json`, or `$XDG_CONFIG_HOME/lo` on Linux);
+ * - `overview.auto` is `false` in the repository's `.lo/settings.json`, as the branch the pull
+ *   request merges into has it, or in the person's Lo settings file (`~/.config/lo/settings.json`, or
+ *   `$XDG_CONFIG_HOME/lo` on Linux); or neither the clone nor GitHub says what that branch has;
  * - the pull request can't be found, or isn't open.
  *
  * One writer per pull request: the hook takes a lock for it in a folder of the person's own, in the
@@ -24,6 +25,11 @@
  * What it reads is the agent's command and what the command printed, so it's never run, and only
  * a pull request's link that reads back the same goes into what it answers. Whatever goes wrong,
  * it exits 0, saying nothing: a hook that failed would only get in the agent's way.
+ *
+ * Claude Code runs this file. Codex's command imports its text, as the default branch has it, and
+ * calls `main` with what was on standard input (`CODEX_COMMAND` in `repo.ts`). So nothing here may
+ * count on being a file, or run anything, or take an instruction, that the checked-out tree holds:
+ * programs are run outside it (`OUTSIDE`).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -31,6 +37,7 @@ import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   linkSync,
   lstatSync,
@@ -46,21 +53,22 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir, platform, tmpdir, userInfo } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * A pull request on GitHub, as its link names it.
+ * A pull request on GitHub, as its link names it, and the branch it merges into, when that's known.
  *
- * @typedef {{ owner: string, repo: string, number: number, url: string }} Pull
+ * @typedef {{ owner: string, repo: string, number: number, url: string, base?: string }} Pull
  */
 
 /**
  * What a tool call did that an overview is written after, in the folder `dir`: opened a pull
- * request, for the branch `--head` names, if it names one; or pushed branches (`CURRENT` for the
- * branch checked out) to the remote it names, if it names one.
+ * request, for the branch `--head` names, if it names one, to merge into the one `--base` names, if
+ * it names one; or pushed branches (`CURRENT` for the branch checked out) to the remote it names, if
+ * it names one.
  *
- * @typedef {{ kind: 'create', dir: string, head: string | undefined }
+ * @typedef {{ kind: 'create', dir: string, head: string | undefined, base: string | undefined }
  *   | { kind: 'push', dir: string, remote: string | undefined, branches: readonly (string | typeof CURRENT)[] }} Action
  */
 
@@ -80,8 +88,15 @@ const INPUT_LIMIT = 32 * 1024 * 1024;
 /** The most of a settings file it reads, as Lo does. */
 const SETTINGS_LIMIT = 1024 * 1024;
 
-/** How long `gh` may take to find a pull request. */
+/** How long `gh` may take to answer, and all it's asked in one run may, so the hook ends in time. */
 const GH_TIMEOUT_MS = 15_000;
+const GH_TOTAL_MS = 45_000;
+
+/**
+ * The folder git and gh run in: one no checked-out tree is in, since a version manager's shim, such
+ * as mise's, runs what the folder it's run in names.
+ */
+const OUTSIDE = parse(process.execPath).root;
 
 /** How long a lock holds once taken or kept, after which a writer that never gave it back is gone. */
 export const LOCK_MS = 30 * 60 * 1000;
@@ -305,7 +320,7 @@ export function actionsIn(text, cwd) {
       if (push) actions.push(push);
     } else if (name === 'gh' || name === 'gh.exe') {
       const create = createIn(args);
-      if (create && dir !== undefined) actions.push({ kind: 'create', dir, head: create.head });
+      if (create && dir !== undefined) actions.push({ kind: 'create', dir, ...create });
     }
   }
   return actions;
@@ -425,23 +440,29 @@ export function branchOf(spec) {
 
 /**
  * Whether `gh <args>` opens a pull request, `gh pr create`, or its other name, `gh pr new`, but not
- * a dry run or one that finishes in the browser; and the branch its `--head` names, if any.
+ * a dry run or one that finishes in the browser; and the branches its `--head` and `--base` name, if
+ * any.
  *
  * @param {readonly string[]} args
- * @returns {{ head: string | undefined } | undefined}
+ * @returns {{ head: string | undefined, base: string | undefined } | undefined}
  */
 function createIn(args) {
   if (args[0] !== 'pr' || (args[1] !== 'create' && args[1] !== 'new')) return undefined;
   /** @type {string | undefined} */
   let head;
+  /** @type {string | undefined} */
+  let base;
   for (let at = 2; at < args.length; at++) {
     const arg = args[at] ?? '';
     if (arg === '--dry-run' || arg === '--web' || arg === '-w') return undefined;
     if (arg === '--head' || arg === '-H') head = args[++at];
     else if (arg.startsWith('--head=')) head = arg.slice('--head='.length);
     else if (arg.startsWith('-H') && arg.length > 2) head = arg.slice(2);
+    else if (arg === '--base' || arg === '-B') base = args[++at];
+    else if (arg.startsWith('--base=')) base = arg.slice('--base='.length);
+    else if (arg.startsWith('-B') && arg.length > 2) base = arg.slice(2);
   }
-  return { head };
+  return { head, base };
 }
 
 // --- What the call printed ------------------------------------------------------------------------
@@ -631,14 +652,13 @@ function readSmall(path, limit) {
 }
 
 /**
- * Whether the settings file at `path` turns automatic runs off: its `overview.auto` is `false`. A
- * file that isn't there, can't be read or isn't JSON says nothing, as for Lo, and neither does a
- * value that isn't `true` or `false`.
+ * Whether a settings file holding `text` turns automatic runs off: its `overview.auto` is `false`. A
+ * file that isn't there or can't be read, `undefined`, or that isn't JSON says nothing, as for Lo,
+ * and neither does a value that isn't `true` or `false`.
  *
- * @param {string} path
+ * @param {string | undefined} text
  */
-export function turnsOff(path) {
-  const text = readSmall(path, SETTINGS_LIMIT);
+function turnsOff(text) {
   if (text === undefined) return false;
   const value = readJsonc(text);
   if (Array.isArray(value)) return false;
@@ -688,18 +708,135 @@ export function topOf(dir) {
   }
 }
 
+/** A repository's settings file, by its path in it. */
+const REPO_SETTINGS = '.lo/settings.json';
+
 /**
- * Why automatic runs are off for the repository at `top`, by which file says so, or `undefined`
- * when they're on: either file's `false` turns them off.
+ * What a settings file holds, its text, or none where there's no file: `undefined` where that
+ * couldn't be told.
  *
- * @param {string | undefined} top
- * @param {NodeJS.ProcessEnv} env
- * @returns {'repository' | 'person' | undefined}
+ * @typedef {{ text: string | undefined } | undefined} Settings
  */
-export function offBy(top, env) {
-  if (top !== undefined && turnsOff(join(top, '.lo', 'settings.json'))) return 'repository';
-  if (turnsOff(personalSettings(env))) return 'person';
+
+/**
+ * The repository's settings for `pull`, as the clone at `top` last fetched the branch it merges into,
+ * and never the checked-out tree's, which is the pull request's own. It reads refs and objects that
+ * are there, and fetches nothing. They can't be told where that branch isn't known or wasn't
+ * fetched, the clone has no remote it knows as the repository, or the clone left the file out.
+ *
+ * @param {Pull} pull
+ * @param {string} top
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {Settings}
+ */
+function fetchedSettings(pull, top, env) {
+  if (pull.base === undefined) return undefined;
+  for (const { name, at } of remotesOf(top, env)) {
+    if (!sameRepo(at, pull)) continue;
+    // By its whole name, never a tag's or a branch's that git would take for it.
+    const ref = `refs/remotes/${name}/${pull.base}`;
+    const commit = gitLine(top, ['show-ref', '--verify', '--hash', ref], env);
+    if (commit !== undefined) return fileAt(top, commit, REPO_SETTINGS, env);
+  }
   return undefined;
+}
+
+/**
+ * The file `path` as `commit` has it in the clone at `top`, through any links in that commit. It
+ * can't be told where a link leads out of it or nowhere, the file is larger than a settings file may
+ * be, or a partial clone hasn't fetched it.
+ *
+ * @param {string} top
+ * @param {string} commit
+ * @param {string} path
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {Settings}
+ */
+function fileAt(top, commit, path, env) {
+  const name = `${commit}:${path}`;
+  const args = ['cat-file', '--batch', '--follow-symlinks'];
+  const printed = gitOut(top, args, env, SETTINGS_LIMIT, `${name}\n`);
+  if (printed === undefined) return undefined;
+  const end = printed.indexOf('\n');
+  const header = printed.slice(0, end);
+  if (/^[0-9a-f]+ blob [0-9]+$/.test(header)) return { text: printed.slice(end + 1) };
+  // A file a partial clone hasn't fetched is said to be missing too.
+  return header === `${name} missing` && !isPartial(top, env) ? { text: undefined } : undefined;
+}
+
+/**
+ * Whether the clone at `top` is partial: it left objects out, to fetch as they're needed.
+ *
+ * @param {string} top
+ * @param {NodeJS.ProcessEnv} env
+ */
+function isPartial(top, env) {
+  const keys = '^(extensions\\.partialclone|remote\\..*\\.promisor)$';
+  return gitLine(top, ['config', '--get-regexp', keys], env) !== undefined;
+}
+
+/** What GitHub is asked for a pull request's base branch's settings. */
+const SETTINGS_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRef{target{...on Commit{folder:file(path:".lo"){mode type} file:file(path:"${REPO_SETTINGS}"){mode object{...on Blob{text isTruncated}}}}}}}}}`;
+
+/** The mode git gives a link. */
+const LINK = 0o120000;
+
+/**
+ * The repository's settings for `pull`, as GitHub has the branch it merges into, asked with `gh` by
+ * `by`. They can't be told where gh can't ask, or the file or its folder is a link.
+ *
+ * @param {Pull} pull
+ * @param {NodeJS.ProcessEnv} env
+ * @param {number} by
+ * @returns {Settings}
+ */
+function askedSettings(pull, env, by) {
+  const fields = [`owner=${pull.owner}`, `repo=${pull.repo}`].flatMap((each) => ['-f', each]);
+  const args = ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${SETTINGS_QUERY}`];
+  // gh fails where GitHub has no file of one of the names, having printed what it said all the same.
+  const ran = ghRun([...args, ...fields, '-F', `number=${pull.number}`], env, by);
+  try {
+    const said = JSON.parse(ran?.stdout ?? '');
+    const errors = field(said, 'errors') ?? [];
+    if (!Array.isArray(errors)) return undefined;
+    /** @param {string} name */
+    const missing = (name) =>
+      errors.some((error) => {
+        const path = field(error, 'path');
+        return Array.isArray(path) && path.at(-1) === name && field(error, 'type') === 'NOT_FOUND';
+      });
+    if (errors.length !== ['folder', 'file'].filter(missing).length) return undefined;
+    const pulled = field(field(field(said, 'data'), 'repository'), 'pullRequest');
+    const target = field(field(pulled, 'baseRef'), 'target');
+    const [folder, file] = [field(target, 'folder'), field(target, 'file')];
+    if (folder === null && missing('folder')) return { text: undefined };
+    if (field(folder, 'type') !== 'tree') return undefined;
+    if (file === null && missing('file')) return { text: undefined };
+    const blob = field(file, 'object');
+    const text = field(blob, 'text');
+    const whole = typeof text === 'string' && field(blob, 'isTruncated') === false;
+    return whole && field(file, 'mode') !== LINK ? { text } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why automatic runs are off for `pull`, in the clone at `top`, by which file says so, or
+ * `undefined` when they're on: either file's `false` turns them off. The repository's is read as the
+ * clone last fetched it, else as `ask` finds it, and off too, `unknown`, where neither can tell.
+ *
+ * @param {Pull} pull
+ * @param {string} top
+ * @param {NodeJS.ProcessEnv} env
+ * @param {(pull: Pull) => Settings} ask
+ * @returns {'repository' | 'person' | 'unknown' | undefined}
+ */
+export function offBy(pull, top, env, ask) {
+  if (turnsOff(readSmall(personalSettings(env), SETTINGS_LIMIT))) return 'person';
+  const settings = fetchedSettings(pull, top, env) ?? ask(pull);
+  if (settings === undefined) return 'unknown';
+  return turnsOff(settings.text) ? 'repository' : undefined;
 }
 
 // --- One writer per pull request ------------------------------------------------------------------
@@ -1080,23 +1217,85 @@ function isBranchName(name) {
 }
 
 /**
- * The first line `git <args>` prints in `dir`, or `undefined` when it fails. It asks for nothing,
- * and never waits long.
+ * The program `name`, `git` or `gh`, as it's run. On Windows, Node looks for one in the folder it
+ * runs in before it looks on the path, and a checked-out tree may hold a `gh.exe` of its own there:
+ * so it's by where the path has it, and `undefined` when it hasn't.
+ *
+ * @param {'git' | 'gh'} name
+ * @param {NodeJS.ProcessEnv} env
+ * @param {NodeJS.Platform} on
+ */
+export function programAt(name, env, on = platform()) {
+  if (on !== 'win32') return name;
+  const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '';
+  return path
+    .replaceAll('"', '')
+    .split(';')
+    .filter((dir) => /^[A-Za-z]:[\\/]|^[\\/]{2}/.test(dir))
+    .map((dir) => win32.join(dir, `${name}.exe`))
+    .find((file) => existsSync(file));
+}
+
+/**
+ * What `git <args>` prints in `dir`, given `input`, at most `limit` bytes, or `undefined` when it
+ * fails or prints more. It asks for nothing, fetches nothing, and never waits long.
+ *
+ * @param {string} dir
+ * @param {readonly string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ * @param {number} limit
+ * @param {string} [input]
+ */
+function gitOut(dir, args, env, limit, input = '') {
+  const git = programAt('git', env);
+  if (git === undefined) return undefined;
+  const ran = spawnSync(git, ['-C', dir, ...args], {
+    cwd: OUTSIDE,
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: limit,
+    input,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' },
+  });
+  return ran.error || ran.status !== 0 ? undefined : ran.stdout;
+}
+
+/**
+ * What `gh <args>` did, asking for nothing, by `by`: `undefined` when it couldn't run or took too
+ * long.
+ *
+ * @param {readonly string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ * @param {number} by
+ * @returns {{ status: number | null, stdout: string } | undefined}
+ */
+function ghRun(args, env, by) {
+  const gh = programAt('gh', env);
+  const left = Math.min(GH_TIMEOUT_MS, by - Date.now());
+  if (gh === undefined || left <= 0) return undefined;
+  const ran = spawnSync(gh, args, {
+    cwd: OUTSIDE,
+    encoding: 'utf8',
+    timeout: left,
+    maxBuffer: 2 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
+  });
+  return ran.error ? undefined : { status: ran.status, stdout: ran.stdout };
+}
+
+/**
+ * The first line `git <args>` prints in `dir`, or `undefined` when it fails.
  *
  * @param {string} dir
  * @param {readonly string[]} args
  * @param {NodeJS.ProcessEnv} env
  */
 function gitLine(dir, args, env) {
-  const ran = spawnSync('git', ['-C', dir, ...args], {
-    encoding: 'utf8',
-    timeout: 5000,
-    maxBuffer: 64 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...env, GIT_TERMINAL_PROMPT: '0' },
-  });
-  if (ran.error || ran.status !== 0) return undefined;
-  const line = ran.stdout.split('\n')[0]?.trim();
+  const line = gitOut(dir, args, env, 64 * 1024)
+    ?.split('\n')[0]
+    ?.trim();
   return line === '' ? undefined : line;
 }
 
@@ -1144,23 +1343,34 @@ function pushedTo(dir, remote, env) {
 function baseRepoOf(dir, env) {
   const named = env.GH_REPO;
   if (named !== undefined && named !== '') return fullNamed(named);
-  const ran = spawnSync(
-    'git',
-    ['-C', dir, 'config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'],
-    {
-      encoding: 'utf8',
-      timeout: 5000,
-      maxBuffer: 256 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...env, GIT_TERMINAL_PROMPT: '0' },
-    },
+  const remotes = remotesOf(dir, env);
+  for (const { at, chose } of remotes.toSorted((a, b) => a.index - b.index)) {
+    if (chose === 'base') return at;
+    if (chose !== undefined && chose !== '') return fullNamed(chose);
+  }
+  return remotes[0]?.at;
+}
+
+/**
+ * The remotes on GitHub of the clone at `dir`, as its config has them, in the order `gh` picks from
+ * them: each its name, where it points, what `gh repo set-default` chose for it (`gh-resolved`), and
+ * its place in the config.
+ *
+ * @param {string} dir
+ * @param {NodeJS.ProcessEnv} env
+ */
+function remotesOf(dir, env) {
+  const printed = gitOut(
+    dir,
+    ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$'],
+    env,
+    256 * 1024,
   );
-  if (ran.error || ran.status !== 0) return undefined;
-  /** @type {{ name: string, at: { owner: string, repo: string } }[]} */
+  /** @type {{ name: string, at: { owner: string, repo: string }, index: number }[]} */
   const remotes = [];
   /** @type {Map<string, string>} */
   const resolved = new Map();
-  for (const line of ran.stdout.split('\n')) {
+  for (const line of (printed ?? '').split('\n')) {
     const found = /^remote\.(.+)\.(url|gh-resolved) (.*)$/.exec(line);
     if (!found) continue;
     const [, name = '', key, value = ''] = found;
@@ -1169,20 +1379,13 @@ function baseRepoOf(dir, env) {
       continue;
     }
     const at = gitHubRepoAt(value.trim());
-    if (at && !remotes.some((each) => each.name === name)) remotes.push({ name, at });
+    if (at && !remotes.some((each) => each.name === name)) {
+      remotes.push({ name, at, index: remotes.length });
+    }
   }
-  for (const { name, at } of remotes) {
-    const chose = resolved.get(name);
-    if (chose === 'base') return at;
-    if (chose !== undefined && chose !== '') return fullNamed(chose);
-  }
-  const first = remotes
-    .map((each, index) => ({ ...each, index }))
-    .toSorted((a, b) => {
-      const order = remoteRank(a.name) - remoteRank(b.name);
-      return order === 0 ? a.index - b.index : order;
-    })[0];
-  return first?.at;
+  return remotes
+    .map((each) => ({ ...each, chose: resolved.get(each.name) }))
+    .toSorted((a, b) => remoteRank(a.name) - remoteRank(b.name) || a.index - b.index);
 }
 
 /**
@@ -1241,20 +1444,22 @@ function currentNames(dir, env) {
 }
 
 /**
- * The open pull request `gh` finds, from `dir`, for `target`'s branch: the one checked out, by
- * what `gh` reads of its config; or another by its name, as `<owner>:<branch>` when it went to a
- * repository other than the one `gh` looks in, a fork, as `gh` matches a pull request from one only
- * so. It's taken only when it's open, and its head is the branch: `gh` reads a name of digits as a
- * pull request's number, so one is asked about only as a fork's.
+ * The open pull request `gh` finds by `by`, for the clone whose top is `dir`, for `target`'s branch:
+ * the one checked out, by what `gh` reads of its config; or another by its name, as
+ * `<owner>:<branch>` when it went to a repository other than the one `gh` looks in, a fork, as `gh`
+ * matches a pull request from one only so. It's taken only when it's open, and its head is the
+ * branch: `gh` reads a name of digits as a pull request's number, so one is asked about only as a
+ * fork's.
  *
  * @param {string} dir
  * @param {Target} target
  * @param {NodeJS.ProcessEnv} env
+ * @param {number} by
  * @returns {Pull | undefined}
  */
-export function openPullFor(dir, target, env) {
+export function openPullFor(dir, target, env, by) {
   const current = currentNames(dir, env);
-  const args = ['pr', 'view', '--json', 'url,state,headRefName,headRepositoryOwner'];
+  const args = ['pr', 'view', '--json', 'url,state,baseRefName,headRefName,headRepositoryOwner'];
   /** @type {string[]} */
   let names;
   /** @type {string | undefined} */
@@ -1279,15 +1484,10 @@ export function openPullFor(dir, target, env) {
     args.push('--', owner === undefined ? branch : `${owner}:${branch}`);
     names = [branch];
   }
-  const ran = spawnSync('gh', args, {
-    cwd: dir,
-    encoding: 'utf8',
-    timeout: GH_TIMEOUT_MS,
-    maxBuffer: 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
-  });
-  if (ran.error || ran.status !== 0) return undefined;
+  const gitDir = gitLine(dir, ['rev-parse', '--absolute-git-dir'], env);
+  if (gitDir === undefined) return undefined;
+  const ran = ghRun(args, { ...env, GIT_DIR: gitDir }, by);
+  if (ran?.status !== 0) return undefined;
   try {
     const found = JSON.parse(ran.stdout);
     if (field(found, 'state') !== 'OPEN') return undefined;
@@ -1300,10 +1500,21 @@ export function openPullFor(dir, target, env) {
     ) {
       return undefined;
     }
-    return pullOf(field(found, 'url'));
+    return into(pullOf(field(found, 'url')), field(found, 'baseRefName'));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * `pull`, if any, merging into the branch `base`, when that's a name.
+ *
+ * @param {Pull | undefined} pull
+ * @param {unknown} base
+ * @returns {Pull | undefined}
+ */
+function into(pull, base) {
+  return pull && typeof base === 'string' && base !== '' ? { ...pull, base } : pull;
 }
 
 /**
@@ -1349,10 +1560,10 @@ function skilledTop(dir) {
  *
  * @param {unknown} input
  * @param {NodeJS.ProcessEnv} env
- * @param {(dir: string, target: Target) => Pull | undefined} find
+ * @param {(top: string, target: Target) => Pull | undefined} find
  * @returns {{ pull: Pull, top: string }[]}
  */
-export function pullsOf(input, env, find = (dir, target) => openPullFor(dir, target, env)) {
+export function pullsOf(input, env, find) {
   const tool = field(input, 'tool_name');
   const cwd = folderAt(field(input, 'cwd'));
   if (cwd === undefined) return [];
@@ -1367,11 +1578,12 @@ export function pullsOf(input, env, find = (dir, target) => openPullFor(dir, tar
     }
   };
   let asked = 0;
-  /** @param {string} dir @param {Target} target */
-  const ask = (dir, target) => (asked++ < MOST ? find(dir, target) : undefined);
+  /** @param {string} top @param {Target} target */
+  const ask = (top, target) => (asked++ < MOST ? find(top, target) : undefined);
   if (typeof tool === 'string' && /^mcp__.+__create_pull_request$/.test(tool)) {
     const top = skilledTop(cwd);
-    if (top !== undefined) add(firstPullIn(printed), top);
+    const base = field(field(input, 'tool_input'), 'base');
+    if (top !== undefined) add(into(firstPullIn(printed), base), top);
     return pulls;
   }
   if (tool !== 'Bash') return pulls;
@@ -1398,9 +1610,10 @@ export function pullsOf(input, env, find = (dir, target) => openPullFor(dir, tar
           : colon > 0
             ? { branch: head.slice(colon + 1), owner: head.slice(0, colon) }
             : { branch: head };
-      add(createdPull(response, printed, creates === 1) ?? ask(dir, target), top);
+      const created = createdPull(response, printed, creates === 1);
+      add(into(created, action.base) ?? ask(top, target), top);
     } else {
-      for (const branch of action.branches) add(ask(dir, { branch, remote: action.remote }), top);
+      for (const branch of action.branches) add(ask(top, { branch, remote: action.remote }), top);
     }
   }
   return pulls;
@@ -1525,12 +1738,15 @@ export function cloneLink(top) {
  * `undefined` to say nothing.
  *
  * @param {unknown} input
- * @param {{ env?: NodeJS.ProcessEnv, find?: (dir: string, target: Target) => Pull | undefined, now?: number }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv, find?: (top: string, target: Target) => Pull | undefined, ask?: (pull: Pull) => Settings, now?: number }} [options]
  * @returns {string | undefined}
  */
-export function hook(input, { env = process.env, find, now = Date.now() } = {}) {
+export function hook(input, { env = process.env, find, ask, now = Date.now() } = {}) {
   if (Array.isArray(input) || field(input, 'hook_event_name') !== 'PostToolUse') return undefined;
-  const pulls = pullsOf(input, env, find).filter(({ top }) => offBy(top, env) === undefined);
+  const by = Date.now() + GH_TOTAL_MS;
+  const found = pullsOf(input, env, find ?? ((top, target) => openPullFor(top, target, env, by)));
+  const asking = ask ?? ((/** @type {Pull} */ pull) => askedSettings(pull, env, by));
+  const pulls = found.filter(({ pull, top }) => offBy(pull, top, env, asking) === undefined);
   if (pulls.length === 0) return undefined;
   const id = field(input, 'tool_use_id');
   const call = typeof id === 'string' ? id : undefined;
@@ -1547,10 +1763,16 @@ export function hook(input, { env = process.env, find, now = Date.now() } = {}) 
   });
 }
 
-/** Runs the hook on what's on its standard input, and prints its answer. */
-function main() {
+/**
+ * Runs the hook on its input, `given`, or else what's on standard input, and prints its answer.
+ * Codex's command calls this by its name, with the bytes it read there, and people approved that
+ * command, so it stays `main`, and goes on taking them.
+ *
+ * @param {Buffer} [given]
+ */
+export function main(given) {
   try {
-    const bytes = readFileSync(0);
+    const bytes = given ?? readFileSync(0);
     if (bytes.length > INPUT_LIMIT) return;
     const said = hook(JSON.parse(bytes.toString('utf8')));
     if (said !== undefined) process.stdout.write(`${said}\n`);

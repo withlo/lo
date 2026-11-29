@@ -61,7 +61,7 @@ jobs:
         run: |
           tools=$(mktemp -d)
           cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@0.1.13 keep --pr "$PR"
+          npx --prefix "$tools" --yes @withlo/overview@0.1.14 keep --pr "$PR"
 
       - name: Add the merged pull request's definitions
         if:
@@ -73,4 +73,4 @@ jobs:
         run: |
           tools=$(mktemp -d)
           cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@0.1.13 fold --pr "$PR"
+          npx --prefix "$tools" --yes @withlo/overview@0.1.14 fold --pr "$PR"
