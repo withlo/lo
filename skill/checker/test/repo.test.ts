@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -26,6 +27,7 @@ import {
   SETTINGS_TEMPLATE,
   SKILL_RULES,
 } from '../src/repo.ts';
+import { WORKFLOW_MARK, WORKFLOW_PATH, WORKFLOW_TEXT } from '../src/workflow.ts';
 import { expectSkill, repositoryOf, runChecker, scratch, type Ran } from './support.ts';
 
 let root: ReturnType<typeof scratch>;
@@ -66,11 +68,12 @@ interface Printed {
   changes: { path: string; state: string }[];
   shared: boolean;
   shadows: { agent: string; folder: string }[];
+  notice: string | null;
 }
 
-/** What `install --repo --json` printed, from `clone`. */
-function installed(clone: string, home?: string): Printed {
-  const ran = installRepo(['--json'], clone, home);
+/** What `install --repo --json` printed, from `clone`, with any other options. */
+function installed(clone: string, home?: string, options: readonly string[] = []): Printed {
+  const ran = installRepo(['--json', ...options], clone, home);
   expect(ran.stderr).toBe('');
   expect(ran.status).toBe(0);
   const printed: Printed = JSON.parse(ran.stdout);
@@ -92,9 +95,25 @@ function snapshot(dir: string, inner = ''): Record<string, string> {
   );
 }
 
+/** Every path in `clone`'s own git folder. */
+function gitsOwn(clone: string): string[] {
+  return Object.keys(snapshot(join(clone, '.git')));
+}
+
 /** The JSON file at `path` in `clone`. */
 function jsonAt(clone: string, path: string): unknown {
   return JSON.parse(readFileSync(join(clone, path), 'utf8'));
+}
+
+/** `value` with the keys of every object in it sorted, as a formatter that sorts keys does. */
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .toSorted(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, inner]) => [key, sorted(inner)]),
+  );
 }
 
 /** `.claude/settings.json` as a clone with none has it after the install. */
@@ -107,7 +126,7 @@ const CLAUDE_SETTINGS = {
 const CODEX_HOOKS = { hooks: { PostToolUse: CODEX_GROUPS } };
 
 describe('install --repo, in a clone with none of it', () => {
-  test('writes the skill, its link for Codex, the hooks and the templates, and says so', () => {
+  test('writes the skill, its link for Codex, the hooks, the workflow and the templates, and says so', () => {
     const clone = freshClone();
     const ran = installRepo([], clone);
     expect(ran).toEqual({
@@ -118,10 +137,13 @@ describe('install --repo, in a clone with none of it', () => {
   .agents/skills/lo-overview: written
   .claude/settings.json: written
   .codex/hooks.json: written
+  .github/workflows/lo-overview.yml: written
   .lo/overview.md: written
   .lo/settings.json: written
 
 Commit them in a pull request. On Codex, each person approves the hook once, in /hooks.
+
+The workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.
 `,
       stderr: '',
     });
@@ -132,8 +154,19 @@ Commit them in a pull request. On Codex, each person approves the hook once, in 
     expectSkill(join(clone, '.agents/skills/lo-overview'), 'repo');
     expect(jsonAt(clone, '.claude/settings.json')).toEqual(CLAUDE_SETTINGS);
     expect(jsonAt(clone, '.codex/hooks.json')).toEqual(CODEX_HOOKS);
+    expect(readFileSync(join(clone, WORKFLOW_PATH), 'utf8')).toBe(WORKFLOW_TEXT);
+    expect(WORKFLOW_TEXT.startsWith(WORKFLOW_MARK)).toBe(true);
     expect(readFileSync(join(clone, '.lo/overview.md'), 'utf8')).toBe(OVERVIEW_TEMPLATE);
     expect(readFileSync(join(clone, '.lo/settings.json'), 'utf8')).toBe(SETTINGS_TEMPLATE);
+  });
+
+  test('leaves the workflow out with --no-workflow, making no folder for it', () => {
+    const clone = freshClone();
+    const ran = installRepo(['--no-workflow'], clone);
+    expect({ status: ran.status, stderr: ran.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(ran.stdout).not.toContain('workflow');
+    expect(Object.keys(snapshot(clone)).filter((path) => path.startsWith('.github'))).toEqual([]);
+    expectSkill(join(clone, '.claude/skills/lo-overview'), 'repo');
   });
 
   test('runs the hook from the clone’s top, wherever the agent started', () => {
@@ -250,8 +283,10 @@ describe('install --repo, beside what a clone has', () => {
       'kept',
       'kept',
       'kept',
+      'kept',
     ]);
     expect(snapshot(clone)).toEqual(before);
+    expect(installRepo([], clone).stdout).not.toContain('--no-workflow');
 
     // An older version's hook, in a group of its own, and beside the team's own in another.
     const older = { type: 'command', command: 'node .claude/skills/lo-overview/hook.mjs --old' };
@@ -276,12 +311,14 @@ describe('install --repo, beside what a clone has', () => {
       join(clone, '.claude/skills/lo-overview/SKILL.md'),
       '---\nname: lo-overview\ndescription: Older.\n---\n\nOlder.\n',
     );
+    writeFileSync(join(clone, WORKFLOW_PATH), `${WORKFLOW_MARK}, which\n# was older.\non: push\n`);
     writeFileSync(join(clone, '.lo/settings.json'), '{ "overview.auto": false }\n');
     expect(installed(clone).changes).toEqual([
       { path: '.claude/skills/lo-overview/', state: 'updated' },
       { path: '.agents/skills/lo-overview', state: 'kept' },
       { path: '.claude/settings.json', state: 'updated' },
       { path: '.codex/hooks.json', state: 'kept' },
+      { path: '.github/workflows/lo-overview.yml', state: 'updated' },
       { path: '.lo/overview.md', state: 'kept' },
       { path: '.lo/settings.json', state: 'kept' },
     ]);
@@ -290,17 +327,161 @@ describe('install --repo, beside what a clone has', () => {
       hooks: { PostToolUse: [{ matcher: 'Write', hooks: [theirs] }, ...CLAUDE_GROUPS] },
       permissions: { allow: SKILL_RULES },
     });
+    expect(readFileSync(join(clone, WORKFLOW_PATH), 'utf8')).toBe(WORKFLOW_TEXT);
     // The team's settings are theirs.
     expect(readFileSync(join(clone, '.lo/settings.json'), 'utf8')).toBe(
       '{ "overview.auto": false }\n',
     );
   });
 
+  test('run again, keeps how a formatter laid out a file it adds the hook to', () => {
+    const clone = freshClone();
+    mkdirSync(join(clone, '.claude'));
+    writeFileSync(
+      join(clone, '.claude/settings.json'),
+      '{\n  "permissions": { "deny": ["Read(.env)"] }\n}\n',
+    );
+    installed(clone);
+    // As Prettier lays it out: a list that fits goes on one line.
+    const path = join(clone, '.claude/settings.json');
+    const formatted = readFileSync(path, 'utf8').replace(
+      '"allow": [\n      "Skill(lo-overview)",\n      "Skill(lo-overview *)"\n    ]',
+      '"allow": ["Skill(lo-overview)", "Skill(lo-overview *)"]',
+    );
+    expect(formatted).toContain('"allow": ["Skill(lo-overview)"');
+    writeFileSync(path, formatted);
+    const before = snapshot(clone);
+    expect(installed(clone).changes.slice(2, 4)).toEqual([
+      { path: '.claude/settings.json', state: 'kept' },
+      { path: '.codex/hooks.json', state: 'kept' },
+    ]);
+    expect(snapshot(clone)).toEqual(before);
+  });
+
+  test('run again, keeps a file whose keys are sorted, or whose groups the team reordered', () => {
+    const theirs = { matcher: 'Edit', hooks: [{ type: 'command', command: 'format.sh' }] };
+    const allow = [...SKILL_RULES.toReversed(), 'Bash(pnpm test *)'];
+    const layouts: [string, unknown, unknown][] = [
+      ['keys sorted', sorted(CLAUDE_SETTINGS), sorted(CODEX_HOOKS)],
+      [
+        'the team’s group after Lo’s',
+        { hooks: { PostToolUse: [...CLAUDE_GROUPS, theirs] }, permissions: { allow } },
+        { hooks: { PostToolUse: [...CODEX_GROUPS, theirs] } },
+      ],
+      [
+        'the team’s group between Lo’s, which are the other way round',
+        {
+          hooks: { PostToolUse: [CLAUDE_GROUPS[1], theirs, CLAUDE_GROUPS[0]] },
+          permissions: { allow },
+        },
+        { hooks: { PostToolUse: [theirs, ...CODEX_GROUPS] } },
+      ],
+    ];
+    for (const [name, claude, codex] of layouts) {
+      const clone = freshClone();
+      installed(clone);
+      writeFileSync(join(clone, '.claude/settings.json'), JSON.stringify(claude, null, '\t'));
+      writeFileSync(join(clone, '.codex/hooks.json'), JSON.stringify(codex));
+      const before = snapshot(clone);
+      expect({ name, changes: installed(clone).changes.slice(2, 4) }).toEqual({
+        name,
+        changes: [
+          { path: '.claude/settings.json', state: 'kept' },
+          { path: '.codex/hooks.json', state: 'kept' },
+        ],
+      });
+      expect(snapshot(clone)).toEqual(before);
+    }
+  });
+
+  test('run again, still replaces a hook that isn’t whole, is twice there, or is an older one', () => {
+    const older = { type: 'command', command: 'node .claude/skills/lo-overview/hook.mjs --old' };
+    const theirs = { type: 'command', command: 'audit.sh' };
+    const [bash, mcp] = CLAUDE_GROUPS;
+    const lists: [string, unknown[], unknown[]][] = [
+      ['one group gone', [bash], []],
+      ['one handler gone', [{ ...bash, hooks: bash!.hooks.slice(1) }, mcp], []],
+      ['another matcher', [{ ...bash, matcher: 'Bash|Edit' }, mcp], []],
+      ['a group twice', [bash, mcp, bash], []],
+      ['an older handler beside them', [{ matcher: 'Write', hooks: [older] }, bash, mcp], []],
+      [
+        'an older handler in the team’s group',
+        [bash, mcp, { matcher: 'Write', hooks: [theirs, older] }],
+        [{ matcher: 'Write', hooks: [theirs] }],
+      ],
+      [
+        'the team’s handler in one of Lo’s groups',
+        [{ ...bash, hooks: [...bash!.hooks, theirs] }, mcp],
+        [{ ...bash, hooks: [theirs] }],
+      ],
+    ];
+    for (const [name, list, kept] of lists) {
+      const clone = freshClone();
+      installed(clone);
+      const path = join(clone, '.claude/settings.json');
+      writeFileSync(
+        path,
+        JSON.stringify({ permissions: { allow: SKILL_RULES }, hooks: { PostToolUse: list } }),
+      );
+      expect({ name, change: installed(clone).changes[2] }).toEqual({
+        name,
+        change: { path: '.claude/settings.json', state: 'updated' },
+      });
+      expect({ name, settings: jsonAt(clone, '.claude/settings.json') }).toEqual({
+        name,
+        settings: {
+          permissions: { allow: SKILL_RULES },
+          hooks: { PostToolUse: [...kept, ...CLAUDE_GROUPS] },
+        },
+      });
+      // Once put right, it stays.
+      expect(installed(clone).changes[2]?.state).toBe('kept');
+    }
+  });
+
+  test('run again, adds a rule that’s gone without moving the team’s groups', () => {
+    const clone = freshClone();
+    installed(clone);
+    const theirs = { matcher: 'Edit', hooks: [{ type: 'command', command: 'format.sh' }] };
+    const hooks = { PostToolUse: [...CLAUDE_GROUPS, theirs] };
+    writeFileSync(
+      join(clone, '.claude/settings.json'),
+      JSON.stringify({ hooks, permissions: { allow: ['Bash(ls)', SKILL_RULES[1]] } }),
+    );
+    expect(installed(clone).changes[2]?.state).toBe('updated');
+    expect(jsonAt(clone, '.claude/settings.json')).toEqual({
+      hooks,
+      permissions: { allow: ['Bash(ls)', SKILL_RULES[1], SKILL_RULES[0]] },
+    });
+  });
+
+  test('forgets --no-workflow, and says what the workflow may do when it writes one, as JSON too', () => {
+    const clone = freshClone();
+    expect(installed(clone, undefined, ['--no-workflow']).notice).toBeNull();
+    const again = installed(clone);
+    expect(again.changes).toContainEqual({ path: WORKFLOW_PATH, state: 'written' });
+    expect(again.notice).toMatch(/a token that can write to the repository/);
+    expect(again.notice).toMatch(/pass --no-workflow each time/);
+    // There already, so it was said before.
+    expect(installed(clone).notice).toBeNull();
+    const help = runChecker(['--help'], clone).stdout.replace(/\s+/g, ' ');
+    expect(help).toContain("It isn't remembered: a later run without it writes the workflow");
+  });
+
+  test('with --no-workflow, leaves a workflow that’s there as it is', () => {
+    const clone = freshClone();
+    mkdirSync(join(clone, '.github/workflows'), { recursive: true });
+    writeFileSync(join(clone, WORKFLOW_PATH), 'on: push\n');
+    const changes = installed(clone, undefined, ['--no-workflow']).changes;
+    expect(changes.map(({ path }) => path)).not.toContain(WORKFLOW_PATH);
+    expect(readFileSync(join(clone, WORKFLOW_PATH), 'utf8')).toBe('on: push\n');
+  });
+
   test('leaves the team’s own .lo files as they are', () => {
     const clone = freshClone();
     mkdirSync(join(clone, '.lo'));
     writeFileSync(join(clone, '.lo/overview.md'), '## Required\n\nShort.\n');
-    expect(installed(clone).changes.slice(4)).toEqual([
+    expect(installed(clone).changes.slice(5)).toEqual([
       { path: '.lo/overview.md', state: 'kept' },
       { path: '.lo/settings.json', state: 'written' },
     ]);
@@ -407,6 +588,66 @@ describe('install --repo, refused', () => {
       "lo-overview isn't the link to .claude/skills/lo-overview that Codex reads the skill through",
     ],
     [
+      'a workflow of the team’s own where the workflow goes',
+      (clone) => {
+        mkdirSync(join(clone, '.github/workflows'), { recursive: true });
+        writeFileSync(join(clone, WORKFLOW_PATH), 'on: push\n');
+      },
+      "lo-overview.yml isn't the workflow Lo writes, so Lo left it alone",
+    ],
+    [
+      'a workflow through a link',
+      (clone) => {
+        mkdirSync(join(clone, '.github/workflows'), { recursive: true });
+        writeFileSync(join(clone, 'mine.yml'), `${WORKFLOW_MARK}\n`);
+        symlinkSync('../../mine.yml', join(clone, WORKFLOW_PATH));
+      },
+      'lo-overview.yml is a link',
+    ],
+    [
+      'a workflow that’s a folder',
+      (clone) => mkdirSync(join(clone, WORKFLOW_PATH), { recursive: true }),
+      "lo-overview.yml isn't a file, so the workflow can't go there",
+    ],
+    [
+      'a workflows folder that leads out of the clone',
+      (clone) => {
+        mkdirSync(join(clone, '.github'));
+        symlinkSync(realpathSync(root.dir), join(clone, '.github/workflows'));
+      },
+      "workflows is a link, and Lo doesn't write the workflow through links",
+    ],
+    [
+      'a workflows folder that leads into git’s own',
+      (clone) => {
+        mkdirSync(join(clone, '.github'));
+        symlinkSync('../.git/hooks', join(clone, '.github/workflows'));
+      },
+      "workflows is a link, and Lo doesn't write the workflow through links",
+    ],
+    [
+      'a workflows folder that leads to another in the clone',
+      (clone) => {
+        mkdirSync(join(clone, '.github'));
+        mkdirSync(join(clone, 'ci'));
+        symlinkSync('../ci', join(clone, '.github/workflows'));
+      },
+      "workflows is a link, and Lo doesn't write the workflow through links",
+    ],
+    [
+      'a .github that leads to another folder in the clone',
+      (clone) => {
+        mkdirSync(join(clone, 'ci/workflows'), { recursive: true });
+        symlinkSync('ci', join(clone, '.github'));
+      },
+      ".github is a link, and Lo doesn't write the workflow through links",
+    ],
+    [
+      'a folder that leads into git’s own',
+      (clone) => symlinkSync('.git/hooks', join(clone, '.codex')),
+      ".codex is a link that leads into git's own folder",
+    ],
+    [
       'another skill where the skill goes',
       (clone) => {
         mkdirSync(join(clone, '.claude/skills/lo-overview'), { recursive: true });
@@ -423,6 +664,7 @@ describe('install --repo, refused', () => {
     const clone = freshClone();
     setUp(clone);
     const before = snapshot(clone);
+    const gitBefore = gitsOwn(clone);
     const ran = installRepo([], clone);
     expect(ran.status).toBe(2);
     expect(ran.stdout).toBe('');
@@ -430,7 +672,36 @@ describe('install --repo, refused', () => {
     expect(ran.stderr).toMatch(/Nothing was written\.\n$/);
     expect(ran.stderr).not.toContain('--dir');
     expect(snapshot(clone)).toEqual(before);
+    expect(gitsOwn(clone)).toEqual(gitBefore);
   });
+
+  // Root reads a file whatever its mode.
+  test.skipIf(process.getuid?.() === 0)(
+    'for what it can’t read, saying so as the installer',
+    () => {
+      const clone = freshClone();
+      installed(clone);
+      for (const path of [WORKFLOW_PATH, '.claude/settings.json', '.github/workflows']) {
+        const at = join(clone, path);
+        const { mode } = lstatSync(at);
+        chmodSync(at, 0o000);
+        const ran = installRepo([], clone);
+        const asJson = installRepo(['--json'], clone);
+        chmodSync(at, mode);
+        expect({ path, status: ran.status, stdout: ran.stdout }).toEqual({
+          path,
+          status: 2,
+          stdout: '',
+        });
+        expect(ran.stderr).toContain(
+          `Lo couldn't read ${clone} to install the skill in it: EACCES`,
+        );
+        expect(ran.stderr).toMatch(/install the skill again\. Nothing was written\.\n$/);
+        expect(ran.stderr).not.toContain('check the overview');
+        expect(`${JSON.parse(asJson.stdout).error}\n`).toBe(ran.stderr);
+      }
+    },
+  );
 
   test('says so as JSON, with --json', () => {
     const clone = freshClone();
@@ -449,5 +720,20 @@ describe('install --repo, refused', () => {
       expect(ran.status).toBe(2);
     }
     expect(Object.keys(snapshot(clone))).toEqual(['README.md']);
+  });
+
+  test('takes --no-workflow with --repo alone', () => {
+    const clone = freshClone();
+    const home = freshHome();
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    for (const args of [
+      ['install', '--no-workflow'],
+      ['check', '--no-workflow'],
+    ]) {
+      const ran = runChecker(args, clone, env);
+      expect(ran.status).toBe(2);
+      expect(ran.stderr).toContain('--no-workflow is for install --repo.');
+    }
+    expect(readdirSync(home)).toEqual([]);
   });
 });

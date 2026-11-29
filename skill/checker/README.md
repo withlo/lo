@@ -23,6 +23,10 @@ Install the skill into a clone, and commit what it writes in a pull request:
 npx @withlo/overview install --repo
 ```
 
+npm refuses to run in a folder whose `package.json` names another package manager under
+`devEngines`, with `EBADDEVENGINES`. Run it from another folder then, naming the clone:
+`npx @withlo/overview install --repo <folder>`.
+
 From then on, everyone's coding agent writes or updates the overview of each pull request it opens
 or pushes to, in the background, as it goes on with its work. `install --repo [<folder>]` writes:
 
@@ -35,11 +39,16 @@ or pushes to, in the background, as it goes on with its work. `install --repo [<
   at a time;
 - `Skill(lo-overview)` in `.claude/settings.json`'s allowed rules, so that Claude Code starts it
   without asking;
+- `.github/workflows/lo-overview.yml`, the repository's workflow (below), unless you pass
+  `--no-workflow`, which isn't remembered: pass it each time, since a run without it writes the
+  workflow;
 - `.lo/overview.md` and `.lo/settings.json`, templates for the team's instructions and settings,
   only where there's no file yet.
 
-Run again, it updates what it wrote, and leaves the rest. On Codex, each person approves the hook
-once, in `/hooks`.
+Run again, it updates what it wrote, and leaves the rest: a hook's file that has the hook already
+stays as you or a formatter laid it out, and a file at the workflow's path that Lo didn't write is
+refused, as is a link there or at a folder above it. On Codex, each person approves the hook once,
+in `/hooks`.
 
 `"overview.auto": false` turns it off: in the clone's `.lo/settings.json` for everyone, or in your
 own `~/.config/lo/settings.json` (Linux: `$XDG_CONFIG_HOME/lo/settings.json`) for you alone, which
