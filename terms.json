@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "terms": {
+    "kept out": {
+      "term": "Kept out",
+      "definition": "a file the diff lists but hasn't drawn the lines of yet, such as a large one. Its header shows, and its lines come when the reader opens it.",
+      "written": "agent",
+      "by": {
+        "login": "scornz"
+      },
+      "from": "#182",
+      "at": "2026-11-16T00:46:05Z"
+    },
+    "other end": {
+      "term": "Other end",
+      "definition": "where moved code went, seen from where it came from, or the reverse. A move has two ends: the lines removed from one place and the same lines added in another.",
+      "written": "agent",
+      "by": {
+        "login": "scornz"
+      },
+      "from": "#182",
+      "at": "2026-11-16T00:46:05Z"
+    }
+  }
+}
