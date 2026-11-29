@@ -38,6 +38,7 @@ import { tokenHeader, Workspace } from './remote.ts';
 import { installRepo, RepoError, type RepoInstalled } from './repo.ts';
 import { PERSONAL_SKILL, REPO_SKILL } from './skill.ts';
 import { copyTranscript, TranscriptError, type Copied } from './transcript.ts';
+import { WORKFLOW_PATH } from './workflow.ts';
 import { done, start, WritingError } from './writing.ts';
 
 const USAGE = `Installs Lo's overview skill for coding agents, and checks an overview and commits it for
@@ -45,7 +46,7 @@ its pull request or stack.
 
 Usage:
   lo-overview install [--claude] [--codex] [--dir <folder>] [--json]
-  lo-overview install --repo [<folder>] [--json]
+  lo-overview install --repo [<folder>] [--no-workflow] [--json]
   lo-overview check [<dir>] [--pr <number> | --stack <number>] [--repo <folder>] [--json]
   lo-overview commit <dir> (--pr <number> | --stack <number>) [--repo <folder>] [--json]
   lo-overview transcript --out <folder> [--from <file>] [--json]
@@ -61,7 +62,8 @@ Commands:
             the skill's own files are replaced, and an older copy named ${REPO_SKILL.name} is removed.
             With --repo, install the ${REPO_SKILL.name} skill in the repository's clone for its team
             to commit, so that coding agents write the overview of each pull request they open or
-            push to, by themselves: the skill and its hook for Claude Code and Codex, and templates
+            push to, by themselves: the skill and its hook for Claude Code and Codex, the workflow
+            that keeps forks' overviews and the repository's definitions on GitHub, and templates
             for the repository's .lo/overview.md and .lo/settings.json where it has none.
   check     Check the overview in <dir>, the current folder unless given: its artifact.md and
             figures/, the code it names, read from the repository at the commit its header names,
@@ -94,6 +96,7 @@ Options:
                   $CLAUDE_CONFIG_DIR when that's set.
   --codex         Install the skill for Codex, in ~/.agents/skills.
   --dir <folder>  Install the skill in the skills folder <folder>, as <folder>/${PERSONAL_SKILL.name}.
+  --no-workflow   With install --repo, leave the workflow out, or as it is.
   --pr <number>   The pull request the overview is for. Its header must name the same one.
   --stack <number>
                   The stack the overview is for, when it's a stack's. Its header must name the
@@ -115,7 +118,7 @@ they couldn't. The others exit 0 once they've done it, and 2 when they couldn't.
 type Command =
   | { kind: 'help' }
   | { kind: 'install'; agents: Agent[]; dir: string | undefined; json: boolean }
-  | { kind: 'installRepo'; repo: string; json: boolean }
+  | { kind: 'installRepo'; repo: string; workflow: boolean; json: boolean }
   | { kind: 'check'; dir: string; on: OnRef; repo: string | undefined; json: boolean }
   | { kind: 'commit'; dir: string; owner: Owner; repo: string | undefined; json: boolean }
   | { kind: 'transcript'; out: string; from: string | undefined; json: boolean }
@@ -160,7 +163,11 @@ export async function main(
         case 'install':
           return installed(install(targetsOf(command, process.env)), command.json, streams);
         case 'installRepo':
-          return installedRepo(installRepo(command.repo, process.env), command.json, streams);
+          return installedRepo(
+            installRepo(command.repo, process.env, { workflow: command.workflow }),
+            command.json,
+            streams,
+          );
         case 'transcript':
           return copied(
             await copyTranscript(command.out, command.from, process.env),
@@ -224,6 +231,7 @@ function parse(args: readonly string[]): Command {
   let dir: string | undefined;
   let repo: string | undefined;
   let repoNamed = false;
+  let withWorkflow = true;
   let out: string | undefined;
   let from: string | undefined;
   // A value an option takes: the word after it, or what follows its `=`.
@@ -247,6 +255,7 @@ function parse(args: readonly string[]): Command {
     } else if (arg.startsWith('--stack=')) stack = arg.slice('--stack='.length);
     else if (arg === '--claude') agents.push('claude');
     else if (arg === '--codex') agents.push('codex');
+    else if (arg === '--no-workflow') withWorkflow = false;
     else if (arg === '--dir' || arg.startsWith('--dir=')) {
       dir = arg === '--dir' ? args[++at] : arg.slice('--dir='.length);
       if (!dir) throw new Error('--dir takes the skills folder to install the skill in.');
@@ -271,6 +280,9 @@ function parse(args: readonly string[]): Command {
   const installing = agents.length > 0 || dir !== undefined;
   if (name !== 'install' && installing)
     throw new Error('--claude, --codex and --dir are for install.');
+  if (!withWorkflow && (name !== 'install' || !repoNamed)) {
+    throw new Error('--no-workflow is for install --repo.');
+  }
   if (name !== 'transcript' && (out !== undefined || from !== undefined)) {
     throw new Error('--out and --from are for transcript.');
   }
@@ -293,7 +305,7 @@ function parse(args: readonly string[]): Command {
       if (repoNamed) {
         if (installing) throw new Error('install --repo takes no --claude, --codex or --dir.');
         if (rest.length > 0) throw new Error('install --repo takes one folder.');
-        return { kind: 'installRepo', repo: repo ?? '.', json };
+        return { kind: 'installRepo', repo: repo ?? '.', workflow: withWorkflow, json };
       }
       if (rest.length > 0) throw new Error('install takes a skills folder with --dir <folder>.');
       return { kind: 'install', agents: [...new Set(agents)], dir, json };
@@ -444,6 +456,11 @@ function installedRepo(result: RepoInstalled, json: boolean, streams: Streams): 
   streams.out(
     `Installed the ${REPO_SKILL.name} skill in ${result.root}:\n\n${lines.join('\n')}\n\nCommit them in a pull request. On Codex, each person approves the hook once, in /hooks.\n`,
   );
+  if (result.changes.some(({ path, state }) => path === WORKFLOW_PATH && state === 'written')) {
+    streams.out(
+      `\nThe workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, install with --no-workflow.\n`,
+    );
+  }
   for (const { agent, folder } of result.shadows) {
     streams.out(
       `\n${folder}, a copy of your own under the same name, runs in place of the repository's on ${AGENT_NAMES[agent]}. Run npx @withlo/overview install to replace it with ${PERSONAL_SKILL.name}.\n`,

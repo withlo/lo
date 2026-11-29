@@ -9,12 +9,16 @@
  * - the hook in `.claude/settings.json` for Claude Code, and in `.codex/hooks.json` for Codex, with
  *   every other key of each file kept, and the skill allowed to start without asking
  *   (`Skill(lo-overview)`, with arguments or none) on Claude Code;
+ * - `.github/workflows/lo-overview.yml`, the workflow that keeps forks' overviews and folds merged
+ *   pull requests' definitions, unless `--no-workflow`;
  * - `.lo/overview.md` and `.lo/settings.json`, templates for the team's own, only where there's no
  *   file yet: from then on they're the team's.
  *
- * Run again, it writes the skill and the hook again, replacing what it wrote before. Every file and
- * folder is checked before anything is written, so a refusal leaves the clone as it was. Nothing is
- * written through a link, and a folder that's a link is followed only to a folder in the clone.
+ * Run again, it writes the skill, the hook and the workflow again, replacing what it wrote before. A
+ * hook's file that already holds the hook stays as it is, however it's laid out, so a formatter's
+ * layout lasts. Every file and folder is checked before anything is written, so a refusal leaves the
+ * clone as it was. Nothing is written through a link, and a folder that's a link is followed only to
+ * a folder in the clone.
  */
 
 import {
@@ -45,6 +49,7 @@ import {
   type Agent,
 } from './install.ts';
 import { REPO_SKILL } from './skill.ts';
+import { WORKFLOW_MARK, WORKFLOW_PATH, WORKFLOW_TEXT } from './workflow.ts';
 
 /** `install --repo` can't write the skill into the clone: its message says why, and what to do. */
 export class RepoError extends Error {
@@ -62,7 +67,10 @@ export interface RepoChange {
 export interface RepoInstalled {
   /** The clone's top folder. */
   root: string;
-  /** The skill's folder, its link for Codex, the hooks' files and the templates, in that order. */
+  /**
+   * The skill's folder, its link for Codex, the hooks' files, the workflow and the templates, in that
+   * order, with the link and the workflow only where they're written.
+   */
   changes: RepoChange[];
   /** Whether Codex reads the skill where Claude Code does, through `.agents/skills` itself. */
   shared: boolean;
@@ -184,10 +192,14 @@ interface Planned {
 }
 
 /**
- * Writes a repository's copy of the skill into the clone `from` is in, and says what it did.
- * Throws with why, writing nothing, when it can't.
+ * Writes a repository's copy of the skill into the clone `from` is in, with the workflow unless
+ * `workflow` is false, and says what it did. Throws with why, writing nothing, when it can't.
  */
-export function installRepo(from: string, env: NodeJS.ProcessEnv): RepoInstalled {
+export function installRepo(
+  from: string,
+  env: NodeJS.ProcessEnv,
+  { workflow: wanted = true }: { workflow?: boolean } = {},
+): RepoInstalled {
   const root = topOf(from);
   for (const folder of [
     '.claude',
@@ -195,6 +207,7 @@ export function installRepo(from: string, env: NodeJS.ProcessEnv): RepoInstalled
     '.agents',
     '.agents/skills',
     '.codex',
+    ...(wanted ? ['.github', '.github/workflows'] : []),
     '.lo',
   ]) {
     checkFolder(root, folder);
@@ -216,6 +229,7 @@ export function installRepo(from: string, env: NodeJS.ProcessEnv): RepoInstalled
       withHooks(value, path, CODEX_GROUPS),
     ),
   ];
+  const workflow = wanted ? [planWorkflow(join(root, WORKFLOW_PATH))] : [];
   const templates = [
     { path: join(root, '.lo', 'overview.md'), text: OVERVIEW_TEMPLATE },
     { path: join(root, '.lo', 'settings.json'), text: SETTINGS_TEMPLATE },
@@ -228,7 +242,7 @@ export function installRepo(from: string, env: NodeJS.ProcessEnv): RepoInstalled
       mkdirSync(agents, { recursive: true });
       symlinkSync(relative(realpathSync(agents), realpathSync(folder)), link, 'dir');
     }
-    for (const { path, text, state } of hooks) {
+    for (const { path, text, state } of [...hooks, ...workflow]) {
       if (state === 'kept') continue;
       mkdirSync(dirname(path), { recursive: true });
       replace(path, text, REPO_SKILL.name);
@@ -250,7 +264,10 @@ export function installRepo(from: string, env: NodeJS.ProcessEnv): RepoInstalled
     changes: [
       { path: `${SKILL_FOLDER}/`, state: skillState },
       ...(linkState === undefined ? [] : [{ path: at(link), state: linkState }]),
-      ...[...hooks, ...templates].map(({ path, state }) => ({ path: at(path), state })),
+      ...[...hooks, ...workflow, ...templates].map(({ path, state }) => ({
+        path: at(path),
+        state,
+      })),
     ],
     shared,
     shadows: AGENTS.flatMap((agent) => {
@@ -384,9 +401,33 @@ function planLink(link: string, folder: string): RepoChange['state'] {
 }
 
 /**
+ * The workflow at `path`, written new, or again over one the installer wrote. Throws when what's
+ * there isn't one.
+ */
+function planWorkflow(path: string): Planned {
+  const found = entryAt(path);
+  if (found === undefined) return { path, text: WORKFLOW_TEXT, state: 'written' };
+  if (found.isSymbolicLink()) {
+    throw new RepoError(
+      `${path} is a link, and Lo doesn't write through links, since one could lead anywhere. Make it a file, and install the skill again, or leave the workflow out with --no-workflow. ${NOTHING}`,
+    );
+  }
+  if (!found.isFile()) {
+    throw new RepoError(`${path} isn't a file, so the workflow can't go there. ${NOTHING}`);
+  }
+  const before = readText(path);
+  if (!before.startsWith(WORKFLOW_MARK)) {
+    throw new RepoError(
+      `${path} isn't the workflow Lo writes, so Lo left it alone. Move it and install the skill again, or leave the workflow out with --no-workflow. ${NOTHING}`,
+    );
+  }
+  return { path, text: WORKFLOW_TEXT, state: before === WORKFLOW_TEXT ? 'kept' : 'updated' };
+}
+
+/**
  * The file at `path` with the hook added by `edit`, or written new when it isn't there: kept, when
- * it holds the hook already. Throws when what's there isn't a file, or isn't JSON holding an object
- * of the shape `edit` expects.
+ * it holds the hook already, however it's laid out. Throws when what's there isn't a file, or isn't
+ * JSON holding an object of the shape `edit` expects.
  */
 function planJson(
   path: string,
@@ -416,8 +457,13 @@ function planJson(
       `${path} doesn't hold a JSON object. Fix it, and install the skill again. ${NOTHING}`,
     );
   }
-  const text = `${JSON.stringify(edit(value, path), null, indentOf(before))}${before.endsWith('\n') ? '\n' : ''}`;
-  return { path, text, state: text === before ? 'kept' : 'updated' };
+  const edited = edit(value, path);
+  // The hook is there already: a formatter's layout of the file, or the team's, is left alone.
+  if (JSON.stringify(edited) === JSON.stringify(value)) {
+    return { path, text: before, state: 'kept' };
+  }
+  const text = `${JSON.stringify(edited, null, indentOf(before))}${before.endsWith('\n') ? '\n' : ''}`;
+  return { path, text, state: 'updated' };
 }
 
 /**
