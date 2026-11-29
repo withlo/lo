@@ -96,7 +96,8 @@ Options:
                   $CLAUDE_CONFIG_DIR when that's set.
   --codex         Install the skill for Codex, in ~/.agents/skills.
   --dir <folder>  Install the skill in the skills folder <folder>, as <folder>/${PERSONAL_SKILL.name}.
-  --no-workflow   With install --repo, leave the workflow out, or as it is.
+  --no-workflow   With install --repo, leave the workflow out, or as it is. It isn't remembered: a
+                  later run without it writes the workflow, so pass it each time.
   --pr <number>   The pull request the overview is for. Its header must name the same one.
   --stack <number>
                   The stack the overview is for, when it's a stack's. Its header must name the
@@ -440,10 +441,18 @@ function installed(where: readonly Installed[], json: boolean, streams: Streams)
   return 0;
 }
 
+/** What's said of the workflow when `install --repo` writes one where there was none. */
+const WORKFLOW_NOTICE =
+  "The workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.";
+
 /** Says what `install --repo` wrote, and returns the exit status. */
 function installedRepo(result: RepoInstalled, json: boolean, streams: Streams): number {
+  const wrote = result.changes.some(
+    ({ path, state }) => path === WORKFLOW_PATH && state === 'written',
+  );
+  const notice = wrote ? WORKFLOW_NOTICE : null;
   if (json) {
-    streams.out(`${JSON.stringify(result, null, 2)}\n`);
+    streams.out(`${JSON.stringify({ ...result, notice }, null, 2)}\n`);
     return 0;
   }
   const said: Record<string, string> = {
@@ -456,11 +465,7 @@ function installedRepo(result: RepoInstalled, json: boolean, streams: Streams): 
   streams.out(
     `Installed the ${REPO_SKILL.name} skill in ${result.root}:\n\n${lines.join('\n')}\n\nCommit them in a pull request. On Codex, each person approves the hook once, in /hooks.\n`,
   );
-  if (result.changes.some(({ path, state }) => path === WORKFLOW_PATH && state === 'written')) {
-    streams.out(
-      `\nThe workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, install with --no-workflow.\n`,
-    );
-  }
+  if (notice !== null) streams.out(`\n${notice}\n`);
   for (const { agent, folder } of result.shadows) {
     streams.out(
       `\n${folder}, a copy of your own under the same name, runs in place of the repository's on ${AGENT_NAMES[agent]}. Run npx @withlo/overview install to replace it with ${PERSONAL_SKILL.name}.\n`,

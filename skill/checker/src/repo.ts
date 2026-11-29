@@ -15,10 +15,11 @@
  *   file yet: from then on they're the team's.
  *
  * Run again, it writes the skill, the hook and the workflow again, replacing what it wrote before. A
- * hook's file that already holds the hook stays as it is, however it's laid out, so a formatter's
- * layout lasts. Every file and folder is checked before anything is written, so a refusal leaves the
- * clone as it was. Nothing is written through a link, and a folder that's a link is followed only to
- * a folder in the clone.
+ * hook's file that already holds the hook stays as it is, however it's laid out and whatever the
+ * team's own hooks beside it, so a formatter's layout lasts. `--no-workflow` isn't remembered: a run
+ * without it writes the workflow. Every file and folder is checked before anything is written, so a
+ * refusal leaves the clone as it was. Nothing is written through a link, and a folder that's a link
+ * is followed only to a folder in the clone, never git's own, and never for the workflow.
  */
 
 import {
@@ -35,6 +36,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   agentFolders,
@@ -200,40 +202,19 @@ export function installRepo(
   env: NodeJS.ProcessEnv,
   { workflow: wanted = true }: { workflow?: boolean } = {},
 ): RepoInstalled {
-  const root = topOf(from);
-  for (const folder of [
-    '.claude',
-    '.claude/skills',
-    '.agents',
-    '.agents/skills',
-    '.codex',
-    ...(wanted ? ['.github', '.github/workflows'] : []),
-    '.lo',
-  ]) {
-    checkFolder(root, folder);
-  }
-  const skills = join(root, '.claude', 'skills');
-  const folder = checkSkill(join(root, SKILL_FOLDER));
-  const skillState: RepoChange['state'] = !entryAt(folder)
-    ? 'written'
-    : REPO_SKILL.files.every(({ path, text }) => sameText(join(folder, path), text))
-      ? 'kept'
-      : 'updated';
-  const agents = join(root, '.agents', 'skills');
-  const shared = sameFolder(agents, skills);
-  const link = join(agents, REPO_SKILL.name);
-  const linkState = shared ? undefined : planLink(link, folder);
-  const hooks = [
-    planJson(join(root, '.claude', 'settings.json'), (value, path) => withClaude(value, path)),
-    planJson(join(root, '.codex', 'hooks.json'), (value, path) =>
-      withHooks(value, path, CODEX_GROUPS),
-    ),
-  ];
-  const workflow = wanted ? [planWorkflow(join(root, WORKFLOW_PATH))] : [];
-  const templates = [
-    { path: join(root, '.lo', 'overview.md'), text: OVERVIEW_TEMPLATE },
-    { path: join(root, '.lo', 'settings.json'), text: SETTINGS_TEMPLATE },
-  ].map(({ path, text }): Planned => ({ path, text, state: entryAt(path) ? 'kept' : 'written' }));
+  const root = reading(from, () => topOf(from));
+  const {
+    skills,
+    folder,
+    skillState,
+    agents,
+    shared,
+    link,
+    linkState,
+    hooks,
+    workflow,
+    templates,
+  } = reading(root, () => planIn(root, wanted));
 
   // Past the checks, only the file system can fail, or something changing the clone meanwhile.
   try {
@@ -276,6 +257,76 @@ export function installRepo(
         ? [{ agent, folder: join(own, REPO_SKILL.name) }]
         : [];
     }),
+  };
+}
+
+/**
+ * Runs `work`, which reads `place` and writes nothing, saying what the file system refused, such as
+ * a file it can't open, as the installer's own refusal.
+ */
+function reading<T>(place: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof RepoError || !(error instanceof Error && 'code' in error)) throw error;
+    throw new RepoError(
+      `Lo couldn't read ${place} to install the skill in it: ${error.message}. Fix that, and install the skill again. ${NOTHING}`,
+    );
+  }
+}
+
+/**
+ * Checks everything `installRepo` writes in the clone `root`, with the workflow when it's `wanted`,
+ * and says what it'll be. Writes nothing.
+ */
+function planIn(root: string, wanted: boolean) {
+  for (const folder of [
+    '.claude',
+    '.claude/skills',
+    '.agents',
+    '.agents/skills',
+    '.codex',
+    '.lo',
+  ]) {
+    checkFolder(root, folder);
+  }
+  if (wanted) {
+    checkWorkflowFolder(root, '.github');
+    checkWorkflowFolder(root, '.github/workflows');
+  }
+  const skills = join(root, '.claude', 'skills');
+  const folder = checkSkill(join(root, SKILL_FOLDER));
+  const skillState: RepoChange['state'] = !entryAt(folder)
+    ? 'written'
+    : REPO_SKILL.files.every(({ path, text }) => sameText(join(folder, path), text))
+      ? 'kept'
+      : 'updated';
+  const agents = join(root, '.agents', 'skills');
+  const shared = sameFolder(agents, skills);
+  const link = join(agents, REPO_SKILL.name);
+  const linkState = shared ? undefined : planLink(link, folder);
+  const hooks = [
+    planJson(join(root, '.claude', 'settings.json'), (value, path) => withClaude(value, path)),
+    planJson(join(root, '.codex', 'hooks.json'), (value, path) =>
+      withHooks(value, path, CODEX_GROUPS),
+    ),
+  ];
+  const workflow = wanted ? [planWorkflow(join(root, WORKFLOW_PATH))] : [];
+  const templates = [
+    { path: join(root, '.lo', 'overview.md'), text: OVERVIEW_TEMPLATE },
+    { path: join(root, '.lo', 'settings.json'), text: SETTINGS_TEMPLATE },
+  ].map(({ path, text }): Planned => ({ path, text, state: entryAt(path) ? 'kept' : 'written' }));
+  return {
+    skills,
+    folder,
+    skillState,
+    agents,
+    shared,
+    link,
+    linkState,
+    hooks,
+    workflow,
+    templates,
   };
 }
 
@@ -323,7 +374,7 @@ function topOf(from: string): string {
 
 /**
  * Throws unless what's at `inner`, a folder's path in the clone `root`, is a folder, a link to a
- * folder in the clone, or nothing yet.
+ * folder in the clone but not in git's own, or nothing yet.
  */
 function checkFolder(root: string, inner: string): void {
   const path = join(root, inner);
@@ -336,7 +387,12 @@ function checkFolder(root: string, inner: string): void {
     } catch {
       real = undefined;
     }
-    if (real !== undefined && statSync(real).isDirectory() && isIn(root, real)) return;
+    if (real !== undefined && statSync(real).isDirectory() && isIn(root, real)) {
+      if (!isInGit(root, real)) return;
+      throw new RepoError(
+        `${path} is a link that leads into git's own folder, and Lo doesn't write there. Make it a folder, or remove it. ${NOTHING}`,
+      );
+    }
     // A link to a folder the install makes, such as `.agents/skills` to `.claude/skills` before
     // there's one, which leads there once it's made.
     const target = linkTarget(path);
@@ -350,6 +406,27 @@ function checkFolder(root: string, inner: string): void {
   if (!found.isDirectory()) {
     throw new RepoError(`${path} isn't a folder, so the skill can't go there. ${NOTHING}`);
   }
+}
+
+/**
+ * Throws unless what's at `inner`, a folder on the workflow's path in the clone `root`, is a folder
+ * itself or nothing yet: no link, even to a folder in the clone.
+ */
+function checkWorkflowFolder(root: string, inner: string): void {
+  const path = join(root, inner);
+  if (entryAt(path)?.isSymbolicLink() === true) {
+    throw new RepoError(
+      `${path} is a link, and Lo doesn't write the workflow through links, since one could lead anywhere. Make it a folder, and install the skill again, or leave the workflow out with --no-workflow. ${NOTHING}`,
+    );
+  }
+  checkFolder(root, inner);
+}
+
+/** Whether `path`, a real path in the clone `root`, is in a `.git`, in whatever case it's written. */
+function isInGit(root: string, path: string): boolean {
+  return relative(realpathSync(root), path)
+    .split(sep)
+    .some((part) => part.toLowerCase() === '.git');
 }
 
 /** Whether `path`, a real path, is the clone `root` or in it. */
@@ -458,10 +535,8 @@ function planJson(
     );
   }
   const edited = edit(value, path);
-  // The hook is there already: a formatter's layout of the file, or the team's, is left alone.
-  if (JSON.stringify(edited) === JSON.stringify(value)) {
-    return { path, text: before, state: 'kept' };
-  }
+  // The hook is there already: the file's layout, the team's or a formatter's, is left alone.
+  if (edited === value) return { path, text: before, state: 'kept' };
   const text = `${JSON.stringify(edited, null, indentOf(before))}${before.endsWith('\n') ? '\n' : ''}`;
   return { path, text, state: 'updated' };
 }
@@ -530,10 +605,27 @@ function isOurs(handler: unknown): boolean {
   return isObject(handler) && typeof handler.command === 'string' && handler.command.includes(OURS);
 }
 
+/** Whether `group`, one of a hooks file's, runs the overview hook, alone or beside others. */
+function holdsOurs(group: unknown): boolean {
+  return isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
+}
+
 /**
- * `value`, a hooks file's object, with `groups` as the last of its `hooks.PostToolUse`, and every
- * handler of the hook's from before taken out, with a group it leaves empty. Every other key stays
- * where it was.
+ * Whether `list`, a hooks file's groups, holds each of `groups` once, in any order, its keys in any
+ * order too, and no other handler of the hook's, such as an older version's.
+ */
+function holdsAll(list: readonly unknown[], groups: readonly unknown[]): boolean {
+  const ours = list.filter(holdsOurs);
+  return (
+    ours.length === groups.length &&
+    groups.every((group) => ours.some((found) => isDeepStrictEqual(found, group)))
+  );
+}
+
+/**
+ * `value` itself, a hooks file's object, when it holds `groups` already. Otherwise it with `groups`
+ * as the last of its `hooks.PostToolUse`, and every handler of the hook's from before taken out, with
+ * a group it leaves empty. Every other key stays where it was.
  */
 function withHooks(
   value: Record<string, unknown>,
@@ -541,27 +633,27 @@ function withHooks(
   groups: readonly Record<string, unknown>[],
 ): Record<string, unknown> {
   const hooks = objectAt(value, 'hooks', path);
-  const kept = listAt(hooks, 'PostToolUse', path).flatMap((group) => {
-    if (!isObject(group) || !Array.isArray(group.hooks) || !group.hooks.some(isOurs))
-      return [group];
+  const list = listAt(hooks, 'PostToolUse', path);
+  if (holdsAll(list, groups)) return value;
+  const kept = list.flatMap((group) => {
+    if (!isObject(group) || !Array.isArray(group.hooks) || !holdsOurs(group)) return [group];
     const others = group.hooks.filter((handler) => !isOurs(handler));
     return others.length === 0 ? [] : [{ ...group, hooks: others }];
   });
   return { ...value, hooks: { ...hooks, PostToolUse: [...kept, ...groups] } };
 }
 
-/** `.claude/settings.json`'s object, `value`, with the hook, and the skill allowed to start. */
+/**
+ * `.claude/settings.json`'s object, `value`, with the hook, and the skill allowed to start: `value`
+ * itself when it has both.
+ */
 function withClaude(value: Record<string, unknown>, path: string): Record<string, unknown> {
   const hooked = withHooks(value, path, CLAUDE_GROUPS);
   const permissions = objectAt(hooked, 'permissions', path);
   const allow = listAt(permissions, 'allow', path);
-  return {
-    ...hooked,
-    permissions: {
-      ...permissions,
-      allow: [...allow, ...SKILL_RULES.filter((rule) => !allow.includes(rule))],
-    },
-  };
+  const missing = SKILL_RULES.filter((rule) => !allow.includes(rule));
+  if (missing.length === 0) return hooked;
+  return { ...hooked, permissions: { ...permissions, allow: [...allow, ...missing] } };
 }
 
 /** Writes `text` to a new file at `path`, never over one, nor through a link. */

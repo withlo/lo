@@ -704,8 +704,8 @@ the same parser Lo uses, so an artifact that passes will render. It checks that:
 
 ### The workflow
 
-A repository with the skill installed has a workflow, `.github/workflows/lo-overview.yml`, unless it
-was installed with `--no-workflow`. It runs the checker on GitHub for each pull request, by the
+A repository with the skill installed has a workflow, `.github/workflows/lo-overview.yml`, unless
+each install passed `--no-workflow`. It runs the checker on GitHub for each pull request, by the
 skill's version. It runs on `pull_request_target`, so it runs for pull requests from forks, and it
 never checks out or runs a pull request's code: it fetches git data alone, into an empty repository,
 as data.
