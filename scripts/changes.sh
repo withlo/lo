@@ -2,7 +2,9 @@
 # Decides whether CI's check job runs for the changes between two commits. Prints check=false
 # when every changed path is docs, the brand's files, agent files or the license, and
 # check=true otherwise, saying why on stderr. A moved file counts at its old path too, so moving
-# code into docs/ still runs the checks. Generated files always run them.
+# code into docs/ still runs the checks. Generated files always run them, and so do the agent files
+# that run code on everyone's machine: the overview skill, with its hook, and the files that name
+# the hooks agents run.
 # Usage: sh scripts/changes.sh <base> <head>
 set -euf
 base=$1
@@ -23,6 +25,11 @@ for file in $files; do
     # The overview skill carries a copy, which check:generated keeps current.
     design/figures.md)
       echo "$file is copied into the overview skill, so the checks run." >&2
+      check=true
+      break
+      ;;
+    .claude/skills/lo-overview | .claude/skills/lo-overview/* | .claude/settings*.json | .codex/*)
+      echo "$file is what coding agents run, so the checks run." >&2
       check=true
       break
       ;;
