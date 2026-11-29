@@ -353,12 +353,15 @@ describe('its git commands, run as written', () => {
     main = repositoryOf(seed, {
       'src/a.ts': 'one\n',
       '.lo/overview.md': '## Required\n\nThe default branch’s.\n',
+      '.lo/settings.json': '// The default branch’s.\n{}\n',
     });
     writeFileSync(join(seed, '.lo/overview.md'), '## Required\n\nThe lower layer’s.\n');
+    writeFileSync(join(seed, '.lo/settings.json'), '// The lower layer’s.\n{}\n');
     git(seed, 'commit', '-q', '-am', 'Lower');
     const lower = git(seed, 'rev-parse', 'HEAD');
     writeFileSync(join(seed, 'src/a.ts'), 'one\ntwo\n');
     writeFileSync(join(seed, '.lo/overview.md'), '## Required\n\nThe pull request’s.\n');
+    writeFileSync(join(seed, '.lo/settings.json'), '// The pull request’s.\n{}\n');
     git(seed, 'commit', '-q', '-am', 'Change');
     head = git(seed, 'rev-parse', 'HEAD');
 
@@ -460,6 +463,8 @@ describe('its git commands, run as written', () => {
     ok(command('refs/pull/<n>/head:refs/writer/head'));
     expect(ok(command("rev-parse 'refs/writer/head'"))).toBe(head);
     ok(command('refs/heads/<base>:refs/writer/base'));
+    // The team's switch as the branch it merges into has it, never the pull request's own.
+    expect(ok(command('.lo/settings.json'))).toContain('The lower layer’s.');
     // The default branch's instructions, never the pull request's or the layer's below it.
     ok(command('+HEAD:refs/writer/default'));
     expect(ok(command('refs/writer/default:.lo/overview.md'))).toContain('The default branch’s.');

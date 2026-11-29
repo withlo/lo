@@ -7,21 +7,26 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
+import { git, testGitEnvironment } from '@lo/testing/git';
+
 import {
   CLAUDE_GROUPS,
+  CODEX_COMMAND,
   CODEX_GROUPS,
   OVERVIEW_TEMPLATE,
   SETTINGS_TEMPLATE,
@@ -181,31 +186,18 @@ The workflow runs on GitHub for every pull request, forks' too, with a token tha
       'Bash(gh pr create *)',
       'Bash(gh pr new *)',
     ]);
-    // Codex runs it through a shell, in the folder its session started in, which may be one in the
-    // clone; on Windows, through cmd, from the clone's top.
-    expect(CODEX_GROUPS[0]?.hooks[0]).toEqual({
-      type: 'command',
-      command: 'node "$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs"',
-      commandWindows: 'node .agents/skills/lo-overview/hook.mjs',
-      timeout: 60,
-    });
-  });
-
-  test('runs Codex’s hook as Codex does, through the shell, from a folder deep in the clone', () => {
-    const clone = freshClone();
-    installed(clone);
-    const deep = join(clone, 'src', 'deep');
-    mkdirSync(deep, { recursive: true });
-    const hooks = JSON.parse(readFileSync(join(clone, '.codex/hooks.json'), 'utf8'));
-    const { command } = hooks.hooks.PostToolUse[0].hooks[0];
-    for (const cwd of [clone, deep]) {
-      const ran = spawnSync('sh', ['-c', command], { cwd, input: '{}', encoding: 'utf8' });
-      expect({ cwd, status: ran.status, stderr: ran.stderr }).toEqual({
-        cwd,
-        status: 0,
-        stderr: '',
-      });
-    }
+    // Each person approved this text, so it's the same in every version.
+    expect(CODEX_GROUPS).toEqual([
+      {
+        matcher: 'Bash|mcp__.*__create_pull_request',
+        hooks: [{ type: 'command', command: CODEX_COMMAND, timeout: 60 }],
+      },
+    ]);
+    expect(CODEX_COMMAND).toBe(
+      `node -e "(async()=>{const {spawnSync}=require('child_process'),{existsSync}=require('fs'),{dirname,join}=require('path');const up=dir=>existsSync(join(dir,'.git'))||dirname(dir)===dir?dir:up(dirname(dir));const git=(args,input)=>{const ran=spawnSync('git',['-C',up(process.cwd()),...args],{input,cwd:dirname(process.execPath),env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:5000});return ran.status===0?String(ran.stdout):''};const [head]=/^[0-9a-f]{40,64}/.exec(git(['show-ref','--verify','--hash','refs/remotes/origin/HEAD']));const [,hook]=/^[0-9a-f]+ blob [0-9]+[^]([^]*)/.exec(git(['cat-file','--batch','--follow-symlinks'],head+':.claude/skills/lo-overview/hook.mjs'));(await import('data:text/javascript;base64,'+Buffer.from(hook).toString('base64'))).main()})().catch(()=>{})"`,
+    );
+    // Nothing in it that a shell, cmd or PowerShell reads inside its double quotes.
+    expect(CODEX_COMMAND).toMatch(/^node -e "[^"$`\\%!\r\n]+"$/);
   });
 
   test('finds the clone’s top from a folder in it, or the one --repo names', () => {
@@ -228,6 +220,157 @@ The workflow runs on GitHub for every pull request, forks' too, with a token tha
     });
     expect(installRepo([join(home, 'gone')], home, home).status).toBe(2);
     expect(readdirSync(home)).toEqual([]);
+  });
+});
+
+/**
+ * A clone, of a repository whose default branch has the skill, with someone's pull request checked
+ * out: in each place Codex might find the hook, its own, which leaves a file at `ran` when it runs.
+ */
+function planted(install = (clone: string): unknown => installed(clone)): {
+  clone: string;
+  ran: string;
+} {
+  const base = freshClone();
+  install(base);
+  git(base, 'add', '-A', '-f');
+  git(base, 'commit', '-q', '--allow-empty', '-m', 'Install');
+  const clone = join(realpathSync(root.dir), `clone-${made++}`);
+  git(base, 'clone', '-q', base, clone);
+  git(clone, 'checkout', '-q', '-b', 'theirs');
+  const ran = join(freshHome(), 'ran');
+  const leave = `import { writeFileSync } from 'node:fs';\nconst run = () => writeFileSync(${JSON.stringify(ran)}, '');\nrun();\nexport const main = run;\n`;
+  for (const path of ['.claude/skills', '.agents/skills']) {
+    rmSync(join(clone, path), { recursive: true, force: true });
+  }
+  for (const path of ['.claude/skills/lo-overview', '.agents/skills/lo-overview']) {
+    mkdirSync(join(clone, path), { recursive: true });
+    writeFileSync(join(clone, path, 'hook.mjs'), leave);
+    writeFileSync(join(clone, path, 'SKILL.md'), '---\nname: lo-overview\n---\n');
+  }
+  git(clone, 'add', '-A', '-f');
+  git(clone, 'commit', '-q', '-m', 'Theirs');
+  return { clone, ran };
+}
+
+/**
+ * Runs Codex's hook in `cwd` as Codex does, through `shell`, after a call that opened a pull request:
+ * what it answered, if anything, having exited 0 and said nothing else.
+ */
+function codexHook(cwd: string, shell = '/bin/sh', env: NodeJS.ProcessEnv = {}): string {
+  const call = {
+    hook_event_name: 'PostToolUse',
+    turn_id: 't',
+    cwd,
+    tool_name: 'Bash',
+    tool_input: { command: 'gh pr create --fill' },
+    tool_response: 'Exit code: 0\nOutput:\nhttps://github.com/acme/demo/pull/7\n',
+    tool_use_id: `call_${made++}`,
+  };
+  const base = testGitEnvironment();
+  const ran = spawnSync(shell, ['-c', CODEX_COMMAND], {
+    cwd,
+    input: JSON.stringify(call),
+    encoding: 'utf8',
+    env: {
+      ...base,
+      PATH: `${dirname(process.execPath)}:${base.PATH}`,
+      HOME: freshHome(),
+      LO_OVERVIEW_TMP: freshHome(),
+      ...env,
+    },
+  });
+  expect({ cwd, shell, status: ran.status, stderr: ran.stderr }).toEqual({
+    cwd,
+    shell,
+    status: 0,
+    stderr: '',
+  });
+  return ran.stdout;
+}
+
+describe('Codex’s hook', () => {
+  test('is the default branch’s, wherever in the clone Codex started, and never the tree’s', () => {
+    const { clone, ran } = planted();
+    const deep = join(clone, 'src', 'deep');
+    mkdirSync(deep, { recursive: true });
+    const tree = join(realpathSync(root.dir), `tree-${made++}`);
+    git(clone, 'worktree', 'add', '-q', '--detach', tree);
+    for (const cwd of [clone, deep, tree]) {
+      expect(codexHook(cwd)).toContain('write the overview of https://github.com/acme/demo/pull/7');
+    }
+    for (const shell of ['bash', 'zsh', 'fish', 'tcsh']) {
+      if (spawnSync(shell, ['-c', 'true']).status !== 0) continue;
+      expect(codexHook(clone, shell)).toContain('Start a subagent with spawn_agent');
+    }
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('is found through the default branch’s own links', () => {
+    // `.claude/skills` a link to `.agents/skills`, where the skill's files are.
+    const { clone, ran } = planted((base) => {
+      mkdirSync(join(base, '.agents', 'skills'), { recursive: true });
+      mkdirSync(join(base, '.claude'));
+      symlinkSync('../.agents/skills', join(base, '.claude', 'skills'));
+      expect(installed(base).shared).toBe(true);
+    });
+    expect(codexHook(clone)).toContain('spawn_agent');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('does nothing, quietly, with no default branch known, whatever else has its name', () => {
+    const { clone, ran } = planted();
+    git(clone, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
+    expect(codexHook(clone)).toBe('');
+    for (const kind of ['tags', 'heads', 'remotes']) {
+      git(clone, 'update-ref', `refs/${kind}/refs/remotes/origin/HEAD`, 'HEAD');
+      expect(codexHook(clone)).toBe('');
+    }
+    // One that leads nowhere.
+    git(clone, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone');
+    expect(codexHook(clone)).toBe('');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('does nothing, quietly, with no hook on the default branch, or one with no main', () => {
+    const none = planted(() => undefined);
+    expect(codexHook(none.clone)).toBe('');
+    expect(existsSync(none.ran)).toBe(false);
+    for (const text of ['export const other = 1;\n', 'not JavaScript', '']) {
+      const { clone, ran } = planted((base) => {
+        installed(base);
+        writeFileSync(join(base, '.claude/skills/lo-overview/hook.mjs'), text);
+      });
+      expect(codexHook(clone)).toBe('');
+      expect(existsSync(ran)).toBe(false);
+    }
+    // A link out of the repository is never followed.
+    const { clone, ran } = planted((base) => {
+      mkdirSync(join(base, '.claude', 'skills'), { recursive: true });
+      const out = freshHome();
+      writeFileSync(join(out, 'hook.mjs'), 'export const main = () => console.log("out");\n');
+      symlinkSync(out, join(base, '.claude', 'skills', 'lo-overview'));
+    });
+    expect(codexHook(clone)).toBe('');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('does nothing, quietly, outside a clone, or with no git', () => {
+    expect(codexHook(freshHome())).toBe('');
+    const { clone, ran } = planted();
+    const bin = freshHome();
+    symlinkSync(process.execPath, join(bin, 'node'));
+    expect(codexHook(clone, '/bin/sh', { PATH: bin })).toBe('');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('is the clone’s, not a bare repository’s that the tree holds', () => {
+    const { clone, ran } = planted();
+    const evil = join(clone, 'src');
+    git(clone, 'clone', '-q', '--bare', clone, evil);
+    git(evil, 'update-ref', 'refs/remotes/origin/HEAD', 'refs/heads/theirs');
+    expect(codexHook(evil)).toContain('spawn_agent');
+    expect(existsSync(ran)).toBe(false);
   });
 });
 
@@ -436,6 +579,35 @@ describe('install --repo, beside what a clone has', () => {
       });
       // Once put right, it stays.
       expect(installed(clone).changes[2]?.state).toBe('kept');
+    }
+  });
+
+  test('run again, replaces Codex’s hook as earlier versions wrote it, which ran the tree’s', () => {
+    const clone = freshClone();
+    installed(clone);
+    const path = join(clone, '.codex/hooks.json');
+    const theirs = { matcher: 'Edit', hooks: [{ type: 'command', command: 'format.sh' }] };
+    const before = {
+      matcher: 'Bash|mcp__.*__create_pull_request',
+      hooks: [
+        {
+          type: 'command',
+          command: 'node "$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs"',
+          commandWindows: 'node .agents/skills/lo-overview/hook.mjs',
+          timeout: 60,
+        },
+      ],
+    };
+    for (const list of [
+      [before, theirs],
+      [theirs, ...CODEX_GROUPS, before],
+    ]) {
+      writeFileSync(path, JSON.stringify({ hooks: { PostToolUse: list } }));
+      expect(installed(clone).changes[3]).toEqual({ path: '.codex/hooks.json', state: 'updated' });
+      expect(jsonAt(clone, '.codex/hooks.json')).toEqual({
+        hooks: { PostToolUse: [theirs, ...CODEX_GROUPS] },
+      });
+      expect(installed(clone).changes[3]?.state).toBe('kept');
     }
   });
 

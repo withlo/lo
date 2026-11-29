@@ -86,23 +86,50 @@ export interface RepoInstalled {
 /** The skill's folder in a clone, by its path there. */
 export const SKILL_FOLDER = '.claude/skills/lo-overview';
 
-/** The command Claude Code runs the hook with, from wherever in the clone it was started. */
+/**
+ * The command Claude Code runs the hook with, from wherever in the clone it was started. It comes
+ * from the checked-out tree's `.claude/settings.json`, so the tree says what runs whatever it is, and
+ * it runs the tree's own copy.
+ */
 export const CLAUDE_COMMAND = `node "$CLAUDE_PROJECT_DIR/${SKILL_FOLDER}/hook.mjs"`;
 
 /**
- * The command Codex runs the hook with, through the person's shell (`$SHELL -lc`), from the folder
- * its session started in, which may be one in the clone: so the hook is found from the clone's top,
- * as Codex's documentation advises. Codex asks each person to trust a hook once, and asks again when
- * its command changes, so it stays the same in every version.
+ * The script of `CODEX_COMMAND`. It finds the clone's top, the nearest folder up holding `.git`, as
+ * Codex does, which a tree can't plant, where git would take a bare repository the tree holds for
+ * one. From there, it reads the commit at `refs/remotes/origin/HEAD`, by its whole name alone, and
+ * the hook's text in it, through any links in that commit, such as `.claude/skills` to
+ * `.agents/skills`; nothing is fetched. Then it imports the text and calls its `main`, with the
+ * hook's input still on standard input. Whatever's missing, it does nothing.
+ *
+ * git runs in Node's own folder, since on Windows Node looks for a program in the folder it runs in
+ * first. There's no `"`, `$`, `` ` ``, `\`, `%`, `!` or line break in it, one of which each shell
+ * reads inside double quotes.
  */
-export const CODEX_COMMAND =
-  'node "$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs"';
+const CODEX_SCRIPT = [
+  '(async()=>{',
+  "const {spawnSync}=require('child_process'),{existsSync}=require('fs'),{dirname,join}=require('path');",
+  "const up=dir=>existsSync(join(dir,'.git'))||dirname(dir)===dir?dir:up(dirname(dir));",
+  'const git=(args,input)=>{',
+  "const ran=spawnSync('git',['-C',up(process.cwd()),...args],{input,cwd:dirname(process.execPath),env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:5000});",
+  "return ran.status===0?String(ran.stdout):''};",
+  "const [head]=/^[0-9a-f]{40,64}/.exec(git(['show-ref','--verify','--hash','refs/remotes/origin/HEAD']));",
+  "const [,hook]=/^[0-9a-f]+ blob [0-9]+[^]([^]*)/.exec(git(['cat-file','--batch','--follow-symlinks'],head+':",
+  `${SKILL_FOLDER}/hook.mjs'));`,
+  "(await import('data:text/javascript;base64,'+Buffer.from(hook).toString('base64'))).main()",
+  '})().catch(()=>{})',
+].join('');
 
 /**
- * The command Codex runs the hook with on Windows, through `cmd /C`, which has no `$(…)`: from the
- * clone's top, where a session started there finds it.
+ * The command Codex runs the hook with, outside its sandbox, after every Bash call, in the folder
+ * its session started in, which may be one in the clone. Codex asks each person to trust it once, by
+ * the command's text alone, and asks again when that changes: so it stays the same in every version,
+ * and runs the hook as the remote's default branch has it, as the clone last fetched it, never the
+ * checked-out tree's, which may be anyone's pull request.
+ *
+ * It's the same for every shell Codex runs it through: the person's (`zsh -c` and the like), and on
+ * Windows PowerShell or `cmd`. So it needs no `commandWindows`.
  */
-export const CODEX_WINDOWS_COMMAND = 'node .agents/skills/lo-overview/hook.mjs';
+export const CODEX_COMMAND = `node -e "${CODEX_SCRIPT}"`;
 
 /**
  * How long Claude Code and Codex give the hook, in seconds: it asks `gh` for a pushed branch's pull
@@ -145,7 +172,6 @@ export const CODEX_GROUPS = [
       {
         type: 'command',
         command: CODEX_COMMAND,
-        commandWindows: CODEX_WINDOWS_COMMAND,
         timeout: TIMEOUT,
       },
     ],
@@ -174,8 +200,8 @@ Anything this file leaves out follows Lo's defaults, which come with the overvie
 export const SETTINGS_TEMPLATE = `// Lo's settings for this repository: JSON, with comments.
 {
   // Coding agents write or update the overview of each pull request they open or push to, with
-  // the lo-overview skill. false turns that off for this repository; a person turns it off for
-  // themselves in Lo's own settings file.
+  // the lo-overview skill. false turns that off for this repository, once it's on the branch a pull
+  // request merges into; a person turns it off for themselves in Lo's own settings file.
   "overview.auto": true
 }
 `;

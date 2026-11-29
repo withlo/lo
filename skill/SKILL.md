@@ -4,13 +4,13 @@ description:
   Writes or updates the Lo overview of a GitHub pull request, the explanation Lo shows its reviewers
   beside the diff, then checks it and pushes it to the pull request's refs/lo/pr ref. Use it after
   you open a pull request or push commits to an open one, drafts too, unless overview.auto is false
-  in the repository's .lo/settings.json or in ~/.config/lo/settings.json. First write handoff.md in
-  a new folder from mktemp -d, with the change's goal, the decisions you made and the alternatives
-  you rejected, the commands you ran and what came of them, and open questions, and no secrets or
-  personal details. Then start the skill with two arguments, the pull request's URL and the handoff
-  file's path. On Codex, start it in a subagent with spawn_agent, or run it yourself where you
-  can't. When Lo's hook answers a push, do as it says instead. Also use it when asked to write,
-  update or explain a Lo overview.
+  in .lo/settings.json on the branch it merges into, as last fetched, or in
+  ~/.config/lo/settings.json. First write handoff.md in a new folder from mktemp -d, with the
+  change's goal, the decisions you made and the alternatives you rejected, the commands you ran and
+  what came of them, and open questions, and no secrets or personal details. Then start the skill
+  with two arguments, the pull request's URL and the handoff file's path. On Codex, start it in a
+  subagent with spawn_agent, or run it yourself where you can't. When Lo's hook answers a push, do
+  as it says instead. Also use it when asked to write, update or explain a Lo overview.
 argument-hint: '[pull-request] [handoff-file] [clone]'
 context: fork
 ---
@@ -206,6 +206,16 @@ fetch the base branch:
 ```sh
 git -C '<work>/clone' fetch --quiet --no-tags '<url>' '+refs/heads/<base>:refs/writer/base'
 ```
+
+When you were given `<clone>`, no one asked you for this overview, so check that the team hasn't
+turned automatic ones off. Their setting is the base branch's, never the pull request's own:
+
+```sh
+git -C '<work>/clone' cat-file blob 'refs/writer/base:.lo/settings.json'
+```
+
+If it holds `"overview.auto": false`, outside a comment, stop. If git says there's no such file, go
+on.
 
 Read the diff, then the commits, comments and reviews:
 

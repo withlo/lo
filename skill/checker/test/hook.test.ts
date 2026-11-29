@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, platform } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -39,6 +39,7 @@ import {
   lockFolders,
   offBy,
   personalSettings,
+  programAt,
   pullOf,
   readJsonc,
   takeLock,
@@ -47,7 +48,7 @@ import {
 } from '@lo/skill/hook.mjs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { git } from '@lo/testing/git';
+import { git, gitBytes } from '@lo/testing/git';
 
 import { repositoryOf, scratch } from './support.ts';
 
@@ -273,43 +274,168 @@ describe('the switches', () => {
 
   test('turn it off when either file says false, and nothing else does', () => {
     const top = fresh('switches');
+    git(top, 'init', '-q');
+    git(top, 'remote', 'add', 'origin', 'https://github.com/acme/demo.git');
+    const pull = { ...pullOf('https://github.com/acme/demo/pull/7')!, base: 'main' };
     const home = fresh('home');
     const env = { HOME: home, XDG_CONFIG_HOME: join(home, 'xdg') };
-    const repo = join(top, '.lo', 'settings.json');
     const person = personalSettings(env);
     expect(person).toBe(
       platform() === 'darwin'
         ? join(home, '.config', 'lo', 'settings.json')
         : join(home, 'xdg', 'lo', 'settings.json'),
     );
-    mkdirSync(join(top, '.lo'));
     mkdirSync(join(person, '..'), { recursive: true });
-    expect(offBy(top, env)).toBeUndefined();
+    expect(offBy(pull, top, env)).toBeUndefined();
     for (const text of [
       '{ "overview.auto": "false" }',
       '{ "overview.auto": true }',
       'not JSON',
       '[]',
     ]) {
-      writeFileSync(repo, text);
-      expect({ text, off: offBy(top, env) }).toEqual({ text, off: undefined });
+      fetched(top, 'main', text);
+      expect({ text, off: offBy(pull, top, env) }).toEqual({ text, off: undefined });
     }
-    writeFileSync(repo, '// The team\'s.\n{\n  "overview.auto": false, // Off for now.\n}\n');
-    expect(offBy(top, env)).toBe('repository');
+    fetched(top, 'main', '// The team\'s.\n{\n  "overview.auto": false, // Off for now.\n}\n');
+    expect(offBy(pull, top, env)).toBe('repository');
     // The last of a key given twice is the one, as for Lo.
-    writeFileSync(repo, '{ "overview.auto": false, "overview.auto": true }');
-    expect(offBy(top, env)).toBeUndefined();
+    fetched(top, 'main', '{ "overview.auto": false, "overview.auto": true }');
+    expect(offBy(pull, top, env)).toBeUndefined();
     writeFileSync(person, '{ "overview.auto": false }');
-    expect(offBy(top, env)).toBe('person');
-    expect(offBy(undefined, env)).toBe('person');
+    expect(offBy(pull, top, env)).toBe('person');
+    expect(offBy(pull, fresh('none'), env)).toBe('person');
     // A file too large, or a pipe, is read as saying nothing, and never waited on.
-    writeFileSync(person, `{ "overview.auto": false, "x": "${'x'.repeat(1024 * 1024)}" }`);
-    expect(offBy(top, env)).toBeUndefined();
-    writeFileSync(repo, '{}');
-    const pipe = join(fresh('pipe'), '.lo');
-    mkdirSync(pipe);
-    expect(spawnSync('mkfifo', [join(pipe, 'settings.json')]).status).toBe(0);
-    expect(offBy(join(pipe, '..'), env)).toBeUndefined();
+    const large = `{ "overview.auto": false, "x": "${'x'.repeat(1024 * 1024)}" }`;
+    writeFileSync(person, large);
+    fetched(top, 'main', large);
+    expect(offBy(pull, top, env)).toBeUndefined();
+    rmSync(person);
+    expect(spawnSync('mkfifo', [person]).status).toBe(0);
+    expect(offBy(pull, top, env)).toBeUndefined();
+  });
+
+  test('read the team’s file from the branch merged into, else the default, never the tree', () => {
+    const off = '{ "overview.auto": false }';
+    const on = '{ "overview.auto": true }';
+    const env = { HOME: fresh('home') };
+    const pull = pullOf('https://github.com/acme/demo/pull/7')!;
+    const top = realClone();
+    mkdirSync(join(top, '.lo'));
+    const tree = (text: string) => {
+      writeFileSync(join(top, '.lo', 'settings.json'), text);
+      git(top, 'add', '-f', '.lo');
+      git(top, 'commit', '-q', '--allow-empty', '-m', 'Settings');
+    };
+    // The branch checked out has its own, in the tree, the index and its commits.
+    tree(off);
+    expect(offBy({ ...pull, base: 'main' }, top, env)).toBeUndefined();
+    tree(on);
+    fetched(top, 'main', off);
+    expect(offBy({ ...pull, base: 'main' }, top, env)).toBe('repository');
+    // Another branch's is its own.
+    fetched(top, 'layer', on);
+    expect(offBy({ ...pull, base: 'layer' }, top, env)).toBeUndefined();
+    // With no branch known, or one the clone hasn't fetched, the default branch's.
+    expect(offBy(pull, top, env)).toBeUndefined();
+    git(top, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    expect(offBy(pull, top, env)).toBe('repository');
+    expect(offBy({ ...pull, base: 'gone' }, top, env)).toBe('repository');
+    expect(offBy({ ...pull, base: '../../heads/work' }, top, env)).toBe('repository');
+    // One with no file says nothing.
+    fetched(top, 'bare', undefined);
+    expect(offBy({ ...pull, base: 'bare' }, top, env)).toBeUndefined();
+    // The remote that's the pull request's repository is the one, whatever its name.
+    const fork = pullOf('https://github.com/me/demo/pull/1')!;
+    fetched(top, 'main', on, 'fork');
+    expect(offBy({ ...fork, base: 'main' }, top, env)).toBeUndefined();
+    // A clone without it goes by its own default branch.
+    const other = pullOf('https://github.com/other/demo/pull/1')!;
+    expect(offBy({ ...other, base: 'main' }, top, env)).toBe('repository');
+    // A tag or a branch of that whole name isn't the remote's.
+    git(top, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+    for (const kind of ['tags', 'heads']) {
+      const ref = `refs/${kind}/refs/remotes/origin/HEAD`;
+      git(top, 'update-ref', ref, 'refs/remotes/origin/main');
+      expect(offBy(other, top, env)).toBeUndefined();
+    }
+  });
+
+  test('take each opened pull request’s base from the call that opened it', () => {
+    const env = { HOME: fresh('home'), ...tmpEnv() };
+    const top = realClone();
+    fetched(top, 'main', '{}');
+    fetched(top, 'layer', '{ "overview.auto": false }');
+    git(top, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    let number = 20;
+    const opened = (command: string) =>
+      answer(claudeInput(command, top, `https://github.com/acme/demo/pull/${number++}\n`), env) !==
+      undefined;
+    expect(opened('gh pr create --fill')).toBe(true);
+    expect(opened('gh pr create --fill --base main')).toBe(true);
+    for (const base of ['--base layer', '--base=layer', '-B layer', '-Blayer']) {
+      expect({ base, opened: opened(`gh pr create --fill ${base}`) }).toEqual({
+        base,
+        opened: false,
+      });
+    }
+    const mcp = (base: string) =>
+      answer(
+        {
+          ...claudeInput('', top),
+          tool_name: 'mcp__github__create_pull_request',
+          tool_input: { owner: 'acme', repo: 'demo', base },
+          tool_response: [{ type: 'text', text: `https://github.com/acme/demo/pull/${number++}` }],
+        },
+        env,
+      ) !== undefined;
+    expect(mcp('main')).toBe(true);
+    expect(mcp('layer')).toBe(false);
+  });
+});
+
+/**
+ * Makes `branch` of the remote `remote`, in the clone at `top`, one that's been fetched: a commit
+ * holding `settings` as `.lo/settings.json`, or nothing, at its remote-tracking ref.
+ */
+function fetched(top: string, branch: string, settings?: string, remote = 'origin'): void {
+  const written = (input: string, ...args: string[]) =>
+    gitBytes(top, args, input).toString('utf8').trim();
+  let tree = written('', 'mktree');
+  if (settings !== undefined) {
+    const blob = written(settings, 'hash-object', '-w', '--stdin');
+    const lo = written(`100644 blob ${blob}\tsettings.json\n`, 'mktree');
+    tree = written(`040000 tree ${lo}\t.lo\n`, 'mktree');
+  }
+  const commit = git(top, 'commit-tree', '-m', 'Settings', tree);
+  git(top, 'update-ref', `refs/remotes/${remote}/${branch}`, commit);
+}
+
+describe('the programs it runs', () => {
+  test('are found on the path, and on Windows never in the folder it runs in', () => {
+    const env = { PATH: '/usr/bin' };
+    expect(programAt('gh', env, 'linux')).toBe('gh');
+    expect(programAt('git', env, 'darwin')).toBe('git');
+    // Nothing on a path with no such file, or whose folders aren't whole paths.
+    const dir = fresh('path');
+    writeFileSync(join(dir, 'git.exe'), '');
+    writeFileSync(join(dir, 'C:\\bin\\gh.exe'), '');
+    const here = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const path of ['', '.', 'bin;.;', 'C:bin']) {
+        expect({ path, at: programAt('git', { Path: path }, 'win32') }).toEqual({
+          path,
+          at: undefined,
+        });
+      }
+      // Stands in for the folder `C:\bin`, which only Windows has.
+      expect(programAt('gh', { Path: '.;"C:\\bin"' }, 'win32')).toBe(
+        win32.join('C:\\bin', 'gh.exe'),
+      );
+      expect(programAt('git', { Path: '.;C:\\bin' }, 'win32')).toBeUndefined();
+    } finally {
+      process.chdir(here);
+    }
   });
 });
 
@@ -518,8 +644,8 @@ describe('one writer per pull request', () => {
 });
 
 /**
- * A clone in a folder of its own that installed the skill, with what `.lo/settings.json` holds, if
- * anything.
+ * A clone in a folder of its own that installed the skill, with what `.lo/settings.json` holds on
+ * its default branch, if anything.
  */
 function clone(settings?: string): string {
   const top = fresh('clone');
@@ -530,8 +656,8 @@ function clone(settings?: string): string {
     '---\nname: lo-overview\n---\n',
   );
   if (settings !== undefined) {
-    mkdirSync(join(top, '.lo'));
-    writeFileSync(join(top, '.lo', 'settings.json'), settings);
+    fetched(top, 'main', settings);
+    git(top, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   }
   return top;
 }
@@ -803,25 +929,29 @@ describe('the hook', () => {
   });
 });
 
+/** What the hook asks `gh pr view` for. */
+const FIELDS = 'url,state,baseRefName,headRefName,headRepositoryOwner';
+
 /**
  * A `gh` that answers `gh pr view` as GitHub would for a clone of acme/demo, by gh's own rule: a
  * branch by its name alone is a pull request's from acme/demo itself, and `<owner>:<branch>` is
  * one's from a fork, never one from acme/demo. The branch checked out, `work`, is #7's head, `next`
- * is #9's, and `me`'s fork's `feat` is #8's; each in `state`. What it was asked goes in `asked`.
+ * is #9's, and `me`'s fork's `feat` is #8's; each in `state`, into `main`. What it was asked goes in
+ * `asked`.
  * Asked about `7` or `topic`, it answers with #7, as gh might.
  */
 function fakeGh(state = 'OPEN'): { bin: string; asked: string } {
   const bin = fresh('bin');
   const asked = join(bin, 'asked');
   const view = (number: number, head: string, owner: string) =>
-    `'{"url":"https://github.com/acme/demo/pull/${number}","state":"${state}","headRefName":"${head}","headRepositoryOwner":{"login":"${owner}"}}'`;
+    `'{"url":"https://github.com/acme/demo/pull/${number}","state":"${state}","baseRefName":"main","headRefName":"${head}","headRepositoryOwner":{"login":"${owner}"}}'`;
   writeFileSync(
     join(bin, 'gh'),
     [
       '#!/bin/sh',
       `printf '%s\\n' "$*" >> '${asked}'`,
       'case "$*" in',
-      `  'pr view --json url,state,headRefName,headRepositoryOwner') echo ${view(7, 'work', 'acme')} ;;`,
+      `  'pr view --json ${FIELDS}') echo ${view(7, 'work', 'acme')} ;;`,
       `  *' -- work') echo ${view(7, 'work', 'acme')} ;;`,
       `  *' -- next') echo ${view(9, 'next', 'acme')} ;;`,
       `  *' -- me:feat') echo ${view(8, 'feat', 'me')} ;;`,
@@ -876,9 +1006,7 @@ function views(asked: string): string[] {
   return readFileSync(asked, 'utf8')
     .split('\n')
     .filter((line) => line !== '')
-    .map((line) =>
-      line.replace('pr view --json url,state,headRefName,headRepositoryOwner', 'view'),
-    );
+    .map((line) => line.replace(`pr view --json ${FIELDS}`, 'view'));
 }
 
 describe('the hook, run as a script', () => {
@@ -948,6 +1076,18 @@ describe('the hook, run as a script', () => {
       answered(run(JSON.stringify(claudeInput('git push origin work:topic', top)), bin)),
     ).toBeUndefined();
     expect(views(asked)).toEqual(['view -- topic']);
+  });
+
+  test('says nothing where the branch gh says it merges into has turned it off', () => {
+    const { bin } = fakeGh();
+    const top = realClone();
+    const push = JSON.stringify(claudeInput('git push', top));
+    fetched(top, 'other', '{ "overview.auto": false }');
+    git(top, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/other');
+    fetched(top, 'main', '{ "overview.auto": false }');
+    expect(answered(run(push, bin))).toBeUndefined();
+    fetched(top, 'main', '{}');
+    expect(answered(run(push, bin))).toBe('https://github.com/acme/demo/pull/7');
   });
 
   test('says nothing for a closed pull request, a branch that reads as an option, or bad input', () => {

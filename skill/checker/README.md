@@ -50,9 +50,27 @@ stays as you or a formatter laid it out, and a file at the workflow's path that 
 refused, as is a link there or at a folder above it. On Codex, each person approves the hook once,
 in `/hooks`.
 
-`"overview.auto": false` turns it off: in the clone's `.lo/settings.json` for everyone, or in your
-own `~/.config/lo/settings.json` (Linux: `$XDG_CONFIG_HOME/lo/settings.json`) for you alone, which
-Lo's Settings › Pull requests sets too.
+`"overview.auto": false` turns it off: in the repository's `.lo/settings.json` for everyone, or in
+your own `~/.config/lo/settings.json` (Linux: `$XDG_CONFIG_HOME/lo/settings.json`) for you alone,
+which Lo's Settings › Pull requests sets too. The repository's is read from the branch a pull
+request merges into, as the clone last fetched it, or from the default branch when the clone hasn't
+that one. A pull request's own copy changes nothing until it merges.
+
+#### What the hook trusts
+
+The hook runs as you, outside your agent's sandbox.
+
+- **On Codex,** it's the hook on the repository's default branch, as the clone last fetched it, at
+  `origin/HEAD`. The checked-out tree's copy never runs, so a pull request you check out can't
+  change it. The command you approve in `/hooks` does this, and stays the same from one version to
+  the next. Where there's no `origin/HEAD`, or no hook there, nothing runs:
+  `git remote set-head origin --auto` sets it. In a clone of a fork, it's the fork's default branch.
+- **On Claude Code,** it's the hook in the checked-out tree. Claude Code reads the command from the
+  tree's `.claude/settings.json`, so a pull request that changes that file, or the hook, changes
+  what runs once you check it out. No command Lo could write there prevents that. Before you run
+  Claude Code on a pull request you don't trust, read what it changes in `.claude`.
+
+On both, the skill's own instructions are the checked-out tree's.
 
 ### For yourself
 
