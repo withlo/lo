@@ -22,7 +22,7 @@ env:
 jobs:
   # Changes that only touch docs, the brand's files, agent files or the license skip the check job,
   # which runs Nx and the repo checks. ci-ok passes when it's skipped. Formatting is checked either
-  # way. scripts/changes.sh has the list.
+  # way. scripts/changes.sh has the list, and the agent files that don't skip it.
   changes:
     name: changes
     runs-on: ubuntu-latest
