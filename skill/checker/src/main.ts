@@ -445,13 +445,21 @@ function installed(where: readonly Installed[], json: boolean, streams: Streams)
 const WORKFLOW_NOTICE =
   "The workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.";
 
+/** What's said when `install --repo` replaces another of Lo's commands in Codex's file. */
+const REPLACED_NOTICE =
+  "Codex asks each person to approve the hook again, in /hooks, since its command changed. Until they do, they've approved the one before, and a pull request that puts it back has Codex run that pull request's own hook: have everyone who uses Codex here approve it once this is merged.";
+
 /** Says what `install --repo` wrote, and returns the exit status. */
 function installedRepo(result: RepoInstalled, json: boolean, streams: Streams): number {
   const wrote = result.changes.some(
     ({ path, state }) => path === WORKFLOW_PATH && state === 'written',
   );
-  const notice = wrote ? WORKFLOW_NOTICE : null;
+  const notices = [
+    ...(wrote ? [WORKFLOW_NOTICE] : []),
+    ...(result.replaced ? [REPLACED_NOTICE] : []),
+  ];
   if (json) {
+    const notice = notices.length === 0 ? null : notices.join('\n\n');
     streams.out(`${JSON.stringify({ ...result, notice }, null, 2)}\n`);
     return 0;
   }
@@ -465,7 +473,7 @@ function installedRepo(result: RepoInstalled, json: boolean, streams: Streams): 
   streams.out(
     `Installed the ${REPO_SKILL.name} skill in ${result.root}:\n\n${lines.join('\n')}\n\nCommit them in a pull request. On Codex, each person approves the hook once, in /hooks.\n`,
   );
-  if (notice !== null) streams.out(`\n${notice}\n`);
+  for (const notice of notices) streams.out(`\n${notice}\n`);
   for (const { agent, folder } of result.shadows) {
     streams.out(
       `\n${folder}, a copy of your own under the same name, runs in place of the repository's on ${AGENT_NAMES[agent]}. Run npx @withlo/overview install to replace it with ${PERSONAL_SKILL.name}.\n`,
