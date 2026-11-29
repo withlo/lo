@@ -4,7 +4,7 @@
 # check=true otherwise, saying why on stderr. A moved file counts at its old path too, so moving
 # code into docs/ still runs the checks. Generated files always run them, and so do the agent files
 # that run code on everyone's machine: the overview skill, with its hook, and the files that name
-# the hooks agents run.
+# the hooks agents run, in any folder, since agents read them in the one they're started in.
 # Usage: sh scripts/changes.sh <base> <head>
 set -euf
 base=$1
@@ -21,18 +21,24 @@ for file in $files; do
     check=true
     break
   fi
-  case "$file" in
+  # A disk that ignores case takes Settings.json for settings.json, and a checkout writes over it.
+  case "/$(printf '%s' "$file" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
     # The overview skill carries a copy, which check:generated keeps current.
-    design/figures.md)
+    /design/figures.md)
       echo "$file is copied into the overview skill, so the checks run." >&2
       check=true
       break
       ;;
-    .claude/skills/lo-overview | .claude/skills/lo-overview/* | .claude/settings*.json | .codex/*)
+    # Each folder too, since a link in its place is a file by its name.
+    */.claude | */.claude/settings*.json | */.codex | */.codex/* | */.agents | \
+      */.claude/skills | */.claude/skills/lo-overview | */.claude/skills/lo-overview/* | \
+      */.agents/skills | */.agents/skills/lo-overview | */.agents/skills/lo-overview/*)
       echo "$file is what coding agents run, so the checks run." >&2
       check=true
       break
       ;;
+  esac
+  case "$file" in
     docs/* | brand/* | design/*.md | .claude/* | .agents/* | .github/*.md | LICENSE) ;;
     */*)
       echo "$file changed, so the checks run." >&2
