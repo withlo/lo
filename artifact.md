@@ -90,7 +90,7 @@ It adds these tests. They ran in those checks; nothing was run again for this ov
 
 ## Glossary
 
-- **Other end**: where moved code went, seen from where it came from, or the reverse. A move has
+- **Other end** (new): where moved code went, seen from where it came from, or the reverse. A move has
   two ends: the lines removed from one place and the same lines added in another.
-- **Kept out**: a file the diff lists but hasn't drawn the lines of yet, such as a large one. Its
+- **Kept out** (new): a file the diff lists but hasn't drawn the lines of yet, such as a large one. Its
   header shows, and its lines come when the reader opens it.
