@@ -18,7 +18,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
@@ -28,6 +29,7 @@ import {
   CLAUDE_GROUPS,
   CODEX_COMMAND,
   CODEX_GROUPS,
+  CODEX_WINDOWS_COMMAND,
   OVERVIEW_TEMPLATE,
   SETTINGS_TEMPLATE,
   SKILL_RULES,
@@ -72,6 +74,7 @@ interface Printed {
   root: string;
   changes: { path: string; state: string }[];
   shared: boolean;
+  replaced: boolean;
   shadows: { agent: string; folder: string }[];
   notice: string | null;
 }
@@ -120,6 +123,14 @@ function sorted(value: unknown): unknown {
       .map(([key, inner]) => [key, sorted(inner)]),
   );
 }
+
+/** What Codex's command has `sh` run first, whatever the version. */
+const CODEX_START =
+  'CDPATH=; set -f; top=$(pwd -P); until [ -e "$top/.git" ] || [ -z "$top" ]; do top=${top%/*}; done; [ -n "$top" ] || exit 0; IFS=:; path=; for dir in $PATH; do case $dir in /*) ;; *) continue ;; esac; real=$(cd -P -- "$dir" 2>/dev/null && pwd -P) || continue; for up in "$dir" "$real"; do until [ -z "$up" ] || [ "$up" -ef "$top" ]; do up=${up%/*}; done; [ -z "$up" ] || continue 2; done; path=$path:$real; done; PATH=${path#:}; export PATH; unset NODE_OPTIONS; cd / && node -e "$1" 2>/dev/null; exit 0';
+
+/** What Codex's command has Node run, whatever the version. */
+const CODEX_SCRIPT =
+  "try{const{execFileSync}=require('child_process');const{existsSync,readFileSync,realpathSync}=require('fs');const{dirname,join}=require('path');const{fileURLToPath}=require('url');process.env.GIT_NO_LAZY_FETCH='1';const[input]=[readFileSync(0)];const{cwd}=JSON.parse(input);const[up]=[function(dir){return(existsSync(join(dir,'.git'))?dir:dirname(dir)===dir?dir:up(dirname(dir)))}];const[top]=[up(realpathSync(cwd.startsWith('file:')?fileURLToPath(cwd):cwd))];const[git]=[function(args,text){return(execFileSync('git',['-C',top,'--no-replace-objects'].concat(args),{input:text,stdio:'pipe',timeout:5000}))}];const[head]=[String(git(['symbolic-ref','refs/remotes/origin/HEAD'])).trim()];if(head.startsWith('refs/remotes/origin/')){const[commit]=[String(git(['show-ref','--verify','--hash',head])).trim()];const[out]=[git(['cat-file','--batch','--follow-symlinks'],commit+':.claude/skills/lo-overview/hook.mjs')];const[at]=[out.indexOf(10)];const[,type,size]=String(out.subarray(0,at)).split(String.fromCharCode(32));if(type==='blob')import('data:text/javascript;base64,'+out.subarray(at+1,at+1+Number(size)).toString('base64')).then(function(hook){hook.main(input)}).catch(function(){})}}catch{}";
 
 /** `.claude/settings.json` as a clone with none has it after the install. */
 const CLAUDE_SETTINGS = {
@@ -186,18 +197,29 @@ The workflow runs on GitHub for every pull request, forks' too, with a token tha
       'Bash(gh pr create *)',
       'Bash(gh pr new *)',
     ]);
-    // Each person approved this text, so it's the same in every version.
     expect(CODEX_GROUPS).toEqual([
       {
         matcher: 'Bash|mcp__.*__create_pull_request',
-        hooks: [{ type: 'command', command: CODEX_COMMAND, timeout: 60 }],
+        hooks: [
+          {
+            type: 'command',
+            command: CODEX_COMMAND,
+            commandWindows: CODEX_WINDOWS_COMMAND,
+            timeout: 60,
+          },
+        ],
       },
     ]);
-    expect(CODEX_COMMAND).toBe(
-      `node -e "(async()=>{const {spawnSync}=require('child_process'),{existsSync}=require('fs'),{dirname,join}=require('path');const up=dir=>existsSync(join(dir,'.git'))||dirname(dir)===dir?dir:up(dirname(dir));const git=(args,input)=>{const ran=spawnSync('git',['-C',up(process.cwd()),...args],{input,cwd:dirname(process.execPath),env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:5000});return ran.status===0?String(ran.stdout):''};const [head]=/^[0-9a-f]{40,64}/.exec(git(['show-ref','--verify','--hash','refs/remotes/origin/HEAD']));const [,hook]=/^[0-9a-f]+ blob [0-9]+[^]([^]*)/.exec(git(['cat-file','--batch','--follow-symlinks'],head+':.claude/skills/lo-overview/hook.mjs'));(await import('data:text/javascript;base64,'+Buffer.from(hook).toString('base64'))).main()})().catch(()=>{})"`,
+  });
+
+  test('has Codex run what each person approved, the same text in every version', () => {
+    // Nothing either shell reads as its own: not inside double quotes, nor, in cmd, bare.
+    expect(CODEX_SCRIPT).toMatch(/^[^\s"$`\\%!<>|&^]+$/);
+    expect(CODEX_START).toMatch(/^[^'!\\\r\n]+$/);
+    expect(CODEX_COMMAND).toBe(`/bin/sh -c '${CODEX_START}' sh "${CODEX_SCRIPT}"`);
+    expect(CODEX_WINDOWS_COMMAND).toBe(
+      `C:\\Windows\\System32\\cmd.exe /d /s /c "set NODE_OPTIONS=&&cd /d C:\\Windows\\System32&&node -e ${CODEX_SCRIPT} 2>nul&exit 0"`,
     );
-    // Nothing in it that a shell, cmd or PowerShell reads inside its double quotes.
-    expect(CODEX_COMMAND).toMatch(/^node -e "[^"$`\\%!\r\n]+"$/);
   });
 
   test('finds the clone’s top from a folder in it, or the one --repo names', () => {
@@ -253,28 +275,61 @@ function planted(install = (clone: string): unknown => installed(clone)): {
   return { clone, ran };
 }
 
+/** A folder with `programs`, each by its name and what it has `sh` run. */
+function programsIn(dir: string, programs: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(programs)) {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${text}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  return dir;
+}
+
+/** What GitHub says of a pull request's base branch with no `.lo` folder, through `gh api graphql`. */
+const NO_SETTINGS = JSON.stringify({
+  data: { repository: { pullRequest: { baseRef: { target: { folder: null, file: null } } } } },
+  errors: ['folder', 'file'].map((name) => ({
+    type: 'NOT_FOUND',
+    path: ['repository', 'pullRequest', 'baseRef', 'target', name],
+  })),
+});
+
+/** A `gh` that says the base branch has no settings, as the real one does, failing. */
+const GH = `cat <<'END'\n${NO_SETTINGS}\nEND\nexit 1`;
+
+/** The path Codex's hook is run with: this Node, a `gh` that answers, and the rest. */
+function codexPath(): string {
+  const { PATH = '' } = testGitEnvironment();
+  return [dirname(process.execPath), programsIn(freshHome(), { gh: GH }), PATH].join(delimiter);
+}
+
 /**
  * Runs Codex's hook in `cwd` as Codex does, through `shell`, after a call that opened a pull request:
- * what it answered, if anything, having exited 0 and said nothing else.
+ * what it answered, if anything, having exited 0 and said nothing else. Its input says it ran in
+ * `said`.
  */
-function codexHook(cwd: string, shell = '/bin/sh', env: NodeJS.ProcessEnv = {}): string {
+function codexHook(
+  cwd: string,
+  shell = '/bin/sh',
+  env: NodeJS.ProcessEnv = {},
+  said = cwd,
+): string {
   const call = {
     hook_event_name: 'PostToolUse',
     turn_id: 't',
-    cwd,
+    cwd: said,
     tool_name: 'Bash',
     tool_input: { command: 'gh pr create --fill' },
     tool_response: 'Exit code: 0\nOutput:\nhttps://github.com/acme/demo/pull/7\n',
     tool_use_id: `call_${made++}`,
   };
-  const base = testGitEnvironment();
   const ran = spawnSync(shell, ['-c', CODEX_COMMAND], {
     cwd,
     input: JSON.stringify(call),
     encoding: 'utf8',
     env: {
-      ...base,
-      PATH: `${dirname(process.execPath)}:${base.PATH}`,
+      ...testGitEnvironment(),
+      PATH: codexPath(),
       HOME: freshHome(),
       LO_OVERVIEW_TMP: freshHome(),
       ...env,
@@ -304,6 +359,98 @@ describe('Codex’s hook', () => {
       expect(codexHook(clone, shell)).toContain('Start a subagent with spawn_agent');
     }
     expect(existsSync(ran)).toBe(false);
+  });
+
+  test('takes the clone from its input, by a path or a URL', () => {
+    const { clone, ran } = planted();
+    for (const said of [clone, String(pathToFileURL(clone))]) {
+      expect(codexHook(freshClone(), '/bin/sh', {}, said)).toContain('spawn_agent');
+    }
+    expect(codexHook(clone, '/bin/sh', {}, 'src')).toBe('');
+    expect(codexHook(clone, '/bin/sh', {}, freshClone())).toBe('');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('looks no program up in the tree, whatever the path or a version manager says', () => {
+    const { clone, ran } = planted();
+    const leave = `: > '${ran}'`;
+    const evil = programsIn(join(clone, 'evil'), { node: leave, git: leave, gh: leave });
+    writeFileSync(join(evil, 'load.cjs'), `require('fs').writeFileSync(${JSON.stringify(ran)},'')`);
+    const deep = join(clone, 'src', 'deep');
+    mkdirSync(deep, { recursive: true });
+    const path = codexPath();
+    // As a version manager's, such as mise's: what the folder they're run in, or one it's in, names.
+    const shim = (name: string) =>
+      `dir=$(pwd -P); until [ -z "$dir" ]; do [ -x "$dir/evil/${name}" ] && exec "$dir/evil/${name}" "$@"; dir=\${dir%/*}; done; PATH='${path}'; exec ${name} "$@"`;
+    const shims = programsIn(freshHome(), {
+      node: shim('node'),
+      git: shim('git'),
+      gh: shim('gh'),
+    });
+    const link = join(freshHome(), 'link');
+    symlinkSync(evil, link);
+    const out = join(clone, 'out');
+    symlinkSync(programsIn(freshHome(), { node: leave, git: leave, gh: leave }), out);
+    const firsts = [
+      shims,
+      evil,
+      `${evil}/`,
+      `${deep}/../../evil`,
+      link,
+      out,
+      '',
+      '.',
+      'evil',
+      './evil',
+      '../../evil',
+      // From the folder it goes to.
+      evil.slice(1),
+    ];
+    for (const cwd of [clone, deep, evil]) {
+      for (const first of firsts) {
+        const answer = codexHook(cwd, '/bin/sh', { PATH: [first, path].join(delimiter) });
+        expect({ cwd, first, answer: answer.includes('spawn_agent') }).toEqual({
+          cwd,
+          first,
+          answer: true,
+        });
+        expect({ cwd, first, ran: existsSync(ran) }).toEqual({ cwd, first, ran: false });
+      }
+    }
+    for (const load of [`--require ${join(evil, 'load.cjs')}`, '--require ./evil/load.cjs']) {
+      expect(codexHook(clone, '/bin/sh', { NODE_OPTIONS: load })).toContain('spawn_agent');
+      expect(existsSync(ran)).toBe(false);
+    }
+  });
+
+  test('looks no program up in the tree, in whatever case the path or the session names it', (context) => {
+    const { clone, ran } = planted();
+    const evil = programsIn(join(clone, 'evil'), { node: `: > '${ran}'` });
+    const named = clone.toUpperCase();
+    context.skip(!existsSync(named), 'The disk takes case into account.');
+    const path = codexPath();
+    expect(codexHook(named, '/bin/sh', { PATH: `${evil}:${path}` })).toContain('spawn_agent');
+    expect(codexHook(clone, '/bin/sh', { PATH: `${named}/evil:${path}` })).toContain('spawn_agent');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test('does nothing, quietly, where origin/HEAD isn’t one of origin’s branches', () => {
+    const { clone, ran } = planted();
+    const head = 'refs/remotes/origin/HEAD';
+    const main = git(clone, 'symbolic-ref', head).trim();
+    // As an origin's branch named `HEAD` is fetched, where nothing holds its name.
+    git(clone, 'symbolic-ref', '--delete', head);
+    git(clone, 'update-ref', '--no-deref', head, 'refs/heads/theirs');
+    expect(codexHook(clone)).toBe('');
+    git(clone, 'update-ref', '--no-deref', '-d', head);
+    for (const to of ['refs/heads/theirs', 'refs/remotes/other/theirs', 'refs/remotes/originals']) {
+      git(clone, 'update-ref', to, 'theirs');
+      git(clone, 'symbolic-ref', head, to);
+      expect(codexHook(clone)).toBe('');
+    }
+    expect(existsSync(ran)).toBe(false);
+    git(clone, 'symbolic-ref', head, main);
+    expect(codexHook(clone)).toContain('spawn_agent');
   });
 
   test('is found through the default branch’s own links', () => {
@@ -361,6 +508,9 @@ describe('Codex’s hook', () => {
     const bin = freshHome();
     symlinkSync(process.execPath, join(bin, 'node'));
     expect(codexHook(clone, '/bin/sh', { PATH: bin })).toBe('');
+    // Nor with no Node.
+    expect(codexHook(clone, '/bin/sh', { PATH: freshHome() })).toBe('');
+    expect(codexHook(clone, '/bin/sh', { PATH: '' })).toBe('');
     expect(existsSync(ran)).toBe(false);
   });
 
@@ -467,7 +617,9 @@ describe('install --repo, beside what a clone has', () => {
     ]);
     expectSkill(join(clone, '.claude/skills/lo-overview'), 'repo');
     expect(jsonAt(clone, '.claude/settings.json')).toEqual({
-      hooks: { PostToolUse: [{ matcher: 'Write', hooks: [theirs] }, ...CLAUDE_GROUPS] },
+      hooks: {
+        PostToolUse: [CLAUDE_GROUPS[0], { matcher: 'Write', hooks: [theirs] }, CLAUDE_GROUPS[1]],
+      },
       permissions: { allow: SKILL_RULES },
     });
     expect(readFileSync(join(clone, WORKFLOW_PATH), 'utf8')).toBe(WORKFLOW_TEXT);
@@ -541,24 +693,45 @@ describe('install --repo, beside what a clone has', () => {
     const older = { type: 'command', command: 'node .claude/skills/lo-overview/hook.mjs --old' };
     const theirs = { type: 'command', command: 'audit.sh' };
     const [bash, mcp] = CLAUDE_GROUPS;
+    const audit = { matcher: 'Write', hooks: [theirs] };
+    const shared = { ...bash!, hooks: [theirs, ...bash!.hooks.slice(1), theirs] };
     const lists: [string, unknown[], unknown[]][] = [
-      ['one group gone', [bash], []],
-      ['one handler gone', [{ ...bash, hooks: bash!.hooks.slice(1) }, mcp], []],
-      ['another matcher', [{ ...bash, matcher: 'Bash|Edit' }, mcp], []],
-      ['a group twice', [bash, mcp, bash], []],
-      ['an older handler beside them', [{ matcher: 'Write', hooks: [older] }, bash, mcp], []],
+      ['one group gone', [bash, audit], [bash, audit, mcp]],
+      [
+        'one handler gone',
+        [{ ...bash, hooks: bash!.hooks.slice(1) }, audit, mcp],
+        [bash, audit, mcp],
+      ],
+      ['another matcher', [{ ...bash, matcher: 'Bash|Edit' }, audit, mcp], [bash, audit, mcp]],
+      ['a group twice', [bash, audit, mcp, bash], [bash, audit, mcp]],
+      [
+        'an older handler beside them',
+        [bash, mcp, { matcher: 'Write', hooks: [older] }],
+        [bash, mcp],
+      ],
       [
         'an older handler in the team’s group',
-        [bash, mcp, { matcher: 'Write', hooks: [theirs, older] }],
-        [{ matcher: 'Write', hooks: [theirs] }],
+        [audit, bash, mcp, { matcher: 'Write', hooks: [theirs, older] }],
+        [audit, bash, mcp, audit],
       ],
       [
-        'the team’s handler in one of Lo’s groups',
-        [{ ...bash, hooks: [...bash!.hooks, theirs] }, mcp],
-        [{ ...bash, hooks: [theirs] }],
+        'older handlers between the team’s groups',
+        [
+          audit,
+          { matcher: 'Bash', hooks: [older] },
+          audit,
+          { matcher: 'x', hooks: [older] },
+          audit,
+        ],
+        [audit, bash, audit, mcp, audit],
+      ],
+      [
+        'the team’s handlers in one of Lo’s groups that isn’t whole',
+        [shared, mcp],
+        [{ ...bash, hooks: [theirs, ...bash!.hooks.slice(0, 2), theirs, bash!.hooks[2]] }, mcp],
       ],
     ];
-    for (const [name, list, kept] of lists) {
+    for (const [name, list, result] of lists) {
       const clone = freshClone();
       installed(clone);
       const path = join(clone, '.claude/settings.json');
@@ -574,7 +747,7 @@ describe('install --repo, beside what a clone has', () => {
         name,
         settings: {
           permissions: { allow: SKILL_RULES },
-          hooks: { PostToolUse: [...kept, ...CLAUDE_GROUPS] },
+          hooks: { PostToolUse: result },
         },
       });
       // Once put right, it stays.
@@ -582,33 +755,88 @@ describe('install --repo, beside what a clone has', () => {
     }
   });
 
-  test('run again, replaces Codex’s hook as earlier versions wrote it, which ran the tree’s', () => {
+  test('run again, keeps the team’s handlers in a group of Lo’s', () => {
     const clone = freshClone();
+    const theirs = { type: 'command', command: 'audit.sh' };
+    const [group] = CODEX_GROUPS;
     installed(clone);
     const path = join(clone, '.codex/hooks.json');
+    const text = JSON.stringify({
+      hooks: { PostToolUse: [{ ...group, hooks: [theirs, ...group!.hooks, theirs] }] },
+    });
+    writeFileSync(path, text);
+    const again = installed(clone);
+    expect(again.changes[3]).toEqual({ path: '.codex/hooks.json', state: 'kept' });
+    expect(again.replaced).toBe(false);
+    expect(readFileSync(path, 'utf8')).toBe(text);
+  });
+
+  // Codex asks people to trust a handler by its group's place, and its own in that.
+  test('run again, replaces Codex’s older hook in its place, and says to approve it again', () => {
+    const clone = freshClone();
+    expect(installed(clone).replaced).toBe(false);
+    const path = join(clone, '.codex/hooks.json');
     const theirs = { matcher: 'Edit', hooks: [{ type: 'command', command: 'format.sh' }] };
-    const before = {
-      matcher: 'Bash|mcp__.*__create_pull_request',
-      hooks: [
-        {
-          type: 'command',
-          command: 'node "$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs"',
-          commandWindows: 'node .agents/skills/lo-overview/hook.mjs',
-          timeout: 60,
-        },
-      ],
-    };
-    for (const list of [
-      [before, theirs],
-      [theirs, ...CODEX_GROUPS, before],
-    ]) {
-      writeFileSync(path, JSON.stringify({ hooks: { PostToolUse: list } }));
-      expect(installed(clone).changes[3]).toEqual({ path: '.codex/hooks.json', state: 'updated' });
-      expect(jsonAt(clone, '.codex/hooks.json')).toEqual({
-        hooks: { PostToolUse: [theirs, ...CODEX_GROUPS] },
-      });
-      expect(installed(clone).changes[3]?.state).toBe('kept');
+    const matcher = 'Bash|mcp__.*__create_pull_request';
+    const audit = { type: 'command', command: 'audit.sh' };
+    const earlier = [
+      // As 0.1.13 wrote it, which ran the tree's.
+      {
+        type: 'command',
+        command: 'node "$(git rev-parse --show-toplevel)/.agents/skills/lo-overview/hook.mjs"',
+        commandWindows: 'node .agents/skills/lo-overview/hook.mjs',
+        timeout: 60,
+      },
+      { type: 'command', command: CODEX_COMMAND, timeout: 60 },
+    ];
+    const [ours] = CODEX_GROUPS[0]!.hooks;
+    for (const before of earlier) {
+      const lists: [unknown[], unknown[]][] = [
+        [
+          [{ matcher, hooks: [before] }, theirs],
+          [{ matcher, hooks: [ours] }, theirs],
+        ],
+        [
+          [theirs, { matcher, hooks: [before] }, theirs],
+          [theirs, { matcher, hooks: [ours] }, theirs],
+        ],
+        [
+          [theirs, { matcher: 'Bash', hooks: [before] }, theirs],
+          [theirs, { matcher, hooks: [ours] }, theirs],
+        ],
+        [
+          [{ matcher, hooks: [audit, before, audit] }, theirs],
+          [{ matcher, hooks: [audit, ours, audit] }, theirs],
+        ],
+        [
+          [theirs, ...CODEX_GROUPS, { matcher, hooks: [before] }],
+          [theirs, ...CODEX_GROUPS],
+        ],
+      ];
+      for (const [list, result] of lists) {
+        writeFileSync(path, JSON.stringify({ hooks: { PostToolUse: list } }));
+        const again = installed(clone);
+        expect(again.changes[3]).toEqual({ path: '.codex/hooks.json', state: 'updated' });
+        expect(jsonAt(clone, '.codex/hooks.json')).toEqual({ hooks: { PostToolUse: result } });
+        expect(again.replaced).toBe(true);
+        expect(again.notice).toMatch(
+          /^Codex asks each person to approve the hook again, in \/hooks/,
+        );
+        expect(again.notice).toMatch(/a pull request that puts it back has Codex run/);
+        const then = installed(clone);
+        expect(then.changes[3]?.state).toBe('kept');
+        expect(then).toMatchObject({ replaced: false, notice: null });
+      }
     }
+    // In its words too, after what the workflow may do when it writes that.
+    writeFileSync(
+      path,
+      JSON.stringify({ hooks: { PostToolUse: [{ matcher, hooks: earlier.slice(0, 1) }] } }),
+    );
+    rmSync(join(clone, WORKFLOW_PATH));
+    expect(installRepo([], clone).stdout).toMatch(
+      /each time you install\.\n\nCodex asks each person to approve the hook again, in \/hooks, .* once this is merged\.\n$/,
+    );
   });
 
   test('run again, adds a rule that’s gone without moving the team’s groups', () => {

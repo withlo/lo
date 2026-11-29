@@ -77,6 +77,11 @@ export interface RepoInstalled {
   /** Whether Codex reads the skill where Claude Code does, through `.agents/skills` itself. */
   shared: boolean;
   /**
+   * Whether it replaced another of Lo's commands in Codex's file, which each person approved by its
+   * text: Codex runs it still, wherever a checked-out tree has it, until they approve the new one.
+   */
+  replaced: boolean;
+  /**
    * A person's own copies of the skill under its old name, `lo-overview`, which run in place of the
    * clone's on Claude Code, and stop Codex picking either by name: each its folder, and the agent.
    */
@@ -94,30 +99,66 @@ export const SKILL_FOLDER = '.claude/skills/lo-overview';
 export const CLAUDE_COMMAND = `node "$CLAUDE_PROJECT_DIR/${SKILL_FOLDER}/hook.mjs"`;
 
 /**
- * The script of `CODEX_COMMAND`. It finds the clone's top, the nearest folder up holding `.git`, as
- * Codex does, which a tree can't plant, where git would take a bare repository the tree holds for
- * one. From there, it reads the commit at `refs/remotes/origin/HEAD`, by its whole name alone, and
- * the hook's text in it, through any links in that commit, such as `.claude/skills` to
- * `.agents/skills`; nothing is fetched. Then it imports the text and calls its `main`, with the
- * hook's input still on standard input. Whatever's missing, it does nothing.
+ * The script Codex's command has Node run, with the hook's input on standard input. It finds the
+ * clone's top from the input's `cwd`: the nearest folder up holding `.git`, as Codex does, which a
+ * tree can't plant, where git would take a bare repository the tree holds for one. There, it reads
+ * the branch `refs/remotes/origin/HEAD` points to, and the hook's text in that branch's commit,
+ * through any links in the commit, such as `.claude/skills` to `.agents/skills`. It names refs whole,
+ * so a tag or a branch can't stand in for one, and `origin/HEAD` has to point to one of origin's,
+ * since an origin's branch named `HEAD` is fetched to that very name where nothing holds it. Nothing
+ * is fetched. Then it imports the text and calls its `main` with the input. Whatever's missing or
+ * fails, it does nothing.
  *
- * git runs in Node's own folder, since on Windows Node looks for a program in the folder it runs in
- * first. There's no `"`, `$`, `` ` ``, `\`, `%`, `!` or line break in it, one of which each shell
- * reads inside double quotes.
+ * A shell reads it inside double quotes, and `cmd` bare, so it has none of what either reads as its
+ * own: no space or line break, and none of `"`, `$`, `` ` ``, `\`, `%`, `!`, `<`, `>`, `|`, `&` and
+ * `^`. That's why each `const` takes its value from a list: `const[x]` needs no space.
  */
 const CODEX_SCRIPT = [
-  '(async()=>{',
-  "const {spawnSync}=require('child_process'),{existsSync}=require('fs'),{dirname,join}=require('path');",
-  "const up=dir=>existsSync(join(dir,'.git'))||dirname(dir)===dir?dir:up(dirname(dir));",
-  'const git=(args,input)=>{',
-  "const ran=spawnSync('git',['-C',up(process.cwd()),...args],{input,cwd:dirname(process.execPath),env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:5000});",
-  "return ran.status===0?String(ran.stdout):''};",
-  "const [head]=/^[0-9a-f]{40,64}/.exec(git(['show-ref','--verify','--hash','refs/remotes/origin/HEAD']));",
-  "const [,hook]=/^[0-9a-f]+ blob [0-9]+[^]([^]*)/.exec(git(['cat-file','--batch','--follow-symlinks'],head+':",
-  `${SKILL_FOLDER}/hook.mjs'));`,
-  "(await import('data:text/javascript;base64,'+Buffer.from(hook).toString('base64'))).main()",
-  '})().catch(()=>{})',
+  'try{',
+  "const{execFileSync}=require('child_process');",
+  "const{existsSync,readFileSync,realpathSync}=require('fs');",
+  "const{dirname,join}=require('path');",
+  "const{fileURLToPath}=require('url');",
+  "process.env.GIT_NO_LAZY_FETCH='1';",
+  'const[input]=[readFileSync(0)];',
+  'const{cwd}=JSON.parse(input);',
+  "const[up]=[function(dir){return(existsSync(join(dir,'.git'))?dir:dirname(dir)===dir?dir:up(dirname(dir)))}];",
+  "const[top]=[up(realpathSync(cwd.startsWith('file:')?fileURLToPath(cwd):cwd))];",
+  "const[git]=[function(args,text){return(execFileSync('git',['-C',top,'--no-replace-objects'].concat(args),{input:text,stdio:'pipe',timeout:5000}))}];",
+  "const[head]=[String(git(['symbolic-ref','refs/remotes/origin/HEAD'])).trim()];",
+  "if(head.startsWith('refs/remotes/origin/')){",
+  "const[commit]=[String(git(['show-ref','--verify','--hash',head])).trim()];",
+  `const[out]=[git(['cat-file','--batch','--follow-symlinks'],commit+':${SKILL_FOLDER}/hook.mjs')];`,
+  'const[at]=[out.indexOf(10)];',
+  'const[,type,size]=String(out.subarray(0,at)).split(String.fromCharCode(32));',
+  "if(type==='blob')import('data:text/javascript;base64,'+out.subarray(at+1,at+1+Number(size)).toString('base64'))",
+  '.then(function(hook){hook.main(input)}).catch(function(){})',
+  '}}catch{}',
 ].join('');
+
+/**
+ * The script `sh` runs first, in the folder Codex's session started in, so that nothing is looked up
+ * from the clone: a version manager's `node`, such as mise's, runs what the folder it's run in names,
+ * and the path may have folders of the clone's, as `npx` and direnv add, or by a relative name. It
+ * leaves out of the path the folders that aren't named whole, and those in the clone, by name or by
+ * where they lead, whatever the disk makes of case. Then it drops `NODE_OPTIONS`, which may name a
+ * file to load, leaves the clone, and has Node run the script it's given. Outside a clone, it does
+ * nothing; and it's quiet whatever happens, as without Node.
+ */
+const CODEX_START = [
+  'CDPATH=; set -f; top=$(pwd -P)',
+  'until [ -e "$top/.git" ] || [ -z "$top" ]; do top=${top%/*}; done',
+  '[ -n "$top" ] || exit 0',
+  'IFS=:; path=',
+  'for dir in $PATH; do case $dir in /*) ;; *) continue ;; esac',
+  'real=$(cd -P -- "$dir" 2>/dev/null && pwd -P) || continue',
+  'for up in "$dir" "$real"; do until [ -z "$up" ] || [ "$up" -ef "$top" ]; do up=${up%/*}; done',
+  '[ -z "$up" ] || continue 2; done',
+  'path=$path:$real; done',
+  'PATH=${path#:}; export PATH; unset NODE_OPTIONS',
+  'cd / && node -e "$1" 2>/dev/null',
+  'exit 0',
+].join('; ');
 
 /**
  * The command Codex runs the hook with, outside its sandbox, after every Bash call, in the folder
@@ -126,14 +167,20 @@ const CODEX_SCRIPT = [
  * and runs the hook as the remote's default branch has it, as the clone last fetched it, never the
  * checked-out tree's, which may be anyone's pull request.
  *
- * It's the same for every shell Codex runs it through: the person's (`zsh -c` and the like), and on
- * Windows PowerShell or `cmd`. So it needs no `commandWindows`.
+ * It's the same for every shell Codex runs it through, the person's: `zsh -c` and the like.
  */
-export const CODEX_COMMAND = `node -e "${CODEX_SCRIPT}"`;
+export const CODEX_COMMAND = `/bin/sh -c '${CODEX_START}' sh "${CODEX_SCRIPT}"`;
+
+/**
+ * The same on Windows, where Codex runs it through PowerShell or `cmd`. `cmd` looks for a program in
+ * its folder before the path, so it's `cmd` by its whole name, which starts Node from the system's
+ * own folder. A folder of the clone's that the path names whole is looked in, as it isn't on others.
+ */
+export const CODEX_WINDOWS_COMMAND = `C:\\Windows\\System32\\cmd.exe /d /s /c "set NODE_OPTIONS=&&cd /d C:\\Windows\\System32&&node -e ${CODEX_SCRIPT} 2>nul&exit 0"`;
 
 /**
  * How long Claude Code and Codex give the hook, in seconds: it asks `gh` for a pushed branch's pull
- * request, three at most, 15 s each.
+ * request, three at most, and for settings the clone can't say, 45 s in all.
  */
 const TIMEOUT = 60;
 
@@ -172,6 +219,7 @@ export const CODEX_GROUPS = [
       {
         type: 'command',
         command: CODEX_COMMAND,
+        commandWindows: CODEX_WINDOWS_COMMAND,
         timeout: TIMEOUT,
       },
     ],
@@ -238,6 +286,7 @@ export function installRepo(
     link,
     linkState,
     hooks,
+    replaced,
     workflow,
     templates,
   } = reading(root, () => planIn(root, wanted));
@@ -277,6 +326,7 @@ export function installRepo(
       })),
     ],
     shared,
+    replaced,
     shadows: AGENTS.flatMap((agent) => {
       const own = agentFolders(agent, env).skills;
       return installedIn(own, REPO_SKILL.name)
@@ -331,11 +381,13 @@ function planIn(root: string, wanted: boolean) {
   const shared = sameFolder(agents, skills);
   const link = join(agents, REPO_SKILL.name);
   const linkState = shared ? undefined : planLink(link, folder);
+  let replaced = false;
   const hooks = [
     planJson(join(root, '.claude', 'settings.json'), (value, path) => withClaude(value, path)),
-    planJson(join(root, '.codex', 'hooks.json'), (value, path) =>
-      withHooks(value, path, CODEX_GROUPS),
-    ),
+    planJson(join(root, '.codex', 'hooks.json'), (value, path) => {
+      replaced = hasOther(value, path, CODEX_GROUPS);
+      return withHooks(value, path, CODEX_GROUPS);
+    }),
   ];
   const workflow = wanted ? [planWorkflow(join(root, WORKFLOW_PATH))] : [];
   const templates = [
@@ -351,6 +403,7 @@ function planIn(root: string, wanted: boolean) {
     link,
     linkState,
     hooks,
+    replaced,
     workflow,
     templates,
   };
@@ -631,42 +684,68 @@ function isOurs(handler: unknown): boolean {
   return isObject(handler) && typeof handler.command === 'string' && handler.command.includes(OURS);
 }
 
-/** Whether `group`, one of a hooks file's, runs the overview hook, alone or beside others. */
-function holdsOurs(group: unknown): boolean {
-  return isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurs);
+/** The handlers of `group`, one of a hooks file's, or none when it isn't a group. */
+function handlersOf(group: unknown): readonly unknown[] {
+  return isObject(group) && Array.isArray(group.hooks) ? group.hooks : [];
+}
+
+/** One of the hook's groups in a hooks file. */
+interface HookGroup {
+  matcher: string;
+  hooks: readonly object[];
+}
+
+/** Whether `value`, a hooks file's object, has a handler of the hook's that isn't one of `groups`'. */
+function hasOther(
+  value: Record<string, unknown>,
+  path: string,
+  groups: readonly HookGroup[],
+): boolean {
+  const ours = groups.flatMap(({ hooks }) => hooks);
+  return listAt(objectAt(value, 'hooks', path), 'PostToolUse', path)
+    .flatMap(handlersOf)
+    .some((found) => isOurs(found) && !ours.some((each) => isDeepStrictEqual(each, found)));
 }
 
 /**
- * Whether `list`, a hooks file's groups, holds each of `groups` once, in any order, its keys in any
- * order too, and no other handler of the hook's, such as an older version's.
- */
-function holdsAll(list: readonly unknown[], groups: readonly unknown[]): boolean {
-  const ours = list.filter(holdsOurs);
-  return (
-    ours.length === groups.length &&
-    groups.every((group) => ours.some((found) => isDeepStrictEqual(found, group)))
-  );
-}
-
-/**
- * `value` itself, a hooks file's object, when it holds `groups` already. Otherwise it with `groups`
- * as the last of its `hooks.PostToolUse`, and every handler of the hook's from before taken out, with
- * a group it leaves empty. Every other key stays where it was.
+ * `value`, a hooks file's object, with `groups` among its `hooks.PostToolUse`, and no other handler
+ * of the hook's: `value` itself when it's so already.
+ *
+ * Each of `groups` takes the place of one the hook has there: one with its matcher, which may hold a
+ * team's handlers too, else one that's the hook's alone. One with no place comes last. Codex asks
+ * people to trust a handler by its place, its group's and its own in that, so a team's keep theirs.
  */
 function withHooks(
   value: Record<string, unknown>,
   path: string,
-  groups: readonly Record<string, unknown>[],
+  groups: readonly HookGroup[],
 ): Record<string, unknown> {
   const hooks = objectAt(value, 'hooks', path);
   const list = listAt(hooks, 'PostToolUse', path);
-  if (holdsAll(list, groups)) return value;
-  const kept = list.flatMap((group) => {
-    if (!isObject(group) || !Array.isArray(group.hooks) || !holdsOurs(group)) return [group];
-    const others = group.hooks.filter((handler) => !isOurs(handler));
-    return others.length === 0 ? [] : [{ ...group, hooks: others }];
+  const placed = new Map<unknown, HookGroup>();
+  const place = (group: HookGroup, fits: (found: unknown) => boolean) => {
+    const found = list.find(
+      (each) => !placed.has(each) && handlersOf(each).some(isOurs) && fits(each),
+    );
+    if (found !== undefined) placed.set(found, group);
+    return found !== undefined;
+  };
+  const last = groups
+    .filter((group) => !place(group, (found) => isObject(found) && found.matcher === group.matcher))
+    .filter((group) => !place(group, (found) => handlersOf(found).every(isOurs)));
+  const kept = list.flatMap((found) => {
+    const handlers = handlersOf(found);
+    if (!isObject(found) || !handlers.some(isOurs)) return [found];
+    const { matcher, hooks: ours = [] } = placed.get(found) ?? {};
+    const rest = [...ours];
+    const held = handlers.flatMap((each) => (isOurs(each) ? rest.splice(0, 1) : [each]));
+    const all = [...held, ...rest];
+    if (all.length === 0) return [];
+    return [{ ...found, ...(matcher === undefined ? {} : { matcher }), hooks: all }];
   });
-  return { ...value, hooks: { ...hooks, PostToolUse: [...kept, ...groups] } };
+  const result = [...kept, ...last];
+  if (isDeepStrictEqual(result, list)) return value;
+  return { ...value, hooks: { ...hooks, PostToolUse: result } };
 }
 
 /**

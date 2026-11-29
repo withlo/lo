@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -350,11 +351,16 @@ describe('its git commands, run as written', () => {
   beforeAll(() => {
     const seed = join(root.dir, 'seed');
     mkdirSync(seed);
-    main = repositoryOf(seed, {
+    repositoryOf(seed, {
       'src/a.ts': 'one\n',
-      '.lo/overview.md': '## Required\n\nThe default branch’s.\n',
-      '.lo/settings.json': '// The default branch’s.\n{}\n',
+      'team/overview.md': '## Required\n\nThe default branch’s.\n',
+      'team/settings.json': '// The default branch’s.\n{}\n',
     });
+    // Lo's folder may be a link to one the team has.
+    symlinkSync('team', join(seed, '.lo'));
+    git(seed, 'add', '-A', '-f');
+    git(seed, 'commit', '-q', '--amend', '--no-edit');
+    main = git(seed, 'rev-parse', 'HEAD');
     writeFileSync(join(seed, '.lo/overview.md'), '## Required\n\nThe lower layer’s.\n');
     writeFileSync(join(seed, '.lo/settings.json'), '// The lower layer’s.\n{}\n');
     git(seed, 'commit', '-q', '-am', 'Lower');
@@ -464,10 +470,26 @@ describe('its git commands, run as written', () => {
     expect(ok(command("rev-parse 'refs/writer/head'"))).toBe(head);
     ok(command('refs/heads/<base>:refs/writer/base'));
     // The team's switch as the branch it merges into has it, never the pull request's own.
-    expect(ok(command('.lo/settings.json'))).toContain('The lower layer’s.');
+    expect(ok(command('.lo/settings.json'))).toMatch(
+      /^[0-9a-f]{40} blob [0-9]+\n\/\/ The lower layer’s\.\n/,
+    );
+    // Where there's no file, or a link out of the repository, git says so, as the skill reads it.
+    const clone = join(work, 'clone');
+    const switchOf = (tree: string): string => {
+      git(clone, 'update-ref', 'refs/writer/base', git(clone, 'commit-tree', '-m', 'Base', tree));
+      return ok(command('.lo/settings.json'));
+    };
+    const empty = gitBytes(clone, ['mktree'], '').toString('utf8').trim();
+    expect(switchOf(empty)).toBe('refs/writer/base:.lo/settings.json missing');
+    const out = gitBytes(clone, ['hash-object', '-w', '--stdin'], '/out').toString('utf8').trim();
+    const linked = gitBytes(clone, ['mktree'], `120000 blob ${out}\t.lo\n`).toString('utf8').trim();
+    expect(switchOf(linked)).toBe('symlink 4\n/out');
+    ok(command('refs/heads/<base>:refs/writer/base'));
     // The default branch's instructions, never the pull request's or the layer's below it.
     ok(command('+HEAD:refs/writer/default'));
-    expect(ok(command('refs/writer/default:.lo/overview.md'))).toContain('The default branch’s.');
+    expect(ok(command('refs/writer/default:.lo/overview.md'))).toMatch(
+      /^[0-9a-f]{40} blob [0-9]+\n## Required\n\nThe default branch’s\./,
+    );
 
     ok(command('+refs/lo/terms:refs/lo/terms'));
     ok(command("'refs/lo/terms:terms.json'"));

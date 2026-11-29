@@ -669,12 +669,14 @@ Claude Code and Codex, in two copies that differ only in when they start:
   start the skill, which writes the overview in the background while the agent goes on. One writer
   runs per PR: a push while it writes is taken in by one more pass once it's done. Codex's hook runs
   as the default branch has it, as last fetched, never as the checked-out tree does, which may be
-  anyone's PR. Claude Code's runs as the tree has it, since the tree's settings name it.
+  anyone's PR, and runs no program of the tree's. Claude Code's runs as the tree has it, since the
+  tree's settings name it.
 - **A person's own, `lo-explain`.** `npx @withlo/overview install`, or Settings › Integrations,
   installs it. It runs only when asked, as for someone else's PR.
 - **Off.** `"overview.auto": false` turns the repo's copy off: in `.lo/settings.json` for the team,
-  read from the branch the PR merges into, or in a person's own settings file, which Settings › Pull
-  requests sets, for them alone.
+  read from the branch the PR merges into, as last fetched, else as GitHub has it, or in a person's
+  own settings file, which Settings › Pull requests sets, for them alone. Where the team's can't be
+  read, nothing starts.
 
 It tells the agent to:
 

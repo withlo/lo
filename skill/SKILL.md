@@ -211,11 +211,12 @@ When you were given `<clone>`, no one asked you for this overview, so check that
 turned automatic ones off. Their setting is the base branch's, never the pull request's own:
 
 ```sh
-git -C '<work>/clone' cat-file blob 'refs/writer/base:.lo/settings.json'
+printf '%s\n' 'refs/writer/base:.lo/settings.json' | git -C '<work>/clone' cat-file --batch --follow-symlinks
 ```
 
-If it holds `"overview.auto": false`, outside a comment, stop. If git says there's no such file, go
-on.
+It prints a line that names a `blob`, then the file, through any links the branch has. If the file
+holds `"overview.auto": false`, outside a comment, stop. If it says only that it's `missing`,
+there's no file: go on. If it prints anything else, or fails, the setting can't be read: stop.
 
 Read the diff, then the commits, comments and reviews:
 
@@ -271,7 +272,7 @@ branch: so no pull request can change the instructions it's explained under.
 
 ```sh
 git -C '<work>/clone' fetch --quiet --no-tags '<url>' '+HEAD:refs/writer/default'
-git -C '<work>/clone' cat-file blob 'refs/writer/default:.lo/overview.md'
+printf '%s\n' 'refs/writer/default:.lo/overview.md' | git -C '<work>/clone' cat-file --batch --follow-symlinks
 ```
 
 Yours, the writer's, are in your config:
@@ -280,8 +281,10 @@ Yours, the writer's, are in your config:
 cat ~/.config/lo/overview.md
 ```
 
-Either may not exist, and then git or `cat` says so. Follow them in this order, strongest first, and
-where two disagree, follow the stronger:
+git prints a line that names a `blob`, then the file, through any links the branch has. Either may
+not exist, and then git says `missing`, or `cat` says so. If git prints anything else, it can't read
+the file: go on without it, and say so when you report. Follow them in this order, strongest first,
+and where two disagree, follow the stronger:
 
 1. **The repository's Required:** what its `## Required` heading holds. Every overview follows it.
 2. **Yours:** all of `~/.config/lo/overview.md`.

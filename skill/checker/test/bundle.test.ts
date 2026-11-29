@@ -52,7 +52,7 @@ describe('the bundle', () => {
     expect(imports.length).toBeGreaterThan(0);
     expect(imports.filter((name) => !name.startsWith('node:'))).toEqual([]);
     // The one import it holds is text: the script of Codex's hook, which the checker never runs.
-    const script = "(await import('data:text/javascript;base64,'+Buffer.from(hook)";
+    const script = "import('data:text/javascript;base64,'+out.subarray(";
     expect(bundle.split(script)).toHaveLength(2);
     expect(bundle.replace(script, '')).not.toMatch(/\bcreateRequire\b|\bimport\(/);
   });
