@@ -617,7 +617,7 @@ describe('terms', () => {
     // The card is a copy: screen readers hear the glossary, which describes the term.
     expect(card()?.getAttribute('aria-hidden')).toBe('true');
     const described = document.getElementById(use.getAttribute('aria-describedby')!);
-    expect(described?.className).toBe('lo-term-row__definition');
+    expect(described?.closest('.lo-term-row__definition')).not.toBeNull();
     expect(described?.textContent).toBe(
       'the tokens a tenant has to spend. Each request takes one.',
     );
@@ -1525,7 +1525,7 @@ describe('a term’s row and card, with what they run', () => {
     expect(history?.textContent).toContain('Show 2 more');
   });
 
-  it('gives a suggestion its own Accept and Dismiss, on it by its pull request, busy while at work, and says under the row what failed', () => {
+  it('gives a suggestion its own Accept and Dismiss, on it by its pull request, busy while at work, and says in the row what failed', () => {
     const ran = heldTerms();
     const page = render(
       <OverviewDocument tree={defining('lease', 'cost')} terms={leaseAndCost(true, {})} />,
@@ -1544,7 +1544,7 @@ describe('a term’s row and card, with what they run', () => {
     click(buttons()[1]!);
     const offered = { kind: 'term', term: 'lease', row: true, suggestion: 270 };
     expect(ran).toEqual([offered, offered]);
-    expect(row().querySelector('.lo-term-row__problem')?.textContent ?? '').toBe('');
+    expect(row().querySelector('.lo-term-row__said')).toBeNull();
 
     rerender(
       page,
@@ -1554,9 +1554,7 @@ describe('a term’s row and card, with what they run', () => {
       />,
     );
     expect(buttons().map((button) => button.getAttribute('aria-busy'))).toEqual([null, 'true']);
-    expect(row().querySelector('.lo-term-row__problem')?.textContent).toBe(
-      'Couldn’t lock the term',
-    );
+    expect(row().querySelector('.lo-term-row__said')?.textContent).toBe('Couldn’t lock the term');
   });
 
   it('gives a term’s card its foot and its suggestions’ link, which run Show history on the term', () => {

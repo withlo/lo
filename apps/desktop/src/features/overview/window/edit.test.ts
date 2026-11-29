@@ -25,6 +25,7 @@ import {
   saveEdit,
   saveLabel,
   saveOff,
+  type EditNote,
   type EditOpen,
 } from './edit.ts';
 import { storeStates, terms } from './terms.ts';
@@ -165,11 +166,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The notes over the buttons now. */
-function notes(): string[] {
+/** The notes now, each with what it's about. */
+function notes(): EditNote[] {
   const known = terms.get(TAB.id);
   return editNotes(open(), known.kind === 'read' ? known.terms.names : undefined);
 }
+
+/** A note about the definition, or about its other forms. */
+const ofDefinition = (text: string): EditNote => ({ about: 'definition', text });
+const ofAliases = (text: string): EditNote => ({ about: 'aliases', text });
 
 describe('Edit term', () => {
   it('opens on the term as the store holds it, by any name, and dims Save until it changes', async () => {
@@ -205,30 +210,33 @@ describe('Edit term', () => {
     // 300 characters of 8 bytes each: 2,400 bytes, past the 2,048 a definition may be.
     changeDefinition('👍🏽'.repeat(300));
     await settle();
-    expect(notes()).toEqual(['Too long by 44 characters']);
+    expect(notes()).toEqual([ofDefinition('Too long by 44 characters')]);
     expect(saveOff(open(), notes())).toBe('Too long by 44 characters');
     changeDefinition('👍🏽'.repeat(256));
     changeAliases(Array.from({ length: 21 }, (_, index) => `pail ${index}`).join(', '));
     await settle();
-    expect(notes()).toEqual(['At most 20 other forms']);
+    expect(notes()).toEqual([ofAliases('At most 20 other forms')]);
   });
 
   it('notes what can’t be saved, each dimming Save, the first its reason', async () => {
     openEdit(TAB.id, 'bucket');
     changeDefinition('x'.repeat(401));
     await settle();
-    expect(notes()).toEqual(['Too long by 1 character']);
+    expect(notes()).toEqual([ofDefinition('Too long by 1 character')]);
     expect(saveOff(open(), notes())).toBe('Too long by 1 character');
     changeDefinition('Spent **fast**.');
     await settle();
-    expect(notes()).toEqual(['Bold text can’t be in a definition']);
+    expect(notes()).toEqual([ofDefinition('Bold text can’t be in a definition')]);
     changeDefinition('See [it](https://example.com).');
     await settle();
-    expect(notes()).toEqual(['Links go into the code or to a term']);
+    expect(notes()).toEqual([ofDefinition('Links go into the code or to a term')]);
     changeDefinition('Spent by a [tenant](term:tenant), in a [bukket](term:bukket).');
     changeAliases('pail, Tenant');
     await settle();
-    expect(notes()).toEqual(['No term matches “bukket”', '“Tenant” is another term']);
+    expect(notes()).toEqual([
+      ofDefinition('No term matches “bukket”'),
+      ofAliases('“Tenant” is another term'),
+    ]);
   });
 
   it('keeps an edit not saved as the term’s draft, which “Discard draft” takes back', async () => {
@@ -271,7 +279,7 @@ describe('Edit term', () => {
     changeDefinition('In a [bukket](term:bukket).');
     await saveEdit();
     expect(sent).toEqual([]);
-    expect(notes()).toEqual(['No term matches “bukket”']);
+    expect(notes()).toEqual([ofDefinition('No term matches “bukket”')]);
 
     vi.spyOn(console, 'error').mockImplementation(() => {});
     undo();
@@ -286,7 +294,7 @@ describe('Edit term', () => {
     changeDefinition('Mine.');
     await saveEdit();
     expect(sent).toEqual([]);
-    expect(notes()).toEqual(['The definition can’t be checked']);
+    expect(notes()).toEqual([{ about: 'reading', text: 'The definition can’t be checked' }]);
     expect(saveOff(open(), notes())).toBe('The definition can’t be checked');
   });
 
@@ -346,7 +354,7 @@ describe('Edit term', () => {
     await saving;
     await land('tenant');
     expect(sent).toEqual([]);
-    expect(notes()).toEqual(['“bucket” is another term']);
+    expect(notes()).toEqual([ofAliases('“bucket” is another term')]);
   });
 
   it('saves nothing where the dialog closed and opened again, on another term’s draft, while Save waited for the read', async () => {

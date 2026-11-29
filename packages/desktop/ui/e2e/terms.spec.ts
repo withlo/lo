@@ -62,7 +62,8 @@ test('a row is three columns, and one under 420 px, its end controls on the term
   expect(wide.end.x).toBeGreaterThanOrEqual(wide.definition.x + wide.definition.width);
   expect(wide.end.width).toBeGreaterThanOrEqual(48);
   const narrow = await parts('rows-narrow', 'refill');
-  expect(narrow.definition.x).toBe(narrow.term.x);
+  // The term's letters start where the definition does, its ring's room before them.
+  expect(narrow.definition.x).toBe(narrow.term.x + 4);
   expect(narrow.definition.y).toBeGreaterThan(narrow.term.y + narrow.term.height);
   expect(narrow.end.y).toBeLessThan(narrow.term.y + narrow.term.height);
   // A long term wraps in its column, and keeps to it.

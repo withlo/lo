@@ -56,9 +56,7 @@
 .lo-term-row__grid {
   display: grid;
   grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) minmax(48px, max-content);
-  grid-template-areas:
-    'head definition end'
-    '. problem problem';
+  grid-template-areas: 'head definition end';
   padding: 10px 8px;
 }
 .lo-term-row__grid.is-target {
@@ -73,8 +71,11 @@
   min-width: 0;
   padding-right: 16px;
 }
+/* Its focus ring keeps clear of its letters, which stay on the column's edges. */
 .lo-term-row__term {
-  max-width: 100%;
+  max-width: calc(100% + 2 * var(--lo-sp-4));
+  margin: 0 calc(-1 * var(--lo-sp-4));
+  padding: 0 var(--lo-sp-4);
   overflow-wrap: anywhere;
   border-radius: var(--lo-r-xs);
   font: 600 14px/21px var(--lo-font-ui);
@@ -92,18 +93,28 @@
 .lo-term-row__blocks > * + * {
   margin-top: var(--lo-sp-8);
 }
-/* Its buttons, 22 px, on the definition's first line, the term's on a narrow row. */
+/*
+ * Its buttons, 22 px, on the definition's first line, the term's on a narrow row, and no taller to
+ * the row than that line.
+ */
 .lo-term-row__end {
   grid-area: end;
   display: flex;
   justify-content: flex-end;
   gap: var(--lo-sp-4);
-  margin-top: calc((21px - var(--lo-control-h-sm)) / 2);
+  margin-block: calc((21px - var(--lo-control-h-sm)) / 2);
   padding-left: var(--lo-sp-8);
 }
-.lo-term-row__problem {
-  grid-area: problem;
-  min-width: 0;
+/* What failed of a change to the term, and the definition it's under, come into view with room. */
+:is(.lo-term-row__lead, .lo-term-row__said) {
+  scroll-margin-block: var(--lo-sp-8);
+}
+/*
+ * What a suggestion offers asks for 280 px, so a byline stays on one line: with less beside them,
+ * Accept and Dismiss go under it, from its start.
+ */
+.lo-term-row__offered {
+  flex: 1 1 280px;
 }
 .lo-term-row__grid.is-ignored :is(.lo-term-row__term, .lo-term-row__definition) {
   color: var(--lo-fg-muted);
@@ -113,11 +124,11 @@
     grid-template-columns: minmax(0, 1fr) minmax(48px, max-content);
     grid-template-areas:
       'head end'
-      'definition definition'
-      'problem problem';
+      'definition definition';
   }
+  /* The room a long term's ring takes past its letters. */
   .lo-term-row__head {
-    padding-right: 0;
+    padding-right: var(--lo-sp-4);
   }
   .lo-term-row__definition {
     margin-top: var(--lo-sp-6);
@@ -161,19 +172,21 @@
   border-bottom: 1px solid var(--lo-border-subtle);
 }
 
-/* A glossary's tab's rows come into view under its pinned field, never behind it. */
-.lo-glossary-tab .lo-term-row {
+/* A glossary's tab's rows, and what one says failed, come into view under its pinned field, never
+   behind it. */
+.lo-glossary-tab :is(.lo-term-row, .lo-term-row__lead, .lo-term-row__said) {
   scroll-margin-top: calc(var(--lo-sp-16) + var(--lo-control-h) + var(--lo-sp-12));
+}
+.lo-glossary-tab .lo-term-row {
   /* A row off screen is neither laid out nor painted, in a list of as many as the store's 5,000
      terms: it keeps the height it last had, a collapsed row's till then. */
   content-visibility: auto;
   contain-intrinsic-size: auto var(--lo-sp-48);
 }
 
-/* A glossary's tab, while its terms are first read: a term's place in its row, 96 × 14 px. */
+/* A glossary's tab, while its terms are first read: a term's place in its row, 96 px wide. */
 .lo-glossary-tab__skeleton {
   width: calc(var(--lo-sp-64) + var(--lo-sp-32));
-  height: calc(var(--lo-sp-12) + var(--lo-sp-2));
 }
 
 /* A term the reader ignores, in the text: its words, as those around it, with nothing to point at. */

@@ -206,10 +206,12 @@ function RowsSkeleton() {
         <div key={at} className="lo-term-row">
           <div className="lo-term-row__grid">
             <div className="lo-term-row__head">
-              <Skeleton className="lo-glossary-tab__skeleton" />
+              {/* As a row lays its term and its definition's line out, at their height. */}
+              <div className="lo-term-row__term flex h-1lh items-center">
+                <Skeleton className="lo-glossary-tab__skeleton" />
+              </div>
             </div>
-            <div className="lo-term-row__definition flex flex-col gap-8 pt-6">
-              <Skeleton className="w-full" />
+            <div className="lo-term-row__definition flex h-1lh items-center">
               <Skeleton className="w-3/5" />
             </div>
           </div>
@@ -296,7 +298,7 @@ const Row = memo(function Row({
   repository: RepoName | undefined;
   /** A change to it at work: a lock, an unlock, or a suggestion accepted or dismissed. */
   work: Working | undefined;
-  /** What failed of a change to it, said under the row. */
+  /** What failed of a change to it, said under its definition. */
   failure: ChangeFailure | undefined;
 }) {
   const shown = useMemo(
@@ -613,7 +615,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       <Header tab={tab} known={known} list={listed} />
       <main
         data-lo-glossary-pane=""
-        className="relative min-h-0 flex-1 overflow-auto sheet"
+        className="relative min-h-0 flex-1 overflow-auto sheet gutter-both"
         aria-busy={(shown && known.kind === 'reading') || undefined}
       >
         {!shown ? (

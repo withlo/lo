@@ -282,7 +282,9 @@ export function EmptyState({
           <Icon name={icon} size={24} className="text-icon-muted" />
           <div className="mt-12 flex max-w-empty-measure flex-col gap-4">
             <p className="m-0 text-balance text-fg-muted text-ui">{title}</p>
-            {line !== undefined && <p className="m-0 text-fg-subtle text-small">{line}</p>}
+            {line !== undefined && (
+              <p className="m-0 text-balance text-fg-subtle text-small">{line}</p>
+            )}
           </div>
           {holds && (
             <div className="mt-16 flex w-full max-w-read-measure flex-col items-center">
