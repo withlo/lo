@@ -1,7 +1,7 @@
 // Lo's settings for this repository: JSON, with comments.
 {
   // Coding agents write or update the overview of each pull request they open or push to, with
-  // the lo-overview skill. false turns that off for this repository; a person turns it off for
-  // themselves in Lo's own settings file.
+  // the lo-overview skill. false turns that off for this repository, once it's on the branch a pull
+  // request merges into; a person turns it off for themselves in Lo's own settings file.
   "overview.auto": true
 }
