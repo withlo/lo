@@ -68,7 +68,7 @@ export function rowsOf(view: StackView | undefined): readonly Row[] {
 
 /**
  * The tree drawn last: a view of a pull request's tab, its layer, its stack, and whether it had the
- * stack overview's row.
+ * stack overview's row, or the view before a run of layers did.
  */
 interface LastTree {
   readonly id: string;

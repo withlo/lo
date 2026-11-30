@@ -18,7 +18,7 @@ import { plainText } from '@lo/markdown';
 import { registry, here } from '../../../window/commands/registry.ts';
 import type { Row, StackView } from '../../stacks/contract.ts';
 import { pullOf, tabState } from '../../tab/window/shared.ts';
-import { LAYERS_LIMIT, type OverviewState } from '../contract.ts';
+import { LAYERS_LIMIT, type LayerOverview, type OverviewState } from '../contract.ts';
 import { Checking, type CheckedOverview } from './checking.ts';
 import { standingOf, type Standing } from './facts.ts';
 import { main, overviewJobs } from './main.ts';
@@ -54,6 +54,25 @@ export interface LayerSaid {
 
 const NOTHING_SAID: ReadonlyMap<number, LayerSaid> = new Map();
 
+/** A layer's overview, as it was asked for, and what came of it: `waiting` until main answers. */
+interface LayerAsked {
+  readonly head: string;
+  /** Whether the stack's tree had found one. */
+  readonly found: boolean;
+  answer: LayerOverview['kind'] | 'waiting';
+}
+
+/** What's read of a view's layers. */
+interface LayersRead {
+  /** Who the tab acted as, where that's known. */
+  readonly as: string | undefined;
+  readonly rows: readonly Row[];
+  /** What the rows say of their overviews, as {@link readLayers} last took them: none to take them again. */
+  key: string | undefined;
+  /** The layers asked for, by number. */
+  readonly asked: Map<number, LayerAsked>;
+}
+
 /** What each view's stack's layers say, by number: a layer missing from it is still being read. */
 export const layersSaid = tabState<ReadonlyMap<number, LayerSaid>>(() => NOTHING_SAID);
 
@@ -63,8 +82,8 @@ const following = new Map<string, number | null>();
 export const stackless = tabState<boolean>(() => false);
 /** Each view's stack's overview's checking. */
 const checkings = new Map<string, Checking>();
-/** What was last read of each view's layers, so it's read again only as it changes. */
-const readFor = new Map<string, string>();
+/** What's read of each view's layers, so each is read again only as it changes. */
+const reads = new Map<string, LayersRead>();
 /** Each view's layers whose descriptions were asked for. */
 const linesAsked = new Map<string, Set<number>>();
 /**
@@ -247,9 +266,20 @@ export function startOf(view: StackView | undefined): string | undefined {
   return view?.kind === 'none' ? (view.lone?.start ?? undefined) : undefined;
 }
 
-/** What the stack's rows say of their overviews, which changes what's read of them. */
-function keyOf(rows: readonly Row[]): string {
-  return rows.map((row) => `${row.number}:${row.head}:${String(row.overview)}`).join(' ');
+/**
+ * What's read of `row`'s overview, a layer of a view's stack: nothing (`none`) where the stack's tree
+ * knows it has none; its ref, and what it holds (`read`), where the tree has found one, or hasn't
+ * yet in a view whose stack has an overview (`stacked`), whose Layers say it; and nothing yet
+ * (`unknown`) in any other, as one in no stack.
+ */
+function readingOf(row: Row, stacked: boolean): 'none' | 'read' | 'unknown' {
+  if (row.overview === false) return 'none';
+  return row.overview || stacked ? 'read' : 'unknown';
+}
+
+/** Whether view `id` follows a stack's overview, or will, as its own overview names the stack. */
+function isStacked(id: string): boolean {
+  return followedStack(id) !== undefined || typeof ownNames(id) === 'number';
 }
 
 /** What a layer says while what its overview says isn't known: nothing of a stack or a tl;dr. */
@@ -292,68 +322,141 @@ function inParts<T>(
   return Promise.all(parts.map(ask)).then((replies) => replies.flat());
 }
 
+/** Who view `id`'s tab acts as, where that's known. */
+function actingIn(id: string): string | undefined {
+  const acting = pullOf(id)?.acting;
+  if (!acting) return undefined;
+  return acting.kind === 'account' ? acting.login.toLowerCase() : '';
+}
+
 /**
- * Reads what view `id`'s layers' overviews say, as `view`, its stack, lists them, unless it's read
- * them already for the stack as it is: each layer whose overview Lo can see. One without is said at
- * once, with no tl;dr. `again` reads them whatever was read before, as the stack's overview is
- * shown and every {@link LAYERS_AGAIN_MS} while the view is on screen, so an overview pushed since
- * is read. When none of them could be read, they're read again as anything changes. A layer whose
- * overview couldn't be read or parsed keeps what it said before.
+ * Reads what view `id`'s layers' overviews say, as `view`, its stack, lists them: each layer that has
+ * one, or may, as {@link readingOf} has it, once, and once more when the tree finds one that wasn't
+ * read. One known to have none is said at once, with no tl;dr. `again` reads every one whatever was
+ * read before, as the stack's overview is shown and every {@link LAYERS_AGAIN_MS} while the view is
+ * on screen, so an overview pushed since is read. When none of them could be read, they're read again
+ * as anything changes. A layer whose overview couldn't be read or parsed keeps what it said before,
+ * until the tab acts as another account.
  */
 export function readLayers(id: string, view: StackView | undefined, again = false): void {
   const rows = rowsOf(view);
-  const key = keyOf(rows);
-  if (!again && readFor.get(id) === key) return;
-  readFor.set(id, key);
+  const stacked = isStacked(id);
+  const key = rows
+    .map((row) => `${row.number}:${row.head}:${readingOf(row, stacked)}:${String(row.overview)}`)
+    .join(' ');
+  const before = reads.get(id);
+  const as = actingIn(id);
+  const other = as !== undefined && before?.as !== undefined && before.as !== as;
+  if (before && !again && !other && before.key === key) return;
+  const fresh = before === undefined || other || rows.length === 0;
+  const asked = fresh ? new Map<number, LayerAsked>() : before.asked;
+  reads.set(id, { as: as ?? before?.as, rows, key, asked });
+  if (fresh) linesAsked.delete(id);
   if (rows.length === 0) {
     if (layersSaid.get(id) !== NOTHING_SAID) layersSaid.set(id, NOTHING_SAID);
     return;
   }
-  const kept = layersSaid.get(id);
-  // A layer with no overview Lo can see says nothing of one.
+  const kept = fresh ? NOTHING_SAID : layersSaid.get(id);
+  // A layer with no overview says nothing of one. What any other says isn't known until it's read.
   const said = new Map<number, LayerSaid>();
   for (const row of rows) {
     const known = kept.get(row.number);
-    if (row.overview !== true) said.set(row.number, { ...UNKNOWN, line: known?.line });
+    if (readingOf(row, stacked) === 'none') said.set(row.number, { ...UNKNOWN, line: known?.line });
     else if (known) said.set(row.number, known);
   }
+  const listed = new Set(rows.filter((row) => row.overview !== false).map((row) => row.number));
+  for (const number of asked.keys()) if (!listed.has(number)) asked.delete(number);
   setSaid(id, said);
-  const reading = rows.filter((row) => row.overview === true).map((row) => row.number);
-  if (reading.length === 0) return;
-  inParts(reading, (layers) => main().layerOverviews({ id, layers }))
-    .then(async (read) => {
+  askLayers(id, again);
+}
+
+/** Whether layer `row`'s overview is to be asked for, which was as `last` says. */
+function wants(row: Row, last: LayerAsked | undefined, again: boolean): boolean {
+  if (last?.head !== row.head) return true;
+  if (last.answer === 'waiting') return false;
+  return again || (row.overview === true && !last.found && last.answer !== 'read');
+}
+
+/**
+ * Asks main for the overviews of view `id`'s layers that are to be read, and takes what it answers,
+ * but of a layer asked for again since, or that's gone.
+ */
+function askLayers(id: string, again = false): void {
+  const read = reads.get(id);
+  if (!read) return;
+  const { asked } = read;
+  const stacked = isStacked(id);
+  const asking = read.rows
+    .filter((row) => readingOf(row, stacked) === 'read')
+    .filter((row) => wants(row, asked.get(row.number), again))
+    .map(({ number, head, overview }) => {
+      const layer: LayerAsked = { head, found: overview === true, answer: 'waiting' };
+      asked.set(number, layer);
+      return { number, layer };
+    });
+  if (asking.length === 0) return;
+  /** Those asked for here that no later ask has taken the place of. */
+  const current = () =>
+    reads.get(id)?.asked === asked
+      ? asking.filter(({ number, layer }) => asked.get(number) === layer)
+      : [];
+  const found = new Set(asking.filter(({ layer }) => layer.found).map(({ number }) => number));
+  inParts(
+    asking.map(({ number }) => number),
+    (layers) =>
+      main().layerOverviews({ id, layers, found: layers.filter((each) => found.has(each)) }),
+  )
+    .then(async (overviews) => {
       const parsed = await Promise.all(
-        read.map((overview, at) =>
+        overviews.map((overview, at) =>
           overview.kind === 'read'
-            ? parsedOf(reading[at] ?? 0, overview.commit, overview.artifact)
+            ? parsedOf(asking[at]?.number ?? 0, overview.commit, overview.artifact)
             : Promise.resolve(undefined),
         ),
       );
-      if (readFor.get(id) !== key) return;
-      // None could be read now, as when GitHub can't be reached: read again as anything changes.
-      if (read.every((overview) => overview.kind === 'unread')) readFor.delete(id);
+      const answered = current();
+      if (answered.length === 0) return;
       const next = new Map(layersSaid.get(id));
-      read.forEach((overview, at) => {
-        const number = reading[at];
-        if (number === undefined) return;
-        const was = next.get(number);
+      for (const each of answered) {
+        const at = asking.indexOf(each);
+        const overview = overviews[at];
+        if (!overview) continue;
+        each.layer.answer = overview.kind;
+        const was = next.get(each.number);
         // One that can't be read or parsed now keeps what it said; one with none says nothing.
         const now = overview.kind === 'none' ? UNKNOWN : (parsed[at] ?? was ?? UNKNOWN);
-        next.set(number, { stack: now.stack, tldr: now.tldr, line: was?.line });
-      });
+        next.set(each.number, { stack: now.stack, tldr: now.tldr, line: was?.line });
+      }
+      // Any the tree found while they were read, which weren't.
+      askLayers(id);
       setSaid(id, next);
+      // None could be read now, as when GitHub can't be reached: read again as anything changes.
+      if ([...asked.values()].every(({ answer }) => answer === 'unread'))
+        askAgain(id, asked.keys());
     })
     .catch((error: unknown) => {
       console.error("Lo couldn't read the stack's layers' overviews:", error);
-      if (readFor.get(id) !== key) return;
-      readFor.delete(id);
+      const unanswered = current();
+      if (unanswered.length === 0) return;
       // What they say is unknown: Layers falls back to their descriptions.
       const next = new Map(layersSaid.get(id));
-      for (const number of reading) {
+      for (const { number } of unanswered) {
         if (!next.has(number)) next.set(number, { ...UNKNOWN, line: undefined });
       }
       setSaid(id, next);
+      askAgain(
+        id,
+        unanswered.map(({ number }) => number),
+      );
     });
+}
+
+/** Has layers `numbers` of view `id` asked for again as anything of its layers changes. */
+function askAgain(id: string, numbers: Iterable<number>): void {
+  const read = reads.get(id);
+  if (!read) return;
+  read.key = undefined;
+  for (const number of numbers) read.asked.delete(number);
 }
 
 /**
@@ -366,7 +469,7 @@ export function readLayersAgain(id: string, view: StackView | undefined): void {
 
 /**
  * Reads the first line of the descriptions of view `id`'s layers whose overview gives no tl;dr,
- * once each while the view is open, for Layers.
+ * once each while the view is open and its tab acts as one account, for Layers.
  */
 export function readLines(id: string, view: StackView | undefined): void {
   const said = layersSaid.get(id);
@@ -382,6 +485,8 @@ export function readLines(id: string, view: StackView | undefined): void {
   for (const number of wanted) asked.add(number);
   inParts(wanted, (layers) => main().layerLines({ id, layers }))
     .then((lines) => {
+      // Asked for again since, as by another account, or the view is gone.
+      if (linesAsked.get(id) !== asked) return;
       const next = new Map(layersSaid.get(id));
       lines.forEach((line, at) => {
         const number = wanted[at];
@@ -405,6 +510,11 @@ export function namedBy(own: Standing): number | null | undefined {
   if (own.kind === 'reading' || own.kind === 'checking') return undefined;
   if (own.kind !== 'shown' || own.commit.source !== 'base') return null;
   return own.header.stack ?? null;
+}
+
+/** The stack view `id`'s layer's own overview names, as {@link namedBy} has it. */
+function ownNames(id: string): number | null | undefined {
+  return namedBy(standingOf(states.get(id), checked.get(id)));
 }
 
 /**
@@ -432,7 +542,7 @@ export function stackOf(
 export function followStackOf(id: string, view: StackView | undefined): void {
   if (!taking) return;
   readLayers(id, view);
-  const named = namedBy(standingOf(states.get(id), checked.get(id)));
+  const named = ownNames(id);
   const stack = stackOf(view, named, layersSaid.get(id));
   // Its overview names a stack it isn't found in: its layers may have landed.
   if (named != null && view?.kind === 'none' && view.lone === null) lookForStack(id);
@@ -440,6 +550,8 @@ export function followStackOf(id: string, view: StackView | undefined): void {
   if (stackless.get(id) !== none) stackless.set(id, none);
   if (stack === undefined || following.get(id) === stack) return;
   following.set(id, stack);
+  // Those its Layers now list that the tree hasn't found yet.
+  readLayers(id, view);
   stopChecking(id);
   stackStates.set(id, undefined);
   stackChecked.set(id, undefined);
@@ -520,7 +632,7 @@ export function readStackAgain(id: string): void {
 function forget(id: string): void {
   stopChecking(id);
   following.delete(id);
-  readFor.delete(id);
+  reads.delete(id);
   linesAsked.delete(id);
   stackStates.set(id, undefined);
   stackChecked.set(id, undefined);
@@ -537,5 +649,5 @@ export function takeStackOverviews(on: boolean): void {
 
 /** Forgets the views that closed: those not in `open`. */
 export function keepStacksOnly(open: ReadonlySet<string>): void {
-  for (const id of [...following.keys(), ...readFor.keys()]) if (!open.has(id)) forget(id);
+  for (const id of [...following.keys(), ...reads.keys()]) if (!open.has(id)) forget(id);
 }

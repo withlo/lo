@@ -33,8 +33,8 @@ export type Checks = z.output<typeof checks>;
 
 /**
  * Where a layer's viewed count comes from: the layer on screen's from its tab's files, which change
- * as files are marked; another's from GitHub's marks on the first 100 of its files, read with the
- * layers, so `complete` is false when it changes more.
+ * as files are marked; another's, or any while layers show as one diff, from GitHub's marks on the
+ * first 100 of its files, read with the layers, so `complete` is false when it changes more.
  */
 export const viewedCount = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('tab') }),

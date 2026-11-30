@@ -74,9 +74,9 @@ export { Walkthrough } from './Walkthrough.tsx';
 export { Chevron, type ChevronProps } from './Chevron.tsx';
 export { OverviewLine, type OverviewLineProps } from './OverviewLine.tsx';
 export { SectionHead, type SectionHeadProps } from './SectionHead.tsx';
-export { holdUnder } from './hold.ts';
 export {
   StackLayers,
+  StackLayersSkeleton,
   type LayerSummary,
   type StackLayer,
   type StackLayersProps,

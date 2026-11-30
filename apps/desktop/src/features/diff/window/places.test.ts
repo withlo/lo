@@ -157,6 +157,7 @@ describe('showPlace', () => {
       {
         target: { kind: 'line', at: { file: idOf(diff, 'src/parser.ts'), side: 'new', line: 7 } },
         focus: true,
+        top: false,
       },
     ]);
     // Once, and the note that it waited is taken back.
@@ -235,7 +236,7 @@ describe('showPlace', () => {
     expect(seen.middles).toEqual(['diff.view']);
     const file = diff.ids.of(keyOf(renamed));
     expect(seen.reveals).toEqual([
-      { target: { kind: 'line', at: { file, side: 'old', line: 4 } }, focus: true },
+      { target: { kind: 'line', at: { file, side: 'old', line: 4 } }, focus: true, top: false },
     ]);
   });
 
@@ -259,7 +260,7 @@ describe('showPlace', () => {
     showPlace('t1', 'src/parser.ts', undefined);
     expect(seen.middles).toEqual(['diff.view']);
     expect(seen.reveals).toEqual([
-      { target: { kind: 'file', file: idOf(diff, 'src/parser.ts') }, focus: true },
+      { target: { kind: 'file', file: idOf(diff, 'src/parser.ts') }, focus: true, top: true },
     ]);
   });
 });
@@ -268,6 +269,7 @@ describe('showPlace', () => {
 function drawnDiff() {
   const asked: string[] = [];
   seen.drawn = {
+    toTop: () => asked.push('top file'),
     view: {
       reveal: (at: { kind: string }) => asked.push(`reveal ${at.kind}`),
       revealAtTop: (at: { kind: string }) => asked.push(`top ${at.kind}`),
@@ -294,6 +296,14 @@ describe('with code beside', () => {
     // Nothing switched, and where the tab was is recorded, for ⌃o.
     expect(seen.middles).toEqual([]);
     expect(seen.recorded).toHaveLength(1);
+  });
+
+  it('puts a file with no line at the top of the diff, not at the edge nearest it', () => {
+    const diff = loader();
+    diff.take(state([changed('src/parser.ts'), changed('src/format.ts')]));
+    const asked = drawnDiff();
+    showPlace('t1', 'src/format.ts', undefined);
+    expect(asked).toEqual(['top file', 'land file', 'focus']);
   });
 
   it('follows with nothing recorded and focus left be, once a key that repeats comes up', () => {

@@ -3,14 +3,15 @@
 // overview names, if it's the repository's own, else the lowest layer's that names one; what's read
 // of the layers' overviews and descriptions, in requests of at most 100 layers, again on a timer and
 // as anything changes when none could be read; its tree, with Lo's Layers after the tl;dr under an
-// anchor of its own; what a layer's overview's tl;dr says on one line; and what each layer's row in
-// Layers says under its title.
+// anchor of its own; what a layer's overview's tl;dr says on one line; what each layer's row in
+// Layers says under its title; and what Layers says with no layer to list.
 
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Row, StackView } from '../../stacks/contract.ts';
+import type { PullView } from '../../tab/contract.ts';
 import type { LayerOverview, OverviewCommit, OverviewSource, OverviewState } from '../contract.ts';
 import type { CheckedOverview } from './checking.ts';
 import type * as Main from './main.ts';
@@ -34,7 +35,7 @@ import {
   type LayerSaid,
 } from './stack.ts';
 import { setStackParts } from './stacked.ts';
-import { noticeText, summaryOf } from './StackParts.tsx';
+import { noticeText, summaryOf, unlistedIn } from './StackParts.tsx';
 import { checked as checkedOverviews, states } from './store.ts';
 
 // Layers' overviews are parsed here, not in the background process.
@@ -46,6 +47,26 @@ vi.mock('./main.ts', async (original) => ({
       return { parsed: parseArtifact(new TextDecoder().decode(artifact)) };
     },
   }),
+}));
+
+/** Who the tabs act as, as the stand-in tab feature says. */
+const acting = vi.hoisted(() => ({ login: undefined as string | undefined }));
+
+vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
+  ...(await original()),
+  pullOf: (id): PullView | undefined =>
+    acting.login === undefined
+      ? undefined
+      : {
+          id,
+          loading: false,
+          acting: { kind: 'account', login: acting.login },
+          header: null,
+          connection: { kind: 'live' },
+          problem: null,
+          shown: null,
+          newer: null,
+        },
 }));
 
 /** What main answers for each layer's overview, and for each description's first line. */
@@ -200,13 +221,14 @@ describe("a layer's tl;dr", () => {
 
 describe("a layer's row in Layers", () => {
   it('says its tl;dr, else its description, else that it has none, and waits for either', () => {
-    expect(summaryOf(undefined)).toEqual({ kind: 'reading' });
+    expect(summaryOf(undefined)).toEqual({ kind: 'reading', of: 'overview' });
     expect(summaryOf({ stack: 9, tldr: 'It reads.', line: undefined })).toEqual({
       kind: 'tldr',
       text: 'It reads.',
     });
     expect(summaryOf({ stack: undefined, tldr: undefined, line: undefined })).toEqual({
       kind: 'reading',
+      of: 'description',
     });
     expect(summaryOf({ stack: undefined, tldr: undefined, line: 'Counts nodes.' })).toEqual({
       kind: 'description',
@@ -242,6 +264,7 @@ function overviewOf(
 describe("what's read of the layers", () => {
   beforeEach(() => {
     bridge.calls.length = 0;
+    acting.login = undefined;
   });
 
   it("is read again on the timer, and a layer that can't be read now keeps what it said", async () => {
@@ -265,6 +288,162 @@ describe("what's read of the layers", () => {
     expect(asked('layerOverviews')).toEqual([2, 2]);
     expect(layersSaid.get('timer').get(82)).toMatchObject({ stack: 9, tldr: 'Layer 82.' });
     expect(layersSaid.get('timer').get(83)).toMatchObject({ stack: 5, tldr: 'Pushed again.' });
+  });
+
+  it('says nothing of a layer whose overview the tree hasn’t found yet, until it’s read', async () => {
+    const before = stackOfRows([row(82, null), row(83, true), row(84, false), row(85, null)]);
+    answers.overviews = (layers) =>
+      layers.map((number) =>
+        // #85's is a fork's, which is never found.
+        number === 85 ? { kind: 'none' } : overviewOf(number, 9, `Layer ${number}.`, 5),
+      );
+    answers.lines = (layers) => layers.map((number) => `Summary of ${number}`);
+    names('unfound', 9);
+    followStackOf('unfound', before);
+    // Only the layer known to have none falls back to its description, which is asked for at once.
+    expect([...layersSaid.get('unfound').keys()]).toEqual([84]);
+    readLines('unfound', before);
+    await settled();
+    expect(asked('layerLines')).toEqual([1]);
+    expect(layersSaid.get('unfound').get(82)).toMatchObject({ tldr: 'Layer 82.', line: undefined });
+    expect(layersSaid.get('unfound').get(84)).toMatchObject({ line: 'Summary of 84' });
+    expect(layersSaid.get('unfound').get(85)).toMatchObject({ tldr: undefined });
+    // Found, it isn't read again: it was already.
+    followStackOf(
+      'unfound',
+      stackOfRows([row(82, true), row(83, true), row(84, false), row(85, null)]),
+    );
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3]);
+    expect(layersSaid.get('unfound').get(82)).toMatchObject({ tldr: 'Layer 82.' });
+  });
+
+  it('asks for none the tree hasn’t found in a view that follows no stack’s overview', async () => {
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 6));
+    // One that merged in no stack, and a stack whose layers' overviews aren't found yet.
+    names('alone', undefined);
+    followStackOf('alone', lone({ row: row(83, null) }));
+    followStackOf('alone', stackOfRows([row(82, null), row(83, null)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([]);
+    // Found, one names the stack, and the rest are read.
+    followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
+    await settled();
+    followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 1]);
+    expect(layersSaid.get('alone').get(83)).toMatchObject({ tldr: 'Layer 83.' });
+  });
+
+  it('is read again as the tree finds one that wasn’t read, and only that one', async () => {
+    const before = stackOfRows([row(82, null), row(83, null), row(84, null)]);
+    const found = stackOfRows([row(82, true), row(83, true), row(84, true)]);
+    answers.overviews = (layers) =>
+      layers.map((number) => {
+        if (number === 82) return overviewOf(82, 9, 'Layer 82.', 7);
+        return { kind: number === 83 ? 'unread' : 'none' };
+      });
+    names('late', 9);
+    followStackOf('late', before);
+    await settled();
+    // Pushed since, or read at last.
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 7));
+    followStackOf('late', found);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3, 2]);
+    expect(bridge.calls.at(-1)?.[1]).toMatchObject({ layers: [83, 84], found: [83, 84] });
+    const tldrs = [82, 83, 84].map((number) => layersSaid.get('late').get(number)?.tldr);
+    expect(tldrs).toEqual(['Layer 82.', 'Layer 83.', 'Layer 84.']);
+    followStackOf('late', found);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3, 2]);
+  });
+
+  it('is read again once the answer comes for one the tree finds while it’s read', async () => {
+    let first = true;
+    answers.overviews = (layers) =>
+      layers.map((number) => {
+        if (first && number === 83) return { kind: 'none' };
+        return overviewOf(number, 9, `Layer ${number}.`, 8);
+      });
+    names('meanwhile', 9);
+    followStackOf('meanwhile', stackOfRows([row(82, null), row(83, null)]));
+    followStackOf('meanwhile', stackOfRows([row(82, true), row(83, true)]));
+    expect(asked('layerOverviews')).toEqual([2]);
+    await Promise.resolve();
+    first = false;
+    await settled();
+    expect(asked('layerOverviews')).toEqual([2, 1]);
+    expect(layersSaid.get('meanwhile').get(83)).toMatchObject({ tldr: 'Layer 83.' });
+  });
+
+  it('takes what’s being read as the tree finds that another layer has none', async () => {
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 9));
+    names('settling', 9);
+    followStackOf('settling', stackOfRows([row(82, null), row(83, null), row(84, null)]));
+    followStackOf('settling', stackOfRows([row(82, true), row(83, null), row(84, false)]));
+    followStackOf('settling', stackOfRows([row(82, true), row(83, true), row(84, false)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3]);
+    const tldrs = [82, 83, 84].map((number) => layersSaid.get('settling').get(number)?.tldr);
+    expect(tldrs).toEqual(['Layer 82.', 'Layer 83.', undefined]);
+  });
+
+  it('is read again as the tab acts as another account, with what the one before read gone', async () => {
+    const rows = stackOfRows([row(82, true), row(83, false)]);
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 10));
+    answers.lines = (layers) => layers.map((number) => `Summary of ${number}`);
+    names('switched', 9);
+    followStackOf('switched', rows);
+    // Who it acts as becomes known, as main knew.
+    acting.login = 'rozed-bot';
+    followStackOf('switched', stackOfRows([row(82, true), row(83, false), row(84, false)]));
+    readLines('switched', rows);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1]);
+    expect(layersSaid.get('switched').get(82)).toMatchObject({ tldr: 'Layer 82.' });
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: 'Summary of 83' });
+    // What the account before is still reading isn't taken either.
+    readLayers('switched', rows, true);
+    acting.login = 'elle-kzn';
+    answers.overviews = (layers) => layers.map(() => ({ kind: 'none' }));
+    followStackOf('switched', rows);
+    expect(layersSaid.get('switched').get(82)).toBeUndefined();
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: undefined });
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 1, 1]);
+    expect(layersSaid.get('switched').get(82)).toMatchObject({ tldr: undefined });
+    readLines('switched', rows);
+    await settled();
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: 'Summary of 83' });
+    // Not known for a moment, it's still the same one.
+    acting.login = undefined;
+    followStackOf('switched', rows);
+    acting.login = 'elle-kzn';
+    followStackOf('switched', rows);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 1, 1]);
+  });
+
+  it('takes no description that the account before was reading', async () => {
+    const rows = stackOfRows([row(83, false)]);
+    acting.login = 'rozed-bot';
+    answers.lines = () => ['What rozed-bot reads'];
+    names('reading', 9);
+    followStackOf('reading', rows);
+    readLines('reading', rows);
+    acting.login = 'elle-kzn';
+    followStackOf('reading', rows);
+    await settled();
+    expect(layersSaid.get('reading').get(83)).toMatchObject({ line: undefined });
+    answers.lines = () => ['What elle-kzn reads'];
+    readLines('reading', rows);
+    await settled();
+    expect(layersSaid.get('reading').get(83)).toMatchObject({ line: 'What elle-kzn reads' });
   });
 
   it('is read again as anything changes while none of them could be read, and no more once one is', async () => {
@@ -322,7 +501,7 @@ describe("what's read of the layers", () => {
 
 /** Layer #83's own overview, naming stack `stack`, as read from `source`. */
 function ownNaming(
-  stack: number,
+  stack: number | undefined,
   source: OverviewSource,
 ): { state: OverviewState; checked: CheckedOverview; standing: Standing } {
   const commit: OverviewCommit = {
@@ -351,7 +530,7 @@ function ownNaming(
     key: commit.id,
     commit,
     parsed: parseArtifact(
-      `---\nformat: 1\npr: 83\nstack: ${stack}\ncommit: ${COMMIT}\n---\n\n## tl;dr\n\nIt.\n`,
+      `---\nformat: 1\npr: 83\n${stack === undefined ? '' : `stack: ${stack}\n`}commit: ${COMMIT}\n---\n\n## tl;dr\n\nIt.\n`,
     ),
     checked: { outcome: { kind: 'shown', header, code: [], figures: [] }, findings: [] },
     figures: new Map(),
@@ -359,6 +538,13 @@ function ownNaming(
     code: { kind: 'none' },
   };
   return { state, checked, standing: standingOf(state, checked) };
+}
+
+/** View `id`'s own overview, which names `stack`, is read and checked. */
+function names(id: string, stack: number | undefined): void {
+  const own = ownNaming(stack, 'base');
+  states.set(id, own.state);
+  checkedOverviews.set(id, own.checked);
 }
 
 describe('the stack a layer’s own overview names', () => {
@@ -379,6 +565,34 @@ const lone = (more: object = {}): StackView => ({
     notes: [{ kind: 'lost', merged: true }],
     ...more,
   },
+});
+
+describe('Layers with no layer to list', () => {
+  it('asks to sign in, waits for the stack, or says why', () => {
+    expect(unlistedIn(STACK, false)).toBeUndefined();
+    expect(unlistedIn(lone(), false)).toBeUndefined();
+    // A tab that acts as nobody reads no stack, whatever it's told meanwhile.
+    expect(unlistedIn({ kind: 'unknown', layers: null }, true)).toEqual({ kind: 'signIn' });
+    expect(unlistedIn(STACK, true)).toBeUndefined();
+    // As many rows as GitHub said there are layers, else as few as a stack has.
+    expect(unlistedIn({ kind: 'unknown', layers: 3 }, false)).toEqual({
+      kind: 'reading',
+      layers: 3,
+    });
+    expect(unlistedIn(undefined, false)).toEqual({ kind: 'reading', layers: 2 });
+    expect(unlistedIn({ kind: 'none', lone: null }, false)).toEqual({ kind: 'reading', layers: 2 });
+    const failed = { kind: 'mergedFailed' as const, text: 'Couldn’t check merged pull requests' };
+    expect(unlistedIn(lone({ row: null, notes: [failed] }), false)).toEqual({
+      kind: 'failed',
+      title: failed.text,
+    });
+    expect(unlistedIn(lone({ row: null }), false)).toEqual({ kind: 'lost', merged: true });
+    const limited = { kind: 'limited' as const, searched: 300 };
+    expect(unlistedIn(lone({ row: null, notes: [limited] }), false)).toEqual({
+      kind: 'lost',
+      merged: false,
+    });
+  });
 });
 
 describe('a layer whose others can’t be found', () => {
@@ -402,7 +616,7 @@ describe('a layer whose others can’t be found', () => {
       viewOf: () => undefined,
       onViews: () => () => undefined,
       ask: () => undefined,
-      look: (id) => looked.push(id),
+      look: (id, again) => looked.push(again ? `${id} again` : id),
       showLayer: () => undefined,
       showAt: () => undefined,
     });

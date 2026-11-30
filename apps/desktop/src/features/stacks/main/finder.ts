@@ -600,6 +600,7 @@ export class StackFinder {
       const wanted = poller !== undefined && this.#wantsRecord(followed, poller, forest);
       const out = viewOf({
         number: tab.pull.number,
+        run: tab.run,
         repository: tab.repository,
         forest: forest?.stacks,
         prs: forest?.prs,

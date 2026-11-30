@@ -384,6 +384,25 @@ describe('as the tab opens', () => {
     expect(view.querySelector('.lo-ovmark[role="img"]')).not.toBeNull();
   });
 
+  it('keeps the room of the line that says it’s in a stack where it can come, not for a fork’s', async () => {
+    const text = encoder.encode(
+      new TextDecoder().decode(TEXT).replace('pr: 7\n', 'pr: 7\nstack: 9\n'),
+    );
+    const rooms: (number | undefined)[] = [];
+    for (const source of ['base', 'fork'] as const) {
+      const tab = tabOf();
+      const view = render(tab);
+      const state = stateOf(tab, { overview: { ...commitOf(), source } });
+      const checking = checkingFor(tab, text);
+      act(() => states.set(tab.id, state));
+      checking.take(state);
+      await until(() => view.querySelector('[data-lo-overview="shown"]') !== null);
+      rooms.push(view.querySelector('article')?.querySelectorAll('.pt-8 > .h-24').length);
+      view.unmount();
+    }
+    expect(rooms).toEqual([1, 0]);
+  });
+
   it('waits as the tab does until it knows, then as the overview’s skeleton for what’s left, which the overview comes in over in one Swap', async () => {
     const tab = tabOf();
     const view = render(tab);
