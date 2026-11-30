@@ -474,7 +474,8 @@ function waitingJson(term: WaitingTerm): Record<string, unknown> {
     term: term.term,
     definition: term.definition,
     ...(term.aliases.length > 0 ? { aliases: term.aliases } : {}),
-    written: term.written,
+    // Only people add one.
+    written: 'human',
     by: accountJson(term.by),
     at: term.at,
   };

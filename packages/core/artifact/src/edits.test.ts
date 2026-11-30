@@ -219,6 +219,15 @@ describe('writing the store', () => {
     ]);
   });
 
+  test('writes a term waiting as a person’s, always', () => {
+    const [lease] = read(FULL).waiting.get(7)!.values();
+    // @ts-expect-error: an agent's is no term that waits.
+    const agents: WaitingTerm = { ...lease!, written: 'agent' };
+    const waiting = new Map([[7, new Map([['lease', agents]])]]);
+    const text = storeText({ ...read(FULL), waiting });
+    expect(JSON.parse(text).waiting['#7'].lease.written).toBe('human');
+  });
+
   test('writes the same text for the same terms, whatever order they came in', () => {
     const one = withTerm(
       withTerm(emptyStore(), 'Token', definition('A.')),

@@ -427,7 +427,8 @@ case, with each run of white space as one space. Each term holds:
   requests, `#123`, or reference-style links, `[label][ref]`, `[label][]` or `[label]`: put a
   backslash before brackets meant as text.
 - **`aliases`:** other forms that name it, such as `"buckets"`, each as plain as a term. Optional.
-- **`written`:** `"human"`, by a person, in Lo, or `"agent"`, in an overview.
+- **`written`:** `"human"`, saved by a person in Lo, an overview's own definition they add included,
+  or `"agent"`, suggested by an overview and accepted as it was.
 - **`by`:** who wrote it: `{ "login": "octocat" }`, a GitHub account, or `{ "name": "A. Writer" }`,
   a commit's git name, which isn't verified: one GitHub couldn't map to an account, or, from a fork,
   one it mapped to an account other than the one that opened the pull request.
@@ -443,8 +444,8 @@ case, with each run of white space as one space. Each term holds:
 `waiting` holds the terms that wait for a pull request to merge, keyed by `"#<number>"`, its number
 in the base repository, whatever repository it comes from, then by their names as `terms` is. Each
 holds its `term`, `definition`, `aliases`, `written`, `by` and `at`, as a term does, and nothing
-else. A name among them may be one `terms` holds, or one that waits for another pull request: the
-merge settles it. Optional.
+else. Only people add one, so its `written` is always `"human"`. A name among them may be one
+`terms` holds, or one that waits for another pull request: the merge settles it. Optional.
 
 Earlier versions let someone lock a term. Its `locked`, with who locked it and when, as `by` and
 `at`, is still read. It keeps nothing from being suggested, and the workflow leaves it out of what

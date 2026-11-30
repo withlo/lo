@@ -212,6 +212,11 @@ describe('terms waiting for a pull request', () => {
       { '#7': { b: waits('b', { suggestions: [] }) } },
       'shape@waiting["#7"]["b"].suggestions',
     ],
+    [
+      'one an agent wrote',
+      { '#7': { b: waits('b', { written: 'agent' }) } },
+      'shape@waiting["#7"]["b"].written',
+    ],
     ['another key', { '#7': { b: waits('c') } }, 'key@waiting["#7"]["b"]'],
     [
       'a definition in bold',

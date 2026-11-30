@@ -118,12 +118,13 @@ export interface Lock {
 
 /**
  * A term a person added that waits for a pull request to merge: what the store will hold then, but
- * for where it came from, which is that pull request.
+ * for where it came from, which is that pull request. It's theirs, whatever they started from, such
+ * as an overview's own definition, so it's never an agent's.
  */
 export type WaitingTerm = Pick<
   StoreTerm,
-  'key' | 'term' | 'definition' | 'aliases' | 'written' | 'by' | 'at'
->;
+  'key' | 'term' | 'definition' | 'aliases' | 'by' | 'at'
+> & { written: 'human' };
 
 /**
  * A change a merged pull request suggested to a term: its overview's, one at most, or a person's
@@ -482,11 +483,19 @@ function termOf(value: unknown, at: string): StoreTerm {
 function waitingOf(value: unknown, at: string): WaitingTerm {
   const entry = object(value, at, at);
   only(entry, DEFINED, at);
-  return definedOf(entry, at);
+  const defined = definedOf(entry, at);
+  if (defined.written !== 'human') {
+    refuse(
+      'shape',
+      `${at}.written`,
+      `${at}.written is "human": only people add a term that waits.`,
+    );
+  }
+  return { ...defined, written: defined.written };
 }
 
 /** What `entry`, at `at`, holds of a term, waiting or not. */
-function definedOf(entry: Fields, at: string): WaitingTerm {
+function definedOf(entry: Fields, at: string): Pick<StoreTerm, (typeof DEFINED)[number] | 'key'> {
   const term = termText(field(entry, 'term', at), `${at}.term`);
   return {
     key: termKey(term),
