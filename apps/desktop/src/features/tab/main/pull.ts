@@ -393,8 +393,8 @@ export class PullTab {
 
   /**
    * Opens the tab as `login`, one of the accounts that can see its repository, and remembers it
-   * for the repository's owner; or, where another tab of the repository answered that already, as
-   * the account that one acts as.
+   * for the repository's owner; or, where another of the repository's tabs acts as another by now,
+   * as they all do, asks again, of that one.
    */
   async choose(login: string): Promise<void> {
     if (this.#closed) return;
@@ -406,15 +406,21 @@ export class PullTab {
     const { acting } = this.#options;
     const { repo } = this.pull;
     const asking = { repo: this.#found?.repo ?? repo, visible: problem.logins };
-    if (accountOfTabs(acting, repo, acting(repo), asking) !== undefined) {
-      this.retry();
-      await this.#opening;
-      return;
-    }
+    /** Asks again, of the account the repository's other tabs act as, if it isn't this one. */
+    const asksAgain = () => {
+      const theirs = accountOfTabs(acting, repo, acting(repo), asking);
+      if (theirs === undefined || sameLogin(theirs, login)) return false;
+      this.#problem = { kind: 'ask', logins: [theirs] };
+      this.#publish();
+      return true;
+    };
+    if (asksAgain()) return;
     const turn = this.#turn;
     await this.#options.github.rememberAccountForOwner(this.pull.repo.owner, login);
     // Its repository's account was switched meanwhile, which answered it.
     if (this.#closed || turn !== this.#turn) return;
+    // Another of its tabs may have been answered meanwhile.
+    if (asksAgain()) return;
     this.#acting = { kind: 'account', login };
     this.#options.keep({ login });
     this.#problem = undefined;

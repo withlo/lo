@@ -121,6 +121,9 @@ export default defineFeature(contract, {
     dismiss({ key }) {
       merging?.dismiss(key);
     },
+    dismissWatched({ key }) {
+      watch?.dismiss(key);
+    },
     place: ({ id }) => merges().place(id),
     ship: ({ id, afresh }) => ships().plan(id, afresh === true),
     shipConfirm: ({ key }) => ships().confirm(key),
@@ -186,6 +189,8 @@ export default defineFeature(contract, {
       turnOff: (pull, login, poller, heard, read) =>
         made.turnOffWatched(pull, login, poller, heard, read),
       publish: (notice) => publish('watched', notice),
+      over: ({ repo, number }) =>
+        publish('watchedOver', { owner: repo.owner, repo: repo.name, number }),
       log,
     });
     watch = watching;
@@ -219,7 +224,8 @@ export default defineFeature(contract, {
         const view = service.pull(id);
         if (view?.latest) {
           const { owner, name } = view.repository;
-          watching.shown(new PullRef(owner, name, view.number), view.latest);
+          const done = view.state === 'merged' || view.state === 'closed';
+          watching.shown(new PullRef(owner, name, view.number), view.latest, done);
         }
       }),
       // The view shown reads its status, the first time it's on screen.

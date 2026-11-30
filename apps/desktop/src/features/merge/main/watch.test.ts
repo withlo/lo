@@ -120,9 +120,9 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     pullRequest: () => (open && details ? { details: { id: 'PR_138' } } : undefined),
     async mergeFactsOnce(_pull: PullRef, known?: MergeFacts) {
       once.push(known);
-      if (failing) throw failing;
       const { value } = cached;
       if (holding) await new Promise<void>((resolve) => held.push(resolve));
+      if (failing) throw failing;
       return value;
     },
     async readOnce() {
@@ -151,7 +151,9 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
   let heard: ((answer: AutoAnswer) => void) | undefined;
   let answer: Exclude<Confirmed, { kind: 'again' }> = { kind: 'sent' };
   const said: Watched[] = [];
+  const over: string[] = [];
   const store = new ShippedStore(opened);
+  let keys = 0;
   const watch = new ShipWatch({
     store,
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are used.
@@ -163,8 +165,12 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
       return answer;
     },
     publish: (each) => said.push(each),
+    over: (pull) => over.push(pull.toString()),
     log: () => undefined,
-    newKey: () => 'key',
+    newKey: () => {
+      keys += 1;
+      return `key ${keys}`;
+    },
     every: { front: every, back: every },
   });
   watches.push(watch);
@@ -173,6 +179,7 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     store,
     turnedOff,
     said,
+    over,
     reads: () => reads,
     again: () => again,
     once,
@@ -180,6 +187,10 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     /** Its tab acts as another account: its poller keeps nothing of it. */
     switched: () => {
       open = false;
+    },
+    /** Its tab acts as its account again. */
+    back: () => {
+      open = true;
     },
     /** Its poller keeps none of its details. */
     forget: () => {
@@ -227,6 +238,9 @@ function keep(watch: ShipWatch, method: 'SQUASH' | null = 'SQUASH') {
 function onAnswer(method: 'SQUASH' | 'MERGE' = 'SQUASH', enabledBy = 'Rozed-Bot'): AutoAnswer {
   return { number: 138, head: HEAD, autoMerge: { method, enabledBy }, inQueue: false };
 }
+
+/** GitHub doesn't have the pull request, for the account that asks. */
+const HIDDEN = new GithubError({ kind: 'notFound', message: 'Not Found' });
 
 const OFF: AutoAnswer = { number: 138, head: NEWER, autoMerge: undefined, inQueue: false };
 
@@ -444,6 +458,7 @@ async function realWatch() {
     poller: () => Promise.resolve(poller),
     turnOff: (...asked) => merging.turnOffWatched(...asked),
     publish: (each) => said.push(each),
+    over: () => undefined,
     log: () => undefined,
   });
   watches.push(watch);
@@ -624,17 +639,16 @@ describe('the watch, once the tabs act as another account', () => {
       keep(each.watch)(onAnswer());
       await vi.advanceTimersByTimeAsync(0);
       expect(each.once).toHaveLength(1);
-      const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
-      each.fail(hidden);
+      each.fail(HIDDEN);
       await vi.advanceTimersByTimeAsync(120_000);
       // Once may be a slip, and a read between that GitHub answers, or fails to, says it was.
       each.fail();
       await vi.advanceTimersByTimeAsync(120_000);
-      each.fail(hidden);
+      each.fail(HIDDEN);
       await vi.advanceTimersByTimeAsync(120_000);
       each.fail(new GithubError({ kind: 'api', status: 502, message: '', errors: [] }));
       await vi.advanceTimersByTimeAsync(120_000);
-      each.fail(hidden);
+      each.fail(HIDDEN);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(each.once).toHaveLength(6);
       expect(each.said).toEqual([]);
@@ -649,7 +663,7 @@ describe('the watch, once the tabs act as another account', () => {
           why: null,
         },
       ]);
-      expect(each.store.list()).toEqual([]);
+      expect(each.store.list()).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(600_000);
       each.watch.shown(PULL, NEWER);
       await vi.advanceTimersByTimeAsync(0);
@@ -660,12 +674,80 @@ describe('the watch, once the tabs act as another account', () => {
     }
   });
 
-  it('keeps it for a Lo started again when an organization doesn’t let the account in', async () => {
+  it('counts a turn’s refusals once, however many pushes a tab shows meanwhile', async () => {
+    vi.useFakeTimers();
+    try {
+      const each = setup(database(), on(), 120_000);
+      each.switched();
+      each.fail(HIDDEN);
+      keep(each.watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(each.once).toHaveLength(1);
+      for (const head of [NEWER, 'd'.repeat(40), 'e'.repeat(40)]) {
+        each.watch.shown(PULL, head);
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(each.once).toHaveLength(4);
+      expect(each.said).toEqual([]);
+      expect(each.store.list()).toHaveLength(1);
+      // A turn later, it's the second in a row.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.said).toMatchObject([{ kind: 'cantWatch' }]);
+
+      // Nor one shown while a read is out, which is made again once that's refused.
+      const out = setup(database(), on(), 120_000);
+      out.switched();
+      out.fail(HIDDEN);
+      out.hold();
+      keep(out.watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(0);
+      // Its node ID, then the facts.
+      out.release();
+      await vi.advanceTimersByTimeAsync(0);
+      out.watch.shown(PULL, NEWER);
+      out.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(out.once).toHaveLength(2);
+      out.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(out.said).toEqual([]);
+      expect(out.store.list()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts refusals in a row, which a tab’s read ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const each = setup(database(), on(), 120_000);
+      each.switched();
+      each.fail(HIDDEN);
+      keep(each.watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(each.once).toHaveLength(1);
+      // Its account has it on screen a while, whose poller reads it.
+      each.back();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.reads()).toBe(1);
+      each.switched();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.once).toHaveLength(2);
+      expect(each.said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.said).toMatchObject([{ kind: 'cantWatch' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps it for a Lo started again, whatever GitHub refused the account with', async () => {
     vi.useFakeTimers();
     try {
       const sso = new GithubError({ kind: 'ssoRequired', message: '', url: undefined });
       const forbidden = new GithubError({ kind: 'api', status: 403, message: '', errors: [] });
       for (const [error, cause] of [
+        [HIDDEN, { kind: 'hidden', login: 'rozed-bot' }],
         [sso, { kind: 'sso', org: 'rozed-dev' }],
         [forbidden, { kind: 'github' }],
       ] as const) {
@@ -687,6 +769,122 @@ describe('the watch, once the tabs act as another account', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('doesn’t say why it can’t watch again in a Lo started again, once it’s dismissed, until it can or for another reason', async () => {
+    vi.useFakeTimers();
+    try {
+      const opened = database();
+      const sso = new GithubError({ kind: 'ssoRequired', message: '', url: undefined });
+      /** A Lo started again, whose reads GitHub refuses with `error`: what it says. */
+      const startedAgain = async (error: Error | undefined) => {
+        const each = setup(opened, on(), 120_000);
+        each.switched();
+        each.fail(error);
+        each.watch.start();
+        await vi.advanceTimersByTimeAsync(120_000);
+        each.watch.stop();
+        return each;
+      };
+      const each = setup(opened, on(), 120_000);
+      each.switched();
+      each.fail(sso);
+      keep(each.watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(120_000);
+      each.watch.stop();
+      expect(each.said).toMatchObject([{ kind: 'cantWatch', cause: { kind: 'sso' } }]);
+
+      // Said again while it isn't dismissed.
+      const undismissed = await startedAgain(sso);
+      expect(undismissed.said).toHaveLength(1);
+      undismissed.watch.dismiss('not its key');
+      expect((await startedAgain(sso)).said).toHaveLength(1);
+      undismissed.watch.dismiss(undismissed.said[0]?.key ?? '');
+      const dismissed = await startedAgain(sso);
+      expect(dismissed.once).toHaveLength(2);
+      expect(dismissed.said).toEqual([]);
+      expect(dismissed.store.list()).toHaveLength(1);
+      // For another reason, it's news.
+      expect((await startedAgain(HIDDEN)).said).toMatchObject([{ cause: { kind: 'hidden' } }]);
+      expect((await startedAgain(sso)).said).toEqual([]);
+      // And once GitHub gave it the pull request in between.
+      expect((await startedAgain(undefined)).said).toEqual([]);
+      expect((await startedAgain(sso)).said).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is done with what it said once another watch starts, or a tab shows it merged or closed', async () => {
+    vi.useFakeTimers();
+    try {
+      /** One that couldn't be watched, as it said. */
+      const gaveUp = async () => {
+        const each = setup(database(), on(), 120_000);
+        each.switched();
+        each.fail(HIDDEN);
+        keep(each.watch)(onAnswer());
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(each.said).toMatchObject([{ kind: 'cantWatch' }]);
+        expect(each.over).toEqual([]);
+        return each;
+      };
+      const again = await gaveUp();
+      keep(again.watch);
+      expect(again.over).toEqual(['rozed-dev/e2e#138']);
+      // Said once.
+      again.watch.shown(PULL, HEAD, true);
+      expect(again.over).toHaveLength(1);
+
+      const open = await gaveUp();
+      open.watch.shown(PULL, HEAD);
+      open.watch.shown(new PullRef('rozed-dev', 'e2e', 139), HEAD, true);
+      expect(open.over).toEqual([]);
+      expect(open.store.list()).toHaveLength(1);
+
+      const done = await gaveUp();
+      done.watch.shown(PULL, HEAD, true);
+      expect(done.over).toEqual(['rozed-dev/e2e#138']);
+      // Nor is it said at the next launch.
+      expect(done.store.list()).toEqual([]);
+
+      // Shown so before it gives up, there's nothing to say.
+      const known = setup(database(), on(), 120_000);
+      known.switched();
+      known.fail(HIDDEN);
+      keep(known.watch)(onAnswer());
+      known.watch.shown(PULL, HEAD, true);
+      // Still watched until then.
+      expect(known.store.list()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(known.said).toEqual([]);
+      expect(known.store.list()).toEqual([]);
+      // Opened again meanwhile, it says so.
+      const reopened = setup(database(), on(), 120_000);
+      reopened.switched();
+      reopened.fail(HIDDEN);
+      keep(reopened.watch)(onAnswer());
+      reopened.watch.shown(PULL, HEAD, true);
+      reopened.watch.shown(PULL, HEAD);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(reopened.said).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is done with what it said once there’s nothing more to watch', async () => {
+    const each = setup();
+    keep(each.watch)(onAnswer());
+    each.refuse({
+      kind: 'refused',
+      refusal: { kind: 'noPermission', text: 'Not allowed.', rules: [], until: null, newer: null },
+    });
+    await each.github(on(NEWER));
+    expect(each.said).toMatchObject([{ kind: 'notTurnedOff' }]);
+    await each.github(on(NEWER, { autoMerge: undefined }));
+    expect(each.over).toEqual(['rozed-dev/e2e#138']);
+    expect(each.store.list()).toEqual([]);
   });
 
   it('goes on while the account is signed out, whose reads ask GitHub nothing, or GitHub can’t be reached', async () => {
@@ -766,15 +964,21 @@ it('`merge_shipped` keeps one row an account and pull request, in any case, and 
     method: 'SQUASH' as const,
     enabledBy: 'rozed-bot',
     at: 1.4,
+    dismissed: null,
   };
   store.put(row);
+  store.dismiss('ROZED-BOT', PULL, 'why');
+  expect(store.list()).toEqual([{ ...row, at: 1, dismissed: 'why' }]);
+  // One turned on since says why it can't be watched, whatever was dismissed before.
   store.put({ ...row, login: 'Rozed-Bot', head: NEWER, method: null, at: 2 });
   expect(store.list()).toEqual([{ ...row, head: NEWER, method: null, at: 2 }]);
   store.remove('ROZED-BOT', PULL);
   expect(store.list()).toEqual([]);
   expect(() =>
     opened
-      .prepare("INSERT INTO merge_shipped VALUES ('a', 'o', 'r', 1, 'h', 'a', 'FAST', 'main', 1)")
+      .prepare(
+        "INSERT INTO merge_shipped VALUES ('a', 'o', 'r', 1, 'h', 'a', 'FAST', 'main', 1, NULL)",
+      )
       .run(),
   ).toThrow('CHECK constraint failed');
 });

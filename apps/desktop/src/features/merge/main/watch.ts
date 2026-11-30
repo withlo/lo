@@ -10,7 +10,9 @@
 // reads again; once there's nothing more to watch, the row goes. It watches only what approve and
 // ship turned on: auto-merge someone else turned on, before or after, or turned on again with
 // another method, ends the watch, as does auto-merge GitHub refused to turn on. Once GitHub doesn't
-// show the account the pull request any more, it reads no more, and says so. Nothing here calls
+// show the account the pull request any more, it reads no more until Lo starts again, and says so,
+// unless the reader dismissed the same before. What it said of a pull request is over once another
+// watch of it starts, there's nothing more to watch, or it's merged or closed. Nothing here calls
 // Electron.
 
 import {
@@ -56,6 +58,8 @@ export interface ShippedRow extends Shipped {
   readonly enabledBy: string;
   /** When, in milliseconds since the Unix epoch. */
   readonly at: number;
+  /** Why it couldn't be watched, as the reader last dismissed it, until it can: none, if they didn't. */
+  readonly dismissed: string | null;
 }
 
 /** `merge_shipped`: what the watch keeps, for a Lo started again. */
@@ -70,11 +74,12 @@ export class ShippedStore {
   list(): ShippedRow[] {
     return this.#database
       .prepare(
-        'SELECT login, owner, repo, number, head, enabled_by, method, base, shipped_at FROM merge_shipped ORDER BY shipped_at',
+        'SELECT login, owner, repo, number, head, enabled_by, method, base, shipped_at, dismissed FROM merge_shipped ORDER BY shipped_at',
       )
       .all()
       .flatMap((row): ShippedRow[] => {
         const { login, owner, repo, number, head, enabled_by, method, base, shipped_at } = row;
+        const { dismissed } = row;
         if (
           typeof login !== 'string' ||
           typeof owner !== 'string' ||
@@ -96,6 +101,7 @@ export class ShippedStore {
             method: isMethod(method) ? method : null,
             base,
             at: shipped_at,
+            dismissed: typeof dismissed === 'string' ? dismissed : null,
           },
         ];
       });
@@ -106,11 +112,12 @@ export class ShippedStore {
     const { pull } = row;
     this.#database
       .prepare(
-        `INSERT INTO merge_shipped (login, owner, repo, number, head, enabled_by, method, base, shipped_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO merge_shipped
+           (login, owner, repo, number, head, enabled_by, method, base, shipped_at, dismissed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (login, owner, repo, number) DO UPDATE SET
            head = excluded.head, enabled_by = excluded.enabled_by, method = excluded.method,
-           base = excluded.base, shipped_at = excluded.shipped_at`,
+           base = excluded.base, shipped_at = excluded.shipped_at, dismissed = excluded.dismissed`,
       )
       .run(
         row.login,
@@ -122,7 +129,17 @@ export class ShippedStore {
         row.method,
         row.base,
         Math.round(row.at),
+        row.dismissed,
       );
+  }
+
+  /** Keeps that the reader dismissed `why` the row for `login` on `pull` couldn't be watched, if it's kept. */
+  dismiss(login: string, pull: PullRef, why: string): void {
+    this.#database
+      .prepare(
+        'UPDATE merge_shipped SET dismissed = ? WHERE login = ? AND owner = ? AND repo = ? AND number = ?',
+      )
+      .run(why, login, pull.repo.owner, pull.repo.name, pull.number);
   }
 
   /** Forgets the row for `login` on `pull`. */
@@ -152,6 +169,8 @@ export interface WatchOptions {
   ) => Exclude<Confirmed, { kind: 'again' }>;
   /** Says what the watch did about a push. */
   readonly publish: (watched: Watched) => void;
+  /** Says that what it last said of `pull` is over. */
+  readonly over: (pull: PullRef) => void;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   readonly newKey?: () => string;
@@ -190,8 +209,11 @@ interface Watching {
   decided: number | undefined;
   /** The push Lo sent turning auto-merge off for, while it waits to hear that it's off. */
   turning: Turning | undefined;
-  /** How many reads in a row GitHub refused the account. */
+  /** The turn it's on, which each read that comes by itself in a while starts. */
+  turn: number;
+  /** How many turns in a row GitHub refused the account, and the last of them. */
   refusals: number;
+  refused: number | undefined;
   /** The push Lo last said it can't tell about, or couldn't turn auto-merge off for. */
   told: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -209,6 +231,10 @@ export class ShipWatch {
   readonly #now: () => number;
   readonly #newKey: () => string;
   readonly #watching = new Map<string, Watching>();
+  /** What was last said of each pull request, by its key, until it's over or dismissed. */
+  readonly #told = new Map<string, { readonly row: ShippedRow; readonly watched: Watched }>();
+  /** The pull requests a tab showed merged or closed, by their keys. */
+  readonly #done = new Set<string>();
   #stopped = false;
 
   constructor(options: WatchOptions) {
@@ -229,8 +255,14 @@ export class ShipWatch {
    * the watch starts, for its reads to settle it.
    */
   keep(shipped: Shipped): (answer: AutoAnswer) => void {
-    const row: ShippedRow = { ...shipped, enabledBy: shipped.login, at: this.#now() };
+    const row: ShippedRow = {
+      ...shipped,
+      enabledBy: shipped.login,
+      at: this.#now(),
+      dismissed: null,
+    };
     this.#options.store.put(row);
+    this.#over(row.pull);
     const watching = this.#follow(row, false);
     return (answer) => {
       if (watching.gone || this.#stopped) return;
@@ -268,15 +300,39 @@ export class ShipWatch {
 
   /**
    * A tab shows `pull` at `head`, whichever account it acts as: a push not read yet is read now,
-   * rather than at the next turn.
+   * rather than at the next turn. Where it shows it merged or closed (`done`), what was said of it is
+   * over, and what's kept of it for a Lo started again, where it couldn't be watched, goes.
    */
-  shown(pull: PullRef, head: string): void {
+  shown(pull: PullRef, head: string, done = false): void {
+    if (!done) this.#done.delete(pull.key);
+    else if (!this.#done.has(pull.key)) {
+      this.#done.add(pull.key);
+      this.#over(pull);
+      for (const row of this.#options.store.list()) {
+        if (!row.pull.equals(pull) || this.#watching.has(keyOf(row.login, row.pull))) continue;
+        this.#options.store.remove(row.login, row.pull);
+      }
+    }
     const lower = head.toLowerCase();
     for (const watching of this.#watching.values()) {
       if (!watching.row.pull.equals(pull) || !watching.answered || watching.head === lower)
         continue;
       watching.head = lower;
       void this.#read(watching);
+    }
+  }
+
+  /**
+   * The reader dismissed what was said by `key`: why a pull request couldn't be watched isn't said
+   * again by a Lo started again, until it can be.
+   */
+  dismiss(key: string): void {
+    for (const [pull, { row, watched }] of this.#told) {
+      if (watched.key !== key) continue;
+      this.#told.delete(pull);
+      if (watched.kind !== 'cantWatch' || watched.cause === null) return;
+      this.#options.store.dismiss(row.login, row.pull, JSON.stringify(watched.cause));
+      return;
     }
   }
 
@@ -307,7 +363,9 @@ export class ShipWatch {
       answered,
       decided: undefined,
       turning: undefined,
+      turn: 0,
       refusals: 0,
+      refused: undefined,
       told: undefined,
       timer: undefined,
       unlisten: undefined,
@@ -350,7 +408,10 @@ export class ShipWatch {
     clearTimeout(watching.timer);
     const every = this.#options.every ?? EVERY;
     watching.timer = setTimeout(
-      () => void this.#read(watching),
+      () => {
+        watching.turn += 1;
+        void this.#read(watching);
+      },
       isOnScreen(poller.presence) ? every.front : every.back,
     );
     // Any mark taken once it was answered will do: what's read after it came after that.
@@ -378,7 +439,6 @@ export class ShipWatch {
         (await poller.readOnce((client) => pullNodeId(client, row.pull), asking.signal));
       const facts = await poller.mergeFactsOnce(row.pull, watching.facts, asking.signal);
       if (watching.gone || this.#stopped) return;
-      watching.refusals = 0;
       this.#decideOn(watching, poller, facts);
     } catch (error) {
       if (!asking.signal.aborted) this.#failed(watching, error);
@@ -392,23 +452,30 @@ export class ShipWatch {
 
   /**
    * A read here failed: the next turn's tries again, unless GitHub doesn't show the account the pull
-   * request any more. Then it reads no more, and says so. What's kept of it is for a Lo started
-   * again, as once an organization lets the account in, unless GitHub doesn't have the pull request
-   * for it at all. A signed-out account's reads ask GitHub nothing, and go on once it's signed in.
+   * request any more, two turns in a row, however many reads each made. Then it reads no more, and
+   * says so, unless the reader dismissed the same before, and what's kept of it is for a Lo started
+   * again, as once the account is let in. A signed-out account's reads ask GitHub nothing, and go on
+   * once it's signed in.
    */
   #failed(watching: Watching, error: unknown): void {
     const { row } = watching;
     this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
     if (!(error instanceof GithubError) || !error.refusesAccess()) {
       watching.refusals = 0;
+      watching.refused = undefined;
       return;
     }
+    if (watching.refused === watching.turn) return;
+    watching.refused = watching.turn;
     watching.refusals += 1;
     if (watching.refusals < REFUSALS) return;
     const { owner } = row.pull.repo;
     const cause = githubCause(causeOf(error, { owner, login: row.login }));
-    this.#say(watching, 'cantWatch', row.head, { cause });
-    this.#end(watching, error.detail.kind !== 'notFound');
+    const done = this.#done.has(row.pull.key);
+    if (!done && row.dismissed !== JSON.stringify(cause)) {
+      this.#say(watching, 'cantWatch', row.head, { cause });
+    }
+    this.#end(watching, !done);
   }
 
   /** Decides on the last read a tab keeps of `watching`'s pull request, once, if it came after the mark. */
@@ -429,6 +496,13 @@ export class ShipWatch {
   }
 
   #decideOn(watching: Watching, poller: WatchPoller, facts: MergeFacts): void {
+    watching.refusals = 0;
+    watching.refused = undefined;
+    if (watching.row.dismissed !== null) {
+      // Once it can be watched, why it couldn't is said again if it comes back.
+      watching.row = { ...watching.row, dismissed: null };
+      this.#options.store.put(watching.row);
+    }
     const { row } = watching;
     watching.facts = facts;
     watching.head = facts.pullRequest.head.toLowerCase();
@@ -469,6 +543,8 @@ export class ShipWatch {
           turning.off = true;
           if (!turning.lost) return;
           this.#say(watching, 'turnedOff', turning.head);
+        } else {
+          this.#over(row.pull);
         }
         this.#end(watching);
         return;
@@ -506,6 +582,7 @@ export class ShipWatch {
         watching.turning = undefined;
         if (turning.off) {
           // Someone else turned it off first: there's nothing of Lo's to say.
+          this.#over(row.pull);
           this.#end(watching);
           return;
         }
@@ -547,22 +624,29 @@ export class ShipWatch {
     { why = null, cause = null }: { why?: string | null; cause?: Cause | null } = {},
   ): void {
     const { row } = watching;
+    const watched: Watched = {
+      key: this.#newKey(),
+      owner: row.pull.repo.owner,
+      repo: row.pull.repo.name,
+      number: row.pull.number,
+      login: row.login,
+      kind,
+      approved: row.head.toLowerCase(),
+      head: head.toLowerCase(),
+      why,
+      cause,
+    };
+    this.#told.set(row.pull.key, { row, watched });
     try {
-      this.#options.publish({
-        key: this.#newKey(),
-        owner: row.pull.repo.owner,
-        repo: row.pull.repo.name,
-        number: row.pull.number,
-        login: row.login,
-        kind,
-        approved: row.head.toLowerCase(),
-        head: head.toLowerCase(),
-        why,
-        cause,
-      });
+      this.#options.publish(watched);
     } catch (error) {
       this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
     }
+  }
+
+  /** Says that what was last said of `pull`, if anything, is over. */
+  #over(pull: PullRef): void {
+    if (this.#told.delete(pull.key)) this.#options.over(pull);
   }
 
   /** Watches `watching` no more, and forgets its row, unless a Lo started again may watch it. */

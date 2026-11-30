@@ -404,7 +404,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
-  it('opens as the account another of its repository’s tabs was answered with, whichever this one’s question is', async () => {
+  it('asks again, of the account another of its repository’s tabs was answered with, rather than open as another', async () => {
     const { github, remembered } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
     const acting: string[] = [];
     const { tab, sent } = tabFor({ github, git: await testGit(), acting: () => [...acting] });
@@ -412,9 +412,37 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     await expect.poll(() => sent.pull?.problem?.kind).toBe('ask');
     acting.push('elle-kzn');
     await tab.choose('rozed-bot');
+    expect(sent.pull?.problem).toEqual({ kind: 'ask', logins: ['elle-kzn'] });
+    expect(sent.pull?.acting).toBe(null);
+    expect(remembered.size).toBe(0);
+    await expect(tab.choose('rozed-bot')).rejects.toThrow('isn’t asking');
+
+    await tab.choose('elle-kzn');
     expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
     expect(sent.pull?.problem).toBe(null);
-    expect(remembered.size).toBe(0);
+    expect(remembered.get('rozed-dev')).toBe('elle-kzn');
+    tab.close();
+  });
+
+  it('asks again too when another of its repository’s tabs is answered as its own answer is kept', async () => {
+    const { github } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
+    const acting: string[] = [];
+    const { tab, sent } = tabFor({
+      github: {
+        ...github,
+        async rememberAccountForOwner(owner, login) {
+          await github.rememberAccountForOwner(owner, login);
+          acting.push('elle-kzn');
+        },
+      },
+      git: await testGit(),
+      acting: () => [...acting],
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.problem?.kind).toBe('ask');
+    await tab.choose('rozed-bot');
+    expect(sent.pull?.problem).toEqual({ kind: 'ask', logins: ['elle-kzn'] });
+    expect(sent.pull?.acting).toBe(null);
     tab.close();
   });
 
