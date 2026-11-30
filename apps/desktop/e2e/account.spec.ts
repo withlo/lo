@@ -284,7 +284,7 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
     await expect(row(page, 'elle-kzn')).toHaveAttribute('data-highlighted');
     await page.keyboard.press('r');
     await expect(row(page, 'rozed-bot')).toHaveAttribute('data-highlighted');
-    await page.keyboard.press('e');
+    await page.keyboard.press('Home');
     await expect(row(page, 'elle-kzn')).toHaveAttribute('data-highlighted');
     await page.keyboard.press('Enter');
     await expect(button(page)).toHaveAccessibleName('as elle-kzn', { timeout: 20_000 });
