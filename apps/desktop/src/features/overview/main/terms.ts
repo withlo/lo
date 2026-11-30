@@ -11,10 +11,10 @@
 // on screen, never sooner than GitHub's `x-poll-interval` asks or a failure's wait; a public pull
 // request opened without an account reads them once. What was read is kept, with the accounts GitHub
 // gave it to, so they show at once the next time, offline too; a glossary lists none of it to an
-// account GitHub didn't give it to, or refused since. The window reads the file in the background process. With a commit
-// of them, whether the account may change them, once, and again as Retry reads them; and what an
-// edit wrote is taken as read (`edits.ts`), which a read that began before it and found a commit
-// it comes after never puts back. Nothing here calls Electron.
+// account GitHub didn't give it to, or refused since. The window reads the file in the background
+// process. With a commit of them, whether the account may change them, once, and again as Retry
+// reads them; and what an edit wrote is taken as read (`edits.ts`), which a read that began before
+// it and found a commit it comes after never puts back. Nothing here calls Electron.
 
 import { STORE_FILE, STORE_REF } from '@lo/artifact';
 import {
@@ -393,7 +393,8 @@ export class Stores {
    * asks GitHub for afresh next time, without the ETag of what it last heard. They're as read just
    * now for that account, which the edit read them as, and for each that may read them. One that
    * GitHub hasn't given them since it last refused it, or since Lo began to follow them, isn't given
-   * them now either: it still reads them when they're due, and what its own last read ran into stands.
+   * them now either: it still reads them when they're due, and what its own last read ran into
+   * stands.
    */
   wrote(acting: Acting, repository: RepoRef, found: StoreFound, bytes: Uint8Array | null): void {
     const now = this.#now();
