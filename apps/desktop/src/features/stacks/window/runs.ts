@@ -15,7 +15,7 @@ export interface Choice {
 /**
  * The layers from `a` to `b`, in either order, bottom first, when one sits on the other through
  * the layers between: the chain one diff shows. Nothing when they're on different branches, or
- * either isn't a layer now, as a layer that merged isn't.
+ * either isn't a layer now.
  */
 export function chainIn(rows: readonly Row[], a: number, b: number): readonly number[] | undefined {
   const pathOf = (number: number) => rows.find((row) => row.number === number)?.path ?? [];

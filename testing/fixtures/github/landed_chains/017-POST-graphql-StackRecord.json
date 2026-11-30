@@ -1,0 +1,115 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 19
+    },
+    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4339",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "661"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 3,
+          "limit": 5000,
+          "remaining": 4339,
+          "used": 661,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABNcujQg",
+            "number": 19,
+            "state": "OPEN",
+            "isDraft": false,
+            "title": "E8: hostile files",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-07T02:15:03Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "baseRefName": "e8/base",
+            "baseRefOid": "a45754b66cccf1879cd0a252c781639330e6d1fa",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "e8/hostile",
+            "headRefOid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+            "isCrossRepository": false,
+            "mergeCommit": null,
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "46253d2f3d91bc6add95bbc639d2ff21a6bdf643"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83"
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": [
+                {
+                  "__typename": "BaseRefChangedEvent",
+                  "createdAt": "2026-11-07T02:53:23Z",
+                  "previousRefName": "main",
+                  "currentRefName": "e8/base"
+                }
+              ]
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABNcujQg"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABNcujQg"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 329
+    },
+    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4347",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "653"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 3,
+          "limit": 5000,
+          "remaining": 4347,
+          "used": 653,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABS30XHQ",
+            "number": 329,
+            "state": "MERGED",
+            "isDraft": false,
+            "title": "Fixture L: layer a of landed/3",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-30T08:09:11Z",
+            "mergedAt": "2026-11-30T08:09:17Z",
+            "closedAt": "2026-11-30T08:09:17Z",
+            "baseRefName": "landed/3/base",
+            "baseRefOid": "4bc87281f47234fc959197ed593116d7ddcdb4e8",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "landed/3/a",
+            "headRefOid": "6d5d50eb5d009bdcf74a6b1dbf63cb36addcfb46",
+            "isCrossRepository": false,
+            "mergeCommit": {
+              "oid": "15bebbd38d44f0ff93760d8dfe6f2e56d63480a9",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                  }
+                ]
+              }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "6d5d50eb5d009bdcf74a6b1dbf63cb36addcfb46"
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": []
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABS30XHQ"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

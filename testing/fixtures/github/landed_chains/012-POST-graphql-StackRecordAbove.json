@@ -1,0 +1,216 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordAbove",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "landed/1/b",
+      "onBranch": true,
+      "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-30T08:04:16Z updated:>=2026-11-30T08:03:57Z -closed:<2026-11-30T08:03:57Z sort:created-desc",
+      "searched": true,
+      "first": 100,
+      "after": null
+    },
+    "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4350",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "650"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 4,
+          "limit": 5000,
+          "remaining": 4350,
+          "used": 650,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "pullRequests": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS3wK6g",
+                "number": 322,
+                "state": "CLOSED",
+                "isDraft": false,
+                "title": "Fixture L: layer c of landed/1",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:03:45Z",
+                "mergedAt": null,
+                "closedAt": "2026-11-30T08:04:14Z",
+                "baseRefName": "landed/1/b",
+                "baseRefOid": "31ee68c5c4eb83b15491e9f2d04ef88e7d3aec07",
+                "baseRef": null,
+                "headRefName": "landed/1/c",
+                "headRefOid": "bbdbd7a3d1dca8b4ccfd3977e68ae79d34145831",
+                "isCrossRepository": false,
+                "mergeCommit": null,
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "bbdbd7a3d1dca8b4ccfd3977e68ae79d34145831"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          }
+        },
+        "search": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjM="
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABS3wK6g",
+              "number": 322,
+              "state": "CLOSED",
+              "isDraft": false,
+              "title": "Fixture L: layer c of landed/1",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-30T08:03:45Z",
+              "mergedAt": null,
+              "closedAt": "2026-11-30T08:04:14Z",
+              "baseRefName": "landed/1/b",
+              "baseRefOid": "31ee68c5c4eb83b15491e9f2d04ef88e7d3aec07",
+              "baseRef": null,
+              "headRefName": "landed/1/c",
+              "headRefOid": "bbdbd7a3d1dca8b4ccfd3977e68ae79d34145831",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "bbdbd7a3d1dca8b4ccfd3977e68ae79d34145831"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABS3wHxQ",
+              "number": 321,
+              "state": "CLOSED",
+              "isDraft": false,
+              "title": "Fixture L: layer b of landed/1",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-30T08:03:41Z",
+              "mergedAt": null,
+              "closedAt": "2026-11-30T08:04:02Z",
+              "baseRefName": "landed/1/a",
+              "baseRefOid": "1f850da7237c3e642ab946887e447d636fb3409a",
+              "baseRef": null,
+              "headRefName": "landed/1/b",
+              "headRefOid": "31ee68c5c4eb83b15491e9f2d04ef88e7d3aec07",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "31ee68c5c4eb83b15491e9f2d04ef88e7d3aec07"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "HeadRefDeletedEvent",
+                    "createdAt": "2026-11-30T08:04:16Z"
+                  }
+                ]
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABS3wEhw",
+              "number": 320,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture L: layer a of landed/1",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-30T08:03:37Z",
+              "mergedAt": "2026-11-30T08:04:00Z",
+              "closedAt": "2026-11-30T08:04:00Z",
+              "baseRefName": "landed/1/base",
+              "baseRefOid": "4bc87281f47234fc959197ed593116d7ddcdb4e8",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "landed/1/a",
+              "headRefOid": "1f850da7237c3e642ab946887e447d636fb3409a",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "2e273c715ee16028e006e4fe0598a63bb823754b",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "1f850da7237c3e642ab946887e447d636fb3409a"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "HeadRefDeletedEvent",
+                    "createdAt": "2026-11-30T08:04:04Z"
+                  }
+                ]
+              },
+              "stackEntry": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

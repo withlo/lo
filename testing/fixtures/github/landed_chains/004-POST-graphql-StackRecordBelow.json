@@ -1,0 +1,339 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordBelow",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "b0": "landed/4/b",
+      "b1": "landed/4/b",
+      "b2": "landed/4/b",
+      "b3": "landed/4/b",
+      "b4": "landed/4/b",
+      "ids": []
+    },
+    "query_sha256": "59f5765281a1000375af77a2f1fe8a2229fdbab215929d51d5d776f3abff8bf6"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4372",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "628"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4372,
+          "used": 628,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "b0": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS30tHw",
+                "number": 331,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture L: layer b of landed/4",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:09:39Z",
+                "mergedAt": "2026-11-30T08:10:05Z",
+                "closedAt": "2026-11-30T08:10:05Z",
+                "baseRefName": "landed/4/base",
+                "baseRefOid": "96c14d517617feebbb5af7c6f5e0fd30b0102796",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "landed/4/b",
+                "headRefOid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "96c14d517617feebbb5af7c6f5e0fd30b0102796"
+                      },
+                      {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent",
+                      "createdAt": "2026-11-30T08:09:58Z",
+                      "previousRefName": "landed/4/a",
+                      "currentRefName": "landed/4/base"
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b1": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS30tHw",
+                "number": 331,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture L: layer b of landed/4",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:09:39Z",
+                "mergedAt": "2026-11-30T08:10:05Z",
+                "closedAt": "2026-11-30T08:10:05Z",
+                "baseRefName": "landed/4/base",
+                "baseRefOid": "96c14d517617feebbb5af7c6f5e0fd30b0102796",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "landed/4/b",
+                "headRefOid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "96c14d517617feebbb5af7c6f5e0fd30b0102796"
+                      },
+                      {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent",
+                      "createdAt": "2026-11-30T08:09:58Z",
+                      "previousRefName": "landed/4/a",
+                      "currentRefName": "landed/4/base"
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b2": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS30tHw",
+                "number": 331,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture L: layer b of landed/4",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:09:39Z",
+                "mergedAt": "2026-11-30T08:10:05Z",
+                "closedAt": "2026-11-30T08:10:05Z",
+                "baseRefName": "landed/4/base",
+                "baseRefOid": "96c14d517617feebbb5af7c6f5e0fd30b0102796",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "landed/4/b",
+                "headRefOid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "96c14d517617feebbb5af7c6f5e0fd30b0102796"
+                      },
+                      {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent",
+                      "createdAt": "2026-11-30T08:09:58Z",
+                      "previousRefName": "landed/4/a",
+                      "currentRefName": "landed/4/base"
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b3": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS30tHw",
+                "number": 331,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture L: layer b of landed/4",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:09:39Z",
+                "mergedAt": "2026-11-30T08:10:05Z",
+                "closedAt": "2026-11-30T08:10:05Z",
+                "baseRefName": "landed/4/base",
+                "baseRefOid": "96c14d517617feebbb5af7c6f5e0fd30b0102796",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "landed/4/b",
+                "headRefOid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "96c14d517617feebbb5af7c6f5e0fd30b0102796"
+                      },
+                      {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent",
+                      "createdAt": "2026-11-30T08:09:58Z",
+                      "previousRefName": "landed/4/a",
+                      "currentRefName": "landed/4/base"
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b4": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABS30tHw",
+                "number": 331,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture L: layer b of landed/4",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-30T08:09:39Z",
+                "mergedAt": "2026-11-30T08:10:05Z",
+                "closedAt": "2026-11-30T08:10:05Z",
+                "baseRefName": "landed/4/base",
+                "baseRefOid": "96c14d517617feebbb5af7c6f5e0fd30b0102796",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "landed/4/b",
+                "headRefOid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "96c14d517617feebbb5af7c6f5e0fd30b0102796"
+                      },
+                      {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f4e37650c2bf277f1bf8e1053741d3c9a89fb109"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": [
+                    {
+                      "__typename": "BaseRefChangedEvent",
+                      "createdAt": "2026-11-30T08:09:58Z",
+                      "previousRefName": "landed/4/a",
+                      "currentRefName": "landed/4/base"
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          }
+        },
+        "nodes": []
+      }
+    }
+  }
+}

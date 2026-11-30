@@ -47,6 +47,7 @@ import {
   layersOf,
   OVERVIEW_ROW,
   OVERVIEW_TARGET,
+  rowsOf,
   runTrouble,
   STACK_CHANGED,
   stacks,
@@ -131,7 +132,7 @@ function stepOnScreen(by: 1 | -1, count = 1): { tab: PullTab; layer: number } | 
     return 'Sign in to see the stack';
   }
   const from = asking?.tab === tab.id ? asking.layer : (tab.run?.from ?? tab.number);
-  const step = stepFrom(view, from, by);
+  const step = stepFrom(view, from, by, hasStackOverview(tab.id));
   if ('why' in step) return step.why;
   let { layer } = step;
   for (let left = count - 1; left > 0; left--) {
@@ -369,7 +370,7 @@ function writersOrder(a: readonly number[], b: readonly number[]): number {
  * The layers of `rows`, a stack, a stack overview's code shows as one diff, from the bottom: up to
  * `top`, the layer whose head the overview describes, when it's one of them still in the stack;
  * else up the branch the overview's writer goes up, through the lowest-numbered layer wherever more
- * than one sits on another, to the top. A layer that merged or closed is in none.
+ * than one sits on another, to the top.
  */
 export function branchFor(rows: readonly Row[], top: number | undefined): readonly number[] {
   const at = rows.find((row) => row.number === top);
@@ -393,8 +394,7 @@ export function showStackAt(
   lines: { readonly start: number; readonly end: number } | undefined,
   commit: string,
 ): void {
-  const view = stacks.get(tab.id);
-  const rows = view?.kind === 'stack' ? view.rows : [];
+  const rows = rowsOf(stacks.get(tab.id));
   const place = (id: string | undefined) => {
     if (id === undefined) return;
     showPlace(id, path, lines?.start, lines && { from: lines.start, to: lines.end });

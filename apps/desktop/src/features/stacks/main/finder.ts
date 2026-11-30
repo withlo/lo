@@ -3,12 +3,15 @@
 // reads its rulesets, or reads the merged pull requests below layers GitHub moved; each tab's stack
 // in it, and where its layer's diff starts; the runs of layers one diff shows; and the state of the
 // layers of the stack on screen, which only its tab reads, and which of the repository's pull
-// requests have an overview, read once for the repository. Each repository's stacks are offered to
-// the features that merge, with how fresh and whole their list is. Nothing here calls Electron.
+// requests have an overview, read once for the repository. A tab whose layer merged or closed, or
+// sat on one that did, also reads what GitHub keeps of its stack, which is kept for the stack's other
+// layers. Each repository's stacks are offered to the features that merge, with how fresh and whole
+// their list is. Nothing here calls Electron.
 
 import {
   openPullRequest,
   overviewRefNumbers,
+  PUSH_HISTORY,
   STACK_LAYERS,
   type Cached,
   type OpenPullRequestList,
@@ -16,19 +19,29 @@ import {
   type Poller,
   type PullRef,
   type ReadKind,
+  type RecordedPull,
   type RepoRef,
   type StackLayerList,
   type TrunkRuleList,
 } from '@lo/github';
 import {
+  isTrunk,
+  layerOf,
+  NO_TRUNKS,
   planConversion,
+  readStackRecord,
+  recordedLinks,
+  STACK_RECORD,
+  stackOf,
   stackPullRequests,
   stacksOf,
   trunksAmong,
   trunksOf,
   type LayerStart,
   type PullRequest,
+  type StackRecord,
   type Stacks,
+  type Trunks,
 } from '@lo/stacks';
 
 import type { PullState } from '../../tab/contract.ts';
@@ -38,7 +51,7 @@ import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
 import { planStart, type StartForest } from './starts.ts';
-import { viewOf, type Shown } from './view.ts';
+import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
 import { calloutText, reasonsText, type CalloutKind } from './words.ts';
 
 /** A pull request's tab, as the finder follows it. */
@@ -52,6 +65,8 @@ export interface FinderTab {
   readonly login: string | undefined;
   /** Its pull request's state, as the tab has it. */
   readonly state: PullState | undefined;
+  /** How many layers the GitHub stack it's in has, when GitHub said so as the tab opened. */
+  readonly stackSize?: number | undefined;
   /** Whether it's the tab on screen. */
   readonly onScreen: boolean;
   /** The head on screen, once known. */
@@ -78,6 +93,8 @@ export type FinderPoller = Pick<
   | 'stackLayers'
   | 'readCached'
   | 'cachedRead'
+  | 'readRetryAt'
+  | 'readAfresh'
   | 'readStackLayersAgain'
   | 'forgetStackLayers'
   | 'forgetRead'
@@ -139,6 +156,10 @@ interface Followed {
   newer: ReadonlySet<string>;
   /** The poller it asked to read its repository's overviews with, once it has, for its layer. */
   overviews: FinderPoller | undefined;
+  /** What it asked of what GitHub keeps of its stack. */
+  recorded: Recorded;
+  /** Whether its stack was shown while it was on screen. */
+  seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
   /** The start its banner offers, if any, and the start the stack says it is. */
@@ -156,6 +177,24 @@ interface Asked {
   again: boolean;
 }
 
+/** What a tab asked of what GitHub keeps of its stack. */
+interface Recorded {
+  /** The poller it reads it with, once it's been asked. */
+  poller: FinderPoller | undefined;
+  /** Whether a feature asked for it, whatever its pull request's state. */
+  looked: boolean;
+  /** The layers that left the open pull requests that it was last read again for. */
+  left: string;
+}
+
+/** What's been read of what GitHub keeps of a repository's stacks. */
+interface Records {
+  /** Each pull request's, as it was read last. */
+  readonly reads: Map<number, Cached<StackRecord>>;
+  /** What they hold together, worked out for `trunks`, until one is read. */
+  landed: { readonly trunks: Trunks; readonly value: Landed } | undefined;
+}
+
 /** A repository's stacks, and what they were worked out from. */
 interface Forest {
   readonly list: OpenPullRequestList;
@@ -166,6 +205,8 @@ interface Forest {
   readonly prs: readonly PullRequest[];
   /** The trunks among the branches those pull requests use. */
   readonly trunks: readonly string[];
+  /** What decides the repository's trunks. */
+  readonly decides: Trunks;
 }
 
 /** An account's poller, once it's been got, or that it couldn't be. */
@@ -188,6 +229,11 @@ export class StackFinder {
   readonly #overviews = new Map<string, Cached<OverviewRefNumbers>>();
   /** When each repository's overviews were last asked to be read, by the same key. */
   readonly #overviewsAsked = new Map<string, number>();
+  /**
+   * What GitHub keeps of each repository's stacks, by the same key, as its tabs read it: each read
+   * has every layer of its stack, so a layer shown for the first time has its tree at once.
+   */
+  readonly #records = new Map<string, Records>();
   /** The accounts whose poller couldn't be got, by lowercased login, so each is logged once. */
   readonly #unavailable = new Set<string>();
   #scheduled = false;
@@ -220,6 +266,8 @@ export class StackFinder {
           asked: undefined,
           newer: new Set(),
           overviews: undefined,
+          recorded: { poller: undefined, looked: false, left: '' },
+          seen: false,
           start: undefined,
           offered: undefined,
           callout: undefined,
@@ -227,9 +275,8 @@ export class StackFinder {
         continue;
       }
       // Another account reads it now.
-      if (followed.asked && !sameLogin(followed.asked.poller.login, tab.login)) {
-        this.#forget(followed);
-      }
+      const reader = followed.asked?.poller ?? followed.recorded.poller;
+      if (reader && !sameLogin(reader.login, tab.login)) this.#forget(followed);
       followed.tab = tab;
     }
     // An account whose poller couldn't be got is asked again.
@@ -327,12 +374,12 @@ export class StackFinder {
    * repository's stacks as they're known now, or why there's none.
    */
   run(id: string, a: number, b: number): Run | { readonly why: string } {
-    const tab = this.#followed.get(id)?.tab;
-    const entry = tab?.login === undefined ? undefined : this.#pollers.get(tab.login.toLowerCase());
-    const forest =
-      tab && entry?.kind === 'ready' ? this.#forest(entry.poller, tab.pull.repo) : undefined;
-    if (!forest) return { why: 'Checking stack…' };
-    return runOf(forest.stacks, forest.prs, a, b);
+    const known = this.#known(id);
+    if (!known) return { why: 'Checking stack…' };
+    const { forest, pulls, view } = known;
+    if (!forest && view?.kind !== 'stack') return { why: 'Checking stack…' };
+    const paths = view?.kind === 'stack' ? view.rows.map((row) => row.path) : [];
+    return runOf({ forest, pulls, paths }, a, b);
   }
 
   /**
@@ -341,17 +388,50 @@ export class StackFinder {
    * head, outside the stack, isn't one.
    */
   layerAt(id: string, commit: string): number | undefined {
+    const known = this.#known(id);
+    const view = known?.view;
+    if (!known || (view?.kind !== 'stack' && view?.kind !== 'none')) return undefined;
+    const rows = view.kind === 'stack' ? view.rows : [view.lone?.row ?? []].flat();
+    const layers = new Set(rows.map((row) => row.number));
+    const at = commit.toLowerCase();
+    // As listed while it's open, and as it was read once it landed.
+    const heads = [...(known.forest?.prs ?? []), ...known.pulls];
+    return heads.find((pr) => layers.has(pr.number) && pr.headOid.toLowerCase() === at)?.number;
+  }
+
+  /**
+   * Reads what GitHub keeps of tab `id`'s stack, whatever its pull request's state, and, with
+   * `again`, reads it and the state of its layers again.
+   */
+  look(id: string, again: boolean): void {
+    const followed = this.#followed.get(id);
+    if (!followed) return;
+    followed.recorded.looked = true;
+    if (again) {
+      const { poller } = followed.recorded;
+      poller?.readAfresh(followed.tab.pull, STACK_RECORD);
+      followed.asked?.poller.readStackLayersAgain(followed.tab.pull);
+    }
+    this.#refresh();
+  }
+
+  /** What's known of tab `id`'s stack: nothing until its account's poller has been got. */
+  #known(
+    id: string,
+  ):
+    | { forest: Forest | undefined; pulls: readonly RecordedPull[]; view: StackView | undefined }
+    | undefined {
     const followed = this.#followed.get(id);
     const tab = followed?.tab;
     const entry = tab?.login === undefined ? undefined : this.#pollers.get(tab.login.toLowerCase());
-    const forest =
-      tab && entry?.kind === 'ready' ? this.#forest(entry.poller, tab.pull.repo) : undefined;
-    const view = followed?.state?.stack;
-    if (!forest || view?.kind !== 'stack') return undefined;
-    const layers = new Set(view.rows.map((row) => row.number));
-    const at = commit.toLowerCase();
-    return forest.prs.find((pr) => layers.has(pr.number) && pr.headOid.toLowerCase() === at)
-      ?.number;
+    if (!tab || entry?.kind !== 'ready') return undefined;
+    const { repo } = tab.pull;
+    const forest = this.#forest(entry.poller, repo);
+    return {
+      forest,
+      pulls: this.#landed(entry.poller, repo, forest)?.pulls ?? [],
+      view: followed?.state?.stack,
+    };
   }
 
   /** Forgets what was kept for an account that was removed, whose poller stopped. */
@@ -360,10 +440,13 @@ export class StackFinder {
     const entry = this.#pollers.get(lower);
     if (entry?.kind === 'ready') entry.unsubscribe();
     this.#pollers.delete(lower);
-    for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked]) {
+    for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked, this.#records]) {
       for (const key of kept.keys()) if (key.startsWith(`${lower}\n`)) kept.delete(key);
     }
     for (const followed of this.#followed.values()) {
+      if (followed.recorded.poller && sameLogin(followed.recorded.poller.login, login)) {
+        followed.recorded.poller = undefined;
+      }
       if (followed.asked && sameLogin(followed.asked.poller.login, login)) {
         followed.asked = undefined;
       }
@@ -419,6 +502,7 @@ export class StackFinder {
     this.#forests.clear();
     this.#overviews.clear();
     this.#overviewsAsked.clear();
+    this.#records.clear();
   }
 
   /** Works every tab's stack out again soon, once for everything that changes meanwhile. */
@@ -468,6 +552,8 @@ export class StackFinder {
       if (!poller) continue;
       const key = forestKey(poller, tab.pull.repo);
       used.add(key);
+      const record = poller.cachedRead(tab.pull, STACK_RECORD);
+      if (record) this.#keepRecord(key, tab.pull.number, record);
       if (!overviewsOn) continue;
       const read = poller.cachedRead(tab.pull, OVERVIEW_REFS);
       const kept = this.#overviews.get(key);
@@ -482,6 +568,8 @@ export class StackFinder {
       const read = poller?.cachedRead(tab.pull, STACK_LAYERS);
       const layers = read?.value;
       const forest = poller ? this.#forest(poller, repo) : undefined;
+      const landed = poller && this.#landed(poller, repo, forest);
+      const wanted = poller !== undefined && this.#wantsRecord(followed, poller, forest);
       const out = viewOf({
         number: tab.pull.number,
         repository: tab.repository,
@@ -495,8 +583,12 @@ export class StackFinder {
             : undefined,
         state: tab.state,
         shown: followed.shown,
+        landed,
+        record: poller && this.#recordOf(followed, poller, wanted, listed?.fetchedAt),
+        stackSize: poller && tab.stackSize,
       });
       followed.shown = out.shown;
+      if (tab.onScreen && out.view.kind === 'stack') followed.seen = true;
       // A run of layers starts where its bottom layer does, as it was made: nothing is set or
       // offered.
       const plan = tab.run
@@ -520,10 +612,12 @@ export class StackFinder {
         followed.sent = sent;
         this.#options.publish(state);
       }
+      this.#readRecord(followed, poller, wanted, forest, out.left);
       this.#read(
         followed,
         poller,
         out.ids,
+        out.view.kind === 'stack',
         list,
         layers,
         listed?.fetchedAt,
@@ -531,7 +625,7 @@ export class StackFinder {
         overviewsOn,
       );
     }
-    for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked]) {
+    for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked, this.#records]) {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
@@ -540,14 +634,16 @@ export class StackFinder {
   /**
    * Has tab `followed`'s poller read the state of the layers whose node IDs are `ids` while it's on
    * screen, and again when a list fetched after it, at `listedAt`, shows a layer at another head
-   * than the state, read at `readAt`, and, while there are overviews (`overviewsOn`), which pull
-   * requests in its repository have one, unless that was read for another layer lately. A tab
-   * whose pull request is no longer in a stack stops reading its layers, and which have one.
+   * than the state, read at `readAt`, and, while it shows a stack (`shows`) and there are overviews
+   * (`overviewsOn`), which pull requests in its repository have one, unless that was read for another
+   * layer lately. A tab whose pull request is no longer in a stack stops reading which have one, and
+   * one whose layers all landed has no state to read.
    */
   #read(
     followed: Followed,
     poller: FinderPoller | undefined,
     ids: readonly string[],
+    shows: boolean,
     list: OpenPullRequestList | undefined,
     layers: StackLayerList | undefined,
     listedAt: number | undefined,
@@ -555,8 +651,9 @@ export class StackFinder {
     overviewsOn: boolean,
   ): void {
     const { tab } = followed;
-    if (ids.length === 0) {
-      this.#forget(followed);
+    if (ids.length === 0) this.#forgetLayers(followed);
+    if (!shows) {
+      this.#forgetOverviews(followed);
       return;
     }
     if (!tab.onScreen || !poller) {
@@ -565,22 +662,31 @@ export class StackFinder {
       return;
     }
     // Another poller reads it now: the one before stops, before this one asks.
-    if (followed.asked && followed.asked.poller !== poller) this.#forget(followed);
+    if (followed.asked && followed.asked.poller !== poller) {
+      this.#forgetLayers(followed);
+      this.#forgetOverviews(followed);
+    }
     const repo = tab.pull.repo;
     const repoKey = forestKey(poller, repo);
     if (overviewsOn && followed.overviews !== poller && this.#overviewsDue(repoKey)) {
       followed.overviews = poller;
       this.#overviewsAsked.set(repoKey, this.#now());
       poller
-        .readCached(tab.pull, OVERVIEW_REFS, (client, known) =>
-          // With the repository's newest read, whichever layer it was made for, so a layer that
-          // reads them for the first time asks GitHub only whether they changed.
-          overviewRefNumbers(client, repo, known ?? this.#overviews.get(repoKey)?.value),
+        .readCached(
+          tab.pull,
+          OVERVIEW_REFS,
+          (client, known) =>
+            // With the repository's newest read, whichever layer it was made for, so a layer that
+            // reads them for the first time asks GitHub only whether they changed.
+            overviewRefNumbers(client, repo, known ?? this.#overviews.get(repoKey)?.value),
+          // A tree of layers that landed is on screen before the open pull requests are listed.
+          list ? 'background' : 'next',
         )
         .catch((error: unknown) => {
           this.#options.log(`reading ${repo.toString()}'s overviews: ${String(error)}`);
         });
     }
+    if (ids.length === 0) return;
     const key = ids.join('\n');
     const asked = followed.asked;
     if (!asked || asked.ids !== key || asked.again) {
@@ -626,11 +732,155 @@ export class StackFinder {
    * requests have an overview, as for a tab that closed or left its stack.
    */
   #forget(followed: Followed): void {
+    this.#forgetLayers(followed);
+    this.#forgetOverviews(followed);
+    followed.recorded.poller?.forgetRead(followed.tab.pull, STACK_RECORD);
+    followed.recorded.poller = undefined;
+  }
+
+  /** Stops tab `followed`'s poller reading its layers' state. */
+  #forgetLayers(followed: Followed): void {
     const asked = followed.asked;
     followed.asked = undefined;
     followed.newer = new Set();
     asked?.poller.forgetStackLayers(followed.tab.pull);
-    this.#forgetOverviews(followed);
+  }
+
+  /** Keeps `record`, read for pull request `number` of the repository kept under `key`. */
+  #keepRecord(key: string, number: number, record: Cached<StackRecord>): void {
+    const records = this.#records.get(key) ?? { reads: new Map(), landed: undefined };
+    this.#records.set(key, records);
+    if (records.reads.get(number)?.value === record.value) return;
+    records.reads.set(number, record);
+    records.landed = undefined;
+  }
+
+  /** What GitHub keeps of `repo`'s stacks, as its tabs read it, worked out again as one is read. */
+  #landed(poller: FinderPoller, repo: RepoRef, forest: Forest | undefined): Landed | undefined {
+    const records = this.#records.get(forestKey(poller, repo));
+    if (!records) return undefined;
+    const trunks = forest?.decides ?? trunksIn(records);
+    if (records.landed?.trunks === trunks || (!forest && records.landed)) {
+      return records.landed.value;
+    }
+    const newest = new Map<number, { pull: RecordedPull; at: number }>();
+    for (const { value, fetchedAt } of records.reads.values()) {
+      for (const pull of value.pulls) {
+        const held = newest.get(pull.number);
+        if (!held || fetchedAt > held.at) newest.set(pull.number, { pull, at: fetchedAt });
+      }
+    }
+    const pulls = [...newest.values()].map(({ pull }) => pull);
+    const value = { pulls, links: recordedLinks(pulls, trunks) };
+    records.landed = { trunks, value };
+    return value;
+  }
+
+  /**
+   * Whether tab `followed` needs what GitHub keeps of its stack: its pull request merged or closed,
+   * or is in a GitHub stack the open pull requests don't have all of, or a layer of its stack sits on
+   * one that landed, or it was on the branch of one; or a feature asked.
+   */
+  #wantsRecord(followed: Followed, poller: FinderPoller, forest: Forest | undefined): boolean {
+    const { tab, recorded, shown } = followed;
+    if (tab.state === 'merged' || tab.state === 'closed' || recorded.looked) return true;
+    if (!forest) return false;
+    const { stacks } = forest;
+    const own = layerOf(stacks, tab.pull.number);
+    if (!own) return tab.state !== undefined && tab.stackSize !== undefined;
+    if (shown?.rows.some(({ row }) => layerOf(stacks, row.number) === undefined)) return true;
+    if (own.nativeStack) {
+      const { stack } = own.nativeStack;
+      const open = Object.values(stacks.layers).flatMap(({ nativeStack }) =>
+        nativeStack?.stack === stack ? [nativeStack.position] : [],
+      );
+      if (Math.max(...open, tab.stackSize ?? 0) > open.length) return true;
+    }
+    const layers = stackOf(stacks, tab.pull.number)?.layers ?? [tab.pull.number];
+    if (layers.some((number) => onLanded(forest, number))) return true;
+    const moves = poller.cachedRead(tab.pull, PUSH_HISTORY)?.value.retargets ?? [];
+    if (moves.length === 0) return false;
+    // Off a branch its stack still has, its root or the branch of one still open, nothing landed.
+    const there = new Set([
+      stackOf(stacks, tab.pull.number)?.root,
+      ...forest.list.pullRequests.map(({ headRefName }) => headRefName),
+    ]);
+    return moves.some(({ from }) => !there.has(from) && !isTrunk(forest.decides, from));
+  }
+
+  /** What was read of tab `followed`'s stack, which it needs as `wanted` says, for its view. */
+  #recordOf(
+    followed: Followed,
+    poller: FinderPoller,
+    wanted: boolean,
+    listedAt: number | undefined,
+  ): ViewInput['record'] {
+    const { pull } = followed.tab;
+    const reads = this.#records.get(forestKey(poller, pull.repo))?.reads;
+    const own = reads?.get(pull.number);
+    // Another layer's read has the whole stack too.
+    const read =
+      own ??
+      [...(reads?.values() ?? [])].find(({ value }) =>
+        value.pulls.some(({ number }) => number === pull.number),
+      );
+    if (read) {
+      const fresh = listedAt === undefined || read.fetchedAt >= listedAt;
+      return { limited: read.value.limited, failed: read.value.failed, fresh };
+    }
+    if (!wanted) return undefined;
+    if (poller.readRetryAt(pull, STACK_RECORD) !== undefined) return 'failed';
+    // A tree that's been on screen stays while it's read, and one of open layers that isn't on screen
+    // shows without it: it's only read there.
+    const { state, onScreen } = followed.tab;
+    const over = state === 'merged' || state === 'closed';
+    return !followed.seen && (over || onScreen) ? 'reading' : undefined;
+  }
+
+  /**
+   * Has tab `followed`'s poller read what GitHub keeps of its stack, when it needs it (`wanted`) and
+   * is on screen, and again once a layer leaves the open pull requests (`left`), which says how it
+   * ended. A stack is found by the trunks `forest` knows.
+   */
+  #readRecord(
+    followed: Followed,
+    poller: FinderPoller | undefined,
+    wanted: boolean,
+    forest: Forest | undefined,
+    left: readonly number[],
+  ): void {
+    const { tab, recorded } = followed;
+    if (!poller || !tab.onScreen) return;
+    if (wanted && recorded.poller !== poller) {
+      recorded.poller = poller;
+      const { repo, number } = tab.pull;
+      const key = forestKey(poller, repo);
+      poller
+        .readCached(
+          tab.pull,
+          STACK_RECORD,
+          (client, _known, aside) =>
+            readStackRecord(
+              client,
+              repo,
+              number,
+              this.#forests.get(key)?.decides ?? NO_TRUNKS,
+              aside,
+            ),
+          // The section holds its place, or an overview names the stack. One that isn't known to be
+          // in a stack waits for what its tab shows.
+          () => (followed.tab.stackSize !== undefined || recorded.looked ? 'foreground' : 'next'),
+        )
+        .catch((error: unknown) => {
+          this.#options.log(`reading ${tab.pull.toString()}'s stack: ${String(error)}`);
+        });
+    }
+    const key = left.join('\n');
+    if (key === recorded.left) return;
+    recorded.left = key;
+    if (left.length > 0 && poller.cachedRead(tab.pull, STACK_RECORD)) {
+      poller.readAfresh(tab.pull, STACK_RECORD);
+    }
   }
 
   /**
@@ -693,17 +943,39 @@ export class StackFinder {
     }
     const merged = more.flatMap((read) => read.merged);
     const prs = stackPullRequests(list, merged);
+    const decides = trunksOf(list, rules);
     const forest = {
       list,
       rules,
       more,
       stacks: stacksOf(list, rules, merged),
       prs,
-      trunks: trunksAmong(trunksOf(list, rules), prs),
+      trunks: trunksAmong(decides, prs),
+      decides,
     };
     this.#forests.set(key, forest);
     return forest;
   }
+}
+
+/**
+ * Whether open layer `number` sits where it does through one that merged: it's linked to one below
+ * it, and sits on a branch, or by its base branch on one from another.
+ */
+function onLanded({ stacks, prs }: Forest, number: number): boolean {
+  const layer = layerOf(stacks, number);
+  if (layer?.rule === undefined) return false;
+  if (layer.parent.kind === 'branch') return true;
+  const { number: below } = layer.parent;
+  return (
+    layer.rule === 'baseBranch' && prs.find((pr) => pr.number === below)?.headRef !== layer.baseRef
+  );
+}
+
+/** The trunks as far as `records` say: the default branch. */
+function trunksIn({ reads }: Records): Trunks {
+  const [first] = reads.values();
+  return { ...NO_TRUNKS, defaultBranch: first?.value.defaultBranch ?? undefined };
 }
 
 /** The key a repository's stacks are kept under, for the account whose poller lists them. */

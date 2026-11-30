@@ -1,0 +1,131 @@
+# The pull requests a layer may have sat on: those from five head branches, newest first, open,
+# merged and closed, and those whose node IDs are $ids. Fewer branches repeat the first.
+query StackRecordBelow(
+  $owner: String!
+  $name: String!
+  $b0: String!
+  $b1: String!
+  $b2: String!
+  $b3: String!
+  $b4: String!
+  $ids: [ID!]!
+) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    b0: pullRequests(headRefName: $b0, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+    b1: pullRequests(headRefName: $b1, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+    b2: pullRequests(headRefName: $b2, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+    b3: pullRequests(headRefName: $b3, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+    b4: pullRequests(headRefName: $b4, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      repository {
+        nameWithOwner
+      }
+    }
+    ...RecordedPullRequest
+  }
+}
+
+# What finding a stack after a merge reads of a pull request. Its moves are every branch it was on
+# before, whether GitHub moved it as that branch was deleted or someone changed its base, and when
+# its own head branch was deleted.
+fragment RecordedPullRequest on PullRequest {
+  id
+  number
+  state
+  isDraft
+  title
+  author {
+    __typename
+    login
+  }
+  createdAt
+  mergedAt
+  closedAt
+  baseRefName
+  baseRefOid
+  baseRef {
+    refUpdateRule {
+      pattern
+    }
+  }
+  headRefName
+  headRefOid
+  isCrossRepository
+  mergeCommit {
+    oid
+    parents(first: 2) {
+      nodes {
+        oid
+      }
+    }
+  }
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+      }
+    }
+  }
+  moves: timelineItems(
+    itemTypes: [
+      AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+      BASE_REF_CHANGED_EVENT
+      HEAD_REF_DELETED_EVENT
+    ]
+    last: 20
+  ) {
+    nodes {
+      __typename
+      ... on AutomaticBaseChangeSucceededEvent {
+        createdAt
+        oldBase
+        newBase
+      }
+      ... on BaseRefChangedEvent {
+        createdAt
+        previousRefName
+        currentRefName
+      }
+      ... on HeadRefDeletedEvent {
+        createdAt
+      }
+    }
+  }
+  stackEntry {
+    position
+    stack {
+      number
+    }
+  }
+}

@@ -97,6 +97,7 @@ function row(number: number, below: number[]): Row {
     author: 'rozed-bot',
     head: `stack/${number}`,
     state: 'open',
+    endedAt: null,
     current: false,
     branch: false,
     on: null,
@@ -162,11 +163,11 @@ afterEach(() => {
 
 describe('- in the file tree', () => {
   it('goes back to the file on screen in the tree for a pull request that isn’t in a stack', () => {
-    const tab = showing(7, { kind: 'none' });
+    const tab = showing(7, { kind: 'none', lone: null });
     goUp();
     expect(tree.goToTree).toHaveBeenCalledWith(tab.id);
     // Nor while Lo is still looking for one.
-    const looking = showing(8, { kind: 'unknown' });
+    const looking = showing(8, { kind: 'unknown', layers: null });
     goUp();
     expect(tree.goToTree).toHaveBeenLastCalledWith(looking.id);
   });

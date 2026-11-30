@@ -290,11 +290,14 @@ export {
 export { RunBar, type RunBarLayer, type RunBarProps } from './RunBar.tsx';
 export {
   STACK_OVERVIEW_KEY,
+  LAYERS_LOST,
+  StackSkeleton,
   StackTree,
   type StackChecks,
   type StackOverview,
   type StackReview,
   type StackRun,
+  type StackSkeletonProps,
   type StackTreeLayer,
   type StackTreeNote,
   type StackTreeOverview,

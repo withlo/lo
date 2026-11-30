@@ -643,6 +643,34 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     local.close();
   });
 
+  it('starts a run where its bottom layer does, below the branch its top layer is on', async () => {
+    const localGit = await testGit(writeStackRemote(folder()));
+    const states: LocalState[] = [];
+    // #B, whose base branch is #A's, with #A.
+    const local = new LocalCopy({
+      git: localGit,
+      repository: { owner: 'rozed-dev', name: 'e2e' },
+      number: STACK_PULLS.b.number,
+      from: STACK_PULLS.root,
+      run: true,
+      changed: (state) => states.push(state),
+      log: () => undefined,
+    });
+    local.want({
+      number: STACK_PULLS.b.number,
+      head: parseOid(STACK_PULLS.b.head),
+      baseBranch: 'stack/a',
+      base: parseOid(STACK_PULLS.a.head),
+    });
+    local.show(STACK_PULLS.b.head);
+    await expect.poll(() => states.at(-1)?.kind, { timeout: 40_000 }).toBe('ready');
+    expect(states.at(-1)).toMatchObject({
+      base: STACK_PULLS.a.head,
+      mergeBase: STACK_PULLS.root,
+    });
+    local.close();
+  });
+
   it('is compared with the commit it was made with from its first ready', async () => {
     const localGit = await testGit(writeStackRemote(folder()));
     const states: LocalState[] = [];

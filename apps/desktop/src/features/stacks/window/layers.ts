@@ -4,7 +4,7 @@
 // next row is the next layer.
 
 import { tabState } from '../../tab/window/shared.ts';
-import type { StackState, StackView } from '../contract.ts';
+import type { Row, StackState, StackView } from '../contract.ts';
 import { main } from './main.ts';
 import type { Choice } from './runs.ts';
 
@@ -59,9 +59,77 @@ export function catchUp(id: string): void {
     .finally(() => asked.delete(id));
 }
 
+/** The rows of `view`'s tree: a stack's, or the one a tree shows when no other can be found. */
+export function rowsOf(view: StackView | undefined): readonly Row[] {
+  if (view?.kind === 'stack') return view.rows;
+  const row = view?.kind === 'none' ? view.lone?.row : undefined;
+  return row ? [row] : [];
+}
+
+/** The tree drawn last: a view of a pull request's tab, its layer, and its stack. */
+interface LastTree {
+  readonly id: string;
+  readonly number: number;
+  readonly view: Extract<StackView, { kind: 'stack' }>;
+}
+
+let last: LastTree | undefined;
+
+/** The tree drawn last, if one was. */
+export function lastTree(): LastTree | undefined {
+  return last;
+}
+
+/** Keeps the tree drawn for view `id`, of layer `number`, as the last. */
+export function keepLastTree(id: string, number: number, view: LastTree['view']): void {
+  last = { id, number, view };
+}
+
+/** Whether `a` and `b` are views of one pull request's tab, whose ids start with the tab's own. */
+export function sameTab(a: string, b: string): boolean {
+  return a !== b && a.split(':', 1)[0] === b.split(':', 1)[0];
+}
+
+/**
+ * `view`, a layer's stack, as layer `number`'s view starts with it until main says its own: the same
+ * rows, with that one on screen. Nothing when it isn't one of them.
+ */
+export function treeFrom(view: LastTree['view'], number: number): StackView | undefined {
+  if (!view.rows.some((row) => row.number === number)) return undefined;
+  const rows = view.rows.map((row) => ({ ...row, current: row.number === number }));
+  // Where a diff starts is the layer's own.
+  return { ...view, rows, notes: view.notes.filter((note) => note.kind !== 'start') };
+}
+
 /** The layers of `view`, by number, in the order the tree lists them and `]s` walks them. */
 export function layersOf(view: StackView | undefined): readonly number[] {
-  return view?.kind === 'stack' ? view.rows.map((row) => row.number) : [];
+  return rowsOf(view).map((row) => row.number);
+}
+
+/** Why a tree shows one layer alone, as `]s` says it. */
+export const OTHERS_LOST = 'The other layers can’t be found';
+
+/** That the search for layers stopped at its limit, after `searched` pull requests. */
+export function limitedText(searched: number): string {
+  return `Only ${searched.toLocaleString('en')} pull requests were searched. Layers may be missing.`;
+}
+
+/** Whether main was asked to read what GitHub keeps of each view's stack. */
+const looked = tabState<boolean>(() => false);
+
+/**
+ * Asks main to read what GitHub keeps of view `id`'s stack, once while the view is open, or again
+ * with `again`, as Try again does.
+ */
+export function look(id: string, again = false): void {
+  if (!again && looked.get(id)) return;
+  looked.set(id, true);
+  main()
+    .look({ id, again })
+    .catch((error: unknown) => {
+      looked.set(id, false);
+      console.error("Lo couldn't read a tab's stack again:", error);
+    });
 }
 
 /**
@@ -80,19 +148,21 @@ export function keyboardLayer(
 
 /**
  * The layer `by` steps from `number` in `view`, the stack it's in: the next one for `]s`, the one
- * before for `[s`. The walk doesn't go round: at either end, or without a stack, it says why not.
+ * before for `[s`. The walk doesn't go round: at either end, or without a stack, it says why not. One
+ * whose overview names a stack (`named`) is in one, though its other layers can't be found.
  */
 export function stepFrom(
   view: StackView | undefined,
   number: number,
   by: 1 | -1,
+  named = false,
 ): { layer: number } | { why: string } {
   switch (view?.kind) {
     case undefined:
     case 'unknown':
       return { why: 'Checking stack…' };
     case 'none':
-      return { why: `#${number} isn’t in a stack` };
+      return { why: named && view.lone ? OTHERS_LOST : `#${number} isn’t in a stack` };
     case 'stack': {
       const layers = layersOf(view);
       const at = layers.indexOf(number);

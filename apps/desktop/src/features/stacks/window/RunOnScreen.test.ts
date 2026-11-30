@@ -14,6 +14,7 @@ function row(number: number, below: number[], head = `stack/${number}`): Row {
     author: 'rozed-bot',
     head,
     state: 'open',
+    endedAt: null,
     current: false,
     branch: false,
     on: null,

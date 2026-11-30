@@ -87,6 +87,7 @@ import {
 import { copyInstallCommand, followSkill, installable, installSkill } from './skill.ts';
 import { keepSinceOnly } from './since.ts';
 import {
+  checkingStack,
   followStackOf,
   hasStackOverview,
   keepStacksOnly,
@@ -326,7 +327,8 @@ function stateNow() {
 function stackOverviewNow(): true | string {
   const tab = activeTab();
   if (tab?.kind !== 'pull') return 'Open a pull request first';
-  return hasStackOverview(tab.id) || 'No stack overview yet';
+  if (hasStackOverview(tab.id)) return true;
+  return checkingStack(tab.id, stackViewOf(tab.id)) ? 'Checking stack…' : 'No stack overview yet';
 }
 
 /**

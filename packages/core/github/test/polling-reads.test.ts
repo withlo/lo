@@ -313,6 +313,26 @@ test('a cached read is refreshed every five minutes and kept across restarts', a
   expect(answers.runs).toBe(3);
 });
 
+test('a cached read that settled isnt refreshed, only read again when it is asked for', async () => {
+  const kind: ReadKind<number> = {
+    ...COUNTED,
+    settled: (value, fetchedAt) => value === 2 && fetchedAt === wall(300),
+  };
+  const t = await Polling.start('cached_read_refresh', recorded());
+  const answers = new Answers();
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), kind, answers.request);
+  await t.run();
+  answers.answer(2);
+  await t.runUntil(300);
+  expect(answers.runs).toBe(2);
+  await t.runUntil(1000);
+  expect(answers.runs).toBe(2);
+  t.poller.readAfresh(pr(1), kind);
+  await t.run();
+  expect(answers.runs).toBe(3);
+});
+
 test('a cached read nothing needs any more is made no more, and its cache stays', async () => {
   const t = await Polling.start('cached_read_refresh', recorded());
   const answers = new Answers();

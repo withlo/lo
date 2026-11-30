@@ -1,0 +1,313 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 326
+    },
+    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4384",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "616"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 3,
+          "limit": 5000,
+          "remaining": 4384,
+          "used": 616,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABS3w6iw",
+            "number": 326,
+            "state": "OPEN",
+            "isDraft": false,
+            "title": "Fixture L: layer c of landed/2",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-30T08:04:45Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "baseRefName": "landed/2/base",
+            "baseRefOid": "3c7461dc48379071201b3efe6d956b393c1c00fe",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "landed/2/c",
+            "headRefOid": "e8debe23bc9aa24bfa9034102dc7416a01113508",
+            "isCrossRepository": false,
+            "mergeCommit": null,
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "e8debe23bc9aa24bfa9034102dc7416a01113508"
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": [
+                {
+                  "__typename": "AutomaticBaseChangeSucceededEvent",
+                  "createdAt": "2026-11-30T08:05:04Z",
+                  "oldBase": "landed/2/b",
+                  "newBase": "landed/2/base"
+                }
+              ]
+            },
+            "stackEntry": {
+              "position": 3,
+              "stack": {
+                "number": 328,
+                "baseRefName": "landed/2/base",
+                "entries": {
+                  "nodes": [
+                    {
+                      "position": 1,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABS3wz7w",
+                        "number": 324,
+                        "state": "MERGED",
+                        "isDraft": false,
+                        "title": "Fixture L: layer a of landed/2",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-30T08:04:37Z",
+                        "mergedAt": "2026-11-30T08:05:01Z",
+                        "closedAt": "2026-11-30T08:05:01Z",
+                        "baseRefName": "landed/2/base",
+                        "baseRefOid": "4bc87281f47234fc959197ed593116d7ddcdb4e8",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "landed/2/a",
+                        "headRefOid": "cdd46e130da500efc6de02cfc621268600b4d192",
+                        "isCrossRepository": false,
+                        "mergeCommit": {
+                          "oid": "226fa82ce83206f4bdb67f69b7c6108318db74c9",
+                          "parents": {
+                            "nodes": [
+                              {
+                                "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                              }
+                            ]
+                          }
+                        },
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "cdd46e130da500efc6de02cfc621268600b4d192"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": []
+                        },
+                        "stackEntry": {
+                          "position": 1,
+                          "stack": {
+                            "number": 328
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "position": 2,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABS3w3Vg",
+                        "number": 325,
+                        "state": "MERGED",
+                        "isDraft": false,
+                        "title": "Fixture L: layer b of landed/2",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-30T08:04:41Z",
+                        "mergedAt": "2026-11-30T08:05:02Z",
+                        "closedAt": "2026-11-30T08:05:02Z",
+                        "baseRefName": "landed/2/a",
+                        "baseRefOid": "cdd46e130da500efc6de02cfc621268600b4d192",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "landed/2/b",
+                        "headRefOid": "be66044f1545c4d4472ea3a6f2bf1846f44a895d",
+                        "isCrossRepository": false,
+                        "mergeCommit": {
+                          "oid": "3c7461dc48379071201b3efe6d956b393c1c00fe",
+                          "parents": {
+                            "nodes": [
+                              {
+                                "oid": "226fa82ce83206f4bdb67f69b7c6108318db74c9"
+                              }
+                            ]
+                          }
+                        },
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "be66044f1545c4d4472ea3a6f2bf1846f44a895d"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": []
+                        },
+                        "stackEntry": {
+                          "position": 2,
+                          "stack": {
+                            "number": 328
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "position": 3,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABS3w6iw",
+                        "number": 326,
+                        "state": "OPEN",
+                        "isDraft": false,
+                        "title": "Fixture L: layer c of landed/2",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-30T08:04:45Z",
+                        "mergedAt": null,
+                        "closedAt": null,
+                        "baseRefName": "landed/2/base",
+                        "baseRefOid": "3c7461dc48379071201b3efe6d956b393c1c00fe",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "landed/2/c",
+                        "headRefOid": "e8debe23bc9aa24bfa9034102dc7416a01113508",
+                        "isCrossRepository": false,
+                        "mergeCommit": null,
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "e8debe23bc9aa24bfa9034102dc7416a01113508"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": [
+                            {
+                              "__typename": "AutomaticBaseChangeSucceededEvent",
+                              "createdAt": "2026-11-30T08:05:04Z",
+                              "oldBase": "landed/2/b",
+                              "newBase": "landed/2/base"
+                            }
+                          ]
+                        },
+                        "stackEntry": {
+                          "position": 3,
+                          "stack": {
+                            "number": 328
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "position": 4,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABS3w9SA",
+                        "number": 327,
+                        "state": "OPEN",
+                        "isDraft": false,
+                        "title": "Fixture L: layer d of landed/2",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-30T08:04:49Z",
+                        "mergedAt": null,
+                        "closedAt": null,
+                        "baseRefName": "landed/2/c",
+                        "baseRefOid": "e8debe23bc9aa24bfa9034102dc7416a01113508",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "landed/2/d",
+                        "headRefOid": "f2baeab94501f3d67cadbc3faaf92f5377941921",
+                        "isCrossRepository": false,
+                        "mergeCommit": null,
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "f2baeab94501f3d67cadbc3faaf92f5377941921"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": []
+                        },
+                        "stackEntry": {
+                          "position": 4,
+                          "stack": {
+                            "number": 328
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABS3w6iw"
+                        },
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABS3w9SA"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

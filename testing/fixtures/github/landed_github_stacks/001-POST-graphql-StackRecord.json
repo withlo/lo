@@ -1,0 +1,226 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 288
+    },
+    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4387",
+      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "613"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 3,
+          "limit": 5000,
+          "remaining": 4387,
+          "used": 613,
+          "resetAt": "2026-11-30T08:30:04Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABQuHuKg",
+            "number": 288,
+            "state": "MERGED",
+            "isDraft": false,
+            "title": "Fixture M11: stack, second layer",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-20T16:52:55Z",
+            "mergedAt": "2026-11-20T17:06:26Z",
+            "closedAt": "2026-11-20T17:06:26Z",
+            "baseRefName": "merge/11/stack-1",
+            "baseRefOid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "merge/11/stack-2",
+            "headRefOid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2",
+            "isCrossRepository": false,
+            "mergeCommit": {
+              "oid": "91f14460bb571e3a2e5720b49273a7d868e13c36",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "80bb4dfc789ec16ea8dd82994972afb68f560947"
+                  },
+                  {
+                    "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                  }
+                ]
+              }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": []
+            },
+            "stackEntry": {
+              "position": 2,
+              "stack": {
+                "number": 299,
+                "baseRefName": "merge/11/base",
+                "entries": {
+                  "nodes": [
+                    {
+                      "position": 1,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABQuHppA",
+                        "number": 287,
+                        "state": "MERGED",
+                        "isDraft": false,
+                        "title": "Fixture M11: stack, first layer",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-20T16:52:50Z",
+                        "mergedAt": "2026-11-20T17:06:25Z",
+                        "closedAt": "2026-11-20T17:06:25Z",
+                        "baseRefName": "merge/11/base",
+                        "baseRefOid": "c2e345128f5746785ff28a62ec3b5b4a4756d2be",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "merge/11/stack-1",
+                        "headRefOid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0",
+                        "isCrossRepository": false,
+                        "mergeCommit": {
+                          "oid": "91f14460bb571e3a2e5720b49273a7d868e13c36",
+                          "parents": {
+                            "nodes": [
+                              {
+                                "oid": "80bb4dfc789ec16ea8dd82994972afb68f560947"
+                              },
+                              {
+                                "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                              }
+                            ]
+                          }
+                        },
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": []
+                        },
+                        "stackEntry": {
+                          "position": 1,
+                          "stack": {
+                            "number": 299
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "position": 2,
+                      "pullRequest": {
+                        "id": "PR_kwDOVleUfc8AAAABQuHuKg",
+                        "number": 288,
+                        "state": "MERGED",
+                        "isDraft": false,
+                        "title": "Fixture M11: stack, second layer",
+                        "author": {
+                          "__typename": "User",
+                          "login": "rozed-bot"
+                        },
+                        "createdAt": "2026-11-20T16:52:55Z",
+                        "mergedAt": "2026-11-20T17:06:26Z",
+                        "closedAt": "2026-11-20T17:06:26Z",
+                        "baseRefName": "merge/11/stack-1",
+                        "baseRefOid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0",
+                        "baseRef": {
+                          "refUpdateRule": null
+                        },
+                        "headRefName": "merge/11/stack-2",
+                        "headRefOid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2",
+                        "isCrossRepository": false,
+                        "mergeCommit": {
+                          "oid": "91f14460bb571e3a2e5720b49273a7d868e13c36",
+                          "parents": {
+                            "nodes": [
+                              {
+                                "oid": "80bb4dfc789ec16ea8dd82994972afb68f560947"
+                              },
+                              {
+                                "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                              }
+                            ]
+                          }
+                        },
+                        "commits": {
+                          "nodes": [
+                            {
+                              "commit": {
+                                "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                              }
+                            }
+                          ]
+                        },
+                        "moves": {
+                          "nodes": []
+                        },
+                        "stackEntry": {
+                          "position": 2,
+                          "stack": {
+                            "number": 299
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABQuHppA"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

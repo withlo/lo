@@ -1,0 +1,304 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordBelow",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "b0": "merge/8/chain-1",
+      "b1": "merge/8/chain-1",
+      "b2": "merge/8/chain-1",
+      "b3": "merge/8/chain-1",
+      "b4": "merge/8/chain-1",
+      "ids": []
+    },
+    "query_sha256": "59f5765281a1000375af77a2f1fe8a2229fdbab215929d51d5d776f3abff8bf6"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4854",
+      "x-ratelimit-reset": "1796031341",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "146"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4854,
+          "used": 146,
+          "resetAt": "2026-11-30T09:35:41Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "b0": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPuet1w",
+                "number": 235,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture M8: chain, bottom layer",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-17T03:59:15Z",
+                "mergedAt": "2026-11-17T04:20:57Z",
+                "closedAt": "2026-11-17T04:20:57Z",
+                "baseRefName": "merge/8/base",
+                "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "merge/8/chain-1",
+                "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                      },
+                      {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b1": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPuet1w",
+                "number": 235,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture M8: chain, bottom layer",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-17T03:59:15Z",
+                "mergedAt": "2026-11-17T04:20:57Z",
+                "closedAt": "2026-11-17T04:20:57Z",
+                "baseRefName": "merge/8/base",
+                "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "merge/8/chain-1",
+                "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                      },
+                      {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b2": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPuet1w",
+                "number": 235,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture M8: chain, bottom layer",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-17T03:59:15Z",
+                "mergedAt": "2026-11-17T04:20:57Z",
+                "closedAt": "2026-11-17T04:20:57Z",
+                "baseRefName": "merge/8/base",
+                "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "merge/8/chain-1",
+                "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                      },
+                      {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b3": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPuet1w",
+                "number": 235,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture M8: chain, bottom layer",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-17T03:59:15Z",
+                "mergedAt": "2026-11-17T04:20:57Z",
+                "closedAt": "2026-11-17T04:20:57Z",
+                "baseRefName": "merge/8/base",
+                "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "merge/8/chain-1",
+                "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                      },
+                      {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b4": {
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPuet1w",
+                "number": 235,
+                "state": "MERGED",
+                "isDraft": false,
+                "title": "Fixture M8: chain, bottom layer",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-17T03:59:15Z",
+                "mergedAt": "2026-11-17T04:20:57Z",
+                "closedAt": "2026-11-17T04:20:57Z",
+                "baseRefName": "merge/8/base",
+                "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "merge/8/chain-1",
+                "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+                "isCrossRepository": false,
+                "mergeCommit": {
+                  "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                      },
+                      {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    ]
+                  }
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          }
+        },
+        "nodes": []
+      }
+    }
+  }
+}

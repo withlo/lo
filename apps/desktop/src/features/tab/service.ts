@@ -39,6 +39,11 @@ export interface PullTabInfo {
   /** Whether the pull request is open, a draft, merged or closed, once GitHub has said. */
   readonly state: PullState | undefined;
   /**
+   * How many layers the GitHub stack it's in has, as GitHub answered when it opened: none for one
+   * in no GitHub stack, and until GitHub has answered since the tab opened.
+   */
+  readonly stackSize?: number | undefined;
+  /**
    * The head on screen, once the tab has been shown and GitHub has said: the head it opened at,
    * until the newer push is loaded.
    */

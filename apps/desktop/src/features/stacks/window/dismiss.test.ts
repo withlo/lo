@@ -78,7 +78,7 @@ it('dismisses an offer for the stack or layer on screen, only while it’s offer
   on.tab = undefined;
   expect(dismissConvert.enabled?.(NONE)).toBe('');
   on.tab = TAB;
-  stacks.set(TAB.id, { kind: 'none' });
+  stacks.set(TAB.id, { kind: 'none', lone: null });
   expect(dismissConvert.enabled?.(NONE)).toBe('');
   expect(dismissStart.enabled?.(NONE)).toBe('');
   stacks.set(TAB.id, {

@@ -1,0 +1,121 @@
+# A pull request and the GitHub stack it's in, with every layer, open, merged or closed
+# (`docs/design.md`, "After a merge"): GitHub keeps a stack's entries once its layers merge. With
+# it, the pull requests that brought in its recent commits, which a layer linked by shared commits
+# still lists once the layer below it merged, and the repository's default branch, which nothing
+# sits on as a layer.
+query StackRecord($owner: String!, $name: String!, $number: Int!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    defaultBranchRef {
+      name
+    }
+    pullRequest(number: $number) {
+      ...RecordedPullRequest
+      broughtBy: commits(last: 20) {
+        nodes {
+          commit {
+            associatedPullRequests(first: 3) {
+              nodes {
+                id
+              }
+            }
+          }
+        }
+      }
+      stackEntry {
+        stack {
+          baseRefName
+          entries(first: 100) {
+            nodes {
+              position
+              pullRequest {
+                ...RecordedPullRequest
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# What finding a stack after a merge reads of a pull request. Its moves are every branch it was on
+# before, whether GitHub moved it as that branch was deleted or someone changed its base, and when
+# its own head branch was deleted.
+fragment RecordedPullRequest on PullRequest {
+  id
+  number
+  state
+  isDraft
+  title
+  author {
+    __typename
+    login
+  }
+  createdAt
+  mergedAt
+  closedAt
+  baseRefName
+  baseRefOid
+  baseRef {
+    refUpdateRule {
+      pattern
+    }
+  }
+  headRefName
+  headRefOid
+  isCrossRepository
+  mergeCommit {
+    oid
+    parents(first: 2) {
+      nodes {
+        oid
+      }
+    }
+  }
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+      }
+    }
+  }
+  moves: timelineItems(
+    itemTypes: [
+      AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+      BASE_REF_CHANGED_EVENT
+      HEAD_REF_DELETED_EVENT
+    ]
+    last: 20
+  ) {
+    nodes {
+      __typename
+      ... on AutomaticBaseChangeSucceededEvent {
+        createdAt
+        oldBase
+        newBase
+      }
+      ... on BaseRefChangedEvent {
+        createdAt
+        previousRefName
+        currentRefName
+      }
+      ... on HeadRefDeletedEvent {
+        createdAt
+      }
+    }
+  }
+  stackEntry {
+    position
+    stack {
+      number
+    }
+  }
+}

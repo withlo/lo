@@ -260,6 +260,8 @@ export interface PullToOpen {
   };
   /** How many files it changes. GitHub lists no more than 3,000 of them. */
   changed_files?: number | undefined;
+  /** The GitHub stack it's in, open, merged or closed: how many layers it has. */
+  stack?: { size: number | undefined } | undefined;
   /** Whether it merged. */
   merged: boolean;
   /**
@@ -289,6 +291,7 @@ export function readPullToOpen(json: unknown): PullToOpen {
   const fork = head.maybeFields('repo');
   const base = pull.fields('base');
   const repo = base.fields('repo');
+  const stack = pull.maybeFields('stack');
   const opened = pull.text('created_at');
   const createdAt = new Date(opened);
   if (Number.isNaN(createdAt.getTime())) {
@@ -312,6 +315,7 @@ export function readPullToOpen(json: unknown): PullToOpen {
       },
     },
     changed_files: pull.maybeInteger('changed_files'),
+    stack: stack && { size: stack.maybeInteger('size') },
     merged: pull.flag('merged'),
     merge_commit_sha: pull.maybeText('merge_commit_sha'),
   };

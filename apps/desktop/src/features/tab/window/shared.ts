@@ -463,6 +463,7 @@ export function rightShown(tab: string): string | undefined {
 export const status = defineSlot<{ tab: PullTab }>('tab.status');
 
 export { withoutBidi } from '../../../ipc/cause.ts';
+export { useHeldAbove } from './heldAbove.ts';
 
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */
 export function usePull(tab: string): PullView | undefined {

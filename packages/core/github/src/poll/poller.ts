@@ -406,14 +406,16 @@ interface Kind {
   name: string;
   watched: readonly string[];
   complete: (value: unknown) => boolean;
+  settled: (value: unknown, fetchedAt: number) => boolean;
 }
 
 function erase<T>(kind: ReadKind<T>): Kind {
-  const { complete } = kind;
+  const { complete, settled } = kind;
   return {
     name: kind.name,
     watched: kind.watched,
     complete: (value) => complete?.(unchecked<T>(value)) ?? true,
+    settled: (value, fetchedAt) => settled?.(unchecked<T>(value), fetchedAt) ?? false,
   };
 }
 
@@ -2373,7 +2375,11 @@ export class Poller {
       let at: number | undefined;
       if (read.value === undefined || read.stamp !== current) {
         at = now;
-      } else if (refreshDetails && read.fetchedAt !== undefined) {
+      } else if (
+        refreshDetails &&
+        read.fetchedAt !== undefined &&
+        !read.kind.settled(read.value, read.fetchedAt)
+      ) {
         at = now + Math.max(config.detailsMaxAge - (wall - read.fetchedAt), 0);
       }
       // A write reads it back a little later.
