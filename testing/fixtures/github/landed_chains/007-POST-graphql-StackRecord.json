@@ -8,26 +8,26 @@
       "name": "e2e",
       "number": 320
     },
-    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4361",
-      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-remaining": "4743",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "639"
+      "x-ratelimit-used": "257"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 3,
+          "cost": 24,
           "limit": 5000,
-          "remaining": 4361,
-          "used": 639,
-          "resetAt": "2026-11-30T08:30:04Z"
+          "remaining": 4743,
+          "used": 257,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",
@@ -69,7 +69,14 @@
               "nodes": [
                 {
                   "commit": {
-                    "oid": "1f850da7237c3e642ab946887e447d636fb3409a"
+                    "oid": "1f850da7237c3e642ab946887e447d636fb3409a",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                        }
+                      ]
+                    }
                   }
                 }
               ]

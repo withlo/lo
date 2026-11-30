@@ -28,6 +28,15 @@ export function chainIn(rows: readonly Row[], a: number, b: number): readonly nu
 }
 
 /**
+ * The layers one diff up to `row` shows, bottom first: from the lowest one of its path it still holds
+ * the commits of.
+ */
+export function heldUpTo(row: Row): readonly number[] {
+  const at = row.path.indexOf(row.from);
+  return at < 0 ? row.path : row.path.slice(at);
+}
+
+/**
  * Where `j` (`by` 1) or `k` (-1) moves `choice`'s end, which is the run's top or its bottom. `j`
  * takes the end up a layer: from the bottom, toward where the run started; from the top, onto the
  * first layer in the tree's order that sits on it, the rest being other branches. `k` takes it

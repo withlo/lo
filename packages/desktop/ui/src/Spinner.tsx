@@ -29,7 +29,16 @@ export function Spinner({ tone }: SpinnerProps) {
 /**
  * Where text goes once it arrives: a bar, its width set by where it sits. Lay skeletons out as the
  * content will be, and put both in one `Swap`, so the content fades in over them in the same box.
+ * A `still` one stands where text would be that couldn't be read: nothing's on its way.
  */
-export function Skeleton({ className = '' }: { className?: string | undefined }) {
-  return <span className={`skeleton ${className}`} aria-hidden="true" />;
+export function Skeleton({
+  className = '',
+  still = false,
+}: {
+  className?: string | undefined;
+  still?: boolean | undefined;
+}) {
+  return (
+    <span className={`${still ? 'skeleton-still' : 'skeleton'} ${className}`} aria-hidden="true" />
+  );
 }

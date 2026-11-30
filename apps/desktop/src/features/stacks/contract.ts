@@ -75,6 +75,9 @@ export type ThreadCount = z.output<typeof threadCount>;
  * - `path`: the layers from the stack's bottom up to it, bottom first, ending with it: a run of
  *   layers that ends at it starts at one of them, and one that starts at it ends at a layer whose
  *   path holds it;
+ * - `from`: the lowest layer of its path one diff up to it can start at: each layer from there up
+ *   holds the commits of the one it's on, as one GitHub rebased once the layer below it merged
+ *   doesn't, and none from outside the stack, as one updated from its base branch since does;
  * - `review`, `checks`, `queue` (its place in the merge queue, from 1): `null` until the layers'
  *   state is read, or when there's none;
  * - `needsRebase`: whether a layer below it was squash-merged, so it still carries that one's
@@ -97,6 +100,7 @@ export const row = z.strictObject({
   branch: z.boolean(),
   on: number.nullable(),
   path: z.array(number),
+  from: number,
   review: review.nullable(),
   checks: checks.nullable(),
   queue: z.number().int().positive().nullable(),
@@ -119,16 +123,17 @@ export type Row = z.output<typeof row>;
  *
  * And what it says of layers that merged or closed, which the window words:
  *
- * - `limited`: the search for them stopped at its limit, after `searched` pull requests, so some may
- *   be missing;
+ * - `limited`: the search for them stopped short, so some may be missing: after `searched` pull
+ *   requests, or `null` for any other of its limits;
  * - `lost`: the layer on screen's overview names a stack, and no other layer of it can be found.
+ *   `merged` is whether the layer on screen merged.
  */
 export const noteKind = z.enum(['github', 'busy', 'merged', 'mergedFailed', 'cycle', 'start']);
 
 export const note = z.discriminatedUnion('kind', [
   z.strictObject({ kind: noteKind, text: z.string() }),
-  z.strictObject({ kind: z.literal('limited'), searched: count }),
-  z.strictObject({ kind: z.literal('lost') }),
+  z.strictObject({ kind: z.literal('limited'), searched: count.nullable() }),
+  z.strictObject({ kind: z.literal('lost'), merged: z.boolean() }),
 ]);
 export type Note = z.output<typeof note>;
 export type NoteKind = Note['kind'];
@@ -145,10 +150,10 @@ export type NoteKind = Note['kind'];
  *   the same when its overview names a stack, or GitHub did (`layers`, as above): its own row, unless
  *   that isn't known, the branch it's on, where its changes start, and why no other layer shows;
  *   `null` unless GitHub was asked what it keeps of its stack;
- * - `stack`: the root branch its bottom layer sits on; where the stack's changes start, as its bottom
- *   layer's own do (`start`): its base branch's tip, or the commit the layer below it left off at, or
- *   for one that merged or closed, the commit GitHub compares it with, `null` when that isn't known,
- *   which the diff of the stack's overview's code starts from; whether every layer is in one GitHub
+ * - `stack`: the root branch its bottom layer sits on; where the stack's changes start (`start`), as
+ *   the lowest layer its top still holds does: its base branch's tip, or the commit the layer below it
+ *   left off at, or for one that merged or closed, the commit GitHub compares it with, `null` when
+ *   that isn't known, which the diff of the stack's overview's code starts from; whether every layer is in one GitHub
  *   stack (`githubStack`), which its head then says; its rows and its notes; `offered`, whether Lo
  *   offers to convert it to a GitHub stack at all, over its tree or in its merge panel:
  *   `stacks.offerConvert` on, and the offer not dismissed for one of its layers; and `callout`, the
@@ -445,3 +450,29 @@ export const contract = defineContract('stacks', {
     conversion,
   },
 });
+
+/**
+ * Which order puts the branch a stack overview's writer goes up first: lower layers first at the
+ * first place two paths differ, and of two where one goes on from the other, the longer.
+ */
+function writersOrder(a: readonly number[], b: readonly number[]): number {
+  for (let at = 0; at < Math.min(a.length, b.length); at++) {
+    const [x, y] = [a[at] ?? 0, b[at] ?? 0];
+    if (x !== y) return x - y;
+  }
+  return b.length - a.length;
+}
+
+/**
+ * The one of `layers`, a stack's, the branch its overview's writer goes up ends at: through the
+ * lowest-numbered layer wherever more than one sits on another, to the top.
+ */
+export function writersTop<T extends { readonly path: readonly number[] }>(
+  layers: readonly T[],
+): T | undefined {
+  let first: T | undefined;
+  for (const layer of layers) {
+    if (!first || writersOrder(layer.path, first.path) < 0) first = layer;
+  }
+  return first;
+}

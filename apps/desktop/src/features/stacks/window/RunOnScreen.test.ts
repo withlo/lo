@@ -20,6 +20,7 @@ function row(number: number, below: number[], head = `stack/${number}`): Row {
     branch: false,
     on: null,
     path: [...below, number],
+    from: below[0] ?? number,
     review: null,
     checks: null,
     queue: null,

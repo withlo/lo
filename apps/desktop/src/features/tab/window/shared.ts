@@ -6,7 +6,7 @@
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
-import { createElement, useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { createElement, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useStore } from 'zustand';
 
 import { defineSlot } from '../../../window/slots.tsx';
@@ -469,18 +469,57 @@ export { withoutBidi } from '../../../ipc/cause.ts';
  * Holds what's under `came` in its left panel as `came` takes its place there, while `holds`: asked
  * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
  * takes its place as it would have. It ends as `came` goes.
+ *
+ * `top` is what `came` shows first. When `grows` says something came above what it was, what's under
+ * `came` is held too, and its rows, in `rows`, its scroller, where they don't all fit.
  */
 export function useHeldAbove(
   came: RefObject<HTMLElement | null>,
   there: boolean,
   holds: () => boolean,
+  {
+    top,
+    grows,
+    rows,
+  }: {
+    top: string;
+    grows: (before: string) => boolean;
+    rows: (came: HTMLElement) => HTMLElement | null;
+  },
 ): void {
+  const stop = useRef<(() => void) | undefined>(undefined);
+  const drawn = useRef({ top, height: 0, rows: 0 });
   useLayoutEffect(() => {
     const element = came.current;
-    if (!there || !element || !holds()) return undefined;
-    return holdAbove(element);
+    if (!there || !element) return undefined;
+    if (holds()) stop.current = holdAbove(element);
+    /** How tall it and its rows are, as they're drawn. */
+    const measure = () => {
+      drawn.current.height = element.getBoundingClientRect().height;
+      drawn.current.rows = rows(element)?.scrollHeight ?? 0;
+    };
+    measure();
+    const sized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    sized?.observe(element);
+    return () => {
+      sized?.disconnect();
+      stop.current?.();
+      stop.current = undefined;
+    };
     // Only as it comes: what it holds is for its own height to say.
   }, [came, there]);
+  useLayoutEffect(() => {
+    const before = { ...drawn.current };
+    const element = came.current;
+    drawn.current.top = top;
+    if (!element || before.top === top || before.height === 0 || !grows(before.top)) return;
+    if (stop.current === undefined) stop.current = holdAbove(element, before.height);
+    const list = rows(element);
+    const grew = element.getBoundingClientRect().height - before.height;
+    const inside = (list?.scrollHeight ?? 0) - before.rows;
+    if (list && inside > grew) list.scrollTop += inside - Math.max(0, grew);
+    // Only as what it shows first changes.
+  }, [came, top]);
 }
 
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */

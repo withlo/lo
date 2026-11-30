@@ -119,6 +119,7 @@ describe("a tab's stack", () => {
       branch: false,
       on: null,
       path: [2],
+      from: 2,
       review: null,
       checks: null,
       queue: null,
@@ -187,6 +188,7 @@ describe("a tab's stack", () => {
       shown: undefined,
       ids: [],
       left: [],
+      pushed: [],
     });
     const gh = await recorded('stacks_gh_stack', new RepoRef('github', 'gh-stack'));
     const [first] = gh.list.pullRequests;
@@ -196,6 +198,7 @@ describe("a tab's stack", () => {
       shown: undefined,
       ids: [],
       left: [],
+      pushed: [],
     });
   });
 
@@ -206,6 +209,7 @@ describe("a tab's stack", () => {
       shown: undefined,
       ids: [],
       left: [],
+      pushed: [],
     });
   });
 
@@ -667,6 +671,14 @@ describe('a stack that landed', () => {
       '#326 open',
       '#327 open current',
     ]);
+    // Once it couldn't be read, it says so, whether or not the open ones ever are.
+    for (const record of ['failed', { limited: null, failed: 'Refused', fresh: true }] as const) {
+      const failed = viewOf(input(found, 900, { ...early, state: 'merged', stackSize: 4, record }));
+      expect(failed.view).toMatchObject({
+        kind: 'none',
+        lone: { layers: 4, notes: [{ kind: 'mergedFailed' }] },
+      });
+    }
     // A chain is told from its trunks, which the rulesets decide too.
     const chain = await recordOf('landed_chains', 331);
     const waits = viewOf(input(found, 331, { ...early, state: 'merged', ...landedOf(chain) }));
@@ -696,6 +708,12 @@ describe('a stack that landed', () => {
     );
     expect(stood(view)).toEqual(['#324 merged', '#325 merged', '#326 open current', '#327 open']);
     expect(view).toMatchObject({ root: 'landed/2/base', githubStack: true });
+    // GitHub rebased #326 as #325 merged, so one diff up to it goes no lower, and the stack's starts
+    // there.
+    expect(rowsOf(view).map((row) => row.from)).toEqual([324, 324, 326, 326]);
+    expect(view).toMatchObject({
+      start: record.pulls.find((each) => each.number === 326)?.baseOid,
+    });
     // Only the open layers' state is read.
     expect(ids).toEqual(['PR_326', 'PR_327']);
     const merged = viewOf(
@@ -707,6 +725,70 @@ describe('a stack that landed', () => {
       '#326 open',
       '#327 open',
     ]);
+  });
+
+  it('is its open layers while what landed is read, or can’t be', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    for (const record of ['reading', 'waiting', 'failed'] as const) {
+      expect(brief(viewOf(input(found, 4, { record })).view)).toEqual([
+        '#2',
+        '#3',
+        '#4 current',
+        '#6',
+        '#5 branch on #3',
+      ]);
+    }
+    // GitHub said it has more than are open: it holds their place, unless GitHub can't be asked.
+    expect(viewOf(input(found, 7, { stackSize: 4, record: 'reading' })).view).toEqual({
+      kind: 'unknown',
+      layers: 4,
+    });
+    const waiting = viewOf(input(found, 7, { stackSize: 4, record: 'waiting' }));
+    expect(brief(waiting.view)).toEqual(['#7 current', '#8']);
+    // One with no open layer but its own may be in a stack yet.
+    for (const record of ['reading', 'waiting'] as const) {
+      expect(viewOf(input(found, 19, { record })).view).toEqual({ kind: 'unknown', layers: null });
+    }
+  });
+
+  it('reads a layer that closed again once it was seen open since, and goes by the new read', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const record = await recordOf('landed_github_stacks', 75);
+    const links = new Map([[75, 74]]);
+    const early = { forest: undefined, list: undefined, layers: undefined };
+    const first = viewOf(input(found, 75, { ...early, ...landedOf(record) }));
+    const rows = first.shown?.rows.map((each) =>
+      each.row.number === 74
+        ? { ...each, listedAt: 100, row: { ...each.row, state: 'open' as const, endedAt: null } }
+        : each,
+    );
+    const readAt = (time: number) =>
+      viewOf(
+        input(found, 75, {
+          state: 'closed',
+          shown: { root: 'e4/queued', rows: rows ?? [] },
+          landed: { pulls: record.pulls, links, readAt: new Map([[74, time]]) },
+          record: { limited: null, failed: null, fresh: false },
+        }),
+      );
+    // Read before it was listed as open, what it says of it is old.
+    expect(readAt(50).left).toEqual([74]);
+    expect(readAt(150).left).toEqual([]);
+    expect(stood(readAt(150).view)[0]).toBe('#74 closed');
+  });
+
+  it('says which of its open layers were pushed to since it was read', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const record = await recordOf('landed_github_stacks', 326);
+    const read = record.pulls.find((each) => each.number === 326);
+    if (!read) throw new Error('#326 wasn’t recorded');
+    const list = changePull(found.list, 8, (pr) => ({ ...pr, headRefOid: 'e'.repeat(40) }));
+    const landed = { pulls: [{ ...read, number: 8 }], links: new Map() };
+    const of = (fresh: boolean) =>
+      viewOf(input(found, 7, { list, landed, record: { limited: null, failed: null, fresh } }));
+    expect(of(false).pushed).toEqual([`8:${'e'.repeat(40)}`]);
+    // The list is the older of the two.
+    expect(of(true).pushed).toEqual([]);
   });
 
   it('holds the place of one GitHub named while it’s read, and says when it couldn’t be', async () => {
@@ -743,10 +825,19 @@ describe('a stack that landed', () => {
         root: 'landed/3/base',
         row: { number: 329, state: 'merged', current: true },
         layers: null,
-        notes: [{ kind: 'lost' }],
+        notes: [{ kind: 'lost', merged: true }],
       },
     });
-    const limited = { ...alone, record: { limited: true, failed: null, fresh: true } };
+    // One that's open, or closed, says nothing of a merge.
+    for (const state of ['open', 'closed'] as const) {
+      expect(viewOf(input(found, 329, { ...alone, state })).view).toMatchObject({
+        lone: { notes: [{ kind: 'lost', merged: false }] },
+      });
+    }
+    const limited = {
+      ...alone,
+      record: { limited: 'searched' as const, failed: null, fresh: true },
+    };
     expect(viewOf(input(found, 329, limited)).view).toMatchObject({
       lone: { notes: [{ kind: 'limited', searched: 300 }] },
     });
@@ -762,10 +853,16 @@ describe('a stack that landed', () => {
         input(found, 331, {
           state: 'merged',
           ...landedOf(record),
-          record: { limited: false, failed: null, fresh: true, ...read },
+          record: { limited: null, failed: null, fresh: true, ...read },
         }),
       ).view;
-    expect(of({ limited: true })).toMatchObject({ notes: [{ kind: 'limited', searched: 300 }] });
+    expect(of({ limited: 'searched' })).toMatchObject({
+      notes: [{ kind: 'limited', searched: 300 }],
+    });
+    // Short of any other of its limits, it wasn't after so many pull requests.
+    expect(of({ limited: 'layers' })).toMatchObject({
+      notes: [{ kind: 'limited', searched: null }],
+    });
     expect(of({ failed: 'GitHub answered 502' })).toMatchObject({
       notes: [{ kind: 'mergedFailed', text: 'Couldn’t check merged pull requests' }],
     });

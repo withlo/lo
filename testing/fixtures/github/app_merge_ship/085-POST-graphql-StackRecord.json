@@ -1,0 +1,134 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 264
+    },
+    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4520",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "480"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 24,
+          "limit": 5000,
+          "remaining": 4520,
+          "used": 480,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABQlM5Fg",
+            "number": 264,
+            "state": "MERGED",
+            "isDraft": false,
+            "title": "Fixture M10: squash and merge",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-20T04:26:03Z",
+            "mergedAt": "2026-11-20T04:38:31Z",
+            "closedAt": "2026-11-20T04:38:31Z",
+            "baseRefName": "merge/10/base",
+            "baseRefOid": "ccfd467435ee45ebb4043a2d58e8b7026ad38f7e",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "merge/10/squash",
+            "headRefOid": "a1611c5f377f2ea7e093707165eef8710ddf0706",
+            "isCrossRepository": false,
+            "mergeCommit": {
+              "oid": "7a5c17c43758e27b7d3af117909a56ceed9fbecf",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "ccfd467435ee45ebb4043a2d58e8b7026ad38f7e"
+                  },
+                  {
+                    "oid": "a1611c5f377f2ea7e093707165eef8710ddf0706"
+                  }
+                ]
+              }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "f214a359f6999c85ff2491d741aea3296ed3d8d4",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "ccfd467435ee45ebb4043a2d58e8b7026ad38f7e"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "a1611c5f377f2ea7e093707165eef8710ddf0706",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "f214a359f6999c85ff2491d741aea3296ed3d8d4"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": []
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABQlM5Fg"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABQlM5Fg"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

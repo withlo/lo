@@ -1,0 +1,332 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordAbove",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "merge/8/chain-1",
+      "onBranch": true,
+      "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-17T04:20:57Z updated:>=2026-11-17T04:20:52Z -closed:<2026-11-17T04:20:52Z sort:created-desc",
+      "searched": true,
+      "first": 25,
+      "after": null
+    },
+    "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4630",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "370"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 2,
+          "limit": 5000,
+          "remaining": 4630,
+          "used": 370,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "pullRequests": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        "search": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjY="
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABPuexVw",
+              "number": 236,
+              "state": "OPEN",
+              "isDraft": false,
+              "title": "Fixture M8: chain, top layer",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-17T03:59:20Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "merge/8/base",
+              "baseRefOid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "merge/8/chain-2",
+              "headRefOid": "e6ce3d710f1951f48db99a5b5fd30b7008ec5b83",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "e6ce3d710f1951f48db99a5b5fd30b7008ec5b83"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-17T04:21:03Z",
+                    "previousRefName": "merge/8/chain-1",
+                    "currentRefName": "merge/8/base"
+                  }
+                ]
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABPuet1w",
+              "number": 235,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture M8: chain, bottom layer",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-17T03:59:15Z",
+              "mergedAt": "2026-11-17T04:20:57Z",
+              "closedAt": "2026-11-17T04:20:57Z",
+              "baseRefName": "merge/8/base",
+              "baseRefOid": "7f20800f78b5c53039267dcb39644f7127663085",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "merge/8/chain-1",
+              "headRefOid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "bd1c925e59906ea79ecb0c1f8c2d75185c892262"
+                    },
+                    {
+                      "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABPuejbA",
+              "number": 230,
+              "state": "OPEN",
+              "isDraft": true,
+              "title": "Fixture M8: a draft",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-17T03:59:01Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "merge/8/base",
+              "baseRefOid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "merge/8/draft",
+              "headRefOid": "b03c667fb31f5397e14278daac2580f824c998da",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "b03c667fb31f5397e14278daac2580f824c998da"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-17T04:02:04Z",
+                    "previousRefName": "merge/8/base",
+                    "currentRefName": "merge/8/chain-1"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-17T04:21:00Z",
+                    "previousRefName": "merge/8/chain-1",
+                    "currentRefName": "merge/8/base"
+                  }
+                ]
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABPueNWg",
+              "number": 219,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture M7: its head moves",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-17T03:58:33Z",
+              "mergedAt": "2026-11-17T04:28:25Z",
+              "closedAt": "2026-11-17T04:28:25Z",
+              "baseRefName": "merge/7/base",
+              "baseRefOid": "b78a180c111f8d3000995c5ab428b5442a668c7b",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "merge/7/moved",
+              "headRefOid": "4ac448df999e9cac7bc3a2c7d6d30fed9c828814",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "d888cc891c56d6a36ca13115a322c2824f7ff313",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e6f7c89f8934dc440043fbac81b00751a592295d"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "4ac448df999e9cac7bc3a2c7d6d30fed9c828814"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABPudziA",
+              "number": 212,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture M7: rebase and merge",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-17T03:57:59Z",
+              "mergedAt": "2026-11-17T04:20:59Z",
+              "closedAt": "2026-11-17T04:20:59Z",
+              "baseRefName": "merge/7/base",
+              "baseRefOid": "b78a180c111f8d3000995c5ab428b5442a668c7b",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "merge/7/rebase",
+              "headRefOid": "f13e2de27c1d600259de90ebb228579c86c3f5ef",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "e6f7c89f8934dc440043fbac81b00751a592295d",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "e979a549eeb639b8a441112f46bf0511aafc49a1"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "bf25b993bdf685b8f9f5c05bfc99969c581d81e7"
+                    }
+                  },
+                  {
+                    "commit": {
+                      "oid": "f13e2de27c1d600259de90ebb228579c86c3f5ef"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABNeGO7Q",
+              "number": 23,
+              "state": "OPEN",
+              "isDraft": false,
+              "title": "E11: review writes",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-07T05:58:18Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "e11/base",
+              "baseRefOid": "5055651e117287d286d48a0eb3fa757ca359715f",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "e11/writes",
+              "headRefOid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -6,19 +6,22 @@
 // of their keys. Nothing shows while there's no stack. One GitHub has already named, with how many
 // layers it has, holds its place while they're read; nothing holds any other's. One found once the
 // files of a pull request that merged or closed are drawn comes above them with the panel's scroll
-// held, so no file moves. And where the pull request's overview names a stack and no other layer can
+// held, so no file moves, as what comes above a tree's rows does: the stack overview's row, and layers
+// that landed. And where the pull request's overview names a stack and no other layer can
 // be found, the tree shows the layer alone, so the stack's overview keeps its row.
 
 import {
   ago,
   Button,
+  handOffFocus,
   HintButton,
   Icon,
   Key,
-  LAYERS_LOST,
+  layersLost,
   Offer as OfferLine,
   Problem,
   STACK_OVERVIEW_KEY,
+  STACK_ROWS,
   StackSkeleton,
   StackTree,
   Swap,
@@ -201,6 +204,9 @@ function Selecting({
   );
 }
 
+/** What marks the stack's section, with its view's id. */
+const SECTION = 'data-lo-stack';
+
 /** A note main sent, as the tree of view `id` draws it: one that says what failed is a problem. */
 function noteOf(id: string, note: Note, index: number): StackTreeNote {
   const key = `${note.kind}-${index}`;
@@ -208,7 +214,7 @@ function noteOf(id: string, note: Note, index: number): StackTreeNote {
     case 'limited':
       return { key, text: limitedText(note.searched) };
     case 'lost':
-      return { key, text: LAYERS_LOST };
+      return { key, text: layersLost(note.merged) };
     case 'mergedFailed':
       return { key, bare: true, text: <Failed id={id} title={note.text} /> };
     case 'github':
@@ -223,14 +229,29 @@ function noteOf(id: string, note: Note, index: number): StackTreeNote {
   }
 }
 
-/** That merged pull requests couldn't be looked up for view `id`, with Try again. */
+/**
+ * That merged pull requests couldn't be looked up for view `id`, with Try again. Going with focus in
+ * it, as its stack is read, it gives the tree focus, or the section until there's a tree.
+ */
 function Failed({ id, title }: { id: string; title: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const leaving = box.current;
+    const section = leaving?.closest<HTMLElement>(`[${SECTION}]`);
+    return () =>
+      handOffFocus([leaving], () => [
+        section?.querySelector<HTMLElement>('[role="tree"]'),
+        section,
+      ]);
+  }, []);
   return (
-    <Problem
-      layout="inline"
-      title={withoutBidi(title)}
-      action={{ label: 'Try again', onClick: () => look(id, true) }}
-    />
+    <div ref={box}>
+      <Problem
+        layout="inline"
+        title={withoutBidi(title)}
+        action={{ label: 'Try again', onClick: () => look(id, true) }}
+      />
+    </div>
   );
 }
 
@@ -310,6 +331,26 @@ const NO_ROWS: readonly Row[] = [];
 /** Whether the files beside `box`, in its panel, have a row drawn. */
 function filesDrawnBeside(box: HTMLElement | null): boolean {
   return box?.parentElement?.querySelector('[data-lo-scope="tree"] [role="treeitem"]') != null;
+}
+
+/** What the section shows first: the stack overview's row, and its first layer. */
+export function topOf(overview: boolean, rows: readonly Row[]): string {
+  return `${overview ? 'overview' : ''} ${rows[0]?.number ?? ''}`;
+}
+
+/**
+ * Whether something came above what the section showed first, `before`, which it still shows: the
+ * stack overview's row, or layers under the one that was first.
+ */
+export function grewAtTop(before: string, overview: boolean, rows: readonly Row[]): boolean {
+  const [had, first] = before.split(' ', 2);
+  if (had === '' && overview) return true;
+  return rows.findIndex((row) => String(row.number) === first) > 0;
+}
+
+/** The scroller of the rows `box` draws. */
+function rowsIn(box: HTMLElement): HTMLElement | null {
+  return box.querySelector<HTMLElement>(`[${STACK_ROWS}]`);
 }
 
 /**
@@ -443,6 +484,10 @@ export function Stack({ tab }: { tab: PullTab }) {
       element.current = tree;
       stop.current?.();
       stop.current = tree ? setScopeSource(tree, { target: () => stackTarget(tab) }) : undefined;
+      // The section held focus until there was a tree.
+      if (tree && document.activeElement === tree.closest(`[${SECTION}]`)) {
+        tree.focus({ preventScroll: true });
+      }
       take();
     },
     [tab, take],
@@ -458,12 +503,22 @@ export function Stack({ tab }: { tab: PullTab }) {
   // Found once the files are drawn, a stack that landed comes above them, held out of sight.
   const box = useRef<HTMLDivElement>(null);
   const [drewFirst] = useState(section !== undefined);
-  useHeldAbove(box, section !== undefined, () => {
-    const state = pullOf(tab.id)?.header?.state;
-    return (
-      !drewFirst && (state === 'merged' || state === 'closed') && filesDrawnBeside(box.current)
-    );
-  });
+  useHeldAbove(
+    box,
+    section !== undefined,
+    () => {
+      const state = pullOf(tab.id)?.header?.state;
+      const landed = state === 'merged' || state === 'closed';
+      // Of an open one, only what landed is found late, and makes a stack of it.
+      const alone = rows.length > 1 && rows.filter((row) => row.endedAt === null).length < 2;
+      return !drewFirst && (landed || alone) && filesDrawnBeside(box.current);
+    },
+    {
+      top: topOf(hasOverview, rows),
+      grows: (before) => grewAtTop(before, hasOverview, rows) && filesDrawnBeside(box.current),
+      rows: rowsIn,
+    },
+  );
 
   if (!section) return null;
   const actions = (
@@ -475,7 +530,7 @@ export function Stack({ tab }: { tab: PullTab }) {
   if (section.kind === 'held') {
     const { layers, failed } = section;
     return (
-      <div ref={box} className={BOX} data-lo-stack={tab.id}>
+      <div ref={box} className={BOX} {...{ [SECTION]: tab.id }}>
         <Swap id="held" className="flex min-h-0 flex-col">
           <StackSkeleton
             layers={layers}
@@ -529,7 +584,7 @@ export function Stack({ tab }: { tab: PullTab }) {
     <Offer line={stack.callout} tab={tab} />
   );
   return (
-    <div ref={box} className={BOX} data-lo-stack={tab.id}>
+    <div ref={box} className={BOX} {...{ [SECTION]: tab.id }}>
       <Swap id="tree" className="flex min-h-0 flex-col">
         <StackTree
           layers={rows.map((row) => {

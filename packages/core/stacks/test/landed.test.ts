@@ -7,7 +7,13 @@
 import type { RecordedPull } from '@lo/github';
 import { expect, test } from 'vitest';
 
-import { holds, recordedLinks, wholeStack, type KeptLayer } from '../src/landed.ts';
+import {
+  broughtUpToDate,
+  holds,
+  recordedLinks,
+  wholeStack,
+  type KeptLayer,
+} from '../src/landed.ts';
 import { findStacks, type Stacks } from '../src/stacks.ts';
 import { NO_TRUNKS, type Trunks } from '../src/trunks.ts';
 import { pr } from './support.ts';
@@ -25,6 +31,7 @@ function pull(number: number, base: string, head: string, more: Partial<Recorded
     state: 'open',
     title: `#${number}`,
     author: 'rozed-bot',
+    authorType: 'User',
     createdAt: number * MINUTE,
     endedAt: null,
     base,
@@ -265,4 +272,28 @@ test('one diff can show a layer that holds one of the commits of the one below',
   // GitHub listed only the newest of its commits.
   const many = Array.from({ length: 20 }, (_, index) => `b-${index}`);
   expect(holds(pull(2, 'main', 'b', { commits: many }), a)).toBe(true);
+});
+
+test('one over a layer whose head is in its base branch holds it, unless it was rebased since', () => {
+  const a = merged(pull(1, 'main', 'a', { headInBase: true }), 10);
+  // What its commits sit on isn't known.
+  expect(holds(pull(2, 'main', 'b'), a)).toBe(true);
+  expect(holds(pull(2, 'main', 'b', { roots: ['a-head'] }), a)).toBe(true);
+  expect(holds(pull(2, 'main', 'b', { roots: ['main-later'] }), a)).toBe(false);
+});
+
+test('a layer brought up to date from its base branch has what no layer below it does', () => {
+  const a = merged(pull(1, 'main', 'a', { roots: ['main-tip'] }), 10);
+  const b = pull(2, 'main', 'b', { commits: ['a-head', 'b-head'], roots: ['main-tip'] });
+  expect(broughtUpToDate(b, [a])).toBe(false);
+  expect(broughtUpToDate({ ...b, roots: ['main-tip', 'main-later'] }, [a])).toBe(true);
+  // The layer below was too, before it merged.
+  const later = { ...a, roots: ['main-tip', 'main-later'] };
+  expect(broughtUpToDate({ ...b, roots: ['main-tip', 'main-later'] }, [later])).toBe(false);
+  // One on two layers, the upper of which lists only its own commits.
+  const c = pull(3, 'b', 'c', { roots: ['main-tip'], commits: ['a-head', 'b-head', 'c-head'] });
+  expect(broughtUpToDate(c, [a, pull(2, 'a', 'b', { roots: ['a-head'] })])).toBe(false);
+  // It isn't known of a layer whose commits weren't all read.
+  expect(broughtUpToDate({ ...b, roots: ['main-later'] }, [pull(1, 'main', 'a')])).toBe(false);
+  expect(broughtUpToDate(pull(2, 'main', 'b'), [a])).toBe(false);
 });

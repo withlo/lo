@@ -20,26 +20,31 @@ query StackRecordBelow(
   repository(owner: $owner, name: $name) {
     nameWithOwner
     b0: pullRequests(headRefName: $b0, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
     }
     b1: pullRequests(headRefName: $b1, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
     }
     b2: pullRequests(headRefName: $b2, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
     }
     b3: pullRequests(headRefName: $b3, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
     }
     b4: pullRequests(headRefName: $b4, orderBy: { field: CREATED_AT, direction: DESC }, first: 5) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -53,6 +58,7 @@ query StackRecordBelow(
       }
     }
     ...RecordedPullRequest
+    ...RecordedParents
   }
 }
 
@@ -126,6 +132,24 @@ fragment RecordedPullRequest on PullRequest {
     position
     stack {
       number
+    }
+  }
+}
+
+# The commits of a pull request, with those they sit on, which say whether it still sits on the layer
+# below it, and whether it was updated from anything else since. It's read for the layers found, not
+# for every pull request looked through.
+fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
     }
   }
 }

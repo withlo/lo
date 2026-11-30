@@ -85,12 +85,20 @@ export interface StackTreeLayer {
   run?: StackRun | undefined;
 }
 
-/** Why a stack's tree, and its overview's Layers, show one layer alone. */
-export const LAYERS_LOST =
-  'The other layers can’t be found. Their branches changed before they merged.';
+/**
+ * Why a stack's tree, and its overview's Layers, show one layer alone, which `merged`, or is open or
+ * closed.
+ */
+export function layersLost(merged: boolean): string {
+  const lost = 'The other layers can’t be found.';
+  return merged ? `${lost} Their branches changed before they merged.` : lost;
+}
 
 /** The key of the stack overview's row, which no layer's key is: layers are keyed by number. */
 export const STACK_OVERVIEW_KEY = 'overview';
+
+/** What marks the scroller of a stack's rows, or of the skeletons that hold their place. */
+export const STACK_ROWS = 'data-stack-rows';
 
 /**
  * The stack's own overview, as its row at the top of the tree shows it: whether it's on screen, in
@@ -696,6 +704,7 @@ export function StackSkeleton({
   className = '',
 }: StackSkeletonProps) {
   const waited = useWaited();
+  const still = status === undefined;
   const rows = (
     <>
       <div className="flex h-row-h items-center px-8 text-fg-muted text-small">{status}</div>
@@ -704,10 +713,10 @@ export function StackSkeleton({
           <span className={rail({ last: index === layers - 1, ball: 'held' })} />
           <div className="min-w-0">
             <div className="flex h-1lh items-center text-ui-medium">
-              <Skeleton className="stack-title-wait" />
+              <Skeleton still={still} className="stack-title-wait" />
             </div>
             <div className="mt-2 flex stack-meta-wait items-center text-micro">
-              <Skeleton className="stack-meta-bar-wait" />
+              <Skeleton still={still} className="stack-meta-bar-wait" />
             </div>
           </div>
         </div>
@@ -717,23 +726,25 @@ export function StackSkeleton({
   return (
     <section aria-label="Stack" className={`flex min-h-0 flex-col bg-bg-chrome ${className}`}>
       <Head
-        text={waited && <Skeleton className="ms-auto stack-head-wait max-w-full" />}
+        text={
+          (waited || still) && (
+            <Skeleton still={still} className="ms-auto stack-head-wait max-w-full" />
+          )
+        }
         actions={actions}
       />
-      <div className="min-h-0 overflow-auto px-6 pb-6">
-        <Collapse open={overview !== undefined}>
-          {overview !== undefined && (
-            <button
-              type="button"
-              aria-current={overview.shown ? 'true' : undefined}
-              className={`w-full ${overviewRow({ shown: overview.shown, focused: false })}`}
-              onClick={onShowOverview}
-            >
-              <OverviewWords shown={overview.shown} />
-            </button>
-          )}
-        </Collapse>
-        {status === undefined ? (
+      <div className="min-h-0 overflow-auto px-6 pb-6" {...{ [STACK_ROWS]: '' }}>
+        {overview !== undefined && (
+          <button
+            type="button"
+            aria-current={overview.shown ? 'true' : undefined}
+            className={`w-full ${overviewRow({ shown: overview.shown, focused: false })}`}
+            onClick={onShowOverview}
+          >
+            <OverviewWords shown={overview.shown} />
+          </button>
+        )}
+        {still ? (
           <div aria-hidden="true">{rows}</div>
         ) : (
           <Skeletons status={status} holds>
@@ -856,19 +867,18 @@ export function StackTree({
         aria-multiselectable={banded ? true : undefined}
         aria-activedescendant={onKeyboard}
         className={`group/tree relative min-h-0 overflow-auto px-6 pb-6 outline-none ${className}`}
+        {...{ [STACK_ROWS]: '' }}
         {...rest}
       >
-        <Collapse open={overview !== undefined}>
-          {overview !== undefined && (
-            <OverviewRow
-              id={`${prefix}-${STACK_OVERVIEW_KEY}`}
-              shown={overviewShown}
-              focused={focused === STACK_OVERVIEW_KEY}
-              dim={banded}
-              onShow={onShow}
-            />
-          )}
-        </Collapse>
+        {overview !== undefined && (
+          <OverviewRow
+            id={`${prefix}-${STACK_OVERVIEW_KEY}`}
+            shown={overviewShown}
+            focused={focused === STACK_OVERVIEW_KEY}
+            dim={banded}
+            onShow={onShow}
+          />
+        )}
         <div role="presentation" className="flex h-row-h items-center gap-8 px-8">
           <span className="flex w-16 flex-none justify-center text-fg-muted">
             <Icon name="git-branch" size={12} />

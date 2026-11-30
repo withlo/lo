@@ -369,14 +369,14 @@ export function setStackParts(given: StackParts): () => void {
 /**
  * The stack overview's row in the stack's tree of view `tab`, while its stack has an overview Lo has
  * read: whether the Overview shows it now. One `kept` from the layer shown before stays until it's
- * known whether this one's stack has one.
+ * known whether this one's stack has one. Layers shown as one diff have none.
  */
 export function useStackOverviewRow(tab: PullTab, kept = false): StackTreeOverview | undefined {
   const present = useTabState(stackStates, tab.id, presentIn);
   const none = useTabState(stackless, tab.id);
   const subject = useTabState(subjects, tab.id);
   const { onScreen } = useMiddle(tab.id);
-  if (!(present ?? (kept && !none))) return undefined;
+  if (!(present ?? (kept && !none && !tab.run))) return undefined;
   return { shown: subject === 'stack' && onScreen.includes(OVERVIEW_VIEW) };
 }
 

@@ -742,6 +742,7 @@ function chainOf(layers: readonly number[]): StackView {
       branch: false,
       on: null,
       path: layers.slice(0, index + 1),
+      from: layers[0] ?? number,
       review: null,
       checks: null,
       queue: null,

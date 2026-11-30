@@ -1,0 +1,99 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 87
+    },
+    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4704",
+      "x-ratelimit-reset": "1796035735",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "296"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 24,
+          "limit": 5000,
+          "remaining": 4704,
+          "used": 296,
+          "resetAt": "2026-11-30T10:48:55Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABOzOI9A",
+            "number": 87,
+            "state": "OPEN",
+            "isDraft": false,
+            "title": "Stack E: expire cached plans",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-13T01:17:39Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "baseRefName": "stack/m",
+            "baseRefOid": "a5f519461fbac8b315f978b48deb5cf66ca22a22",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "stack/e",
+            "headRefOid": "b0e71e0b3274ad2bba7ddd21c6bcf04810d056f2",
+            "isCrossRepository": false,
+            "mergeCommit": null,
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "b0e71e0b3274ad2bba7ddd21c6bcf04810d056f2",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "a5f519461fbac8b315f978b48deb5cf66ca22a22"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": []
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABOzOI9A"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

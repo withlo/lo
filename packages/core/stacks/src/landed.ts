@@ -10,6 +10,7 @@
 
 import {
   BELOW_A_REQUEST,
+  COMMITS_READ,
   GithubError,
   ownRecord,
   recordsAbove,
@@ -29,15 +30,23 @@ export const MAX_SEARCHED = 300;
 export const MAX_LOOKED_UP = 20;
 /** The most layers kept of a stack. */
 export const MAX_LAYERS = 100;
+/** The most requests one read of a stack makes. */
+export const MAX_REQUESTS = 60;
+/** The most pull requests one request reads by their IDs. */
+const IDS_A_REQUEST = 100;
 /**
- * How long after a stack's last layer merged or closed a read of it settles, in milliseconds:
+ * How long after a stack's last layer merged a read of it settles, in milliseconds:
  * GitHub's search takes a while to say what changed.
  */
 export const SETTLES_AFTER = 60 * 60 * 1000;
 /** How far apart two events of one merge can be, in milliseconds. */
 const TOGETHER = 60_000;
-/** How many of a pull request's commits are read: one with as many may have more. */
-const COMMITS_READ = 20;
+
+/**
+ * Where a read of a stack stopped short of all its layers, so some may be missing: at
+ * {@link MAX_SEARCHED} pull requests, or at any other of its limits.
+ */
+export type StackLimit = 'searched' | 'layers';
 
 /** What GitHub keeps of the stack a pull request is in, or was, as plain JSON. */
 export interface StackRecord {
@@ -46,23 +55,26 @@ export interface StackRecord {
   readonly defaultBranch: string | null;
   /** The stack's layers, open, merged and closed, its own among them. */
   readonly pulls: readonly RecordedPull[];
-  /** Whether the search for layers stopped at its limit, so some may be missing. */
-  readonly limited: boolean;
+  /** Where the search for layers stopped short, if it did. */
+  readonly limited: StackLimit | null;
   /** Why the search for layers failed part of the way, if it did: it's tried again after a wait. */
   readonly failed: string | null;
 }
 
 /**
- * What GitHub keeps of a pull request's stack. A stack whose every layer merged or closed changes
- * no more, so it's read once, and not again on the 5-minute refresh. A push, a merge, a close and a
- * retarget of the pull request itself read it again.
+ * What GitHub keeps of a pull request's stack. A stack whose every layer merged changes no more, so
+ * it's read once, and not again on the 5-minute refresh; a closed layer can open again. A push, a
+ * merge, a close and a retarget of the pull request itself read it again.
  */
 export const STACK_RECORD: ReadKind<StackRecord> = {
   name: 'StackRecord',
   watched: ['/state', '/headRefOid', '/baseRefName', '/revisionEvents/filteredCount'],
   complete: (record) => record.failed === null,
   settled: (record, fetchedAt) =>
-    record.pulls.every(({ endedAt }) => endedAt !== null && fetchedAt - endedAt >= SETTLES_AFTER),
+    record.pulls.every(
+      ({ state, endedAt }) =>
+        state === 'merged' && endedAt !== null && fetchedAt - endedAt >= SETTLES_AFTER,
+    ),
 };
 
 /** Whether `pull` merged or closed. */
@@ -218,8 +230,8 @@ function joined(links: ReadonlyMap<number, number>, number: number): Set<number>
  * Reads what GitHub keeps of the stack of pull request `number` in `repo`, whose trunks are
  * `trunks` as far as they're known. One in a GitHub stack is one request, which has every layer.
  * One that isn't follows its branches down, and the pull requests that were on a layer's, or still
- * hold its commits, up, as far as {@link MAX_SEARCHED}, {@link MAX_LOOKED_UP} and
- * {@link MAX_LAYERS} allow; `aside` is called before that, as a read someone waits on does.
+ * hold its commits, up, as far as {@link MAX_SEARCHED}, {@link MAX_LOOKED_UP}, {@link MAX_LAYERS}
+ * and {@link MAX_REQUESTS} allow; `aside` is called before that, as a read someone waits on does.
  */
 export async function readStackRecord(
   client: GithubClient,
@@ -236,17 +248,23 @@ export async function readStackRecord(
   const read = new Map([[number, own.pull]]);
   const record = (
     pulls: Iterable<RecordedPull>,
-    limited = false,
+    limited: StackLimit | null = null,
     failed: string | null = null,
-  ) => ({
+  ): StackRecord => ({
     number,
     defaultBranch: own.defaultBranch,
     pulls: [...pulls],
     limited,
     failed,
   });
+  /** Keeps `pull`, with what was read before of what its commits sit on, while it has the same. */
+  const keep = (pull: RecordedPull) => {
+    const before = read.get(pull.number);
+    const same = pull.roots === undefined && before?.headOid === pull.headOid;
+    read.set(pull.number, same ? { ...pull, roots: before.roots } : pull);
+  };
   if (own.stack && own.stack.pulls.length > 0) {
-    for (const pull of own.stack.pulls) read.set(pull.number, pull);
+    for (const pull of own.stack.pulls) keep(pull);
     return record(read.values());
   }
   aside();
@@ -258,15 +276,44 @@ export async function readStackRecord(
   const followed = new Set<number>();
   const lookedUp = new Set<string>();
   const stacks = new Set<number>();
+  /** The branches with more pull requests from them than were read. */
+  const crowded = new Set<string>();
   let searched = 0;
-  let limited = false;
-  let ids = own.broughtBy;
+  let requests = 1;
+  let limited: StackLimit | null = null;
+  /** Whether there's a request left, which is counted as made. */
+  const asks = (): boolean => {
+    if (requests >= MAX_REQUESTS) {
+      limited ??= 'layers';
+      return false;
+    }
+    requests += 1;
+    return true;
+  };
+  /** Where it stopped short, for a stack of `layers`. */
+  const stopped = (layers: readonly RecordedPull[]): StackLimit | null => {
+    if (limited !== null) return limited;
+    if (layers.length === MAX_LAYERS) return 'layers';
+    const links = recordedLinks(layers, known);
+    // The layer below it may be one that wasn't read, of those from its branch.
+    const missed = layers.some(
+      (pull) => !links.has(pull.number) && spansOf(pull).some(({ branch }) => crowded.has(branch)),
+    );
+    return missed ? 'layers' : null;
+  };
+  let ids = [...own.broughtBy];
   try {
     for (;;) {
       const layers = kept();
       const next = layers.filter((pull) => !followed.has(pull.number));
-      if (next.length === 0) return record(layers, limited || layers.length === MAX_LAYERS);
+      if (next.length === 0) return record(layers, stopped(layers));
       for (const pull of next) followed.add(pull.number);
+      // What their commits sit on, as one found on a branch or by searching comes without.
+      ids.push(
+        ...next.flatMap((pull) =>
+          pull.roots === undefined && pull.commits.length < COMMITS_READ ? [pull.id] : [],
+        ),
+      );
       const trunk = trunksWith(known, [...read.values()]);
 
       // Down: the branches they're on, and were on. One already followed up is read again, which
@@ -276,18 +323,20 @@ export async function readStackRecord(
         (branch) => !lookedUp.has(branch) && !isTrunk(trunk, branch),
       );
       const room = wanted.slice(0, Math.max(0, MAX_LOOKED_UP - lookedUp.size));
-      limited ||= room.length < wanted.length;
+      if (room.length < wanted.length) limited ??= 'layers';
       for (const branch of room) lookedUp.add(branch);
       for (let start = 0; start < room.length || ids.length > 0; start += BELOW_A_REQUEST) {
+        if (!asks()) break;
         const batch = room.slice(start, start + BELOW_A_REQUEST);
         const found = await recordsBelow(
           client,
           repo,
           batch.length > 0 ? batch : [own.pull.base],
-          ids,
+          ids.slice(0, IDS_A_REQUEST),
         );
-        ids = [];
-        for (const pull of found) read.set(pull.number, pull);
+        ids = ids.slice(IDS_A_REQUEST);
+        for (const pull of found.pulls) keep(pull);
+        for (const branch of found.more) if (batch.includes(branch)) crowded.add(branch);
       }
 
       // Each GitHub stack a layer of it is in, with every layer.
@@ -295,8 +344,9 @@ export async function readStackRecord(
         const stack = pull.nativeStack?.stack;
         if (stack === undefined || stacks.has(stack)) continue;
         stacks.add(stack);
+        if (!asks()) break;
         const entries = (await ownRecord(client, repo, pull.number)).stack?.pulls ?? [];
-        for (const entry of entries) read.set(entry.number, entry);
+        for (const entry of entries) keep(entry);
       }
 
       // Up: those on each one's branch, and those open as it landed. One open itself has only
@@ -307,20 +357,34 @@ export async function readStackRecord(
         let after: string | undefined;
         do {
           if (searched >= MAX_SEARCHED) {
-            limited = true;
+            limited = 'searched';
             break;
           }
-          const above = await recordsAbove(client, repo, pull, after, MAX_SEARCHED - searched);
+          if (!asks()) break;
+          const above = await recordsAbove(
+            client,
+            repo,
+            own.repository,
+            pull,
+            after,
+            MAX_SEARCHED - searched,
+          );
           searched += above.read;
-          limited ||= above.moreOnBranch;
-          for (const each of above.pulls) read.set(each.number, each);
+          if (above.moreOnBranch) limited ??= 'layers';
+          for (const each of above.pulls) keep(each);
+          // A search that answers nothing and says there's more may go on forever.
+          if (above.next !== undefined && above.read === 0) {
+            limited ??= 'layers';
+            break;
+          }
           after = above.next;
         } while (after !== undefined);
       }
     }
   } catch (error) {
     if (!(error instanceof GithubError) || error.stopsTheRead()) throw error;
-    return record(kept(), limited, error.message);
+    const layers = kept();
+    return record(layers, stopped(layers), error.message);
   }
 }
 
@@ -439,11 +503,27 @@ export function wholeStack(number: number, input: WholeInput): WholeStack {
 }
 
 /**
- * Whether `upper`, a layer on `lower`, still holds one of its commits, so a diff from where `lower`
- * starts to `upper`'s head shows both: one whose commits GitHub listed only some of is taken to.
+ * Whether `upper`, a layer on `lower`, still holds one of its commits, or sits on one: one whose
+ * commits GitHub listed only some of is taken to. A layer that merged with its head in its base
+ * branch leaves the one on it listing none of its commits, though it sits on them.
  */
 export function holds(upper: RecordedPull, lower: RecordedPull): boolean {
   if (upper.commits.length >= COMMITS_READ) return true;
   const own = new Set([...lower.commits, lower.headOid]);
-  return own.has(upper.baseOid) || upper.commits.some((oid) => own.has(oid));
+  if (own.has(upper.baseOid) || upper.commits.some((oid) => own.has(oid))) return true;
+  return upper.roots ? upper.roots.some((oid) => own.has(oid)) : lower.headInBase;
+}
+
+/**
+ * Whether `upper` was brought up to date with commits that none of the layers `below` it has, as its
+ * base branch's are, so a diff from where those start would show other pull requests' changes. No,
+ * while what any of them sits on isn't known.
+ */
+export function broughtUpToDate(upper: RecordedPull, below: readonly RecordedPull[]): boolean {
+  const known = new Set<string>();
+  for (const layer of below) {
+    if (!layer.roots) return false;
+    for (const oid of [...layer.commits, layer.headOid, ...layer.roots]) known.add(oid);
+  }
+  return (upper.roots ?? []).some((oid) => !known.has(oid));
 }

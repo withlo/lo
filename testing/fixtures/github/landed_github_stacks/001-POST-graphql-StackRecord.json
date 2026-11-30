@@ -8,26 +8,26 @@
       "name": "e2e",
       "number": 288
     },
-    "query_sha256": "1561d826935ca36e5fed7cae885087c93a9f5b08a846edfae1087e078810cd99"
+    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4387",
-      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-remaining": "4820",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "613"
+      "x-ratelimit-used": "180"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 3,
+          "cost": 24,
           "limit": 5000,
-          "remaining": 4387,
-          "used": 613,
-          "resetAt": "2026-11-30T08:30:04Z"
+          "remaining": 4820,
+          "used": 180,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",
@@ -72,7 +72,14 @@
               "nodes": [
                 {
                   "commit": {
-                    "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                    "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0"
+                        }
+                      ]
+                    }
                   }
                 }
               ]
@@ -127,7 +134,14 @@
                           "nodes": [
                             {
                               "commit": {
-                                "oid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0"
+                                "oid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0",
+                                "parents": {
+                                  "nodes": [
+                                    {
+                                      "oid": "c2e345128f5746785ff28a62ec3b5b4a4756d2be"
+                                    }
+                                  ]
+                                }
                               }
                             }
                           ]
@@ -183,7 +197,14 @@
                           "nodes": [
                             {
                               "commit": {
-                                "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2"
+                                "oid": "6f61bf7aaa3012f36a959c3fe3dd8d2becfa22f2",
+                                "parents": {
+                                  "nodes": [
+                                    {
+                                      "oid": "6c3c2f0812334cb4914ce60ee1c5c203c1a1d1b0"
+                                    }
+                                  ]
+                                }
                               }
                             }
                           ]

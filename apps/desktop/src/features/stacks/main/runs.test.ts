@@ -6,7 +6,7 @@ import { stackPullRequests, stacksOf } from '@lo/stacks';
 import { STACK_PULLS } from '@lo/testing/git';
 import { describe, expect, it } from 'vitest';
 
-import { runOf } from './runs.ts';
+import { heldBy, heldFrom, runOf, type Held } from './runs.ts';
 import { changePull, E2E, recorded, recordOf } from './test/support.ts';
 
 describe('a run of layers', () => {
@@ -62,6 +62,9 @@ describe('a run of layers', () => {
   });
 });
 
+/** The lowest layer one diff up to the top of a path starts at. */
+const from = (held: Held) => (path: readonly number[]) => heldFrom(path, held);
+
 describe('a run of layers that landed', () => {
   const paths = [[287], [287, 288]];
 
@@ -95,6 +98,45 @@ describe('a run of layers that landed', () => {
     expect(runOf({ forest: undefined, pulls, paths: [[324, 325]] }, 324, 325)).toMatchObject({
       layers: [324, 325],
     });
+    // One diff up to it starts at the lowest layer it still holds.
+    const held = heldBy(undefined, undefined, pulls);
+    expect([[324], [324, 325], [324, 325, 326], [324, 325, 326, 327]].map(from(held))).toEqual([
+      324, 324, 326, 326,
+    ]);
+  });
+
+  it('shows a layer over one that merged with a merge commit, with that one', async () => {
+    const { pulls } = await recordOf('landed_chains', 331);
+    const chain = [[330, 331, 332]];
+    expect(runOf({ forest: undefined, pulls, paths: chain }, 330, 332)).toEqual({
+      layers: [330, 331, 332],
+      start: pulls.find(({ number }) => number === 330)?.baseOid,
+    });
+    expect(chain.map(from(heldBy(undefined, undefined, pulls)))).toEqual([330]);
+  });
+
+  it('says why when a layer was brought up to date, and starts over the one it was not from', async () => {
+    const { pulls } = await recordOf('landed_chains', 331);
+    const later = pulls.map((pull) =>
+      pull.number === 332 ? { ...pull, roots: [...(pull.roots ?? []), 'f'.repeat(40)] } : pull,
+    );
+    expect(runOf({ forest: undefined, pulls: later, paths: [[330, 331, 332]] }, 330, 332)).toEqual({
+      why: '#332 has newer commits than #330 started from, so one diff can’t show both',
+    });
+    expect([[330, 331, 332]].map(from(heldBy(undefined, undefined, later)))).toEqual([332]);
+  });
+
+  it('goes by an open layer’s commits only as they were at the head it has now', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const stacks = stacksOf(list, rules);
+    const prs = stackPullRequests(list);
+    const { pulls } = await recordOf('landed_chains', 331);
+    const [first] = pulls;
+    if (!first) throw new Error('not recorded');
+    const read = (headOid: string) =>
+      heldBy(stacks, prs, [{ ...first, number: 83, headOid }]).pull(83);
+    expect(read(STACK_PULLS.b.head)).toBeDefined();
+    expect(read('f'.repeat(40))).toBeUndefined();
   });
 
   it('starts at the branch tip of an open bottom layer, under one that landed', async () => {

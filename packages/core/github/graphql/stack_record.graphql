@@ -18,6 +18,7 @@ query StackRecord($owner: String!, $name: String!, $number: Int!) {
     }
     pullRequest(number: $number) {
       ...RecordedPullRequest
+      ...RecordedParents
       broughtBy: commits(last: 20) {
         nodes {
           commit {
@@ -37,6 +38,7 @@ query StackRecord($owner: String!, $name: String!, $number: Int!) {
               position
               pullRequest {
                 ...RecordedPullRequest
+                ...RecordedParents
               }
             }
           }
@@ -116,6 +118,24 @@ fragment RecordedPullRequest on PullRequest {
     position
     stack {
       number
+    }
+  }
+}
+
+# The commits of a pull request, with those they sit on, which say whether it still sits on the layer
+# below it, and whether it was updated from anything else since. It's read for the layers found, not
+# for every pull request looked through.
+fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
     }
   }
 }

@@ -11,6 +11,7 @@ import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import {
   countText,
   STACK_OVERVIEW_KEY,
+  layersLost,
   StackSkeleton,
   StackTree,
   type StackTreeLayer,
@@ -1147,10 +1148,19 @@ describe('StackTree', () => {
     it('keeps its rows, with why, once they couldn’t be', () => {
       const host = render(<StackSkeleton layers={2} note={<p>Couldn’t check</p>} />);
       expect(host.querySelectorAll('.stack-ball-held')).toHaveLength(2);
-      // It's no longer a wait.
+      // It's no longer a wait, so nothing shimmers.
       expect(host.querySelector('[role="status"]')).toBeNull();
+      expect(host.querySelector('.skeleton')).toBeNull();
+      expect(host.querySelectorAll('.skeleton-still')).toHaveLength(5);
       expect(host.querySelector('section')?.lastElementChild?.textContent).toBe('Couldn’t check');
     });
+  });
+
+  it('says the other layers’ branches changed before a merge only of one that merged', () => {
+    expect(layersLost(true)).toBe(
+      'The other layers can’t be found. Their branches changed before they merged.',
+    );
+    expect(layersLost(false)).toBe('The other layers can’t be found.');
   });
 
   it('only uses utilities that Lo’s stylesheet has, so nothing is silently dropped', async () => {

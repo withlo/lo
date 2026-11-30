@@ -13,42 +13,47 @@
       "b4": "e8/base",
       "ids": []
     },
-    "query_sha256": "59f5765281a1000375af77a2f1fe8a2229fdbab215929d51d5d776f3abff8bf6"
+    "query_sha256": "93430c8522a11d53836778eee9a023effa58ab39fdff16d78353bc79788beccb"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4834",
-      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-remaining": "4682",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "166"
+      "x-ratelimit-used": "318"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4834,
-          "used": 166,
-          "resetAt": "2026-11-30T08:30:04Z"
+          "remaining": 4682,
+          "used": 318,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",
           "b0": {
+            "totalCount": 0,
             "nodes": []
           },
           "b1": {
+            "totalCount": 0,
             "nodes": []
           },
           "b2": {
+            "totalCount": 0,
             "nodes": []
           },
           "b3": {
+            "totalCount": 0,
             "nodes": []
           },
           "b4": {
+            "totalCount": 0,
             "nodes": []
           }
         },

@@ -31,8 +31,15 @@ import {
 } from '@lo/stacks';
 
 import type { PullState } from '../../tab/contract.ts';
-import { type Checks, type Note, type Review, type Row, type StackView } from '../contract.ts';
-import { startCommit } from './runs.ts';
+import {
+  writersTop,
+  type Checks,
+  type Note,
+  type Review,
+  type Row,
+  type StackView,
+} from '../contract.ts';
+import { heldBy, heldFrom, startFrom, type Held } from './runs.ts';
 import { calloutKind, calloutText, CHECKING_MERGED, numbers, type CalloutKind } from './words.ts';
 
 /** What the tree says when merged pull requests couldn't be looked up. */
@@ -44,6 +51,8 @@ export interface Landed {
   readonly pulls: readonly RecordedPull[];
   /** What each sits on among them, as `recordedLinks` says. */
   readonly links: ReadonlyMap<number, number>;
+  /** When each was read. */
+  readonly readAt?: ReadonlyMap<number, number> | undefined;
 }
 
 /** What a tab's stack is worked out from. */
@@ -58,6 +67,8 @@ export interface ViewInput {
   readonly prs?: readonly PullRequest[] | undefined;
   /** The open pull requests the stacks were found among. */
   readonly list: OpenPullRequestList | undefined;
+  /** When they were listed. */
+  readonly listedAt?: number | undefined;
   /** The layers' state, as last read for the tab, if it was. */
   readonly layers: StackLayerList | undefined;
   /** The pull requests in the repository that have an overview, once that's been read. */
@@ -70,12 +81,13 @@ export interface ViewInput {
   readonly landed?: Landed | undefined;
   /**
    * What was read of this one's stack, for it or for another of its layers: `reading` while the tab
-   * waits for it, `failed` once reading it failed. One read since the open pull requests
-   * were listed has every layer, so it's `fresh`.
+   * waits for it, `waiting` while GitHub can't be asked for it, `failed` once reading it failed. One
+   * read since the open pull requests were listed has every layer, so it's `fresh`.
    */
   readonly record?:
     | (Pick<StackRecord, 'limited' | 'failed'> & { readonly fresh: boolean })
     | 'reading'
+    | 'waiting'
     | 'failed'
     | undefined;
   /** How many layers the GitHub stack it's in has, when GitHub said so as the tab opened. */
@@ -96,6 +108,8 @@ export interface ShownRow {
   /** The layer it sat on, if it sat on one. */
   readonly parent: number | undefined;
   readonly createdAt: number;
+  /** When it was last listed as open, if it was. */
+  readonly listedAt?: number | undefined;
 }
 
 /** A tab's stack, what to keep of it, and the layers to read the state of. */
@@ -111,6 +125,8 @@ export interface ViewOutput {
   readonly ids: readonly string[];
   /** The layers that left the open pull requests since, whose end no read has said yet. */
   readonly left: readonly number[];
+  /** The open layers pushed to since their stack was read, as `<number>:<head>`. */
+  readonly pushed: readonly string[];
 }
 
 /** The most layers a stack holds its place for while it's read. */
@@ -118,7 +134,8 @@ const MAX_HELD = 100;
 
 /**
  * The stack the tab of pull request `input.number` shows. It's unknown until the forest is, and for
- * one that sat on a layer that landed, or landed itself, until what GitHub keeps of its stack is. It
+ * one that landed, or whose open layers alone are no stack, until what GitHub keeps of its stack is.
+ * Where GitHub said it has more layers than are open, it holds their place while they're read. It
  * shows when it has two layers or more, when the pull request is in a GitHub stack, or when it needs
  * a rebase, alone or not, so its note says why its diff starts where it does. A layer that merges or
  * closes keeps its row.
@@ -132,16 +149,19 @@ export function viewOf(input: ViewInput): ViewOutput {
     shown,
     ids: [],
     left: [],
+    pushed: [],
   });
   const pull = input.landed?.pulls.find((each) => each.number === number);
   if (!forest || !list) {
     // A GitHub stack is whole in what GitHub keeps of it, as read for this layer or the one shown
     // before it. One found by its branches goes by the repository's trunks too.
-    return pull?.nativeStack ? drawn(input) : unknown();
+    if (pull?.nativeStack) return drawn(input);
+    return readFailed(record) ? none(input, layers) : unknown();
   }
   const own = layerOf(forest, number);
   const kept = shown?.rows.some(({ row }) => row.number === number) === true;
-  if (record === 'reading' && !pull) return unknown();
+  const unread = (record === 'reading' || record === 'waiting') && !pull;
+  if (unread && !own) return unknown();
   if (!own && !pull && !kept) {
     if (input.state === undefined) return unknown();
     return none(input, layers);
@@ -150,8 +170,14 @@ export function viewOf(input: ViewInput): ViewOutput {
   const alone = own
     ? own.nativeStack === undefined && own.needsRebase === undefined
     : !pull?.nativeStack;
-  if (whole.layers.length < 2 && alone) return none(input, layers);
+  if (whole.layers.length < 2 && alone) return unread ? unknown() : none(input, layers);
+  if (unread && record === 'reading' && whole.layers.length < (layers ?? 0)) return unknown();
   return drawn(input);
+}
+
+/** Whether reading what GitHub keeps of a stack failed, or stopped part of the way. */
+function readFailed(record: ViewInput['record']): boolean {
+  return record === 'failed' || (typeof record === 'object' && record.failed !== null);
 }
 
 /**
@@ -160,11 +186,11 @@ export function viewOf(input: ViewInput): ViewOutput {
  */
 function none(input: ViewInput, layers: number | null): ViewOutput {
   const { number, record } = input;
-  const out = { shown: undefined, ids: [], left: [] };
-  if (record === undefined || record === 'reading') {
+  const out = { shown: undefined, ids: [], left: [], pushed: [] };
+  if (record === undefined || record === 'reading' || record === 'waiting') {
     return { view: { kind: 'none', lone: null }, ...out };
   }
-  const failed = record === 'failed' || record.failed !== null;
+  const failed = readFailed(record);
   const { rows, root, start } =
     input.list && (input.forest ? layerOf(input.forest, number) : undefined) !== undefined
       ? drawn(input).parts
@@ -173,9 +199,7 @@ function none(input: ViewInput, layers: number | null): ViewOutput {
         : { rows: [], root: null, start: null };
   const note: Note = failed
     ? { kind: 'mergedFailed', text: MERGED_FAILED }
-    : record.limited
-      ? { kind: 'limited', searched: MAX_SEARCHED }
-      : { kind: 'lost' };
+    : (limitOf(record) ?? { kind: 'lost', merged: leftAs(input) === 'merged' });
   const row = rows.find((each) => each.number === number) ?? null;
   return {
     view: {
@@ -184,6 +208,12 @@ function none(input: ViewInput, layers: number | null): ViewOutput {
     },
     ...out,
   };
+}
+
+/** What the tree says where the search for layers stopped short, if it did. */
+function limitOf(record: ViewInput['record']): Note | undefined {
+  if (typeof record !== 'object' || !record.limited) return undefined;
+  return { kind: 'limited', searched: record.limited === 'searched' ? MAX_SEARCHED : null };
 }
 
 /** Whether the tab's pull request merged or closed, as its tab or the layers' state say. */
@@ -235,13 +265,16 @@ function landedRow(
   const kept = input.shown?.rows.find(({ row }) => row.number === number);
   if (!pull && !kept) return undefined;
   const isOwn = number === input.number;
-  const over = pull && isOver(pull) ? pull.state : undefined;
+  // One listed as open since it was read has opened again.
+  const reopened = (kept?.listedAt ?? -Infinity) > (input.landed?.readAt?.get(number) ?? Infinity);
+  const over = pull && isOver(pull) && !reopened ? pull.state : undefined;
   // The read of the stack is older than what says it landed.
   const ended = over ?? (isOwn ? leftAs(input) : endOf(input.layers, number));
   const state = ended ?? pull?.state ?? kept?.row.state ?? 'open';
   return {
     id: pull?.id ?? kept?.id ?? '',
     createdAt: pull?.createdAt ?? kept?.createdAt ?? 0,
+    listedAt: kept?.listedAt,
     // No longer listed as open, and nothing says how it ended, or only that it did.
     left: over === undefined && input.forest !== undefined,
     row: {
@@ -256,6 +289,7 @@ function landedRow(
       branch: false,
       on: null,
       path: [],
+      from: number,
       review: null,
       checks: null,
       queue: null,
@@ -274,8 +308,11 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
   const { forest, list } = input;
   const whole = wholeOf(input);
   const read = (number: number) => input.layers?.layers.find((layer) => layer.number === number);
+  const held = heldBy(forest, input.prs, input.landed?.pulls ?? []);
+  const fresh = typeof input.record === 'object' && input.record.fresh;
   const paths = new Map<number, number[]>();
   const left: number[] = [];
+  const pushed: string[] = [];
   const stated: string[] = [];
   const rows: ShownRow[] = whole.layers.flatMap(({ number, parent }, index): ShownRow[] => {
     const path = [...(parent === undefined ? [] : (paths.get(parent) ?? [])), number];
@@ -285,6 +322,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
     const before = whole.layers.slice(0, index);
     const place = {
       path,
+      from: heldFrom(path, held) ?? number,
       branch: parent !== undefined && before.some((each) => each.parent === parent),
       on: parent !== undefined && parent !== before.at(-1)?.number ? parent : null,
     };
@@ -301,11 +339,16 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
     }
     if (pr) stated.push(pr.id);
     const author = actor(pr?.author);
+    const pull = input.landed?.pulls.find((each) => each.number === number);
+    if (pr && pull && !fresh && pr.headRefOid !== pull.headOid) {
+      pushed.push(`${number}:${pr.headRefOid}`);
+    }
     return [
       {
         id: pr?.id ?? '',
         parent,
         createdAt: Date.parse(pr?.createdAt ?? ''),
+        listedAt: input.listedAt,
         row: {
           number,
           title: pr?.title ?? '',
@@ -332,9 +375,8 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
       input.landed?.pulls.find((pull) => pull.number === number)?.nativeStack ??
       undefined,
   }));
-  const [bottom] = whole.layers;
   const root = whole.root ?? input.shown?.root ?? '';
-  const start = bottom === undefined ? null : startOf(input, bottom.number);
+  const start = startOf(input, rows, held);
   const callout = forest && layerOf(forest, input.number) ? calloutOf(input, forest) : null;
   return {
     view: {
@@ -352,6 +394,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
     shown: { root, rows },
     ids: stated,
     left,
+    pushed,
     parts: { rows: rows.map(({ row }) => row), root, start },
   };
 }
@@ -364,14 +407,14 @@ interface Parts {
 }
 
 /**
- * Where the stack whose bottom layer is `bottom` starts: where that layer's own changes do, its base
- * branch's tip or the commit it carries from below, as a run of layers from it starts; or, for one
- * that merged or closed, the commit GitHub compares it with. None while that isn't known.
+ * Where the stack of `rows` starts, as one diff of it does: at the lowest layer that the branch its
+ * overview's writer goes up still holds. None while that isn't known.
  */
-function startOf(input: ViewInput, bottom: number): string | null {
+function startOf(input: ViewInput, rows: readonly ShownRow[], held: Held): string | null {
+  const top = writersTop(rows.map(({ row }) => row));
+  if (!top) return null;
   const { forest, prs } = input;
-  if (forest && layerOf(forest, bottom)) return (prs && startCommit(forest, prs, bottom)) ?? null;
-  return input.landed?.pulls.find((pull) => pull.number === bottom)?.baseOid ?? null;
+  return startFrom(forest && prs && { stacks: forest, prs }, held, top.from) ?? null;
 }
 
 /** A layer's review, checks and place in the merge queue, from its state as read. */
@@ -512,13 +555,9 @@ function notesOf(input: ViewInput, stack: WholeStack): Note[] {
       text: `Stacks are found among the ${counted(MAX_OPEN_PULL_REQUESTS)} newest of ${counted(list.totalCount)} open pull requests.`,
     });
   }
-  const recorded = typeof record === 'object' ? record : undefined;
-  if (recorded?.limited) notes.push({ kind: 'limited', searched: MAX_SEARCHED });
-  if (
-    record === 'failed' ||
-    (recorded?.failed ?? null) !== null ||
-    (anyOpen && input.layers?.lookupsFailed !== undefined)
-  ) {
+  const limit = limitOf(record);
+  if (limit) notes.push(limit);
+  if (readFailed(record) || (anyOpen && input.layers?.lookupsFailed !== undefined)) {
     notes.push({ kind: 'mergedFailed', text: MERGED_FAILED });
   } else if (gaps.has('mergedPullRequests')) {
     notes.push({ kind: 'merged', text: CHECKING_MERGED });

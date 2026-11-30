@@ -12,12 +12,16 @@ import {
   StackRecordDocument,
   type RecordedPullRequestFragment,
 } from './generated/graphql.ts';
-import { notFound, PAGE_SIZE } from './pager.ts';
+import { notFound } from './pager.ts';
 import type { RepoRef } from './refs.ts';
 import { actor } from './timeline.ts';
 
 /** How many head branches one `StackRecordBelow` request looks up: its aliases. */
 export const BELOW_A_REQUEST = 5;
+/** How many pull requests a page of a search reads: in a large repository, 100 take five seconds. */
+export const SEARCHED_A_REQUEST = 25;
+/** How many of a pull request's commits are read: one with as many may have more. */
+export const COMMITS_READ = 20;
 
 /** How a pull request stood when it was read. */
 export type RecordedState = 'open' | 'draft' | 'merged' | 'closed';
@@ -63,6 +67,11 @@ export interface RecordedPull {
   readonly headInBase: boolean;
   /** Its newest commits, oldest first. */
   readonly commits: readonly string[];
+  /**
+   * The commits its own sit on: where they start, and each commit they were brought up to date with.
+   * Unknown when not all of them were read, or none was asked for.
+   */
+  readonly roots?: readonly string[] | undefined;
   /** The branches it was on before, oldest first. */
   readonly moves: readonly RecordedMove[];
   /** When its head branch was last deleted, if it was. */
@@ -74,11 +83,20 @@ export interface RecordedPull {
 /** A pull request's own part of the stack it's in. */
 export interface OwnRecord {
   readonly pull: RecordedPull;
+  /** The repository's name as GitHub has it now, whatever name it was asked for by. */
+  readonly repository: string;
   readonly defaultBranch: string | null;
   /** The GitHub stack it's in, if it's in one: its layers by position, the bottom first. */
   readonly stack: { readonly base: string; readonly pulls: readonly RecordedPull[] } | null;
   /** The node IDs of the other pull requests that brought in its commits. */
   readonly broughtBy: readonly string[];
+}
+
+/** The pull requests a layer may sit on. */
+export interface BelowRecord {
+  readonly pulls: readonly RecordedPull[];
+  /** The branches with more pull requests from them than were read. */
+  readonly more: readonly string[];
 }
 
 /** A page of the pull requests that may sit on a layer. */
@@ -98,7 +116,7 @@ function time(text: string | null): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-function stateOf(pr: RecordedPullRequestFragment): RecordedState {
+function stateOf(pr: Pick<RecordedPullRequestFragment, 'state' | 'isDraft'>): RecordedState {
   switch (pr.state) {
     case 'OPEN':
       return pr.isDraft ? 'draft' : 'open';
@@ -113,8 +131,36 @@ function stateOf(pr: RecordedPullRequestFragment): RecordedState {
   }
 }
 
+/** A pull request as GitHub answers it, with what its commits sit on where that's asked for. */
+type Answered = Omit<RecordedPullRequestFragment, 'commits'> & {
+  readonly commits: {
+    readonly nodes: readonly ({ readonly commit: AnsweredCommit } | null)[] | null;
+  };
+};
+
+interface AnsweredCommit {
+  readonly oid: string;
+  readonly parents?:
+    { readonly nodes: readonly ({ readonly oid: string } | null)[] | null } | undefined;
+}
+
+/** The commits `pr`'s own sit on, when it was read with them and all of its commits were. */
+function rootsOf(pr: Answered): string[] | undefined {
+  const commits = (pr.commits.nodes ?? []).flatMap((node) => (node ? [node.commit] : []));
+  if (commits.length === 0 || commits.length >= COMMITS_READ) return undefined;
+  const own = new Set(commits.map(({ oid }) => oid));
+  const roots = new Set<string>();
+  for (const commit of commits) {
+    if (!commit.parents) return undefined;
+    for (const parent of commit.parents.nodes ?? []) {
+      if (parent && !own.has(parent.oid)) roots.add(parent.oid);
+    }
+  }
+  return [...roots];
+}
+
 /** A pull request as GitHub answered it, as Lo keeps it. */
-export function recordedPull(pr: RecordedPullRequestFragment): RecordedPull {
+export function recordedPull(pr: Answered): RecordedPull {
   const state = stateOf(pr);
   const moves: RecordedMove[] = [];
   let headDeletedAt: number | null = null;
@@ -153,6 +199,7 @@ export function recordedPull(pr: RecordedPullRequestFragment): RecordedPull {
         merge.oid === pr.headRefOid ||
         (merge.parents.nodes ?? []).some((parent) => parent?.oid === pr.headRefOid)),
     commits: (pr.commits.nodes ?? []).flatMap((node) => (node ? [node.commit.oid] : [])),
+    roots: rootsOf(pr),
     moves: moves.toSorted((a, b) => a.at - b.at),
     headDeletedAt,
     nativeStack:
@@ -190,6 +237,7 @@ export async function ownRecord(
   );
   return {
     pull,
+    repository: data.repository.nameWithOwner,
     defaultBranch: data.repository.defaultBranchRef?.name ?? null,
     stack: stack
       ? {
@@ -205,15 +253,15 @@ export async function ownRecord(
 
 /**
  * The newest pull requests from each of `branches`, at most {@link BELOW_A_REQUEST} of them, open,
- * merged and closed, and those whose node IDs are `ids`. Those from forks' branches of those names
- * are among them.
+ * merged and closed, and those whose node IDs are `ids`, which come with what their commits sit on.
+ * Those from forks' branches of those names are among them.
  */
 export async function recordsBelow(
   client: GithubClient,
   repo: RepoRef,
   branches: readonly string[],
   ids: readonly string[],
-): Promise<RecordedPull[]> {
+): Promise<BelowRecord> {
   // Fewer branches ask about the first again.
   const branch = (index: number) => branches[index] ?? branches[0] ?? '';
   const { data } = await client.graphqlWithErrors(
@@ -234,8 +282,11 @@ export async function recordsBelow(
   const found = data.repository;
   if (!found) throw notFound(`repository ${repo.toString()}`);
   const pulls = new Map<number, RecordedPull>();
-  for (const list of [found.b0, found.b1, found.b2, found.b3, found.b4]) {
-    for (const pr of list.nodes ?? []) if (pr) pulls.set(pr.number, recordedPull(pr));
+  const more = new Set<string>();
+  for (const [index, list] of [found.b0, found.b1, found.b2, found.b3, found.b4].entries()) {
+    const nodes = list.nodes ?? [];
+    for (const pr of nodes) if (pr) pulls.set(pr.number, recordedPull(pr));
+    if (list.totalCount > nodes.length) more.add(branch(index));
   }
   for (const node of data.nodes) {
     // A commit's pull requests can be another repository's.
@@ -243,17 +294,19 @@ export async function recordsBelow(
       pulls.set(node.number, recordedPull(node));
     }
   }
-  return [...pulls.values()];
+  return { pulls: [...pulls.values()], more: [...more] };
 }
 
 /**
- * The pull requests that may sit on `layer`: those on its branch, newest first, and a page, after
- * `after`, of those open as it merged or closed, newest first, at most `room` of them: those on its
- * branch only with the first page, and none by searching while it's open itself.
+ * The pull requests that may sit on `layer`, of the repository GitHub names `repository` now: those
+ * on its branch, newest first, and a page, after `after`, of those open as it merged or closed,
+ * newest first, at most `room` of them: those on its branch only with the first page, and none by
+ * searching while it's open itself.
  */
 export async function recordsAbove(
   client: GithubClient,
   repo: RepoRef,
+  repository: string,
   layer: RecordedPull,
   after: string | undefined,
   room: number,
@@ -267,9 +320,9 @@ export async function recordsAbove(
       branch: layer.head,
       // A fork's branch is nothing's base here.
       onBranch: after === undefined && layer.headInBaseRepo,
-      search: openAs(repo, layer),
+      search: openAs(repository, layer),
       searched,
-      first: Math.max(1, Math.min(PAGE_SIZE, room)),
+      first: Math.max(1, Math.min(SEARCHED_A_REQUEST, room)),
       after: after ?? null,
     },
     2,
@@ -307,12 +360,13 @@ function stamp(at: number): string {
 }
 
 /**
- * The search for the pull requests of `repo` open as `layer` merged or closed, and made before its
- * branch went: those GitHub moved off it changed then, as did those that closed since.
+ * The search for the pull requests of `repository` open as `layer` merged or closed, and made before
+ * its branch went: those GitHub moved off it changed then, as did those that closed since. A search
+ * finds nothing by a name the repository had before.
  */
-function openAs(repo: RepoRef, layer: RecordedPull): string {
+function openAs(repository: string, layer: RecordedPull): string {
   const ended = layer.endedAt ?? 0;
   const gone = Math.max(ended, layer.headDeletedAt ?? ended);
   const since = stamp(ended - TOGETHER);
-  return `repo:${repo.owner}/${repo.name} is:pr created:<=${stamp(gone)} updated:>=${since} -closed:<${since} sort:created-desc`;
+  return `repo:${repository} is:pr created:<=${stamp(gone)} updated:>=${since} -closed:<${since} sort:created-desc`;
 }

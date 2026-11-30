@@ -1,12 +1,45 @@
 // @vitest-environment jsdom
 // How the stack's tree draws each row main sends: text from pull requests without what would turn
 // its direction around, the layer on screen's overview and viewed count from its tab, and the
-// others' from what main read.
+// others' from what main read. And what the section does as it changes: where focus goes as what
+// failed is read, and the files beside it, held where they are as something comes at its top.
 
-import { describe, expect, it } from 'vitest';
+import { holdRegistry } from '@lo/ui/commands';
+import { act, useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { createRegistry } from '../../../window/commands/registry.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type * as OverviewShared from '../../overview/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
-import { layerOf, sectionOf, type OnScreen } from './Stack.tsx';
+import { stacks } from './layers.ts';
+import { grewAtTop, layerOf, sectionOf, Stack, topOf, type OnScreen } from './Stack.tsx';
+
+// The views whose stack has an overview, standing in for the overview feature.
+const overviews = vi.hoisted(() => {
+  const ids = new Set<string>();
+  const listeners = new Set<() => void>();
+  return {
+    ids,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    add: (id: string) => {
+      ids.add(id);
+      for (const listener of listeners) listener();
+    },
+  };
+});
+vi.mock('../../overview/window/shared.ts', async (original) => ({
+  ...(await original<typeof OverviewShared>()),
+  useStackOverviewRow: (tab: PullTab) =>
+    useSyncExternalStore(overviews.subscribe, () => overviews.ids.has(tab.id))
+      ? { shown: false }
+      : undefined,
+}));
 
 const ROW: Row = {
   number: 83,
@@ -20,6 +53,7 @@ const ROW: Row = {
   branch: false,
   on: null,
   path: [82, 83],
+  from: 82,
   review: 'changesRequested',
   checks: 'failing',
   queue: 2,
@@ -127,14 +161,14 @@ describe('a row', () => {
   });
 
   it('has the picture of who opened it, a bot’s by its app, and no one for a deleted account', () => {
-    expect(layerOf(ROW, ON_SCREEN).author).toEqual({
+    expect(layerOf(ROW, ON_SCREEN, NOW).author).toEqual({
       login: 'rozed-bot',
       image: 'lo-image://avatar/rozed-bot?s=40',
     });
     const bot = { ...ROW, author: 'renovate', authorType: 'Bot' };
-    expect(layerOf(bot, ON_SCREEN).author?.image).toBe('lo-image://bot/renovate?s=40');
+    expect(layerOf(bot, ON_SCREEN, NOW).author?.image).toBe('lo-image://bot/renovate?s=40');
     const gone = { ...ROW, author: null, authorType: null };
-    expect(layerOf(gone, ON_SCREEN).author).toBeUndefined();
+    expect(layerOf(gone, ON_SCREEN, NOW).author).toBeUndefined();
   });
 });
 
@@ -164,15 +198,140 @@ describe('what the left panel shows of a stack', () => {
 
   it('is nothing of a pull request in no stack, unless its overview names one', () => {
     expect(sectionOf({ kind: 'none', lone: null }, false)).toBeUndefined();
-    expect(sectionOf(lone({ notes: [{ kind: 'lost' }] }), false)).toBeUndefined();
-    expect(sectionOf(lone({ notes: [{ kind: 'lost' }] }), true)).toEqual({
+    expect(sectionOf(lone({ notes: [{ kind: 'lost', merged: true }] }), false)).toBeUndefined();
+    expect(sectionOf(lone({ notes: [{ kind: 'lost', merged: true }] }), true)).toEqual({
       kind: 'lone',
       rows: [ROW],
       root: 'main',
-      notes: [{ kind: 'lost' }],
+      notes: [{ kind: 'lost', merged: true }],
     });
     // Its search failed, and GitHub named no stack to hold a place for.
     expect(sectionOf(lone({ notes: [FAILED] }), false)).toBeUndefined();
     expect(sectionOf(lone({ notes: [FAILED] }), true)).toMatchObject({ kind: 'lone' });
+  });
+});
+
+/** #82 and #83, or with `below`, a layer that landed under them. */
+function treeOf(below: readonly number[] = []): Extract<StackView, { kind: 'stack' }> {
+  const rows = [...below, 82, 83].map((number) => ({
+    ...ROW,
+    number,
+    state: below.includes(number) ? ('merged' as const) : ('open' as const),
+    endedAt: below.includes(number) ? NOW : null,
+  }));
+  return {
+    kind: 'stack',
+    root: 'main',
+    start: null,
+    githubStack: false,
+    rows,
+    notes: [],
+    offered: true,
+    callout: null,
+  };
+}
+
+const failed: StackView = lone({
+  layers: 2,
+  row: null,
+  notes: [{ kind: 'mergedFailed', text: 'Couldn’t check merged pull requests' }],
+});
+
+let tabs = 0;
+
+/** The stack of a tab of its own, as `view`, over files in a left panel that lays rows 20 tall. */
+function opened(view: StackView): { tab: PullTab; panel: HTMLElement } {
+  tabs += 1;
+  const id = `stack${tabs}`;
+  const tab: PullTab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 83 };
+  stacks.set(id, view);
+  const panel = document.createElement('div');
+  panel.setAttribute('data-lo-left-scroll', '');
+  const inner = document.createElement('div');
+  panel.append(inner);
+  document.body.append(panel);
+  const root = createRoot(inner);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    panel.remove();
+  });
+  Object.defineProperty(panel, 'clientHeight', { value: 600 });
+  act(() =>
+    root.render(
+      <>
+        <Stack tab={tab} />
+        <Files />
+      </>,
+    ),
+  );
+  return { tab, panel };
+}
+
+/** The files beside the stack, with one drawn. */
+function Files() {
+  return (
+    <div data-lo-scope="tree">
+      <div role="treeitem" tabIndex={-1} />
+    </div>
+  );
+}
+
+describe('the section', () => {
+  beforeAll(() => {
+    installBridge({ 'stacks.look': () => undefined, 'stacks.state': () => undefined });
+    holdRegistry(createRegistry([], 'mac'));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, 0, 300, this.querySelectorAll('[role="treeitem"]').length * 20);
+    });
+  });
+
+  it('gives the tree focus as what failed is read, or keeps it until there’s a tree', async () => {
+    const { tab, panel } = opened(failed);
+    const again = () =>
+      [...panel.querySelectorAll('button')].find((each) => each.textContent === 'Try again');
+    again()?.focus();
+    expect(document.activeElement?.textContent).toBe('Try again');
+    act(() => stacks.set(tab.id, treeOf()));
+    await Promise.resolve();
+    expect(document.activeElement).toBe(panel.querySelector('[role="tree"]'));
+    const other = opened(failed);
+    [...other.panel.querySelectorAll('button')]
+      .find((each) => each.textContent === 'Try again')
+      ?.focus();
+    act(() => stacks.set(other.tab.id, { kind: 'unknown', layers: 2 }));
+    await Promise.resolve();
+    expect(other.panel.contains(document.activeElement)).toBe(true);
+    act(() => stacks.set(other.tab.id, treeOf()));
+    expect(document.activeElement).toBe(other.panel.querySelector('[role="tree"]'));
+  });
+
+  it('grows out of sight as the stack overview’s row comes, or a layer that landed', () => {
+    const { tab, panel } = opened(treeOf());
+    expect(panel.scrollTop).toBe(0);
+    act(() => overviews.add(tab.id));
+    expect(panel.scrollTop).toBe(20);
+    const landed = opened(treeOf());
+    act(() => stacks.set(landed.tab.id, treeOf([80, 81])));
+    expect(landed.panel.scrollTop).toBe(40);
+    // A layer pushed on top comes under the rows there were.
+    const above = opened(treeOf());
+    const grown = treeOf();
+    const top = { ...ROW, number: 90 };
+    act(() => stacks.set(above.tab.id, { ...grown, rows: [...grown.rows, top] }));
+    expect(above.panel.scrollTop).toBe(0);
+  });
+
+  it('knows what came above what it showed first', () => {
+    const { rows } = treeOf();
+    const before = topOf(false, rows);
+    expect(grewAtTop(before, false, rows)).toBe(false);
+    expect(grewAtTop(before, true, rows)).toBe(true);
+    expect(grewAtTop(topOf(true, rows), true, rows)).toBe(false);
+    expect(grewAtTop(before, false, [{ ...ROW, number: 80 }, ...rows])).toBe(true);
+    // The rows that replace their skeletons, and a stack with none of the layers it had.
+    expect(grewAtTop(topOf(false, []), false, rows)).toBe(false);
+    expect(grewAtTop(topOf(false, [{ ...ROW, number: 70 }]), false, rows)).toBe(false);
   });
 });

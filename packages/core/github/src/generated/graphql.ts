@@ -3000,7 +3000,7 @@ export type StackRecordQuery = { rateLimit: { cost: number, limit: number, remai
                   | { __typename: 'Mannequin', login: string }
                   | { __typename: 'Organization', login: string }
                   | { __typename: 'User', login: string }
-                 | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, moves: { nodes: Array<
+                 | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } } | null> | null }, moves: { nodes: Array<
                     | { __typename: 'AddedToMergeQueueEvent' }
                     | { __typename: 'AddedToProjectEvent' }
                     | { __typename: 'AddedToProjectV2Event' }
@@ -3087,7 +3087,7 @@ export type StackRecordQuery = { rateLimit: { cost: number, limit: number, remai
         | { __typename: 'Mannequin', login: string }
         | { __typename: 'Organization', login: string }
         | { __typename: 'User', login: string }
-       | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, moves: { nodes: Array<
+       | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } } | null> | null }, moves: { nodes: Array<
           | { __typename: 'AddedToMergeQueueEvent' }
           | { __typename: 'AddedToProjectEvent' }
           | { __typename: 'AddedToProjectV2Event' }
@@ -3258,6 +3258,8 @@ export type RecordedPullRequestFragment = { id: string, number: number, state: P
       | { __typename: 'UnsubscribedEvent' }
       | { __typename: 'UserBlockedEvent' }
      | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null };
+
+export type RecordedParentsFragment = { commits: { nodes: Array<{ commit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } } | null> | null } };
 
 export type StackRecordAboveQueryVariables = Exact<{
   owner: string;
@@ -3468,7 +3470,7 @@ export type StackRecordBelowQueryVariables = Exact<{
 }>;
 
 
-export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { nameWithOwner: string, b0: { nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { nameWithOwner: string, b0: { totalCount: number, nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3555,7 +3557,7 @@ export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, 
             | { __typename: 'UnpinnedEvent' }
             | { __typename: 'UnsubscribedEvent' }
             | { __typename: 'UserBlockedEvent' }
-           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b1: { nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b1: { totalCount: number, nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3642,7 +3644,7 @@ export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, 
             | { __typename: 'UnpinnedEvent' }
             | { __typename: 'UnsubscribedEvent' }
             | { __typename: 'UserBlockedEvent' }
-           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b2: { nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b2: { totalCount: number, nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3729,7 +3731,7 @@ export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, 
             | { __typename: 'UnpinnedEvent' }
             | { __typename: 'UnsubscribedEvent' }
             | { __typename: 'UserBlockedEvent' }
-           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b3: { nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b3: { totalCount: number, nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3816,7 +3818,7 @@ export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, 
             | { __typename: 'UnpinnedEvent' }
             | { __typename: 'UnsubscribedEvent' }
             | { __typename: 'UserBlockedEvent' }
-           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b4: { nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null> | null }, stackEntry: { position: number, stack: { number: number } | null } | null } | null> | null }, b4: { totalCount: number, nodes: Array<{ id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -4100,7 +4102,7 @@ export type StackRecordBelowQuery = { rateLimit: { cost: number, limit: number, 
         | { __typename: 'Mannequin', login: string }
         | { __typename: 'Organization', login: string }
         | { __typename: 'User', login: string }
-       | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, moves: { nodes: Array<
+       | null, baseRef: { refUpdateRule: { pattern: string } | null } | null, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, commits: { nodes: Array<{ commit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } } | null> | null }, moves: { nodes: Array<
           | { __typename: 'AddedToMergeQueueEvent' }
           | { __typename: 'AddedToProjectEvent' }
           | { __typename: 'AddedToProjectV2Event' }
@@ -4883,6 +4885,22 @@ export const RecordedPullRequestFragmentDoc = new TypedDocumentString(`
   }
 }
     `, {"fragmentName":"RecordedPullRequest"}) as unknown as TypedDocumentString<RecordedPullRequestFragment, unknown>;
+export const RecordedParentsFragmentDoc = new TypedDocumentString(`
+    fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
+    }
+  }
+}
+    `, {"fragmentName":"RecordedParents"}) as unknown as TypedDocumentString<RecordedParentsFragment, unknown>;
 export const AddCommentDocument = new TypedDocumentString(`
     mutation AddComment($subjectId: ID!, $body: String!) {
   addComment(input: {subjectId: $subjectId, body: $body}) {
@@ -6599,6 +6617,7 @@ export const StackRecordDocument = new TypedDocumentString(`
     }
     pullRequest(number: $number) {
       ...RecordedPullRequest
+      ...RecordedParents
       broughtBy: commits(last: 20) {
         nodes {
           commit {
@@ -6618,6 +6637,7 @@ export const StackRecordDocument = new TypedDocumentString(`
               position
               pullRequest {
                 ...RecordedPullRequest
+                ...RecordedParents
               }
             }
           }
@@ -6689,6 +6709,20 @@ export const StackRecordDocument = new TypedDocumentString(`
     position
     stack {
       number
+    }
+  }
+}
+fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
     }
   }
 }`) as unknown as TypedDocumentString<StackRecordQuery, StackRecordQueryVariables>;
@@ -6807,6 +6841,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       orderBy: {field: CREATED_AT, direction: DESC}
       first: 5
     ) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -6816,6 +6851,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       orderBy: {field: CREATED_AT, direction: DESC}
       first: 5
     ) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -6825,6 +6861,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       orderBy: {field: CREATED_AT, direction: DESC}
       first: 5
     ) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -6834,6 +6871,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       orderBy: {field: CREATED_AT, direction: DESC}
       first: 5
     ) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -6843,6 +6881,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       orderBy: {field: CREATED_AT, direction: DESC}
       first: 5
     ) {
+      totalCount
       nodes {
         ...RecordedPullRequest
       }
@@ -6856,6 +6895,7 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
       }
     }
     ...RecordedPullRequest
+    ...RecordedParents
   }
 }
     fragment RecordedPullRequest on PullRequest {
@@ -6921,6 +6961,20 @@ export const StackRecordBelowDocument = new TypedDocumentString(`
     position
     stack {
       number
+    }
+  }
+}
+fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
     }
   }
 }`) as unknown as TypedDocumentString<StackRecordBelowQuery, StackRecordBelowQueryVariables>;

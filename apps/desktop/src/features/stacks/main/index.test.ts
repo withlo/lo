@@ -86,6 +86,7 @@ function row(number: number): Row {
     branch: false,
     on: null,
     path: [],
+    from: number,
     review: null,
     checks: null,
     queue: null,

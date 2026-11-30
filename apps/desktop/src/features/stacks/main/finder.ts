@@ -94,6 +94,7 @@ export type FinderPoller = Pick<
   | 'readCached'
   | 'cachedRead'
   | 'readRetryAt'
+  | 'status'
   | 'readAfresh'
   | 'readStackLayersAgain'
   | 'forgetStackLayers'
@@ -183,16 +184,16 @@ interface Recorded {
   poller: FinderPoller | undefined;
   /** Whether a feature asked for it, whatever its pull request's state. */
   looked: boolean;
-  /** The layers that left the open pull requests that it was last read again for. */
-  left: string;
+  /** The layers that left the open pull requests, or were pushed to, that it was last read again for. */
+  changed: string;
 }
 
 /** What's been read of what GitHub keeps of a repository's stacks. */
 interface Records {
   /** Each pull request's, as it was read last. */
   readonly reads: Map<number, Cached<StackRecord>>;
-  /** What they hold together, worked out for `trunks`, until one is read. */
-  landed: { readonly trunks: Trunks; readonly value: Landed } | undefined;
+  /** What they hold together for each pull request, worked out for `trunks`, until one is read. */
+  readonly landed: Map<number, { readonly trunks: Trunks; readonly value: Landed }>;
 }
 
 /** A repository's stacks, and what they were worked out from. */
@@ -266,7 +267,7 @@ export class StackFinder {
           asked: undefined,
           newer: new Set(),
           overviews: undefined,
-          recorded: { poller: undefined, looked: false, left: '' },
+          recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
           offered: undefined,
@@ -275,7 +276,7 @@ export class StackFinder {
         continue;
       }
       // Another account reads it now.
-      const reader = followed.asked?.poller ?? followed.recorded.poller;
+      const reader = followed.asked?.poller ?? followed.recorded.poller ?? followed.overviews;
       if (reader && !sameLogin(reader.login, tab.login)) this.#forget(followed);
       followed.tab = tab;
     }
@@ -429,7 +430,7 @@ export class StackFinder {
     const forest = this.#forest(entry.poller, repo);
     return {
       forest,
-      pulls: this.#landed(entry.poller, repo, forest)?.pulls ?? [],
+      pulls: this.#landed(entry.poller, tab.pull, forest)?.pulls ?? [],
       view: followed?.state?.stack,
     };
   }
@@ -568,7 +569,7 @@ export class StackFinder {
       const read = poller?.cachedRead(tab.pull, STACK_LAYERS);
       const layers = read?.value;
       const forest = poller ? this.#forest(poller, repo) : undefined;
-      const landed = poller && this.#landed(poller, repo, forest);
+      const landed = poller && this.#landed(poller, tab.pull, forest);
       const wanted = poller !== undefined && this.#wantsRecord(followed, poller, forest);
       const out = viewOf({
         number: tab.pull.number,
@@ -576,6 +577,7 @@ export class StackFinder {
         forest: forest?.stacks,
         prs: forest?.prs,
         list,
+        listedAt: listed?.fetchedAt,
         layers,
         overviews:
           overviewsOn && poller
@@ -612,7 +614,7 @@ export class StackFinder {
         followed.sent = sent;
         this.#options.publish(state);
       }
-      this.#readRecord(followed, poller, wanted, forest, out.left);
+      this.#readRecord(followed, poller, wanted, forest, [...out.left.map(String), ...out.pushed]);
       this.#read(
         followed,
         poller,
@@ -728,51 +730,84 @@ export class StackFinder {
   }
 
   /**
-   * Stops tab `followed`'s poller reading its layers' state, and which of its repository's pull
-   * requests have an overview, as for a tab that closed or left its stack.
+   * Stops tab `followed`'s poller reading its layers' state, what GitHub keeps of its stack, and which
+   * of its repository's pull requests have an overview, as for a tab that closed or left its stack.
    */
   #forget(followed: Followed): void {
     this.#forgetLayers(followed);
     this.#forgetOverviews(followed);
-    followed.recorded.poller?.forgetRead(followed.tab.pull, STACK_RECORD);
+    const { poller } = followed.recorded;
     followed.recorded.poller = undefined;
+    followed.recorded.changed = '';
+    if (poller && !this.#reads(followed.tab.pull, (each) => each.recorded.poller === poller)) {
+      poller.forgetRead(followed.tab.pull, STACK_RECORD);
+    }
+  }
+
+  /**
+   * Whether a tab asked for a read of `pull` as `asked` says, as another view of it does, so the
+   * poller goes on reading it.
+   */
+  #reads(pull: PullRef, asked: (followed: Followed) => boolean): boolean {
+    return [...this.#followed.values()].some(
+      (each) => each.tab.pull.key === pull.key && asked(each),
+    );
   }
 
   /** Stops tab `followed`'s poller reading its layers' state. */
   #forgetLayers(followed: Followed): void {
-    const asked = followed.asked;
+    const { pull } = followed.tab;
+    const poller = followed.asked?.poller;
     followed.asked = undefined;
     followed.newer = new Set();
-    asked?.poller.forgetStackLayers(followed.tab.pull);
+    if (poller && !this.#reads(pull, (each) => each.asked?.poller === poller)) {
+      poller.forgetStackLayers(pull);
+    }
   }
 
   /** Keeps `record`, read for pull request `number` of the repository kept under `key`. */
   #keepRecord(key: string, number: number, record: Cached<StackRecord>): void {
-    const records = this.#records.get(key) ?? { reads: new Map(), landed: undefined };
+    const records: Records = this.#records.get(key) ?? { reads: new Map(), landed: new Map() };
     this.#records.set(key, records);
     if (records.reads.get(number)?.value === record.value) return;
     records.reads.set(number, record);
-    records.landed = undefined;
+    records.landed.clear();
   }
 
-  /** What GitHub keeps of `repo`'s stacks, as its tabs read it, worked out again as one is read. */
-  #landed(poller: FinderPoller, repo: RepoRef, forest: Forest | undefined): Landed | undefined {
-    const records = this.#records.get(forestKey(poller, repo));
+  /**
+   * What GitHub keeps of the stacks of `pull`'s repository, as its tabs read it, worked out again as
+   * one is read. A read of `pull`'s stack that has every layer goes over the older reads it shares a
+   * layer with, so one that's no longer in the stack is gone.
+   */
+  #landed(poller: FinderPoller, pull: PullRef, forest: Forest | undefined): Landed | undefined {
+    const records = this.#records.get(forestKey(poller, pull.repo));
     if (!records) return undefined;
     const trunks = forest?.decides ?? trunksIn(records);
-    if (records.landed?.trunks === trunks || (!forest && records.landed)) {
-      return records.landed.value;
-    }
+    const kept = records.landed.get(pull.number);
+    if (kept && (kept.trunks === trunks || !forest)) return kept.value;
+    const reads = [...records.reads.values()];
+    const whole = reads.filter(
+      (read) => read.value.failed === null && !read.value.limited && has(read, pull.number),
+    );
     const newest = new Map<number, { pull: RecordedPull; at: number }>();
-    for (const { value, fetchedAt } of records.reads.values()) {
-      for (const pull of value.pulls) {
-        const held = newest.get(pull.number);
-        if (!held || fetchedAt > held.at) newest.set(pull.number, { pull, at: fetchedAt });
+    for (const read of reads) {
+      const over = whole.filter(
+        (each) =>
+          each.fetchedAt > read.fetchedAt &&
+          read.value.pulls.some(({ number }) => has(each, number)),
+      );
+      for (const each of read.value.pulls) {
+        if (over.some((newer) => !has(newer, each.number))) continue;
+        const held = newest.get(each.number);
+        if (!held || read.fetchedAt > held.at) {
+          newest.set(each.number, { pull: each, at: read.fetchedAt });
+        }
       }
     }
-    const pulls = [...newest.values()].map(({ pull }) => pull);
-    const value = { pulls, links: recordedLinks(pulls, trunks) };
-    records.landed = { trunks, value };
+    const pulls = [...newest.values()].map((each) => each.pull);
+    const readAt = new Map([...newest].map(([number, { at }]) => [number, at]));
+    const value = { pulls, links: recordedLinks(pulls, trunks), readAt };
+    records.landed.set(pull.number, { trunks, value });
     return value;
   }
 
@@ -834,20 +869,22 @@ export class StackFinder {
     // shows without it: it's only read there.
     const { state, onScreen } = followed.tab;
     const over = state === 'merged' || state === 'closed';
-    return !followed.seen && (over || onScreen) ? 'reading' : undefined;
+    if (followed.seen || (!over && !onScreen)) return undefined;
+    const { offline, rateLimit, signedOut } = poller.status();
+    return offline || signedOut || rateLimit.kind === 'paused' ? 'waiting' : 'reading';
   }
 
   /**
    * Has tab `followed`'s poller read what GitHub keeps of its stack, when it needs it (`wanted`) and
-   * is on screen, and again once a layer leaves the open pull requests (`left`), which says how it
-   * ended. A stack is found by the trunks `forest` knows.
+   * is on screen, and again once a layer `changed`: it left the open pull requests, which says how it
+   * ended, or was pushed to. A stack is found by the trunks `forest` knows.
    */
   #readRecord(
     followed: Followed,
     poller: FinderPoller | undefined,
     wanted: boolean,
     forest: Forest | undefined,
-    left: readonly number[],
+    changed: readonly string[],
   ): void {
     const { tab, recorded } = followed;
     if (!poller || !tab.onScreen) return;
@@ -875,10 +912,10 @@ export class StackFinder {
           this.#options.log(`reading ${tab.pull.toString()}'s stack: ${String(error)}`);
         });
     }
-    const key = left.join('\n');
-    if (key === recorded.left) return;
-    recorded.left = key;
-    if (left.length > 0 && poller.cachedRead(tab.pull, STACK_RECORD)) {
+    const key = changed.join('\n');
+    if (key === recorded.changed) return;
+    recorded.changed = key;
+    if (changed.length > 0 && poller.cachedRead(tab.pull, STACK_RECORD)) {
       poller.readAfresh(tab.pull, STACK_RECORD);
     }
   }
@@ -887,8 +924,12 @@ export class StackFinder {
    * Stops tab `followed`'s poller reading which pull requests in its repository have an overview.
    */
   #forgetOverviews(followed: Followed): void {
-    followed.overviews?.forgetRead(followed.tab.pull, OVERVIEW_REFS);
+    const { pull } = followed.tab;
+    const poller = followed.overviews;
     followed.overviews = undefined;
+    if (poller && !this.#reads(pull, (each) => each.overviews === poller)) {
+      poller.forgetRead(pull, OVERVIEW_REFS);
+    }
   }
 
   /** `login`'s poller, once it's been got: until then, it's asked for, and the tabs wait. */
@@ -970,6 +1011,11 @@ function onLanded({ stacks, prs }: Forest, number: number): boolean {
   return (
     layer.rule === 'baseBranch' && prs.find((pr) => pr.number === below)?.headRef !== layer.baseRef
   );
+}
+
+/** Whether `read` has pull request `number`. */
+function has({ value }: Cached<StackRecord>, number: number): boolean {
+  return value.pulls.some((each) => each.number === number);
 }
 
 /** The trunks as far as `records` say: the default branch. */

@@ -422,7 +422,7 @@ export function stackOf(
   named: number | null | undefined,
   said: ReadonlyMap<number, LayerSaid>,
 ): number | null | undefined {
-  if (named === undefined) return view?.kind === 'stack' ? undefined : null;
+  if (named === undefined) return undefined;
   if (named !== null) return named;
   if (view?.kind !== 'stack') return null;
   for (const row of view.rows) {

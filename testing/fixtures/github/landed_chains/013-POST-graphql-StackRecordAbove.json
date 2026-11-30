@@ -10,7 +10,7 @@
       "onBranch": true,
       "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-30T08:04:14Z updated:>=2026-11-30T08:04:09Z -closed:<2026-11-30T08:04:09Z sort:created-desc",
       "searched": true,
-      "first": 100,
+      "first": 25,
       "after": null
     },
     "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
@@ -20,19 +20,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4835",
-      "x-ratelimit-reset": "1796027404",
+      "x-ratelimit-remaining": "4734",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "165"
+      "x-ratelimit-used": "266"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 4,
+          "cost": 2,
           "limit": 5000,
-          "remaining": 4835,
-          "used": 165,
-          "resetAt": "2026-11-30T08:30:04Z"
+          "remaining": 4734,
+          "used": 266,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",

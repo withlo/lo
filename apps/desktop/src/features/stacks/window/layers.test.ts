@@ -3,15 +3,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Row, StackView } from '../contract.ts';
+import type { Note, Row, StackView } from '../contract.ts';
 import {
   keyboardLayer,
   limitedText,
-  OTHERS_LOST,
   rowsOf,
   sameTab,
   stepFrom,
   treeFrom,
+  whyAlone,
 } from './layers.ts';
 
 /** A row of layer `number`, sitting on the layers before it in `path`, open, with nothing read. */
@@ -28,6 +28,7 @@ function row(number: number, path: number[], current = false): Row {
     branch: false,
     on: null,
     path: [...path, number],
+    from: path[0] ?? number,
     review: null,
     checks: null,
     queue: null,
@@ -75,22 +76,50 @@ describe(']s and [s', () => {
   });
 });
 
+type None = Extract<StackView, { kind: 'none' }>;
+
 /** A pull request in no stack that can be found, whose own row is all there is. */
-const LONE: StackView = {
+const LONE: { kind: 'none'; lone: NonNullable<None['lone']> } = {
   kind: 'none',
-  lone: { root: 'main', start: null, layers: null, row: row(90, []), notes: [{ kind: 'lost' }] },
+  lone: {
+    root: 'main',
+    start: null,
+    layers: null,
+    row: row(90, []),
+    notes: [{ kind: 'lost', merged: true }],
+  },
 };
+
+/** The same, with `notes` for why, and with how many layers GitHub said it has. */
+function loneWith(notes: readonly Note[], layers: number | null = null): StackView {
+  return { kind: 'none', lone: { ...LONE.lone, layers, notes: [...notes] } };
+}
 
 describe('a layer whose others can’t be found', () => {
   it('is all there is to step through, and says so where its overview names a stack', () => {
     expect(rowsOf(LONE).map((each) => each.number)).toEqual([90]);
-    expect(stepFrom(LONE, 90, 1, true)).toEqual({ why: OTHERS_LOST });
+    expect(stepFrom(LONE, 90, 1, true)).toEqual({ why: whyAlone(LONE.lone) });
     expect(stepFrom(LONE, 90, 1)).toEqual({ why: '#90 isn’t in a stack' });
     expect(rowsOf({ kind: 'unknown', layers: 3 })).toEqual([]);
   });
 
-  it('says how many pull requests were searched', () => {
+  it('says what went wrong where its stack couldn’t be read, as GitHub named one or not', () => {
+    const text = 'Couldn’t check merged pull requests';
+    const failed = [{ kind: 'mergedFailed', text }] as const;
+    expect(stepFrom(loneWith(failed, 4), 90, 1)).toEqual({ why: text });
+    expect(stepFrom(loneWith(failed, 4), 90, 1, true)).toEqual({ why: text });
+    expect(stepFrom(loneWith(failed), 90, -1)).toEqual({ why: text });
+  });
+
+  it('says they weren’t found where the search stopped short', () => {
+    const limited = loneWith([{ kind: 'limited', searched: 300 }]);
+    expect(stepFrom(limited, 90, 1, true)).toEqual({ why: 'The other layers weren’t found' });
+    expect(whyAlone(LONE.lone)).toBe('The other layers can’t be found');
+  });
+
+  it('says how many pull requests were searched, only where that’s the limit', () => {
     expect(limitedText(300)).toBe('Only 300 pull requests were searched. Layers may be missing.');
+    expect(limitedText(null)).toBe('Only part of this stack was looked up. Layers may be missing.');
   });
 });
 

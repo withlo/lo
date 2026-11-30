@@ -110,12 +110,43 @@ export function layersOf(view: StackView | undefined): readonly number[] {
   return rowsOf(view).map((row) => row.number);
 }
 
-/** Why a tree shows one layer alone, as `]s` says it. */
-export const OTHERS_LOST = 'The other layers can’t be found';
+/** A pull request's layer alone, where it's in a stack and no other layer shows. */
+type Lone = NonNullable<Extract<StackView, { kind: 'none' }>['lone']>;
 
-/** That the search for layers stopped at its limit, after `searched` pull requests. */
-export function limitedText(searched: number): string {
-  return `Only ${searched.toLocaleString('en')} pull requests were searched. Layers may be missing.`;
+/** Why the tree of `lone` shows no other layer, as `]s` and `v` say it. */
+export function whyAlone({ notes }: Lone): string {
+  for (const note of notes) {
+    switch (note.kind) {
+      case 'mergedFailed':
+        return note.text;
+      case 'limited':
+        return 'The other layers weren’t found';
+      case 'lost':
+        return 'The other layers can’t be found';
+      case 'github':
+      case 'busy':
+      case 'merged':
+      case 'cycle':
+      case 'start':
+        break;
+      default:
+        note satisfies never;
+        throw new Error(`A note of a kind Lo doesn’t know: ${JSON.stringify(note)}.`);
+    }
+  }
+  return 'The other layers can’t be found';
+}
+
+/**
+ * That the search for layers stopped short: after `searched` pull requests, or at another of its
+ * limits.
+ */
+export function limitedText(searched: number | null): string {
+  const looked =
+    searched === null
+      ? 'Only part of this stack was looked up.'
+      : `Only ${searched.toLocaleString('en')} pull requests were searched.`;
+  return `${looked} Layers may be missing.`;
 }
 
 /** Whether main was asked to read what GitHub keeps of each view's stack. */
@@ -153,7 +184,8 @@ export function keyboardLayer(
 /**
  * The layer `by` steps from `number` in `view`, the stack it's in: the next one for `]s`, the one
  * before for `[s`. The walk doesn't go round: at either end, or without a stack, it says why not. One
- * whose overview names a stack (`named`) is in one, though its other layers can't be found.
+ * whose overview names a stack (`named`) is in one, though its other layers can't be found, and one
+ * whose stack couldn't be read may be.
  */
 export function stepFrom(
   view: StackView | undefined,
@@ -165,8 +197,13 @@ export function stepFrom(
     case undefined:
     case 'unknown':
       return { why: 'Checking stack…' };
-    case 'none':
-      return { why: named && view.lone ? OTHERS_LOST : `#${number} isn’t in a stack` };
+    case 'none': {
+      const { lone } = view;
+      const failed = lone?.notes.some((note) => note.kind === 'mergedFailed') === true;
+      return {
+        why: lone && (named || failed) ? whyAlone(lone) : `#${number} isn’t in a stack`,
+      };
+    }
     case 'stack': {
       const layers = layersOf(view);
       const at = layers.indexOf(number);

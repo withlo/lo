@@ -1,0 +1,111 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 231
+    },
+    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4829",
+      "x-ratelimit-reset": "1796035735",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "171"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 24,
+          "limit": 5000,
+          "remaining": 4829,
+          "used": 171,
+          "resetAt": "2026-11-30T10:48:55Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABPuel_Q",
+            "number": 231,
+            "state": "MERGED",
+            "isDraft": false,
+            "title": "Fixture M7: needs an approval an admin may skip",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-17T03:59:05Z",
+            "mergedAt": "2026-11-17T04:10:10Z",
+            "closedAt": "2026-11-17T04:10:10Z",
+            "baseRefName": "merge/7/override",
+            "baseRefOid": "25fdb88e7bf2457b47c67039df6b71f69cc4e7ff",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "merge/7/overridden",
+            "headRefOid": "fc12dfaeb99ae7f26b332bf150c7b373c05525c1",
+            "isCrossRepository": false,
+            "mergeCommit": {
+              "oid": "85c726a1c9757b223296609f0e53b67439e42632",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "25fdb88e7bf2457b47c67039df6b71f69cc4e7ff"
+                  },
+                  {
+                    "oid": "fc12dfaeb99ae7f26b332bf150c7b373c05525c1"
+                  }
+                ]
+              }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "fc12dfaeb99ae7f26b332bf150c7b373c05525c1",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "25fdb88e7bf2457b47c67039df6b71f69cc4e7ff"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": []
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABPuel_Q"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

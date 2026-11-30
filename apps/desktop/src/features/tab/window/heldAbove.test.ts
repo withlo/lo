@@ -102,6 +102,44 @@ it('ends as something in it takes focus, and as it goes', () => {
   expect(panel.scrollTop).toBe(0);
 });
 
+it('ends once a press in it is a click, so what was pressed stays under the pointer', async () => {
+  const at: number[] = [];
+  came.addEventListener('click', () => at.push(panel.scrollTop));
+  holdAbove(came);
+  came.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  came.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  came.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  expect(panel.scrollTop).toBe(200);
+  for (const type of ['pointerup', 'mouseup', 'click']) {
+    came.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  }
+  expect(at).toEqual([200]);
+  await vi.waitFor(() => expect(panel.hasAttribute(HELD)).toBe(false));
+  expect(panel.scrollTop).toBe(0);
+});
+
+it('goes on after a press that gives nothing there focus', async () => {
+  holdAbove(came);
+  came.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  came.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(panel.hasAttribute(HELD)).toBe(true);
+  // A key there ends it, as focus given by one does.
+  came.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+  expect(panel.hasAttribute(HELD)).toBe(false);
+});
+
+it('takes only what one that was there grew by at its top', () => {
+  height = 228;
+  holdAbove(came, 200);
+  expect(inner.style.height).toBe('calc(100% + 28px)');
+  expect(panel.scrollTop).toBe(28);
+  height = 240;
+  for (const each of resized) each();
+  expect(inner.style.height).toBe('calc(100% + 40px)');
+  expect(panel.scrollTop).toBe(40);
+});
+
 it('holds nothing outside the left panel', () => {
   document.body.append(came);
   holdAbove(came)();

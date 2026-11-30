@@ -3,7 +3,7 @@
 // description says; and, on a layer's own overview, the line that says it's part of a stack whose
 // overview Lo has, with the way to it.
 
-import { ago, Collapse, LAYERS_LOST, type StackReview } from '@lo/ui';
+import { ago, Collapse, layersLost, type StackReview } from '@lo/ui';
 import {
   holdUnder,
   OverviewLine,
@@ -77,13 +77,14 @@ export function Layers({ tab }: { tab: PullTab }) {
     [rows, said, now],
   );
   const current = rows.find((row) => row.current);
-  const lost = view?.kind === 'none' && view.lone?.notes.some((note) => note.kind === 'lost');
+  const notes = view?.kind === 'none' ? (view.lone?.notes ?? []) : [];
+  const lost = notes.find((note) => note.kind === 'lost');
   return (
     <StackLayers
       layers={layers}
       current={current === undefined ? undefined : String(current.number)}
       onShow={(key) => showStackLayer(tab, Number(key))}
-      note={lost ? LAYERS_LOST : undefined}
+      note={lost && layersLost(lost.merged)}
     />
   );
 }

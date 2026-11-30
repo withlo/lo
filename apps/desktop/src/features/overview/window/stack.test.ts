@@ -102,6 +102,7 @@ function row(number: number, overview: boolean | null): Row {
     branch: false,
     on: null,
     path: [number],
+    from: number,
     review: null,
     checks: null,
     queue: null,
@@ -144,7 +145,9 @@ describe('which stack overview a layer shows', () => {
   it("waits for the layer's own overview, and is none outside a stack", () => {
     expect(stackOf(STACK, undefined, new Map([[82, said(5)]]))).toBe(undefined);
     expect(stackOf({ kind: 'none', lone: null }, null, new Map([[82, said(5)]]))).toBe(null);
-    expect(stackOf(undefined, undefined, new Map())).toBe(null);
+    // Read again, the one it shows stays until it's known, as one whose layers can't be found does.
+    expect(stackOf(undefined, undefined, new Map())).toBe(undefined);
+    expect(stackOf(lone(), undefined, new Map())).toBe(undefined);
     // The one its own overview names is read before its other layers are known, or when they can't be.
     expect(stackOf({ kind: 'none', lone: null }, 7, new Map())).toBe(7);
     expect(stackOf({ kind: 'unknown', layers: 3 }, 7, new Map())).toBe(7);
@@ -373,7 +376,7 @@ const lone = (more: object = {}): StackView => ({
     start: 'a'.repeat(40),
     layers: null,
     row: row(83, true),
-    notes: [{ kind: 'lost' }],
+    notes: [{ kind: 'lost', merged: true }],
     ...more,
   },
 });

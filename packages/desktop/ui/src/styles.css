@@ -340,6 +340,13 @@
     0 0 / 200% 100%;
   animation: lo-shimmer 1.4s var(--lo-ease-in-out) infinite;
 }
+/* Where text would be that couldn't be read: the same bar, still. */
+@utility skeleton-still {
+  display: block;
+  height: var(--lo-sp-8);
+  border-radius: var(--lo-r-pill);
+  background: var(--lo-hover);
+}
 /* A term's byline while the store is read: a skeleton 120 px wide, about the byline's own. */
 @utility term-byline-wait {
   width: calc(var(--lo-sp-64) + var(--lo-sp-48) + var(--lo-sp-8));

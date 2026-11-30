@@ -16,6 +16,8 @@ import {
 import { expect, test } from 'vitest';
 
 import {
+  broughtUpToDate,
+  holds,
   readStackRecord,
   recordedLinks,
   SETTLES_AFTER,
@@ -86,7 +88,7 @@ test('a GitHub stack is whole in one request, merged whole, in part, or closed',
   const whole = await read(fetch, 288);
   expect(drawn(whole)).toEqual(['merge/11/base', '#287 merged', '#288 on #287 merged']);
   expect(asked(fetch)).toEqual(['StackRecord']);
-  expect(whole).toMatchObject({ defaultBranch: 'main', limited: false, failed: null });
+  expect(whole).toMatchObject({ defaultBranch: 'main', limited: null, failed: null });
   // The same from its other layer.
   expect(drawn(whole, 287)).toEqual(drawn(whole));
   const part = await read(fetch, 326);
@@ -149,7 +151,22 @@ test('what was found is kept when the rest can’t be read', async () => {
   });
 });
 
-test('a read settles once every layer has been over for an hour', async () => {
+test('a layer over one that merged with a merge commit still holds it, as GitHub recorded it', async () => {
+  const { pulls } = await read(replayFetch('landed_chains'), 331);
+  const [first, second, third] = [330, 331, 332].map((number) =>
+    pulls.find((pull) => pull.number === number),
+  );
+  if (!first || !second || !third) throw new Error('not recorded');
+  // GitHub lists none of the layer below's commits once its head is in the base branch.
+  expect(second.commits).toEqual([second.headOid]);
+  expect(second.roots).toEqual([first.headOid]);
+  expect(holds(second, first)).toBe(true);
+  expect(holds(third, second)).toBe(true);
+  expect(broughtUpToDate(second, [first])).toBe(false);
+  expect(broughtUpToDate(third, [first, second])).toBe(false);
+});
+
+test('a read settles once every layer has been merged for an hour', async () => {
   const fetch = replayFetch('landed_github_stacks');
   const whole = await read(fetch, 288);
   const ended = Math.max(...whole.pulls.map((pull) => pull.endedAt ?? Infinity));
@@ -157,6 +174,9 @@ test('a read settles once every layer has been over for an hour', async () => {
   expect(STACK_RECORD.settled?.(whole, ended + SETTLES_AFTER)).toBe(true);
   const part = await read(fetch, 326);
   expect(STACK_RECORD.settled?.(part, Infinity)).toBe(false);
+  // A closed layer can open again.
+  const closed = await read(fetch, 75);
+  expect(STACK_RECORD.settled?.(closed, Infinity)).toBe(false);
 });
 
 test('a protection rule on a branch a layer was on makes it a trunk', () => {

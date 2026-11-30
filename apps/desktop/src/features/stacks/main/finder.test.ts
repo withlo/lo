@@ -14,6 +14,7 @@ import {
   type ListSchedule,
   type OpenPullRequestList,
   type OverviewRefNumbers,
+  type PollStatus,
   type PushHistory,
   type ReadKind,
   type RepoRef,
@@ -47,7 +48,7 @@ const LAYERS = [2, 3, 4, 6, 5, 7, 8, 11, 19];
 
 /** A poller that holds what a test gives it, and notes what it's asked to read. */
 class FakePoller implements FinderPoller {
-  readonly login = LOGIN;
+  readonly login: string;
   readonly lists = new Map<string, Cached<OpenPullRequestList>>();
   readonly rules = new Map<string, Cached<TrunkRuleList>>();
   readonly reads = new Map<string, Cached<StackLayerList>>();
@@ -80,6 +81,10 @@ class FakePoller implements FinderPoller {
   readonly #listeners = new Set<() => void>();
   /** When each read was fetched, by a clock that moves on with each. */
   #clock = 0;
+
+  constructor(login = LOGIN) {
+    this.login = login;
+  }
 
   openPullRequests(repo: RepoRef): Cached<OpenPullRequestList> | undefined {
     return this.lists.get(repo.key);
@@ -122,6 +127,23 @@ class FakePoller implements FinderPoller {
     if (!reads) throw new Error(`The finder read ${kind.name}`);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the read of the kind asked.
     return reads.get(pull.key) as Cached<T> | undefined;
+  }
+
+  /** Why GitHub can't be asked for anything now, if it can't. */
+  paused: 'offline' | 'rateLimited' | undefined;
+
+  status(): PollStatus {
+    return {
+      rateLimit:
+        this.paused === 'rateLimited'
+          ? { kind: 'paused', until: 0, reason: { kind: 'usedUp', resource: 'graphql' } }
+          : { kind: 'normal' },
+      offline:
+        this.paused === 'offline'
+          ? { since: 0, retryAt: 0, cause: { kind: 'offline' }, error: 'fetch failed' }
+          : undefined,
+      signedOut: false,
+    };
   }
 
   readRetryAt(pull: PullRef): number | undefined {
@@ -960,7 +982,7 @@ describe('what GitHub keeps of a stack', () => {
       number: 4,
       defaultBranch: 'main',
       pulls: [],
-      limited: false,
+      limited: null,
       failed: null,
     });
     await settle();
@@ -969,6 +991,157 @@ describe('what GitHub keeps of a stack', () => {
     poller.changed();
     await settle();
     expect(poller.afresh).toEqual(['rozed-dev/e2e#4']);
+  });
+
+  it('shows the open layers while the rest is read, or GitHub can’t be asked', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder } = started(poller);
+    // #7 and #8 are open, of a stack GitHub said has three.
+    const open = tab(8, { stackSize: 3, onScreen: true });
+    finder.follow([open]);
+    await settle();
+    expect(poller.recordsAsked).toEqual(['rozed-dev/e2e#8']);
+    expect(finder.state('t8')?.stack).toEqual({ kind: 'unknown', layers: 3 });
+    for (const paused of ['offline', 'rateLimited'] as const) {
+      poller.paused = paused;
+      finder.follow([{ ...open, id: paused }]);
+      await settle();
+      expect(rows(finder, paused)).toEqual([7, 8]);
+    }
+    poller.paused = undefined;
+    // One linked by its branches, whose search takes a while.
+    poller.histories.set(PullRef.of(E2E, 4).key, {
+      value: { retargets: [{ from: 'gone', to: 'b' }] },
+      fetchedAt: 1,
+    });
+    finder.follow([tab(4, { onScreen: true })]);
+    await settle();
+    expect(poller.recordsAsked).toContain('rozed-dev/e2e#4');
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+  });
+
+  it('is gone from its stack’s trees once a newer read of the stack hasn’t it', async () => {
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    const record = await recordOf('landed_chains', 331);
+    finder.follow([
+      tab(331, { state: 'merged', onScreen: true }),
+      tab(330, { state: 'merged' }),
+      tab(332, { state: 'merged' }),
+    ]);
+    poller.set(E2E, await recorded('stacks_e2e', E2E, LAYERS));
+    poller.readRecord(PullRef.of(E2E, 331), record);
+    await settle();
+    expect(rows(finder, 't330')).toEqual([330, 331, 332]);
+    const without = {
+      ...record,
+      number: 330,
+      pulls: record.pulls.filter(({ number }) => number !== 332),
+    };
+    // One that stopped short says nothing of what it hasn't.
+    poller.readRecord(PullRef.of(E2E, 330), { ...without, limited: 'searched' });
+    await settle();
+    expect(rows(finder, 't331')).toEqual([330, 331, 332]);
+    poller.readRecord(PullRef.of(E2E, 330), without);
+    await settle();
+    expect(rows(finder, 't330')).toEqual([330, 331]);
+    expect(rows(finder, 't331')).toEqual([330, 331]);
+    // Its own tree is as it was read for it.
+    expect(rows(finder, 't332')).toEqual([330, 331, 332]);
+  });
+
+  it('is read again once a layer it has as closed was open since, and as one is pushed to', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const closed = await recordOf('landed_github_stacks', 75);
+    const [first] = closed.pulls;
+    if (!first) throw new Error('not recorded');
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    // GitHub stack #9, its upper layer closed.
+    const layers = [7, 8].map((number, index) => {
+      const pr = found.list.pullRequests.find((each) => each.number === number);
+      return {
+        ...first,
+        number,
+        id: pr?.id ?? '',
+        headOid: pr?.headRefOid ?? '',
+        state: number === 8 ? ('closed' as const) : ('open' as const),
+        nativeStack: { stack: 9, position: index + 1 },
+      };
+    });
+    poller.set(E2E, { list: leaving(found.list, 8, 'closed'), rules: found.rules });
+    finder.follow([tab(7, { stackSize: 2, onScreen: true })]);
+    await settle();
+    poller.readRecord(PullRef.of(E2E, 7), { ...closed, number: 7, pulls: layers });
+    await settle();
+    expect(rows(finder, 't7')).toEqual([7, 8]);
+    expect(poller.afresh).toEqual([]);
+    // It opens again, then merges.
+    poller.set(E2E, { list: found.list });
+    await settle();
+    poller.set(E2E, { list: leaving(found.list, 8, 'closed') });
+    await settle();
+    expect(poller.afresh).toEqual(['rozed-dev/e2e#7']);
+    const merged = layers.map((each) =>
+      each.number === 8 ? { ...each, state: 'merged' as const } : each,
+    );
+    poller.readRecord(PullRef.of(E2E, 7), { ...closed, number: 7, pulls: merged });
+    await settle();
+    expect(finder.state('t7')?.stack).toMatchObject({ rows: [{}, { number: 8, state: 'merged' }] });
+    // A push to #7 is in no read of its stack yet.
+    const pushed = changePull(leaving(found.list, 8, 'closed'), 7, (pr) => ({
+      ...pr,
+      headRefOid: 'e'.repeat(40),
+    }));
+    poller.set(E2E, { list: pushed });
+    await settle();
+    expect(poller.afresh).toEqual(['rozed-dev/e2e#7', 'rozed-dev/e2e#7']);
+  });
+
+  it('goes on being read for the other views of its pull request as one closes', async () => {
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    const layer = tab(288, { state: 'merged', stackSize: 2, onScreen: true });
+    const run = { ...layer, id: 'run', run: true };
+    finder.follow([layer]);
+    await settle();
+    finder.follow([{ ...layer, onScreen: false }, run]);
+    await settle();
+    finder.follow([layer]);
+    await settle();
+    expect(poller.forgottenReads).toEqual([]);
+    expect(poller.forgotten).toEqual([]);
+    finder.look('t288', true);
+    expect(poller.afresh).toEqual(['rozed-dev/e2e#288']);
+    finder.follow([]);
+    expect(poller.forgottenReads).toEqual([['rozed-dev/e2e#288', STACK_RECORD.name]]);
+  });
+
+  it('is read as the account its tab acts as, and let go of as the one before', async () => {
+    const before = new FakePoller();
+    const after = new FakePoller('elle-kzn');
+    const finder = new StackFinder({
+      poller: (login) => Promise.resolve(login === LOGIN ? before : after),
+      publish: () => undefined,
+      compareFrom: () => undefined,
+      log: () => undefined,
+    });
+    const landed = tab(288, { state: 'merged', stackSize: 2, onScreen: true });
+    finder.follow([landed]);
+    await settle();
+    before.readRecord(landed.pull, await recordOf('landed_github_stacks', 288));
+    await settle();
+    expect(rows(finder, 't288')).toEqual([287, 288]);
+    finder.follow([{ ...landed, login: 'elle-kzn' }]);
+    await settle();
+    expect(before.forgottenReads).toContainEqual(['rozed-dev/e2e#288', STACK_RECORD.name]);
+    expect(before.recordsAsked).toEqual(['rozed-dev/e2e#288']);
+    expect(after.recordsAsked).toEqual(['rozed-dev/e2e#288']);
+    finder.look('t288', true);
+    expect(after.afresh).toEqual(['rozed-dev/e2e#288']);
+    expect(before.afresh).toEqual([]);
   });
 
   it('gives a run of its layers, and the layer at a commit, from their heads', async () => {
