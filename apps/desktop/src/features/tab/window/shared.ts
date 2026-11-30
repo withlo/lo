@@ -19,7 +19,7 @@ import {
   type Run,
   type Tab,
 } from '../contract.ts';
-import { blocked } from './banners.ts';
+import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
@@ -49,6 +49,7 @@ import {
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
 import { activeOf, pullsStore, tabsStore, type TabsState } from './store.ts';
+import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
   Acting,
@@ -64,9 +65,8 @@ export type {
 } from '../contract.ts';
 export type { ViewEdge } from './layout.ts';
 export type { RightKept, ViewKind } from './panels.ts';
-export { sendsOff } from './banners.ts';
 export type { TabsState } from './store.ts';
-export { onSwitch, type OnSwitch } from './switched.ts';
+export type { OnSwitch } from './switched.ts';
 
 /**
  * A pull request's tab, as what's shared names it: by its view on screen, that view's id and its
@@ -493,6 +493,23 @@ export function useChangedFiles(tab: string): Files | undefined {
 /** What main last said of a pull request's tab, read once. */
 export function pullOf(tab: string): PullView | undefined {
   return pullsStore.getState().views.get(tab);
+}
+
+/**
+ * Why nothing is sent from a view now, as main last said of it, in a dimmed control's few words:
+ * "Offline", or "Reading as elle-kzn…" until it's read as the account its repository was switched
+ * to. Nothing while it's as usual.
+ */
+export function sendsOff(view: PullView | undefined): string | undefined {
+  return sendsOffIn(view);
+}
+
+/**
+ * Hears each view whose repository is switched to another account, until the function it returns is
+ * called: what a feature keeps there for the account it had goes, and comes back with that account.
+ */
+export function onSwitch(listener: OnSwitch): () => void {
+  return hearSwitches(listener);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */

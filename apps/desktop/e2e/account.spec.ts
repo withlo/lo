@@ -128,7 +128,7 @@ const test = base.extend<{ sight: Sight; front: Front }>({
 test.use({ settings: DIFF_FIRST });
 
 async function invoke(page: Page, channel: string, input: unknown): Promise<unknown> {
-  const reply = await page.evaluate(([name, value]) => window.lo.invoke(String(name), value), [
+  const reply = await page.evaluate(([name, value]) => window.lo.invoke(name, value), [
     channel,
     input,
   ] as const);
