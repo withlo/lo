@@ -373,6 +373,18 @@ const STORE = JSON.stringify(
         at: '2026-11-27T10:30:00Z',
       },
     },
+    waiting: {
+      '#7': {
+        lease: {
+          term: 'lease',
+          definition: 'How long a [bucket](term:bucket) is held.',
+          aliases: ['leases'],
+          written: 'human',
+          by: { login: 'a' },
+          at: '2026-11-27T10:30:00Z',
+        },
+      },
+    },
   },
   null,
   2,
@@ -442,7 +454,14 @@ function wrongStore(read: StoreRead): string[] {
     if (term.key !== key) found.push(`the key ${key}`);
     if (![term.term, ...term.aliases].every(isPlain)) found.push(`the term ${key}`);
     if (!definitionsOf(term).every(isDefinition)) found.push(`the definitions of ${key}`);
-    if (term.suggestions.length > 0 && !term.locked) found.push(`the suggestions of ${key}`);
+  }
+  for (const [pr, held] of read.store.waiting) {
+    if (held.size === 0) found.push(`the terms waiting for ${pr}`);
+    for (const [key, term] of held) {
+      if (term.key !== key) found.push(`the key ${key}, waiting for ${pr}`);
+      if (![term.term, ...term.aliases].every(isPlain)) found.push(`the term ${key}, waiting`);
+      if (!isDefinition(term.definition)) found.push(`the definition of ${key}, waiting`);
+    }
   }
   return found;
 }

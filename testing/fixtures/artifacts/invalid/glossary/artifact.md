@@ -22,4 +22,4 @@ Terms:
 - Token: no bold.
 - **[Linked](code:src/limiter.ts)**: a link inside.
 - **Quota** (New): a mark in capitals.
-- **Limit** (new): the most a **bucket** holds, which merging would store.
+- **limit** (changed): the most a **bucket** holds, which merging would suggest.

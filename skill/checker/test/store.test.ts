@@ -160,13 +160,10 @@ describe('the repository’s definitions', () => {
 });
 
 describe('check, against them', () => {
-  test('passes marks that say how each term stands to them', () => {
+  test('passes a glossary that stands to them as its marks say', () => {
     point(commitOf(`100644 blob ${blob(store())}\tterms.json`));
     const ran = runChecker(
-      [
-        'check',
-        folder('- **Bucket**: The tokens a tenant has.', '- **Token** (new): One request.'),
-      ],
+      ['check', folder('- **Bucket**: The tokens a tenant has.', '- **token**: One request.')],
       repo,
     );
     expect(ran).toEqual({ status: 0, stdout: 'No errors or warnings.\n', stderr: '' });
@@ -184,7 +181,7 @@ describe('check, against them', () => {
     expect(committed.stdout).toMatch(/Nothing was committed\.\n$/);
   });
 
-  test('without them, leaves the marks unchecked', () => {
+  test('without them, leaves the glossary unchecked', () => {
     point(undefined);
     expect(runChecker(['check', folder('- **Bucket**: Tokens.')], repo).status).toBe(0);
   });
@@ -199,7 +196,7 @@ describe('check, against them', () => {
         severity: 'warning',
         file: 'artifact.md',
         message:
-          "The repository's definitions, at refs/lo/terms, can't be read, so the glossary's marks weren't checked. refs/lo/terms isn't a commit.",
+          "The repository's definitions, at refs/lo/terms, can't be read, so the glossary wasn't checked against them. refs/lo/terms isn't a commit.",
       },
     ]);
   });

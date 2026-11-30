@@ -143,13 +143,13 @@ export function stackText(stack: number, tldr = 'The layers add a limiter.'): st
   return `---\nformat: 1\nstack: ${stack}\ncommit: ${CODE}\n---\n\n## tl;dr\n\n${tldr}\n`;
 }
 
-/** A pull request from the fork, `them/repo`, into the base, `us/repo`, opened by `writer`. */
+/** An open pull request from the fork, `them/repo`, into the base, `us/repo`, by `writer`. */
 export function fromFork(number: number, more: Partial<PullRequest> = {}): PullRequest {
   return {
     number,
     base: { id: BASE_ID, name: 'us/repo' },
     head: { id: FORK_ID, name: 'them/repo' },
-    merged: false,
+    state: 'open',
     mergedAt: undefined,
     author: 'writer',
     ...more,

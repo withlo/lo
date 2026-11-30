@@ -45,9 +45,9 @@ Name what's there. Link the code, and give the number or the case.
 ### 4. Whose claim it is
 
 Say whose each claim is that you didn't see for yourself: the description's, a reviewer's or the
-author's agent's. A command the transcript copy shows the agent ran is its run. What only the
-handoff file says is the agent's word. Say "passed" only for a run that you, or the transcript, saw
-end that way.
+author's agent's. A command the transcript copy shows the agent ran is its run. The copy is of the
+agent that pushed, alone, and there may be none. What only the handoff file says is the agent's
+word. Say "passed" only for a run that you, or the transcript, saw end that way.
 
 - Before: All tests pass, and the change was load tested.
 - After: The checks on this commit pass. The author's agent ran `pnpm test`, which passed. It says
@@ -67,8 +67,8 @@ plainly. Say what isn't known once, as a fact, where it applies.
 ### 6. The code's own names
 
 Call each thing by the name the code gives it, in code formatting: `Bucket`, `take()`,
-`quota.burst`. Don't coin a label for a part of the change. A word a reviewer new to this code
-wouldn't know is a term: define it in the glossary before you rely on it.
+`quota.burst`. Don't coin a label for a part of the change. A named thing a reviewer new to this
+code wouldn't know is a term (rule 15): define it in the glossary before you rely on it.
 
 - Before: The wait-path guard now runs ahead of the forward step.
 - After: `handler.ts` now calls `bucket.take()` before `forward()`.
@@ -153,6 +153,19 @@ whole sentences, and don't chain steps with arrows.
 - After: The handler takes a token from the bucket, waits if none is free, then forwards the
   request.
 
+### 15. Terms worth looking up
+
+A term is a named thing a reader of this overview would look up: a tool, an API, a component, or a
+concept with one meaning. Say an everyday phrase in plain words where it's used. A term is in lower
+case, unless it's a proper noun, such as Electron, or a name from code, such as
+`React.createContext`.
+
+- Before: With no token free, a request is [kept out](<term:kept out>). In the glossary: **Kept
+  out**: waiting for a token. **Token Bucket**: the tokens a tenant has to spend.
+- After: With no token free, a request waits for one in its tenant's
+  [token bucket](<term:token bucket>). In the glossary: **token bucket**: the tokens a tenant has to
+  spend.
+
 ## Reading it again
 
 The skill's last step before checking reads the overview again against these rules. Read it from the
@@ -161,7 +174,7 @@ top as the reviewer would, and for each sentence ask:
 - Does the reviewer need it (rule 2), and does it come where they'd look for it (rule 1)?
 - Is it a fact you can point to, said as whose it is (rules 3, 4 and 5)?
 - Does it use the code's names and the repository's terms (rules 6 and 7)?
-- Does it break rules 8 to 14?
+- Does it break rules 8 to 15?
 
 Fix what fails, then read the fixed sentences once more. Don't overcorrect:
 

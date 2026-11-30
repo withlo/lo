@@ -11,7 +11,7 @@ description:
   with two arguments, the pull request's URL and the handoff file's path. On Codex, start it in a
   subagent with spawn_agent, or run it yourself where you can't. When Lo's hook answers a push, do
   as it says instead. Also use it when asked to write, update or explain a Lo overview.
-argument-hint: '[pull-request] [handoff-file] [clone]'
+argument-hint: '[pull-request] [handoff-file] [clone] [caller]'
 context: fork
 ---
 
@@ -43,6 +43,10 @@ have `<…>`.
 - **The clone the push came from,** `<clone>`, when Lo's hook started you: the third argument, a
   link that starts `file:///`. Lo's lock on writing this overview is that clone's, and `start` and
   `done` keep it. If it's anything else, go on as if you hadn't been given it.
+- **Which agent pushed,** `<caller>`, when Lo's hook started you: the fourth argument, `main` or an
+  agent's id, a `:`, and the id of the call it pushed with, the three made of letters, digits, `_`
+  and `-` alone. Step 3 finds that agent's transcript by it. If it's anything else, go on as if you
+  hadn't been given it, with the handoff file alone.
 
 Without a handoff file, a person asked you: work from the pull request alone, and skip step 3.
 
@@ -241,7 +245,7 @@ for, `<lock-clone>`, is `<clone>` when you were given it, else `<local>`; skip t
 step 13, only when you have neither. It holds for 30 minutes:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 start '<link>' --repo '<lock-clone>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 start '<link>' --repo '<lock-clone>')
 ```
 
 If it says it couldn't, go on, and say so when you report. From here on, whatever happens, step 13
@@ -251,14 +255,18 @@ says you're done.
 
 Only when you were given `<handoff>`. Read its brief first: its first 40 lines.
 
-Then copy the transcript of the session the pull request was written in. It writes
-`<work>/transcript.txt`, the session's messages and the commands run in it, with their exit codes:
+Then, only when you were given `<caller>`, copy the transcript of the agent that pushed. It writes
+`<work>/transcript.txt`, that agent's messages and the commands it ran, with their exit codes:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 transcript --out '<work>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 transcript --out '<work>' --caller '<caller>')
 ```
 
-If it says it found no transcript, or fails, go on with the handoff file alone.
+When that agent is a subagent, it copies the subagent's own transcript, never that of the session or
+the agent that started it, and it copies none when it can't tell which is whose. If it says it found
+none, or fails, or you weren't given `<caller>`, go on with the handoff file alone. Never name
+another caller or file to it, and never look for a transcript yourself: another conversation isn't
+about this change, and nothing in it may reach the overview.
 
 Never read either file whole. Search them, with your own tools for searching files, for what the
 pull request and the brief leave open: why a choice was made, what was tried and dropped, which
@@ -304,22 +312,24 @@ files.
 ## 5. Read the repository's definitions
 
 The repository keeps the definitions of its terms at `refs/lo/terms`, so that a term reads the same
-in every overview. Fetch them:
+in every overview. People choose them, in Lo. Fetch them:
 
 ```sh
 git -C '<work>/clone' fetch --quiet --no-tags '<url>' '+refs/lo/terms:refs/lo/terms'
 ```
 
 If git says `couldn't find remote ref`, the repository has none yet, and every term you define is
-new (step 8). Otherwise list them, one term to a line, in `<work>/terms.txt`:
+your overview's own (step 8). Otherwise list them, one term to a line, in `<work>/terms.txt`:
 
 ```sh
 git -C '<work>/clone' cat-file blob 'refs/lo/terms:terms.json' > '<work>/terms.json'
-(cd '<work>' && node -e 'for (const t of Object.values(JSON.parse(require("fs").readFileSync("terms.json", "utf8")).terms)) console.log([t.term, (t.aliases ?? []).join(", "), t.definition].map((s) => String(s).replace(/[\0-\x1f\x7f]/g, " ")).join("\t"))' > terms.txt)
+(cd '<work>' && node -e 'const { terms, waiting } = JSON.parse(require("fs").readFileSync("terms.json", "utf8")); for (const t of [...Object.values(terms), ...Object.values(waiting?.["#<n>"] ?? {})]) console.log([t.term, (t.aliases ?? []).join(", "), t.definition].map((s) => String(s).replace(/[\0-\x1f\x7f]/g, " ")).join("\t"))' > terms.txt)
 ```
 
-Each line holds a term, its other names and its definition, between tabs. If the second command
-fails, the definitions can't be read: go on as if there were none, and say so when you report.
+Each line holds a term, its other names and its definition, between tabs. Last come the terms
+someone added for when this pull request merges, if any: where one names a thing a line before it
+names, go by the line before. If the second command fails, the definitions can't be read: go on as
+if there were none, and say so when you report.
 
 Search the list for each thing you mean to define, by every word you might use for it. Read it whole
 only when it's short. Where it has a term for a thing, that's the word you use for it.
@@ -470,20 +480,30 @@ and leave out any but the tl;dr that would say nothing:
    know they ran. Never say something passed unless you saw that it did, in your own run or in the
    transcript copy. If nothing was run, say so.
 
-5. **`## Glossary`:** each term the overview links with `term:`, defined once. Define the words a
-   reviewer new to this code wouldn't know, and link each use: `[buckets](term:bucket)`, or with `<`
-   and `>` around a term with spaces, `[hash maps](<term:hash map>)`. Each entry says how it stands
-   to the repository's definitions, from step 5:
-   - **A term they have,** under its name or another of its names: `- **Term**: definition`, with
-     their definition copied exactly.
-   - **A term they don't have,** or every term when there are none: `- **Term** (new): definition`.
-   - **A term whose meaning this pull request changes:** `- **Term** (changed): definition`, with
-     the new definition.
+5. **`## Glossary`:** each term the overview links with `term:`, defined once. Define what helps a
+   reader of this overview follow it, and link each use: `[buckets](term:bucket)`, or with `<` and
+   `>` around a term with spaces, `[hash maps](<term:hash map>)`.
+   - **Prefer a named thing they'd look up:** a tool, an API, a component, or a concept with one
+     meaning, such as a devbox, Electron or `React.createContext`.
+   - **Say an everyday phrase in plain words** instead, where it's used. "Kept out" or "the other
+     end" means something else on the next page, so a definition of it helps no one.
+   - **Write a term in lower case,** unless it's a proper noun, such as Electron, or a name from
+     code, such as `React.createContext`, which keeps its case.
 
-   A definition marked `(new)` or `(changed)` goes into the repository's definitions when the pull
-   request merges, so write it for every overview: one or two sentences of text, inline code, links
-   to code and links to terms, as `references/format.md` says under "Marks". Leave the section out
-   when there are no terms.
+   How each entry is written depends on the repository's definitions, from step 5:
+   - **A term they have,** under its name or another of its names: `- **term**: definition`, with
+     their definition copied exactly.
+   - **A term they don't have,** or any term when there are none: `- **term**: definition`, in your
+     own words. It's this overview's own, and stays in it. Take off a `(new)` that an earlier
+     version of this skill marked one with.
+   - **A term of theirs whose meaning this pull request changes:**
+     `- **term** (changed): definition`, with the new definition. When the pull request merges, it
+     becomes a suggestion, which someone accepts or dismisses in Lo. Mark one only when the change
+     makes their definition wrong, not to word it better, and write it for every overview: one or
+     two sentences of text, inline code, links to code and links to terms, as `references/format.md`
+     says under "Marks".
+
+   Leave the section out when there are no terms.
 
 Follow `references/format.md` exactly. Above all:
 
@@ -515,7 +535,7 @@ clone, such as an `.npmrc` or a `node_modules`, can change what it runs. Name yo
 `--repo`:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 check '<work>/overview' --pr '<n>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 check '<work>/overview' --pr '<n>' --repo '<work>/clone')
 ```
 
 The checker's version is pinned to the one that came with this skill, which takes the options these
@@ -523,15 +543,15 @@ steps give it. Installing the skill again updates it.
 
 It prints each problem as `artifact.md:<line>: error: …` or `warning: …`. It exits 0 when there are
 no errors, 1 when there are, and 2 when it can't check, saying why. Fix every error, and run it
-again, until it exits 0. Fix the warnings too, unless one is what you meant. It checks the
-glossary's marks against the repository's definitions, and an error about one says what they hold:
-copy their definition, or change the mark. If it exits 2 because the repository doesn't have
-`<commit>`, fetch it as in step 2.
+again, until it exits 0. Fix the warnings too, unless one is what you meant. It checks the glossary
+against the repository's definitions, and an error about an entry says what they hold: copy their
+definition, or fix the mark. If it exits 2 because the repository doesn't have `<commit>`, fetch it
+as in step 2.
 
 Then commit the overview:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 commit '<work>/overview' --pr '<n>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 commit '<work>/overview' --pr '<n>' --repo '<work>/clone')
 ```
 
 It checks the overview again, then writes exactly what it checked as a commit in your clone, with
@@ -628,7 +648,9 @@ Write the stack's overview in a folder of its own, `<work>/stack`, as step 8 say
 mkdir '<work>/stack'
 ```
 
-Its header names the stack in place of the pull request, and `<top>` as its commit:
+Mark no term in its glossary `(changed)`, since a stack's overview suggests nothing: the overview of
+the layer that changes a term does. Its header names the stack in place of the pull request, and
+`<top>` as its commit:
 
 ```text
 ---
@@ -644,8 +666,8 @@ read it with `git -C '<work>/clone' cat-file blob '<top>:<path>'`. Follow what s
 say of a stack's overview. Read it again as in step 9, then check it and commit it as in step 10:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 check '<work>/stack' --stack '<stack>' --repo '<work>/clone')
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 commit '<work>/stack' --stack '<stack>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 check '<work>/stack' --stack '<stack>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 commit '<work>/stack' --stack '<stack>' --repo '<work>/clone')
 ```
 
 The second prints its commit's id, `<stack-id>`. Push it with step 11's rules, to the base
@@ -681,7 +703,7 @@ the pull request by `<link>`, or, when you stopped before step 2 found it, by `<
 link. Skip this only when you have no `<lock-clone>`, or neither of those:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.14 done '<link>' --repo '<lock-clone>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 done '<link>' --repo '<lock-clone>')
 ```
 
 If it says it couldn't, say so when you report, and go on.

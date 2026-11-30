@@ -167,7 +167,7 @@ describe('the glossary', () => {
     expect(problems(parsed.tree)).toEqual([]);
   });
 
-  test('a term may be marked (new) or (changed), between it and its colon', () => {
+  test('a term may be marked (changed), between it and its colon, and (new) reads as no mark', () => {
     const parsed = parse(
       'A [bucket](term:bucket), a [token](term:token) and a [map](term:map).',
       '',
@@ -183,7 +183,6 @@ describe('the glossary', () => {
       {
         name: 'Bucket',
         key: 'bucket',
-        mark: 'new',
         children: [
           { kind: 'paragraph', children: [{ kind: 'text', value: 'the tokens a tenant has.' }] },
         ],
@@ -207,18 +206,18 @@ describe('the glossary', () => {
 
   test('a mark written any other way is invalid', () => {
     const parsed = parse(
-      '[h](<term:h (new)>)',
+      '[h](<term:h (changed)>)',
       '',
       '## Glossary',
       '',
-      '- **A** (New): capitals.',
-      '- **B**(new): no space.',
-      '- **C**  (new): two spaces.',
+      '- **A** (Changed): capitals.',
+      '- **B**(changed): no space.',
+      '- **C**  (changed): two spaces.',
       '- **D** (old): another word.',
-      '- **E** (new) : a space before the colon.',
-      '- **F** (new):',
-      '- **G** (new) and no colon.',
-      '- **H (new)**: a term named so, not a mark.',
+      '- **E** (changed) : a space before the colon.',
+      '- **F** (changed):',
+      '- **G** (changed) and no colon.',
+      '- **H (changed)**: a term named so, not a mark.',
     );
     expect(found(parsed)).toEqual([
       `glossary-mark@${LINE + 4}`,
@@ -230,16 +229,16 @@ describe('the glossary', () => {
       `glossary-item@${LINE + 10}`,
     ]);
     expect(parsed.findings[0]?.message).toBe(
-      '"(New)" isn\'t a mark. A term is marked (new) or (changed), in lower case, between it and its colon: **Bucket** (new): definition.',
+      '"(Changed)" isn\'t a mark. A term is marked (changed), in lower case, between it and its colon: **bucket** (changed): definition.',
     );
     for (const at of [1, 2, 4]) {
       expect(parsed.findings[at]?.message).toBe(
-        '"(new)" is spaced wrongly. A mark goes one space after the term, right before its colon: **Bucket** (new): definition.',
+        '"(changed)" is spaced wrongly. A mark goes one space after the term, right before its colon: **bucket** (changed): definition.',
       );
     }
     expect(parsed.findings[5]?.message).toBe('"F" has no definition.');
     expect(collect(parsed, 'glossary')[0]?.terms.map(({ key, mark }) => [key, mark])).toEqual([
-      ['h (new)', undefined],
+      ['h (changed)', undefined],
     ]);
   });
 
@@ -249,8 +248,8 @@ describe('the glossary', () => {
       '',
       '## Glossary',
       '',
-      '- **A** \\(new): an escaped parenthesis.',
-      '- **B** (new)&#58; an entity for its colon.',
+      '- **A** \\(changed): an escaped parenthesis.',
+      '- **B** (changed)&#58; an entity for its colon.',
       '- **C** (changed&#41;: an entity for its parenthesis.',
       '- **D**&#58; an unmarked term’s colon may be either.',
     );
@@ -261,7 +260,7 @@ describe('the glossary', () => {
       `glossary-mark@${LINE + 6}`,
     ]);
     expect(parsed.findings.find(({ code }) => code === 'glossary-mark')?.message).toBe(
-      'The mark on "A" is written with an escape or an entity. Write it as it reads: **A** (new): definition.',
+      'The mark on "A" is written with an escape or an entity. Write it as it reads: **A** (changed): definition.',
     );
     expect(collect(parsed, 'glossary')[0]?.terms.map(({ key }) => key)).toEqual(['d']);
   });

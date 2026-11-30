@@ -6,18 +6,21 @@
 import { sameDefinition, termOf, withDefinition } from './edits.ts';
 import type { Account, Store, StoreTerm } from './store.ts';
 
-/** A suggestion, named by the pull request that offered it, which offers one at most, and when. */
+/**
+ * A suggestion, named by the pull request that offered it, and when. A pull request offers one from
+ * its overview at most, and one for each term people added to wait for it, never two at one time.
+ */
 export interface SuggestionName {
   readonly from: number;
   readonly at: string;
 }
 
 /**
- * A change to a term in Lo besides an edit, each with what the reader saw it change: locking it, so
- * merged pull requests only suggest changes to it; unlocking it, which dismisses its suggestions,
- * since only a locked term holds any, those it had as the reader saw it (`dismissing`); and
- * accepting one of its suggestions, which becomes its definition under its own byline, over the
- * definition the reader saw (`base`), which goes first among its changes; or dismissing one.
+ * A change to a term in Lo besides an edit, each with what the reader saw it change: locking it,
+ * which means nothing to the workflow, whose next write unlocks it; unlocking it, which dismisses
+ * its suggestions, those it had as the reader saw it (`dismissing`); and accepting one of its
+ * suggestions, which becomes its definition under its own byline, over the definition the reader saw
+ * (`base`), which goes first among its changes; or dismissing one.
  */
 export type TermChange =
   | { kind: 'lock' }
@@ -88,7 +91,7 @@ export function changeTerm(
       const offered = current.suggestions[index]!;
       const accepted = withDefinition(store, key, {
         definition: offered.definition,
-        written: 'agent',
+        written: offered.written,
         by: offered.by,
         from: offered.from,
         at: offered.at,

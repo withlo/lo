@@ -335,7 +335,7 @@ function detailsOf(
       // `a` and `x` take the oldest.
       keyed: at === 0,
       blocks: suggestion.blocks,
-      byline: bylineFacts({ ...suggestion, written: 'agent' }, now, repository),
+      byline: bylineFacts(suggestion, now, repository),
       from: suggestion.from,
       // Accepting or dismissing it, until the store shows it.
       busy:

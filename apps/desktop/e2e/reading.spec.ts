@@ -1186,8 +1186,9 @@ const FILLER = Array.from(
 ).join('\n\n');
 
 /**
- * An overview of #80 whose glossary, between two long sections, adds Bucket and Lease, changes
- * Credit, and defines Tenant, which the repo's definitions ({@link DEFINED}) hold as it does.
+ * An overview of #80 whose glossary, between two long sections, marks Credit, which the repo's
+ * definitions ({@link DEFINED}) hold otherwise, and Bucket and Lease, which they don't hold, and
+ * defines Tenant, which they hold as it does.
  */
 const DEFINING = textOf(
   [
@@ -1203,8 +1204,8 @@ const DEFINING = textOf(
     '',
     '- **Tenant**: the accounts a quota is counted for.',
     '- **Credit** (changed): what a request spends to go through, one each.',
-    '- **Lease** (new): how long a bucket is held.',
-    '- **Bucket** (new): the credits a tenant has to spend.',
+    '- **Lease** (changed): how long a bucket is held.',
+    '- **Bucket** (changed): the credits a tenant has to spend.',
     '',
     '## After',
     '',
@@ -1311,7 +1312,7 @@ test('shows what the pull request does to the repo’s definitions at the top, i
     await expect(note.getByRole('button', { name: 'Try again' })).toHaveCount(0);
     // Its own marks tag its terms.
     await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
-      'Adds 2 definitions · changes 1',
+      'Changes 3 definitions',
     );
     await expect(row('Credit').locator('[data-lo-before]')).toHaveCount(0);
     await expect(row('Tenant')).toContainText('the accounts a quota is counted for.');
