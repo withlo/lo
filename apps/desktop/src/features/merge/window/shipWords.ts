@@ -642,34 +642,39 @@ export interface WatchedWords {
   readonly action: 'show' | 'turnOff' | 'panel';
 }
 
-/** What the auto-merge watch says of `watched`, a push after your approval. */
+/**
+ * What the auto-merge watch says of `watched`, a push after your approval: in the past, with nothing
+ * left to turn off, once its pull request is over, as `ended` says.
+ */
 export function watchedWords(
   watched: Watched,
+  ended: 'merged' | 'closed' | undefined,
   revisions: readonly RevisionRow[] | undefined,
   label: Label,
 ): WatchedWords {
   const pushed = pushedWords(revisions, watched.head, label, undefined);
+  const is = ended === undefined ? 'is' : 'was';
   switch (watched.kind) {
     case 'turnedOff':
       return {
         tone: 'warn',
-        title: `${pushed} after your approval · Auto-merge is off`,
+        title: `${pushed} after your approval · Auto-merge ${is} off`,
         detail: undefined,
         action: 'show',
       };
     case 'notTurnedOff':
       return {
         tone: 'danger',
-        title: 'Couldn’t turn off auto-merge',
+        title: `Couldn’t turn off auto-merge${ended === undefined ? '' : ` before it ${ended}`}`,
         detail: `${pushed} after your approval.`,
-        action: 'turnOff',
+        action: ended === undefined ? 'turnOff' : 'show',
       };
     case 'cantTell':
       return {
         tone: 'warn',
-        title: `${pushed} after your approval · Auto-merge is on`,
+        title: `${pushed} after your approval · Auto-merge ${is} on`,
         detail: undefined,
-        action: 'turnOff',
+        action: ended === undefined ? 'turnOff' : 'show',
       };
     case 'cantWatch':
       return {

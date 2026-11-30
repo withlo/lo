@@ -873,18 +873,74 @@ describe('the watch, once the tabs act as another account', () => {
     }
   });
 
-  it('is done with what it said once there’s nothing more to watch', async () => {
-    const each = setup();
-    keep(each.watch)(onAnswer());
-    each.refuse({
-      kind: 'refused',
-      refusal: { kind: 'noPermission', text: 'Not allowed.', rules: [], until: null, newer: null },
+  describe('once it said it couldn’t turn auto-merge off for a push', () => {
+    /** One that said so. */
+    const refused = async () => {
+      const each = setup();
+      keep(each.watch)(onAnswer());
+      each.refuse({
+        kind: 'refused',
+        refusal: {
+          kind: 'noPermission',
+          text: 'Not allowed.',
+          rules: [],
+          until: null,
+          newer: null,
+        },
+      });
+      await each.github(on(NEWER));
+      expect(each.said).toMatchObject([{ kind: 'notTurnedOff' }]);
+      return each;
+    };
+
+    it('leaves that said once the push merged, as its only word, or the pull request closed', async () => {
+      for (const state of ['MERGED', 'CLOSED'] as const) {
+        const read = await refused();
+        await read.github(on(NEWER, { state, autoMerge: undefined }));
+        expect(read.store.list()).toEqual([]);
+        // Nor does a tab that shows it so, before or after.
+        read.watch.shown(PULL, NEWER, true);
+        expect(read.over).toEqual([]);
+        const shown = await refused();
+        shown.watch.shown(PULL, NEWER, true);
+        await shown.github(on(NEWER, { state, autoMerge: undefined }));
+        expect(shown.over).toEqual([]);
+        // Until another watch of it starts.
+        keep(shown.watch);
+        expect(shown.over).toEqual(['rozed-dev/e2e#138']);
+      }
     });
-    await each.github(on(NEWER));
-    expect(each.said).toMatchObject([{ kind: 'notTurnedOff' }]);
-    await each.github(on(NEWER, { autoMerge: undefined }));
-    expect(each.over).toEqual(['rozed-dev/e2e#138']);
-    expect(each.store.list()).toEqual([]);
+
+    it('leaves that said while something may still merge the push: the merge queue, or someone else’s auto-merge', async () => {
+      const queued = await refused();
+      await queued.github(on(NEWER, { autoMerge: undefined, inQueue: true }));
+      expect(queued.store.list()).toEqual([]);
+      expect(queued.over).toEqual([]);
+      const theirs = await refused();
+      await theirs.github(on(NEWER, { autoMerge: { enabledBy: 'mira-chen', method: 'SQUASH' } }));
+      expect(theirs.store.list()).toEqual([]);
+      expect(theirs.over).toEqual([]);
+    });
+
+    it('leaves that said where GitHub refused to turn it off as it joined the merge queue', async () => {
+      for (const inQueue of [true, false]) {
+        const each = await refused();
+        each.refuse({ kind: 'sent' });
+        await each.github(on(NEWER));
+        expect(each.turnedOff).toHaveLength(2);
+        await each.github(on(NEWER, { autoMerge: undefined, inQueue }));
+        each.answer({ refused: undefined });
+        expect(each.said).toHaveLength(1);
+        expect(each.over).toEqual(inQueue ? [] : ['rozed-dev/e2e#138']);
+      }
+    });
+
+    it('is done with it once auto-merge is off', async () => {
+      const each = await refused();
+      await each.github(on(NEWER, { autoMerge: undefined }));
+      expect(each.over).toEqual(['rozed-dev/e2e#138']);
+      expect(each.store.list()).toEqual([]);
+    });
   });
 
   it('goes on while the account is signed out, whose reads ask GitHub nothing, or GitHub can’t be reached', async () => {
