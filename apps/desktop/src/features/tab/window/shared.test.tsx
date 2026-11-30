@@ -76,28 +76,30 @@ describe('the tab on screen', () => {
   });
 });
 
+/** View `id` as main says it. */
+const viewSaid = (id: string): PullView => ({
+  id,
+  loading: false,
+  acting: null,
+  header: null,
+  connection: { kind: 'live' },
+  problem: null,
+  shown: null,
+  newer: null,
+});
+
 describe('a view of a pull request', () => {
   it('is heard each time main says it anew, and no other', () => {
-    const view = (id: string): PullView => ({
-      id,
-      loading: false,
-      acting: null,
-      header: null,
-      connection: { kind: 'live' },
-      problem: null,
-      shown: null,
-      newer: null,
-    });
     showTabs({ tabs: [fd, bat], active: 'fd' });
-    const heard = vi.fn();
+    const heard = vi.fn<() => void>();
     const stop = onPullView('fd', heard);
-    showPull(view('bat'));
+    showPull(viewSaid('bat'));
     expect(heard).not.toHaveBeenCalled();
-    showPull(view('fd'));
-    showPull({ ...view('fd'), loading: true });
+    showPull(viewSaid('fd'));
+    showPull({ ...viewSaid('fd'), loading: true });
     expect(heard).toHaveBeenCalledTimes(2);
     stop();
-    showPull(view('fd'));
+    showPull(viewSaid('fd'));
     expect(heard).toHaveBeenCalledTimes(2);
   });
 });

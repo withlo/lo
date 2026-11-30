@@ -17,24 +17,27 @@ import { watchedWords } from './shipWords.ts';
 import { WatchedBanner, watchedSwitch } from './WatchedBanner.tsx';
 
 /** The state of the tab's pull request, as its header has it, and what hears it change. */
-const pull = vi.hoisted(() => ({
-  state: 'open',
-  listeners: new Set<() => void>(),
-}));
+const pull = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    state: 'open',
+    listeners,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
 vi.mock('../../tab/window/shared.ts', async (original) => {
   const { useSyncExternalStore } = await import('react');
   const shared = await original<typeof TabShared>();
-  const subscribe = (listener: () => void) => {
-    pull.listeners.add(listener);
-    return () => pull.listeners.delete(listener);
-  };
   const tab: PullTab = { id: 't138', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 138 };
   return {
     ...shared,
     activeTab: () => tab,
     pullOf: () => ({ header: { state: pull.state } }),
-    usePull: () => useSyncExternalStore(subscribe, () => pull.state),
-    onPullView: (_tab: string, listener: () => void) => subscribe(listener),
+    usePull: () => useSyncExternalStore(pull.subscribe, () => pull.state),
+    onPullView: (_tab: string, listener: () => void) => pull.subscribe(listener),
   };
 });
 
@@ -65,7 +68,7 @@ it('stays once its pull request merged, in the past, with nothing left to turn o
   const root = createRoot(container);
   act(() => root.render(<WatchedBanner tab={tab} />));
   onTestFinished(() => act(() => root.unmount()));
-  const said = vi.fn();
+  const said = vi.fn<() => void>();
   onTestFinished(watchedSwitch.subscribe(tab, said));
   /** What its one button does, as it starts. */
   const action = () => container.querySelector('[data-lo-banner="action"]')?.textContent ?? '';
