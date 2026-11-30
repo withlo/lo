@@ -1,7 +1,7 @@
 ---
 format: 1
 pr: 402
-commit: 6f4a8c88b58c7c27f8b9312b540850b1e1ce23a1
+commit: fb2c165027cc60bc4f075645cb6cef262f3ae03d
 ---
 
 ## tl;dr
@@ -37,9 +37,10 @@ records which of the two it was:
 :::code packages/desktop/ui/src/ContextMenu.tsx#L312-L320
 :::
 
-A refused switch was a `Problem` with `layout="inline"`. It's now
-[`layout="details"`](code:apps/desktop/src/features/tab/window/Account.tsx#L160-L192) in a popover laid
-out as a status item's details are: the reason has a line of its own, above the buttons.
+The popover that says why a switch was refused held a `Problem` with `layout="inline"`. It's now
+[`layout="details"`](code:apps/desktop/src/features/tab/window/Account.tsx#L168-L204), in a popover laid
+out as a status item's details are: the reason has a line of its own, above the buttons. Since #401, on
+`main`, the same popover also says why the menu couldn't open, so that message has the new layout too.
 
 ### The stack's section, out of sight
 
@@ -118,8 +119,13 @@ moves as the rows replace the skeleton. The columns, in pixels:
   `onKeyDown` first and sends no click once `defaultPrevented` is set, for both `⏎` and Space. A
   version of Base UI that orders these otherwise would bring the held key back.
   [`ContextMenu`'s test](code:packages/desktop/ui/src/ContextMenu.test.tsx#L352-L370) and
-  [the account switcher's](code:apps/desktop/src/features/tab/window/Account.test.tsx#L227-L238) would
+  [the account switcher's](code:apps/desktop/src/features/tab/window/Account.test.tsx#L238-L249) would
   fail then.
+- **The merge with #401.** `main` had wrapped the refusal's `Problem` in a `div` with
+  `className="contents"` and `onClickCapture={notePress}`. The last commit, a merge, keeps that wrapper
+  with the new [`layout` and `tone`](code:apps/desktop/src/features/tab/window/Account.tsx#L182-L202)
+  inside it. Only `Account.tsx` and `Account.test.tsx` had conflicts, and the test file keeps
+  [both sides' tests](code:apps/desktop/src/features/tab/window/Account.test.tsx#L354-L401).
 - **The hold ends whole.** `end()` gives the stack its room at the top of the panel, so the files
   beside it move down. The author's agent says it rejected scrolling only as far as the row, since that
   leaves the section's head cut off.
@@ -135,30 +141,30 @@ moves as the rows replace the skeleton. The columns, in pixels:
 - **The step at 45rem.** 45rem is 720 px of the table's own width. By the columns above, with 12 px
   between them and at each end, the pull request has 154 px in a table 720 px wide and 184 px in one
   672 px wide. So from 720 to 749 px it's narrower than at 672 px.
-- **"Merges" is narrower.** The author's agent measured "about 1 h 20 min" at 103 px. The column cut
-  it at 96 px before, and now has 88 px in a narrow table.
+- **"Merges" is narrower.** The previous overview, of `6f4a8c88`, says the author's agent measured
+  "about 1 h 20 min" at 103 px. The column was 96 px before, and is 88 px in a narrow table.
 - **Known and left.** The description says "rozed-bot" beside "Merged 51 min ago", in a panel 300 px
   wide, is still 0.13 px short and ends in "…".
 
 ## How it was checked
 
-- **The pull request's checks on this commit.** `check` and three of the four `app` jobs hadn't finished
-  when this was written. The rest passed, or were skipped.
-- **The author's agent ran** `nx affected -t lint typecheck test build`, which passed, and then
-  `format:check`, `check:boundaries`, `check:generated` and `check:symlinks`, which passed. It ran
-  `nx sync:check`, which found the files up to date. All of that was before the last commit, which
-  changes only `account.spec.ts`.
-- **The author's agent ran end-to-end specs.** `account`, `stacked` and `stacks` passed, 18 tests.
-  An earlier run of `account` failed at the step the last commit changes, and passed once it pressed
-  `Home`. `queue` ran in that earlier run, and nothing in it failed. The seven tests of
-  `reading.spec.ts` that match "opens" passed, and so did two of `menus`, with one skipped, which is
-  for Linux.
-- **The author's agent measured the queue** in a window 720 px wide, with a spec that isn't in the pull
-  request. The table was 672 px wide. The pull request's column went from 106 to 184 px, and nothing in
-  the queue's fixture was cut after, where the author had 3 of 54 px before. At 1,200 px the
-  columns were the same before and after.
-- **The author's agent says** it looked at shots before and after, light and dark, in windows 720 and
-  1,200 px wide and with the panel at 220 and 300 px.
+- **The pull request's checks on this commit.** 17 passed, and one, a second `overview` job, was skipped.
+- **The author's agent says** that before its first push it ran lint, typecheck, unit tests and build of
+  every affected project, and the format, sync, boundary, generated-file and symlink checks, and that they
+  passed.
+- **It also says** Playwright's `account`, `stacked`, `stacks`, `menus` and `queue` specs passed, and the
+  reading spec's tests of a pull request opening. The first run of `account` failed on its own typing
+  of two letters in a row, and the step now uses `Home`.
+- **After it merged `main`,** it says it ran lint and typecheck of the app and the kit, the unit tests of
+  the tab's window, the account switch and the accounts feature, the `account` spec, and the format, sync,
+  boundary, generated-file and symlink checks, and that they passed.
+- **It says** it looked at shots before and after, light and dark, in windows 720 and 1,200 px wide and
+  with the panel at 220 and 300 px, before `main` was merged.
+- **The previous overview, of `6f4a8c88`, reports** a measurement of the queue in a window 720 px wide,
+  by a spec that isn't in the pull request. The pull request's column went from 106 to 184 px, and at
+  1,200 px the columns were the same before and after.
+- **This overview's writer** ran none of it, and read the code of Base UI 1.9.0's `useButton` for the claim
+  above.
 
 ## Glossary
 
