@@ -64,7 +64,9 @@ export type {
 } from '../contract.ts';
 export type { ViewEdge } from './layout.ts';
 export type { RightKept, ViewKind } from './panels.ts';
+export { sendsOff } from './banners.ts';
 export type { TabsState } from './store.ts';
+export { onSwitch, type OnSwitch } from './switched.ts';
 
 /**
  * A pull request's tab, as what's shared names it: by its view on screen, that view's id and its

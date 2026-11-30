@@ -23,8 +23,9 @@ import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
 import { Slot, useViews } from '../../../window/slots.tsx';
-import { blocked } from './banners.ts';
-import { Banners, LimitItem, LocalItem, TabFailed, useHeaderConnection } from './Notes.tsx';
+import { Account } from './Account.tsx';
+import { accountChoice, blocked } from './banners.ts';
+import { Banners, LimitItem, LocalItem, run, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { useOpensOn } from './OpenOn.tsx';
 import {
   focusNowhere,
@@ -280,12 +281,18 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
         author={heading?.author}
         head={heading?.head}
         base={heading?.base}
-        acting={
-          acting === undefined || acting === null
-            ? undefined
-            : acting.kind === 'anonymous'
-              ? 'anonymous'
-              : { login: acting.login }
+        account={
+          <Account
+            id={tab.id}
+            owner={tab.owner}
+            repo={tab.repo}
+            account={acting?.kind === 'anonymous' ? null : acting?.login}
+            choose={
+              accountChoice(view, tab)
+                ? (login) => run(tab.id, { kind: 'choose', login })
+                : undefined
+            }
+          />
         }
         connection={connection}
         // A pull request the tab can't show has no merge status, review or revisions to offer, and

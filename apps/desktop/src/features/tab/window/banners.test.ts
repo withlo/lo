@@ -8,7 +8,9 @@ import {
   bannersFor,
   connectionNote,
   failureOf,
+  hiddenFrom,
   localNote,
+  sendsOff,
   type Clock,
 } from './banners.ts';
 
@@ -522,5 +524,61 @@ describe('the tab’s banner', () => {
     expect(bannersFor(newer, null, [{ head: HEAD, number: null, pusher: 'ravi-k' }])).toEqual(
       outOfDate,
     );
+  });
+});
+
+/** Why nothing is sent from a view still read as another account, changed by `change`. */
+function reading(change: Partial<PullView> = {}): string | undefined {
+  return sendsOff(view({ reading: true, ...change }));
+}
+
+describe('why nothing is sent', () => {
+  it('says nothing while it’s as usual, and what the chip calls why GitHub gives no answer', () => {
+    expect(sendsOff(undefined)).toBeUndefined();
+    expect(sendsOff(view())).toBeUndefined();
+    const cause = { kind: 'offline' } as const;
+    const offline = { kind: 'offline', retryAt: null, cause, error: '' } as const;
+    expect(sendsOff(view({ connection: offline }))).toBe('Offline');
+    expect(reading({ connection: offline })).toBe('Offline');
+  });
+
+  it('says whom it’s being read as once its repo is switched, or why that read failed', () => {
+    expect(reading({ acting: { kind: 'account', login: 'elle-kzn' } })).toBe(
+      'Reading as elle-kzn…',
+    );
+    const failed = (cause: Cause) => reading({ problem: { kind: 'failed', cause, retryAt: null } });
+    expect(failed({ kind: 'timeout' })).toBe('No response');
+    expect(failed({ kind: 'github' })).toBe('GitHub error');
+    expect(reading({ connection: { kind: 'signedOut', login: 'rozed-bot' } })).toBe('Signed out');
+    const limited = {
+      kind: 'rateLimited',
+      login: 'rozed-bot',
+      until: 0,
+      secondary: false,
+    } as const;
+    expect(reading({ connection: limited })).toBe('Rate limit reached');
+  });
+});
+
+/** What a failed view offers, where `others` of Lo's accounts may see it or not. */
+function offers(given: PullView, others: boolean): string[] | undefined {
+  return failureOf(given, E2E, undefined, others)?.actions.map(({ label }) => label);
+}
+
+describe('an account that can’t see the pull request', () => {
+  const hidden = view({ shown: null, problem: { kind: 'notFound', cause: MISSING } });
+
+  it('offers another account that may, else to add one', () => {
+    expect(hiddenFrom(hidden)).toBe('rozed-bot');
+    expect(offers(hidden, true)).toEqual(['Choose account…', 'Open on GitHub', 'Close tab']);
+    expect(offers(hidden, false)).toEqual(['Add account…', 'Open on GitHub', 'Close tab']);
+  });
+
+  it('is told from one none of them can see, and from any other failure', () => {
+    const cause = { kind: 'private', signedIn: true } as const;
+    const nobody = view({ shown: null, problem: { kind: 'notFound', cause } });
+    expect(hiddenFrom(nobody)).toBeUndefined();
+    expect(offers(nobody, true)).toEqual(offers(nobody, false));
+    expect(hiddenFrom(view())).toBeUndefined();
   });
 });

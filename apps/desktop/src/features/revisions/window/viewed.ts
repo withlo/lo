@@ -11,6 +11,7 @@ import {
   changedFiles,
   pullOf,
   runOf,
+  sendsOff,
   tabState,
   type Files,
   type PullView,
@@ -188,7 +189,7 @@ function connectionRefusal(pull: PullView): string | undefined {
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
     case 'limitLow':
-      return undefined;
+      return sendsOff(pull);
     default:
       connection satisfies never;
       return undefined;

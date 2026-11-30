@@ -1,0 +1,245 @@
+// The account a tab's repository acts as, as the window changes it: the accounts main says it may
+// act as, the menu that lists them, the switch main makes of the one chosen, and what came of it.
+
+import { sameLogin } from '@lo/github';
+import { pressedByKey } from '@lo/ui';
+import { NO_TARGET } from '@lo/ui/commands';
+import { createStore } from 'zustand/vanilla';
+
+import { remark, saidBy } from '../../../window/commands/notices.tsx';
+import { registry } from '../../../window/commands/registry.ts';
+import { signInAgain } from '../../accounts/window/shared.ts';
+import { viewIds, type Tab, type TabAccounts } from '../contract.ts';
+import {
+  refusedWords,
+  rowsOf,
+  staysWords,
+  type AccountChosen,
+  type AccountFix,
+  type AccountRows,
+  type LeftBehind,
+  type SwitchRefused,
+} from './accountWords.ts';
+import { makeTabState } from './kept.ts';
+import { main } from './main.ts';
+import { pullsStore, tabsStore } from './store.ts';
+import { followLeft, type ViewSwitch } from './switched.ts';
+
+/** The menu of accounts, open under what opened it. */
+export interface AccountMenu {
+  /** Its rows as it opened. */
+  readonly rows: AccountRows;
+  readonly opener: Element;
+  /** A key opened it, so its first row that can be chosen is highlighted. */
+  readonly keyed: boolean;
+  /** What had focus as it was asked for, which gets it back. */
+  readonly from: HTMLElement | SVGElement | undefined;
+}
+
+/** Each tab's menu, while it's open. */
+export const menus = makeTabState<AccountMenu | undefined>(() => undefined);
+
+/** Why each tab's last switch came to nothing, until it's put away or another is asked for. */
+export const refusals = makeTabState<SwitchRefused | undefined>(() => undefined);
+
+/** What main last said of the accounts each tab may act as. */
+export const accountsOf = makeTabState<TabAccounts | undefined>(() => undefined);
+
+/** The repositories being switched, by name in lower case, each to which account. */
+export const switchesStore = createStore<ReadonlyMap<string, string>>()(() => new Map());
+
+/** A repository as `switchesStore` names it. */
+export function repoKey({ owner, repo }: { owner: string; repo: string }): string {
+  return `${owner}/${repo}`.toLowerCase();
+}
+
+/** Takes what main said of a tab's accounts: never over something newer. */
+export function takeAccounts(given: TabAccounts): void {
+  const known = accountsOf.get(given.id);
+  if (known && known.order >= given.order) return;
+  accountsOf.set(given.id, given);
+}
+
+/** Asks main which accounts tab `id` may act as, which it then keeps up to date. */
+export async function askAccounts(id: string): Promise<TabAccounts | undefined> {
+  const given = await main().accountsFor({ id });
+  if (given) takeAccounts(given);
+  return given && accountsOf.get(id);
+}
+
+/** Where each tab's menu opens from, while it's drawn: its header's button. */
+const buttons = new Map<string, HTMLElement>();
+
+/** Says the button tab `id`'s menu opens from, until it's called again with `null`. */
+export function setAccountButton(id: string, button: HTMLElement | null): void {
+  if (button) buttons.set(id, button);
+  else buttons.delete(id);
+}
+
+/** The button tab `id`'s menu opens from, if it's drawn. */
+export function accountButton(id: string): HTMLElement | undefined {
+  return buttons.get(id);
+}
+
+/** How many menus were asked for: only the newest opens. */
+let asks = 0;
+
+/**
+ * Opens tab `id`'s menu of accounts under `opener`, as they're known once main has said: `keyed`,
+ * as a key asks for it. Focus goes back where it is now as the menu closes.
+ */
+export async function openAccounts(id: string, opener: Element, keyed: boolean): Promise<void> {
+  const active = document.activeElement;
+  const from = active instanceof HTMLElement || active instanceof SVGElement ? active : undefined;
+  asks += 1;
+  const ask = asks;
+  let accounts: TabAccounts | undefined;
+  try {
+    accounts = await askAccounts(id);
+  } catch (error) {
+    console.error('Lo couldn’t list a tab’s accounts:', error);
+    accounts = accountsOf.get(id);
+  }
+  // Another was asked for, or the reader went on to another tab.
+  if (!accounts || ask !== asks || !opener.isConnected) return;
+  refusals.set(id, undefined);
+  menus.set(id, { rows: rowsOf(accounts), opener, keyed, from });
+}
+
+/** A press of a button that opens tab `id`'s menu: by a key, or the pointer. */
+export function pressAccounts(id: string, event: { detail: number; currentTarget: Element }): void {
+  void openAccounts(id, event.currentTarget, pressedByKey(event));
+}
+
+/** Whether the pointer presses a button now, whose command opens a menu. */
+let pointed = false;
+
+/** Notes a press of a button that a command's menu opens from, as it's heard on its way to it. */
+export function notePress(event: { detail: number }): void {
+  pointed = !pressedByKey(event);
+  queueMicrotask(() => {
+    pointed = false;
+  });
+}
+
+/** Opens tab `id`'s menu under `opener`, for a command: by a key, unless the pointer presses for it. */
+export function askedFor(id: string, opener: Element): void {
+  void openAccounts(id, opener, !pointed);
+}
+
+/** Closes tab `id`'s menu. */
+export function closeAccounts(id: string): void {
+  if (menus.get(id) !== undefined) menus.set(id, undefined);
+}
+
+/** Does what puts right why an account can't be used. */
+export function fixAccount(fix: AccountFix): void {
+  if (fix.kind === 'signIn') {
+    signInAgain();
+    return;
+  }
+  main()
+    .openExternal({ url: fix.url })
+    .catch((error: unknown) => console.error('Lo couldn’t open a page on GitHub:', error));
+}
+
+/** Does what row `chosen` of a menu says, but choosing an account. */
+export function runChosen(chosen: Exclude<AccountChosen, { kind: 'account' }>): void {
+  if (chosen.kind === 'add') registry().run('accounts.addAccount', NO_TARGET);
+  else fixAccount(chosen.fix);
+}
+
+/** What each repository's old account left behind in its views, as their switches come. */
+const leaving = new Map<string, { from: string; left: LeftBehind }>();
+
+followLeft(({ view, from, to, left }: ViewSwitch) => {
+  const tab = tabsStore.getState().tabs.find((each) => viewIds([each]).includes(view));
+  if (tab?.kind !== 'pull') return;
+  const key = repoKey(tab);
+  const asked = switchesStore.getState().get(key);
+  if (asked === undefined || !sameLogin(asked, to)) return;
+  const sum = leaving.get(key)?.left ?? { drafts: 0, pending: 0 };
+  leaving.set(key, {
+    from,
+    left: { drafts: sum.drafts + left.drafts, pending: sum.pending + left.pending },
+  });
+});
+
+/** The pull requests' tabs of the repository `key` names. */
+function tabsOfRepo(key: string): Extract<Tab, { kind: 'pull' }>[] {
+  return tabsStore
+    .getState()
+    .tabs.filter((tab) => tab.kind === 'pull')
+    .filter((tab) => repoKey(tab) === key);
+}
+
+/** How long a switch main made is waited for in the repository's views, in milliseconds. */
+const HEARD_WITHIN = 1_000;
+
+/**
+ * Waits until every view of `key`'s repository that acts as an account acts as `login`: what main
+ * pushes can come after its answer.
+ */
+async function heardOf(key: string, login: string): Promise<void> {
+  const ids = () => viewIds(tabsOfRepo(key));
+  const done = () =>
+    ids().every((id) => {
+      const acting = pullsStore.getState().views.get(id)?.acting;
+      return acting?.kind !== 'account' || sameLogin(acting.login, login);
+    });
+  if (done()) return;
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  const stop = pullsStore.subscribe(() => {
+    if (done()) resolve(undefined);
+  });
+  const late = setTimeout(() => resolve(undefined), HEARD_WITHIN);
+  await promise;
+  clearTimeout(late);
+  stop();
+}
+
+/**
+ * Has tab `id`'s repository, `repo`, act as `login` in every tab of it, as main makes it so. What
+ * stays with the account it had is said in a toast, with the way back; why it couldn't be, under
+ * the tab's button.
+ */
+export async function switchTo(
+  id: string,
+  repo: { owner: string; repo: string },
+  login: string,
+): Promise<void> {
+  const key = repoKey(repo);
+  if (switchesStore.getState().has(key)) return;
+  refusals.set(id, undefined);
+  leaving.delete(key);
+  switchesStore.setState(new Map(switchesStore.getState()).set(key, login), true);
+  try {
+    const came = await main().switchAccount({ id, login });
+    if (came.kind !== 'switched') {
+      refusals.set(id, refusedWords(login, came));
+      return;
+    }
+    await heardOf(key, login);
+    const gone = leaving.get(key);
+    const words = gone && staysWords(gone.left, gone.from);
+    if (gone && words !== undefined) {
+      const { from } = gone;
+      remark(words, { label: 'Switch back', onClick: () => switchBack(repo, from) });
+    }
+  } catch (error) {
+    refusals.set(id, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));
+  } finally {
+    leaving.delete(key);
+    const now = new Map(switchesStore.getState());
+    now.delete(key);
+    switchesStore.setState(now, true);
+  }
+}
+
+/** "Switch back": has `repo` act as `login` again, from a tab of it: the one on screen, if it's one. */
+function switchBack(repo: { owner: string; repo: string }, login: string): void {
+  const { active } = tabsStore.getState();
+  const tabs = tabsOfRepo(repoKey(repo));
+  const tab = tabs.find(({ id }) => id === active) ?? tabs[0];
+  if (tab) void switchTo(tab.id, repo, login);
+}

@@ -322,7 +322,7 @@ describe('the box at the end of the timeline', () => {
     answers['comments.current'] = () => ({
       threads: undefined,
       review: undefined,
-      drafts: { id: VIEW, drafts: [draft({ sending: 'notPosted' })] },
+      drafts: { id: VIEW, login: 'rozed-bot', drafts: [draft({ sending: 'notPosted' })] },
     });
     const box = ownBox();
     catchUpDrafts(VIEW);

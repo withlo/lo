@@ -27,10 +27,9 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
-import { offlineLabel } from '../../../window/explain.ts';
 import { avatarImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
-import { usePull, useRun, useTabState } from '../../tab/window/shared.ts';
+import { sendsOff, usePull, useRun, useTabState } from '../../tab/window/shared.ts';
 import {
   act,
   type Box,
@@ -75,14 +74,16 @@ function useBox(box: Box): BoxState {
   return useSyncExternalStore(box.subscribe, () => box.state);
 }
 
-/** Why the box can't send now, if it can't: offline, acting as nobody, or a run of layers. */
+/**
+ * Why the box can't send now, if it can't: acting as nobody, a run of layers, offline, or not read
+ * yet as its account.
+ */
 function useWhyNot(box: Box): string | undefined {
   const pull = usePull(box.view);
   const run = useRun(box.view);
   if (pull?.acting?.kind !== 'account') return SIGN_IN;
   if (run) return IN_A_LAYER;
-  if (pull.connection.kind === 'offline') return offlineLabel(pull.connection.cause);
-  return undefined;
+  return sendsOff(pull);
 }
 
 /** Whether view `view` has a pending review, which GitHub adds every comment sent to. */

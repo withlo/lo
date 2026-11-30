@@ -69,7 +69,9 @@ import {
   openDraftsBetween,
   discardable,
   discarding,
+  draftsIn,
   lastDiscarded,
+  leaveBoxes,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -84,6 +86,7 @@ import {
   showKeptDrafts,
   reopenAll,
   takeDrafts,
+  takeEarlyDrafts,
   takeJoined,
   takenDown,
   drawnInTimeline,
@@ -694,6 +697,121 @@ describe('opening a box', () => {
     said.pull = pull();
     said.run = { layers: [1, 2] };
     expect(canWrite(VIEW)).toBe('Show a single layer to comment');
+  });
+});
+
+/** What main was asked to keep of drafts: as whom, and the text. */
+function saved(): unknown[] {
+  return bridge.calls
+    .filter(([channel]) => channel === 'comments.draft')
+    .map(([, input]) => Object.entries(input ?? {}))
+    .map((entries) => ['as', 'text'].map((name) => entries.find(([key]) => key === name)?.[1]));
+}
+
+describe('a switch of the repo’s account', () => {
+  const ELLE = { acting: { kind: 'account', login: 'elle-kzn' } } as const;
+
+  /** The view's repo is switched to elle-kzn, as main says it. */
+  function switched(): void {
+    leaveBoxes(VIEW);
+    said.pull = pull(ELLE);
+    takeEarlyDrafts(VIEW);
+  }
+
+  test('closes its boxes, each with its text kept as the draft of the account that wrote it', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Mine');
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    expect(drawn[0]!.composer.closed).toBe('dismiss');
+    expect(saved()).toEqual([['rozed-bot', 'Mine']]);
+    expect(draftsIn(VIEW)).toBe(0);
+    // Nothing of it goes as the other: the box is gone, and sends nothing.
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    // A box opened there since is the other's, with a draft of its own.
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    expect(drawn[1]!.composer.text).toBe('');
+    expect(boxIn(drawn[1]!).login).toBe('elle-kzn');
+    drawn[1]!.on.change('Hers');
+    boxIn(drawn[1]!).saveNow();
+    expect(saved().at(-1)).toEqual(['elle-kzn', 'Hers']);
+  });
+
+  test('brings each draft back where it was as the account that wrote it is switched back to', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.on.change('Mine');
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(drawn).toHaveLength(1);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Mine')] });
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1]).toMatchObject({
+      at: { file: 'f0', side: 'new', line: 5 },
+      options: { focus: false },
+    });
+    expect(drawn[1]!.composer.text).toBe('Mine');
+    expect(boxIn(drawn[1]!).login).toBe('rozed-bot');
+  });
+
+  test('takes the new account’s drafts main said before the switch, and never the old one’s after it', () => {
+    const { drawn } = fakeDiff();
+    takeDrafts({
+      id: VIEW,
+      login: 'elle-kzn',
+      drafts: [row(onLines(null, 5), 'Hers', { restored: true })],
+    });
+    expect(drawn).toEqual([]);
+    switched();
+    expect(drawn.map((each) => each.composer.text)).toEqual(['Hers']);
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Mine', { restored: true })],
+    });
+    expect(drawn).toHaveLength(1);
+  });
+
+  test('leaves nothing to undo, nor a question to delete a comment', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.composer.replace(0, 0, 'Mine');
+    act(boxIn(drawn[0]!), 'discard');
+    expect(lastDiscarded()).toBeDefined();
+    acts.setAsking({
+      tab: tab(),
+      as: 'rozed-bot',
+      thread: null,
+      comment: 'C1',
+      body: 'Mine',
+      pending: false,
+      onlyComment: false,
+    });
+    acts.leaveAsking('another');
+    expect(acts.deleteAsking()).toBeDefined();
+    acts.leaveAsking(VIEW);
+    switched();
+    expect(lastDiscarded()).toBeUndefined();
+    expect(acts.deleteAsking()).toBeUndefined();
+  });
+
+  test('sends nothing until its tab is read as the account', async () => {
+    const { drawn } = fakeDiff();
+    said.pull = pull({ ...ELLE, reading: true });
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Hers');
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    said.pull = pull(ELLE);
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toHaveLength(1);
   });
 });
 

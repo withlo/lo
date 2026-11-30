@@ -985,6 +985,11 @@ export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string):
   });
 }
 
+/** Closes a question asked in view `view`, whose repo is switched to another account. */
+export function leaveAsking(view: string): void {
+  if (asking?.tab.id === view) setAsking(undefined);
+}
+
 /** Closes the question with nothing deleted. */
 export function cancelDelete(): void {
   setAsking(undefined);

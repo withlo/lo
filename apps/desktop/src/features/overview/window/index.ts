@@ -25,6 +25,7 @@ import {
   kinds,
   middle,
   onActiveTab,
+  onSwitch,
   runOf,
   showingMiddle,
   status,
@@ -36,6 +37,8 @@ import { auto, on } from '../settings.ts';
 import { CollapsedRow, IgnoredRow } from './Lists.tsx';
 import { copyPrompt, promptNow } from './copy.ts';
 import { DeleteTermDialog } from './DeleteTerm.tsx';
+import { leaveUnlock } from './changes.ts';
+import { leaveEdit } from './edit.ts';
 import { EditTermDialog } from './EditTerm.tsx';
 import { UnlockTermDialog } from './UnlockTerm.tsx';
 import { blockCode } from './copying.ts';
@@ -554,6 +557,13 @@ export default {
   start() {
     followSkill();
     followMarkers();
+    // An account's changes to terms are its own.
+    onSwitch({
+      leave(view) {
+        leaveEdit(view);
+        leaveUnlock(view);
+      },
+    });
     // History and a note going into a collapsed section expand it first, drawn or not.
     setOpener(openShown);
     // `yy` in a block's code copies from it, as in the diff.

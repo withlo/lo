@@ -95,10 +95,12 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 }));
 
 /** The tab acting as `login`, or as nobody. */
-function acting(login: string | undefined): void {
-  const view: Pick<PullView, 'id' | 'acting'> = {
+function acting(login: string | undefined, reading = false): void {
+  const view: Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> = {
     id: TAB.id,
     acting: login === undefined ? { kind: 'anonymous' } : { kind: 'account', login },
+    connection: { kind: 'live' },
+    ...(reading ? { reading } : {}),
   };
   said.pull = view;
 }
@@ -543,6 +545,8 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(TAB, 'bucket')).toBe('Needs push access to rozed-dev/e2e');
     acting(undefined);
     expect(editRefusal(TAB, 'bucket')).toBe('Sign in to edit terms');
+    acting('ravi-k', true);
+    expect(editRefusal(TAB, 'bucket')).toBe('Reading as ravi-k…');
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
     expect(editRefusal(TAB, 'bucket')).toBe('Reading glossary…');

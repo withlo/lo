@@ -55,8 +55,8 @@ export interface PRHeaderProps {
   head?: { branch: string; fork?: string | null | undefined } | undefined;
   /** The branch it merges into. */
   base?: { branch: string } | undefined;
-  /** The account Lo acts as, or nobody for a public repository read without signing in. */
-  acting?: { login: string } | 'anonymous' | undefined;
+  /** Who Lo acts as, an `AccountButton`: last on the first row. */
+  account?: ReactNode;
   /** Shown only when the connection isn't as usual. */
   connection?: HeaderConnection | undefined;
   /**
@@ -92,7 +92,7 @@ export function PRHeader({
   author,
   head,
   base,
-  acting,
+  account,
   connection,
   status,
   children,
@@ -121,17 +121,7 @@ export function PRHeader({
         <span className="min-w-8 flex-1" />
         {connection !== undefined && <ConnectionChip connection={connection} />}
         {status}
-        {acting !== undefined && (
-          <span className="inline-flex h-control-h flex-none items-center gap-6 px-6 whitespace-nowrap text-fg text-small">
-            {acting === 'anonymous' ? (
-              <span className="text-fg-muted">Not signed in</span>
-            ) : (
-              <span>
-                <span className="text-fg-muted">as</span> {acting.login}
-              </span>
-            )}
-          </span>
-        )}
+        {account}
       </div>
       <div className="flex min-w-0 items-center gap-12">
         <span
@@ -184,12 +174,13 @@ function mergeWords(state: Exclude<PullRequestState, 'merged'> | undefined): str
 
 /**
  * What the header's first row gives up as soon as its title would otherwise be cut, a step at a
- * time: the key chips, as on "Submit review…"; then the merge status's detail; then its title's end,
- * which is cut down to `min-w-cut` (`cut`); then the merge status's words, which leave its dot alone,
- * with the verdict and the reasons as its tooltip (`MergeStatus`). Nothing in it is ever drawn over
- * another.
+ * time: the key chips, as on "Submit review…"; then the merge status's detail; then the account's
+ * "as"; then its title's end, which is cut down to `min-w-cut` (`cut`); then the merge status's
+ * words, which leave its dot alone, with the verdict and the reasons as its tooltip (`MergeStatus`);
+ * and last the account's name, which leaves its picture (`AccountButton`). Nothing in it is ever
+ * drawn over another.
  */
-const TOP_STEPS = ['keys', 'detail', 'cut', 'title'] as const;
+const TOP_STEPS = ['keys', 'detail', 'as', 'cut', 'title', 'account'] as const;
 
 /**
  * What the header's second row gives up where its branches can't show a few letters each: "wants

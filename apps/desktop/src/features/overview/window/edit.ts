@@ -13,7 +13,7 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
-import { pullOf } from '../../tab/window/shared.ts';
+import { pullOf, sendsOff } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
 import type { DraftRead, StoredTerm } from '../jobs.ts';
 import type { TermsTab } from './here.ts';
@@ -260,6 +260,10 @@ export function changeable(
       ? `Joins the glossary when #${tab.layer ?? tab.number} merges`
       : 'Not in the glossary';
   }
+  // What the account may do there isn't read yet.
+  const pull = tab.kind === 'pull' ? pullOf(tab.id) : undefined;
+  const reading = pull?.reading === true ? sendsOff(pull) : undefined;
+  if (reading !== undefined) return reading;
   const state = storeStates.get(tab.id);
   if (state?.push === false) {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
@@ -467,6 +471,11 @@ export function closeEdit(now = Date.now()): void {
     });
   }
   editStore.setState({ open: undefined });
+}
+
+/** Closes the dialog on a term of tab `tab`, whose repo is switched to another account, keeping its draft. */
+export function leaveEdit(tab: string): void {
+  if (openNow()?.tab === tab) closeEdit();
 }
 
 /** A grapheme's bytes of UTF-8. */

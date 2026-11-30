@@ -12,10 +12,16 @@ import type { Composer } from '@lo/ui/code';
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
 import { announce, refuse } from '../../../window/commands/notices.tsx';
-import { offlineLabel } from '../../../window/explain.ts';
 import { type Attachable, endUploads, uploadsHold } from '../../comments/window/shared.ts';
 import { shipShowing } from '../../merge/window/shared.ts';
-import { pullOf, runOf, activeTab, tabState, type PullTab } from '../../tab/window/shared.ts';
+import {
+  pullOf,
+  runOf,
+  activeTab,
+  sendsOff,
+  tabState,
+  type PullTab,
+} from '../../tab/window/shared.ts';
 import {
   IN_A_LAYER,
   refusedAtOnce,
@@ -114,12 +120,11 @@ export function canSubmit(view: string): true | string {
 }
 
 /**
- * Why nothing is submitted for view `view` while GitHub gives it no answer, as the header's chip
- * calls why ("Offline", "No response"), or nothing while GitHub answers.
+ * Why nothing is submitted for view `view` while GitHub gives it no answer, or it isn't read yet as
+ * the account its repo was switched to, as {@link sendsOff} says it.
  */
 export function offline(view: string): string | undefined {
-  const connection = pullOf(view)?.connection;
-  return connection?.kind === 'offline' ? offlineLabel(connection.cause) : undefined;
+  return sendsOff(pullOf(view));
 }
 
 /** The pull request's tab on screen, if a review can be submitted from it, or why not. */
@@ -245,6 +250,22 @@ export function saveNow(): void {
 export function closeDialog(): void {
   // While the review is sent nothing leaves the dialog, `Esc` in the summary included.
   if (stepNow()?.state === 'working') return;
+  saveNow();
+  reviewStore.setState({ dialog: undefined });
+}
+
+/** Whether view `view`'s account has a summary it wrote there and hasn't submitted: 1, or 0. */
+export function summariesIn(view: string): number {
+  const box = summaries.get(view);
+  return box && box.login === loginOf(view) && box.state.text.trim() !== '' ? 1 : 0;
+}
+
+/**
+ * View `view`'s repo is switched to another account: its dialog closes, its summary kept as a draft
+ * of the account that wrote it.
+ */
+export function leaveDialog(view: string): void {
+  if (reviewStore.getState().dialog?.view !== view) return;
   saveNow();
   reviewStore.setState({ dialog: undefined });
 }
@@ -444,6 +465,7 @@ export function heard(submission: Submission): void {
   if (!submission.submitted) return;
   // The summary went with it, and its files.
   endUploads(summaryBox(id));
+  summaryBox(id).heard('');
   const { event } = submission.submitted;
   if (reached(id, event)) return;
   // Another view of the pull request shows the approval done already: the same pull request, by
