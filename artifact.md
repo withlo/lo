@@ -1,17 +1,17 @@
 ---
 format: 1
 pr: 393
-commit: 566215ae0689a2bfd1f011aeacd985de25daab50
+commit: 8f38efe01ec3ff5f5d32ce78cec44b9c5461c04a
 ---
 
 ## tl;dr
 
 The Glossary's and a merge queue's tabs are now drawn as a [`Page`](term:Page): no header and no
-sheet, with the title, the account and the controls in a head over one column. Both had a pull
-request's two-row header around a single row, and their status bars repeated the account it named.
-The Glossary now keeps listing terms through GitHub's 5xx errors and the rate limit, so main keeps
-whether GitHub last gave each account the terms or refused it. The queue's head no longer changes
-height by itself while its table is on screen.
+[sheet](term:sheet), with the title, the account and the controls in a head over one column. Both had
+a pull request's two-row header around a single row, and their status bars repeated the account it
+named. The Glossary now keeps listing terms through GitHub's 5xx errors and the rate limit. For that,
+Lo's main process keeps whether GitHub last gave each account the terms or refused it. The queue's
+head no longer changes height by itself while its table is on screen.
 
 ## How it works
 
@@ -39,7 +39,7 @@ centred mark.
 "Checked 4 min ago". While the last check failed, one red item follows it. When GitHub gave no
 answer, the head's connection chip says so instead. The Glossary tells the two apart by
 [`failed.kind`](code:apps/desktop/src/features/overview/window/GlossaryTab.tsx#L600-L616). The queue
-goes by [`failure.cause`](code:apps/desktop/src/features/queue/window/QueueTabView.tsx#L573-L585),
+goes by [`failed.cause`](code:apps/desktop/src/features/queue/window/QueueTabView.tsx#L573-L585),
 which main sets through
 [`unansweredWhy()`](code:apps/desktop/src/features/queue/main/causes.ts#L100-L109). Neither shows
 while the body is that same problem.
@@ -49,12 +49,12 @@ while the body is that same problem.
 Before, a Glossary listed nothing after any failed check, except offline. It now goes by `readable`,
 which main keeps for each account and repository:
 
-| What GitHub answered the account                            | `readable` | What the Glossary lists                        |
-| ----------------------------------------------------------- | ---------- | ---------------------------------------------- |
-| Its read went through                                       | `true`     | The terms, through later failures              |
-| No answer, the rate limit or a 5xx                          | unchanged  | What `readable` already allows                 |
-| Anything else, such as 401, 403, 404, 451 or single sign-on | `false`    | Nothing, until a read of its own goes through  |
-| Nothing yet                                                 | `null`     | The kept copy, until a check fails, or offline |
+| What GitHub answered the account                            | `readable` | What the Glossary lists                                 |
+| ----------------------------------------------------------- | ---------- | ------------------------------------------------------- |
+| Its read went through                                       | `true`     | The terms, through later failures                       |
+| No answer, the rate limit or a 5xx                          | unchanged  | What `readable` already allows                          |
+| Anything else, such as 401, 403, 404, 451 or single sign-on | `false`    | Nothing, until a read of its own goes through           |
+| Nothing yet                                                 | `null`     | The kept copy, until a check fails, or offline          |
 
 The kept copy comes from [`KeptStores`](term:KeptStores), which holds one for each repository,
 whichever account read it. `readable` is what stops a refused account from seeing another's.
@@ -118,9 +118,10 @@ is removed.
   drops the entry. The next one
   [starts from the kept copy](code:apps/desktop/src/features/overview/main/terms.ts#L445-L459) with
   `readable` null. A refused account that reopens the tab lists that copy until its read answers,
-  and for as long as GitHub gives no answer. A restart does the same. The author's agent names the
-  limit for reopening the tab. [`docs/design.md`](code:docs/design.md#L265-L267) has an exception
-  only for terms kept from before Lo started, offline.
+  and for as long as GitHub gives no answer. A restart does the same. Both were so before this change
+  too. The author's agent names the limit for reopening the tab, or switching accounts and back.
+  [`docs/design.md`](code:docs/design.md#L265-L267) says a refused account sees no terms until a check
+  goes through. Its one exception is for terms kept from before Lo started, offline.
 - **Another account's edit, before this account's first answer.**
   [`wrote()`](code:apps/desktop/src/features/overview/main/terms.ts#L352-L362) replaces `found` in
   every entry. One whose `readable` is null and which has no problem then lists the other account's
@@ -130,7 +131,8 @@ is removed.
   [`saysNothing()`](code:apps/desktop/src/features/overview/main/problems.ts#L90-L94) excuses only
   three kinds. A `terms.json` that doesn't match its ID
   [throws `Unexpected`](code:apps/desktop/src/features/overview/main/terms.ts#L663-L674), which takes
-  a list already on screen away.
+  a list already on screen away. It did before too, but then a next read without an answer brought
+  the list back. Now only a read that goes through does.
 - **`readable` covers the Glossary's tab alone.** A pull request's overview still takes the terms
   [whenever they're read](code:apps/desktop/src/features/overview/window/definitions.ts#L152), and
   [`changeable()`](code:apps/desktop/src/features/overview/window/edit.ts#L250-L253) checks
@@ -148,21 +150,27 @@ is removed.
   [`ConnectionDetails`](code:apps/desktop/src/features/tab/window/Notes.tsx#L315-L322). The
   description says this removes a gap at their foot.
   [`Input`](code:packages/desktop/ui/src/Input.tsx#L4-L8) has a disabled style.
+- **The last commit merges #390,** which made `Avatar`'s `image` required and `Branch` a flex box. Its
+  one conflict was in [`design/README.md`](code:design/README.md#L922-L936), and both paragraphs are
+  kept. The pull request's own changes are the same as before it.
 
 ## How it was checked
 
-- When this was written, 13 checks on this commit had passed, `app (2)` and `app (3)` among them.
-  `check`, `app (1)` and `app (4)` were still running.
-- The author's agent ran `pnpm nx affected -t lint typecheck test build` on this branch merged with
-  `main`, which passed for 6 projects. It also ran `nx sync:check`, `format:check`,
-  `check:boundaries`, `check:generated` and `check:symlinks`, which passed.
-- It ran Playwright's `queue.spec`, `queueact.spec` and `queued.spec` there, 6 tests, and
-  `reading.spec`'s 3 glossary tests. All passed. It says it didn't run the rest of the desktop's
-  Playwright tests.
-- On an earlier revision, it broke 12 of the new rules one at a time, and a test failed for each.
-- The description gives measurements from driving the app on an earlier revision, with moves off: the
-  column is 672 px in a 720 px window and 856 px in a 2560 px one. It says the switch arriving in its
+- When this was written, 11 checks on this commit had passed, `format` among them. `check` and
+  `app (1)` to `app (4)` were still running.
+- The author's agent ran `pnpm nx affected -t lint typecheck test build` on this commit, which passed
+  for 6 projects. It also ran `nx sync:check`, `format:check`, `check:boundaries` and
+  `check:symlinks`, which passed. It says `check:generated` passed too.
+- It ran Playwright's `queue.spec`, `queueact.spec` and `queued.spec` on this commit, and says all 6
+  tests passed, as they did before the merge of #390. `reading.spec`'s 3 glossary tests passed. It
+  says it didn't run the rest of the desktop's Playwright tests.
+- It drove the merge queue on this commit. In the runs the transcript shows, the head was 120 px
+  throughout, and the table's top 166.5 px once it was drawn. It says its other measurements of the
+  queue didn't change either, and that moves were off.
+- The Glossary wasn't measured again after the merge. The description says the switch arriving in its
   held row is covered by unit tests only.
+- On an earlier revision, the agent broke 12 of the new rules one at a time, and a test failed for
+  each.
 - Nothing was run for this overview.
 
 ## Glossary
@@ -172,3 +180,5 @@ is removed.
 - **Page**: the component both tabs are drawn with, a head that doesn't scroll over a body that does.
 - **Poller**: what reads GitHub for one account in main. It keeps each watched repository's open pull
   requests and branch rulesets, and says when they change.
+- **sheet**: the ground a pull request's view is drawn on, with round top corners, set into the
+  lighter chrome of the window.
