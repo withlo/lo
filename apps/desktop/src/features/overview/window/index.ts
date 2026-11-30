@@ -25,6 +25,8 @@ import {
   kinds,
   middle,
   onActiveTab,
+  onSwitch,
+  onTabSwitch,
   runOf,
   showingMiddle,
   status,
@@ -36,6 +38,9 @@ import { auto, on } from '../settings.ts';
 import { CollapsedRow, IgnoredRow } from './Lists.tsx';
 import { copyPrompt, promptNow } from './copy.ts';
 import { DeleteTermDialog } from './DeleteTerm.tsx';
+import { leaveChanges } from './changes.ts';
+import { leaveEdit, termDraftsIn } from './edit.ts';
+import { leaveDelete } from './remove.ts';
 import { EditTermDialog } from './EditTerm.tsx';
 import { blockCode } from './copying.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
@@ -87,6 +92,7 @@ import {
 import { copyInstallCommand, followSkill, installable, installSkill } from './skill.ts';
 import { keepSinceOnly } from './since.ts';
 import {
+  checkingStack,
   followStackOf,
   hasStackOverview,
   keepStacksOnly,
@@ -112,6 +118,16 @@ import { takeStore } from './terms.ts';
 
 /** Every command of the overview's, which Settings takes out of the app with overviews. */
 const COMMANDS = Object.keys(keys.commands).map((name) => `${keys.feature}.${name}`);
+
+/**
+ * Closes what's asked of a term in tab `tab`, whose repository is switched to another account, and
+ * what failed of one.
+ */
+function leaveTerms(tab: string): void {
+  leaveEdit(tab);
+  leaveChanges(tab);
+  leaveDelete(tab);
+}
 
 /** The ids of the pull requests' tabs' views open now, as main lists them. */
 function openViews(): Promise<string[]> {
@@ -326,7 +342,8 @@ function stateNow() {
 function stackOverviewNow(): true | string {
   const tab = activeTab();
   if (tab?.kind !== 'pull') return 'Open a pull request first';
-  return hasStackOverview(tab.id) || 'No stack overview yet';
+  if (hasStackOverview(tab.id)) return true;
+  return checkingStack(tab.id, stackViewOf(tab.id)) ? 'Checking stack…' : 'No stack overview yet';
 }
 
 /**
@@ -549,6 +566,15 @@ export default {
   start() {
     followSkill();
     followMarkers();
+    // An account's changes to terms are its own.
+    onSwitch({
+      leftInRepo: ({ owner, repo }, from) => ({
+        drafts: termDraftsIn({ owner, name: repo }, from),
+        pending: 0,
+      }),
+      leave: leaveTerms,
+    });
+    onTabSwitch(leaveTerms);
     // History and a note going into a collapsed section expand it first, drawn or not.
     setOpener(openShown);
     // `yy` in a block's code copies from it, as in the diff.

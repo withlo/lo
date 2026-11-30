@@ -75,6 +75,7 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
   const edits = new Edits({
     write: <T>(
       _login: string,
+      _repository: RepoRef,
       request: (client: GithubClient, spacing: number) => Promise<T>,
       paused: (until: number) => T,
     ): Promise<T> =>

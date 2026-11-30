@@ -680,6 +680,46 @@ describe('watching', () => {
     }
   });
 
+  it('reads again at once as the account its tab is switched to, whatever the last one’s read came to', async () => {
+    const github = new FakeGithub();
+    const path = 'rozed-dev/e2e/git/matching-refs/lo/pr/5';
+    github.push('rozed-dev/e2e', 5, overview('kept', { 'artifact.md': artifactText(5) }));
+    const as: string[] = [];
+    let answered: (() => void) | undefined;
+    const last: OverviewState[] = [];
+    const db = database();
+    const tab = new OverviewTab({
+      id: 't1',
+      reads: {
+        github(acting, request) {
+          as.push(acting.kind === 'account' ? acting.login : 'nobody');
+          return request(github.client);
+        },
+        blobs: new Blobs(db),
+        saved: new SavedRefs(db, { of: 'pull' }),
+      },
+      publish: (state) => last.push(state),
+      log: () => undefined,
+    });
+    tab.update(info(), true, true);
+    await settle();
+    const shown = last.at(-1)?.overview?.id;
+    expect(shown).toBeDefined();
+    // rozed-bot's read is under way as its tab is switched, and fails after.
+    const refused = Response.json({ message: 'Bad credentials' }, { status: 401 });
+    github.answer.set(path, () => new Promise((resolve) => (answered = () => resolve(refused))));
+    void tab.retry();
+    await settle();
+    github.answer.delete(path);
+    tab.update(info({ acting: { kind: 'account', login: 'elle-kzn' } }), true, true);
+    const before = as.length;
+    answered?.();
+    await settle();
+    expect(as.slice(before)).toEqual(['elle-kzn']);
+    expect(last.at(-1)).toMatchObject({ problem: null, overview: { id: shown } });
+    tab.close();
+  });
+
   it('reads a public pull request once without an account, and never watches it', async () => {
     const github = new FakeGithub();
     github.push('rozed-dev/e2e', 5, overview('public', { 'artifact.md': artifactText(5) }));

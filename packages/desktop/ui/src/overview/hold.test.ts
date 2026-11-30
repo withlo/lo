@@ -3,7 +3,7 @@
 // or jumps, the document's top stays at the box's top, banners and all; after, a banner over it
 // coming or going leaves every line where it was, by the scroll, or at the very top by room above
 // the article; what's above the block being read changing size leaves it where it is, by the
-// scroll; a scroll the reader asks for moves it. And what keeps a block from moving what's on
+// scroll, and so does what comes to be held, at once; a scroll the reader asks for moves it. And what keeps a block from moving what's on
 // screen as its contents change size: it takes their height unseen, off screen, past the screen's
 // bottom edge, above its top with the scroll taking the change, and with nothing under it; wholly
 // on screen with more under it, contents grown taller are cut off until the reader asks to see
@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { FakeIntersectionObserver, FakeResizeObserver, resize } from '../../test/figures.ts';
 import { KEY_EVENT } from '../commands/index.ts';
 import { askToShow } from '../reveal.ts';
-import { holdHeight, holdPlace } from './hold.ts';
+import { holdHeight, holdPlace, holdUnder } from './hold.ts';
 
 /**
  * A scroller as a browser lays it out: its box's top on the page and its height, and as much to
@@ -145,6 +145,28 @@ describe('an overview’s place on the page', () => {
     page.change(1, 100);
     expect(page.top(2)).toBe(landed);
     expect(page.scroller.scrollTop).toBe(340);
+  });
+
+  it('is what’s under something that comes to be held, even before the reader scrolls, with room at the end of a short one', () => {
+    const page = articleOf([0, 40, 900]);
+    holdPlace(page.scroller);
+    expect(page.top(2)).toBe(40);
+    holdUnder(page.comesIn(1, 46));
+    expect(page.top(2)).toBe(40);
+    expect(page.scroller.scrollTop).toBe(46);
+    // Told of the new height after, it moves no more.
+    resize(page.scroller.firstElementChild!);
+    expect(page.scroller.scrollTop).toBe(46);
+
+    const short = articleOf([0, 40, 100]);
+    holdPlace(short.scroller);
+    holdUnder(short.comesIn(1, 46));
+    expect(short.top(2)).toBe(40);
+    expect(short.scroller.scrollTop).toBe(46);
+    // It’s the reader’s to scroll up to, and the room goes.
+    short.scroll(0);
+    expect(short.top(2)).toBe(86);
+    expect(short.scroller.style.paddingBottom).toBe('');
   });
 
   it('stays as a banner comes and goes, by the scroll', () => {
@@ -337,8 +359,16 @@ function articleOf(heights: number[]) {
   onTestFinished(() => scroller.remove());
   let contents = heights[0] ?? 0;
   let scrollTop = 0;
+  /** What came into blocks, and how tall each is. */
+  const came = new Map<number, { child: HTMLElement; height: number }>();
+  const cameIn = (index: number) => {
+    const one = came.get(index);
+    return one && one.child.style.display !== 'none' ? one.height : 0;
+  };
   const heightOf = (index: number) =>
-    index === 0 ? Number.parseFloat(held.style.height || `${contents}`) : (heights[index] ?? 0);
+    index === 0
+      ? Number.parseFloat(held.style.height || `${contents}`)
+      : (heights[index] ?? 0) + cameIn(index);
   /** How tall the content is, with the room at its end. */
   const total = () =>
     heights.reduce((sum, _, index) => sum + heightOf(index), 0) +
@@ -362,7 +392,7 @@ function articleOf(heights: number[]) {
   };
   Object.defineProperties(scroller, {
     clientHeight: { get: () => 400 },
-    scrollHeight: { get: () => total() },
+    scrollHeight: { get: () => Math.max(400, total()) },
     scrollTop: {
       get: scrolled,
       set: (to: number) => {
@@ -395,6 +425,14 @@ function articleOf(heights: number[]) {
     grow(to: number) {
       contents = to;
       resize(inner);
+    },
+    /** Something `height` tall comes into block `index`, not the held one, which is given. */
+    comesIn(index: number, height: number): Element {
+      const block = blocks[index]!;
+      const child = document.createElement('div');
+      block.append(child);
+      came.set(index, { child, height });
+      return block;
     },
     /** Block `index`, not the held one, becomes `to` tall, as text does as its face loads. */
     change(index: number, to: number) {

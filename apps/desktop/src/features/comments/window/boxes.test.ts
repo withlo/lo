@@ -69,7 +69,10 @@ import {
   openDraftsBetween,
   discardable,
   discarding,
+  draftsIn,
+  dropStartedEdit,
   lastDiscarded,
+  leaveBoxes,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -84,6 +87,7 @@ import {
   showKeptDrafts,
   reopenAll,
   takeDrafts,
+  takeEarlyDrafts,
   takeJoined,
   takenDown,
   drawnInTimeline,
@@ -538,9 +542,24 @@ function row(place: DraftPlaceRow, text: string, changes: Partial<DraftRow> = {}
   };
 }
 
-/** The requests to `channel` made so far. */
+/** The requests that keep, drop or send what a box holds, each of which names its account. */
+const OF_AN_ACCOUNT = new Set(
+  ['draft', 'discard', 'send', 'editing', 'edit', 'resolve', 'remove', 'upload'].map(
+    (request) => `comments.${request}`,
+  ),
+);
+
+/**
+ * The requests to `channel` made so far, without the account: each that names one names the one the
+ * view acted as.
+ */
 function asked(channel: string): unknown[] {
-  return bridge.calls.filter(([name]) => name === channel).map(([, input]) => input);
+  const inputs = bridge.calls.filter(([name]) => name === channel).map(([, input]) => input);
+  if (!OF_AN_ACCOUNT.has(channel)) return inputs;
+  return inputs.map((input) => {
+    expect(input).toMatchObject({ as: 'rozed-bot' });
+    return Object.fromEntries(Object.entries(input ?? {}).filter(([name]) => name !== 'as'));
+  });
 }
 
 let views = 0;
@@ -682,7 +701,173 @@ describe('opening a box', () => {
   });
 });
 
+/** What main was asked to keep of drafts: as whom, and the text. */
+function saved(): unknown[] {
+  return bridge.calls
+    .filter(([channel]) => channel === 'comments.draft')
+    .map(([, input]) => Object.entries(input ?? {}))
+    .map((entries) => ['as', 'text'].map((name) => entries.find(([key]) => key === name)?.[1]));
+}
+
+describe('a switch of the repo’s account', () => {
+  const ELLE = { acting: { kind: 'account', login: 'elle-kzn' } } as const;
+
+  /** The view's repo is switched to elle-kzn, as main says it. */
+  function switched(): void {
+    leaveBoxes(VIEW);
+    said.pull = pull(ELLE);
+    takeEarlyDrafts(VIEW);
+  }
+
+  test('closes its boxes, each with its text kept as the draft of the account that wrote it', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Mine');
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    expect(drawn[0]!.composer.closed).toBe('dismiss');
+    expect(saved()).toEqual([['rozed-bot', 'Mine']]);
+    expect(draftsIn(VIEW)).toBe(0);
+    // Nothing of it goes as the other: the box is gone, and sends nothing.
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    // A box opened there since is the other's, with a draft of its own.
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    expect(drawn[1]!.composer.text).toBe('');
+    expect(boxIn(drawn[1]!).login).toBe('elle-kzn');
+    drawn[1]!.on.change('Hers');
+    boxIn(drawn[1]!).saveNow();
+    expect(saved().at(-1)).toEqual(['elle-kzn', 'Hers']);
+  });
+
+  test('brings each draft back where it was as the account that wrote it is switched back to', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.on.change('Mine');
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(drawn).toHaveLength(1);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Mine')] });
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1]).toMatchObject({
+      at: { file: 'f0', side: 'new', line: 5 },
+      options: { focus: false },
+    });
+    expect(drawn[1]!.composer.text).toBe('Mine');
+    expect(boxIn(drawn[1]!).login).toBe('rozed-bot');
+  });
+
+  test('takes the new account’s drafts main said before the switch, and never the old one’s after it', () => {
+    const { drawn } = fakeDiff();
+    takeDrafts({
+      id: VIEW,
+      login: 'elle-kzn',
+      drafts: [row(onLines(null, 5), 'Hers', { restored: true })],
+    });
+    expect(drawn).toEqual([]);
+    switched();
+    expect(drawn.map((each) => each.composer.text)).toEqual(['Hers']);
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Mine', { restored: true })],
+    });
+    expect(drawn).toHaveLength(1);
+  });
+
+  test('leaves a comment whose answer was lost with the account that sent it, which has it once as it’s back', () => {
+    const place = { kind: 'conversation' } as const;
+    const lost = row(place, 'Ship it?', { sending: 'checking', sent: 'Ship it?' });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    const box = timelineBox(VIEW, place)!;
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // It stays with the account that wrote it, as any draft does.
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('');
+    // What its box says late brings nothing back.
+    box.set({ sending: 'sending' });
+    expect(onPull.get(VIEW)).toEqual([]);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // Found not to be on GitHub, its box has its text again.
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [{ ...lost, sending: 'notPosted' }] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('Ship it?');
+    expect(saved()).toEqual([]);
+  });
+
+  test('lets go of the draft of an edit as the account that started it, with no box of the other’s', () => {
+    const edit = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [row(edit, 'Hers', { base: 'Mine' })] });
+    dropStartedEdit(VIEW, edit, 'rozed-bot');
+    expect(
+      bridge.calls.filter(([channel]) => channel === 'comments.discard').map(([, input]) => input),
+    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit }]);
+    expect(draftsIn(VIEW)).toBe(1);
+  });
+
+  test('leaves nothing to undo, nor a question to delete a comment', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.composer.replace(0, 0, 'Mine');
+    act(boxIn(drawn[0]!), 'discard');
+    expect(lastDiscarded()).toBeDefined();
+    acts.setAsking({
+      tab: tab(),
+      as: 'rozed-bot',
+      thread: null,
+      comment: 'C1',
+      body: 'Mine',
+      pending: false,
+      onlyComment: false,
+    });
+    acts.leaveAsking('another');
+    expect(acts.deleteAsking()).toBeDefined();
+    acts.leaveAsking(VIEW);
+    switched();
+    expect(lastDiscarded()).toBeUndefined();
+    expect(acts.deleteAsking()).toBeUndefined();
+  });
+
+  test('sends nothing until its tab is read as the account', async () => {
+    const { drawn } = fakeDiff();
+    said.pull = pull({ ...ELLE, reading: true });
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Hers');
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    said.pull = pull(ELLE);
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toHaveLength(1);
+  });
+});
+
 describe('drafts', () => {
+  test('one written before its view was known to act as anyone is the account’s it first acts as, and no other’s', async () => {
+    said.pull = undefined;
+    const box = timelineBox(VIEW, { kind: 'conversation' })!;
+    expect(box.login).toBeUndefined();
+    said.pull = pull();
+    expect(box.login).toBe('rozed-bot');
+    said.pull = pull({ acting: { kind: 'account', login: 'elle-kzn' } });
+    expect(box.login).toBe('rozed-bot');
+    box.set({ text: 'Mine' });
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+    await send(box, 'now');
+    expect(asked('comments.send')).toMatchObject([{ id: VIEW, text: 'Mine' }]);
+  });
+
   test('typing saves 300 ms after it stops; Esc Esc saves at once and keeps the box shut', async () => {
     vi.useFakeTimers();
     const { drawn } = fakeDiff();
@@ -716,7 +901,11 @@ describe('drafts', () => {
     vi.useFakeTimers();
     let ready = false;
     const { drawn } = fakeDiff(() => !ready);
-    takeDrafts({ id: VIEW, drafts: [row(onLines(4, 6), 'Kept', { restored: true, savedAt: 1 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Kept', { restored: true, savedAt: 1 })],
+    });
     expect(drawn).toEqual([]);
     ready = true;
     await vi.advanceTimersByTimeAsync(500);
@@ -732,6 +921,7 @@ describe('drafts', () => {
     const { drawn } = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Old', { restored: true, savedAt: 1 })],
     });
     const box = boxIn(drawn[0]!);
@@ -742,13 +932,15 @@ describe('drafts', () => {
     // Drafts main sent before it heard still hold it; they don't bring it back.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Old', { restored: true, savedAt: 1 })],
     });
     expect(drawn).toHaveLength(1);
     // Once main says it's gone, a draft there later is a new one.
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'New', { restored: true, savedAt: 2 })],
     });
     expect(drawn).toHaveLength(2);
@@ -761,6 +953,7 @@ describe('drafts', () => {
       const { drawn } = fakeDiff();
       takeDrafts({
         id: VIEW,
+        login: 'rozed-bot',
         drafts: [row(onLines(4, 6), 'Old', { restored: true, savedAt: 1 })],
       });
       act(boxIn(drawn[0]!), 'discard');
@@ -777,7 +970,7 @@ describe('drafts', () => {
       expect(lastDiscarded()).toBeUndefined();
       expect(undiscarding.enabled?.(NO_TARGET)).toBe('Nothing to undo');
       // Main's drafts from before it heard of either leave the box be, and then it's saved again.
-      takeDrafts({ id: VIEW, drafts: [] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
       expect(drawn[1]!.composer.closed).toBeUndefined();
       vi.advanceTimersByTime(SAVE_AFTER);
       expect(asked('comments.draft').at(-1)).toMatchObject({ place: onLines(4, 6), text: 'Old' });
@@ -806,7 +999,11 @@ describe('drafts', () => {
 
   test('after the window loads again, each draft’s box comes back, unfocused, saying so', () => {
     const { drawn } = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Kept', { savedAt: 1 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(null, 5), 'Kept', { savedAt: 1 })],
+    });
     expect(drawn).toHaveLength(1);
     expect(drawn[0]).toMatchObject({
       at: { file: 'f0', side: 'new', line: 5 },
@@ -816,6 +1013,7 @@ describe('drafts', () => {
     // A draft heard of after, as one kept with `Esc Esc` in another tab, stays shut.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 5), 'Kept', { savedAt: 1 }),
         row(onLines(null, 7), 'Shut', { savedAt: 2 }),
@@ -828,6 +1026,7 @@ describe('drafts', () => {
     const { drawn } = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Old', { restored: true, savedAt: 1 })],
     });
     const target = { kind: 'box', box: boxIn(drawn[0]!).id } as const;
@@ -1002,6 +1201,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 5), 'On the line', { savedAt: 1, restored: true, home: blockHome(5) }),
         row({ kind: 'conversation' }, 'On the pull request', {
@@ -1025,6 +1225,7 @@ describe('a box on a code block', () => {
     const block = fakeBlock();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onTheFile(), 'On the file', { savedAt: 1, home: blockHome(6, 6, 'changed') }),
         row({ kind: 'conversation' }, 'On the pull request', {
@@ -1045,6 +1246,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 5), 'On the line', { savedAt: 1, home: blockHome(5) }),
         row(onTheFile(), 'On the file', { savedAt: 2, home: blockHome(6, 6, 'changed') }),
@@ -1082,6 +1284,7 @@ describe('a box on a code block', () => {
     overview.has.set(key, false);
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'On the line', { savedAt: 1, home: blockHome(5) })],
     });
     await Promise.resolve();
@@ -1225,6 +1428,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onOldLine(4), 'From the block', { savedAt: 1, home: blockHome(4, 4, null, 'old') }),
         row(onOldLine(6), 'Written in the diff', { savedAt: 2 }),
@@ -1256,6 +1460,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 4), 'From the block', { savedAt: 1, home: blockHome(4) }),
         row(onLines(5, 6), 'Written in the diff', { savedAt: 2 }),
@@ -1390,6 +1595,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(5, 6), 'One', { savedAt: 1 }),
         row(onLines(null, 8), 'Two', { savedAt: 2 }),
@@ -1418,7 +1624,11 @@ describe('a box on a code block', () => {
 
   test('a draft counted with nowhere to open counts on as main moves it to a newer push', async () => {
     const onDiff = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(5, 6), 'One', { savedAt: 1 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(5, 6), 'One', { savedAt: 1 })],
+    });
     await Promise.resolve();
     for (const each of onDiff.drawn) takenDown(boxIn(each), each.composer);
     // The diff drawn anew is of another push, with nowhere to open it.
@@ -1429,7 +1639,7 @@ describe('a box on a code block', () => {
     expect(keptAway.get(VIEW).map((kept) => kept.where)).toEqual(['backoff.ts · lines 5–6 · r2']);
     // Main moves it to a newer push, on the same lines: it's counted still, where it is now.
     const moved = { ...onLines(5, 6), commit: NEWER };
-    takeDrafts({ id: VIEW, drafts: [row(moved, 'One', { savedAt: 1 })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(moved, 'One', { savedAt: 1 })] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(other.drawn).toEqual([]);
     expect(keptAway.get(VIEW)).toHaveLength(1);
@@ -1442,6 +1652,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 4), 'From the block', { savedAt: 1, home: blockHome(4) })],
     });
     await Promise.resolve();
@@ -1471,6 +1682,7 @@ describe('a box on a code block', () => {
     const block = fakeBlock();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row({ kind: 'conversation' }, 'On the pull request', {
           savedAt: 3,
@@ -1504,6 +1716,7 @@ describe('a box on a code block', () => {
     expect(empty).toBeDefined();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row({ kind: 'conversation' }, 'On the pull request', {
           savedAt: 3,
@@ -1530,6 +1743,7 @@ describe('a box on a code block', () => {
     overview.has.set(key, 'unknown');
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'On the line', { savedAt: 1, home: blockHome(5) })],
     });
     await Promise.resolve();
@@ -1567,6 +1781,7 @@ describe('a box on a code block', () => {
     const onDiff = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row({ kind: 'conversation' }, 'Kept', { savedAt: 1, restored: true })],
     });
     await vi.advanceTimersByTimeAsync(30_000);
@@ -1780,9 +1995,10 @@ describe('sending', () => {
       // Main marks the draft sent, then takes it, before it answers.
       takeDrafts({
         id: VIEW,
+        login: 'rozed-bot',
         drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'sending', sent: 'Ship it?' })],
       });
-      takeDrafts({ id: VIEW, drafts: [] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
       expect(heard).toEqual(['Sending…']);
       answer({ kind: 'sent', pending: true, joined: false, thread: 'T_1', landedOn: null });
       await sending;
@@ -1822,6 +2038,7 @@ describe('sending', () => {
     // Main's draft of it brings no box back, and its answer says it went, once.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'sending', sent: 'Ship it?' })],
     });
     expect(drawn).toHaveLength(1);
@@ -1837,17 +2054,17 @@ describe('sending', () => {
     const focused = (): number => drawn[0]!.composer.focused;
     const before = focused();
     // Focus nowhere: the box takes it, for its note and for the look.
-    takeDrafts({ id: VIEW, drafts: [lost] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
     expect(focused()).toBe(before + 1);
-    takeDrafts({ id: VIEW, drafts: [looking] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [looking] });
     expect(focused()).toBe(before + 2);
     // The reader has gone on to the code: neither takes them back.
     const code = document.createElement('button');
     document.body.append(code);
     code.focus();
     try {
-      takeDrafts({ id: VIEW, drafts: [lost] });
-      takeDrafts({ id: VIEW, drafts: [looking] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [looking] });
       expect(focused()).toBe(before + 2);
       expect(box.state.sending).toBe('checking');
     } finally {
@@ -1880,13 +2097,18 @@ describe('sending', () => {
     const sending = (await onItsWay(box, 'review')).done;
     expect(drawn[0]!.composer.held).toBe(true);
     // Main's drafts say it's on its way, then, as main answers, that it isn't.
-    takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'sending' })] });
-    takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Ship it?')] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'sending' })],
+    });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
     answer({ kind: 'refused', refusal: { kind: 'paused', until: 1 } });
     await sending;
     expect(drawn[0]!.composer.held).toBe(false);
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
     });
     expect(drawn[0]!.composer.held).toBe(true);
@@ -1896,6 +2118,7 @@ describe('sending', () => {
     const { drawn, box } = await opened();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'unknown', sent: 'Ship it?' })],
     });
     // The open box again, with its text, and its note said.
@@ -1910,12 +2133,14 @@ describe('sending', () => {
     // Main looks: the box is the comment's card meanwhile.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
     });
     expect(drawn[0]!.composer.held).toBe(true);
     // It didn't post: now it can go again.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'notPosted' })],
     });
     expect(drawn[0]!.composer.held).toBe(false);
@@ -1954,16 +2179,17 @@ describe('sending', () => {
       expect(drawn[0]!.composer.held).toBe(false);
       expect(heard).toHaveLength(1);
       for (const drafts of ON_ITS_WAY) {
-        takeDrafts({ id: VIEW, drafts });
+        takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
         expect(drawn[0]!.composer.held).toBe(false);
         expect(box.state.refusal).toEqual(REFUSAL.refusal);
       }
       expect(box.sentMark).toBe(false);
       // What main said with its answer, and after it, is taken as ever.
-      takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Ship it?')] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
       expect(heard).toHaveLength(1);
       takeDrafts({
         id: VIEW,
+        login: 'rozed-bot',
         drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
       });
       expect(drawn[0]!.composer.held).toBe(true);
@@ -1972,15 +2198,15 @@ describe('sending', () => {
     test('while they said it was on its way, the box says why at once, and once', async () => {
       const { drawn, box } = await opened();
       const { answer, done } = await sendLater(box);
-      takeDrafts({ id: VIEW, drafts: ON_ITS_WAY[1]! });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: ON_ITS_WAY[1]! });
       heard.length = 0;
       answer(REFUSAL);
       await done;
       expect(drawn[0]!.composer.held).toBe(false);
       expect(box.state.sending).toBeNull();
       expect(heard).toHaveLength(1);
-      takeDrafts({ id: VIEW, drafts: ON_ITS_WAY[2]! });
-      takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Ship it?')] });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: ON_ITS_WAY[2]! });
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
       expect(drawn[0]!.composer.held).toBe(false);
       expect(heard).toHaveLength(1);
     });
@@ -1993,6 +2219,7 @@ describe('sending', () => {
       await done;
       takeDrafts({
         id: VIEW,
+        login: 'rozed-bot',
         drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
       });
       expect(drawn[0]!.composer.held).toBe(true);
@@ -2011,11 +2238,12 @@ describe('sending', () => {
     const { drawn } = await opened();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
     });
     expect(drawn[0]!.composer.closed).toBeUndefined();
     // Its box shows the comment until the thread it's in is drawn.
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     expect(drawn[0]!.composer.closed).toBeUndefined();
     expect(drawn[0]!.composer.held).toBe(true);
     threadsCome(
@@ -2028,6 +2256,7 @@ describe('sending', () => {
     await opened();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'checking', sent: 'Ship it?' })],
     });
     takeJoined({ id: VIEW, place: onLines(null, 5) });
@@ -2115,7 +2344,11 @@ describe('changing a new comment’s lines', () => {
     expect(notice()?.title).toBe('The comment is on one line');
     expect(moves).toEqual([]);
     // Another draft on lines 5–6.
-    takeDrafts({ id: VIEW, drafts: [row(onLines(5, 6), 'Mine', { savedAt: 1 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(5, 6), 'Mine', { savedAt: 1 })],
+    });
     await marked();
     expect(changingLines('lineBelow').enabled!(target)).toBe('A draft is already on lines 5–6');
     expect(changingLines('lineAbove').enabled!(target)).toBe(true);
@@ -2125,6 +2358,7 @@ describe('changing a new comment’s lines', () => {
     const { target, moves, id } = await openOn(5, 5);
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'unknown', sent: 'Ship it?' })],
     });
     await marked();
@@ -2309,6 +2543,7 @@ describe('changing a new comment’s lines on a code block', () => {
     const { target, moves } = await blockOn(4, 5);
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(4, 5), 'Ship it?', {
           sending: 'unknown',
@@ -2686,7 +2921,11 @@ describe('changing a new comment’s lines on a code block', () => {
 
 /** Main's draft on line 5, which `opened` opens, standing as `changes` say. */
 function standsOnFive(changes: Partial<DraftRow>): void {
-  takeDrafts({ id: VIEW, drafts: [row(onLines(null, 5), 'Ship it?', changes)] });
+  takeDrafts({
+    id: VIEW,
+    login: 'rozed-bot',
+    drafts: [row(onLines(null, 5), 'Ship it?', changes)],
+  });
 }
 
 describe('beside lines', () => {
@@ -2696,7 +2935,11 @@ describe('beside lines', () => {
 
   test('a draft restored stays closed, its mark on its lines, which opens it focused', async () => {
     const { drawn, drafts } = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(4, 6), 'Kept', { restored: true, savedAt: 1 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Kept', { restored: true, savedAt: 1 })],
+    });
     restore(VIEW);
     await marked();
     expect(drawn).toEqual([]);
@@ -2714,7 +2957,11 @@ describe('beside lines', () => {
 
   test('`c` on the line a closed draft’s mark is on opens that draft, its words in it', async () => {
     const { drawn, drafts } = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(4, 6), 'On a range', { restored: true })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'On a range', { restored: true })],
+    });
     restore(VIEW);
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 6 } }, 'review');
     expect(drawn).toHaveLength(1);
@@ -2727,7 +2974,11 @@ describe('beside lines', () => {
 
   test('lines selected, or `s`, where a closed draft’s mark is, open a box of their own', async () => {
     const { drawn, drafts } = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(4, 6), 'On a range', { restored: true })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'On a range', { restored: true })],
+    });
     restore(VIEW);
     const selected = { file: 'f0', side: 'new', from: 5, to: 6 } as const;
     await comment(tab(), { kind: 'line', at: selected }, 'review');
@@ -2753,6 +3004,7 @@ describe('beside lines', () => {
     const { drawn, drafts } = withThreads(threadRow('t1', 5));
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row({ kind: 'reply', thread: 't1' }, 'A reply', { restored: true })],
     });
     restore(VIEW);
@@ -2766,6 +3018,7 @@ describe('beside lines', () => {
     const { drawn, drafts } = fakeDiff();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row({ kind: 'reply', thread: 't1' }, 'A reply', { restored: true })],
     });
     restore(VIEW);
@@ -2779,6 +3032,7 @@ describe('beside lines', () => {
     const before = notice();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 5), 'Ship it?', {
           restored: true,
@@ -2888,7 +3142,11 @@ describe('beside lines', () => {
 
   test('as threads go between lines, each draft closed beside them opens in the flow', () => {
     const { drawn } = fakeDiff();
-    takeDrafts({ id: VIEW, drafts: [row(onLines(4, 6), 'Kept', { restored: true })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Kept', { restored: true })],
+    });
     restore(VIEW);
     expect(drawn).toEqual([]);
     threadsShow.mode = 'between';
@@ -2984,6 +3242,7 @@ describe('beside lines, on a code block', () => {
     const { drawn, writing, marks } = fakeBlock();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [row(onLines(null, 5), 'Kept', { restored: true, home: blockHome(5) })],
     });
     restoreBlock(writing);
@@ -3251,6 +3510,7 @@ describe('beside lines, on a code block', () => {
     onTheBlock();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 7), 'On a line', { restored: true, home: blockHome(7) }),
         row({ kind: 'reply', thread: 't1' }, 'A reply', { restored: true, home: blockHome(5) }),
@@ -3307,6 +3567,7 @@ describe('files attached', () => {
     const text = `Repro: ${placeholder}`;
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [
         row(onLines(null, 5), text, { savedAt: 1 }),
         row(onLines(null, 7), `Before: ${edited}`, { savedAt: 1 }),
@@ -3328,6 +3589,7 @@ describe('files attached', () => {
     ];
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: texts.map((text, at) => row(onLines(null, 3 + at), text, { savedAt: 1 })),
     });
     for (const each of drawn) await send(boxIn(each), 'review');
@@ -3481,9 +3743,9 @@ describe('acting on a thread', () => {
       const going = { thread: 'T2', comment: null, change: 'resolve', stands: 'sending' } as const;
       withThreads(threadRow('T2', 2));
       heard.length = 0;
-      acts.takeActs({ id: VIEW, acts: [going] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [going] });
       // Main is done as GitHub answers; the threads still say unresolved.
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       expect(acts.acting.get(VIEW).get('T2')).toEqual(going);
       // Their next read shows it: the card is its threads' again.
       threadsCome(threadRow('T2', 2, { resolved: true }));
@@ -3494,8 +3756,8 @@ describe('acting on a thread', () => {
       // its card still shows what was asked, never what the threads said before.
       const back = { ...going, change: 'unresolve' } as const;
       const resolved = threadRow('T2', 2, { resolved: true });
-      acts.takeActs({ id: VIEW, acts: [back] });
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [back] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       acts.settleActs(VIEW);
       expect(acts.acting.get(VIEW).get('T2')).toEqual(back);
       expect(acts.atWork(VIEW, 'T2')).toBe('Unresolving…');
@@ -3517,12 +3779,12 @@ describe('acting on a thread', () => {
   test('a note closed stays closed while main says the same, and comes back when it changes', () => {
     withThreads(threadRow('T2', 2));
     const lost = { thread: 'T2', comment: null, change: 'resolve', stands: 'unknown' } as const;
-    acts.takeActs({ id: VIEW, acts: [lost] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [lost] });
     acts.closeAct(VIEW, lost);
     // Main says it again, as it does with every change of another thread's.
-    acts.takeActs({ id: VIEW, acts: [{ ...lost }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost }] });
     expect(acts.closedActs.get(VIEW).has(acts.noteKey(lost))).toBe(true);
-    acts.takeActs({ id: VIEW, acts: [{ ...lost, stands: 'notDone' }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost, stands: 'notDone' }] });
     expect(acts.closedActs.get(VIEW).size).toBe(0);
   });
 
@@ -3564,6 +3826,7 @@ describe('acting on a thread', () => {
     withThreads(thread);
     acts.takeActs({
       id: VIEW,
+      login: 'rozed-bot',
       acts: [{ thread: 'T2', comment: null, change: 'resolve', stands: 'sending' }],
     });
     // Its card shows it resolved, and its commands say what's at work.
@@ -3663,8 +3926,9 @@ describe('acting on a thread', () => {
     withThreads(threadRow('T2', 2));
     const place = { kind: 'edit', thread: 'T2', comment: 'T2_C1' } as const;
     // Main starts the edit's draft with GitHub's text, and says so, before `i` hears back.
-    const started = () => takeDrafts({ id: VIEW, drafts: [row(place, 'GitHub’s text')] });
-    takeDrafts({ id: VIEW, drafts: [] });
+    const started = () =>
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(place, 'GitHub’s text')] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     answers['comments.editing'] = (): ActOutcome => {
       started();
       return { kind: 'done' };
@@ -3681,9 +3945,9 @@ describe('acting on a thread', () => {
     await marked();
     expect(drafted.get(VIEW).has('T2')).toBe(false);
     // Once main has let it go, a draft of the edit kept from before stays.
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     said.screen = VIEW;
-    takeDrafts({ id: VIEW, drafts: [row(place, 'Mine, half edited')] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(place, 'Mine, half edited')] });
     answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
     const again = acts.edit(tab(), ON_TWO);
     said.screen = 'other';

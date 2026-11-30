@@ -10,7 +10,14 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { activeTab, banners, dialogs, headerStatus, onClosed } from '../../tab/window/shared.ts';
+import {
+  activeTab,
+  banners,
+  dialogs,
+  headerStatus,
+  onClosed,
+  onSwitch,
+} from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   canEdit,
@@ -42,6 +49,7 @@ import {
   canOverride,
   catchUpJobs,
   heardJob,
+  leaveMerging,
   mergeFromPanel,
   overrideFromPanel,
 } from './merging.ts';
@@ -49,7 +57,15 @@ import { OutcomeBanner, outcomeSwitch } from './OutcomeBanner.tsx';
 import { followStacks } from './placing.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
 import { ShipDialog } from './ShipDialog.tsx';
-import { canShip, followShipJobs, heardShip, heardWatched, shipFromTab } from './shipping.ts';
+import {
+  canShip,
+  followShipJobs,
+  heardShip,
+  heardWatched,
+  leaveShipping,
+  shipFromTab,
+  watchedOver,
+} from './shipping.ts';
 import { forgetStatus, jobOf, takeStatus } from './store.ts';
 import { WatchedBanner, watchedSwitch } from './WatchedBanner.tsx';
 
@@ -134,12 +150,19 @@ export default {
     main().subscribe('queued', takeQueued);
     main().subscribe('ships', heardShip);
     main().subscribe('watched', heardWatched);
+    main().subscribe('watchedOver', watchedOver);
     // Where a pull request sits among its stack's layers, which the merge panel asks again as they
     // move.
     followStacks();
     followShipJobs();
     onClosed(forgetStatus);
     onClosed(forgetQueued);
+    onSwitch({
+      leave(view) {
+        leaveMerging(view);
+        leaveShipping(view);
+      },
+    });
     catchUpJobs();
   },
 } satisfies WindowFeature;

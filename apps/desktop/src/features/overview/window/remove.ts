@@ -11,7 +11,7 @@ import { createStore } from 'zustand/vanilla';
 import { IpcError } from '../../../ipc/contract.ts';
 import type { EditBase, EditOutcome, TermNow } from '../contract.ts';
 import type { DraftRead } from '../jobs.ts';
-import { accountOf, changeable, failedOf } from './edit.ts';
+import { accountOf, changeable, editor, failedOf } from './edit.ts';
 import { termsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import type { RepoName } from './terms.ts';
@@ -65,7 +65,13 @@ export const deleteStore = createStore<{ open: DeleteOpen | undefined }>()(() =>
 
 /** What Delete term asks of main, and of the background process. */
 export interface DeleteCalls {
-  remove(input: { id: string; key: string; term: string; base: EditBase }): Promise<EditOutcome>;
+  remove(input: {
+    id: string;
+    as: string;
+    key: string;
+    term: string;
+    base: EditBase;
+  }): Promise<EditOutcome>;
   check(input: { id: string; commit: string }): Promise<EditOutcome>;
   draft(input: { term: string; definition: string; aliases: string[] }): Promise<DraftRead>;
 }
@@ -143,6 +149,11 @@ export function closeDelete(): void {
   deleteStore.setState({ open: undefined });
 }
 
+/** Closes the dialog on a term of glossary's tab `tab`, whose repo is switched to another account. */
+export function leaveDelete(tab: string): void {
+  if (openNow()?.tab === tab) closeDelete();
+}
+
 /** "Delete term": deletes the term as the tab's account, unless it's at it already. */
 export async function confirmDelete(): Promise<void> {
   const open = openNow();
@@ -152,6 +163,7 @@ export async function confirmDelete(): Promise<void> {
   try {
     outcome = await calls.remove({
       id: open.tab,
+      as: editor(open.login),
       key: open.key,
       term: open.term,
       base: open.base,

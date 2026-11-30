@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { comparisonKey } from '../diff/contract.ts';
 import { oid, tabId } from '../tab/contract.ts';
 
@@ -302,7 +303,11 @@ export const draftRow = z.strictObject({
 export type DraftRow = z.output<typeof draftRow>;
 
 /** The drafts of a view's account on its pull request, sent each time they change. */
-export const draftsView = z.strictObject({ id: tabId, drafts: z.array(draftRow) });
+export const draftsView = z.strictObject({
+  id: tabId,
+  login: account.nullable(),
+  drafts: z.array(draftRow),
+});
 export type DraftsView = z.output<typeof draftsView>;
 
 /**
@@ -532,8 +537,15 @@ export const actRow = z.strictObject({
 });
 export type ActRow = z.output<typeof actRow>;
 
-/** How the changes asked of a view's pull request stand, sent each time they change. */
-export const actsView = z.strictObject({ id: tabId, acts: z.array(actRow) });
+/**
+ * How the changes a view's account asked of its pull request stand, sent each time they change:
+ * `login`, none (`null`) where it acts as nobody.
+ */
+export const actsView = z.strictObject({
+  id: tabId,
+  login: account.nullable(),
+  acts: z.array(actRow),
+});
 export type ActsView = z.output<typeof actsView>;
 
 /**
@@ -592,22 +604,30 @@ export const contract = defineContract('comments', {
      */
     reread: { input: z.strictObject({ id: tabId }), reply: reply<void>() },
     /**
-     * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for its
-     * account: blank text removes it. `home`, when it's given, is the code block the box was
-     * written on, or none; otherwise the draft keeps the one it has. Fails as `missing` for no such
-     * view, and as `refused` for one that acts as nobody.
+     * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for the
+     * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
+     * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
+     * the one it has. Fails as `missing` for no such view, and as `refused` for an account it never
+     * acted as.
      */
     draft: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         place: draftPlace,
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
       }),
       reply: reply<void>(),
     },
-    /** Removes the draft at `place` on view `id`'s pull request, as "Discard" does. */
-    discard: { input: z.strictObject({ id: tabId, place: draftPlace }), reply: reply<void>() },
+    /**
+     * Removes the draft at `place` on view `id`'s pull request, as "Discard" does: the one of the
+     * account that wrote it, `as`.
+     */
+    discard: {
+      input: z.strictObject({ id: tabId, as: account, place: draftPlace }),
+      reply: reply<void>(),
+    },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it) at revision `commit`, as view `id` shows it: from GitHub's patch at the
@@ -618,15 +638,17 @@ export const contract = defineContract('comments', {
       reply: reply<Commentable>(),
     },
     /**
-     * Sends `text` as the comment at `place` on view `id`'s pull request, as its account: added to
-     * your pending review (`review`), or posted at once (`now`); a comment on the pull request
-     * itself (`conversation`) is posted at once either way, as it joins no review. It's kept as the
-     * draft until GitHub takes it. One write to a pull request goes at a time: this one waits for
-     * the last one's answer. Never sent again by itself.
+     * Sends `text` as the comment at `place` on view `id`'s pull request, as its account, `as`:
+     * added to your pending review (`review`), or posted at once (`now`); a comment on the pull
+     * request itself (`conversation`) is posted at once either way, as it joins no review. It's kept
+     * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
+     * for the last one's answer. Never sent again by itself. This and the other writes below are
+     * refused as `account`, and nothing is sent, once the view acts as another account than `as`.
      */
     send: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         place: draftPlace,
         text: z.string().min(1).max(BODY_LIMIT),
         how: z.enum(['review', 'now']),
@@ -654,6 +676,7 @@ export const contract = defineContract('comments', {
     upload: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         upload: uploadId,
         name: fileName,
         bytes: z
@@ -674,7 +697,12 @@ export const contract = defineContract('comments', {
      * that GitHub doesn't let you edit.
      */
     editing: {
-      input: z.strictObject({ id: tabId, place: editPlace, base: z.string().max(BODY_LIMIT) }),
+      input: z.strictObject({
+        id: tabId,
+        as: account,
+        place: editPlace,
+        base: z.string().max(BODY_LIMIT),
+      }),
       reply: reply<ActOutcome>(),
     },
     /**
@@ -686,6 +714,7 @@ export const contract = defineContract('comments', {
     edit: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         place: editPlace,
         text: z.string().min(1).max(BODY_LIMIT),
       }),
@@ -696,7 +725,7 @@ export const contract = defineContract('comments', {
      * it, once the last write to the pull request has its answer. Never sent again by itself.
      */
     resolve: {
-      input: z.strictObject({ id: tabId, thread: nodeId, resolved: z.boolean() }),
+      input: z.strictObject({ id: tabId, as: account, thread: nodeId, resolved: z.boolean() }),
       reply: reply<ActOutcome>(),
     },
     /**
@@ -715,6 +744,7 @@ export const contract = defineContract('comments', {
     remove: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         thread: nodeId.nullable(),
         comment: nodeId,
         asked: deleteAsked,

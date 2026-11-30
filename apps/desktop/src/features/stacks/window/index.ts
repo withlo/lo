@@ -14,13 +14,13 @@ import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
 import { setStackParts } from '../../overview/window/shared.ts';
 import { settingRow } from '../../settings/window/shared.ts';
-import { banners, dialogs, left, over } from '../../tab/window/shared.ts';
+import { banners, dialogs, left, onSwitch, over } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import { offerConvert, offerStart } from '../settings.ts';
-import { take } from './actions.ts';
+import { leaveConversion, take } from './actions.ts';
 import { ConversionDialog } from './Conversion.tsx';
 import { dismissConvert, dismissStart, offerConvertSwitch, offerStartSwitch } from './dismiss.ts';
-import { catchUp, focused, stacks, takeStack } from './layers.ts';
+import { catchUp, focused, look, stacks, takeStack } from './layers.ts';
 import { main } from './main.ts';
 import { startSwitch, takeStack as takeOffer } from './offers.ts';
 import { RunOnScreen } from './RunOnScreen.tsx';
@@ -114,6 +114,7 @@ export default {
       ask: (id) => {
         if (stacks.get(id) === undefined) catchUp(id);
       },
+      look: (id) => look(id),
       showLayer: (tab, number) => {
         focused.set(tab.id, number);
         void showLayer(tab, number);
@@ -125,5 +126,6 @@ export default {
       takeOffer(state);
     });
     main().subscribe('conversion', take);
+    onSwitch({ leave: leaveConversion });
   },
 } satisfies WindowFeature;

@@ -25,6 +25,7 @@ import {
   saveEdit,
   saveLabel,
   saveOff,
+  termDraftsIn,
   type EditNote,
   type EditOpen,
 } from './edit.ts';
@@ -110,10 +111,12 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 }));
 
 /** The tab acting as `login`, or as nobody. */
-function acting(login: string | undefined, state: PullState = 'open'): void {
-  const view: Pick<PullView, 'id' | 'acting'> = {
+function acting(login: string | undefined, state: PullState = 'open', reading = false): void {
+  const view: Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> = {
     id: TAB.id,
     acting: login === undefined ? { kind: 'anonymous' } : { kind: 'account', login },
+    connection: { kind: 'live' },
+    ...(reading ? { reading } : {}),
   };
   said.pull = { ...view, header: { state } };
 }
@@ -127,6 +130,11 @@ function open(): EditOpen {
   const now = editStore.getState().open;
   if (!now) throw new Error('Edit term isn’t open.');
   return now;
+}
+
+/** How many drafts of {@link REPO}'s terms `ravi-k` has, whatever case each is named in. */
+function draftsOfRavi(): number {
+  return termDraftsIn({ owner: 'Rozed-Dev', name: 'e2e' }, 'Ravi-K');
 }
 
 /** Lets the background process's reads of the draft land. */
@@ -265,6 +273,24 @@ describe('Edit term', () => {
     closeEdit(4_000);
     openEdit(TAB.id, 'bucket', 5_000);
     expect(open().draftAt).toBeUndefined();
+  });
+
+  it('counts an account’s drafts of the repository’s terms, the one open as it would be left', () => {
+    openEdit(TAB.id, 'bucket', 1_000);
+    expect(draftsOfRavi()).toBe(0);
+    changeDefinition('Mine.');
+    expect(draftsOfRavi()).toBe(1);
+    closeEdit(2_000);
+    openEdit(TAB.id, 'tenant', 3_000);
+    changeDefinition('Who pays for it.');
+    closeEdit(4_000);
+    expect(draftsOfRavi()).toBe(2);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+    expect(termDraftsIn({ ...REPO, name: 'e2e2' }, 'ravi-k')).toBe(0);
+    // Taken back as the dialog has it, and left.
+    openEdit(TAB.id, 'bucket', 5_000);
+    changeDefinition('The tokens a tenant has.');
+    expect(draftsOfRavi()).toBe(1);
   });
 
   it('saves as written, from the term as it opened, and closes', async () => {
@@ -560,6 +586,8 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(TAB, 'bucket')).toBe('Needs push access to rozed-dev/e2e');
     acting(undefined);
     expect(editRefusal(TAB, 'bucket')).toBe('Sign in to edit terms');
+    acting('ravi-k', 'open', true);
+    expect(editRefusal(TAB, 'bucket')).toBe('Reading as ravi-k…');
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
     expect(editRefusal(TAB, 'bucket')).toBe('Reading glossary…');
@@ -581,6 +609,9 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(glossary, 'quota')).toBe('Not in the glossary');
     const known = terms.get(TAB.id);
     if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+    // As kept, until they're read as that account.
+    terms.set(TAB.id, { ...known, readable: null });
+    expect(editRefusal(glossary, 'bucket')).toBe('Reading as tess-okafor…');
     terms.set(TAB.id, {
       ...known,
       problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },

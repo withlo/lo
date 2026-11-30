@@ -171,8 +171,8 @@ export class Queues {
   }
 
   /**
-   * Keeps a watch for each merge queue's tab in `value`, at the branch it shows, reading only the
-   * one on screen, and drops those of tabs that closed.
+   * Keeps a watch for each merge queue's tab in `value`, as its account and at the branch it shows,
+   * reading only the one on screen, and drops those of tabs that closed.
    */
   #follow(value: Tabs): void {
     const open = new Set<string>();
@@ -180,7 +180,11 @@ export class Queues {
       if (tab.kind !== 'queue') continue;
       open.add(tab.id);
       const followed = this.#followed.get(tab.id);
-      if (followed) {
+      const switched = followed && keyOf(followed.watch.login) !== keyOf(tab.login);
+      if (switched) {
+        followed.watch.stop();
+        this.#options.moved?.(tab.id);
+      } else if (followed) {
         if (followed.watch.branch !== tab.branch) this.#options.moved?.(tab.id);
         followed.watch.setBranch(tab.branch);
         // A pull request's tab that opened has its branches read.
@@ -201,6 +205,8 @@ export class Queues {
       const why = this.#away.get(keyOf(tab.login));
       if (why !== undefined) watch.hold(why);
       this.#followed.set(tab.id, { watch, source });
+      // The window hears it's read afresh, as the account it was switched to.
+      if (switched) this.#options.publish(watch.state());
     }
     for (const [id, { watch }] of this.#followed) {
       if (!open.has(id)) {

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
+import { AccountButton } from './AccountButton.tsx';
 import { Banner, BannerPlaceProvider } from './Banner.tsx';
 import { PRHeader } from './PRHeader.tsx';
 import { Skeleton, Spinner } from './Spinner.tsx';
@@ -28,7 +29,14 @@ const header = (
     author="rozed-bot"
     head={{ branch: 'app/head', fork: 'someone/e2e' }}
     base={{ branch: 'app/base' }}
-    acting={{ login: 'rozed-bot' }}
+    account={
+      <AccountButton
+        account="rozed-bot"
+        image={undefined}
+        label="Choose account…"
+        onClick={() => {}}
+      />
+    }
     connection={{
       kind: 'offline',
       tone: 'warn',
@@ -59,7 +67,7 @@ describe('PRHeader', () => {
     // The chip is a word or two, and a button that opens what's behind it.
     expect(markup).not.toContain('Checked 5 min ago');
     expect(markup).toMatch(/<button type="button"[^>]*chip-warn[^>]*>.*Offline<\/button>/);
-    expect(markup).toMatch(/as<\/span> rozed-bot/);
+    expect(markup).toContain('aria-label="as rozed-bot"');
     expect(markup).not.toContain('Acting as');
     expect(markup).toContain('wants to merge');
     expect(markup).toContain('someone/e2e:app/head');
@@ -105,7 +113,14 @@ describe('PRHeader', () => {
         author={null}
         head={{ branch: 'a' }}
         base={{ branch: 'b' }}
-        acting="anonymous"
+        account={
+          <AccountButton
+            account={null}
+            image={undefined}
+            label="Choose account…"
+            onClick={() => {}}
+          />
+        }
       />,
     );
     expect(markup).toContain('Not signed in');
@@ -235,7 +250,14 @@ describe('the parts’ styles', () => {
         {header}
         <PRHeader
           number={1}
-          acting="anonymous"
+          account={
+            <AccountButton
+              account={null}
+              image={undefined}
+              label="Choose account…"
+              onClick={() => {}}
+            />
+          }
           connection={{ kind: 'signedOut', tone: 'danger', label: 'Signed out' }}
         />
         <BannerPlaceProvider value={{ more: { count: 1, next: () => {} }, row: { current: null } }}>

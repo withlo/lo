@@ -355,3 +355,55 @@ test('a first read the poller can’t answer now fails with why, and the threads
     );
   }
 });
+
+test('keeps its threads as the view is switched to another account, without what was the first one’s, until they’re read', async () => {
+  const draft = node('T2');
+  const [pending] = draft.comments.nodes ?? [];
+  const github = fakePoller(
+    {
+      nodes: [
+        node('T1'),
+        {
+          ...draft,
+          comments: { ...draft.comments, nodes: pending ? [{ ...pending, state: 'PENDING' }] : [] },
+        },
+      ],
+      missing: 0,
+    },
+    { kind: 'read', review: undefined },
+  );
+  let login = 'rozed-bot';
+  const { reading, threads, reviews } = reads(github.poller, {
+    view: () => info({ acting: { kind: 'account', login } }),
+  });
+  reading.follow('t1');
+  await settled();
+  expect(threads.at(-1)?.threads.map((thread) => thread.id)).toEqual(['T1', 'T2']);
+  login = 'elle-kzn';
+  github.held.threads = new Error('GitHub didn’t answer.');
+  reading.follow('t1');
+  // At once, and though the read as elle-kzn fails.
+  for (const wait of [() => Promise.resolve(), settled]) {
+    await wait();
+    expect(threads.at(-1)).toMatchObject({
+      status: 'ready',
+      threads: [
+        {
+          id: 'T1',
+          viewerCanReply: false,
+          viewerCanResolve: false,
+          viewerCanUnresolve: false,
+          comments: [{ viewerCanUpdate: false, viewerCanDelete: false }],
+        },
+      ],
+    });
+    expect(threads.at(-1)?.threads).toHaveLength(1);
+  }
+  expect(reviews.findLast(({ review }) => review.kind === 'loading')).toBeDefined();
+  github.held.threads = list('T1', 'T3');
+  github.send({ kind: 'read', name: REVIEW_THREADS.name, pull: PULL });
+  expect(threads.at(-1)?.threads).toMatchObject([
+    { id: 'T1', viewerCanReply: true },
+    { id: 'T3', viewerCanReply: true },
+  ]);
+});

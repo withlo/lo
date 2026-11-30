@@ -17,11 +17,12 @@ import { plainText } from '@lo/markdown';
 
 import { registry, here } from '../../../window/commands/registry.ts';
 import type { Row, StackView } from '../../stacks/contract.ts';
-import { tabState } from '../../tab/window/shared.ts';
+import { pullOf, tabState } from '../../tab/window/shared.ts';
 import { LAYERS_LIMIT, type OverviewState } from '../contract.ts';
 import { Checking, type CheckedOverview } from './checking.ts';
 import { standingOf, type Standing } from './facts.ts';
 import { main, overviewJobs } from './main.ts';
+import { lookForStack } from './stacked.ts';
 import { steady } from './steady.ts';
 import { checked, states } from './store.ts';
 import { freeAnchor } from './waiting.ts';
@@ -58,6 +59,8 @@ export const layersSaid = tabState<ReadonlyMap<number, LayerSaid>>(() => NOTHING
 
 /** The stack each view follows the overview of, as main was last asked: none for none. */
 const following = new Map<string, number | null>();
+/** Whether each view is known to be in no stack with an overview: what it follows is none. */
+export const stackless = tabState<boolean>(() => false);
 /** Each view's stack's overview's checking. */
 const checkings = new Map<string, Checking>();
 /** What was last read of each view's layers, so it's read again only as it changes. */
@@ -88,11 +91,28 @@ export function stackStandingOf(id: string): Standing {
 }
 
 /**
- * Whether view `id`'s stack has an overview Lo has read, which its row then offers: one whose ref
- * holds a commit, or whose last commit Lo kept.
+ * Whether a stack whose overview stands as `state` says has one Lo has read, which its row then
+ * offers: one whose ref holds a commit, or whose last commit Lo kept. Not known until it's been read.
  */
+export function presentIn(state: OverviewState | undefined): boolean | undefined {
+  if (state?.overview) return true;
+  return state === undefined || (state.found === 'unknown' && state.problem === null)
+    ? undefined
+    : false;
+}
+
+/** Whether view `id`'s stack has an overview Lo has read. */
 export function hasStackOverview(id: string): boolean {
-  return (stackStates.get(id)?.overview ?? null) !== null;
+  return presentIn(stackStates.get(id)) === true;
+}
+
+/** Whether what the stack of view `id`, `view` as main last said, has for an overview isn't known yet. */
+export function checkingStack(id: string, view: StackView | undefined): boolean {
+  // Nothing reads the stack of one that acts as nobody.
+  if (pullOf(id)?.acting?.kind === 'anonymous') return false;
+  if (view === undefined || view.kind === 'unknown') return true;
+  const stack = following.get(id);
+  return typeof stack === 'number' && presentIn(stackStates.get(id)) === undefined;
 }
 
 /** What view `id`'s Overview shows now: its stack's only while it has one. */
@@ -214,9 +234,17 @@ function parsedOf(
   return parsed;
 }
 
-/** The rows of view `id`'s stack, while it's in one. */
-function rowsOf(view: StackView | undefined): readonly Row[] {
-  return view?.kind === 'stack' ? view.rows : [];
+/** The rows of a view's stack, while it's in one: its own, when no other layer can be found. */
+export function rowsOf(view: StackView | undefined): readonly Row[] {
+  if (view?.kind === 'stack') return view.rows;
+  const row = view?.kind === 'none' ? view.lone?.row : undefined;
+  return row ? [row] : [];
+}
+
+/** Where the changes of a view's stack start, once that's known. */
+export function startOf(view: StackView | undefined): string | undefined {
+  if (view?.kind === 'stack') return view.start ?? undefined;
+  return view?.kind === 'none' ? (view.lone?.start ?? undefined) : undefined;
 }
 
 /** What the stack's rows say of their overviews, which changes what's read of them. */
@@ -381,17 +409,18 @@ export function namedBy(own: Standing): number | null | undefined {
 
 /**
  * The stack whose overview a view shows, of `view`, the stack it's in: `named`, the one its layer's
- * own overview names, else the one the lowest layer whose overview names one does. Unknown until
- * the layer's own overview has been read and checked; none while no layer names one.
+ * own overview names, whether or not its other layers are known, else the one the lowest layer whose
+ * overview names one does. Unknown until the layer's own overview has been read and checked; none
+ * while no layer names one.
  */
 export function stackOf(
   view: StackView | undefined,
   named: number | null | undefined,
   said: ReadonlyMap<number, LayerSaid>,
 ): number | null | undefined {
-  if (view?.kind !== 'stack') return null;
   if (named === undefined) return undefined;
   if (named !== null) return named;
+  if (view?.kind !== 'stack') return null;
   for (const row of view.rows) {
     const lowest = said.get(row.number)?.stack;
     if (lowest !== undefined) return lowest;
@@ -405,6 +434,10 @@ export function followStackOf(id: string, view: StackView | undefined): void {
   readLayers(id, view);
   const named = namedBy(standingOf(states.get(id), checked.get(id)));
   const stack = stackOf(view, named, layersSaid.get(id));
+  // Its overview names a stack it isn't found in: its layers may have landed.
+  if (named != null && view?.kind === 'none' && view.lone === null) lookForStack(id);
+  const none = stack === null && view !== undefined && view.kind !== 'unknown';
+  if (stackless.get(id) !== none) stackless.set(id, none);
   if (stack === undefined || following.get(id) === stack) return;
   following.set(id, stack);
   stopChecking(id);

@@ -417,7 +417,7 @@ describe('editing', () => {
     expect(await made.editing('t1', EDIT, 'Start higher?')).toEqual({ kind: 'done' });
     expect(last()).toMatchObject([{ place: EDIT, text: 'Start higher?', base: 'Start higher?' }]);
     // Started again, the draft there stays.
-    made.save('t1', EDIT, 'Start at 2?');
+    made.save('t1', 'rozed-bot', EDIT, 'Start at 2?');
     await made.editing('t1', EDIT, 'Something newer');
     expect(last()).toMatchObject([{ text: 'Start at 2?', base: 'Start higher?' }]);
     fake.comments.set(MINE, { body: 'Start higher?\r\n' });
@@ -451,7 +451,7 @@ describe('editing', () => {
     const fake = poller([]);
     const { made, last } = writer(fake);
     await made.editing('t1', EDIT, 'Start higher?');
-    made.save('t1', EDIT, 'Mine.');
+    made.save('t1', 'rozed-bot', EDIT, 'Mine.');
     fake.comments.set(MINE, { body: 'Edited elsewhere.' });
     expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
       kind: 'refused',
@@ -501,7 +501,7 @@ describe('editing', () => {
 
   test('an edit with nothing it started from is refused, for the window to offer to discard it', async () => {
     const { made } = writer(poller([]));
-    made.save('t1', EDIT, 'Typed');
+    made.save('t1', 'rozed-bot', EDIT, 'Typed');
     expect(await made.edit('t1', EDIT, 'Typed')).toEqual({
       kind: 'refused',
       refusal: { kind: 'noBase' },
@@ -618,6 +618,20 @@ function actsOnWay(acts: readonly ActsView[]): boolean[] {
   );
 }
 
+test('acts say whose changes they are, and none of another account’s', async () => {
+  const fake = poller([new Promise<undefined>(() => {})]);
+  const view = info();
+  const { made, acts } = writer(fake, view);
+  void made.resolve('t1', THREAD, true);
+  expect(acts.at(-1)).toMatchObject({ id: 't1', login: 'rozed-bot', acts: [{ thread: THREAD }] });
+  Object.assign(view, { acting: { kind: 'account', login: 'elle-kzn' } });
+  made.follow('t1');
+  expect(acts.at(-1)).toEqual({ id: 't1', login: 'elle-kzn', acts: [] });
+  Object.assign(view, { acting: { kind: 'anonymous' } });
+  made.follow('t1');
+  expect(acts.at(-1)).toEqual({ id: 't1', login: null, acts: [] });
+});
+
 /** Whether each of `published` says an edit is on its way. */
 function editOnWay(published: readonly DraftsView[]): boolean[] {
   return published.map((each) =>
@@ -704,7 +718,7 @@ async function editSaid(now: string | undefined, base = true) {
   const fake = poller([undefined]);
   const { made, published } = writer(fake);
   if (base) await made.editing('t1', EDIT, 'Start higher?');
-  made.save('t1', EDIT, 'Mine.');
+  made.save('t1', 'rozed-bot', EDIT, 'Mine.');
   if (now !== undefined) fake.comments.set(MINE, { body: now });
   const from = published.length;
   const outcome = await made.edit('t1', EDIT, 'Mine.');

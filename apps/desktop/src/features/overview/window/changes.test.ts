@@ -9,6 +9,7 @@
 import { IGNORED_ATTRIBUTE } from '@lo/ui/overview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -20,6 +21,7 @@ import {
   changeFailures,
   changeWith,
   DEFINITION_EDITED,
+  leaveChanges,
   runChange,
   SUGGESTION_GONE,
   suggestionReady,
@@ -429,6 +431,66 @@ describe('a change that failed', () => {
     failure?.action.run();
     await landed();
     expect(checked).toEqual([]);
+  });
+});
+
+describe('as its repository is switched to another account', () => {
+  it('goes from the tab’s rows, in that tab alone', async () => {
+    given();
+    onScreen();
+    answer = () => Promise.resolve({ kind: 'refused', why: 'push', details: null });
+    runChange(ROW, 'dismiss');
+    await landed();
+    leaveChanges(OTHER.id);
+    expect(changeFailure(TAB.id, 'bucket')).toBeDefined();
+    leaveChanges(TAB.id);
+    expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
+  });
+
+  it('sends as the account the tab drew, or not at all', async () => {
+    given();
+    onScreen();
+    const asked: string[] = [];
+    release();
+    release = changeWith({
+      change: ({ as }) => {
+        asked.push(as);
+        return Promise.reject(new IpcError('account', 'The tab acts as another account now.'));
+      },
+      check: () => Promise.resolve({ kind: 'saved' }),
+    });
+    runChange(ROW, 'dismiss');
+    // Switched as the change is on its way: it names the account it was drawn as.
+    said.pull = {
+      id: TAB.id,
+      acting: { kind: 'account', login: 'elle-kzn' },
+    } satisfies Pick<PullView, 'id' | 'acting'>;
+    await landed();
+    expect(asked).toEqual(['rozed-bot']);
+    // It failed as the account it was asked as, whose rows are no longer on screen.
+    expect(changeFailures.getState().at.size).toBe(0);
+    expect(said.notes.map(([title]) => title)).toEqual(['Couldn’t dismiss the suggestion']);
+  });
+
+  it('says what it checked for the account it had in a toast, never in the rows of the new one', async () => {
+    given();
+    onScreen();
+    said.tab = GLOSSARY;
+    answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
+    runChange(ROW, 'dismiss');
+    await landed();
+    const failure = changeFailure(TAB.id, 'bucket');
+    release();
+    release = changeWith({
+      change: ({ change }) => answer(change),
+      check: () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null }),
+    });
+    failure?.action.run();
+    said.tab = { ...GLOSSARY, login: 'elle-kzn' };
+    leaveChanges(TAB.id);
+    await landed();
+    expect(changeFailures.getState().at.size).toBe(0);
+    expect(said.notes.map(([title]) => title)).toEqual(['Dismiss not confirmed']);
   });
 });
 

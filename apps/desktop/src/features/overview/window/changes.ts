@@ -9,6 +9,7 @@
 // term as the definitions hold it: once the suggestion is gone.
 
 import { sameDefinition } from '@lo/artifact';
+import { sameLogin } from '@lo/github';
 import type { TermTarget } from '@lo/ui/commands';
 import { IGNORED_ATTRIBUTE, TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
@@ -18,7 +19,7 @@ import { notify } from '../../../window/commands/notices.tsx';
 import { activeTab } from '../../tab/window/shared.ts';
 import type { EditOutcome, SuggestionName, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
-import { accountOf, editRefusal, failedOf } from './edit.ts';
+import { accountOf, editor, editRefusal, failedOf } from './edit.ts';
 import { termsTab, type TermsTab } from './here.ts';
 import { main } from './main.ts';
 import { storedTerm, terms, type RepoName } from './terms.ts';
@@ -72,6 +73,7 @@ export const changeFailures = createStore<{ at: ReadonlyMap<string, ChangeFailur
 export interface ChangeCalls {
   change(input: {
     id: string;
+    as: string;
     key: string;
     term: string;
     change: TermChange;
@@ -193,15 +195,25 @@ function workOf({ kind, suggestion }: TermChange): Working {
   return { kind, verb: CHANGE_VERB[kind], suggestion };
 }
 
+/**
+ * Takes away what failed in the rows of tab `tab`, whose repo is switched to another account: it was
+ * the account's it had.
+ */
+export function leaveChanges(tab: string): void {
+  const { at } = changeFailures.getState();
+  const left = new Map([...at].filter(([where]) => where.split('\n')[0] !== tab));
+  if (left.size !== at.size) changeFailures.setState({ at: left });
+}
+
 /** Sends `change` to the term `asked` names, and takes what came. */
 async function send(asked: Asked, change: TermChange): Promise<void> {
-  const { tab, key, term } = asked;
+  const { tab, key, term, login } = asked;
   if (workingOn(tab, key)) return;
   setFailure(tab, key, undefined);
   setWorking(tab, key, workOf(change));
   let outcome: EditOutcome;
   try {
-    outcome = await calls.change({ id: tab, key, term, change });
+    outcome = await calls.change({ id: tab, as: editor(login), key, term, change });
   } catch (error) {
     console.error(`Lo couldn’t ${change.kind} the term:`, error);
     outcome = {
@@ -235,7 +247,7 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
   const applies = (stored: StoredTerm | undefined) => !holds(stored, change);
   const failed = (reason: string | undefined, details: string | undefined) => {
     setWorking(tab, key, undefined);
-    show(tab, key, {
+    show(asked, {
       title: CHANGE_FAILED[change.kind],
       reason,
       details,
@@ -261,7 +273,7 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
     }
     case 'unconfirmed':
       setWorking(tab, key, undefined);
-      show(tab, key, {
+      show(asked, {
         title: CHANGE_UNCONFIRMED[change.kind],
         reason: 'GitHub didn’t respond.',
         details: outcome.details ?? undefined,
@@ -285,7 +297,6 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
  * back, is said in a toast.
  */
 function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
-  const { tab, key } = asked;
   const title = CHANGE_FAILED[change.kind];
   // The suggestion gone since wins: there's nothing left to accept over theirs.
   const offered =
@@ -298,7 +309,7 @@ function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
     !sameDefinition(now.definition, change.base)
   ) {
     const { suggestion, base } = change;
-    show(tab, key, {
+    show(asked, {
       title,
       reason: DEFINITION_EDITED,
       details: undefined,
@@ -403,9 +414,17 @@ function followFailures(): void {
   });
 }
 
-/** Says `failure` in term `key`'s row, where it's on screen in tab `tab`, else in a toast. */
-function show(tab: string, key: string, failure: ChangeFailure): void {
-  if (activeTab()?.id === tab && rowOnScreen(key)) {
+/**
+ * Says `failure` of the change `asked` in its term's row, where that's on screen in the tab it was
+ * asked in, which acts as the account it was asked as still; else in a toast.
+ */
+function show({ tab, key, login }: Asked, failure: ChangeFailure): void {
+  const shown = activeTab();
+  const there =
+    shown?.id === tab &&
+    (shown.kind === 'pull' || shown.kind === 'glossary') &&
+    sameLogin(accountOf(shown) ?? '', login ?? '');
+  if (there && rowOnScreen(key)) {
     setFailure(tab, key, failure);
     return;
   }

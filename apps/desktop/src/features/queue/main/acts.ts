@@ -30,6 +30,7 @@ import {
   PullRef,
   queueViewCutShort,
   RepoRef,
+  sameLogin,
   stacksHolding,
   type AutoMergeState,
   type Dequeued,
@@ -43,7 +44,8 @@ import {
 } from '@lo/github';
 
 import { githubCause } from '../../../ipc/cause.ts';
-import type { MergeTurn, MergeWrites } from '../../merge/service.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
+import { REFUSALS, type MergeTurn, type MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type { Acted, ActKind, ActPlan, ActPlanned, ActWhy } from '../contract.ts';
@@ -93,6 +95,11 @@ export interface QueueActsOptions {
   readonly poller: (login: string) => Promise<ActPoller>;
   /** The turns of merge writes to pull requests, app-wide. */
   readonly writes: MergeWrites;
+  /**
+   * Begins a run of writes to `repo` as `login`, as the accounts feature keeps it
+   * (`Sends.begin`). Without it, nothing keeps them.
+   */
+  readonly begin?: (login: string, repo: RepoRef) => () => void;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
   readonly converting: (repo: RepoRef) => Converting | undefined;
   /**
@@ -140,7 +147,12 @@ interface Unsettled {
   wake: (() => void) | undefined;
   /** Its tab closed or moved on while it read: the next read comes without a wait. */
   nudged: boolean;
+  /** How many reads apart from the tab in a row GitHub refused its account. */
+  refusals: number;
 }
+
+/** What names a change whose answer was lost, and the branch it changed. */
+type Change = Pick<Unsettled, 'id' | 'on' | 'branch' | 'kind' | 'endedAt'>;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -178,6 +190,9 @@ function unread(text: string, checking = false): ActWhy {
 
 /** Why a change no longer stands, with nothing said: the reader can't see the question any more. */
 const UNSEEN: ActWhy = { why: '', next: 'gone' };
+
+/** Why a change no longer stands once its tab acts as another account. */
+const SWITCHED: ActWhy = { why: ACCOUNT_CHANGED, next: 'gone' };
 
 /** Pull request `number`'s entry in `view`'s queue, if the read lists it. */
 function entryIn(view: QueueView, number: number): QueueEntryFacts | undefined {
@@ -289,8 +304,20 @@ export class QueueActs {
       const repo = new RepoRef(plan.owner, plan.repo);
       const turn = this.#options.writes.take(repo, [plan.number, ...plan.above]);
       if ('busy' in turn) return refused(merging(turn.busy));
+      let over: (() => void) | undefined;
+      try {
+        over = this.#options.begin?.(plan.login, repo);
+      } catch {
+        // Its account is being switched.
+        turn.give();
+        return refused(SWITCHED);
+      }
       this.#options.sent?.(key);
-      return await this.#send(kept, checked.poller, turn);
+      try {
+        return await this.#send(kept, checked.poller, turn);
+      } finally {
+        over?.();
+      }
     } finally {
       this.#checking.delete(key);
     }
@@ -307,15 +334,16 @@ export class QueueActs {
 
   /**
    * Turns off auto-merge for pull request `number`, waiting to join merge queue tab `id`'s queue,
-   * at once, in its turn among merge writes: nothing merges, so the reader isn't asked first. It
-   * goes once those waiting to join were read in the last 40 s, read again first when not, and
-   * list it with auto-merge on, out of the queue.
+   * at once, as `as`, which the tab acts as, in its turn among merge writes: nothing merges, so the
+   * reader isn't asked first. It goes once those waiting to join were read in the last 40 s, read
+   * again first when not, and list it with auto-merge on, out of the queue.
    */
-  async autoMergeOff(id: string, number: number): Promise<Acted> {
+  async autoMergeOff(id: string, as: string, number: number): Promise<Acted> {
     if (this.#stopped) return refused(UNSEEN);
     const found = this.#options.tab(id);
     if (!found) return refused(UNSEEN);
     const { tab, watch } = found;
+    if (!sameLogin(tab.login, as)) return refused(SWITCHED);
     const branch = watch.branch;
     if (watch.away !== undefined) return refused(signedOut(tab.login));
     let poller: ActPoller;
@@ -345,6 +373,7 @@ export class QueueActs {
     // Once more right before it goes: nothing waits from here to the send.
     const now = this.#options.tab(id);
     if (now?.watch.branch !== branch) return refused({ why: QUEUE_CHANGED });
+    if (!sameLogin(now.tab.login, tab.login)) return refused(SWITCHED);
     if (now.watch.away !== undefined) return refused(signedOut(tab.login));
     const stillOff = offWhy(poller, tab.login);
     if (stillOff !== undefined) return refused(stillOff);
@@ -492,6 +521,7 @@ export class QueueActs {
     // The tab may have moved on while Lo read.
     const now = this.#options.tab(id);
     if (now?.watch.branch !== branch) return { why: QUEUE_CHANGED };
+    if (!sameLogin(now.tab.login, tab.login)) return SWITCHED;
     return {
       plan: {
         key: this.#newKey(),
@@ -524,6 +554,7 @@ export class QueueActs {
     const found = this.#options.tab(plan.id);
     // The dialog closes with its tab, and as the tab shows another branch.
     if (!found || found.watch.branch !== plan.branch) return UNSEEN;
+    if (!sameLogin(found.tab.login, plan.login)) return SWITCHED;
     if (found.watch.away !== undefined) return signedOut(plan.login);
     return poller && offWhy(poller, plan.login);
   }
@@ -666,7 +697,7 @@ export class QueueActs {
   }
 
   /** What a change to the queue `plan` names, which ended at `endedAt`, is settled by reading. */
-  #changeOf(plan: ActPlan, endedAt: number): Omit<Unsettled, 'turn' | 'wake' | 'nudged'> {
+  #changeOf(plan: ActPlan, endedAt: number): Change {
     return { id: plan.id, on: plan, branch: plan.branch, kind: 'queue', endedAt };
   }
 
@@ -674,10 +705,16 @@ export class QueueActs {
    * Holds `turn` for `change`, whose answer was lost, until a read of what it changed, of the branch
    * it changed, made after it ended, answers; read now, and again while they fail, waiting longer
    * each time, but not once its tab closes or moves on. The turn goes back once a read answers, its
-   * account is gone, or Lo stops.
+   * account is gone, signed out or no longer let see the queue, or Lo stops.
    */
-  #settle(change: Omit<Unsettled, 'turn' | 'wake' | 'nudged'>, turn: MergeTurn): void {
-    const unsettled: Unsettled = { ...change, turn, wake: undefined, nudged: false };
+  #settle(change: Change, turn: MergeTurn): void {
+    const unsettled: Unsettled = {
+      ...change,
+      turn,
+      wake: undefined,
+      nudged: false,
+      refusals: 0,
+    };
     this.#unsettled.add(unsettled);
     void (async () => {
       let wait = SETTLE_AGAIN;
@@ -725,7 +762,11 @@ export class QueueActs {
       return true;
     } catch (error) {
       this.#options.log(`settling a change to ${branch}’s merge queue: ${describe(error)}`);
-      return false;
+      const refuses =
+        error instanceof GithubError && (error.isUnauthorized() || error.refusesAccess());
+      unsettled.refusals = refuses ? unsettled.refusals + 1 : 0;
+      // No read of that account's can settle it: the next change reads the queue as its own.
+      return unsettled.refusals >= REFUSALS;
     }
   }
 

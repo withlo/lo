@@ -8,6 +8,13 @@ import type { RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
 
+/**
+ * How many reads in a row, each a while after the last, GitHub refuses an account
+ * (`GithubError.refusesAccess`) before Lo gives up on what it follows as that account: one may be a
+ * slip.
+ */
+export const REFUSALS = 2;
+
 /** A merge write's turn, taken: `give` gives it back, once, for the next write to take. */
 export interface MergeTurn {
   give(): void;

@@ -12,10 +12,16 @@ import type { Composer } from '@lo/ui/code';
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
 import { announce, refuse } from '../../../window/commands/notices.tsx';
-import { offlineLabel } from '../../../window/explain.ts';
 import { type Attachable, endUploads, uploadsHold } from '../../comments/window/shared.ts';
 import { shipShowing } from '../../merge/window/shared.ts';
-import { pullOf, runOf, activeTab, tabState, type PullTab } from '../../tab/window/shared.ts';
+import {
+  pullOf,
+  runOf,
+  activeTab,
+  sendsOff,
+  tabState,
+  type PullTab,
+} from '../../tab/window/shared.ts';
 import {
   IN_A_LAYER,
   refusedAtOnce,
@@ -53,12 +59,15 @@ export const UPLOADING = 'A file is still uploading';
 class SummaryBox implements Attachable {
   readonly id: string;
   readonly view: string;
+  /** The account it's written as: who its view acts as. */
+  readonly login: string | undefined;
   /** The summary's editor, while the dialog shows it. */
   composer: Composer | undefined;
   #text = '';
 
   constructor(view: string) {
     this.view = view;
+    this.login = loginOf(view);
     this.id = `lo-summary-${view}`;
   }
 
@@ -74,16 +83,28 @@ class SummaryBox implements Attachable {
   rewrite(text: string): void {
     this.#text = text;
     const { dialog } = reviewStore.getState();
-    if (dialog?.view === this.view) typed(text);
-    else save(this.view, text);
+    if (dialog?.view === this.view && summaries.get(this.view) === this) typed(text);
+    else save(this.view, this.login, text);
   }
+}
+
+/** The login view `view` writes as, if it writes as anyone. */
+function loginOf(view: string): string | undefined {
+  const acting = pullOf(view)?.acting;
+  return acting?.kind === 'account' ? acting.login : undefined;
 }
 
 const summaries = new Map<string, SummaryBox>();
 
-/** View `view`'s summary, as a comment box files are attached to. */
+/** View `view`'s summary, as a comment box files are attached to: each account has its own. */
 export function summaryBox(view: string): SummaryBox {
   let box = summaries.get(view);
+  const login = loginOf(view);
+  // Signed out for now, the view's account still has its summary.
+  if (box && login !== undefined && box.login !== login) {
+    endUploads(box);
+    box = undefined;
+  }
   if (!box) {
     box = new SummaryBox(view);
     summaries.set(view, box);
@@ -99,12 +120,11 @@ export function canSubmit(view: string): true | string {
 }
 
 /**
- * Why nothing is submitted for view `view` while GitHub gives it no answer, as the header's chip
- * calls why ("Offline", "No response"), or nothing while GitHub answers.
+ * Why nothing is submitted for view `view` while GitHub gives it no answer, or it isn't read yet as
+ * the account its repo was switched to, as {@link sendsOff} says it.
  */
 export function offline(view: string): string | undefined {
-  const connection = pullOf(view)?.connection;
-  return connection?.kind === 'offline' ? offlineLabel(connection.cause) : undefined;
+  return sendsOff(pullOf(view));
 }
 
 /** The pull request's tab on screen, if a review can be submitted from it, or why not. */
@@ -186,12 +206,14 @@ export function readAgain(): void {
   readDialog(dialog.view);
 }
 
-let saving: { view: string; timer: ReturnType<typeof setTimeout> } | undefined;
+let saving:
+  { view: string; as: string | undefined; timer: ReturnType<typeof setTimeout> } | undefined;
 
-/** Saves the summary on view `view` now. */
-function save(view: string, text: string): void {
+/** Saves the summary on view `view` of `as`, which wrote it, now. */
+function save(view: string, as: string | undefined, text: string): void {
+  if (as === undefined) return;
   main()
-    .draft({ id: view, text })
+    .draft({ id: view, as, text })
     .catch((error: unknown) => console.error("Lo couldn't save the review's summary:", error));
 }
 
@@ -200,14 +222,16 @@ export function typed(text: string): void {
   const { dialog } = reviewStore.getState();
   if (!dialog) return;
   const { view } = dialog;
+  const as = dialog.read?.login ?? loginOf(view);
   summaryBox(view).heard(text);
   changeDialog(view, { text, refusal: undefined });
   if (saving) clearTimeout(saving.timer);
   saving = {
     view,
+    as,
     timer: setTimeout(() => {
       saving = undefined;
-      save(view, text);
+      save(view, as, text);
     }, SAVE_AFTER),
   };
 }
@@ -216,16 +240,36 @@ export function typed(text: string): void {
 export function saveNow(): void {
   if (!saving) return;
   clearTimeout(saving.timer);
-  const { view } = saving;
+  const { view, as } = saving;
   saving = undefined;
   const { dialog } = reviewStore.getState();
-  if (dialog?.view === view) save(view, dialog.text);
+  if (dialog?.view === view) save(view, as, dialog.text);
 }
 
 /** Closes the dialog, keeping its summary. */
 export function closeDialog(): void {
   // While the review is sent nothing leaves the dialog, `Esc` in the summary included.
   if (stepNow()?.state === 'working') return;
+  saveNow();
+  reviewStore.setState({ dialog: undefined });
+}
+
+/**
+ * How many summaries `login`, view `view`'s account, wrote there and hasn't submitted, 1 or 0, as
+ * main keeps it: one the dialog hasn't opened on since Lo started too.
+ */
+export async function summariesIn(view: string, login: string): Promise<number> {
+  // What was typed last is saved first.
+  saveNow();
+  return (await main().kept({ id: view, as: login })) ? 1 : 0;
+}
+
+/**
+ * View `view`'s repo is switched to another account: its dialog closes, its summary kept as a draft
+ * of the account that wrote it.
+ */
+export function leaveDialog(view: string): void {
+  if (reviewStore.getState().dialog?.view !== view) return;
   saveNow();
   reviewStore.setState({ dialog: undefined });
 }
@@ -325,7 +369,7 @@ export async function submit(): Promise<void> {
   const asked = answers.ask(view);
   let answeredYet = false;
   try {
-    const outcome = await main().submit({ id: view, event, body: text });
+    const outcome = await main().submit({ id: view, as: dialog.read.login, event, body: text });
     answeredYet = true;
     // What main said of it before its answer, coming after, changes nothing: from the answer on,
     // it stands as main said with it, which may come later.
@@ -425,6 +469,7 @@ export function heard(submission: Submission): void {
   if (!submission.submitted) return;
   // The summary went with it, and its files.
   endUploads(summaryBox(id));
+  summaryBox(id).heard('');
   const { event } = submission.submitted;
   if (reached(id, event)) return;
   // Another view of the pull request shows the approval done already: the same pull request, by

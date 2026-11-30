@@ -53,6 +53,7 @@ import {
   type Stop,
 } from '@lo/review';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -120,6 +121,11 @@ export interface ShippingOptions {
   readonly converting: (repo: RepoRef) => Converting | undefined;
   /** The turns of merge writes to pull requests, app-wide. */
   readonly turns: MergeWrites;
+  /**
+   * Begins a run of writes to `repo` as `login`, as the accounts feature keeps it
+   * (`Sends.begin`). Without it, nothing keeps them.
+   */
+  readonly begin?: (login: string, repo: RepoRef) => () => void;
   /**
    * How a press is weighed, what a merge takes with it, and the step after the approval, sent
    * through the merge jobs.
@@ -208,6 +214,8 @@ interface Run {
   facts: MergeFacts;
   /** The pull request's turn among merge writes, from the press until it's handed on or given. */
   turn: MergeTurn | undefined;
+  /** Ends what keeps its account from being switched, from the press to its end. */
+  over: (() => void) | undefined;
   approved: boolean;
   /** Why Lo can't tell yet whether GitHub took the approval, until a read shows it. */
   unsure: string | undefined;
@@ -571,6 +579,7 @@ export class Shipping {
       const { run } = checked;
       if (checking.signal.aborted || this.#stopped) {
         run.turn?.give();
+        run.over?.();
         return refused(this.#stopped ? own('stopped', '') : own('cancelled', ''));
       }
       this.#runs.add(run);
@@ -781,6 +790,14 @@ export class Shipping {
       turn.give();
       return refused(still);
     }
+    let over: (() => void) | undefined;
+    try {
+      over = this.#options.begin?.(plan.login, pull.repo);
+    } catch {
+      // Its account is being switched.
+      turn.give();
+      return refused(own('account', ACCOUNT_CHANGED));
+    }
     return {
       kind: 'run',
       run: {
@@ -791,6 +808,7 @@ export class Shipping {
         poller,
         facts: weighed.facts,
         turn,
+        over,
         approved: false,
         unsure: undefined,
         phase: undefined,
@@ -811,7 +829,7 @@ export class Shipping {
     }
     const acting = actingOf(view);
     if (typeof acting === 'string' || !sameLogin(acting.login, plan.login)) {
-      return own('account', 'This tab’s account has changed.');
+      return own('account', ACCOUNT_CHANGED);
     }
     return undefined;
   }
@@ -858,6 +876,7 @@ export class Shipping {
     } finally {
       run.turn?.give();
       run.turn = undefined;
+      run.over?.();
       this.#runs.delete(run);
     }
   }
@@ -1189,8 +1208,17 @@ export class Shipping {
       instead(run, busyText(turn.busy, number));
       return;
     }
+    let over: (() => void) | undefined;
+    try {
+      over = this.#options.begin?.(run.plan.login, run.pull.repo);
+    } catch {
+      // Its account was switched meanwhile.
+      turn.give();
+      instead(run, ACCOUNT_CHANGED);
+      return;
+    }
     // A run of its own, holding its own turn: the first may not have given back its own yet.
-    const next: Run = { ...run, turn };
+    const next: Run = { ...run, turn, over };
     this.#runs.add(next);
     try {
       const read = await readAfresh(
@@ -1222,6 +1250,7 @@ export class Shipping {
     } finally {
       next.turn?.give();
       next.turn = undefined;
+      next.over?.();
       this.#runs.delete(next);
     }
   }

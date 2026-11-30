@@ -206,10 +206,16 @@ export const contract = defineContract('open', {
     look: { input: z.strictObject({ text: linkText }), reply: reply<Preview>() },
     /**
      * Opens `text`: a pull request in a tab, as `login` when that account can see it and as the
-     * account Lo chooses otherwise; any other `https` link in the browser.
+     * account Lo chooses otherwise, or the one its repository's open tabs act as; any other `https`
+     * link in the browser. With `remember`, `login` is the reader's choice, remembered for its owner,
+     * or for its repository alone, once it opens as that account.
      */
     open: {
-      input: z.strictObject({ text: linkText, login: login.optional() }),
+      input: z.strictObject({
+        text: linkText,
+        login: login.optional(),
+        remember: z.enum(['owner', 'repo']).optional(),
+      }),
       reply: reply<Opened>(),
     },
     /**

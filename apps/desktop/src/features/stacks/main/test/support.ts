@@ -16,7 +16,14 @@ import {
   type StackLayerList,
   type TrunkRuleList,
 } from '@lo/github';
-import { readOpenPullRequests, stacksOf, type Stacks } from '@lo/stacks';
+import {
+  NO_TRUNKS,
+  readOpenPullRequests,
+  readStackRecord,
+  stacksOf,
+  type StackRecord,
+  type Stacks,
+} from '@lo/stacks';
 import { replayFetch } from '@lo/testing';
 
 /** rozed-dev/e2e, where the recorded stacks are. */
@@ -45,6 +52,12 @@ export async function recorded(
   const list = await readOpenPullRequests(github, repo, rules, now);
   const read = layers && (await readStackLayers(github, repo, idsOf(list, layers), undefined, now));
   return { list, rules, layers: read };
+}
+
+/** What GitHub keeps of the stack of rozed-dev/e2e's pull request `number`, as `cassette` recorded it. */
+export function recordOf(cassette: string, number: number): Promise<StackRecord> {
+  const github = new GithubClient({ fetch: replayFetch(cassette), token: new Token('gho_FAKE') });
+  return readStackRecord(github, E2E, number, NO_TRUNKS);
 }
 
 /** The node IDs of the open pull requests numbered `numbers`, in that order. */

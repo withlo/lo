@@ -252,7 +252,7 @@ afterEach(() => {
 
 test('while Lo is still checking the overview, the box says so, not that the draft is under its block', async () => {
   overview.has.set(KEY, 'unknown');
-  takeDrafts({ id: VIEW, drafts: [draft()] });
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { box } = await drawBox();
   expect(box.textContent).toContain('Checking overview…');
   expect(editors.drawn).toEqual([]);
@@ -269,7 +269,7 @@ test('beside lines, a draft whose block is drawn stays closed there, its mark on
   onTestFinished(() => {
     threadsShow.mode = 'between';
   });
-  takeDrafts({ id: VIEW, drafts: [draft()] });
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const block = drawBlock();
   restoreBlock(block.writing);
   const { box } = await drawBox();
@@ -284,7 +284,7 @@ test('beside lines, a draft whose block is drawn stays closed there, its mark on
 
 test('the draft it shows stays, with its text and focus, while the overview goes from lacking its block to having it', async () => {
   overview.has.set(KEY, false);
-  takeDrafts({ id: VIEW, drafts: [draft()] });
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   await drawBox();
   const [drawn] = editors.drawn;
   expect(drawn?.field.value).toBe('On the pull request');
@@ -305,7 +305,7 @@ test('the draft it shows stays, with its text and focus, while the overview goes
 
 test('once the timeline goes, a draft it showed opens under its block, though the block was drawn first', async () => {
   overview.has.set(KEY, false);
-  takeDrafts({ id: VIEW, drafts: [draft()] });
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft()] });
   const { unmount } = await drawBox();
   const [drawn] = editors.drawn;
   const block = drawBlock();
@@ -332,7 +332,7 @@ async function sendRefused(list: HTMLElement, meanwhile: () => void): Promise<El
   onTestFinished(() => {
     delete answers['comments.send'];
   });
-  takeDrafts({ id: VIEW, drafts: [] });
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
   await drawBox(() => list.focus());
   const box = timelineBox(VIEW, ON_PULL)!;
   const [drawn] = editors.drawn;

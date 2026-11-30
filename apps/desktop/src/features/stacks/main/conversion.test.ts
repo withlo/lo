@@ -19,6 +19,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import {
   conversion as conversionSchema,
   planned as plannedSchema,
@@ -215,6 +216,9 @@ function started(
   more: { list?: OpenPullRequestList } = {},
 ) {
   const views: ConversionView[] = [];
+  /** The tab, account and repository of each run of changes under way, unless none may begin. */
+  const under: string[] = [];
+  const switched = { now: false };
   const holds = new Holds();
   const keys = [...KEYS];
   let now = 1000;
@@ -229,13 +233,19 @@ function started(
         : undefined,
     publish: (view) => views.push(conversionSchema.parse(view)),
     held: (repo, prs) => holds.held(repo, prs),
+    begin(id, login, repo) {
+      if (switched.now) throw new IpcError('account', ACCOUNT_CHANGED);
+      const each = `${id} ${login} ${repo.toString()}`;
+      under.push(each);
+      return () => under.splice(under.indexOf(each), 1);
+    },
     log: () => {},
     now: () => (now += 1),
     newKey: () => keys.shift() ?? 'ffffffff-ffff-ffff-ffff-ffffffffffff',
     freshWait: 50,
     tick: 5,
   });
-  return { conversions, views, holds, last: () => views.at(-1) };
+  return { conversions, views, under, switched, holds, last: () => views.at(-1) };
 }
 
 /** The tab of pull request `number` in rozed-dev/e2e, acting as rozed-bot. */
@@ -856,6 +866,53 @@ describe('while Lo merges', () => {
     back.resolve(summary(6, 'main'));
     await until(() => last()?.phase === 'putBack');
     expect(conversions.converting(E2E)).toBeUndefined();
+  });
+});
+
+describe('its account', () => {
+  it('isn’t switched while changes are sent, or base branches put back', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    const first = later<StepDone>();
+    poller.steps.push(first.promise, { refusal: 'baseChanged', now: 'elsewhere' });
+    const back = later<PullSummary>();
+    poller.retargets.push(back.promise);
+    const { conversions, last, under } = started(poller, found);
+    const { key } = planOf(await conversions.plan(tab(6)));
+    expect(under).toEqual([]);
+    conversions.convert(key);
+    expect(under).toEqual([`t6 ${LOGIN} rozed-dev/e2e`]);
+    first.resolve(doneFor({ kind: 'retarget', retarget: { pr: 6, from: 'main', to: 'e2/c' } }));
+    await until(() => last()?.phase === 'failed');
+    expect(under).toEqual([]);
+    conversions.putBack(key);
+    expect(under).toEqual([`t6 ${LOGIN} rozed-dev/e2e`]);
+    back.resolve(summary(6, 'main'));
+    await until(() => last()?.phase === 'putBack');
+    expect(under).toEqual([]);
+  });
+
+  it('is the one its tab acts as, or nothing is sent', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.steps.push(
+      doneFor({ kind: 'retarget', retarget: { pr: 6, from: 'main', to: 'e2/c' } }),
+      { refusal: 'baseChanged', now: 'elsewhere' },
+    );
+    const { conversions, last, switched } = started(poller, found);
+    const { key } = planOf(await conversions.plan(tab(6)));
+    switched.now = true;
+    expect(() => conversions.convert(key)).toThrow(ACCOUNT_CHANGED);
+    switched.now = false;
+    conversions.convert(key);
+    await until(() => last()?.phase === 'failed');
+    const sent = poller.sent.length;
+    switched.now = true;
+    expect(() => conversions.putBack(key)).toThrow(ACCOUNT_CHANGED);
+    await settle();
+    expect(poller.sent).toHaveLength(sent);
+    expect(conversions.converting(E2E)).toBeUndefined();
+    expect(last()?.phase).toBe('failed');
   });
 });
 

@@ -1,0 +1,145 @@
+# A pull request and the GitHub stack it's in, with a page of its layers, open, merged and closed
+# (`docs/design.md`, "After a merge"): GitHub keeps a stack's entries once its layers merge. With
+# it, the pull requests that brought in its recent commits, which a layer linked by shared commits
+# still lists once the layer below it merged, and the repository's default branch, which nothing
+# sits on as a layer. A page of 25 layers costs 6 points, 5 of them for what their commits sit on.
+query StackRecord($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    defaultBranchRef {
+      name
+    }
+    pullRequest(number: $number) {
+      ...RecordedPullRequest
+      ...RecordedParents
+      broughtBy: commits(last: 20) {
+        nodes {
+          commit {
+            associatedPullRequests(first: 3) {
+              nodes {
+                id
+              }
+            }
+          }
+        }
+      }
+      stackEntry {
+        stack {
+          baseRefName
+          entries(first: 25, after: $after) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+            nodes {
+              position
+              pullRequest {
+                ...RecordedPullRequest
+                ...RecordedParents
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# What finding a stack after a merge reads of a pull request. Its moves are every branch it was on
+# before, whether GitHub moved it as that branch was deleted or someone changed its base, and when
+# its own head branch was deleted.
+fragment RecordedPullRequest on PullRequest {
+  id
+  number
+  state
+  isDraft
+  title
+  author {
+    __typename
+    login
+  }
+  createdAt
+  mergedAt
+  closedAt
+  baseRefName
+  baseRefOid
+  baseRef {
+    refUpdateRule {
+      pattern
+    }
+  }
+  headRefName
+  headRefOid
+  isCrossRepository
+  mergeCommit {
+    oid
+    parents(first: 2) {
+      nodes {
+        oid
+      }
+    }
+  }
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+      }
+    }
+  }
+  moves: timelineItems(
+    itemTypes: [
+      AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+      BASE_REF_CHANGED_EVENT
+      HEAD_REF_DELETED_EVENT
+    ]
+    last: 20
+  ) {
+    nodes {
+      __typename
+      ... on AutomaticBaseChangeSucceededEvent {
+        createdAt
+        oldBase
+        newBase
+      }
+      ... on BaseRefChangedEvent {
+        createdAt
+        previousRefName
+        currentRefName
+      }
+      ... on HeadRefDeletedEvent {
+        createdAt
+      }
+    }
+  }
+  stackEntry {
+    position
+    stack {
+      number
+    }
+  }
+}
+
+# The commits of a pull request, with those they sit on, which say whether it still sits on the layer
+# below it, and whether it was updated from anything else since. It's read for the layers found, not
+# for every pull request looked through.
+fragment RecordedParents on PullRequest {
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+        parents(first: 2) {
+          nodes {
+            oid
+          }
+        }
+      }
+    }
+  }
+}

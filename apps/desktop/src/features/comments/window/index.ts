@@ -36,6 +36,7 @@ import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   dialogs,
+  onSwitch,
   right,
   showTabOf,
   status,
@@ -52,6 +53,8 @@ import {
   edit,
   followFailures,
   keepActsOf,
+  leaveActs,
+  leaveAsking,
   markFailures,
   remove,
   reply,
@@ -59,6 +62,7 @@ import {
   resolvedNow,
   settleActs,
   takeActs,
+  takeEarlyActs,
   threadFor,
   type ThreadKeyTarget,
   whyNotOn,
@@ -67,32 +71,35 @@ import { threadsOnBlock } from './blocks.ts';
 import {
   canWrite,
   catchUpDrafts,
+  changingLines,
   comment,
   commentOnBlock,
   commentOnFile,
   discarding,
-  movingToFile,
-  changingLines,
-  undiscarding,
-  offering,
+  draftsIn,
   frameWith,
   keepBoxesOf,
   keptAway,
-  landBoxes,
   knowPull,
+  landBoxes,
+  leaveBoxes,
   linesTaken,
   markDrafts,
   marksSoon,
+  movingToFile,
   noDiff,
+  offering,
   openDraftsBetween,
-  restore,
   reopenAll,
+  restore,
   restoreBlock,
   saveAll,
   showKeptDrafts,
   takeDrafts,
+  takeEarlyDrafts,
   takeJoined,
   takeOffer,
+  undiscarding,
 } from './boxes.ts';
 import { DeleteDialog } from './DeleteDialog.tsx';
 import { frameOf } from './Frame.tsx';
@@ -422,6 +429,24 @@ export default {
       keepBoxesOf(kept);
       keepActsOf(kept);
       keepUploadsOf(kept);
+    });
+    // What's an account's own goes as its tab's repo is switched to another, and comes back as it is
+    // again: the boxes, with their drafts kept, and a question to delete one of its comments.
+    onSwitch({
+      left: (view) => ({
+        drafts: draftsIn(view),
+        pending: held.get(view).review?.review.kind === 'pending' ? 1 : 0,
+      }),
+      leave(view) {
+        leaveAsking(view);
+        leaveActs(view);
+        leaveBoxes(view);
+      },
+      came(view) {
+        takeEarlyActs(view);
+        takeEarlyDrafts(view);
+        void checkUploads(view);
+      },
     });
     main().subscribe('drafts', takeDrafts);
     main().subscribe('joined', takeJoined);

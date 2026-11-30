@@ -5,11 +5,17 @@
 // its overview's tl;dr, else its description's first line, else "No description". Showing a layer
 // shows that layer's own again, and `⌃o` comes back. Its code is the whole stack's, and goes to all
 // the layers as one diff. A server in front of the replay server answers for the overviews' refs,
-// commits and files, and for #D's description, which it empties.
+// commits and files, and for #D's description, which it empties. A GitHub stack whose layers both
+// merged, opened once they had, shows the same: its tree, its overview and its code.
 
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { STACK_PULLS } from '@lo/testing/git';
+import { cassette, recordedResource, Replay, type Interaction } from '@lo/testing';
+import { MERGE_PULLS, STACK_PULLS, writeMergeRemote } from '@lo/testing/git';
+import { serveReplay } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
 import { expect, frontOf, onStacks, STACK } from './app.ts';
@@ -55,8 +61,11 @@ const STACKED = made(
   `---\nformat: 1\nstack: ${STACK_ID}\ncommit: ${STACK_PULLS.c.head}\n---\n\n## tl;dr\n\nRate limits GraphQL queries by what each costs, against the limit of the plan the client is on.\n\n## How the layers fit\n\nThe plans come first, then what a query costs, then counting it. A plan names its limit:\n\n:::code src/plans.ts#L9-L12\n:::\n`,
 );
 
-/** What each overview's ref holds, by its full name. */
-const REFS: Readonly<Record<string, Made>> = {
+/** Overviews, by the full name of the ref each is on. */
+type Refs = Readonly<Record<string, Made>>;
+
+/** What each overview's ref holds. */
+const REFS: Refs = {
   [`refs/lo/pr/${STACK.a}`]: BOTTOM,
   [`refs/lo/pr/${STACK.c}`]: OWN,
   [`refs/lo/stack/${STACK_ID}`]: STACKED,
@@ -64,19 +73,22 @@ const REFS: Readonly<Record<string, Made>> = {
 
 const REPO = '/repos/rozed-dev/e2e';
 
-/** What the front answers for `path` itself, or none, for the replay server to answer. */
-async function answerFor(origin: string, url: string): Promise<Response | undefined> {
+/**
+ * What the front answers for `url` itself, with overviews in `refs`, or none, for the replay server
+ * to answer.
+ */
+async function answerFor(origin: string, url: string, refs: Refs): Promise<Response | undefined> {
   // The replay server serves GitHub's REST API under /api.
   const path = url.replace(/^\/api\//, '/').replace(/\?.*$/, '');
   const prefix = /^\/repos\/rozed-dev\/e2e\/git\/matching-refs\/(lo\/.*)$/.exec(path)?.[1];
   if (prefix !== undefined) {
-    const listed = Object.entries(REFS)
+    const listed = Object.entries(refs)
       .filter(([ref]) => ref.startsWith(`refs/${prefix}`))
       .map(([ref, { sha }]) => ({ ref, object: { sha, type: 'commit' } }));
     const etag = `"${createHash('sha1').update(JSON.stringify(listed)).digest('hex')}"`;
     return Response.json(listed, { headers: { etag } });
   }
-  for (const each of Object.values(REFS)) {
+  for (const each of Object.values(refs)) {
     if (path === `${REPO}/git/trees/${each.sha}`) {
       return Response.json({
         sha: each.sha,
@@ -119,7 +131,7 @@ async function answerFor(origin: string, url: string): Promise<Response | undefi
 const test = onStacks.extend({
   githubOrigin: async ({ github }, use) => {
     const origin = new URL(github.urls.api).origin;
-    const front = await frontOf(origin, (url) => answerFor(origin, url));
+    const front = await frontOf(origin, (url) => answerFor(origin, url, REFS));
     await use(front.origin);
     await front.close();
   },
@@ -231,4 +243,104 @@ test('g s and the notice show the stack overview, ⌃o comes back, and its code 
     new RegExp(`\\b1–3\\b.*#${STACK.a} .*#${STACK.b} .*#${STACK.c} `),
     { timeout: 20_000 },
   );
+});
+
+/** The generation of `testing/fixtures/merge.sh`'s pull requests whose GitHub stack was recorded merging. */
+const { stack1, stack2 } = MERGE_PULLS[8].pulls;
+
+/** The GitHub stack's number, which its overview's ref names. */
+const MERGED_ID = 245;
+
+/** The overviews of its layers and of the stack, written before they merged. */
+const MERGED_REFS: Refs = {
+  [`refs/lo/pr/${stack1.number}`]: made(
+    'stack-1',
+    `---\nformat: 1\npr: ${stack1.number}\nstack: ${MERGED_ID}\ncommit: ${stack1.head}\n---\n\n## tl;dr\n\nKeeps the first layer's notes.\n`,
+  ),
+  [`refs/lo/pr/${stack2.number}`]: made(
+    'stack-2',
+    `---\nformat: 1\npr: ${stack2.number}\nstack: ${MERGED_ID}\ncommit: ${stack2.head}\n---\n\n## tl;dr\n\nKeeps the second layer's notes.\n`,
+  ),
+  [`refs/lo/stack/${MERGED_ID}`]: made(
+    'merged stack',
+    `---\nformat: 1\nstack: ${MERGED_ID}\ncommit: ${stack2.head}\n---\n\n## tl;dr\n\nKeeps notes in two layers.\n\n## How the layers fit\n\n:::code merge/8/stack-1/notes.md#L1\n:::\n`,
+  ),
+};
+
+/** `cassette`'s recording as GitHub answered last, as once what was recorded was over. */
+function lastOf(name: string): Replay {
+  const last = new Map<string, Interaction>();
+  for (const { interaction } of cassette(name).interactions) {
+    const { request, response } = interaction;
+    if (response.status !== 200) continue;
+    const { if_none_match: _, if_modified_since: __, ...plain } = request;
+    last.set(recordedResource(request), { request: plain, response });
+  }
+  return new Replay(`${name}, once over`, last.values());
+}
+
+test.describe('once every layer merged', () => {
+  test.use({
+    // oxlint-disable-next-line no-empty-pattern
+    github: async ({}, use) => {
+      const server = await serveReplay(lastOf('app_merge_stack'));
+      await use(server);
+      await server.close();
+    },
+    githubOrigin: async ({ github }, use) => {
+      const origin = new URL(github.urls.api).origin;
+      const front = await frontOf(origin, (url) => answerFor(origin, url, MERGED_REFS));
+      await use(front.origin);
+      await front.close();
+    },
+    // oxlint-disable-next-line no-empty-pattern
+    remote: async ({}, use) => {
+      // `merge.sh` builds nothing inside a work tree, so not in the test's output folder.
+      const folder = mkdtempSync(join(tmpdir(), 'lo-merged-stack-'));
+      await use(writeMergeRemote(join(folder, 'remote'), 8));
+      rmSync(folder, { recursive: true, force: true });
+    },
+  });
+
+  test('a layer opened shows the stack’s tree, its overview, with Layers, and its code', async ({
+    page,
+  }) => {
+    await open(page, stack2.number);
+    const stack = page.getByRole('region', { name: 'Stack' });
+    await expect(stack).toContainText(/GitHub stack · 2 merged/, { timeout: 20_000 });
+    await expect(overviewRow(page)).toBeVisible({ timeout: 20_000 });
+    // With their overviews' marks, once the repository's are read.
+    for (const { number } of [stack1, stack2]) {
+      await expect(rowOf(page, number)).toContainText(/Merged/);
+      await expect(rowOf(page, number).getByRole('img', { name: /^Overview/ })).toBeVisible({
+        timeout: 20_000,
+      });
+    }
+    await expect(rowOf(page, stack2.number)).toHaveAttribute('aria-current', 'true');
+    // Nothing is offered of it, and no note says any of it is still being checked.
+    await expect(stack.getByRole('button', { name: /^Convert/ })).toHaveCount(0);
+    await expect(stack.getByRole('note')).toHaveCount(0);
+
+    await page.keyboard.press('g');
+    await page.keyboard.press('s');
+    await expect(overviewView(page).locator('[data-lo-byline]')).toContainText('Stack overview');
+    const layers = article(page).getByRole('list', { name: 'Layers' });
+    await expect(layers.getByRole('listitem')).toHaveCount(2);
+    await expect(layers.locator(`[data-key="${stack1.number}"]`)).toContainText(
+      /Merged.*Keeps the first layer's notes\./,
+    );
+    await expect(layers.locator(`[data-key="${stack2.number}"]`)).toContainText(
+      "Keeps the second layer's notes.",
+    );
+    // The bottom layer's file, in the diff of them both.
+    const code = article(page).locator('[data-lo-excerpt]');
+    await expect(code).toBeVisible();
+    await code.click();
+    await article(page).getByRole('button', { name: 'Go to code' }).click();
+    await expect(page.getByRole('region', { name: /^Layers \d/ })).toContainText(
+      new RegExp(`\\b1–2\\b.*#${stack1.number} .*#${stack2.number} `),
+      { timeout: 20_000 },
+    );
+    await expect(page.getByRole('region', { name: 'Files' })).toContainText('stack-1');
+  });
 });

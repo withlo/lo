@@ -399,8 +399,8 @@ function buttons(logins: readonly string[]): string[] {
 }
 
 describe('a tab that needs an account chosen', () => {
-  it('offers each of two accounts, or past two, the menu of them, each the command that takes one', () => {
+  it('offers each of two accounts, or past two, the menu of them, whose key it shows, each the command that takes one', () => {
     expect(buttons(['rozed-bot', 'mira-chen'])).toEqual(['Open as rozed-bot', 'Open as mira-chen']);
-    expect(buttons(['rozed-bot', 'mira-chen', 'ravi-k'])).toEqual(['Choose account…']);
+    expect(buttons(['rozed-bot', 'mira-chen', 'ravi-k'])).toEqual(['Choose account…ga']);
   });
 });

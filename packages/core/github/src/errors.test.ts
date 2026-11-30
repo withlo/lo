@@ -93,6 +93,23 @@ function graphqlError(message: string, type?: string): GithubError {
   return new GithubError({ kind: 'graphql', errors: [{ message, type, path: [] }] });
 }
 
+test('a read is refused for access, not for a token, a limit or anything that may pass', () => {
+  expect(new GithubError({ kind: 'notFound', message: 'Not Found' }).refusesAccess()).toBe(true);
+  expect(new GithubError({ kind: 'ssoRequired', message: 'x' }).refusesAccess()).toBe(true);
+  expect(new GithubError({ kind: 'oauthAppRestricted', message: 'x' }).refusesAccess()).toBe(true);
+  expect(api(403).refusesAccess()).toBe(true);
+  expect(graphqlError('no', 'FORBIDDEN').refusesAccess()).toBe(true);
+
+  expect(new GithubError({ kind: 'unauthorized', message: 'x' }).refusesAccess()).toBe(false);
+  expect(api(502).refusesAccess()).toBe(false);
+  expect(api(404).refusesAccess()).toBe(false);
+  expect(graphqlError('Something went wrong').refusesAccess()).toBe(false);
+  expect(network('offline').refusesAccess()).toBe(false);
+  expect(
+    new GithubError({ kind: 'rateLimited', message: 'x', secondary: true }).refusesAccess(),
+  ).toBe(false);
+});
+
 test('a write may have been done when its answer was lost', () => {
   const graphql = graphqlError;
   // Sent, and then no answer: it may have been done.

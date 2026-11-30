@@ -15,6 +15,8 @@ import {
   focusNowhereFor,
   middleShown,
   onClosed,
+  onPullView,
+  onTabSwitch,
   openedOn,
   pullOf,
   setViewsShown,
@@ -72,6 +74,34 @@ describe('the tab on screen', () => {
     expect(shown.text()).toBe('fd#2212');
     act(() => showTabs({ tabs: [fd, bat], active: 'bat' }));
     expect(shown.text()).toBe('bat#7');
+  });
+});
+
+/** View `id` as main says it. */
+const viewSaid = (id: string): PullView => ({
+  id,
+  loading: false,
+  acting: null,
+  header: null,
+  connection: { kind: 'live' },
+  problem: null,
+  shown: null,
+  newer: null,
+});
+
+describe('a view of a pull request', () => {
+  it('is heard each time main says it anew, and no other', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    const heard = vi.fn<() => void>();
+    const stop = onPullView('fd', heard);
+    showPull(viewSaid('bat'));
+    expect(heard).not.toHaveBeenCalled();
+    showPull(viewSaid('fd'));
+    showPull({ ...viewSaid('fd'), loading: true });
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
+    showPull(viewSaid('fd'));
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -135,6 +165,25 @@ describe('a stack’s tab on screen', () => {
     expect(closed).toEqual(['fd:2213']);
     showTabs({ tabs: [bat], active: 'bat' });
     expect(closed).toEqual(['fd:2213', 'fd']);
+  });
+});
+
+describe('a merge queue’s tab, or a glossary’s', () => {
+  it('says its repo was switched to another account, whatever case its name comes in', () => {
+    const repo = { owner: 'rozed-dev', repo: 'e2e' };
+    const tabs = (queue: string, glossary: string): Tab[] => [
+      bat,
+      { id: 'q', kind: 'queue', ...repo, branch: 'main', login: queue },
+      { id: 'g', kind: 'glossary', ...repo, login: glossary },
+    ];
+    const switched: string[] = [];
+    onTestFinished(onTabSwitch((id) => switched.push(id)));
+    showTabs({ tabs: tabs('rozed-bot', 'rozed-bot'), active: 'q' });
+    showTabs({ tabs: tabs('Rozed-Bot', 'rozed-bot'), active: 'g' });
+    expect(switched).toEqual([]);
+    showTabs({ tabs: tabs('elle-kzn', 'elle-kzn'), active: 'g' });
+    expect(switched).toEqual(['q', 'g']);
+    showTabs({ tabs: [bat], active: 'bat' });
   });
 });
 

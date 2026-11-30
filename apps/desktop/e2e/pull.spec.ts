@@ -101,7 +101,7 @@ test('opens a pull request with its header, and fetches its local copy at the he
   const header = page.locator('header').first();
   await expect(header).toContainText('Open');
   await expect(header).toContainText('#80');
-  await expect(header).toContainText('as rozed-bot');
+  await expect(header.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
   await expect(header).toContainText('rozed-bot wants to merge');
   await expect(header).toContainText('app/feature');
   await expect(header).toContainText('app/base');
@@ -287,7 +287,7 @@ test("says why a pull request GitHub doesn't have, or one no account can see, ca
     'It doesn’t exist, or none of your accounts can see it.',
   );
   await expect(gone.getByRole('button', { name: 'Close tab' })).toBeVisible();
-  await expect(page.locator('header').first()).toContainText('Not signed in');
+  await expect(page.getByRole('button', { name: 'Not signed in' })).toBeVisible();
 });
 
 /**

@@ -738,17 +738,18 @@ export interface Front {
 
 /**
  * A server in front of the replay server at `origin`, passing each request on to it once the
- * promise `wait` returns for its path and body settles, or at once if it returns none; one whose
- * promise settles to a `Response` it answers with that itself.
+ * promise `wait` returns for its path, its body and its token settles, or at once if it returns
+ * none; one whose promise settles to a `Response` it answers with that itself.
  */
 export async function frontOf(
   origin: string,
-  wait: (url: string, body: string) => Promise<unknown> | undefined,
+  wait: (url: string, body: string, token: string | undefined) => Promise<unknown> | undefined,
 ): Promise<Front> {
   const front = createHttpServer((incoming, outgoing) => {
     void (async () => {
       const body = await buffer(incoming);
-      const own = await wait(incoming.url ?? '/', body.toString('utf8'));
+      const token = incoming.headers.authorization?.replace(/^\S+ /, '');
+      const own = await wait(incoming.url ?? '/', body.toString('utf8'), token);
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (typeof value === 'string' && name !== 'host') headers.set(name, value);

@@ -196,6 +196,7 @@ export function termsRefusal(error: unknown): { why: TermsRefusal; said: string 
     case 'refusedUrl':
     case 'network':
     case 'tokenUnavailable':
+    case 'notSent':
     case 'decode':
       return undefined;
     default:

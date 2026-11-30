@@ -17,6 +17,7 @@ import {
   deleteStore,
   deleteWith,
   forgetDelete,
+  leaveDelete,
   openDelete,
   type DeleteOpen,
 } from './remove.ts';
@@ -149,6 +150,7 @@ describe('Delete term', () => {
     expect(asked).toEqual([
       {
         id: 'g1',
+        as: 'tess-okafor',
         key: 'bucket',
         term: 'bucket',
         base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
@@ -198,6 +200,19 @@ describe('Delete term', () => {
       'What a tenant spends from.',
     ]);
     expect(deleteStore.getState().open).toBeUndefined();
+  });
+
+  it('closes as its tab’s repo is switched to another account, and for no other, nor while it’s deleting', async () => {
+    openDelete(ROW);
+    leaveDelete('g2');
+    expect(open().key).toBe('bucket');
+    leaveDelete('g1');
+    expect(deleteStore.getState().open).toBeUndefined();
+    openDelete(ROW);
+    const deleting = confirmDelete();
+    leaveDelete('g1');
+    expect(open().step).toEqual({ kind: 'working' });
+    await deleting;
   });
 
   it('says why it failed, and stays open to try again', async () => {

@@ -17,13 +17,16 @@ import {
   confirmDelete,
   edit,
   followFailures,
+  leaveActs,
   markFailures,
   reply,
   resolveThread,
   setAsking,
   SETTLE_WAIT,
   takeActs,
+  takeEarlyActs,
   threw,
+  unshown,
   type ThreadKeyTarget,
   whyNotOn,
 } from './acts.ts';
@@ -61,8 +64,11 @@ const said = vi.hoisted(() => ({
   refused: [] as string[],
   /** Whether a draft of the edit was kept from before. */
   hadDraft: false,
-  /** The edits whose drafts `i` started went, as no box opened for them. */
+  /** The edits whose drafts `i` started went, as no box opened for them, and the accounts'. */
   dropped: [] as unknown[],
+  droppedAs: [] as string[],
+  /** Who the view acts as. */
+  login: 'rozed-bot',
 }));
 
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
@@ -91,12 +97,15 @@ vi.mock('./boxes.ts', () => ({
   canWrite: () => true,
   claimBriefly: () => {},
   IN_DIFF: { kind: 'diff' },
-  dropStartedEdit: (_view: string, place: unknown) => said.dropped.push(place),
+  dropStartedEdit: (_view: string, place: unknown, as: string) => {
+    said.dropped.push(place);
+    said.droppedAs.push(as);
+  },
   hasBox: () => said.hadDraft,
   homeInBlock: () => (said.writesInBlock ? { kind: 'block' } : undefined),
   inputsSoFar: () => said.inputs,
   knowPull: () => {},
-  loginOf: () => 'rozed-bot',
+  loginOf: () => said.login,
   noDiff: () => 'Go to the diff first',
   offline: () => undefined,
   openAt: (
@@ -234,7 +243,10 @@ beforeEach(() => {
     refused: [],
     hadDraft: false,
     dropped: [],
+    droppedAs: [],
+    login: 'rozed-bot',
   });
+  leaveActs(VIEW);
 });
 
 afterEach(() => {
@@ -266,8 +278,8 @@ function card(top = 100, clipped = false): HTMLElement {
 
 describe('a resolve that didn’t go', () => {
   test('with its popover closed, one toast says so at danger tone, and its mark has the dot', () => {
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toEqual([
       {
         title: 'Couldn’t resolve the thread',
@@ -280,14 +292,14 @@ describe('a resolve that didn’t go', () => {
     expect(said.told).toEqual(['Resolving…']);
     expect(failedOn()).toBe('couldn’t resolve the thread');
     // Said once, however often main says the same again.
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toHaveLength(1);
   });
 
   test('one not confirmed is a warning, and its "Show thread" shows the thread, asking nothing again', async () => {
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('checking')] });
-    takeActs({ id: VIEW, acts: [resolving('unknown')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('checking')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('unknown')] });
     expect(said.toasts).toHaveLength(1);
     const [toast] = said.toasts;
     expect(toast).toMatchObject({ title: 'Resolve not confirmed', more: { tone: 'warning' } });
@@ -301,8 +313,8 @@ describe('a resolve that didn’t go', () => {
 
   test('with its popover open, the card says it, and a screen reader hears it: no toast', () => {
     card();
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toEqual([]);
     expect(said.told).toEqual([
       'Resolving…',
@@ -315,15 +327,15 @@ describe('a resolve that didn’t go', () => {
   test('in a tab not on screen, a toast says it', () => {
     card();
     said.screen = 'v1';
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toHaveLength(1);
   });
 
   test('its card on screen in the flow, between lines or in a code block, says it: no toast', () => {
     card(300, true);
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toEqual([]);
   });
 
@@ -333,8 +345,8 @@ describe('a resolve that didn’t go', () => {
     view.setAttribute('inert', '');
     view.append(card());
     document.body.append(view);
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toHaveLength(1);
   });
 
@@ -343,13 +355,13 @@ describe('a resolve that didn’t go', () => {
     const hidden = card();
     hidden.hidden = true;
     hidden.checkVisibility = () => false;
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toHaveLength(1);
   });
 
   test('one Lo didn’t see go, as main says how they stand as the window starts, has no toast', () => {
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toEqual([]);
     expect(failedOn()).toBe('couldn’t resolve the thread');
   });
@@ -358,8 +370,8 @@ describe('a resolve that didn’t go', () => {
     const changed: string[] = [];
     followFailures((view) => changed.push(view));
     expect(failedOn()).toBeUndefined();
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [resolving('notDone')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(changed).toEqual([VIEW]);
     expect(failedOn()).toBe('couldn’t resolve the thread');
     closeAct(VIEW, resolving('notDone'));
@@ -608,6 +620,7 @@ function deleting(stands: ActRow['stands']): ActRow {
 function deleteOnPull(): Promise<void> {
   setAsking({
     tab: TAB,
+    as: 'rozed-bot',
     thread: null,
     comment: 'IC_1',
     body: 'Ship it.',
@@ -626,15 +639,15 @@ describe('what main’s acts said of a change before its answer, coming after it
     main.answer(REFUSED);
     await going;
     expect(said.refused).toHaveLength(1);
-    takeActs({ id: VIEW, acts: [resolving('waiting')] });
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('waiting')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(acting.get(VIEW).size).toBe(0);
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
     expect(acting.get(VIEW).size).toBe(0);
     expect(said.told).toEqual([]);
     // What main says after its answer is taken as ever.
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(said.told).toEqual(['Resolving…']);
   });
 
@@ -643,12 +656,12 @@ describe('what main’s acts said of a change before its answer, coming after it
     const main = answerLater();
     said.resolve = main.asked;
     const going = resolveThread(TAB, row());
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
     main.answer(REFUSED);
     await going;
     expect(acting.get(VIEW).size).toBe(0);
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
     expect(acting.get(VIEW).size).toBe(0);
     expect(said.told).toEqual(['Resolving…']);
@@ -659,8 +672,8 @@ describe('what main’s acts said of a change before its answer, coming after it
     const main = answerLater();
     said.resolve = main.asked;
     const going = resolveThread(TAB, row());
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     main.answer(REFUSED);
     await going;
     expect(acting.get(VIEW).size).toBe(0);
@@ -669,7 +682,7 @@ describe('what main’s acts said of a change before its answer, coming after it
     // Asked again, what main says of it is taken.
     said.resolve = () => Promise.resolve({ kind: 'done' });
     await resolveThread(TAB, row());
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
   });
 
@@ -677,14 +690,14 @@ describe('what main’s acts said of a change before its answer, coming after it
     // Another change to it is on its way, from another tab of the pull request.
     said.resolve = () => Promise.resolve({ kind: 'refused', refusal: { kind: 'busy' } });
     await resolveThread(TAB, row());
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
   });
 
   test('a resolve GitHub took, answered first, shows at work as they go on to say, until its threads show it', async () => {
     await resolveThread(TAB, row());
-    takeActs({ id: VIEW, acts: [resolving('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
     expect(said.told).toEqual(['Resolving…']);
   });
@@ -693,8 +706,8 @@ describe('what main’s acts said of a change before its answer, coming after it
     const main = answerLater();
     said.remove = main.asked;
     let going = deleteOnPull();
-    takeActs({ id: VIEW, acts: [deleting('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     main.answer(REFUSED);
     await going;
     expect(said.told).toEqual(['Deleting…']);
@@ -702,8 +715,8 @@ describe('what main’s acts said of a change before its answer, coming after it
     going = deleteOnPull();
     main.answer(REFUSED);
     await going;
-    takeActs({ id: VIEW, acts: [deleting('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(said.told).toEqual([]);
     expect(said.refused).toHaveLength(2);
   });
@@ -712,8 +725,8 @@ describe('what main’s acts said of a change before its answer, coming after it
     const main = answerLater();
     said.remove = main.asked;
     let going = deleteOnPull();
-    takeActs({ id: VIEW, acts: [deleting('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(said.told).toEqual(['Deleting…']);
     main.answer({ kind: 'done' });
     await going;
@@ -722,16 +735,109 @@ describe('what main’s acts said of a change before its answer, coming after it
     going = deleteOnPull();
     main.answer({ kind: 'done' });
     await going;
-    takeActs({ id: VIEW, acts: [deleting('sending')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(said.told).toEqual(['Deleted comment']);
     expect(acting.get(VIEW).size).toBe(0);
   });
 
   test('a delete on the pull request whose answer was lost says it went once a look finds it did', () => {
-    takeActs({ id: VIEW, acts: [deleting('sending')] });
-    takeActs({ id: VIEW, acts: [deleting('checking')] });
-    takeActs({ id: VIEW, acts: [] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('checking')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(said.told).toEqual(['Deleting…', 'Deleted comment']);
+  });
+});
+
+/** The view's repo is switched to `login`, as main says it. */
+function switched(login = 'elle-kzn'): void {
+  leaveActs(VIEW);
+  said.login = login;
+  takeEarlyActs(VIEW);
+}
+
+describe('a switch of the repo’s account', () => {
+  const thread = { kind: 'thread', thread: 'T1' } as const;
+
+  test('says of no change that it went, whichever comes first, and keeps how it stands for that account', () => {
+    for (const late of [false, true]) {
+      takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
+      takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('checking')] });
+      said.told = [];
+      if (!late) takeActs({ id: VIEW, login: 'elle-kzn', acts: [] });
+      expect(acting.get(VIEW).get('IC_1')?.stands).toBe('checking');
+      switched();
+      if (late) takeActs({ id: VIEW, login: 'elle-kzn', acts: [] });
+      expect(acting.get(VIEW).size).toBe(0);
+      // What main said as the other, later than the switch, isn't the new account's.
+      takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('unknown')] });
+      expect(acting.get(VIEW).size).toBe(0);
+      expect(said.told).toEqual([]);
+      switched('rozed-bot');
+      expect(acting.get(VIEW).get('IC_1')?.stands).toBe('unknown');
+    }
+  });
+
+  test('takes the new account’s changes main said before the switch', () => {
+    takeActs({ id: VIEW, login: 'elle-kzn', acts: [resolving('checking')] });
+    expect(acting.get(VIEW).size).toBe(0);
+    switched();
+    expect(acting.get(VIEW).get('T1')?.stands).toBe('checking');
+  });
+
+  test('leaves nothing of the other’s changes on the cards, nor a wait for one to show', async () => {
+    vi.useFakeTimers();
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
+    threw.set(VIEW, new Map([['T1', { title: 'x', details: 'y', again: 'try', run: () => {} }]]));
+    said.told = [];
+    switched();
+    expect([acting.get(VIEW).size, threw.get(VIEW).size]).toEqual([0, 0]);
+    expect(failedOn()).toBeUndefined();
+    // The new account's change to the same thread is at work as long as it is.
+    takeActs({ id: VIEW, login: 'elle-kzn', acts: [resolving('sending')] });
+    await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
+    expect(unshown.get(VIEW).size).toBe(0);
+    expect(said.told).toEqual(['Resolving…']);
+  });
+
+  test('says in a toast what failed of one asked before it, and touches none of the new account’s', async () => {
+    const error = Promise.withResolvers<unknown>();
+    said.resolve = () => error.promise;
+    const resolvingIt = resolveThread(TAB, row());
+    switched();
+    takeActs({ id: VIEW, login: 'elle-kzn', acts: [resolving('checking')] });
+    error.reject(new Error('The window lost main.'));
+    await resolvingIt;
+    expect(said.toasts).toEqual([
+      {
+        title: 'Couldn’t resolve the thread',
+        body: '',
+        more: { details: 'The window lost main.' },
+      },
+    ]);
+    expect(threw.get(VIEW).size).toBe(0);
+    expect(acting.get(VIEW).get('T1')?.stands).toBe('checking');
+
+    switched('rozed-bot');
+    const refused = answerLater();
+    said.remove = refused.asked;
+    const deletingIt = deleteOnPull();
+    switched();
+    takeActs({ id: VIEW, login: 'elle-kzn', acts: [deleting('checking')] });
+    refused.answer({ kind: 'refused', refusal: { kind: 'notAllowed', reasons: [] } });
+    await deletingIt;
+    expect(said.refused.at(-1)).toContain('rozed-bot');
+    expect(acting.get(VIEW).get('IC_1')?.stands).toBe('checking');
+  });
+
+  test('opens no box for an edit asked before it, whose draft goes as that account’s', async () => {
+    said.diffShown = true;
+    said.placed = true;
+    const asked = edit(TAB, thread);
+    switched();
+    await asked;
+    expect(said.opened).toEqual([]);
+    expect(said.droppedAs).toEqual(['rozed-bot']);
   });
 });

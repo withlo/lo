@@ -23,6 +23,8 @@ export interface StackParts {
   onViews(listener: () => void): () => void;
   /** Asks main for the stack view `id` is in, when it hasn't said. */
   ask(id: string): void;
+  /** Has main read what GitHub keeps of view `id`'s stack, for one its overview names. */
+  look(id: string): void;
   /** Shows layer `number` of the stack `tab` is in, as `⏎` on its row in the stack's tree does. */
   showLayer(tab: PullTab, number: number): void;
   /**
@@ -77,6 +79,11 @@ export function useStackView(id: string): StackView | undefined {
 /** Asks the stacks for the stack view `id` is in, when they haven't said. */
 export function askForStack(id: string): void {
   parts?.ask(id);
+}
+
+/** Has the stacks look for the layers of the stack view `id`'s overview names. */
+export function lookForStack(id: string): void {
+  parts?.look(id);
 }
 
 /** Shows layer `number` of the stack `tab` is in. */

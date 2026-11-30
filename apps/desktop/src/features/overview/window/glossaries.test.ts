@@ -6,10 +6,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { readTerms } from '../background/index.ts';
-import type { Problem } from '../contract.ts';
+import type { Problem, StoreState } from '../contract.ts';
 import {
   cursorIn,
   failureOf,
+  hasNone,
   listOf,
   matches,
   nextWithSuggestion,
@@ -124,13 +125,13 @@ describe('a copy kept from before', () => {
 
   it('is listed until it’s checked, and offline, and not where the check failed for anything else, which says why', () => {
     expect(listable(read)).toBe(read.terms);
-    expect(failureOf(read)).toBeUndefined();
+    expect(failureOf(read, undefined)).toBeUndefined();
     expect(listable({ ...read, problem: offline })).toBe(read.terms);
-    expect(failureOf({ ...read, problem: offline })).toBeUndefined();
+    expect(failureOf({ ...read, problem: offline }, undefined)).toBeUndefined();
     for (const problem of passing) {
       // Not heard to be the account's: it may be another's.
       expect(listable({ ...read, problem })).toBeUndefined();
-      expect(failureOf({ ...read, problem })).toEqual({ kind: 'problem', problem });
+      expect(failureOf({ ...read, problem }, undefined)).toEqual({ kind: 'problem', problem });
     }
   });
 
@@ -138,15 +139,52 @@ describe('a copy kept from before', () => {
     for (const problem of [offline, ...passing]) {
       const given = { ...read, saved: false, checkedAt: 1, readable: true, problem };
       expect(listable(given)).toBe(read.terms);
-      expect(failureOf(given)).toBeUndefined();
+      expect(failureOf(given, undefined)).toBeUndefined();
       const refused = { ...given, readable: false };
       expect(listable(refused)).toBeUndefined();
-      expect(failureOf(refused)).toEqual({ kind: 'problem', problem });
+      expect(failureOf(refused, undefined)).toEqual({ kind: 'problem', problem });
     }
     // Refused, with nothing failed yet, as one heard while they're being read is.
     const reading = { ...read, saved: false, checkedAt: 1, readable: false };
     expect(listable(reading)).toBeUndefined();
-    expect(failureOf(reading)).toBeUndefined();
+    expect(failureOf(reading, undefined)).toBeUndefined();
+  });
+
+  it('isn’t the account’s to hear of where it isn’t its to list: neither that there are none, nor what’s wrong with them', () => {
+    const { repository } = read;
+    const why = { kind: 'tooLarge' } as const;
+    const none = { kind: 'none', repository, problem: null } as const;
+    const unreadable = { kind: 'unreadable', repository, why } as const;
+    const state = (readable: boolean | null, problem: Problem | null): StoreState => ({
+      id: 'g1',
+      repository,
+      found: { kind: 'none' },
+      saved: true,
+      checkedAt: null,
+      problem,
+      readable,
+      push: null,
+    });
+    const [failed] = passing;
+    if (!failed) throw new Error('No problem.');
+    // Before main has said, and as it says it's the account's.
+    for (const said of [undefined, state(true, null), state(true, failed), state(null, offline)]) {
+      expect(hasNone(none, said)).toBe(true);
+      expect(failureOf(none, said)).toBeUndefined();
+      expect(failureOf(unreadable, said)).toBe(why);
+    }
+    for (const said of [state(false, failed), state(null, failed), state(false, offline)]) {
+      expect(hasNone(none, said)).toBe(false);
+      for (const known of [none, unreadable]) {
+        expect(failureOf(known, said)).toEqual({ kind: 'problem', problem: said.problem });
+      }
+    }
+    // Being read: it waits.
+    expect(hasNone(none, state(false, null))).toBe(false);
+    for (const known of [none, unreadable]) {
+      expect(failureOf(known, state(false, null))).toBeUndefined();
+    }
+    expect(hasNone({ kind: 'reading' }, state(true, null))).toBe(false);
   });
 });
 

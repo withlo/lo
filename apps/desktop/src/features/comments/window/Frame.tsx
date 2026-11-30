@@ -27,10 +27,9 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
-import { offlineLabel } from '../../../window/explain.ts';
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
-import { usePull, useRun, useTabState } from '../../tab/window/shared.ts';
+import { sendsOff, usePull, useRun, useTabState } from '../../tab/window/shared.ts';
 import {
   act,
   type Box,
@@ -72,14 +71,16 @@ function useBox(box: Box): BoxState {
   return useSyncExternalStore(box.subscribe, () => box.state);
 }
 
-/** Why the box can't send now, if it can't: offline, acting as nobody, or a run of layers. */
+/**
+ * Why the box can't send now, if it can't: acting as nobody, a run of layers, offline, or not read
+ * yet as its account.
+ */
 function useWhyNot(box: Box): string | undefined {
   const pull = usePull(box.view);
   const run = useRun(box.view);
   if (pull?.acting?.kind !== 'account') return SIGN_IN;
   if (run) return IN_A_LAYER;
-  if (pull.connection.kind === 'offline') return offlineLabel(pull.connection.cause);
-  return undefined;
+  return sendsOff(pull);
 }
 
 /** Whether view `view` has a pending review, which GitHub adds every comment sent to. */
@@ -177,12 +178,13 @@ function drawnNote(box: Box, note: BoxNote): CommentBoxNote {
 
 /**
  * Who a comment written in view `view` is from, as a box's head says it: only where it could be
- * someone else, with more than one account signed in.
+ * someone else, with more than one account signed in. A box is from the account it's written as
+ * (`as`), as it leaves with its view switched to another too.
  */
-export function useFrom(view: string): CommentBoxHead['account'] {
+export function useFrom(view: string, as?: string): CommentBoxHead['account'] {
   const pull = usePull(view);
   const accounts = useAccounts();
-  const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
+  const login = as ?? (pull?.acting?.kind === 'account' ? pull.acting.login : undefined);
   return login === undefined || (accounts?.length ?? 0) < 2
     ? undefined
     : { login, image: loginImage(login, 'sm') };
@@ -191,7 +193,7 @@ export function useFrom(view: string): CommentBoxHead['account'] {
 function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
   const state = useBox(box);
   const linesMenu = useMenuTarget({ kind: 'lines', box: box.id });
-  const account = useFrom(box.view);
+  const account = useFrom(box.view, box.login);
   const { place } = state;
   // The pull request's own box, at the timeline's end, is always there.
   const closes = place.kind !== 'conversation' || box.home.kind === 'block';
@@ -250,9 +252,7 @@ function Preview({ box }: { box: Box }): ReactNode {
  */
 function Sent({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
-  const pullView = usePull(box.view);
-  const acting = pullView?.acting;
-  const opener = pullView?.header?.author ?? undefined;
+  const opener = usePull(box.view)?.header?.author ?? undefined;
   const pull = pullIn(box.view);
   // Its card, once GitHub's is drawn, shows this text until GitHub's rendering of it is in, as the
   // box did, rather than wait for that rendering: the text never leaves the screen.
@@ -260,7 +260,7 @@ function Sent({ box }: { box: Box }): ReactNode {
   useEffect(() => {
     if (sent !== undefined) wroteText(box.view, sent);
   }, [box.view, sent]);
-  const login = acting?.kind === 'account' ? acting.login : undefined;
+  const { login } = box;
   const image = login === undefined ? undefined : loginImage(login, 'sm');
   // Drawn from its first frame once it's sent, as it's who is writing. The timeline draws its own.
   useReadyPicture(box.drawnIn === 'timeline' ? undefined : image);

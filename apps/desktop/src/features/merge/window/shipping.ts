@@ -11,8 +11,8 @@ import { announce, notify } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as reviewContract, type Submitting } from '../../review/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
-import type { JobView, Refusal, ShipView, Watched } from '../contract.ts';
+import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
+import type { JobView, Refusal, ShipView, Watched, WatchedOver } from '../contract.ts';
 import { canOpen, closePanel, openPanel, panelTrouble } from './actions.ts';
 import { main } from './main.ts';
 import { jobsByKey, newerOf, seeNewer } from './merging.ts';
@@ -42,6 +42,8 @@ export function canShip(): true | string {
   if (tab?.kind !== 'pull') return 'Open a pull request first';
   const can = canOpen();
   if (can !== true) return can;
+  const off = sendsOff(pullOf(tab.id));
+  if (off !== undefined) return off;
   if (shipping.getState().dialog !== undefined || merging.getState().dialog !== undefined) {
     return true;
   }
@@ -271,6 +273,19 @@ export function leaveShip(): void {
   }
 }
 
+/**
+ * View `view`'s repo is switched to another account: its dialog closes, a plan not confirmed
+ * forgotten, since it would have approved and merged as the other account.
+ */
+export function leaveShipping(view: string): void {
+  const { dialog } = shipping.getState();
+  if (!dialog) return;
+  const id = dialog.kind === 'planning' || dialog.kind === 'refused' ? dialog.id : dialog.plan.id;
+  if (id !== view) return;
+  setDialog(undefined);
+  if (dialog.kind === 'confirm') void main().cancel({ key: dialog.plan.key });
+}
+
 /** "Merge panel", from a stop after approving: the dialog closes, and the panel opens. */
 export function panelFromShip(id: string, number: number): void {
   leaveShip();
@@ -380,16 +395,35 @@ export function heardWatched(watched: Watched): void {
   const here =
     tab?.kind === 'pull' && pullKey(tab.owner, tab.repo, tab.number) === key ? tab : undefined;
   if (here) return;
-  const words = watchedWords(watched, undefined, () => undefined);
+  const words = watchedWords(watched, undefined, undefined, () => undefined);
   // Auto-merge left on is a failure; the rest is news that wants a look.
   notify(withoutBidi(`#${watched.number}: ${words.title}`), withoutBidi(words.detail ?? ''), {
     tone: words.tone === 'danger' ? 'danger' : 'warning',
   });
 }
 
-/** Dismisses what the auto-merge watch said of the pull request `key` names. */
-export function dismissWatched(key: string): void {
+/** Forgets what the auto-merge watch said of the pull request `key` names, if anything, and returns it. */
+function forgetWatched(key: string): Watched | undefined {
   const kept = new Map(shipping.getState().watched);
-  if (!kept.delete(key)) return;
+  const watched = kept.get(key);
+  if (watched === undefined) return undefined;
+  kept.delete(key);
   shipping.setState({ watched: kept });
+  return watched;
+}
+
+/** What the auto-merge watch said of a pull request is over, as once another watch of it starts. */
+export function watchedOver({ owner, repo, number }: WatchedOver): void {
+  forgetWatched(pullKey(owner, repo, number));
+}
+
+/** Dismisses what the auto-merge watch said of the pull request `key` names, here and in main. */
+export function dismissWatched(key: string): void {
+  const watched = forgetWatched(key);
+  if (!watched) return;
+  main()
+    .dismissWatched({ key: watched.key })
+    .catch((error: unknown) =>
+      console.error('Lo couldn’t keep that a banner was dismissed:', error),
+    );
 }

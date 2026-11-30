@@ -11,6 +11,8 @@ import {
   type PullRequestSidebar,
   type PullRequestTimeline,
   type ReadPriorityNow,
+  type TimelineComment,
+  type TimelineReview,
 } from '@lo/github';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -429,15 +431,67 @@ describe('TimelineTab', () => {
     });
   });
 
-  it('reads anew as another account', async () => {
-    const polled = pollerOf(timeline('First'));
-    const { tab, timelines, asked } = tabOf(polled.poller);
+  it('keeps what it has as it’s switched to another account, without what was the first one’s, until that’s read', async () => {
+    const comment: TimelineComment = {
+      id: 'IC_1',
+      author: undefined,
+      body: 'A comment.',
+      createdAt: AT,
+      lastEditedAt: undefined,
+      url: 'https://github.com/rozed-dev/e2e/pull/23#issuecomment-1',
+      hidden: undefined,
+      viewerCanUpdate: true,
+      viewerCanDelete: true,
+    };
+    const pending: TimelineReview = {
+      id: 'PRR_1',
+      author: undefined,
+      body: '',
+      state: 'PENDING',
+      createdAt: AT,
+      submittedAt: undefined,
+      lastEditedAt: undefined,
+      url: 'https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-1',
+      hidden: false,
+      commit: undefined,
+      comments: 1,
+    };
+    const first: PullRequestTimeline = {
+      ...timeline('First'),
+      items: [
+        { cursor: 'a', item: { kind: 'comment', comment } },
+        { cursor: 'b', item: { kind: 'review', review: pending } },
+      ],
+      count: 2,
+    };
+    const polled = pollerOf(first);
+    const { tab, timelines, sidebars, asked } = tabOf(polled.poller);
     tab.update(info());
     tab.show();
     await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    polled.empty();
     tab.update(info({ acting: { kind: 'account', login: 'mona' } }));
-    expect(timelines.at(-1)).toMatchObject({ status: 'loading', timeline: null });
+    const kept = timelines.at(-1);
+    expect(kept?.status).toBe('ready');
+    expect(kept?.timeline?.items).toEqual([
+      {
+        cursor: 'a',
+        item: {
+          kind: 'comment',
+          comment: { ...comment, viewerCanUpdate: false, viewerCanDelete: false },
+        },
+      },
+    ]);
+    expect(sidebars.at(-1)?.sidebar).toEqual(SIDEBAR);
     await vi.waitFor(() => expect(asked).toHaveBeenLastCalledWith('mona'));
     expect(polled.listeners.size).toBe(1);
+    // A read that fails leaves it, and one that answers replaces it.
+    polled.failed();
+    expect(tab.timeline()).toMatchObject({ status: 'ready', cause: null });
+    polled.read(timeline('Second'));
+    expect(timelines.at(-1)?.timeline).toEqual(timeline('Second'));
+    // Nothing is kept for a tab that acts as no account any more.
+    tab.update(info({ acting: undefined }));
+    expect(timelines.at(-1)).toMatchObject({ status: 'loading', timeline: null });
   });
 });

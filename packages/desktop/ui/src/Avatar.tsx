@@ -61,13 +61,15 @@ export interface AvatarProps {
    * initials alone.
    */
   image: string | undefined;
+  /** Whether the picture is loaded only as it comes into view, for an avatar that may never show. */
+  lazy?: boolean | undefined;
 }
 
 /**
  * A person's picture, or with none to show, their initials in a hue of their own: pair it with
  * their login wherever they matter. It's decorative, since the login beside it says who it is.
  */
-export function Avatar({ login, size = 'lg', image }: AvatarProps) {
+export function Avatar({ login, size = 'lg', image, lazy = false }: AvatarProps) {
   if (image === undefined || image === '') {
     return (
       <span className={avatar({ size, hue: avatarHue(login) })} aria-hidden="true">
@@ -75,14 +77,14 @@ export function Avatar({ login, size = 'lg', image }: AvatarProps) {
       </span>
     );
   }
-  return <Drawn login={login} size={size} image={image} />;
+  return <Drawn login={login} size={size} image={image} lazy={lazy} />;
 }
 
 /**
  * An avatar with an address: the one it's given, or the one `redrawPictures` gave for it since,
  * each drawn from the empty disc.
  */
-function Drawn({ login, size, image }: { login: string; size: AvatarSize; image: string }) {
+function Drawn({ login, size, image, lazy }: PictureProps) {
   const address = useSyncExternalStore(watchRedraws, () => replaced.get(image) ?? image);
   useLayoutEffect(() => {
     drawing.set(image, (drawing.get(image) ?? 0) + 1);
@@ -92,7 +94,15 @@ function Drawn({ login, size, image }: { login: string; size: AvatarSize; image:
       else drawing.delete(image);
     };
   }, [image]);
-  return <Picture key={address} login={login} size={size} image={address} />;
+  return <Picture key={address} login={login} size={size} image={address} lazy={lazy} />;
+}
+
+/** An avatar with an address. */
+interface PictureProps {
+  readonly login: string;
+  readonly size: AvatarSize;
+  readonly image: string;
+  readonly lazy: boolean;
 }
 
 /**
@@ -201,7 +211,7 @@ export function useReadyPicture(address: string | undefined): void {
  * comes back without the move. One kept ready (`useReadyPicture`), loaded, is taken and shown from
  * the first frame.
  */
-function Picture({ login, size, image }: { login: string; size: AvatarSize; image: string }) {
+function Picture({ login, size, image, lazy }: PictureProps) {
   // Taken as it's first drawn, once: drawn twice in development, the second finds none loaded.
   const [taken] = useState(() => takeReady(image));
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>(taken ? 'loaded' : 'loading');
@@ -245,6 +255,7 @@ function Picture({ login, size, image }: { login: string; size: AvatarSize; imag
     <span className={avatar({ size, hue: 'none' })} aria-hidden="true">
       <img
         ref={picture}
+        loading={lazy ? 'lazy' : undefined}
         src={image}
         alt=""
         decoding="async"
