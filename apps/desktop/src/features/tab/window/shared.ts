@@ -8,6 +8,7 @@ import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
 import {
   createElement,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -28,7 +29,7 @@ import {
 } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
-import { holdAbove, holdRows, type HeldRows } from './heldAbove.ts';
+import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
@@ -506,6 +507,8 @@ export { withoutBidi } from '../../../ipc/cause.ts';
  *
  * `top` is what `came` shows first. Once that's drawn, when `grows` says something came above what it
  * was, `came` stays as tall as it was, and its rows stay where they were, in `rows`, its scroller.
+ *
+ * Returns what brings a row of `came` into sight in the panel, as the reader goes to it.
  */
 export function useHeldAbove(
   came: RefObject<HTMLElement | null>,
@@ -520,7 +523,7 @@ export function useHeldAbove(
     grows: (before: string) => boolean;
     rows: (came: HTMLElement) => HTMLElement | null;
   },
-): void {
+): (row: Element) => void {
   const above = useRef<(() => void) | undefined>(undefined);
   const held = useRef<HeldRows | undefined>(undefined);
   const drawn = useRef({ top, height: 0, rows: 0 });
@@ -569,6 +572,9 @@ export function useHeldAbove(
     held.current?.keep(false);
   });
   useEffect(() => held.current?.keep(true));
+  return useCallback((row: Element) => {
+    if (!inSight(row)) above.current?.();
+  }, []);
 }
 
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */

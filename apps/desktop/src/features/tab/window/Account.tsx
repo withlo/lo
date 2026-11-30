@@ -169,11 +169,12 @@ function Refused({
       scope="dialog"
       takeFocus={false}
       container={container()}
-      className="status-details"
+      className="flex status-details flex-col gap-8 p-12"
     >
       {refused && (
         <Problem
-          layout="inline"
+          layout="details"
+          tone="danger"
           title={refused.title}
           reason={refused.reason}
           details={refused.details}

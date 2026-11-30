@@ -2,44 +2,48 @@
 // How the stack's tree draws each row main sends: text from pull requests without what would turn
 // its direction around, the layer on screen's overview and viewed count from its tab, and the
 // others' from what main read. And what the section does as it changes: where focus goes as what
-// failed is read, and the files beside it, held where they are as something comes at its top.
+// failed is read, the files beside it, held where they are as something comes at its top, and the
+// row of what's on screen, brought into sight as the reader goes to it.
 
 import { STACK_ROWS } from '@lo/ui';
 import { holdRegistry } from '@lo/ui/commands';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
-import { stacks } from './layers.ts';
+import { keepLastTree, stacks } from './layers.ts';
 import { grewAtTop, layerOf, sectionOf, Stack, topOf, type OnScreen } from './Stack.tsx';
 
-// The views whose stack has an overview, standing in for the overview feature.
+// The views whose stack has an overview, and whether each shows it, standing in for the overview
+// feature.
 const overviews = vi.hoisted(() => {
-  const ids = new Set<string>();
+  const ids = new Map<string, boolean>();
   const listeners = new Set<() => void>();
+  const set = (id: string, shown: boolean) => {
+    ids.set(id, shown);
+    for (const listener of listeners) listener();
+  };
   return {
     ids,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    add: (id: string) => {
-      ids.add(id);
-      for (const listener of listeners) listener();
-    },
+    add: (id: string) => set(id, false),
+    show: (id: string) => set(id, true),
   };
 });
 vi.mock('../../overview/window/shared.ts', async (original) => ({
   ...(await original<typeof OverviewShared>()),
-  useStackOverviewRow: (tab: PullTab) =>
-    useSyncExternalStore(overviews.subscribe, () => overviews.ids.has(tab.id))
-      ? { shown: false }
-      : undefined,
+  useStackOverviewRow: (tab: PullTab) => {
+    const shown = useSyncExternalStore(overviews.subscribe, () => overviews.ids.get(tab.id));
+    return shown === undefined ? undefined : { shown };
+  },
 }));
 
 const ROW: Row = {
@@ -232,6 +236,17 @@ function treeOf(below: readonly number[] = []): Extract<StackView, { kind: 'stac
   };
 }
 
+/** #80, which merged, and #83. */
+function landedTree(): Extract<StackView, { kind: 'stack' }> {
+  const one = treeOf([80]);
+  return { ...one, rows: one.rows.filter((each) => each.number !== 82) };
+}
+
+/** Whether `panel` holds what came above its files out of sight. */
+function isHeld(panel: HTMLElement): boolean {
+  return panel.hasAttribute('data-lo-held-above');
+}
+
 const failed: StackView = lone({
   layers: 2,
   row: null,
@@ -240,10 +255,14 @@ const failed: StackView = lone({
 
 let tabs = 0;
 
-/** The stack of a tab of its own, as `view`, over files in a left panel that lays rows 20 tall. */
-function opened(view: StackView): { tab: PullTab; panel: HTMLElement } {
-  tabs += 1;
-  const id = `stack${tabs}`;
+/**
+ * The stack of a tab of its own, or of its view `id`, as `view`, over files in a left panel that lays
+ * rows 20 tall.
+ */
+function opened(
+  view: StackView | undefined,
+  id = `stack${(tabs += 1)}`,
+): { tab: PullTab; panel: HTMLElement } {
   const tab: PullTab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 83 };
   stacks.set(id, view);
   const panel = document.createElement('div');
@@ -291,13 +310,21 @@ function placed(panel: HTMLElement): unknown[] {
 }
 
 describe('the section', () => {
+  /** Where the stack's rows are on the page. */
+  let rowsAt = 0;
+
+  afterEach(() => {
+    rowsAt = 0;
+  });
+
   beforeAll(() => {
     installBridge({ 'stacks.look': () => undefined, 'stacks.state': () => undefined });
     holdRegistry(createRegistry([], 'mac'));
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return new DOMRect(0, 0, 300, heightOf(this));
+      const row = this.matches('[role="tree"] [role="treeitem"]');
+      return new DOMRect(0, row ? rowsAt : 0, 300, row ? 20 : heightOf(this));
     });
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
       return heightOf(this);
@@ -368,6 +395,49 @@ describe('the section', () => {
     const top = { ...ROW, number: 90 };
     act(() => stacks.set(above.tab.id, { ...grown, rows: [...grown.rows, top] }));
     expect(placed(above.panel)).toEqual(['', 0]);
+  });
+
+  /** A stack that came late, held above the files, its rows at `top`, with its overview if `has`. */
+  function cameLate(top: number, has = true): { tab: PullTab; panel: HTMLElement } {
+    const { tab, panel } = opened({ kind: 'none', lone: null });
+    if (has) act(() => overviews.add(tab.id));
+    act(() => stacks.set(tab.id, landedTree()));
+    expect(isHeld(panel)).toBe(true);
+    rowsAt = top;
+    return { tab, panel };
+  }
+
+  it('comes into sight as the reader opens the stack overview, unless its row is', () => {
+    const { tab, panel } = cameLate(-60);
+    expect(panel.scrollTop).toBeGreaterThan(0);
+    act(() => overviews.show(tab.id));
+    expect(isHeld(panel)).toBe(false);
+    expect(panel.scrollTop).toBe(0);
+    const seen = cameLate(0);
+    act(() => overviews.show(seen.tab.id));
+    expect(isHeld(seen.panel)).toBe(true);
+    // Leaving it for the layer's own moves nothing.
+    rowsAt = -60;
+    act(() => overviews.add(seen.tab.id));
+    expect(isHeld(seen.panel)).toBe(true);
+  });
+
+  it('stays out of sight as the overview’s row only comes, with the overview on screen', () => {
+    const { tab, panel } = cameLate(-60, false);
+    act(() => overviews.show(tab.id));
+    expect(panel.querySelector('[aria-current="true"]')?.textContent).toBe('Stack overview');
+    expect(isHeld(panel)).toBe(true);
+  });
+
+  it('comes into sight as the reader steps to a layer of it', async () => {
+    const id = `stack${(tabs += 1)}`;
+    keepLastTree({ id, number: 80, view: landedTree(), overview: false });
+    // The next layer's view, its files drawn first.
+    rowsAt = -20;
+    const { panel } = opened(undefined, `${id}:83`);
+    expect(isHeld(panel)).toBe(true);
+    await vi.waitFor(() => expect(isHeld(panel)).toBe(false));
+    expect(panel.scrollTop).toBe(0);
   });
 
   it('says merged pull requests are being checked in its head, and other notes under its rows', () => {

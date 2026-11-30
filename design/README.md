@@ -318,8 +318,10 @@ where the action's target is.
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
   every comment's.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
-  runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. One the pointer opens
-  highlights nothing.
+  runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
+  from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,
+  and never a command under one. One the pointer opens highlights nothing. Only a fresh press
+  chooses: the `⏎` held since it opened the menu does nothing in it.
 - **A card or row a list repeats shows only what most readers come to it for.** Its other actions,
   as a comment's Edit and Delete, or a queued pull request's Move to front and Remove, are in its
   menu, each with its key, and not buttons or hints on every one of them: a thread's card keeps
@@ -456,7 +458,8 @@ changes in the same frame.
   as `Loading` does.
 - Skeletons say what's coming, so show them only once it's known to come. A view that may turn out
   to have nothing to show and give way to another, as the overview does while a tab finds out
-  whether there is one, waits as `Loading`, over a line that doesn't name it.
+  whether there is one, waits as `Loading`, over a line that doesn't name it. Once the reader picks
+  it meanwhile, the line names it: "Fetching overview…".
 - A view that shows `Loading` or skeletons sets `aria-busy` on its own box until its content is in,
   so a screen reader waits for the content rather than reading the wait.
 - Pass `busy={false}` to a button that can be busy, not nothing, and its `working` too, so it holds
@@ -689,17 +692,17 @@ that floats.
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
   view's place; `layout="inline"` sits by the control whose action failed; `layout="details"` goes
-  in a status item's details, which are its box, so it has no border or ground: the title on its row
-  after the triangle, the reason the details' width, each command whole in its own well with Copy at
-  its end (`commands`), then one row of buttons: what helps first, then Details, then `others`, such
-  as a language server's "Show log". A missing toolchain's install command is in its well, with no
-  Restart until it's installed. Its `tone` is the item's ball's: `warn` while it waits, as to try
-  again, `danger` only once it failed. A failed view that can also be left offers its other ways on
-  as `others`, drawn quieter after the action: "Open on GitHub", "Close tab". It's said once: no
-  toast repeats it. A screen reader hears what failed and why as an alert, and not the buttons.
-  Anything else that says what failed, such as a comment box's note, puts the raw text behind the
-  same Details and Copy with `useDetails(details)`, which gives the button and the text it opens to
-  draw where they go.
+  in a popover, as a status item's details or why an account couldn't be switched to, which is its
+  box, so it has no border or ground: the title on its row after the triangle, the reason the
+  popover's width, each command whole in its own well with Copy at its end (`commands`), then one
+  row of buttons: what helps first, then Details, then `others`, such as a language server's "Show
+  log". A missing toolchain's install command is in its well, with no Restart until it's installed.
+  Its `tone` is the item's ball's: `warn` while it waits, as to try again, `danger` only once it
+  failed. A failed view that can also be left offers its other ways on as `others`, drawn quieter
+  after the action: "Open on GitHub", "Close tab". It's said once: no toast repeats it. A screen
+  reader hears what failed and why as an alert, and not the buttons. Anything else that says what
+  failed, such as a comment box's note, puts the raw text behind the same Details and Copy with
+  `useDetails(details)`, which gives the button and the text it opens to draw where they go.
 - **Nothing in a `Problem` changes on a timer except through `Countdown`.** A retry's wait is
   `Retrying <Countdown at={retryAt} />.`: it counts "in 8 s" down for the eye, and a screen reader
   hears the wait as it stood when first drawn, spelled out ("in 8 seconds"), and nothing after, so
@@ -728,8 +731,10 @@ that floats.
   scrolling, unless that would put the cursor's row out of its top, as the first file's header at
   the top would go: then it stays at the top and its content moves down with the row. A panel does
   the same: what arrives above what it shows, as a stack's tree, comes with the panel's scroll held.
-  An action that can be busy takes `busy` (`false` at rest) and `working`, as a `Button` does. A
-  banner that offers takes `dismissChoices`, and its Dismiss asks where (see [Offers](#offers)).
+  A row of it out of sight comes into view as the reader goes to it, as by opening the stack
+  overview. An action that can be busy takes `busy` (`false` at rest) and `working`, as a `Button`
+  does. A banner that offers takes `dismissChoices`, and its Dismiss asks where (see
+  [Offers](#offers)).
 
 Base UI's popup parts (dialog, menu, popover, tooltip, toast and the like) are imported only by
 these pieces. `ui:lint` runs `scripts/check-popups.ts`, which fails on an import anywhere else, so a

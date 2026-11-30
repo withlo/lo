@@ -30,7 +30,7 @@ export interface AccountMenu {
   /** Its rows as it opened. */
   readonly rows: AccountRows;
   readonly opener: Element;
-  /** A key opened it, so its first row that can be chosen is highlighted. */
+  /** A key opened it, so an account is highlighted, the first that can be switched to. */
   readonly keyed: boolean;
   /** What had focus as it was asked for, which gets it back. */
   readonly from: HTMLElement | SVGElement | undefined;

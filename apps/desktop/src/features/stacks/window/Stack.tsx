@@ -286,7 +286,7 @@ export function layerOf(row: Row, onScreen: OnScreen, now: number): StackTreeLay
         ? undefined
         : {
             login: withoutBidi(row.author),
-            image: avatarImage({ login: row.author, type: row.authorType ?? '' }, 'sm'),
+            image: avatarImage({ login: row.author, type: row.authorType ?? '' }, 'xs'),
           },
     review: row.review === null ? undefined : REVIEWS[row.review],
     checks: row.checks === null ? undefined : CHECKS[row.checks],
@@ -503,7 +503,7 @@ export function Stack({ tab }: { tab: PullTab }) {
   // Found once the files are drawn, a stack that landed comes above them, held out of sight.
   const box = useRef<HTMLDivElement>(null);
   const [drewFirst] = useState(section !== undefined);
-  useHeldAbove(
+  const bringIntoSight = useHeldAbove(
     box,
     section !== undefined,
     () => {
@@ -519,6 +519,18 @@ export function Stack({ tab }: { tab: PullTab }) {
       rows: rowsIn,
     },
   );
+
+  // The reader opening the stack overview, or stepping to a layer, goes to its row. A row that only
+  // comes, of what's on screen already, is no one going to it.
+  const overviewShown = stackOverview?.shown;
+  const went = useRef({ overviewShown, layer: drawn });
+  useEffect(() => {
+    const { overviewShown: shown, layer } = went.current;
+    went.current = { overviewShown, layer: drawn };
+    if (!(shown === false && overviewShown === true) && layer === drawn) return;
+    const row = box.current?.querySelector('[aria-current="true"]');
+    if (row) bringIntoSight(row);
+  }, [overviewShown, drawn, bringIntoSight]);
 
   if (!section) return null;
   const actions = (
