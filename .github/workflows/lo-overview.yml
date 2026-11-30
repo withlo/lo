@@ -41,10 +41,10 @@ concurrency:
 jobs:
   overview:
     name: overview
-    # A pull request from this repository has no fork to copy, so its runs skip until it merges.
+    # A pull request from this repository has no fork to copy, so its runs skip.
     if: >-
-      github.event_name == 'workflow_dispatch' || github.event.pull_request.merged ||
-      github.event.pull_request.head.repo.full_name != github.repository
+      github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name !=
+      github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
