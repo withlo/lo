@@ -11,7 +11,7 @@ import type { LeftBehind } from './accountWords.ts';
 export interface OnSwitch {
   /**
    * What `from` leaves behind in view `view`, before anything of it goes: at once, or as main says,
-   * where the window doesn't keep it.
+   * where the window doesn't keep it. Asked only where the switch was asked for here.
    */
   readonly left?: ((view: string, from: string) => Left) | undefined;
   /** What `from` leaves behind in repository `repo`, in none of its views alone. */
@@ -28,7 +28,8 @@ interface RepoName {
   readonly repo: string;
 }
 
-type Left = LeftBehind | Promise<LeftBehind>;
+/** What an account leaves behind, as one feature counts it. */
+export type Left = LeftBehind | Promise<LeftBehind>;
 
 const listeners = new Set<OnSwitch>();
 
@@ -60,7 +61,7 @@ export function switching(view: PullView, take: () => void): void {
     view: view.id,
     from,
     to,
-    left: all.flatMap((each) => safely(() => each.left?.(view.id, from)) ?? []),
+    left: () => all.flatMap((each) => safely(() => each.left?.(view.id, from)) ?? []),
   });
   for (const each of all) safely(() => each.leave?.(view.id, from, to));
   take();
@@ -87,17 +88,18 @@ export function forgetClosed(open: ReadonlySet<string>): void {
   for (const id of actedAs.keys()) if (!open.has(id)) actedAs.delete(id);
 }
 
-/** A view's switch, with what the account it acted as left behind there. */
+/** A view's switch. */
 export interface ViewSwitch {
   readonly view: string;
   readonly from: string;
   readonly to: string;
-  readonly left: readonly Left[];
+  /** What the account it acted as leaves behind there, counted as it's asked, before anything goes. */
+  readonly left: () => readonly Left[];
 }
 
 let noteLeft: (switched: ViewSwitch) => void = () => undefined;
 
-/** Hears each view's switch with what it left behind, as the switch asked for here is followed. */
+/** Hears each view's switch, before anything of the account it acted as goes. */
 export function followLeft(listener: (switched: ViewSwitch) => void): void {
   noteLeft = listener;
 }

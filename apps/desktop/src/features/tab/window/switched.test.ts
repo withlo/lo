@@ -1,9 +1,11 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PullView } from '../contract.ts';
-import { forgetClosed, onSwitch, switching } from './switched.ts';
+import { followLeft, forgetClosed, onSwitch, switching } from './switched.ts';
 
 let stops: (() => void)[] = [];
+
+beforeEach(() => followLeft(({ left }) => void left()));
 
 afterEach(() => {
   for (const stop of stops) stop();
@@ -43,6 +45,15 @@ it('hears a view’s account change around the window taking it, what’s left c
   heard.length = 0;
   says('a', 'elle-kzn');
   expect(heard).toEqual(['left a', 'leave a Rozed-Bot elle-kzn', 'taken a', 'came a elle-kzn']);
+});
+
+it('asks what’s left only where that’s wanted', () => {
+  followLeft(() => undefined);
+  const { heard, says } = follow();
+  says('a', 'rozed-bot');
+  heard.length = 0;
+  says('a', 'elle-kzn');
+  expect(heard).toEqual(['leave a rozed-bot elle-kzn', 'taken a', 'came a elle-kzn']);
 });
 
 it('hears it though the view acted as no one between, and not as it first acts as one', () => {

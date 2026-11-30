@@ -23,7 +23,7 @@ import {
 import { makeTabState } from './kept.ts';
 import { main } from './main.ts';
 import { activeOf, pullsStore, tabsStore } from './store.ts';
-import { followLeft, leftInRepo, type ViewSwitch } from './switched.ts';
+import { followLeft, leftInRepo, type Left, type ViewSwitch } from './switched.ts';
 
 /** The menu of accounts, open under what opened it. */
 export interface AccountMenu {
@@ -156,7 +156,7 @@ export function runChosen(chosen: Exclude<AccountChosen, { kind: 'account' }>): 
 }
 
 /** What each repository's old account left behind, there and in its views, as their switches come. */
-const leaving = new Map<string, { from: string; left: readonly ViewSwitch['left'][number][] }>();
+const leaving = new Map<string, { from: string; left: readonly Left[] }>();
 
 followLeft(({ view, from, to, left }: ViewSwitch) => {
   const tab = tabsStore.getState().tabs.find((each) => viewIds([each]).includes(view));
@@ -165,11 +165,14 @@ followLeft(({ view, from, to, left }: ViewSwitch) => {
   const asked = switchesStore.getState().get(key);
   if (asked === undefined || !sameLogin(asked, to)) return;
   const before = leaving.get(key)?.left ?? leftInRepo(tab, from);
-  leaving.set(key, { from, left: [...before, ...left] });
+  const all = [...before, ...left()];
+  leaving.set(key, { from, left: all });
+  // Whether or not it comes to be said, as it doesn't where main answers that nothing was switched.
+  for (const one of all) Promise.resolve(one).catch(() => undefined);
 });
 
 /** All of `left` together, once main has said what the window doesn't keep. */
-async function allOf(left: readonly ViewSwitch['left'][number][]): Promise<LeftBehind> {
+async function allOf(left: readonly Left[]): Promise<LeftBehind> {
   const sum = { drafts: 0, pending: 0 };
   for (const each of await Promise.allSettled(left.map((one) => Promise.resolve(one)))) {
     if (each.status === 'rejected') {

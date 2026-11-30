@@ -61,7 +61,9 @@ function acts(id: string, login: string): void {
 /** The toasts that say so, with their action. */
 const said = () => notices().map(({ title, action }) => [title, action?.label]);
 
-const left = new Map<string, LeftBehind | Promise<LeftBehind>>();
+const left = new Map<string, LeftBehind | (() => Promise<LeftBehind>)>();
+/** The views counted, and whose. */
+const counted: string[] = [];
 /** The drafts each account has of a repository's, in none of its tabs alone. */
 const inRepo = new Map<string, number>();
 let stop: () => void;
@@ -69,7 +71,11 @@ let stop: () => void;
 beforeEach(() => {
   vi.useFakeTimers();
   stop = onSwitch({
-    left: (view) => left.get(view) ?? { drafts: 0, pending: 0 },
+    left(view, from) {
+      counted.push(`${view} ${from}`);
+      const found = left.get(view) ?? { drafts: 0, pending: 0 };
+      return typeof found === 'function' ? found() : found;
+    },
     leftInRepo: ({ owner, repo }, from) => ({
       drafts: inRepo.get(`${owner}/${repo} ${from}`) ?? 0,
       pending: 0,
@@ -87,6 +93,7 @@ beforeEach(() => {
 afterEach(() => {
   stop();
   left.clear();
+  counted.length = 0;
   inRepo.clear();
   for (const id of ['a', 'b', 'a:82']) setAccountButton(id, null);
   vi.runAllTimers();
@@ -162,8 +169,8 @@ describe('switching', () => {
   });
 
   it('counts what main keeps, and what’s the repository’s, once over all its tabs', async () => {
-    left.set('a', Promise.resolve({ drafts: 1, pending: 0 }));
-    left.set('b', Promise.reject(new Error('The tab closed.')));
+    left.set('a', () => Promise.resolve({ drafts: 1, pending: 0 }));
+    left.set('b', () => Promise.reject(new Error('The tab closed.')));
     inRepo.set('rozed-dev/e2e rozed-bot', 2);
     const logged = vi.spyOn(console, 'error').mockReturnValue();
     const done = switchTo('a', REPO, 'elle-kzn');
@@ -237,11 +244,39 @@ describe('switching', () => {
     expect(said()).toEqual([]);
   });
 
-  it('says nothing of a tab that came to act as another account by itself', async () => {
+  it('says nothing of a tab that came to act as another account by itself, and asks nothing', async () => {
     left.set('a', { drafts: 2, pending: 0 });
     acts('a', 'elle-kzn');
     await vi.advanceTimersByTimeAsync(10);
     expect(said()).toEqual([]);
+    // As while the repository is being switched to another account yet.
+    const done = switchTo('a', REPO, 'mira-chen');
+    acts('b', 'elle-kzn');
+    expect(counted).toEqual([]);
+    acts('b', 'mira-chen');
+    expect(counted).toEqual(['b elle-kzn']);
+    asked.answer?.({ kind: 'sending', login: 'rozed-bot' });
+    await done;
+  });
+
+  it('lets go of what it doesn’t say, though main fails to say it', async () => {
+    const unhandled: unknown[] = [];
+    const heard = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', heard);
+    try {
+      left.set('a', () => Promise.reject(new Error('This tab never acted as rozed-bot.')));
+      // One that came to act as another account by itself, as where its account was removed.
+      acts('a', 'elle-kzn');
+      // One switched, though main answers that it wasn't.
+      const done = switchTo('a', REPO, 'mira-chen');
+      acts('a', 'mira-chen');
+      asked.answer?.({ kind: 'sending', login: 'rozed-bot' });
+      await done;
+      await vi.advanceTimersByTimeAsync(10);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', heard);
+    }
   });
 });
 
