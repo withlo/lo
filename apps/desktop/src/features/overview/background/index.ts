@@ -1,10 +1,10 @@
 // The overview's jobs: reading `artifact.md`, checking the overview against what main read of its
 // commit and code, and reading the repository's definitions, each drawn as the overview draws its
-// glossary's; and for an edit of a term, reading the definition being written, and making the edit,
-// or another change to a term, in `terms.json` for main to write, as for deleting a term. Pure work
-// on what the window and main send: nothing here reads the repository, the disk or the network. The
-// readers the check runs with answer only from what main read, and fail what it didn't, which
-// leaves that figure or code unread.
+// glossary's, or only which pull requests their terms wait for; and for an edit of a term, reading
+// the definition being written, and making the edit, or another change to a term, in `terms.json`
+// for main to write, as for deleting a term. Pure work on what the window and main send: nothing
+// here reads the repository, the disk or the network. The readers the check runs with answer only
+// from what main read, and fail what it didn't, which leaves that figure or code unread.
 
 import {
   aliasesOf,
@@ -78,6 +78,11 @@ export default defineRunner(contract, {
   store: {
     run: ({ bytes }) => readTerms(bytes),
     // Bounded on any input: 2 MiB of JSON, and its definitions, read once each.
+    limits: { deadline: 30_000 },
+  },
+  waits: {
+    run: ({ bytes }) => waitedFor(bytes),
+    // As the store's, without drawing it.
     limits: { deadline: 30_000 },
   },
   draft: {
@@ -361,6 +366,12 @@ export function readTerms(bytes: Uint8Array): TermsRead {
     names: [...store.names],
     waiting: [...store.waiting].map(([pr, terms]) => [pr, [...terms.values()].map(drawn)]),
   };
+}
+
+/** The pull requests terms wait for in `terms.json`, by their numbers: none where it isn't the store. */
+export function waitedFor(bytes: Uint8Array): number[] {
+  const read = parseStore(bytes);
+  return read.ok ? [...read.store.waiting.keys()] : [];
 }
 
 /** A definition of the store's, with the blocks it's drawn as. */

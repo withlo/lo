@@ -266,12 +266,13 @@ and the whole-file view.
   never one larger than the store may be. It reads them for a tab with an overview to show, in a
   turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
   weren't read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub
-  asks of polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges it reads them by
-  themselves, three times at most, behind the account's other requests (section 8): those follow the
-  merge, not an interval, so that wait doesn't hold them, and the next poll counts from them. A
-  glossary's tab, which shows nothing else, reads its repo's as its account in a turn of their own,
-  ahead of reads in the background: as it's shown, if they weren't read in the last 30 s, then every
-  5 minutes, checked every 30 s, while it's in front and Lo is. While a check fails because GitHub
+  asks of polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for
+  it as they were last read, it reads them by themselves, three times at most, behind the account's
+  other requests (section 8): those follow the merge, not an interval, so that wait doesn't hold
+  them, and the next poll counts from them. Where none waits, the poll is all there is. A glossary's
+  tab, which shows nothing else, reads its repo's as its account in a turn of their own, ahead of
+  reads in the background: as it's shown, if they weren't read in the last 30 s, then every 5
+  minutes, checked every 30 s, while it's in front and Lo is. While a check fails because GitHub
   gave no answer, returned an error of its own or reached its rate limit, the tab keeps the terms
   GitHub gave the account. Refused, as signed out or unable to see the repo, it says why in their
   place until a check goes through, whatever the next failure is, after a restart too. Terms kept
@@ -665,12 +666,12 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   that's as the reader saw it, and otherwise asks about it again. Where another term has the name as
   one of its other forms, the term it edits is that one: with the form removed there, it's added. Lo
   says one didn't join only from a read of the definitions 5 minutes after the merge, both by
-  GitHub's clock, time for the workflow to run: while the tab is on screen, it reads them as it
-  finds the PR merged, a minute later and at those 5 minutes; as it's shown again, where it missed
-  one; and for one merged before that, as usual. Until then, those that still wait as last read are
-  under the tag "May have joined", the line at the overview's top says as much, and they can't be
-  changed, as Lo doesn't know yet whether they joined. Kept from before, as offline, they don't
-  show.
+  GitHub's clock, time for the workflow to run: while the tab is on screen and, as last read, a term
+  waits for the PR, it reads them as it finds the PR merged, a minute later and at those 5 minutes;
+  as it's shown again, where it missed one; and for one merged before that, or that no term waits
+  for, as usual. Until then, those that still wait as last read are under the tag "May have joined",
+  the line at the overview's top says as much, and they can't be changed, as Lo doesn't know yet
+  whether they joined. Kept from before, as offline, they don't show.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or

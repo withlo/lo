@@ -71,6 +71,7 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number; guard?: 
   const stores = new Stores({
     github: (_acting, request) => turn(() => request(github.client)),
     kept: new KeptStores(database()),
+    waits: () => Promise.resolve([]),
     log: (line) => lines.push(line),
   });
   const { pausedUntil, guard } = options;

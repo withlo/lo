@@ -183,6 +183,7 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
     new Stores({
       github: (acting, request, priority) => readAs(context, acting, request, priority),
       kept: new KeptStores(context.database, { log }),
+      waits: (bytes) => background.waits({ bytes }),
       log,
     });
   kept ??= {

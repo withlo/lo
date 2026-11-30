@@ -10,15 +10,18 @@
 // as the tab is shown, if they weren't read in the last 30 s, and every 5 minutes while it's on
 // screen, never sooner than GitHub's `x-poll-interval` asks of polling or a failure's wait. While
 // the tab is on screen, they're also read by themselves, three times at most for a pull request that
-// merged, behind everything else the account asks for: as it's found merged, a minute later, and
-// once the workflow that moves its terms that waited has had its time. Those follow the merge, not
-// an interval, so `x-poll-interval` doesn't hold them, and the next poll counts from them. A public
-// pull request opened without an account reads them once. What was read is kept, with the accounts
-// GitHub gave it to, so they show at once the next time, offline too; a glossary lists none of it to
-// an account GitHub didn't give it to, or refused since. The window reads the file in the background
-// process. With a commit of them, whether the account may change them, once, and again as Retry
-// reads them; and what an edit wrote is taken as read (`edits.ts`), which a read that began before
-// it and found a commit it comes after never puts back. Nothing here calls Electron.
+// merged, behind everything else the account asks for, while a term waits for it, as last read,
+// which the background process says: as it's found merged, a minute later, and once the workflow
+// that moves what waited has had its time. Those follow the merge, not an interval, so
+// `x-poll-interval` doesn't hold them, and the next poll counts from them. Where no term waits, that
+// poll is all there is, for a suggestion the merge makes too: until then its term reads as the
+// glossary has it, which is true, if not all that's true. A public pull request opened without an
+// account reads them once. What was read is kept, with the accounts GitHub gave it to, so they show
+// at once the next time, offline too; a glossary lists none of it to an account GitHub didn't give
+// it to, or refused since. The window reads the file in the background process. With a commit of
+// them, whether the account may change them, once, and again as Retry reads them; and what an edit
+// wrote is taken as read (`edits.ts`), which a read that began before it and found a commit it comes
+// after never puts back. Nothing here calls Electron.
 
 import { STORE_FILE, STORE_REF } from '@lo/artifact';
 import {
@@ -310,6 +313,8 @@ export interface StoreReads {
     priority?: ReadPriorityNow,
   ): Promise<T>;
   readonly kept: KeptStores;
+  /** Which pull requests terms wait for in `terms.json`: the background process's `overview.waits`. */
+  waits(bytes: Uint8Array): Promise<readonly number[]>;
   readonly log: (line: string) => void;
   /** The time now, in milliseconds since the Unix epoch. */
   readonly now?: (() => number) | undefined;
@@ -354,6 +359,8 @@ class RepoStore {
   floor = 0;
   /** Whether it's been read without an account, which is done once. */
   readOnce = false;
+  /** The pull requests terms of the file `id` wait for: none until the background process says. */
+  waits: { readonly id: string; readonly pulls: ReadonlySet<number> } | undefined;
   /** Whether the account may change them: push access, as GitHub last said; unknown till asked. */
   push: boolean | undefined;
   readonly listeners = new Set<() => void>();
@@ -419,6 +426,20 @@ export class Stores {
   ): { at: number | undefined; asked: number | undefined; ahead: number | undefined } {
     const { toldAt, askedAt, ahead } = this.#entry(acting, repository);
     return { at: toldAt, asked: askedAt, ahead };
+  }
+
+  /**
+   * Whether a term waits for pull request `number` in `repository`'s definitions, as `acting` last
+   * read them, or an edit of its wrote them; not as they were kept from before, or given to others.
+   * The background process reads the file, once, when it's first asked of, and its followers hear
+   * when it has: until then, none does.
+   */
+  waits(acting: Acting | undefined, repository: RepoRef, number: number): boolean {
+    const entry = this.#entry(acting, repository);
+    const { found } = entry;
+    if (entry.readable !== true || found.kind !== 'file') return false;
+    if (entry.waits?.id !== found.id) void this.#readWaits(entry, found.id);
+    return entry.waits?.pulls.has(number) ?? false;
   }
 
   /** What `acting` has of `repository`'s definitions now. */
@@ -596,6 +617,25 @@ export class Stores {
     if (since !== undefined && (entry.askedAt === undefined || entry.askedAt < since)) return true;
     const age = now - entry.readAt;
     return shown ? age >= STORE_SHOWN : age >= Math.max(STORE_EVERY, entry.floor);
+  }
+
+  /** Has the background process say which pull requests terms of the file `id` wait for. */
+  async #readWaits(entry: RepoStore, id: string): Promise<void> {
+    const asked = { id, pulls: new Set<number>() };
+    try {
+      const bytes = this.file(entry.repository, id);
+      if (!bytes) return;
+      entry.waits = asked;
+      const pulls = await this.#reads.waits(bytes);
+      if (entry.waits !== asked || pulls.length === 0) return;
+      entry.waits = { id, pulls: new Set(pulls) };
+    } catch (error) {
+      this.#reads.log(
+        `reading which terms of ${entry.repository.toString()} wait: ${describe(error)}`,
+      );
+      return;
+    }
+    entry.changed();
   }
 
   async #readNow(
@@ -892,6 +932,8 @@ export class TabStore {
       return now === 'background' ? 'background' : 'next';
     };
     void this.#stores.read(acting, repository, { priority: soon, shown, since: this.#since() });
+    // One that isn't due, as another tab read them, changes nothing that would.
+    this.#arm();
   }
 
   /**
@@ -906,14 +948,17 @@ export class TabStore {
 
   /**
    * When the definitions are wanted read for the pull request that merged, by this computer's clock:
-   * as it's found merged, soon after, and once the workflow has had its time. None once a read has
-   * said which terms that waited for it didn't join.
+   * as it's found merged, soon after, and once the workflow has had its time. None while no term
+   * waits for it, as they were last read, nor once a read has said which that waited didn't join:
+   * they're then read as often as ever.
    */
   #wanted(): readonly number[] {
-    const found = this.#merged && this.#found.get(this.#merged.number);
-    if (!this.#repository || found === undefined || this.#isSettled()) return [];
-    const at = this.#merged?.at;
-    const { ahead } = this.#stores.told(this.#acting, this.#repository);
+    const [acting, repository, merged] = [this.#acting, this.#repository, this.#merged];
+    const found = merged && this.#found.get(merged.number);
+    if (!repository || !merged || found === undefined || this.#isSettled()) return [];
+    if (!this.#stores.waits(acting, repository, merged.number)) return [];
+    const { at } = merged;
+    const { ahead } = this.#stores.told(acting, repository);
     const settles =
       at === undefined || ahead === undefined ? [] : [at + JOINS_WITHIN - ahead + WHOLE_SECONDS];
     return [found, found + JOINS_SOON, ...settles];
