@@ -1,7 +1,7 @@
 ---
 format: 1
 pr: 403
-commit: aed9d6e7d2876202e1bf861acb3c7ae9466af83b
+commit: c58b5a2c0610a5a551dab40d5b0e308007ed4828
 ---
 
 ## tl;dr
@@ -21,8 +21,14 @@ With no layer to list, `unlistedIn` says why: the tab has no account, the layers
 :::step packages/desktop/ui/src/overview/StackLayers.tsx#L246-L279
 While the layers are read, `StackLayersSkeleton` draws one placeholder row for each layer GitHub counted, or two when it gave no count. Each is two lines of title and three of tl;dr tall.
 :::
-:::step apps/desktop/src/features/overview/window/stack.ts#L250-L261
-Once the rows are known, their overviews are read. A row's `overview` is `null` until the tree knows whether the layer has one. `null` used to count as none, so the row fell back to its description. Now only `false` does. `keyOf` gives `null` and `true` the same key, so a row isn't read again as the tree finds its overview.
+:::step apps/desktop/src/features/overview/window/stack.ts#L250-L264
+Once the rows are known, their overviews are read. A row's `overview` is `null` until the tree knows whether the layer has one. `null` used to count as none, so the row fell back to its description. Now only `false` does. A `null` row is read where `isStacked` holds: the view follows a stack's overview, or its own overview names a stack. In any other view nothing is asked for it.
+:::
+:::step apps/desktop/src/features/overview/window/stack.ts#L314-L336
+`readLayers` keys what it reads by `readingOf`. Where `isStacked` holds, `null` and `true` give the same key, so a row isn't read again as the tree finds its overview.
+:::
+:::step apps/desktop/src/features/overview/window/stack.ts#L450-L462
+When only a lower layer's overview names the stack, the view starts to follow it once that layer is read. `followStackOf` then calls `readLayers` again, for the rows the tree hasn't found.
 :::
 :::step apps/desktop/src/features/overview/window/StackParts.tsx#L44-L50
 Until a layer's overview is read, its row is `reading` with `of: 'overview'`. With no tl;dr, it's `reading` with `of: 'description'` until its description comes.
@@ -65,8 +71,8 @@ A link with no line used the least scroll, which left the file's header at the f
 
 ## Where to look
 
-- **The new read fails three app tests on CI.** A row whose `overview` is `null` now asks for every overview's ref in the repository, through [`LayerReads`](code:apps/desktop/src/features/overview/main/layers.ts#L123-L139). Before, it asked for nothing. In `app (2)` and `app (3)`, two tests of [merging.spec.ts](code:apps/desktop/e2e/merging.spec.ts) and one of [ship.spec.ts](code:apps/desktop/e2e/ship.spec.ts) failed, on the retry too. Their recordings have no answer for `GET /repos/rozed-dev/e2e/git/matching-refs/lo/pr/`, the request that read makes. Neither spec is in this pull request.
-- **How often that read is made.** A fork's layer stays `null`, so [it's asked for](code:apps/desktop/src/features/overview/window/stack.ts#L320-L331) each minute the view is on screen, and a row the tree hasn't found yet is asked for once. Main keeps the refs for a minute, and then reads them with an ETag.
+- **Which views ask for a `null` row.** Answering one takes a read of every overview's ref in the repository, by [`LayerReads`](code:apps/desktop/src/features/overview/main/layers.ts#L123-L139). A view in no stack must not make it, and [`isStacked`](code:apps/desktop/src/features/overview/window/stack.ts#L261-L264) decides. It's true for a layer whose own overview names a stack, even one with no overview. The recordings behind [merging.spec.ts](code:apps/desktop/e2e/merging.spec.ts), [ship.spec.ts](code:apps/desktop/e2e/ship.spec.ts) and [automerge.spec.ts](code:apps/desktop/e2e/automerge.spec.ts) have no answer for that read, and the author's agent's runs of these specs passed. [A unit test](code:apps/desktop/src/features/overview/window/stack.test.ts#L299-L315) checks that a view that follows no stack's overview asks for nothing.
+- **How often the refs are read.** Where `isStacked` holds, a fork's layer stays `null`, so [it's asked for](code:apps/desktop/src/features/overview/window/stack.ts#L333-L336) each minute the view is on screen. Main keeps the refs for a minute, then reads them with an ETag.
 - **A tl;dr that comes late is cut to one line.** When a row first says its description, [`useRoom`](code:packages/desktop/ui/src/overview/StackLayers.tsx#L155-L164) keeps one line for as long as the row is drawn. A tl;dr read after that is clamped to it, with no way to see the rest in Layers. This happens when a layer known to have no overview gets one while Layers is on screen. It also happens when the first read failed before Layers was drawn.
 - **Placeholder rows aren't as tall as real ones.** The author's agent measured this with the stack held back 3 s, before it committed. At 1440 px the section under Layers stayed where it was, and the third row moved up 18 px as the list replaced the placeholders, since the second title took one line. At 720 px each row grew 16 px, so the second and third moved down. The section under them moved 48 px, below the 900 px window. The description says nothing drawn moved as Layers filled. In those runs that holds once the rows are listed.
 - **Two lines of title in a placeholder** are a trade-off the author's agent names. With one, it says, long titles made the list taller than its place, and [`Held`](term:Held) cut off the last layer.
@@ -78,14 +84,23 @@ A link with no line used the least scroll, which left the file's header at the f
 
 ## How it was checked
 
-CI's `app (2)` and `app (3)` fail on this commit, on the three tests under [Where to look](#where-to-look). The same two jobs passed on #401, the newest change merged into this branch. `check`, `app (4)` and the smaller checks, formatting among them, pass. `app (1)` was still running when this was written.
+On this commit, CI's smaller checks pass: formatting, `symlinks`, `overview`, `commitlint`, `pr-title`, `oldest-git`, `shellcheck`, `swift` and `cask-style`. `check` and the four `app` jobs were still running when this was written.
 
-The author's agent ran these:
+The author's agent ran these on the code of this commit, before committing it:
 
-- **The checks before a push:** `nx affected -t lint typecheck test build`, `nx sync:check`, `format:check`, `check:boundaries` and `check:generated` passed on this commit. CI's `symlinks` check passes too.
+- **Typecheck and lint of the desktop app,** which passed, and `stack.test.ts` and `StackParts.test.tsx`, whose 24 tests passed.
+- **The new condition undone in five parts,** one at a time: `stack.test.ts` failed each time.
+- **App specs on macOS:** `merging`, `ship`, `automerge`, `stacked` and `stacks`, 32 passed, with no retries.
+- **The app, driven** with specs not in this pull request on a merged three-layer stack: positions as it opened and filled, and 12 screenshot runs at 1440 and 720 px, light and dark, some signed out.
+
+It didn't rerun the full checks or all unit tests on that code. CI's `check` runs them.
+
+It ran these on the commit before, which differs only in `stack.ts` and its test:
+
+- **The checks before a push:** `nx affected -t lint typecheck test build`, `nx sync:check`, `format:check`, `check:boundaries` and `check:generated` passed.
 - **The fixes undone one at a time,** 17 in all: a unit test failed each time.
-- **App specs on macOS:** 20 passed in `stacked`, `stacks`, `overview`, `files` and `tree`, and 10 in the UI's `terms` and `overview`, on this commit. `merge-stacks` passed before `main` was merged in. Its runs didn't include `merging` or `ship`.
-- **The app, driven** with specs not in this pull request: a merged three-layer stack with REST answers 220 ms late and GraphQL ones 350 ms late, and signed out. It ran at 1440 and 720 px, light and dark, before and after the change.
+- **App specs on macOS:** 20 passed in `stacked`, `stacks`, `overview`, `files` and `tree`, and 10 in the UI's `terms` and `overview`. `merge-stacks` passed before `main` was merged in.
+- **The app, driven** with REST answers 220 ms late and GraphQL ones 350 ms late, and signed out, at 1440 and 720 px, light and dark, before and after the change.
 
 New tests are in [StackParts.test.tsx](code:apps/desktop/src/features/overview/window/StackParts.test.tsx), and others are added to the tests of each file above. One app case, in [terms.spec.ts](code:packages/desktop/ui/e2e/terms.spec.ts#L119-L132), checks where a wrapped state starts. No test draws the layout of a late stack, so the measured positions come from the driven runs alone. Nothing was run for this overview.
 
