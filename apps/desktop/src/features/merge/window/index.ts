@@ -64,6 +64,7 @@ import {
   heardWatched,
   leaveShipping,
   shipFromTab,
+  watchedOver,
 } from './shipping.ts';
 import { forgetStatus, jobOf, takeStatus } from './store.ts';
 import { WatchedBanner, watchedSwitch } from './WatchedBanner.tsx';
@@ -149,6 +150,7 @@ export default {
     main().subscribe('queued', takeQueued);
     main().subscribe('ships', heardShip);
     main().subscribe('watched', heardWatched);
+    main().subscribe('watchedOver', watchedOver);
     // Where a pull request sits among its stack's layers, which the merge panel asks again as they
     // move.
     followStacks();

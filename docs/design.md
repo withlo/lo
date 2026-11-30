@@ -215,11 +215,12 @@ and the whole-file view.
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
   per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
-  account they act as, as long as that one can see it. The header's "as rozed-bot" changes it for
-  the whole repo: every open tab of it, its merge queue and its glossary. Lo remembers that for the
-  repo, over its owner's answer. Drafts stay with the account that wrote them, and nothing is sent
-  as an account other than the one shown, but for one thing: auto-merge that Approve and ship turned
-  on is turned off again after a push as the account that turned it on.
+  account they act as, as long as that one can see it. Where two tabs ask, and the second is
+  answered otherwise than the first, it asks again, of the first's account. The header's "as
+  rozed-bot" changes it for the whole repo: every open tab of it, its merge queue and its glossary.
+  Lo remembers that for the repo, over its owner's answer. Drafts stay with the account that wrote
+  them, and nothing is sent as an account other than the one shown, but for one thing: auto-merge
+  that Approve and ship turned on is turned off again after a push as the account that turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -1179,8 +1180,10 @@ and shows why. Your approval stays.
   approved r3." The banner offers the merge panel. The watch ends when the PR merges or closes, when
   auto-merge stops being the one Lo turned on, when GitHub refused to turn it on, and when the base
   branch wants a new approval after a push, so a push can't merge with yours. It also ends, and Lo
-  says so, once GitHub no longer shows the PR to the account that turned it on; where an
-  organization stopped letting that account in, Lo tries again after a restart.
+  says so, once GitHub refuses the PR to the account that turned it on at two of those reads in a
+  row. Lo tries again after a restart, and once you dismissed the banner, says the same again only
+  after it could watch in between. The banner also goes once another watch of the PR starts, and
+  when the PR merges or closes.
 
 ### Stacks
 

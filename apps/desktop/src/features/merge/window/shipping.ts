@@ -12,7 +12,7 @@ import { client } from '../../../window/ipc.ts';
 import { contract as reviewContract, type Submitting } from '../../review/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
-import type { JobView, Refusal, ShipView, Watched } from '../contract.ts';
+import type { JobView, Refusal, ShipView, Watched, WatchedOver } from '../contract.ts';
 import { canOpen, closePanel, openPanel, panelTrouble } from './actions.ts';
 import { main } from './main.ts';
 import { jobsByKey, newerOf, seeNewer } from './merging.ts';
@@ -402,9 +402,28 @@ export function heardWatched(watched: Watched): void {
   });
 }
 
-/** Dismisses what the auto-merge watch said of the pull request `key` names. */
-export function dismissWatched(key: string): void {
+/** Forgets what the auto-merge watch said of the pull request `key` names, if anything, and returns it. */
+function forgetWatched(key: string): Watched | undefined {
   const kept = new Map(shipping.getState().watched);
-  if (!kept.delete(key)) return;
+  const watched = kept.get(key);
+  if (watched === undefined) return undefined;
+  kept.delete(key);
   shipping.setState({ watched: kept });
+  return watched;
+}
+
+/** What the auto-merge watch said of a pull request is over, as once another watch of it starts. */
+export function watchedOver({ owner, repo, number }: WatchedOver): void {
+  forgetWatched(pullKey(owner, repo, number));
+}
+
+/** Dismisses what the auto-merge watch said of the pull request `key` names, here and in main. */
+export function dismissWatched(key: string): void {
+  const watched = forgetWatched(key);
+  if (!watched) return;
+  main()
+    .dismissWatched({ key: watched.key })
+    .catch((error: unknown) =>
+      console.error('Lo couldn’t keep that a banner was dismissed:', error),
+    );
 }

@@ -888,6 +888,10 @@ export const watched = z.strictObject({
 });
 export type Watched = z.output<typeof watched>;
 
+/** A pull request whose last word of the auto-merge watch, as `watched` had it, is over. */
+export const watchedOver = z.strictObject({ owner: text, repo: text, number });
+export type WatchedOver = z.output<typeof watchedOver>;
+
 const byKey = z.strictObject({ key: planKey });
 
 export const contract = defineContract('merge', {
@@ -963,6 +967,11 @@ export const contract = defineContract('merge', {
     /** Forgets the merge from the plan named `key` once it has ended, as when the reader has seen how. */
     dismiss: { input: byKey, reply: reply<void>() },
     /**
+     * Forgets what `watched` said by the key `key`, once the reader dismisses it: why a pull request
+     * couldn't be watched isn't said again by a Lo started again, until it can be.
+     */
+    dismissWatched: { input: byKey, reply: reply<void>() },
+    /**
      * Where view `id`'s pull request sits, as the merge panel says it as it opens: what merges with
      * it, or why Lo doesn't merge it from there. Read afresh from GitHub's Stacks API and the open
      * pull requests from the branches it merges into.
@@ -995,5 +1004,6 @@ export const contract = defineContract('merge', {
     ships: ship,
     /** What the auto-merge watch did about a push after your approval. */
     watched,
+    watchedOver,
   },
 });
