@@ -13,7 +13,8 @@ import { withoutBidi } from './controls.ts';
 import { EmptyState } from './EmptyState.tsx';
 import { Icon } from './Icon.tsx';
 import { LinkButton } from './LinkButton.tsx';
-import { Spinner } from './Spinner.tsx';
+import { Skeletons } from './Loading.tsx';
+import { Skeleton, Spinner } from './Spinner.tsx';
 import { STATE_ICONS } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
 import { Tooltip } from './Tooltip.tsx';
@@ -509,6 +510,59 @@ function pullRequests(count: number): string {
   return count === 1 ? '1 pull request' : `${count} pull requests`;
 }
 
+/** The table's columns, named. */
+function ColumnHeads() {
+  return (
+    <div
+      role="row"
+      className="queue-columns h-32 border-b border-border px-12 label-caps text-fg-muted text-label"
+    >
+      <span role="columnheader">#</span>
+      <span role="columnheader">Pull request</span>
+      <span role="columnheader">State</span>
+      <span role="columnheader">In queue</span>
+      <span role="columnheader">Merges</span>
+      <span role="columnheader">
+        <span className="sr-only">Actions</span>
+      </span>
+    </div>
+  );
+}
+
+/** As many entries as fill a page's body in a window 1000 px tall. */
+const SKELETON_ROWS = 16;
+
+/**
+ * The table while the queue is read, `status` naming the wait: its columns, and a skeleton of an
+ * entry in each row, laid out as the table's are.
+ */
+export function QueueTableSkeleton({ status }: { status: string }) {
+  return (
+    <Skeletons status={status}>
+      <div className="flex flex-col gap-6">
+        <ColumnHeads />
+        {Array.from({ length: SKELETON_ROWS }, (_, at) => (
+          <div key={at} className="queue-columns min-h-48 px-12">
+            <Skeleton className="w-12" />
+            {/* A title's line over a byline's, at their heights. */}
+            <span className="flex flex-col gap-2">
+              <span className="flex h-1lh items-center text-ui">
+                <Skeleton className="w-3/5" />
+              </span>
+              <span className="flex h-1lh items-center text-small">
+                <Skeleton className="w-2/5" />
+              </span>
+            </span>
+            <Skeleton className="w-3/5" />
+            <Skeleton className="w-2/5" />
+            <Skeleton className="w-2/5" />
+          </div>
+        ))}
+      </div>
+    </Skeletons>
+  );
+}
+
 /**
  * A branch's merge queue as a table: each entry's place, title and author, how it stands, how long
  * it's been queued and when it should merge, with entries tested together boxed as a group and the
@@ -551,19 +605,7 @@ export function QueueTable({
       className={`group/list flex flex-col gap-6 ${className}`}
       {...rest}
     >
-      <div
-        role="row"
-        className="queue-columns h-32 border-b border-border px-12 label-caps text-fg-muted text-label"
-      >
-        <span role="columnheader">#</span>
-        <span role="columnheader">Pull request</span>
-        <span role="columnheader">State</span>
-        <span role="columnheader">In queue</span>
-        <span role="columnheader">Merges</span>
-        <span role="columnheader">
-          <span className="sr-only">Actions</span>
-        </span>
-      </div>
+      <ColumnHeads />
 
       {items.length === 0 && empty !== null && (
         <div role="row">

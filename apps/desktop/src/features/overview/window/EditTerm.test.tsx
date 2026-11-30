@@ -89,6 +89,7 @@ beforeEach(() => {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
   });
   storeStates.set(TAB.id, {
     id: TAB.id,
@@ -97,6 +98,7 @@ beforeEach(() => {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
     push: true,
   });
   undo = editWith({

@@ -1,29 +1,36 @@
-// A merge queue's tab: the repository, the branch and the queue's settings, with a switch of the
-// branches it can show; the queue's entries in order, those tested together in a group, then those
-// waiting to join, then those Lo saw leave and why; and a status bar of its own, with when the
-// queue was last checked and a hint for each of the keys that move, open and go to GitHub, which
-// runs it when clicked. A row's actions are in its menu, from a right-click or the `⋯` that shows
-// on the row the keyboard is on and on one under the pointer: an entry's removal and its move to
-// the front, and the auto-merge of one waiting to join, each with its key. A double click opens a
-// row's pull request. What was asked of a row that's at work says so in place of its `⋯`, and
-// what didn't go shows under it, with what can be done about it.
+// A merge queue's tab, a `Page`: its head, with the repository, the branch and the queue's settings,
+// whether GitHub can't be reached, the account, and a switch of the branches it can show; under it,
+// the queue's entries in order, those tested together in a group, then those waiting to join, then
+// those Lo saw leave and why; and a status bar of its own, with when the queue was last checked, why
+// the last check failed where it did, and a hint for each of the keys that move, open and go to
+// GitHub, which runs it when clicked. A row's actions are in its menu, from a right-click or the `⋯`
+// that shows on the row the keyboard is on and on one under the pointer: an entry's removal and its
+// move to the front, and the auto-merge of one waiting to join, each with its key. A double click
+// opens a row's pull request. What was asked of a row that's at work says so in place of its `⋯`,
+// and what didn't go shows under it, with what can be done about it.
 
 import {
   Branch,
-  duration,
+  branchShown,
+  ConnectionDetails,
+  Countdown,
   EmptyState,
   HintButton,
   HintRow,
-  Loading,
   MoreButton,
+  Page,
+  PageStatus,
   Problem,
   QueueTable,
+  QueueTableSkeleton,
   SegmentedControl,
   Spinner,
   StatusBar,
-  StatusItem,
   StatusKeys,
-  StatusLine,
+  Swap,
+  Tooltip,
+  type HeaderConnection,
+  type ProblemAction,
   type QueueItem,
   type LeftEntry as TableLeft,
   type WaitingEntry as TableWaiting,
@@ -34,6 +41,7 @@ import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { explain, offlineLabel } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import { useTabState, withoutBidi } from '../../tab/window/shared.ts';
@@ -51,16 +59,7 @@ import {
 } from './acting.ts';
 import { focusRow, openOnGithub, openPage, rowTarget, setTable, showBranch } from './actions.ts';
 import { main } from './main.ts';
-import {
-  focusedRow,
-  itemsOf,
-  leftOf,
-  retryIn,
-  rowsOf,
-  settingsOf,
-  updated,
-  waitingOf,
-} from './rows.ts';
+import { focusedRow, itemsOf, leftOf, rowsOf, settingsOf, waitingOf } from './rows.ts';
 import { focusedRows, queuesStore, showQueue } from './store.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
@@ -190,11 +189,13 @@ function useCatchUp(id: string): void {
 }
 
 /** "Try now": reads the queue and those waiting to join again, its button busy meanwhile. */
-function useTryNow(id: string): { busy: boolean; run: () => void } {
+function useTryNow(id: string): ProblemAction {
   const [busy, setBusy] = useState(false);
   return {
+    label: 'Try now',
     busy,
-    run: () => {
+    working: 'Checking…',
+    onClick: () => {
       if (busy) return;
       setBusy(true);
       main()
@@ -210,23 +211,50 @@ function signIn(): void {
   signInAgain();
 }
 
+/** `why`, in a sentence, if it's known, then when the queue is read again, counted down. */
+function Retrying({ why, at }: { why?: string | undefined; at: number | null }) {
+  return (
+    <>
+      {why}
+      {at !== null && (
+        <>
+          {why === undefined ? '' : ' '}
+          Retrying <Countdown at={at} />.
+        </>
+      )}
+    </>
+  );
+}
+
+/** Where the tab's details are put in the page: inside `.lo-app`. */
+function container(): HTMLElement | null {
+  return document.getElementById('root');
+}
+
+/** Why a queue can't be checked, as main says it. */
+type Failure = NonNullable<QueueState['failure']>;
+
+/** Why the queue couldn't be checked: why GitHub gave no answer, or what main said of any other cause. */
+function whyOf({ cause, reason }: Failure): string | undefined {
+  const why = (cause && explain(cause)) ?? reason;
+  return why && withoutBidi(why);
+}
+
 /**
  * Why the queue can't be checked now, as the error's shape says it: its cause, and when it's read
- * again, with GitHub's own words behind Details: the whole `view` when there's no queue drawn
- * behind it, `inline` over the queue, or in the account's `details` in the status bar.
+ * again, with GitHub's own words behind Details: the whole `view` when there's no queue to draw, or
+ * the status item's `details`.
  */
 function Failed({
   state,
-  now,
+  failure,
   layout,
 }: {
   state: QueueState;
-  now: number;
-  layout: 'view' | 'inline' | 'details';
+  failure: Failure;
+  layout: 'view' | 'details';
 }) {
   const tryNow = useTryNow(state.id);
-  const { failure } = state;
-  if (!failure) return null;
   if (state.away) {
     return (
       <Problem
@@ -237,29 +265,46 @@ function Failed({
       />
     );
   }
-  const reason = [failure.reason, retryIn(failure.retryAt, now)]
-    .filter((part) => part !== undefined)
-    .join(' ');
+  const { retryAt, message } = failure;
+  const why = whyOf(failure);
   return (
     <Problem
       layout={layout}
       title="Can’t check the merge queue"
-      reason={reason === '' ? undefined : withoutBidi(reason)}
+      reason={
+        why === undefined && retryAt === null ? undefined : <Retrying why={why} at={retryAt} />
+      }
+      details={message}
+      action={tryNow}
+    />
+  );
+}
+
+/** What the chip opens while GitHub gives no answer: why, when the queue is read again, and Try now. */
+function Offline({ state, failure }: { state: QueueState; failure: Failure }) {
+  const tryNow = useTryNow(state.id);
+  return (
+    <ConnectionDetails
+      reason={<Retrying why={whyOf(failure)} at={failure.retryAt} />}
+      action={tryNow}
       details={failure.message}
-      action={{ label: 'Try now', onClick: tryNow.run, busy: tryNow.busy, working: 'Checking…' }}
     />
   );
 }
 
 /** That GitHub left part of the queue out, and when it's read again. */
-function LeftOut({ state, now }: { state: QueueState; now: number }) {
+function LeftOut({ state }: { state: QueueState }) {
   const tryNow = useTryNow(state.id);
-  const again = state.readAt === null ? undefined : retryIn(state.readAt + QUEUE_EVERY, now);
   return (
     <Problem
       title="Can’t show the whole queue"
-      reason={['GitHub left part of it out.', again].filter((part) => part !== undefined).join(' ')}
-      action={{ label: 'Try now', onClick: tryNow.run, busy: tryNow.busy, working: 'Checking…' }}
+      reason={
+        <Retrying
+          why="GitHub left part of it out."
+          at={state.readAt === null ? null : state.readAt + QUEUE_EVERY}
+        />
+      }
+      action={tryNow}
     />
   );
 }
@@ -331,46 +376,70 @@ function Body({ tab, state, now }: { tab: QueueTab; state: QueueState; now: numb
   }
 }
 
-/** The tab's header: what it shows, the queue's settings, the branch switch, and the account. */
-function Header({ tab, state }: { tab: QueueTab; state: QueueState | undefined }) {
-  const settings = settingsOf(state?.read);
-  const branches = state?.branches ?? [];
+/** Branch `name`, its middle cut out where it's long, whole as its tooltip then. */
+function QueueBranch({ name }: { name: string }) {
+  const whole = withoutBidi(name);
+  const shown = branchShown(name);
   return (
-    <header className="flex h-header-h min-w-0 flex-none items-center gap-12 bg-bg-chrome ps-16 pe-12">
-      <h1 className="m-0 flex-none text-title">Merge queue</h1>
-      <span className="flex min-w-0 items-center gap-6 truncate text-fg-muted text-small">
-        <span className="flex-none">
-          {tab.owner}/{tab.repo} into
-        </span>
-        <Branch name={tab.branch} base />
-        {settings !== undefined && <span className="truncate">· {settings}</span>}
+    <Tooltip label={shown === whole ? null : whole}>
+      <span className="-my-2 inline-flex align-top">
+        <Branch name={shown} base />
       </span>
-      <span className="min-w-8 flex-1" />
-      {branches.length > 1 && (
-        <SegmentedControl
-          kind="views"
-          label="Branch"
-          size="sm"
-          items={branches.map(({ name, count }) => ({
-            value: name,
-            label: (
-              <>
-                {withoutBidi(name)}
-                {count !== null && <span className="lo-num text-fg-muted">{count}</span>}
-              </>
-            ),
-          }))}
-          value={tab.branch}
-          onChange={(branch) => void showBranch(tab.id, branch)}
-          keys={keyOf('queue.nextBranch')}
-        />
-      )}
-      <span className="inline-flex h-control-h flex-none items-center gap-6 px-6 whitespace-nowrap text-fg text-small">
-        <span>
-          <span className="text-fg-muted">as</span> {tab.login}
-        </span>
-      </span>
-    </header>
+    </Tooltip>
+  );
+}
+
+/** What the queue is: its repo and branch, and its settings, where the account can read them. */
+function QueueFacts({ tab, state }: { tab: QueueTab; state: QueueState | undefined }) {
+  const settings = settingsOf(state?.read);
+  return (
+    <>
+      {tab.owner}/{tab.repo} into <QueueBranch name={tab.branch} />
+      {settings !== undefined && ` · ${settings}`}
+    </>
+  );
+}
+
+/**
+ * Whether the head has the branch switch's row now, where the body shows `shows`, `waiting` or not.
+ * While what's read is on screen the row stays as it was, there or not, so a switch that comes by
+ * itself, or goes, moves none of it: it's `wanted` as the body next shows something else.
+ */
+function useSwitchRow(shows: string, waiting: boolean, wanted: boolean): boolean {
+  const [held, hold] = useState({ shows, row: wanted });
+  const row = waiting || shows !== held.shows ? wanted : held.row;
+  if (shows !== held.shows || row !== held.row) hold({ shows, row });
+  return row;
+}
+
+/** The switch of the branches whose queues the tab can show, each with how many it holds. */
+function Branches({ tab, branches }: { tab: QueueTab; branches: QueueState['branches'] }) {
+  return (
+    <SegmentedControl
+      kind="views"
+      label="Branch"
+      size="sm"
+      items={branches.map(({ name, count }) => {
+        const whole = withoutBidi(name);
+        const shown = branchShown(name);
+        return {
+          value: name,
+          label: (
+            <>
+              {shown}
+              {count !== null && <span className="lo-num text-fg-muted">{count}</span>}
+            </>
+          ),
+          // Cut, its name is heard whole, and its tooltip says it.
+          ...(shown === whole
+            ? {}
+            : { name: count === null ? whole : `${whole} ${count}`, tip: whole }),
+        };
+      })}
+      value={tab.branch}
+      onChange={(branch) => void showBranch(tab.id, branch)}
+      keys={keyOf('queue.nextBranch')}
+    />
   );
 }
 
@@ -488,11 +557,32 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
   });
 
   const read = state?.read;
+  const failure = state?.failure ?? undefined;
   const reading = read === undefined || read.kind === 'reading';
-  // Nothing read yet, and nothing failed: the whole view waits.
-  const waiting = reading && !state?.failure;
-  // Whether the queue has been read once, which the account's item says it does every 20 s.
-  const checked = state !== undefined && state.readAt !== null;
+  // Nothing read yet, and nothing failed: the body waits.
+  const waiting = reading && !failure;
+  const shows = waiting ? 'reading' : reading ? 'failed' : read.kind;
+  const branches = state?.branches ?? [];
+  const switched = branches.length > 1;
+  // The switch's row is there, empty, until it's known whether there's one to draw.
+  const switchRow = useSwitchRow(
+    `${tab.branch} ${shows}`,
+    waiting,
+    switched || !state?.branchesKnown,
+  );
+  // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
+  // where it's anything else: neither, while the body is that problem.
+  const failed = reading ? undefined : failure;
+  const connection: HeaderConnection | undefined =
+    state && failed?.cause
+      ? {
+          kind: 'offline',
+          tone: 'warn',
+          label: offlineLabel(failed.cause),
+          container: container(),
+          details: <Offline state={state} failure={failed} />,
+        }
+      : undefined;
   return (
     <div
       ref={root}
@@ -501,53 +591,52 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
       data-lo-queue={tab.id}
       className="flex h-full min-h-0 flex-col focus-visible:shadow-none"
     >
-      <Header tab={tab} state={state} />
-      <main
-        className="relative min-h-0 flex-1 overflow-auto sheet"
-        aria-busy={waiting || undefined}
-        {...menu}
+      <Page
+        title="Merge queue"
+        connection={connection}
+        account={
+          <span className="flex-none whitespace-nowrap text-fg text-small">
+            <span className="text-fg-muted">as</span> {tab.login}
+          </span>
+        }
+        facts={<QueueFacts tab={tab} state={state} />}
+        tools={
+          switchRow ? (
+            <Swap id={switched ? 'switch' : 'none'} className="flex flex-none items-center">
+              {switched && <Branches tab={tab} branches={branches} />}
+            </Swap>
+          ) : undefined
+        }
+        shows={shows}
+        waiting={waiting}
+        fills={!waiting && (reading || read.kind === 'none')}
       >
-        {waiting ? (
-          <Loading status="Opening merge queue…" />
+        {waiting || !state ? (
+          <QueueTableSkeleton status="Opening merge queue…" />
         ) : reading ? (
-          state && <Failed state={state} now={now} layout="view" />
+          failure && <Failed state={state} failure={failure} layout="view" />
         ) : (
-          state && (
-            <div className="flex min-h-full flex-col gap-12 px-24 pt-16 pb-64">
-              <Failed state={state} now={now} layout="inline" />
-              {state.read.kind === 'queue' && state.read.leftOut && (
-                <LeftOut state={state} now={now} />
-              )}
-              <Body tab={tab} state={state} now={now} />
-            </div>
-          )
+          <div className={read.kind === 'none' ? 'h-full' : 'flex flex-col gap-12'} {...menu}>
+            {read.kind === 'queue' && read.leftOut && <LeftOut state={state} />}
+            <Body tab={tab} state={state} now={now} />
+          </div>
         )}
-      </main>
+      </Page>
       <StatusBar
         start={
-          // Never shrunk: the hints give way to them.
-          <span className="flex flex-none items-center gap-2">
-            <StatusItem
-              ball={state?.failure ? 'warn' : checked ? 'ready' : 'working'}
-              container={document.getElementById('root')}
-              details={
-                state?.failure ? (
-                  <Failed state={state} now={now} layout="details" />
-                ) : (
-                  <StatusLine>
-                    {checked
-                      ? `Checked as ${tab.login} · every ${duration(QUEUE_EVERY)}`
-                      : `Checking as ${tab.login}…`}
-                  </StatusLine>
-                )
-              }
-            >
-              {tab.login}
-            </StatusItem>
-            {state !== undefined && state.readAt !== null && (
-              <StatusItem>{updated(state.readAt, now)}</StatusItem>
-            )}
-          </span>
+          <PageStatus
+            checkedAt={state?.readAt ?? null}
+            now={now}
+            failed={
+              state && failed && !failed.cause
+                ? {
+                    label: 'Merge queue',
+                    details: <Failed state={state} failure={failed} layout="details" />,
+                    container: container(),
+                  }
+                : undefined
+            }
+          />
         }
         end={
           <>

@@ -74,6 +74,7 @@ function given(state: Partial<StoreState> = {}): void {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
   });
   storeStates.set(TAB.id, {
     id: TAB.id,
@@ -82,6 +83,7 @@ function given(state: Partial<StoreState> = {}): void {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
     push: true,
     ...state,
   });
@@ -569,8 +571,12 @@ describe('why Edit term can’t open', () => {
       problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },
     });
     expect(editRefusal(glossary, 'bucket')).toBe('Offline');
-    // A copy kept from before a read that failed for more than being offline isn't changed.
-    terms.set(TAB.id, { ...known, problem: { kind: 'failed', message: 'Not Found', retryAt: 5 } });
+    // Refused, none are there to change.
+    terms.set(TAB.id, {
+      ...known,
+      problem: { kind: 'failed', message: 'Not Found', retryAt: 5 },
+      readable: false,
+    });
     expect(editRefusal(glossary, 'bucket')).toBe('The glossary can’t be read');
     terms.set(TAB.id, known);
     expect(openEdit(glossary.id, 'bucket', 1_000, glossary.login)).toBe(true);

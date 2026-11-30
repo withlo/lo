@@ -41,7 +41,7 @@ import {
 } from '../contract.ts';
 import { isBlob } from './blobs.ts';
 import { Unexpected } from './fetch.ts';
-import { problemOf } from './problems.ts';
+import { problemOf, saysNothing } from './problems.ts';
 
 /** How often a repository's definitions are read while a tab of it is on screen. */
 export const STORE_EVERY = 5 * 60_000;
@@ -243,6 +243,11 @@ class RepoStore {
   saved: boolean;
   checkedAt: number | undefined;
   problem: Problem | undefined;
+  /**
+   * Whether the account may read them, as GitHub last answered it: set by a read of its own that
+   * went through, and by one refused. Refused, there's a problem until a read goes through.
+   */
+  readable: boolean | undefined;
   failures = 0;
   retryAt = 0;
   heard: Heard | undefined;
@@ -313,21 +318,25 @@ export class Stores {
   state(
     acting: Acting | undefined,
     repository: RepoRef,
-  ): Pick<StoreState, 'found' | 'saved' | 'checkedAt' | 'problem' | 'push'> {
+  ): Pick<StoreState, 'found' | 'saved' | 'checkedAt' | 'problem' | 'readable' | 'push'> {
     const entry = this.#entry(acting, repository);
     return {
       found: entry.found,
       saved: entry.saved,
       checkedAt: entry.checkedAt ?? null,
       problem: entry.problem ?? null,
+      readable: entry.readable ?? null,
       push: entry.push ?? null,
     };
   }
 
   /**
    * Takes what an edit as `acting` found or wrote, `found`, with `terms.json`'s bytes for a file,
-   * as what `repository`'s definitions are now, for every account that reads them: as read just
-   * now, so each asks GitHub afresh next time, without the ETag of what it last heard.
+   * as what `repository`'s definitions are now, for every account that follows them, which each
+   * asks GitHub for afresh next time, without the ETag of what it last heard. They're as read just
+   * now for that account, which the edit read them as, and for each that may read them. One that
+   * GitHub hasn't given them since it last refused it, or since Lo began to follow them, still
+   * reads them when they're due, and what its own last read ran into stands.
    */
   wrote(acting: Acting, repository: RepoRef, found: StoreFound, bytes: Uint8Array | null): void {
     const now = this.#now();
@@ -335,14 +344,16 @@ export class Stores {
     if (found.kind === 'file') {
       this.#written.set(repository.key, { at: this.#writes, commit: found.commit });
     }
-    this.#entry(acting, repository);
+    const own = this.#entry(acting, repository);
+    own.readable = true;
     const entries = [...this.#entries.values()].filter((entry) =>
       entry.repository.equals(repository),
     );
     for (const entry of entries) {
       entry.found = found;
-      entry.saved = false;
       entry.heard = undefined;
+      if (entry.readable !== true) continue;
+      entry.saved = false;
       entry.problem = undefined;
       entry.failures = 0;
       entry.retryAt = 0;
@@ -400,11 +411,14 @@ export class Stores {
    * so its definitions weren't read either: that's why, until a read goes through, and they're read
    * as soon as the overview's next read does. Only a problem with reaching GitHub as the account
    * counts, which every tab of the repository acting as it shares: one with what a pull request's
-   * overview holds, `failed`, is that overview's alone. Nothing changes while they're being read.
+   * overview holds, `failed`, is that overview's alone. While they're being read, only whether the
+   * account may read them changes, for a refusal.
    */
   failed(acting: Acting, repository: RepoRef, problem: Problem): void {
     if (!isShared(problem)) return;
     const entry = this.#entry(acting, repository);
+    // Refused meanwhile: their read says whether they are too, if it goes through.
+    if (!saysNothing(problem)) entry.readable = false;
     if (entry.reading) return;
     // A wait their own failure asked for stays.
     if (entry.problem === undefined) entry.retryAt = 0;
@@ -467,6 +481,7 @@ export class Stores {
       await this.#reads.github(acting, (client) => this.#turn(entry, client, force), priority);
       entry.failures = 0;
       entry.problem = undefined;
+      entry.readable = true;
       entry.readAt = this.#now();
       entry.checkedAt = entry.readAt;
       entry.saved = false;
@@ -476,6 +491,7 @@ export class Stores {
       const now = this.#now();
       const { problem, wait } = problemOf(error, acting, entry.failures, now, repository.owner);
       entry.problem = problem;
+      if (!saysNothing(problem, error)) entry.readable = false;
       entry.retryAt = now + wait;
       this.#reads.log(`reading ${repository.toString()}'s definitions: ${describe(error)}`);
     }

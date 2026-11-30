@@ -70,6 +70,7 @@ function given(state: Partial<StoreState> = {}): void {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
   });
   storeStates.set(TAB.id, {
     id: TAB.id,
@@ -78,6 +79,7 @@ function given(state: Partial<StoreState> = {}): void {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
     push: true,
     ...state,
   });

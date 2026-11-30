@@ -81,3 +81,14 @@ export function problemOf(
   }
   return { problem: { kind: 'failed', message: saidBy(error), retryAt }, wait };
 }
+
+/**
+ * Whether `problem`, as {@link problemOf} sorted `error`, says nothing of what the account may read:
+ * GitHub gave no answer, its rate limit, or an error of its own. Anything else may: a refusal, what
+ * GitHub says isn't there, or an answer that isn't what was asked for.
+ */
+export function saysNothing(problem: Problem, error?: unknown): boolean {
+  if (problem.kind === 'offline' || problem.kind === 'rateLimited') return true;
+  const detail = githubErrorIn(error)?.detail;
+  return problem.kind === 'failed' && detail?.kind === 'api' && detail.status >= 500;
+}
