@@ -1,18 +1,18 @@
 # Lo's overview workflow, written by `npx @withlo/overview install --repo`, which updates it with
 # the skill. Lo (https://github.com/withlo/lo) shows a pull request's overview, at refs/lo/pr/<n>,
-# beside its diff. This workflow does two things a writer's agent can't:
+# beside its diff. This workflow does what a writer's agent can't:
 #
 # - keep: when a pull request comes from a fork, copies the fork's overview, and the stack overview
 #   it names, to refs/lo/kept/pr/<n> and refs/lo/kept/stack/<id> here, so it outlives the fork.
 #   A copy only moves forward.
-# - fold: when a pull request merges, adds the terms its overview's glossary marks (new) or
-#   (changed) to this repository's definitions, refs/lo/terms, which Lo shows in every overview.
+#
+# Nothing is added to this repository's definitions, refs/lo/terms, when a pull request merges.
 #
 # It runs on pull_request_target, so it runs for pull requests from forks with a token that can
 # write to this repository. It never checks out the pull request or runs its code: it fetches git
 # data alone, as data, into an empty repository of its own, checks everything it fetched as Lo
-# checks an overview, and pushes only overviews' commits and the definitions. The token can write
-# contents, which refs need, and read pull requests, to find a pull request's fork.
+# checks an overview, and pushes only overviews' commits. The token can write contents, which refs
+# need, and read pull requests, to find a pull request's fork.
 #
 # Run it by hand with a pull request's number to catch one up: Actions › lo-overview › Run
 # workflow.
@@ -41,10 +41,10 @@ concurrency:
 jobs:
   overview:
     name: overview
-    # A pull request from this repository has no fork to copy, so its runs skip until it merges.
+    # A pull request from this repository has no fork to copy, so its runs skip.
     if: >-
-      github.event_name == 'workflow_dispatch' || github.event.pull_request.merged ||
-      github.event.pull_request.head.repo.full_name != github.repository
+      github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name !=
+      github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -62,15 +62,3 @@ jobs:
           tools=$(mktemp -d)
           cd "$tools"
           npx --prefix "$tools" --yes @withlo/overview@0.1.14 keep --pr "$PR"
-
-      - name: Add the merged pull request's definitions
-        if:
-          ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
-          github.event.pull_request.merged) }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          tools=$(mktemp -d)
-          cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@0.1.14 fold --pr "$PR"

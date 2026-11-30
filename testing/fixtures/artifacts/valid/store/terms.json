@@ -22,7 +22,23 @@
         "login": "mona"
       },
       "from": "lo",
-      "at": "2026-11-20T09:00:00Z"
+      "at": "2026-11-20T09:00:00Z",
+      "locked": {
+        "by": {
+          "login": "mona"
+        },
+        "at": "2026-11-21T09:00:00Z"
+      },
+      "suggestions": [
+        {
+          "definition": "what one request spends.",
+          "by": {
+            "login": "octocat"
+          },
+          "from": "#4792",
+          "at": "2026-11-22T09:00:00Z"
+        }
+      ]
     },
     "quota": {
       "term": "Quota",
@@ -32,7 +48,34 @@
         "login": "octocat"
       },
       "from": "#4790",
-      "at": "2026-11-20T09:00:00Z"
+      "at": "2026-11-20T09:00:00Z",
+      "suggestions": [
+        {
+          "definition": "how many requests a tenant may make.",
+          "written": "human",
+          "by": {
+            "login": "mona"
+          },
+          "from": "#4793",
+          "at": "2026-11-23T09:00:00Z"
+        }
+      ]
+    }
+  },
+  "waiting": {
+    "#4797": {
+      "bucket": {
+        "term": "bucket",
+        "definition": "the credits a tenant has to spend, and no more.",
+        "aliases": [
+          "buckets"
+        ],
+        "written": "human",
+        "by": {
+          "login": "mona"
+        },
+        "at": "2026-11-24T09:00:00Z"
+      }
     }
   }
 }

@@ -64,6 +64,7 @@ describe('what a term shows', () => {
     const suggestion = {
       definition: 'A pool.',
       blocks: definitionBlocks('A pool.') ?? [],
+      written: 'agent' as const,
       by: { login: 'elle-kzn' },
       from: 270,
       at: AT,
@@ -108,6 +109,7 @@ describe('what a term shows', () => {
     const suggestion = (from: number, days: number) => ({
       definition: `Offered by ${from}.`,
       blocks: definitionBlocks(`Offered by ${from}.`) ?? [],
+      written: from === 272 ? ('human' as const) : ('agent' as const),
       by: { login: 'mona' },
       from,
       at: at(days),
@@ -143,7 +145,7 @@ describe('what a term shows', () => {
         {
           byline: {
             by: { login: 'mona' },
-            written: 'agent',
+            written: 'human',
             pull: { number: 272 },
             when: '1 d ago',
           },
