@@ -21,6 +21,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
+import { menuStale } from '../../../window/commands/bar.ts';
 import { registry } from '../../../window/commands/registry.ts';
 import { Slot, useViews } from '../../../window/slots.tsx';
 import { Account } from './Account.tsx';
@@ -33,6 +34,7 @@ import {
   headerStatus,
   left,
   middle,
+  openedOn,
   over,
   right,
   setViewsShown,
@@ -51,6 +53,7 @@ import {
   takeRightFocus,
   useTabPanels,
   viewsOf,
+  type Choosing,
 } from './panels.ts';
 import { useHold, type Drawn } from './hold.ts';
 import {
@@ -130,6 +133,17 @@ function FocusedMode() {
   );
 }
 
+/** Nothing to hear of, for a view no tab is ever still choosing. */
+const never = () => () => {};
+
+/**
+ * Whether tab `tab` is still choosing whether to stay on the view it opened on, as that view says
+ * (`choosing`), re-rendering as that changes.
+ */
+function useChoosing(tab: string, choosing: Choosing | undefined): boolean {
+  return useSyncExternalStore(choosing?.subscribe ?? never, () => choosing?.now(tab) === true);
+}
+
 /** A pull request's tab, as its kind draws it. */
 export function PullRequestTab({ tab }: { tab: PullTab }) {
   const view = usePull(tab.id);
@@ -160,6 +174,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
     middleIds.labeled = middles.map((each) => each.label !== undefined);
     middleIds.kinds = middles.map((each) => each.kind);
     middleIds.empty = middles.map((each) => each.empty);
+    middleIds.choosing = middles.map((each) => each.choosing);
   }
   if (rightIds.length !== rights.length)
     rightIds.splice(0, Infinity, ...rights.map((each) => each.id));
@@ -197,11 +212,19 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
     }));
   }, [tab.id, opened, shownId]);
   const shownMiddle = middles.find((each) => each.id === shownId);
+  // Until the tab has chosen whether to stay on the view it opened on, nothing says that's the view
+  // on screen: its segment in the switch is there, not chosen.
+  const opensOn = middles.find((each) => each.id === openedOn(tab.id));
+  const choosing = useChoosing(tab.id, opensOn?.choosing) ? opensOn?.id : undefined;
   // The middle views shown since the tab was drawn stay drawn, hidden while another is on screen.
   const [drawnViews, setDrawnViews] = useState<readonly string[]>([]);
   const fresh = onScreen.filter((id) => !drawnViews.includes(id));
   if (fresh.length > 0) setDrawnViews([...drawnViews, ...fresh]);
   useLayoutEffect(() => setViewsShown(tab.id, onScreen));
+  // The app menu checks the views on screen, which change as one stops waiting or is chosen, with
+  // nothing else the menu hears of.
+  const seen = onScreen.join('\n');
+  useLayoutEffect(() => menuStale(), [tab.id, seen, choosing]);
   // Focus left in a view as it's hidden goes where keys typed meanwhile go on.
   const views = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => catchHidden(views.current));
@@ -271,7 +294,8 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
     );
   };
   const choice = accountChoice(view, tab);
-  const readingLabel = middles.find((each) => each.id === onScreen[0])?.label ?? 'Pull request';
+  const reading = middles.find((each) => each.id === onScreen[0] && each.id !== choosing);
+  const readingLabel = reading?.label ?? 'Pull request';
   return (
     <div className="flex h-full min-h-0 flex-col" data-lo-pull={tab.id}>
       <PRHeader
@@ -308,7 +332,13 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
           inert={failed}
         >
           {there.left && <LeftToggle there={there} />}
-          <ViewSwitch tab={tab} views={middles} shown={shownMiddle?.id} onScreen={onScreen} />
+          <ViewSwitch
+            tab={tab}
+            views={middles}
+            shown={shownMiddle?.id}
+            onScreen={onScreen}
+            choosing={choosing}
+          />
           {there.beside && <BesideToggle there={there} />}
           {there.threads && <RightToggle tab={tab} there={there} views={rights} />}
         </div>

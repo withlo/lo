@@ -30,7 +30,15 @@ describe('what a tab that opened on the overview stays on', () => {
 
 /** A tab that went to the timeline for want of an overview, as `change` has it otherwise. */
 function opened(change: Partial<Opened> = {}): Opened {
-  return { since: 0, on: 'timeline', seen: false, chose: false, handing: false, ...change };
+  return {
+    since: 0,
+    on: 'timeline',
+    seen: false,
+    chose: false,
+    picked: false,
+    handing: false,
+    ...change,
+  };
 }
 
 describe('a late overview', () => {
@@ -48,7 +56,7 @@ describe('a late overview', () => {
 });
 
 describe('history’s place at the overview itself', () => {
-  const choosing: Opened = { since: 0, on: undefined, seen: false, chose: true, handing: false };
+  const choosing = opened({ on: undefined, chose: true });
 
   it('is the overview while the tab chooses, and once it stayed on the overview', () => {
     expect(overviewPlace(choosing)).toBe('overview');
@@ -58,5 +66,9 @@ describe('history’s place at the overview itself', () => {
   it('is the timeline where the tab went there, until its overview is seen', () => {
     expect(overviewPlace({ ...choosing, on: 'timeline' })).toBe('timeline');
     expect(overviewPlace({ ...choosing, on: 'timeline', seen: true })).toBe('overview');
+  });
+
+  it('is the overview where the reader picked it while the tab waited, though none came in time', () => {
+    expect(overviewPlace({ ...choosing, on: 'timeline', picked: true })).toBe('overview');
   });
 });
