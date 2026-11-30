@@ -44,6 +44,28 @@ describe('the terms found in an overview’s text', () => {
     ]);
   });
 
+  it('are no part of a word with an apostrophe, but for a name’s “’s”', () => {
+    const names: TermName[] = [
+      ...NAMES,
+      ['can', 'can'],
+      ['don', 'don'],
+      ['re', 're'],
+      ['s', 's'],
+      ['t', 't'],
+      ['buckets’ owner', 'owner'],
+    ];
+    for (const apostrophe of ["'", '’']) {
+      const text = (body: string) => found(body.replaceAll("'", apostrophe), names);
+      expect(text("You're sure it don't, can't, d'lease, or bucket'll.")).toEqual([]);
+      expect(text("A bucket's, a LEASE'S.")).toEqual(['bucket → bucket', 'LEASE → lease']);
+      expect(text("Of 'bucket' and 'lease's end.")).toEqual(['bucket → bucket', 'lease → lease']);
+      expect(text("The buckets' end.")).toEqual(['buckets → bucket']);
+      expect(text("A buckets' owner.")).toHaveLength(1);
+      expect(text("A bucket'sort.")).toEqual([]);
+      expect(text("A *bucket*'s *lease*'d.")).toEqual(['bucket → bucket']);
+    }
+  });
+
   it('take the longest, whose words are then its own', () => {
     expect(found('A token bucket, then a bucket.', NAMES)).toEqual([
       'token bucket → token bucket',

@@ -50,7 +50,7 @@ import { holdPlace } from './hold.ts';
 import { Glossary } from './Glossary.tsx';
 import { SECTION_BODY_CLASS, SECTION_CLASS } from './moving.ts';
 import { SectionHead } from './SectionHead.tsx';
-import { sectionAt, sectionsOf, type OverviewSection } from './sections.ts';
+import { footnotesOf, sectionAt, sectionsOf, type OverviewSection } from './sections.ts';
 import { mentionsIn, NO_MENTIONS } from './mentions.ts';
 import { OverviewText } from './OverviewText.tsx';
 import {
@@ -398,7 +398,7 @@ export function OverviewDocument({
                 {byline}
                 {banner}
                 {folds === undefined
-                  ? tree.blocks.map((_block, index) => drawBlock(index))
+                  ? unsectioned(tree.blocks).map(drawBlock)
                   : sectioned(tree.blocks, sections).map((part) => {
                       if (part.kind === 'block') return drawBlock(part.block);
                       const { section } = part;
@@ -690,22 +690,29 @@ function overviewExtension(views: OverviewViews | undefined): MarkdownExtension<
 type Part = { kind: 'block'; block: number } | { kind: 'section'; section: OverviewSection };
 
 /**
- * The article's parts, in order: the blocks before the first section, then each section, its
- * heading with the blocks under it, then what's after the last, its footnotes.
+ * The article's parts, as it's drawn: the blocks before the first section, then each section, its
+ * heading with the blocks under it, then its footnotes.
  */
 function sectioned(blocks: readonly OverviewBlock[], sections: readonly OverviewSection[]): Part[] {
-  const first = sections[0]?.heading ?? blocks.length;
-  const last = sections.at(-1)?.to ?? blocks.length;
+  const notes = footnotesOf(blocks);
+  const first = Math.min(sections[0]?.heading ?? blocks.length, notes ?? blocks.length);
   return [
     ...range(0, first).map(blockPart),
     ...sections.map((section): Part => ({ kind: 'section', section })),
-    ...range(last, blocks.length).map(blockPart),
+    ...(notes === undefined ? [] : [blockPart(notes)]),
   ];
 }
 
 /** Block `block` as a part of the article of its own. */
 function blockPart(block: number): Part {
   return { kind: 'block', block };
+}
+
+/** The numbers of `blocks`, an overview's, as they're drawn with no sections: its footnotes last. */
+function unsectioned(blocks: readonly OverviewBlock[]): number[] {
+  const notes = footnotesOf(blocks);
+  const all = range(0, blocks.length);
+  return notes === undefined ? all : [...all.filter((at) => at !== notes), notes];
 }
 
 /** The numbers from `from` up to, not including, `to`. */

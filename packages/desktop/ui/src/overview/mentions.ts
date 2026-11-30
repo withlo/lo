@@ -9,7 +9,7 @@
 import type { Overview, OverviewBlock } from '@lo/artifact';
 import type { Block, Inline, Text } from '@lo/markdown';
 
-import { sectionsOf } from './sections.ts';
+import { footnotesOf, sectionsOf } from './sections.ts';
 
 /** A name Lo finds in the text, and the key of the term it names. */
 export type TermName = readonly [name: string, key: string];
@@ -75,6 +75,8 @@ const ALONE_LAST = new RegExp(`[${UNSPACED}]\\p{M}*$`, 'v');
 const JOINS = new Set(['.', ':', '/', '\\', '@', '#']);
 /** Those that join what follows them with no word before them. */
 const LEADS = new Set(['/', '\\', '@', '#']);
+/** What joins letters to a word's, as in "don’t": all but a final "s", which a name may have. */
+const APOSTROPHES = new Set(["'", '’']);
 
 /** `text`, a word of a text, as names are compared: in lower case, white space one space. */
 function wordOf(text: string): string {
@@ -150,10 +152,10 @@ export function mentionsIn(blocks: readonly OverviewBlock[], names: TermNames): 
     }
   };
   const sections = sectionsOf(blocks);
-  part(0, sections[0]?.heading ?? blocks.length);
+  const notes = footnotesOf(blocks);
+  part(0, Math.min(sections[0]?.heading ?? blocks.length, notes ?? blocks.length));
   for (const section of sections) part(section.heading, section.to);
-  const last = sections.at(-1);
-  if (last) part(last.to, blocks.length);
+  if (notes !== undefined) part(notes, notes + 1);
   return { in: found, keys };
 }
 
@@ -303,27 +305,30 @@ function inText(node: Text, before: string, after: string, finding: Finding): vo
 
 /**
  * Whether what's from `start` to `end` in `value`, whose neighbours are `before` and `after`, is
- * whole words by itself: no letter goes on with it, and it isn't a part of a file's name, an
- * address or a name of code.
+ * whole words by itself: no letter goes on with it, with an apostrophe or without, but for a final
+ * "’s", and it isn't a part of a file's name, an address or a name of code.
  */
 function whole(value: string, start: number, end: number, before: string, after: string): boolean {
   const ahead = Array.from(before.slice(-AROUND) + value.slice(Math.max(0, start - AROUND), start));
   const behind = Array.from(value.slice(end, end + AROUND) + after.slice(0, AROUND));
   const [last, beforeLast] = [ahead.at(-1), ahead.at(-2)];
   if (last !== undefined) {
-    if (LEADS.has(last) || (JOINS.has(last) && isLetter(beforeLast))) return false;
+    const joins = JOINS.has(last) || APOSTROPHES.has(last);
+    if (LEADS.has(last) || (joins && isLetter(beforeLast))) return false;
     if (isLetter(last) && !ALONE.test(value.slice(start, end))) return false;
   }
-  const [first, second] = behind;
+  const [first, second, third] = behind;
   if (first !== undefined) {
     if (JOINS.has(first) && isLetter(second)) return false;
+    const owns = (second === 's' || second === 'S') && !isLetter(third);
+    if (APOSTROPHES.has(first) && isLetter(second) && !owns) return false;
     if (isLetter(first) && !ALONE_LAST.test(value.slice(start, end))) return false;
   }
   return true;
 }
 
-/** How much of what's around a mention says whether it's a part of something longer: two characters. */
-const AROUND = 4;
+/** How much of what's around a mention says whether it's a part of something longer: 3 characters. */
+const AROUND = 6;
 
 function isLetter(character: string | undefined): boolean {
   return character !== undefined && LETTER.test(character);

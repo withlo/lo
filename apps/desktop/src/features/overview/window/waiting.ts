@@ -1,10 +1,11 @@
 // The terms that wait for a pull request to merge, in its overview's Glossary section: rows of it,
 // with the overview's own, for those it doesn't list by another name; an overview without the
-// section gets one, last, after which only its footnotes come. Its tree is made again with them,
-// sharing every other block, so what's drawn of those stays as it is as a term is added.
+// section gets one, last, under which only its footnotes are drawn. Its tree is made again with
+// them, sharing every other block, each by the number it had, so what's drawn of those stays as it
+// is as a term is added.
 
 import type { Definition, OverviewBlock, OverviewTree } from '@lo/artifact';
-import { sameGeneration } from '@lo/ui/markdown';
+import { anchorNames, sameGeneration } from '@lo/ui/markdown';
 
 import type { WaitingTerm } from '../jobs.ts';
 import type { Standing } from './facts.ts';
@@ -16,11 +17,9 @@ const made = new WeakMap<
   { readonly waiting: readonly WaitingTerm[]; readonly tree: OverviewTree }
 >();
 
-/** An anchor for `name` that no heading of `blocks`' own has. */
+/** An anchor for `name` that no heading or footnote of `blocks` has, however deep. */
 export function freeAnchor(blocks: readonly OverviewBlock[], name: string): string {
-  const taken = new Set(
-    blocks.flatMap((block) => (block.kind === 'heading' ? [block.anchor] : [])),
-  );
+  const taken = new Set(anchorNames(blocks));
   let anchor = name;
   for (let count = 1; taken.has(anchor); count++) anchor = `${name}-${count}`;
   return anchor;
@@ -51,7 +50,7 @@ export function withWaiting(tree: OverviewTree, waiting: readonly WaitingTerm[])
   return next;
 }
 
-/** `blocks` with `terms` in its glossary, block `at`, or in a section of its own, last. */
+/** `blocks` with `terms` in its glossary, block `at`, or in a section of its own, after them all. */
 function withTerms(
   blocks: readonly OverviewBlock[],
   at: number,
@@ -65,8 +64,7 @@ function withTerms(
     anchor: freeAnchor(blocks, 'glossary'),
     children: [{ kind: 'text', value: 'Glossary' }],
   };
-  const end = blocks.at(-1)?.kind === 'footnotes' ? blocks.length - 1 : blocks.length;
-  return blocks.toSpliced(end, 0, heading, glossary);
+  return [...blocks, heading, glossary];
 }
 
 /** `standing` with `waiting` in its tree once it shows ({@link withWaiting}). */

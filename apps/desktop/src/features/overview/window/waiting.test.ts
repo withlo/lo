@@ -3,7 +3,7 @@
 // finds them by, with the repo's, each naming the row the glossary has for it.
 
 import { definitionBlocks, parseArtifact, type OverviewTree } from '@lo/artifact';
-import { generationOf } from '@lo/ui/markdown';
+import { anchorNames, generationOf } from '@lo/ui/markdown';
 import { mentionsIn } from '@lo/ui/overview';
 import { describe, expect, it } from 'vitest';
 
@@ -61,17 +61,29 @@ describe('the terms that wait, in an overview’s tree', () => {
     expect(generationOf(shown)).toBe(generationOf(tree));
   });
 
-  it('have a section of their own, last but for the footnotes, where there’s none', () => {
+  it('have a section of their own, after every block it has, where there’s none', () => {
     expect(section(withWaiting(treeOf(BODY), [waits('lease')]))).toEqual({
       anchor: 'glossary',
       kinds: ['heading', 'glossary'],
       terms: ['lease'],
     });
-    const noted = withWaiting(treeOf(`## tl;dr\n\nA cost.[^1]\n\n[^1]: A note.`), [waits('lease')]);
-    expect(section(noted).kinds).toEqual(['heading', 'glossary', 'footnotes']);
-    // Its heading goes by an anchor no other has.
-    const taken = withWaiting(treeOf(`${BODY}\n### Glossary\n\nOf words.`), [waits('lease')]);
-    expect(section(taken).anchor).toBe('glossary-1');
+    // Each by the number it had, the footnotes too, which are drawn under it.
+    const noted = treeOf(`## tl;dr\n\nA cost.[^1]\n\n[^1]: A note.`);
+    const shown = withWaiting(noted, [waits('lease')]).blocks;
+    expect(shown.slice(0, noted.blocks.length)).toEqual(noted.blocks);
+    expect(shown.slice(noted.blocks.length).map(({ kind }) => kind)).toEqual([
+      'heading',
+      'glossary',
+    ]);
+    // Its heading goes by an anchor no other has, however deep.
+    for (const taken of [
+      `${BODY}\n### Glossary\n\nOf words.`,
+      `${BODY}\n> ### Glossary\n>\n> Of words.`,
+    ]) {
+      const tree = treeOf(taken);
+      expect(anchorNames(tree.blocks)).toContain('glossary');
+      expect(section(withWaiting(tree, [waits('lease')])).anchor).toBe('glossary-1');
+    }
   });
 
   it('are the same tree each time for the same ones, and its own where nothing’s added', () => {
