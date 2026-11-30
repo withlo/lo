@@ -5,6 +5,7 @@ import {
   GithubClient,
   GithubError,
   Poller,
+  RepoRef,
   Token,
   type GitHubUrls,
   type PullSummary,
@@ -38,6 +39,7 @@ function tabFor(options: {
   login?: string;
   repository?: string;
   offlineAfter?: number;
+  acting?: () => string[];
 }) {
   const sent = published();
   const kept: Kept[] = [];
@@ -51,6 +53,7 @@ function tabFor(options: {
     git: options.git,
     publish: sent.publish,
     keep: (change) => kept.push(change),
+    acting: options.acting ?? (() => []),
     log: (line) => lines.push(line),
     offlineAfter: options.offlineAfter,
   });
@@ -358,6 +361,88 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
     expect(sent.pull?.problem).toBe(null);
     expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+    tab.close();
+  });
+
+  it('opens as the account its repository’s other tabs act as, rather than ask, while it can see it', async () => {
+    const { github, remembered } = replayGithub('app_e2e', {
+      logins: ['rozed-bot', 'elle-kzn', 'other-bot'],
+      fetches: { 'other-bot': hidden },
+    });
+    const git = await testGit();
+    const { tab, sent, kept } = tabFor({
+      github,
+      git,
+      acting: () => ['other-bot', 'elle-kzn'],
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+    expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+    expect(sent.pulls.some(({ problem }) => problem !== null)).toBe(false);
+    expect(kept).toContainEqual({ login: 'elle-kzn' });
+    expect(remembered.size).toBe(0);
+    tab.close();
+  });
+
+  it('opens as the account its repository’s other tabs came to act as while it was worked out', async () => {
+    const { github } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
+    const acting = ['rozed-bot'];
+    const { tab, sent } = tabFor({
+      github: {
+        ...github,
+        accountForRepo: async (repo) => {
+          const found = await github.accountForRepo(repo);
+          acting.splice(0, 1, 'elle-kzn');
+          return { ...found, visible: ['rozed-bot'] };
+        },
+      },
+      git: await testGit(),
+      acting: () => [...acting],
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+    tab.close();
+  });
+
+  it('asks again, of the account another of its repository’s tabs was answered with, rather than open as another', async () => {
+    const { github, remembered } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
+    const acting: string[] = [];
+    const { tab, sent } = tabFor({ github, git: await testGit(), acting: () => [...acting] });
+    tab.show();
+    await expect.poll(() => sent.pull?.problem?.kind).toBe('ask');
+    acting.push('elle-kzn');
+    await tab.choose('rozed-bot');
+    expect(sent.pull?.problem).toEqual({ kind: 'ask', logins: ['elle-kzn'] });
+    expect(sent.pull?.acting).toBe(null);
+    expect(remembered.size).toBe(0);
+    await expect(tab.choose('rozed-bot')).rejects.toThrow('isn’t asking');
+
+    await tab.choose('elle-kzn');
+    expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+    expect(sent.pull?.problem).toBe(null);
+    expect(remembered.get('rozed-dev')).toBe('elle-kzn');
+    tab.close();
+  });
+
+  it('asks again too when another of its repository’s tabs is answered as its own answer is kept', async () => {
+    const { github } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
+    const acting: string[] = [];
+    const { tab, sent } = tabFor({
+      github: {
+        ...github,
+        async rememberAccountForOwner(owner, login) {
+          await github.rememberAccountForOwner(owner, login);
+          acting.push('elle-kzn');
+        },
+      },
+      git: await testGit(),
+      acting: () => [...acting],
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.problem?.kind).toBe('ask');
+    await tab.choose('rozed-bot');
+    expect(sent.pull?.problem).toEqual({ kind: 'ask', logins: ['elle-kzn'] });
+    expect(sent.pull?.acting).toBe(null);
     tab.close();
   });
 
@@ -868,10 +953,202 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     expect(kept).toContainEqual({ login: null });
     expect(poller?.watches(tab.pull)).toBe(false);
+    // What was typed as it went with it.
+    expect(tab.info().acted).toBeUndefined();
     // It opens again: with no account left, without signing in, as a public repository.
     await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'anonymous' });
     await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
     tab.close();
+  });
+
+  describe('given another account', () => {
+    const LOGINS = ['rozed-bot', 'elle-kzn'];
+
+    /** GitHub with two accounts that can see the pull request, and a tab opened as the first. */
+    async function opened(
+      overrides: (github: TabGithub) => Partial<TabGithub> = () => ({}),
+      fetches: Readonly<Record<string, typeof globalThis.fetch>> = {},
+    ) {
+      const replay = replayGithub('app_e2e', { logins: LOGINS, fetches });
+      const github: TabGithub = { ...replay.github, ...overrides(replay.github) };
+      const git = await testGit();
+      const made = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
+      const elle = replay.pollers.get('elle-kzn');
+      const bot = replay.pollers.get('rozed-bot');
+      if (!elle || !bot) throw new Error('both accounts have pollers');
+      return { ...made, elle, bot, replay };
+    }
+
+    it('acts as it at once, keeping what isn’t the account’s, and reads it again', async () => {
+      const { tab, sent, kept, elle, bot } = await opened();
+      tab.show();
+      await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+      await expect.poll(() => sent.files.at(-1)?.total).toBe(7);
+      await expect.poll(() => sent.pull?.header?.author).toBe('rozed-bot');
+      const before = sent.pull;
+      const locals = sent.locals.length;
+      const files = sent.files.at(-1);
+
+      tab.actAs(elle);
+
+      // In the same breath: nothing else of it changed.
+      expect(sent.pull).toEqual({
+        ...before,
+        acting: { kind: 'account', login: 'elle-kzn' },
+        reading: true,
+      });
+      expect(tab.info().acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+      expect(kept).toContainEqual({ login: 'elle-kzn' });
+      expect(bot.watches(tab.pull)).toBe(false);
+      expect(sent.files.at(-1)?.files.map(({ path }) => path)).toEqual(
+        files?.files.map(({ path }) => path),
+      );
+      expect(sent.files.at(-1)?.files.every(({ viewed }) => viewed === 'unviewed')).toBe(true);
+
+      await expect.poll(() => sent.pull?.reading, { timeout: 20_000 }).toBeUndefined();
+      expect(sent.pull).toEqual({ ...before, acting: { kind: 'account', login: 'elle-kzn' } });
+      expect(elle.watches(tab.pull)).toBe(true);
+      expect(elle.open?.equals(tab.pull)).toBe(true);
+      // The copy wasn't fetched or opened again.
+      expect(sent.locals).toHaveLength(locals);
+
+      // The same account again changes nothing.
+      const said = sent.pulls.length;
+      tab.actAs(elle);
+      expect(sent.pulls).toHaveLength(said);
+      tab.close();
+    });
+
+    it('takes in nothing begun as the account before, however late it comes', async () => {
+      const answer = Promise.withResolvers<Response>();
+      const asked = Promise.withResolvers<void>();
+      const { tab, sent, elle } = await opened((github) => ({
+        client: (login) =>
+          login === 'rozed-bot'
+            ? Promise.resolve(
+                new GithubClient({
+                  fetch: () => {
+                    asked.resolve();
+                    return answer.promise;
+                  },
+                  urls: GITHUB,
+                  token: new Token(TOKEN),
+                }),
+              )
+            : github.client(login),
+      }));
+      tab.show();
+      await asked.promise;
+
+      tab.actAs(elle);
+      await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+      const said = sent.pulls.length;
+      // What the account before ran into would say the pull request can't be seen.
+      answer.resolve(Response.json({ message: 'Not Found' }, { status: 404 }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(sent.pulls).toHaveLength(said);
+      expect(sent.pull).toMatchObject({
+        acting: { kind: 'account', login: 'elle-kzn' },
+        problem: null,
+      });
+      tab.close();
+    });
+
+    it('keeps the account it was given when working one out comes after it', async () => {
+      const found = Promise.withResolvers<RepoAccount>();
+      const replay = replayGithub('app_e2e', { logins: LOGINS });
+      const github: TabGithub = { ...replay.github, accountForRepo: () => found.promise };
+      const { tab, sent, kept } = tabFor({ github, git: await testGit() });
+      tab.show();
+      await new Promise((resolve) => setImmediate(resolve));
+      const elle = replay.pollers.get('elle-kzn');
+      if (!elle) throw new Error('elle-kzn has a poller');
+
+      tab.actAs(elle);
+      found.resolve({
+        repo: new RepoRef('rozed-dev', 'e2e'),
+        choice: { kind: 'account', login: 'rozed-bot' },
+        visible: ['rozed-bot'],
+        remembered: {},
+        problems: [],
+      });
+
+      await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+      expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+      expect(kept.map(({ login }) => login).filter((login) => login !== undefined)).toEqual([
+        'elle-kzn',
+      ]);
+      tab.close();
+    });
+
+    it('isn’t the account of a question answered meanwhile', async () => {
+      const writing = Promise.withResolvers<void>();
+      const replay = replayGithub('app_e2e', { logins: LOGINS });
+      const github: TabGithub = {
+        ...replay.github,
+        rememberAccountForOwner: () => writing.promise,
+      };
+      const { tab, sent } = tabFor({ github, git: await testGit() });
+      tab.show();
+      await expect.poll(() => sent.pull?.problem?.kind).toBe('ask');
+      const chosen = tab.choose('rozed-bot');
+      const elle = replay.pollers.get('elle-kzn');
+      if (!elle) throw new Error('elle-kzn has a poller');
+      tab.actAs(elle);
+      writing.resolve();
+      await chosen;
+      expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'elle-kzn' });
+      tab.close();
+    });
+
+    it('is read as it’s next shown, while it isn’t on screen', async () => {
+      const { tab, sent, elle } = await opened();
+      tab.show();
+      await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+      tab.hide();
+      tab.actAs(elle);
+      expect(sent.pull).toMatchObject({
+        acting: { kind: 'account', login: 'elle-kzn' },
+        reading: true,
+      });
+      await expect.poll(() => elle.watches(tab.pull)).toBe(true);
+      expect(elle.open).toBeUndefined();
+      tab.show();
+      await expect.poll(() => elle.open?.equals(tab.pull)).toBe(true);
+      await expect.poll(() => sent.pull?.reading, { timeout: 20_000 }).toBeUndefined();
+      tab.close();
+    });
+
+    it('says why, as any read that fails does, when the account turns out not to see it', async () => {
+      const { tab, sent, elle } = await opened(undefined, { 'elle-kzn': hidden });
+      tab.show();
+      await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+      tab.actAs(elle);
+      await expect
+        .poll(() => sent.pull?.problem, { timeout: 20_000 })
+        .toMatchObject({ kind: 'notFound', cause: { kind: 'hidden', login: 'elle-kzn' } });
+      // Nothing it shows is the account's own.
+      expect(sent.pull?.reading).toBe(true);
+      tab.close();
+    });
+
+    it('still names the account it acted as, whose text may yet be kept, once it works out another', async () => {
+      const { github } = replayGithub('app_e2e', {
+        logins: LOGINS,
+        fetches: { 'elle-kzn': hidden },
+      });
+      const git = await testGit();
+      const { tab, sent } = tabFor({ github, git, login: 'elle-kzn' });
+      tab.show();
+      await expect.poll(() => sent.pull?.problem?.kind).toBe('notFound');
+      expect(tab.info().acted).toBeUndefined();
+      // An account was added, and elle-kzn can't see it: it acts as the one that can.
+      tab.accountAdded();
+      await expect.poll(() => tab.info().acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+      expect(tab.info().acted).toEqual(['elle-kzn']);
+      tab.close();
+    });
   });
 
   describe('opened as nobody, of a pull request nobody can see without signing in', () => {
@@ -1018,6 +1295,7 @@ describe('working out the account while GitHub doesn’t answer', () => {
       git: noGit,
       publish: sent.publish,
       keep: () => undefined,
+      acting: () => [],
       log: () => undefined,
     });
     return { tab, sent };

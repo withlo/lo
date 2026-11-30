@@ -98,6 +98,12 @@ export interface ConversionOptions {
    * is refused. None without it.
    */
   held?: (repo: RepoRef, prs: readonly number[]) => readonly number[];
+  /**
+   * Begins a run of changes to `repo` as `login`, asked for in tab `tab`, under way until the
+   * function it returns is called. Throws an `IpcError` (`account`) once the tab acts as another
+   * account. Without it, nothing keeps them.
+   */
+  begin?: (tab: string, login: string, repo: RepoRef) => () => void;
   log(line: string): void;
   /** The time, in milliseconds since the Unix epoch. */
   now?: () => number;
@@ -137,6 +143,8 @@ interface Run extends Kept {
   stopping: boolean;
   /** Whether putting back may be asked for again: it stopped before it was over. */
   again: boolean;
+  /** Ends what keeps its account from being switched, while changes are sent. */
+  over: (() => void) | undefined;
 }
 
 /** What sending a change came to. */
@@ -275,9 +283,11 @@ export class Conversions {
     // A merge that started since the plan was made: the plan waits for it to finish.
     const merging = this.#held(kept.repo, kept.plan.path);
     if (merging.length > 0) throw new IpcError('busy', OWN.merging(merging));
+    const over = this.#options.begin?.(kept.tab, kept.poller.login, kept.repo);
     this.#kept.delete(key);
     const run: Run = {
       ...kept,
+      over,
       version: 0,
       phase: 'running',
       changes: kept.plan.steps.map((step) => ({
@@ -334,6 +344,7 @@ export class Conversions {
     const merging = this.#held(run.repo, run.plan.path);
     if (merging.length > 0) throw new IpcError('busy', OWN.merging(merging));
     if (!putBackOf(run).some(toDo)) throw new IpcError('gone', STACK_CHANGED);
+    run.over = this.#options.begin?.(run.tab, run.poller.login, run.repo);
     run.phase = 'puttingBack';
     run.controller = new AbortController();
     run.stopping = false;
@@ -584,6 +595,8 @@ export class Conversions {
     run.stopping = false;
     run.waitingUntil = undefined;
     if (this.#busy.get(run.repo.key) === run) this.#busy.delete(run.repo.key);
+    run.over?.();
+    run.over = undefined;
     if ([...run.changes, ...run.putBack].some((row) => SENT.includes(row.status))) {
       this.#changedAt.set(run.repo.key, this.#now());
     }

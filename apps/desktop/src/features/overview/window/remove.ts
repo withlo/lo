@@ -11,7 +11,7 @@ import { createStore } from 'zustand/vanilla';
 import { IpcError } from '../../../ipc/contract.ts';
 import type { EditBase, EditOutcome, TermNow } from '../contract.ts';
 import type { DraftRead } from '../jobs.ts';
-import { accountOf, changeable, failedOf } from './edit.ts';
+import { accountOf, changeable, editor, failedOf } from './edit.ts';
 import { termsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import type { RepoName } from './terms.ts';
@@ -65,7 +65,13 @@ export const deleteStore = createStore<{ open: DeleteOpen | undefined }>()(() =>
 
 /** What Delete term asks of main, and of the background process. */
 export interface DeleteCalls {
-  remove(input: { id: string; key: string; term: string; base: EditBase }): Promise<EditOutcome>;
+  remove(input: {
+    id: string;
+    as: string;
+    key: string;
+    term: string;
+    base: EditBase;
+  }): Promise<EditOutcome>;
   check(input: { id: string; commit: string }): Promise<EditOutcome>;
   draft(input: { term: string; definition: string; aliases: string[] }): Promise<DraftRead>;
 }
@@ -152,6 +158,7 @@ export async function confirmDelete(): Promise<void> {
   try {
     outcome = await calls.remove({
       id: open.tab,
+      as: editor(open.login),
       key: open.key,
       term: open.term,
       base: open.base,

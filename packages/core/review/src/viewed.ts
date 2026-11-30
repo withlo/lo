@@ -239,6 +239,8 @@ export function writeFailed(
       return `${login}’s sign-in can’t be read from ${who.keychain}.`;
     case 'notFound':
       return `${login} can’t see this pull request.`;
+    case 'notSent':
+      return detail.message;
     case 'graphql': {
       const typed = (type: string): boolean =>
         detail.errors.some((graphqlError) => graphqlError.type === type);

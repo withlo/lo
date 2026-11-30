@@ -71,6 +71,11 @@ export interface PullBody {
   etag: string | undefined;
 }
 
+/** Pull request `pull`'s GraphQL node ID, which a mutation names it by. */
+export function pullNodeId(client: GithubClient, pull: PullRef): Promise<string> {
+  return client.get(pull.restPath(), (json) => new Fields(json, 'pull').text('node_id'));
+}
+
 /** GitHub's answer for a pull request, read for its description: empty when it has none. */
 export function readPullBody(json: unknown): string {
   return new Fields(json, 'pull').maybeText('body') ?? '';

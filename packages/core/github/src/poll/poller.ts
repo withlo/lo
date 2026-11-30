@@ -65,7 +65,7 @@ import {
   type PullRequestCheck,
 } from '../queries.ts';
 import { RateLimits } from '../rate-limit.ts';
-import { PullRef, RepoRef, type Target } from '../refs.ts';
+import { PullRef, RepoRef, targetRepo, type Target } from '../refs.ts';
 import type { CommentId, ReviewWrite, ReviewWriteRefusal, Sent } from '../review-writes.ts';
 import { readPullRequestSidebar, type PullRequestSidebar } from '../sidebar.ts';
 import { readStackLayers, type StackLayerList } from '../stack-layers.ts';
@@ -290,6 +290,23 @@ export interface WriteOptions<T> {
    * write answers what it did, even when making or sending the follow-up throws.
    */
   followUp?: ((answer: T) => ((client: GithubClient) => Promise<unknown>) | undefined) | undefined;
+  /** The repository it changes, for a write that makes none of what Lo knows about a target due again. */
+  repo?: RepoRef | undefined;
+}
+
+/**
+ * Who decides whether an account's writes and uploads to a repository may go now, such as whoever
+ * keeps which account is on screen. Each is told of as it's asked for and as it's over, and asked
+ * about again right before it's sent.
+ */
+export interface WriteGuard {
+  /**
+   * A write to `repos` was asked for, as `login`: it's on its way until the function returned is
+   * called. Throws, and it's never sent, where it can't be begun.
+   */
+  began(login: string, repos: readonly RepoRef[]): () => void;
+  /** Throws, so a write to `repos` as `login` isn't sent, where it may not go now. */
+  check(login: string, repos: readonly RepoRef[]): void;
 }
 
 /**
@@ -338,6 +355,8 @@ export interface PollerOptions {
   seen?:
     | ((login: string, pull: PullRef, heads: readonly string[], at: number) => Promise<void>)
     | undefined;
+  /** Decides whether each write and upload may go. Without it, every one may. */
+  guard?: WriteGuard | undefined;
   /** Where the poller says what it did that's worth a line in a log. */
   log?: ((message: string) => void) | undefined;
 }
@@ -708,7 +727,17 @@ function behind(result: Settled<unknown>): GithubErrorDetail | undefined {
 export function answered(result: Settled<unknown>): boolean {
   if (!result.ok && !(result.error instanceof GithubError)) return false;
   const kind = behind(result)?.kind;
-  return kind !== 'network' && kind !== 'refusedUrl' && kind !== 'tokenUnavailable';
+  return (
+    kind !== 'network' && kind !== 'refusedUrl' && kind !== 'tokenUnavailable' && kind !== 'notSent'
+  );
+}
+
+/** The repositories of `targets`, and `repo`, each once. */
+function reposOf(targets: readonly Target[], repo: RepoRef | undefined): RepoRef[] {
+  const repos = new Map<string, RepoRef>();
+  for (const each of targets) repos.set(targetRepo(each).key, targetRepo(each));
+  if (repo) repos.set(repo.key, repo);
+  return [...repos.values()];
 }
 
 /** Whether a write's answer is a refusal, Lo's or GitHub's, rather than what the write made. */
@@ -780,6 +809,7 @@ export class Poller {
   readonly #queue: RequestQueue;
   readonly #lookUpMerged: LookUpMerged | undefined;
   readonly #seen: PollerOptions['seen'];
+  readonly #guard: WriteGuard | undefined;
   readonly #log: (message: string) => void;
   #presence: Presence = 'front';
   #open: PullRef | undefined;
@@ -855,6 +885,7 @@ export class Poller {
     );
     this.#lookUpMerged = options.lookUpMerged;
     this.#seen = options.seen;
+    this.#guard = options.guard;
     this.#log = options.log ?? (() => {});
     // An account that signs in again resumes polling.
     this.#unsubscribe = this.#accounts.onChange(() => {
@@ -1424,6 +1455,16 @@ export class Poller {
   }
 
   /**
+   * What decides `pull`'s merge, read once, in the account's queue, whether or not the poller watches
+   * `pull`: it keeps its reads only for pull requests in tabs, and runs them only for the one on
+   * screen, so what must hear of any other, such as a write's lost answer, asks here. `known`, read
+   * before, makes rules that didn't change free.
+   */
+  mergeFactsOnce(pull: PullRef, known?: MergeFacts, signal?: AbortSignal): Promise<MergeFacts> {
+    return this.readOnce((client) => readMergeFacts(client, pull, this.#login, known), signal);
+  }
+
+  /**
    * Reads what decides `pull`'s merge again at its next turn, as when the merge panel won't act on
    * a read GitHub left part of, or one that's old. A read that keeps failing still waits as long as
    * its failures say: asking again doesn't make GitHub answer sooner.
@@ -1722,7 +1763,8 @@ export class Poller {
    *
    * Never sent again by Lo itself: one that failed may still have been done
    * ({@link GithubError.mayHavePosted}). Nothing stops it once it's sent, so closing what asked for
-   * it can't cut a merge or a review off halfway.
+   * it can't cut a merge or a review off halfway. One the guard stops ({@link PollerOptions.guard}),
+   * asked for or at its turn, isn't sent, and fails with the guard's error.
    */
   write<T>(target: Target, request: (client: GithubClient) => Promise<T>): Promise<T> {
     return this.writeChanging([target], request);
@@ -1739,8 +1781,20 @@ export class Poller {
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T> = {},
   ): Promise<T> {
-    const written = this.#writeChanging(targets, request, options);
-    const finished = written.then(() => {}).finally(() => this.#writes.delete(finished));
+    const repos = reposOf(targets, options.repo);
+    let over: (() => void) | undefined;
+    try {
+      over = this.#guard?.began(this.#login, repos);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    const written = this.#writeChanging(targets, repos, request, options);
+    const finished = written
+      .then(() => {})
+      .finally(() => {
+        this.#writes.delete(finished);
+        over?.();
+      });
     this.#writes.add(finished);
     return written.then((result) => {
       if (result.ok) return result.value;
@@ -1750,6 +1804,7 @@ export class Poller {
 
   async #writeChanging<T>(
     targets: readonly Target[],
+    repos: readonly RepoRef[],
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
@@ -1779,6 +1834,8 @@ export class Poller {
           // recorded it before that request's turn ended.
           this.#takeIn(client);
           if (this.writesHeldUntil() !== undefined) return undefined;
+          // Right before it goes: nothing waits between this and the request.
+          this.#guard?.check(this.#login, repos);
           const answer = await settle(request(sending));
           // Taken in within the turn, so the write after it sees what this one's answer said.
           this.#answeredWith(client, answer);
@@ -2017,6 +2074,8 @@ export class Poller {
    * Lo to hold off writing ({@link Poller.writesHeldUntil}), it isn't sent: it's refused as
    * `paused`, when asked for and again at its turn.
    *
+   * One the guard stops ({@link PollerOptions.guard}) isn't sent either, and fails with its error.
+   *
    * Uploads go one at a time, in the order they came, in a queue of their own: a large video takes
    * minutes, and never holds the account's queue, where polls and writes go. Only the first read of
    * where `repo`'s attachments go ({@link Poller.attachmentTarget}) takes a turn there. A rate limit
@@ -2036,6 +2095,20 @@ export class Poller {
   ): Promise<string | UploadRefusal> {
     const { signal } = options;
     if (signal?.aborted) throw abandoned(signal);
+    const over = this.#guard?.began(this.#login, [repo]);
+    try {
+      return await this.#upload(repo, file, options);
+    } finally {
+      over?.();
+    }
+  }
+
+  async #upload(
+    repo: RepoRef,
+    file: PreparedAttachment,
+    options: UploadOptions,
+  ): Promise<string | UploadRefusal> {
+    const { signal } = options;
     this.#takeIn(await this.#client());
     const held = this.writesHeldUntil();
     if (held !== undefined) return { refusal: 'paused', until: held };
@@ -2047,6 +2120,7 @@ export class Poller {
       this.#takeIn(client);
       const until = this.writesHeldUntil();
       if (until !== undefined) return { refusal: 'paused', until };
+      this.#guard?.check(this.#login, [repo]);
       const result = await settle(uploadAttachment(client, target.repositoryId, file, options));
       this.#answeredWith(client, result);
       if (result.ok) return result.value;

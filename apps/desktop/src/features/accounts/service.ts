@@ -12,6 +12,7 @@ import type {
   RecentPull,
   RepoAccount,
   RepoRef,
+  Sends,
   SignedOut,
   Token,
 } from '@lo/github';
@@ -53,6 +54,9 @@ export type GithubEvent =
    */
   | { kind: 'seen'; login: string; pull: PullRef; heads: readonly string[]; at: number };
 
+/** Why nothing was sent: the tab acts as another account than the one it was asked as. */
+export const ACCOUNT_CHANGED = 'This tab’s account has changed.';
+
 /**
  * GitHub, as Lo is signed in to it: each account's client and poller, the account to open a
  * repository with, a client for public repositories, and the pull requests opened lately. Tokens
@@ -63,6 +67,8 @@ export interface GithubAccess {
   readonly urls: GitHubUrls;
   /** A client signed in as nobody, for public repositories: not polled, and never recent. */
   readonly anonymous: GithubClient;
+  /** What's being sent as each account, and who may send where. */
+  readonly sends: Sends;
   /**
    * `pull`'s files at `head` as {@link anonymous} reads them, within `limits`, for `asker`: once for
    * everyone who asks, as a poller's are ({@link Poller.pullFiles}).
@@ -90,6 +96,14 @@ export interface GithubAccess {
    * question for the user. Each account's check waits its turn in its poller's queue.
    */
   accountForRepo(repo: RepoRef): Promise<RepoAccount>;
+  /**
+   * `repo` as GitHub names it now, read as `login` in its poller's queue, as something someone waits
+   * on. Throws GitHub's error for an account that can't see it, or was refused or signed out, and
+   * `tokenUnavailable` for one whose token can't be read just now.
+   */
+  repoAs(login: string, repo: RepoRef): Promise<RepoRef>;
+  /** The account remembered for one repository, over its owner's, if any is. */
+  rememberedForRepo(repo: RepoRef): Promise<string | undefined>;
   /** Remembers the account to open an owner's repositories with. */
   rememberAccountForOwner(owner: string, login: string): Promise<void>;
   /** Remembers the account to open one repository with, over its owner's. */

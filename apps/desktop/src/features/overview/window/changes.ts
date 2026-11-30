@@ -20,7 +20,7 @@ import { notify } from '../../../window/commands/notices.tsx';
 import { activeTab, tabHolding } from '../../tab/window/shared.ts';
 import type { EditOutcome, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
-import { accountOf, editRefusal, failedOf } from './edit.ts';
+import { accountOf, editor, editRefusal, failedOf } from './edit.ts';
 import { termsTab, type TermsTab } from './here.ts';
 import { main } from './main.ts';
 import { storedTerm, terms, type RepoName } from './terms.ts';
@@ -81,6 +81,7 @@ export const changeFailures = createStore<{ at: ReadonlyMap<string, ChangeFailur
 export interface ChangeCalls {
   change(input: {
     id: string;
+    as: string;
     key: string;
     term: string;
     change: TermChange;
@@ -274,7 +275,7 @@ export function cancelUnlock(): void {
 
 /** Sends `change` to the term `asked` names, and takes what came. */
 async function send(asked: Asked, change: TermChange): Promise<void> {
-  const { tab, key, term } = asked;
+  const { tab, key, term, login } = asked;
   if (workingOn(tab, key)) return;
   setFailure(tab, key, undefined);
   setWorking(tab, key, {
@@ -284,7 +285,7 @@ async function send(asked: Asked, change: TermChange): Promise<void> {
   });
   let outcome: EditOutcome;
   try {
-    outcome = await calls.change({ id: tab, key, term, change });
+    outcome = await calls.change({ id: tab, as: editor(login), key, term, change });
   } catch (error) {
     console.error(`Lo couldn’t ${change.kind} the term:`, error);
     outcome = {

@@ -5,12 +5,18 @@
 // the merge itself, is "Checking…" until main says the merge is pending again. Refused, or only a
 // read, it's the control's own again as the answer comes.
 
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
 import type { Confirmed, JobView } from '../contract.ts';
 import { askAgain, checking, heardJob, turnOffAutoMerge, turningOff } from './merging.ts';
 import { merging, pullKey } from './store.ts';
+
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  pullOf: () => ({ acting: { kind: 'account', login: 'rozed-bot' } }),
+}));
 
 const HEAD = 'a'.repeat(40);
 const TAB = { id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 225 };

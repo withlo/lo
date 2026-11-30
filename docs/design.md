@@ -214,7 +214,9 @@ and the whole-file view.
   requests and code owner teams) and `workflow` (GitHub refuses to merge a PR that changes
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
-  per owner and remembers the answer.
+  per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
+  account they act as, as long as that one can see it. Where two tabs ask, and the second is
+  answered otherwise than the first, it asks again, of the first's account.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -1209,7 +1211,13 @@ and shows why. Your approval stays.
   another tab is on screen: "Lo turned off auto-merge: mira-chen pushed r4 2 min ago after you
   approved r3." The banner offers the merge panel. The watch ends when the PR merges or closes, when
   auto-merge stops being the one Lo turned on, when GitHub refused to turn it on, and when the base
-  branch wants a new approval after a push, so a push can't merge with yours.
+  branch wants a new approval after a push, so a push can't merge with yours. It also ends, and Lo
+  says so, once GitHub refuses the PR to the account that turned it on at two of those reads in a
+  row. Lo tries again after a restart, and once you dismissed the banner, says the same again only
+  after it could watch in between. That banner also goes when the PR merges or closes; one about a
+  push stays, put in the past, since it may be the only word of a push that merged with your
+  approval. Any of them goes once another watch of the PR starts, and once auto-merge reads as off
+  with the PR open and not in the queue.
 
 ### Stacks
 
@@ -1467,8 +1475,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **A lost answer.** When Lo can't tell whether a merge, queue entry, auto-merge change or removal
   went, it says so ("Lo can’t tell whether #4821 merged."), and reads the PR or the queue again to
   find out. No other merge write goes to that PR until a read made since shows how it ended. "Ask
-  GitHub again" is that read, and Lo never sends the write again by itself. A merge GitHub took ends
-  whether or not Lo is open, and after a restart the PR's own read shows how.
+  GitHub again" is that read, and Lo never sends the write again by itself. Where GitHub no longer
+  shows the PR to the account that sent it, or that account was signed out, Lo asks no more and says
+  why, and the next merge as another account reads the PR first. A merge GitHub took ends whether or
+  not Lo is open, and after a restart the PR's own read shows how.
 - **Too much to read.** With over 1,000 checks on a head, or over 1,000 open PRs in the repo, Lo
   can't tell what it needs to merge safely. It says so and sends you to GitHub.
 - **A push after approval.** When Lo can't turn auto-merge off after one, its banner says so and

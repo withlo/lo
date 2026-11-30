@@ -85,6 +85,11 @@ function actionOf(tab: PullTab, job: JobView): BannerAction {
       onClick: () => void askAgain(job.key),
     };
   }
+  return panelAction(tab);
+}
+
+/** A banner's button that opens `tab`'s merge panel, which says how its merge stands. */
+export function panelAction(tab: PullTab): BannerAction {
   return {
     label: 'Merge panel',
     keys: keyOf('merge.panel'),

@@ -1,6 +1,7 @@
 // Each view's review threads and your pending review, in main: read through the account's poller,
 // which keeps them, once the view has been on screen, and followed as the poller reads them again,
-// as the revisions follow the push history. A first read that can't be answered, because GitHub
+// as the revisions follow the push history. Switched to another account, a view keeps the threads
+// it has until that account's are read, without what was the old account's own. A first read that can't be answered, because GitHub
 // can't be reached, the account is signed out or the rate limit holds every read, fails with why,
 // so the window isn't left waiting for it. The poller reads them again only for the pull request
 // on screen, so a hidden view keeps what it had and catches up once it's shown. A view that acts as
@@ -72,6 +73,8 @@ interface Followed {
   reviewRead: PendingReviewRead | undefined;
   threads: ThreadsView;
   review: ReviewView;
+  /** Whether `threads` are still those another account read, which the view acted as before. */
+  carried: boolean;
 }
 
 function describe(error: unknown): string {
@@ -167,6 +170,21 @@ export function reviewRow(read: PendingReviewRead): PendingReviewRow {
   };
 }
 
+/**
+ * `threads` without what was the account's own that read them: its pending comments, and what it
+ * could do to them.
+ */
+function withoutYours(threads: readonly ThreadRow[]): ThreadRow[] {
+  return threads.flatMap((thread) => {
+    const comments = thread.comments
+      .filter((comment) => comment.state !== 'PENDING')
+      .map((comment) => ({ ...comment, viewerCanUpdate: false, viewerCanDelete: false }));
+    if (comments.length === 0) return [];
+    const none = { viewerCanReply: false, viewerCanResolve: false, viewerCanUnresolve: false };
+    return [{ ...thread, ...none, comments }];
+  });
+}
+
 export class ThreadReads {
   readonly #options: ThreadReadsOptions;
   readonly #views = new Map<string, Followed>();
@@ -177,8 +195,9 @@ export class ThreadReads {
   }
 
   /**
-   * Follows view `id` as it is now: a new pull request or account starts it afresh, and once it's
-   * on screen with the head GitHub gave, its reads are asked for. A closed view is let go.
+   * Follows view `id` as it is now: a new pull request or account starts it afresh, keeping the
+   * threads of one switched to another account, and once it's on screen with the head GitHub gave,
+   * its reads are asked for. A closed view is let go.
    */
   follow(id: string): void {
     if (this.#stopped) return;
@@ -197,8 +216,12 @@ export class ThreadReads {
       !sameLogin(followed.login, login) ||
       followed.run !== run
     ) {
-      followed?.stop?.();
+      const before = followed;
+      before?.stop?.();
       followed = this.#fresh(id, pull, login, run);
+      if (before && login !== undefined && before.pull.key === pull.key && before.run === run) {
+        this.#carry(before, followed);
+      }
       this.#views.set(id, followed);
       this.#sendThreads(followed);
       this.#sendReview(followed);
@@ -284,7 +307,22 @@ export class ThreadReads {
         problem: null,
       },
       review: { id, review: { kind: 'loading' } },
+      carried: false,
     };
+  }
+
+  /** Keeps in `followed` the threads read `before` it, as another account. */
+  #carry(before: Followed, followed: Followed): void {
+    if (before.login === undefined || before.threads.status !== 'ready') return;
+    const { threads, missing, compared } = before.threads;
+    followed.threads = {
+      ...followed.threads,
+      status: 'ready',
+      threads: withoutYours(threads),
+      missing,
+      compared,
+    };
+    followed.carried = true;
   }
 
   #drop(id: string): void {
@@ -382,6 +420,7 @@ export class ThreadReads {
   #takeThreads(followed: Followed, list: ReviewThreadList): void {
     if (followed.threadsRead === list) return;
     followed.threadsRead = list;
+    followed.carried = false;
     followed.threads = {
       ...followed.threads,
       status: 'ready',
@@ -402,6 +441,8 @@ export class ThreadReads {
 
   #fail(followed: Followed, problem: string): void {
     this.#options.log(`${followed.pull.toString()}: ${problem}`);
+    // What was read before stays, as another account: it's only not current.
+    if (followed.carried) return;
     followed.threads = {
       ...followed.threads,
       status: 'failed',

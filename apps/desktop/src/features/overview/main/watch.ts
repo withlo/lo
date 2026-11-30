@@ -55,7 +55,15 @@ import {
 import { entryAt, isReadable } from './listing.ts';
 import type { Blobs } from './blobs.ts';
 import { codeAccess, CodeReading } from './code.ts';
-import { fetchBlob, isGone, readByline, readOverview, sizeOnly, type Github } from './fetch.ts';
+import {
+  askerOf,
+  fetchBlob,
+  isGone,
+  readByline,
+  readOverview,
+  sizeOnly,
+  type Github,
+} from './fetch.ts';
 import { problemOf, retryWait } from './problems.ts';
 import type { PullKey, SavedRefs } from './saved.ts';
 import { SinceReads } from './since.ts';
@@ -217,7 +225,14 @@ export class OverviewTab {
       this.#takeSaved();
       moved = pull !== undefined;
     }
+    const switched = this.#acting !== undefined && askerOf(this.#acting) !== askerOf(info.acting);
     this.#acting = info.acting;
+    if (switched) {
+      // Read again as the account it acts as now: a failure of the last one's says nothing of it.
+      this.#readOnce = false;
+      this.#failures = 0;
+      this.#problem = undefined;
+    }
     if (info.acting) for (const resolve of this.#actingWaiters.splice(0)) resolve();
     const code = codeAccess(info.local);
     const access = code !== this.#code;
@@ -238,10 +253,11 @@ export class OverviewTab {
     this.#onScreen = onScreen;
     this.#foreground = foreground;
     if (!onScreen) this.#stopTimer();
-    else if (shown || moved) this.#read(!moved);
+    else if (shown || moved || switched) this.#read(!moved);
     else this.#schedule();
     // The tab changes often, as its local copy is fetched: only what this says is sent.
-    if (pull === undefined || moved || access || said !== info.acting?.kind) this.#publish();
+    const told = said === info.acting?.kind && !switched;
+    if (pull === undefined || moved || access || !told) this.#publish();
   }
 
   /**
@@ -524,7 +540,8 @@ export class OverviewTab {
       if (acting.kind === 'anonymous') this.#readOnce = true;
       return true;
     } catch (error) {
-      if (this.#closed) return false;
+      // One that failed as an account the tab no longer acts as says nothing of the one it does.
+      if (this.#closed || askerOf(this.#acting) !== askerOf(acting)) return false;
       this.#options.log(`reading ${this.#ref(pull)}: ${describe(error)}`);
       const now = this.#now();
       const before = this.#problem;

@@ -100,6 +100,11 @@ export type GithubErrorDetail =
    * signed in; trying again later may work.
    */
   | { kind: 'tokenUnavailable'; message: string }
+  /**
+   * A write Lo didn't send: its repository's account was switched, or was being switched, so it
+   * would have gone as an account other than the one on screen.
+   */
+  | { kind: 'notSent'; message: string }
   /** The answer wasn't what Lo expected. */
   | { kind: 'decode'; message: string };
 
@@ -220,6 +225,22 @@ export class GithubError extends Error {
     if (detail.kind === 'rateLimited') return true;
     if (detail.kind === 'api') return detail.status >= 500 || detail.status === 429;
     return this.isRetryable();
+  }
+
+  /**
+   * For a read: whether GitHub refused it since the account can't see what it asked for, or isn't
+   * let: asking again as it is no use until someone gives it access. A refused token isn't: signing
+   * in again fixes that ({@link GithubError.isUnauthorized}).
+   */
+  refusesAccess(): boolean {
+    const { detail } = this;
+    if (detail.kind === 'api') return detail.status === 403;
+    if (detail.kind === 'graphql') return detail.errors.some(({ type }) => type === 'FORBIDDEN');
+    return (
+      detail.kind === 'notFound' ||
+      detail.kind === 'ssoRequired' ||
+      detail.kind === 'oauthAppRestricted'
+    );
   }
 
   /**
@@ -375,6 +396,7 @@ function describe(detail: GithubErrorDetail): string {
     case 'ssoRequired':
     case 'oauthAppRestricted':
     case 'notFound':
+    case 'notSent':
       return detail.message;
     default:
       throw new Error(`a GitHub error Lo doesn't know: ${JSON.stringify(detail satisfies never)}`);
@@ -401,6 +423,7 @@ function saidOf(detail: GithubErrorDetail): string {
     case 'notFound':
     case 'network':
     case 'tokenUnavailable':
+    case 'notSent':
       return detail.message === '' ? describe(detail) : detail.message;
     case 'inconsistent':
     case 'refusedUrl':
@@ -527,6 +550,7 @@ export function causeOf(error: unknown, context: CauseContext = {}): GithubCause
     case 'decode':
       return { kind: 'github' };
     case 'refusedUrl':
+    case 'notSent':
       return { kind: 'unknown' };
     default:
       // GitHub may fail in a way Lo doesn't know yet: its words say it, behind Details.

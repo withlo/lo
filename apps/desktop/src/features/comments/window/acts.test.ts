@@ -608,6 +608,7 @@ function deleting(stands: ActRow['stands']): ActRow {
 function deleteOnPull(): Promise<void> {
   setAsking({
     tab: TAB,
+    as: 'rozed-bot',
     thread: null,
     comment: 'IC_1',
     body: 'Ship it.',

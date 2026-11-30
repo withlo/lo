@@ -8,6 +8,7 @@
 import { z } from 'zod';
 
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { BODY_LIMIT, type PendingReviewRow } from '../comments/contract.ts';
 import { tabId } from '../tab/contract.ts';
 
@@ -157,22 +158,28 @@ export const contract = defineContract('review', {
      */
     dialog: { input: z.strictObject({ id: tabId }), reply: reply<DialogView>() },
     /**
-     * Keeps `text` as the summary on view `id`'s pull request, for its account: blank text removes
-     * it. Fails as `missing` for no such view, and as `refused` for one that can't submit.
+     * Keeps `text` as the summary on view `id`'s pull request, for the account that wrote it, `as`,
+     * which the view acts as, or did: blank text removes it. Fails as `missing` for no such view,
+     * and as `refused` for one that can't submit.
      */
     draft: {
-      input: z.strictObject({ id: tabId, text: z.string().max(BODY_LIMIT) }),
+      input: z.strictObject({ id: tabId, as: account, text: z.string().max(BODY_LIMIT) }),
       reply: reply<void>(),
     },
     /**
-     * Submits your review of view `id`'s pull request, as its account: your pending review with
+     * Submits your review of view `id`'s pull request, as its account, `as`: your pending review with
      * `event` and `body` as its summary, or a review with no comments. The summary is kept until
      * GitHub takes it. It goes once the last write to the pull request has its answer, and is never
      * sent again by itself: once GitHub's answer is lost, it's refused until Lo knows it wasn't
-     * submitted.
+     * submitted. Refused as `account`, and nothing is sent, once the view acts as another account.
      */
     submit: {
-      input: z.strictObject({ id: tabId, event: reviewEvent, body: z.string().max(BODY_LIMIT) }),
+      input: z.strictObject({
+        id: tabId,
+        as: account,
+        event: reviewEvent,
+        body: z.string().max(BODY_LIMIT),
+      }),
       reply: reply<SubmitOutcome>(),
     },
     /**

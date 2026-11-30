@@ -99,10 +99,10 @@ export default defineFeature(contract, {
   handlers: {
     async look({ text }, { use }) {
       // Checked as a push is, so the window gets nothing but what the contract says.
-      return preview.parse(await look(text, use(github)));
+      return preview.parse(await look(text, { github: use(github), tabs: use(tabs) }));
     },
-    async open({ text, login }, context) {
-      return opened.parse(await link(text, linkOptions(context, false), { login }));
+    async open({ text, login, remember }, context) {
+      return opened.parse(await link(text, linkOptions(context, false), { login, remember }));
     },
     async clipboard() {
       return pullLinkIn(await clipboard.readText());

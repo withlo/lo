@@ -29,6 +29,7 @@ beforeAll(() => {
 function render(body: string, changes: Partial<DeleteAsking> = {}): HTMLElement {
   asked.now = {
     tab: { kind: 'pull', id: 'v0', owner: 'rozed-dev', repo: 'e2e', number: 94 },
+    as: 'rozed-bot',
     thread: 'T1',
     comment: 'C1',
     body,

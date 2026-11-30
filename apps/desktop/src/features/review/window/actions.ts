@@ -53,12 +53,15 @@ export const UPLOADING = 'A file is still uploading';
 class SummaryBox implements Attachable {
   readonly id: string;
   readonly view: string;
+  /** The account it's written as: who its view acts as. */
+  readonly login: string | undefined;
   /** The summary's editor, while the dialog shows it. */
   composer: Composer | undefined;
   #text = '';
 
   constructor(view: string) {
     this.view = view;
+    this.login = loginOf(view);
     this.id = `lo-summary-${view}`;
   }
 
@@ -74,16 +77,28 @@ class SummaryBox implements Attachable {
   rewrite(text: string): void {
     this.#text = text;
     const { dialog } = reviewStore.getState();
-    if (dialog?.view === this.view) typed(text);
-    else save(this.view, text);
+    if (dialog?.view === this.view && summaries.get(this.view) === this) typed(text);
+    else save(this.view, this.login, text);
   }
+}
+
+/** The login view `view` writes as, if it writes as anyone. */
+function loginOf(view: string): string | undefined {
+  const acting = pullOf(view)?.acting;
+  return acting?.kind === 'account' ? acting.login : undefined;
 }
 
 const summaries = new Map<string, SummaryBox>();
 
-/** View `view`'s summary, as a comment box files are attached to. */
+/** View `view`'s summary, as a comment box files are attached to: each account has its own. */
 export function summaryBox(view: string): SummaryBox {
   let box = summaries.get(view);
+  const login = loginOf(view);
+  // Signed out for now, the view's account still has its summary.
+  if (box && login !== undefined && box.login !== login) {
+    endUploads(box);
+    box = undefined;
+  }
   if (!box) {
     box = new SummaryBox(view);
     summaries.set(view, box);
@@ -186,12 +201,14 @@ export function readAgain(): void {
   readDialog(dialog.view);
 }
 
-let saving: { view: string; timer: ReturnType<typeof setTimeout> } | undefined;
+let saving:
+  { view: string; as: string | undefined; timer: ReturnType<typeof setTimeout> } | undefined;
 
-/** Saves the summary on view `view` now. */
-function save(view: string, text: string): void {
+/** Saves the summary on view `view` of `as`, which wrote it, now. */
+function save(view: string, as: string | undefined, text: string): void {
+  if (as === undefined) return;
   main()
-    .draft({ id: view, text })
+    .draft({ id: view, as, text })
     .catch((error: unknown) => console.error("Lo couldn't save the review's summary:", error));
 }
 
@@ -200,14 +217,16 @@ export function typed(text: string): void {
   const { dialog } = reviewStore.getState();
   if (!dialog) return;
   const { view } = dialog;
+  const as = dialog.read?.login ?? loginOf(view);
   summaryBox(view).heard(text);
   changeDialog(view, { text, refusal: undefined });
   if (saving) clearTimeout(saving.timer);
   saving = {
     view,
+    as,
     timer: setTimeout(() => {
       saving = undefined;
-      save(view, text);
+      save(view, as, text);
     }, SAVE_AFTER),
   };
 }
@@ -216,10 +235,10 @@ export function typed(text: string): void {
 export function saveNow(): void {
   if (!saving) return;
   clearTimeout(saving.timer);
-  const { view } = saving;
+  const { view, as } = saving;
   saving = undefined;
   const { dialog } = reviewStore.getState();
-  if (dialog?.view === view) save(view, dialog.text);
+  if (dialog?.view === view) save(view, as, dialog.text);
 }
 
 /** Closes the dialog, keeping its summary. */
@@ -325,7 +344,7 @@ export async function submit(): Promise<void> {
   const asked = answers.ask(view);
   let answeredYet = false;
   try {
-    const outcome = await main().submit({ id: view, event, body: text });
+    const outcome = await main().submit({ id: view, as: dialog.read.login, event, body: text });
     answeredYet = true;
     // What main said of it before its answer, coming after, changes nothing: from the answer on,
     // it stands as main said with it, which may come later.

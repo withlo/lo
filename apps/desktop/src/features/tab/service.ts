@@ -1,4 +1,5 @@
 import type { Repo } from '@lo/git';
+import { sameLogin, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
 import type {
@@ -25,6 +26,11 @@ export interface PullTabInfo {
   readonly number: number;
   /** Who it acts as on GitHub, once that's worked out. */
   readonly acting: Acting | undefined;
+  /**
+   * The accounts it acted as before this one, while it's been open, as before it was switched to it:
+   * what was typed as one of them may still come to be kept.
+   */
+  readonly acted?: readonly string[] | undefined;
   /**
    * Where the pull request's head is, once GitHub has said: `fork` names the fork it's in, or is
    * `null` when it's in the pull request's own repository, or in a fork GitHub no longer has;
@@ -101,12 +107,18 @@ export interface TabService {
    * request already open, by any name it's known by, shows the tab it opened in, at its layer; else
    * one a tab's stack holds ({@link TabService.setLayers}) shows the first such tab, at that layer.
    * Settings when it's open shows its tab. A new pull request's tab acts as `as.login` when given,
-   * an account that can see its repository, and otherwise works out its account itself. A
-   * repository's merge queues open in one tab for each repository and account, which shows the
-   * branch asked for: the tab open for them shows it, else a new one does. A repository's glossary
-   * opens the same way, one tab for each repository and account.
+   * an account that can see its repository, and the one its open tabs act as, where one does
+   * ({@link accountOfTabs}); and otherwise works out its account itself. A repository's merge queues
+   * open in one tab for each repository and account, which shows the branch asked for: the tab open
+   * for them shows it, else a new one does. A repository's glossary opens the same way, one tab for
+   * each repository and account.
    */
   open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
+  /**
+   * The accounts the open tabs of `repo` act as, by any name they know it by: its pull requests', its
+   * merge queues' and its glossary's, the tab's on screen first.
+   */
+  readonly acting: (repo: RepoRef) => string[];
   /**
    * Keeps the stack the pull request's tab of view `id` holds, `undefined` once it holds none, so a
    * link to any of its layers shows that tab, at that layer, and the window's title says where in
@@ -154,6 +166,15 @@ export interface TabService {
    */
   drawn(id: string, head: string): void;
   /**
+   * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
+   * way until the function returned is called, and the tab's repository's account can't be switched
+   * meanwhile. Throws, and nothing may be sent, unless the tab acts as `login` now: what's asked to
+   * be sent names the account the window showed as it was asked.
+   */
+  begin(id: string, login: string): () => void;
+  /** Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does. */
+  sending<T>(id: string, login: string, send: () => T | Promise<T>): Promise<T>;
+  /**
    * Calls `refresher` each time the reader asks to read what a tab shows from GitHub again, with
    * the tab's id, or a pull request's tab's view on screen's, and the middle views on screen, until
    * the returned function is called. A feature that shows a part of a tab reads its part again,
@@ -164,6 +185,24 @@ export interface TabService {
     refresher: (id: string, front: readonly FrontView[]) => Promise<unknown> | undefined,
     shows?: readonly FrontView[],
   ): () => void;
+}
+
+/**
+ * The account a new tab of `repo` acts as because its open tabs do, so that all of them act as one:
+ * of those they act as now ({@link TabService.acting}), the first that can see it, as GitHub said in
+ * `found`, with the name it gives it; or that they've come to act as since `before`, when GitHub was
+ * asked, as a switch may have come meanwhile. Nothing when there's none, such as once the one they
+ * act as was signed out: whichever account can see the repository opens it then.
+ */
+export function accountOfTabs(
+  acting: TabService['acting'],
+  repo: RepoRef,
+  before: readonly string[],
+  found: { readonly repo: RepoRef; readonly visible: readonly string[] },
+): string | undefined {
+  const sees = (login: string) => found.visible.some((each) => sameLogin(each, login));
+  const did = (login: string) => before.some((each) => sameLogin(each, login));
+  return acting(repo).find((login) => sees(login) || !did(login)) ?? acting(found.repo).find(sees);
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

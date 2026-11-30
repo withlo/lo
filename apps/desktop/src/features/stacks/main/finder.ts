@@ -167,6 +167,23 @@ interface Followed {
   offered: { readonly offer: Offer; readonly start: LayerStart | undefined } | undefined;
   /** Which offer its stack's tree makes, or will once its layers are read, dismissed or not. */
   callout: CalloutKind | undefined;
+  /**
+   * The stack it showed as another account, which its tab acted as before, until this one's is
+   * read: without that account's viewed counts, and offering nothing.
+   */
+  carried: ShownStack | undefined;
+}
+
+/** A stack a tab shows. */
+type ShownStack = Extract<StackView, { kind: 'stack' }>;
+
+/** `view` without what was the account's own that read it, and offering nothing. */
+function withoutYours(view: ShownStack): ShownStack {
+  const rows = view.rows.map((row) => ({
+    ...row,
+    viewed: row.viewed?.source === 'layers' ? null : row.viewed,
+  }));
+  return { ...view, rows, offered: false, callout: null };
 }
 
 /** The layers a tab asked a poller to read the state of. */
@@ -272,8 +289,18 @@ export class StackFinder {
           start: undefined,
           offered: undefined,
           callout: undefined,
+          carried: undefined,
         });
         continue;
+      }
+      if (!sameLogin(followed.tab.login ?? '', tab.login)) {
+        const before = followed.tab;
+        const switched = before.login !== undefined && tab.login !== undefined;
+        const shown = followed.state?.stack;
+        followed.carried =
+          switched && before.pull.equals(tab.pull) && shown?.kind === 'stack'
+            ? withoutYours(shown)
+            : undefined;
       }
       // Another account reads it now.
       const reader = followed.asked?.poller ?? followed.recorded.poller ?? followed.overviews;
@@ -607,7 +634,15 @@ export class StackFinder {
           : out.view;
       followed.callout = out.callout;
       const offered = this.#offered(tab, view, out.callout, plan?.offer ?? null);
-      const state: StackState = { id: tab.id, stack: offered.view, offer: offered.offer };
+      // Switched to another account, its stack stays until that account's is read, its layers' state
+      // and those that landed too.
+      const whole = layers !== undefined || out.ids.length === 0;
+      if (forest && whole && !(wanted && this.#unread(poller, tab.pull, landed))) {
+        followed.carried = undefined;
+      }
+      const state: StackState = followed.carried
+        ? { id: tab.id, stack: followed.carried, offer: null }
+        : { id: tab.id, stack: offered.view, offer: offered.offer };
       const sent = JSON.stringify(state);
       followed.state = state;
       if (sent !== followed.sent) {
@@ -841,6 +876,15 @@ export class StackFinder {
       ...forest.list.pullRequests.map(({ headRefName }) => headRefName),
     ]);
     return moves.some(({ from }) => !there.has(from) && !isTrunk(forest.decides, from));
+  }
+
+  /** Whether `poller` hasn't read what GitHub keeps of `pull`'s stack, `landed`, nor failed to. */
+  #unread(poller: FinderPoller, pull: PullRef, landed: Landed | undefined): boolean {
+    return (
+      landed?.pulls.some(({ number }) => number === pull.number) !== true &&
+      poller.cachedRead(pull, STACK_RECORD) === undefined &&
+      poller.readRetryAt(pull, STACK_RECORD) === undefined
+    );
   }
 
   /** What was read of tab `followed`'s stack, which it needs as `wanted` says, for its view. */

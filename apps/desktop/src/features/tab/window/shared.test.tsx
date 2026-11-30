@@ -15,6 +15,7 @@ import {
   focusNowhereFor,
   middleShown,
   onClosed,
+  onPullView,
   openedOn,
   pullOf,
   setViewsShown,
@@ -72,6 +73,34 @@ describe('the tab on screen', () => {
     expect(shown.text()).toBe('fd#2212');
     act(() => showTabs({ tabs: [fd, bat], active: 'bat' }));
     expect(shown.text()).toBe('bat#7');
+  });
+});
+
+/** View `id` as main says it. */
+const viewSaid = (id: string): PullView => ({
+  id,
+  loading: false,
+  acting: null,
+  header: null,
+  connection: { kind: 'live' },
+  problem: null,
+  shown: null,
+  newer: null,
+});
+
+describe('a view of a pull request', () => {
+  it('is heard each time main says it anew, and no other', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    const heard = vi.fn<() => void>();
+    const stop = onPullView('fd', heard);
+    showPull(viewSaid('bat'));
+    expect(heard).not.toHaveBeenCalled();
+    showPull(viewSaid('fd'));
+    showPull({ ...viewSaid('fd'), loading: true });
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
+    showPull(viewSaid('fd'));
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 });
 

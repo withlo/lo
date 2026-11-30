@@ -553,7 +553,7 @@ describe('a row’s actions', () => {
     const row = () => host.querySelector('[data-key="waiting-153"]');
     act(() => void registry.run('queue.autoMerge', { kind: 'row', row: 'waiting-153' }));
     await until(() => calls('queue.autoMergeOff').length === 1);
-    expect(calls('queue.autoMergeOff')).toEqual([{ id: 'q', number: 153 }]);
+    expect(calls('queue.autoMergeOff')).toEqual([{ id: 'q', as: 'rozed-bot', number: 153 }]);
     await until(() => row()?.textContent.includes('Turning off…') === true);
     expect(buttonsIn(host, 'waiting-153')).toEqual([]);
     await act(async () => answer?.({ kind: 'autoMergeOff' }));

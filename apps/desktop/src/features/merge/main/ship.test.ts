@@ -11,6 +11,7 @@ import {
   MERGE_FACTS,
   MergeJobs,
   PullRef,
+  RepoRef,
   type Cached,
   type GithubErrorDetail,
   type MergeFacts,
@@ -21,6 +22,7 @@ import {
 } from '@lo/github';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergePlan, ShipPlan, ShipView, Together } from '../contract.ts';
@@ -81,6 +83,8 @@ interface Setup {
   goes?: Goes | ((asked: number) => Goes | Promise<Goes>);
   /** What GitHub says in a read that lands while Lo asks where #138 sits, the `at`th time. */
   landing?: { facts: MergeFacts; at: number };
+  /** Whether its repository's account is being switched: no run of writes begins. */
+  switching?: boolean;
   /** What sending the step after the approval comes to. */
   send?: (plan: MergePlan, heard: ((answer: AutoAnswer) => void) | undefined) => void;
 }
@@ -187,6 +191,8 @@ function setup(options: Setup = {}) {
   const kept: Shipped[] = [];
   const heardKept: AutoAnswer[] = [];
   const published: ShipView[] = [];
+  /** Who each run under way goes as, while it keeps its account from being switched. */
+  const under: string[] = [];
   let keys = 0;
   let asked = 0;
   const jobs = new MergeJobs({ firstWait: 1, maxWait: 1 });
@@ -217,6 +223,11 @@ function setup(options: Setup = {}) {
     method: () => 'SQUASH',
     converting: () => (converting.length > 0 ? { kind: 'running', prs: converting } : undefined),
     turns,
+    begin(login) {
+      if (options.switching) throw new Error('switching');
+      under.push(login);
+      return () => under.splice(under.indexOf(login), 1);
+    },
     merging: {
       weigh: merging.weigh.bind(merging),
       goesAs() {
@@ -279,6 +290,7 @@ function setup(options: Setup = {}) {
     kept,
     heardKept,
     published,
+    under,
     plan,
     settled,
     marks: () => marks,
@@ -288,6 +300,9 @@ function setup(options: Setup = {}) {
       },
       latest: (head: string) => {
         view = { ...view, latest: head };
+      },
+      acting: (login: string) => {
+        view = { ...view, acting: { kind: 'account', login } };
       },
       offline: () => {
         status = {
@@ -520,6 +535,23 @@ describe('the press', () => {
     });
     for (const each of [busy, offline, screen, newer]) expect(each.approvals).toEqual([]);
   });
+
+  it('goes only as the account it named, and not while that’s being switched', async () => {
+    const other = setup();
+    const { key } = await other.plan();
+    other.set.acting('elle-kzn');
+    await expect(other.shipping.confirm(key)).resolves.toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    const switching = setup({ switching: true });
+    await expect(switching.shipping.confirm((await switching.plan()).key)).resolves.toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    for (const each of [other, switching]) {
+      expect(each.approvals).toEqual([]);
+      expect(each.turns.busy(new RepoRef('rozed-dev', 'e2e'), [138])).toEqual([]);
+    }
+  });
 });
 
 describe('running', () => {
@@ -544,6 +576,19 @@ describe('running', () => {
       'sending',
     ]);
     expect(kept).toEqual([]);
+  });
+
+  it('keeps its account from being switched until it’s over, done or stopped', async () => {
+    let answerWith: ((answer: Approved) => void) | undefined;
+    const { shipping, plan, settled, under } = setup({
+      approve: () => new Promise((resolve) => (answerWith = resolve)),
+    });
+    await shipping.confirm((await plan()).key);
+    await vi.waitFor(() => expect(answerWith).toBeDefined());
+    expect(under).toEqual(['rozed-bot']);
+    answerWith?.({ kind: 'moved', head: NEWER });
+    await settled();
+    await vi.waitFor(() => expect(under).toEqual([]));
   });
 
   it('stops before approving when the approval finds a newer push, and sends nothing more', async () => {

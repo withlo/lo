@@ -980,7 +980,7 @@ function turnOff(id: string, number: number, tab: QueueTab): void {
   const key = workKey(tab.owner, tab.repo, number);
   setWorking(key, 'autoMergeOff');
   void main()
-    .autoMergeOff({ id, number })
+    .autoMergeOff({ id, as: tab.login, number })
     // As for a confirmation: it may have gone.
     .catch((error: unknown): Acted => ({ kind: 'unknown', why: '', details: messageOf(error) }))
     .then((acted) => {

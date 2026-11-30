@@ -417,7 +417,7 @@ describe('editing', () => {
     expect(await made.editing('t1', EDIT, 'Start higher?')).toEqual({ kind: 'done' });
     expect(last()).toMatchObject([{ place: EDIT, text: 'Start higher?', base: 'Start higher?' }]);
     // Started again, the draft there stays.
-    made.save('t1', EDIT, 'Start at 2?');
+    made.save('t1', 'rozed-bot', EDIT, 'Start at 2?');
     await made.editing('t1', EDIT, 'Something newer');
     expect(last()).toMatchObject([{ text: 'Start at 2?', base: 'Start higher?' }]);
     fake.comments.set(MINE, { body: 'Start higher?\r\n' });
@@ -451,7 +451,7 @@ describe('editing', () => {
     const fake = poller([]);
     const { made, last } = writer(fake);
     await made.editing('t1', EDIT, 'Start higher?');
-    made.save('t1', EDIT, 'Mine.');
+    made.save('t1', 'rozed-bot', EDIT, 'Mine.');
     fake.comments.set(MINE, { body: 'Edited elsewhere.' });
     expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
       kind: 'refused',
@@ -501,7 +501,7 @@ describe('editing', () => {
 
   test('an edit with nothing it started from is refused, for the window to offer to discard it', async () => {
     const { made } = writer(poller([]));
-    made.save('t1', EDIT, 'Typed');
+    made.save('t1', 'rozed-bot', EDIT, 'Typed');
     expect(await made.edit('t1', EDIT, 'Typed')).toEqual({
       kind: 'refused',
       refusal: { kind: 'noBase' },
@@ -704,7 +704,7 @@ async function editSaid(now: string | undefined, base = true) {
   const fake = poller([undefined]);
   const { made, published } = writer(fake);
   if (base) await made.editing('t1', EDIT, 'Start higher?');
-  made.save('t1', EDIT, 'Mine.');
+  made.save('t1', 'rozed-bot', EDIT, 'Mine.');
   if (now !== undefined) fake.comments.set(MINE, { body: now });
   const from = published.length;
   const outcome = await made.edit('t1', EDIT, 'Mine.');

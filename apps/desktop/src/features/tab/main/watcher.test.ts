@@ -27,6 +27,7 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
     store: {
       kept: (id) => kept[id] ?? {},
       keep: (id, change) => changes.push([id, change]),
+      acting: () => [],
     },
     log: () => undefined,
   });

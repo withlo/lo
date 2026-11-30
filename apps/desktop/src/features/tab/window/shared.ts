@@ -590,6 +590,16 @@ export function pullOf(tab: string): PullView | undefined {
   return pullsStore.getState().views.get(tab);
 }
 
+/**
+ * Calls `listener` each time main says view `tab` of a pull request's tab anew. Returns a function
+ * that stops it.
+ */
+export function onPullView(tab: string, listener: () => void): () => void {
+  return pullsStore.subscribe((next, previous) => {
+    if (next.views.get(tab) !== previous.views.get(tab)) listener();
+  });
+}
+
 /** A pull request's tab's local copy, as main last said, read once. */
 export function localCopyOf(tab: string): LocalState | undefined {
   return pullsStore.getState().locals.get(tab);

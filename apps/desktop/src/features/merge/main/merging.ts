@@ -45,6 +45,7 @@ import {
   isFullSha,
   isRefusal,
   MERGE_FACTS,
+  mergeFactsComplete,
   openPullRequest,
   openPullsFromHead,
   pullRequestCheck,
@@ -86,6 +87,7 @@ import {
 } from '@lo/review';
 
 import { githubCause } from '../../../ipc/cause.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Converting, Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type {
@@ -107,7 +109,7 @@ import type {
   Together,
   WriteKind,
 } from '../contract.ts';
-import type { MergeTurn, MergeWrites } from '../service.ts';
+import { REFUSALS, type MergeTurn, type MergeWrites } from '../service.ts';
 import { aboveStackBottom, aloneOrBottom, autoActionOf, overrideActionOf } from './auto.ts';
 import { clock, explained, rawOf, type Asker } from './causes.ts';
 import { ChainRun, type Looked } from './chains.ts';
@@ -149,6 +151,7 @@ export interface MergingPoller
       | 'readAfresh'
       | 'readSince'
       | 'readMergeFactsAgain'
+      | 'mergeFactsOnce'
       | 'onEvent'
       | 'status'
       | 'writesHeldUntil'
@@ -192,6 +195,16 @@ export interface MergingOptions {
   readonly converting: (repo: RepoRef) => Converting | undefined;
   /** The turns of merge writes to pull requests, app-wide, and when one is given back. */
   readonly turns: MergeWrites & Pick<MergeTurns, 'onGiven'>;
+  /**
+   * Begins a run of writes to `repo` as `login`, as the accounts feature keeps it
+   * (`Sends.begin`). Without it, nothing keeps them.
+   */
+  readonly begin?: (login: string, repo: RepoRef) => () => void;
+  /**
+   * {@link begin} for the auto-merge watch, which turns off what `login` turned on as `login`,
+   * whoever the tabs act as since: otherwise a push would merge with its approval.
+   */
+  readonly undo?: (login: string, repo: RepoRef) => () => void;
   /** The app's merge jobs. */
   readonly jobs: Jobs;
   /** Sends a merge to the window, each time it changes. */
@@ -254,6 +267,8 @@ interface Sent {
   shows: 'merged' | 'enqueued' | 'open' | 'autoMergeOn' | 'autoMergeOff' | undefined;
   /** Stops listening for the reads that settle it. */
   unwatch: (() => void) | undefined;
+  /** Why GitHub refused the reads that would settle it, once Lo gave up on them. */
+  unread: GithubError | undefined;
   /** When it ended, by {@link MergingOptions.now}: what Lo acts on next is read after then. */
   endedAt: number | undefined;
   /** The reader dismissed it while Lo couldn't tell yet: forgotten once a read settles it. */
@@ -261,7 +276,14 @@ interface Sent {
   /** For a GitHub stack's merge, its layers as the Stacks API said at its last read. */
   stack: StackRead | undefined;
   /** For a chain's, its run, and the turns of the layers it moves. */
-  chain: { readonly run: ChainRun; turn: MergeTurn | undefined } | undefined;
+  chain:
+    | {
+        readonly run: ChainRun;
+        turn: MergeTurn | undefined;
+        /** Ends what keeps its account from being switched, while it sends. */
+        over: (() => void) | undefined;
+      }
+    | undefined;
   /** Hears GitHub's answer to a write Lo follows itself, or nothing once that's lost. */
   heard?: ((answer: AutoAnswer) => void) | undefined;
   /** Whether the auto-merge watch sent it, by itself. */
@@ -289,6 +311,14 @@ export type AutoAnswer = AutoMergeState | { readonly refused: MergeRefusal | und
 interface OwnOptions {
   readonly heard?: ((answer: AutoAnswer) => void) | undefined;
   readonly watch?: boolean;
+  /** The pull request's node ID, where the poller may not have it: it has that of one in a tab. */
+  readonly pullRequestId?: string;
+}
+
+/** What the auto-merge watch decided to turn auto-merge off on: what it read, and whose node ID. */
+export interface WatchRead {
+  readonly facts: MergeFacts;
+  readonly pullRequestId: string;
 }
 
 /**
@@ -356,6 +386,17 @@ function sameLogin(a: string, b: string): boolean {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** How long to wait before asking again what failed `tries` times in a row: 10 s, doubling, to 5 min. */
+export function backoff(tries: number): number {
+  return Math.min(10_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
+}
+
+/** Until when GitHub's rate limit holds every read of `poller`'s, if it does. */
+export function readsHeldUntil(poller: Pick<Poller, 'status'>): number | undefined {
+  const { rateLimit } = poller.status();
+  return rateLimit.kind === 'paused' ? rateLimit.until : undefined;
 }
 
 /** Who asks GitHub for `plan`, as the causes of a failure name them. */
@@ -783,16 +824,17 @@ export class Merging {
 
   /**
    * Turns off auto-merge for view `id`'s pull request at once, in its turn among merge writes:
-   * nothing merges, so the reader isn't asked first. It goes once the view acts as an account that's
-   * signed in, GitHub can be reached and isn't holding writes, and no other merge write to the pull
-   * request is under way; `jobs` then says how it went.
+   * nothing merges, so the reader isn't asked first. It goes once the view acts as `as`, the account
+   * it was asked as, that's signed in, GitHub can be reached and isn't holding writes, and no other
+   * merge write to the pull request is under way; `jobs` then says how it went.
    */
-  async autoMergeOff(id: string): Promise<Exclude<Confirmed, { kind: 'again' }>> {
+  async autoMergeOff(id: string, as: string): Promise<Exclude<Confirmed, { kind: 'again' }>> {
     if (this.#stopped) return refused(own('stopped', ''));
     const view = this.#options.view(id);
     if (!view) return refused(own('closed', ''));
     const acting = actingOf(view);
     if (typeof acting === 'string') return refused(own('account', acting));
+    if (!sameLogin(acting.login, as)) return refused(own('account', ACCOUNT_CHANGED));
     const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
     let poller: MergingPoller;
     try {
@@ -810,7 +852,7 @@ export class Merging {
       !sameLogin(still.login, acting.login) ||
       !new PullRef(now.repository.owner, now.repository.name, now.number).equals(pull)
     ) {
-      return refused(own('account', 'This tab’s account has changed.'));
+      return refused(own('account', ACCOUNT_CHANGED));
     }
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, acting.login));
@@ -846,19 +888,20 @@ export class Merging {
    * came after your approval that would merge with it. It goes as `a` turns it off, in the pull
    * request's turn, asking nothing, once the account is signed in, GitHub can be reached and isn't
    * holding writes, and no other merge write to the pull request is under way or unsettled; `heard`
-   * hears GitHub's answer, or nothing once it's lost, and `jobs` says how it went.
+   * hears GitHub's answer, or nothing once it's lost, and `jobs` says how it went. What the watch
+   * read, `read`, is all it needs of the pull request: no tab of `login`'s may show it.
    */
   turnOffWatched(
     pull: PullRef,
     login: string,
     poller: MergingPoller,
     heard: (answer: AutoAnswer) => void,
+    { facts, pullRequestId }: WatchRead,
   ): Exclude<Confirmed, { kind: 'again' }> {
     if (this.#stopped) return refused(own('stopped', ''));
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, login));
-    const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
-    if (!facts || !isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
+    if (!isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
     const before = this.#sent.get(pull.key);
     if (before?.turn && this.#ended(before)) return refused(own('unsettled', unsure(before.plan)));
     const plan: SentPlan = {
@@ -877,13 +920,22 @@ export class Merging {
       named: null,
       together: null,
     };
-    return this.#sendOwn(
+    let over: (() => void) | undefined;
+    try {
+      over = this.#options.undo?.(login, pull.repo);
+    } catch {
+      // Its repository's account is being switched: the watch tries again.
+      return refused(own('busy', ''));
+    }
+    const sent = this.#sendOwn(
       plan,
       pull,
       poller,
-      (pullRequestId) => poller.disableAutoMerge(pull, pullRequestId),
-      { heard, watch: true },
+      (id) => poller.disableAutoMerge(pull, id).finally(() => over?.()),
+      { heard, watch: true, pullRequestId },
     );
+    if (sent.kind === 'refused') over?.();
+    return sent;
   }
 
   /**
@@ -1302,7 +1354,7 @@ export class Merging {
     }
     const acting = actingOf(view);
     if (typeof acting === 'string' || !sameLogin(acting.login, plan.login)) {
-      return own('account', 'This tab’s account has changed.');
+      return own('account', ACCOUNT_CHANGED);
     }
     return undefined;
   }
@@ -1564,6 +1616,7 @@ export class Merging {
       own: undefined,
       shows: undefined,
       unwatch: undefined,
+      unread: undefined,
       endedAt: undefined,
       dismissed: false,
       stack:
@@ -1573,7 +1626,16 @@ export class Merging {
       chain: undefined,
     };
     if (together?.kind === 'chain') {
-      sent.chain = { run: this.#chainRun(sent, together), turn: layersTurn };
+      let over: (() => void) | undefined;
+      try {
+        over = this.#options.begin?.(plan.login, pull.repo);
+      } catch {
+        // Its account is being switched.
+        turn.give();
+        layersTurn?.give();
+        return refused(own('account', ACCOUNT_CHANGED));
+      }
+      sent.chain = { run: this.#chainRun(sent, together), turn: layersTurn, over };
     }
     this.#sent.set(pull.key, sent);
     const run = sent.chain?.run;
@@ -1635,7 +1697,7 @@ export class Merging {
     options: OwnOptions = {},
   ): Exclude<Confirmed, { kind: 'again' }> {
     // The control is busy until it's read, and while a merge write to it runs.
-    const pullRequestId = poller.pullRequest(pull)?.details.id;
+    const pullRequestId = options.pullRequestId ?? poller.pullRequest(pull)?.details.id;
     if (pullRequestId === undefined) return refused(own('unread', ''));
     const running = this.#options.jobs.job(pull);
     if (running && running.state.kind !== 'done') return refused(own('busy', ''));
@@ -1656,6 +1718,7 @@ export class Merging {
       own: { kind: 'sending' },
       shows: undefined,
       unwatch: undefined,
+      unread: undefined,
       endedAt: undefined,
       dismissed: false,
       stack: undefined,
@@ -1807,7 +1870,11 @@ export class Merging {
       number: pull.number,
       together,
       method: sent.plan.method,
-      retarget: (repo, step, signal) => poller.runConversionStep(repo, step, signal),
+      retarget: (repo, step, signal) =>
+        // Switched while it waited, it sends nothing more.
+        this.#options.begin && !sent.chain?.over
+          ? Promise.reject(new GithubError({ kind: 'notSent', message: ACCOUNT_CHANGED }))
+          : poller.runConversionStep(repo, step, signal),
       look: async (signal): Promise<Looked> => {
         const check = await poller.readOnce(
           (client) => pullRequestCheck(client, pull.repo.owner, pull.repo.name, pull.number),
@@ -1818,9 +1885,11 @@ export class Merging {
         return check.mergeQueueEntry ? 'queued' : 'open';
       },
       changed: () => {
+        this.#chainSends(sent);
         if (this.#sent.get(pull.key) === sent) this.#publish(sent);
       },
       ended: () => {
+        this.#chainSends(sent);
         sent.chain?.turn?.give();
         if (sent.chain) sent.chain.turn = undefined;
         // One that stopped before its merge went has no job to give the pull request's turn back.
@@ -1832,6 +1901,29 @@ export class Merging {
       log: this.#options.log,
       every: this.#options.chainEvery,
     });
+  }
+
+  /**
+   * Keeps the account `sent`'s chain goes as from being switched while it sends, but not while it
+   * waits for the merge to land, which can take hours: a move that comes due once it was switched
+   * isn't sent, and the run says why.
+   */
+  #chainSends(sent: Sent): void {
+    const { chain, plan, pull } = sent;
+    if (!chain) return;
+    const { run } = chain;
+    const progress = run.view();
+    const sends = !run.over && progress.kind === 'chain' && progress.phase !== 'waiting';
+    if (!sends) {
+      chain.over?.();
+      chain.over = undefined;
+    } else if (!chain.over) {
+      try {
+        chain.over = this.#options.begin?.(plan.login, pull.repo);
+      } catch (error) {
+        this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      }
+    }
   }
 
   /** A job changed: says so to the window, remembers the method once GitHub took it, and ends it. */
@@ -1904,27 +1996,40 @@ export class Merging {
 
   /**
    * Settles a merge Lo can't tell the end of by reading the pull request again: merged, or in the
-   * queue, ends it so; still open, it says so, and stays unknown.
+   * queue, ends it so; still open, it says so, and stays unknown. It's read as the account that sent
+   * it, whether or not that account's tabs still show it, as they don't once their repository's
+   * account is switched: until a read settles it, no other merge write to it may go. A read that
+   * fails is tried again after a wait, unless that account was signed out, or GitHub doesn't show it
+   * the pull request any more. Then no read of its can settle it, so Lo asks no more, says why it
+   * can't tell, and lets other merge writes to it go, as the accounts that can see it.
    */
   #settle(sent: Sent): void {
     const { poller, pull } = sent;
     sent.unwatch?.();
-    let mark = poller.readAfresh(pull, MERGE_FACTS);
-    const look = () => {
-      if (this.#sent.get(pull.key) !== sent) return;
-      const since = mark && poller.readSince(pull, MERGE_FACTS, mark);
-      if (!since || since.kind === 'stale') {
-        // Not kept, or let go, as when its tab closed: the read kept now, as when the tab opens
-        // again, runs again from here, and that settles it.
-        mark = poller.readAfresh(pull, MERGE_FACTS);
-        return;
-      }
-      if (since.kind !== 'read') return;
-      // A read made after the merge ended settles it: the pull request may be merged again.
+    const given = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = () => {
+      given.abort();
+      clearTimeout(timer);
       sent.lacking = [];
       sent.turn?.give();
       sent.turn = undefined;
-      const shown = since.read.value.pullRequest;
+    };
+    const giveUp = (error: GithubError) => {
+      over();
+      if (sent.dismissed) {
+        this.#forget(sent);
+        return;
+      }
+      sent.unread = error;
+      this.#publish(sent);
+    };
+    const take = (facts: MergeFacts) => {
+      // A read made after the merge ended settles it: the pull request may be merged again.
+      over();
+      const unread = sent.unread !== undefined;
+      sent.unread = undefined;
+      const shown = facts.pullRequest;
       // What GitHub has of auto-merge settles a write to it, whichever way it went.
       const still = sent.own ? (shown.autoMerge ? 'autoMergeOn' : 'autoMergeOff') : 'open';
       const shows = shown.state === 'MERGED' ? 'merged' : shown.inQueue ? 'enqueued' : still;
@@ -1932,7 +2037,7 @@ export class Merging {
         this.#forget(sent);
         return;
       }
-      if (shows === sent.shows) return;
+      if (shows === sent.shows && !unread) return;
       sent.shows = shows;
       if (shows !== 'open') {
         sent.unwatch?.();
@@ -1940,20 +2045,56 @@ export class Merging {
       }
       this.#publish(sent);
     };
+    // The read a tab keeps says so too, and, of one still open, whatever becomes of it later.
+    let mark = poller.readAfresh(pull, MERGE_FACTS);
+    const look = () => {
+      if (this.#sent.get(pull.key) !== sent) return;
+      const since = mark && poller.readSince(pull, MERGE_FACTS, mark);
+      if (!since || since.kind === 'stale') {
+        // Not kept, or let go, as when its tab closed: the read kept now, as when the tab opens
+        // again, runs again from here.
+        mark = poller.readAfresh(pull, MERGE_FACTS);
+        return;
+      }
+      if (since.kind === 'read') take(since.read.value);
+    };
     const stop = poller.onEvent((event: PollEvent) => {
       if (event.kind !== 'read' && event.kind !== 'confirmed') return;
       if (event.pull.equals(pull) && event.name === MERGE_FACTS.name) look();
     });
-    sent.unwatch = stop;
-    if (!mark) {
-      // Not kept, as for a pull request no view shows: kept from now, and read.
-      poller
-        .mergeFacts(pull)
-        .then(() => {
-          mark ??= poller.readAfresh(pull, MERGE_FACTS);
-        })
-        .catch((error: unknown) => this.#options.log(`${pull.toString()}: ${describe(error)}`));
-    }
+    let refusals = 0;
+    const ask = async (tries: number) => {
+      const held = readsHeldUntil(poller);
+      if (held === undefined) {
+        try {
+          const facts = await poller.mergeFactsOnce(pull, undefined, given.signal);
+          if (given.signal.aborted) return;
+          if (mergeFactsComplete(facts)) {
+            take(facts);
+            return;
+          }
+          refusals = 0;
+        } catch (error) {
+          if (given.signal.aborted) return;
+          this.#options.log(`${pull.toString()}: ${describe(error)}`);
+          const refuses =
+            error instanceof GithubError && (error.isUnauthorized() || error.refusesAccess());
+          refusals = refuses ? refusals + 1 : 0;
+          if (refuses && refusals >= REFUSALS) {
+            giveUp(error);
+            return;
+          }
+        }
+      }
+      const wait = Math.max(backoff(tries + 1), held === undefined ? 0 : held - this.#now());
+      timer = setTimeout(() => void ask(tries + 1), wait);
+    };
+    sent.unwatch = () => {
+      given.abort();
+      clearTimeout(timer);
+      stop();
+    };
+    void ask(0);
   }
 
   #byKey(key: string): Sent | undefined {
@@ -1979,6 +2120,10 @@ export class Merging {
     const was = sent.own ?? (job && stateOf(job, askerOf(plan)));
     if (!was) return undefined;
     let state: JobState = was;
+    if (state.kind === 'unknown' && sent.unread) {
+      // Why it can't be read any more says more than that its answer didn't come.
+      state = { ...state, text: explained(sent.unread, askerOf(plan)) || state.text };
+    }
     if (state.kind === 'unknown' && sent.own && sent.shows !== undefined && sent.shows !== 'open') {
       state = settledOwn(plan, sent.shows);
     } else if (state.kind === 'unknown' && sent.shows !== undefined) {

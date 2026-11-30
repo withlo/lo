@@ -45,6 +45,7 @@ export { refreshGrant, type WebOptions } from './refresh.ts';
 export * from './refs.ts';
 export * from './repositories.ts';
 export * from './rules.ts';
+export * from './sends.ts';
 export * from './sidebar.ts';
 export * from './stack-layers.ts';
 export * from './stack-record.ts';

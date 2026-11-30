@@ -27,7 +27,9 @@ import {
 import { GithubError } from '../src/errors.ts';
 import { unchecked } from '../src/json.ts';
 import { directMerge, isRefusal, type MergeRequest } from '../src/merge-writes.ts';
+import type { WriteGuard } from '../src/poll/poller.ts';
 import { PENDING_REVIEW, REVIEW_THREADS, TIMELINE } from '../src/poll/reads.ts';
+import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite } from '../src/review-writes.ts';
 import type { ReviewThread, ReviewThreadList } from '../src/threads.ts';
 import type { PullRequestTimeline } from '../src/timeline.ts';
@@ -778,6 +780,66 @@ test('a stack write given up on is never sent, waiting out a pause or in its tur
     log([0, 'POST /issues/1/comments'], [60, 'POST /issues/1/comments']),
   );
   expect(t.poller.hasUnfinishedWrites()).toBe(false);
+});
+
+/** A {@link WriteGuard} that says what it was asked, and throws what it's told to. */
+class Guarding implements WriteGuard {
+  readonly asked: string[] = [];
+  refuses: 'begin' | 'check' | undefined;
+
+  began(login: string, repos: readonly RepoRef[]): () => void {
+    const what = `${login} ${repos.join(' ')}`;
+    this.asked.push(`began ${what}`);
+    if (this.refuses === 'begin') throw notSent();
+    return () => this.asked.push(`over ${what}`);
+  }
+
+  check(login: string, repos: readonly RepoRef[]): void {
+    this.asked.push(`check ${login} ${repos.join(' ')}`);
+    if (this.refuses === 'check') throw notSent();
+  }
+}
+
+function notSent(): GithubError {
+  return new GithubError({ kind: 'notSent', message: 'Not as this account.' });
+}
+
+test('a write its guard stops is never sent, as it begins or at its turn', async () => {
+  const r = recorded();
+  const guard = new Guarding();
+  const t = await Polling.start('guarded', [...recorded(), comment(r), comment(r)], {
+    delay: 1000,
+    guard,
+  });
+  const about = `rozed-bot ${PLAYGROUND.toString()}`;
+  expect(idOf(await t.finish(postComment(t.poller)))).toBe(1);
+  expect(guard.asked).toEqual([`began ${about}`, `check ${about}`, `over ${about}`]);
+
+  // Stopped as it begins: no request, and nothing is on its way.
+  guard.asked.length = 0;
+  guard.refuses = 'begin';
+  const begun = await outcome(postComment(t.poller));
+  expect(begun.ok ? undefined : begun.error).toMatchObject({ detail: { kind: 'notSent' } });
+  expect(guard.asked).toEqual([`began ${about}`]);
+  expect(t.poller.hasUnfinishedWrites()).toBe(false);
+
+  // Waiting its turn behind another, it's asked about again at its turn.
+  guard.asked.length = 0;
+  guard.refuses = undefined;
+  const first = postComment(t.poller);
+  const second = outcome(postComment(t.poller));
+  // Once the second after the write before them is over, the first is on its way.
+  await t.runUntil(2);
+  expect(guard.asked).toEqual([`began ${about}`, `began ${about}`, `check ${about}`]);
+  guard.refuses = 'check';
+  await t.finish(first);
+  const stopped = await t.finish(second);
+  expect(stopped.ok ? undefined : stopped.error).toMatchObject({ detail: { kind: 'notSent' } });
+  expect(t.requests().filter(([, what]) => what.startsWith('POST'))).toHaveLength(2);
+  // It wasn't sent, so it can't have posted.
+  expect(!stopped.ok && stopped.error instanceof GithubError && stopped.error.mayHavePosted()).toBe(
+    false,
+  );
 });
 
 // Comments and reviews: what each write reads again, with the review threads, your pending review

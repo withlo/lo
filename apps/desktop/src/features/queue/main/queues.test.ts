@@ -15,6 +15,7 @@ import type {
   Tab,
   Tabs,
 } from '../../tab/contract.ts';
+import type { QueueState } from '../contract.ts';
 import { Queues, type QueuesOptions, type TabSource } from './queues.ts';
 
 beforeEach(() => {
@@ -59,6 +60,10 @@ function harness(pulls: Readonly<Record<string, Acting | undefined>> = {}) {
   const checks = { held: false, waiting: [] as (() => void)[] };
   const opened: [Opening | QueueOpening | GlossaryOpening, { login: string } | undefined][] = [];
   const asked: string[] = [];
+  /** Who each read of a queue was made as. */
+  const readAs: string[] = [];
+  const published: QueueState[] = [];
+  const moved: string[] = [];
   let made = 0;
   const setTabs = (next: Tabs) => {
     value = next;
@@ -109,6 +114,7 @@ function harness(pulls: Readonly<Record<string, Acting | undefined>> = {}) {
     sourceFor: (tab): TabSource => ({
       async view(branch) {
         asked.push(`${tab.id} view ${branch}`);
+        readAs.push(tab.login);
         return emptyView(branch);
       },
       async waiting(branch) {
@@ -120,13 +126,17 @@ function harness(pulls: Readonly<Record<string, Acting | undefined>> = {}) {
       follow: () => () => {},
       forget: () => asked.push(`${tab.id} forgets its poller`),
     }),
-    publish: () => undefined,
+    publish: (state) => published.push(state),
+    moved: (id) => moved.push(id),
   };
   const queues = new Queues(options);
   return {
     queues,
     opened,
     asked,
+    readAs,
+    published,
+    moved,
     setTabs,
     /** Holds each read of the accounts from now on, until `answer` lets the oldest one answer. */
     holdChecks: () => {
@@ -224,6 +234,23 @@ describe('reading the queues', () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(asked).toEqual([]);
     expect(queues.state('q')).toBeUndefined();
+  });
+
+  it('reads as the account its tab is switched to, and drops what was asked as the first one', async () => {
+    const { queues, readAs, published, moved, setTabs } = harness();
+    setTabs({ tabs: [RECENT, queueTab('q', 'main')], active: 'q' });
+    queues.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = queues.found('q')?.watch;
+    setTabs({ tabs: [RECENT, queueTab('q', 'main', 'rozed-bot')], active: 'q' });
+    expect(moved).toEqual(['q']);
+    expect(published.at(-1)).toMatchObject({ id: 'q', read: { kind: 'reading' } });
+    expect(queues.found('q')).toMatchObject({ tab: { login: 'rozed-bot' } });
+    expect(queues.found('q')?.watch).not.toBe(first);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(readAs[0]).toBe('tess-okafor');
+    expect(new Set(readAs.slice(1))).toEqual(new Set(['rozed-bot']));
+    expect(queues.state('q')).toMatchObject({ read: { kind: 'none' } });
   });
 
   it('reads the queue and those waiting to join again when asked to look, begun since', async () => {

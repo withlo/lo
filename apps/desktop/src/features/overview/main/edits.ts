@@ -43,12 +43,13 @@ export const EDIT_AGAIN = 3;
 /** What edits write with. */
 export interface EditWrites {
   /**
-   * Runs `request` as `login`, in a turn of writes in its account's queue, given how long to wait
-   * between two writes in it; or answers `paused`, with when that ends, while GitHub has asked Lo
+   * Runs `request`, which writes to `repository`, as `login`, in a turn of writes in its account's
+   * queue, given how long to wait between two writes in it; or answers `paused`, with when that ends, while GitHub has asked Lo
    * to hold off writing.
    */
   write<T>(
     login: string,
+    repository: RepoRef,
     request: (client: GithubClient, spacing: number) => Promise<T>,
     paused: (until: number) => T,
   ): Promise<T>;
@@ -194,6 +195,7 @@ export class Edits {
       try {
         step = await this.#writes.write(
           editing.login,
+          editing.repository,
           (client, spacing) => this.#attempt(editing, change, client, spacing),
           (until): Step => ({
             kind: 'done',

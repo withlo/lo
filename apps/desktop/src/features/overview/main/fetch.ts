@@ -129,8 +129,9 @@ export async function readByline(
  */
 const fetching = new WeakMap<Blobs, Map<string, Promise<Uint8Array>>>();
 
-/** Who requests go as, for asks to share a fetch: an account, whatever its case, or nobody. */
-function askerOf(acting: Acting): string {
+/** Who requests go as, as a key: an account, whatever its case, nobody, or not known yet. */
+export function askerOf(acting: Acting | undefined): string {
+  if (acting === undefined) return '?';
   return acting.kind === 'account' ? `@${acting.login.toLowerCase()}` : 'nobody';
 }
 
