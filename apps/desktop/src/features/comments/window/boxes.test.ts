@@ -816,6 +816,20 @@ describe('a switch of the repo’s account', () => {
 });
 
 describe('drafts', () => {
+  test('one written before its view was known to act as anyone is the account’s it first acts as, and no other’s', async () => {
+    said.pull = undefined;
+    const box = timelineBox(VIEW, { kind: 'conversation' })!;
+    expect(box.login).toBeUndefined();
+    said.pull = pull();
+    expect(box.login).toBe('rozed-bot');
+    said.pull = pull({ acting: { kind: 'account', login: 'elle-kzn' } });
+    expect(box.login).toBe('rozed-bot');
+    box.set({ text: 'Mine' });
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+    await send(box, 'now');
+    expect(asked('comments.send')).toMatchObject([{ id: VIEW, text: 'Mine' }]);
+  });
+
   test('typing saves 300 ms after it stops; Esc Esc saves at once and keeps the box shut', async () => {
     vi.useFakeTimers();
     const { drawn } = fakeDiff();
