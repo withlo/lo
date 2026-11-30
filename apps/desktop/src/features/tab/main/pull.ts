@@ -215,6 +215,8 @@ export class PullTab {
   /** The base branch and its tip, as GitHub last said. */
   #base: { branch: string; sha: string } | undefined;
   #repository: RepoRef | undefined;
+  /** How many layers the GitHub stack it's in has, as GitHub answered last. */
+  #stackSize: number | undefined;
   #local: LocalCopy | undefined;
   #files: Files | undefined;
   /** Whether it has been shown, which starts reading it and its local copy. */
@@ -609,6 +611,7 @@ export class PullTab {
       ...(this.#acted.length === 0 ? {} : { acted: this.#acted }),
       head: this.#fork === undefined ? undefined : { fork: this.#forkName(), forked: this.#forked },
       state: this.#header?.state,
+      stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
       latest: this.#started ? this.#latest : undefined,
       provisional: this.#provisional,
@@ -904,6 +907,7 @@ export class PullTab {
       this.#learnRepository(RepoRef.parse(opened.toOpen.base.repo.full_name));
       this.#header = headerFromOpened(opened);
       this.#learnFork(this.#header, isForked(opened));
+      this.#stackSize = opened.toOpen.stack?.size;
       this.#savedAt = Date.now();
       this.#keepHeader();
       const { summary } = opened;
@@ -1178,6 +1182,7 @@ export class PullTab {
         repository: { owner: repository.owner, name: repository.name },
         number: this.pull.number,
         from: this.#compareFrom,
+        run: this.#options.run !== undefined,
         // Read as each fetch starts, so it's the account's the tab acts as then, and a renewed token
         // is the one git signs in with.
         token: async () => {

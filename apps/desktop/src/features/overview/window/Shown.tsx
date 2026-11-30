@@ -63,7 +63,7 @@ import { repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
 import { labelOf, staleAgainst } from './stale.ts';
-import { layersBlockOf, stackStates, type Showing } from './stack.ts';
+import { layersBlockOf, stackStates, startOf, type Showing } from './stack.ts';
 import { useStackView } from './stacked.ts';
 import { Layers, StackNotice } from './StackParts.tsx';
 import { revisions, states } from './store.ts';
@@ -395,8 +395,7 @@ export function Shown({
   const written = stack ? shortId(header.commit) : labelled;
   // Where the stack's changes start, which its code blocks' diffs start from.
   const stackView = useStackView(tab.id);
-  const stackFrom =
-    stack && stackView?.kind === 'stack' ? (stackView.start ?? undefined) : undefined;
+  const stackFrom = stack ? startOf(stackView) : undefined;
   // How each block's code stands, the same object for as long as the check's result is.
   const context = useMemo<CodeContext>(
     () => ({

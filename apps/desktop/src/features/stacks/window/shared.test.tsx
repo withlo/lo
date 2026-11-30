@@ -103,6 +103,6 @@ it('isn’t made for a tab with no stack, and asks main for one drawn before it 
   await settle();
   expect(bridge.calls).toContainEqual(['stacks.state', { id: tab.id }]);
   expect(renders.at(-1)).toEqual([true, true]);
-  act(() => stacks.set(tab.id, { kind: 'none' }));
+  act(() => stacks.set(tab.id, { kind: 'none', lone: null }));
   expect(renders.at(-1)).toEqual([false, false]);
 });

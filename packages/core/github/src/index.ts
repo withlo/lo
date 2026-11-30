@@ -48,6 +48,7 @@ export * from './rules.ts';
 export * from './sends.ts';
 export * from './sidebar.ts';
 export * from './stack-layers.ts';
+export * from './stack-record.ts';
 export * from './threads.ts';
 export * from './timeline.ts';
 export * from './terms.ts';

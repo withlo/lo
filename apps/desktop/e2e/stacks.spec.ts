@@ -212,7 +212,9 @@ test('draws the stack above the files, with each layer’s marks, the offer and 
   await expect(page.getByRole('region', { name: 'Files' })).toBeVisible();
 
   await open(page, STACK.e);
-  await expect(stack).toContainText(/Branch.*\b1 layer/, { timeout: 20_000 });
+  // It sat on #M, which was squash-merged and is still in the tree.
+  await expect(stack).toContainText(/Branch.*\b1 of 2 merged/, { timeout: 20_000 });
+  await expect(rowOf(page, STACK.m)).toContainText(/Merged/);
   // Its row says it needs a rebase; no note says it again.
   await expect(rowOf(page, STACK.e)).toContainText(/\brebase/);
   await expect(stack.getByRole('note')).toHaveCount(0);
