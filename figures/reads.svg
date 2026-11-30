@@ -1,0 +1,45 @@
+<svg viewBox="0 0 860 236" xmlns="http://www.w3.org/2000/svg">
+  <text x="0" y="60" fill="var(--fig-ink)" font-size="14" font-weight="600">Before</text>
+  <path d="M130 56H846" stroke="var(--fig-line)" stroke-width="1.5"/>
+  <g id="held">
+    <circle cx="469" cy="56" r="7" fill="var(--fig-paper)" stroke="var(--fig-muted)" stroke-width="1.5"/>
+    <text x="469" y="34" fill="var(--fig-muted)" font-size="12" text-anchor="middle">overview read, definitions not 300 s old yet</text>
+  </g>
+  <g id="late">
+    <circle cx="808" cy="56" r="7" fill="var(--fig-amber-soft)" stroke="var(--fig-amber)" stroke-width="1.5"/>
+    <text x="846" y="34" fill="var(--fig-amber)" font-size="12" text-anchor="end">definitions read</text>
+  </g>
+
+  <text x="0" y="140" fill="var(--fig-ink)" font-size="14" font-weight="600">Now</text>
+  <path d="M130 136H846" stroke="var(--fig-line)" stroke-width="1.5"/>
+  <g id="found">
+    <circle cx="141" cy="136" r="7" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)" stroke-width="1.5"/>
+    <text x="141" y="116" fill="var(--fig-blue)" font-size="12" text-anchor="middle">10 s</text>
+  </g>
+  <g id="soon">
+    <circle cx="209" cy="136" r="7" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)" stroke-width="1.5"/>
+    <text x="209" y="116" fill="var(--fig-blue)" font-size="12" text-anchor="middle">70 s</text>
+  </g>
+  <g id="settles">
+    <circle cx="476" cy="136" r="7" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)" stroke-width="1.5"/>
+    <text x="476" y="116" fill="var(--fig-blue)" font-size="12" text-anchor="middle">306 s</text>
+  </g>
+  <g id="poll">
+    <circle cx="815" cy="136" r="7" fill="var(--fig-paper)" stroke="var(--fig-muted)" stroke-width="1.5"/>
+    <text x="846" y="116" fill="var(--fig-muted)" font-size="12" text-anchor="end">next poll, 606 s at the soonest</text>
+  </g>
+  <g id="unsettled">
+    <rect x="141" y="154" width="335" height="26" rx="6" fill="var(--fig-amber-soft)" stroke="var(--fig-amber)"/>
+    <text x="308" y="171" fill="var(--fig-amber)" font-size="12" text-anchor="middle">May have joined, while it still waits as last read</text>
+  </g>
+  <g id="settled">
+    <rect x="484" y="154" width="362" height="26" rx="6" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="665" y="171" fill="var(--fig-ink)" font-size="12" text-anchor="middle">Joined, or Not joined yet</text>
+  </g>
+
+  <path d="M130 206H846" stroke="var(--fig-line)" stroke-width="1"/>
+  <path d="M130 202v8M469 202v8M808 202v8" stroke="var(--fig-muted)" stroke-width="1.5"/>
+  <text x="130" y="228" fill="var(--fig-muted)" font-size="12" text-anchor="middle">merge</text>
+  <text x="469" y="228" fill="var(--fig-muted)" font-size="12" text-anchor="middle">5 minutes</text>
+  <text x="808" y="228" fill="var(--fig-muted)" font-size="12" text-anchor="middle">10 minutes</text>
+</svg>
