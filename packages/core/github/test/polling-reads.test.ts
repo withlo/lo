@@ -1044,6 +1044,63 @@ test('a timelines older pages go after the push history and a pull requests file
 });
 
 /**
+ * A stack's search starts with a request someone may wait on, then goes on for as many as 60 that
+ * nobody does, each of them slow in a large repository.
+ */
+test('a search that goes on in the background has the polls due go between its pages', async () => {
+  const t = await Polling.start('search_aside', recorded(), { delay: 1000 });
+  const order: string[] = [];
+  const page = async (github: GithubClient, name: string) => {
+    await github.get(pr(1).restPath(), readPullSummary);
+    order.push(name);
+  };
+  const pages = () => order.filter((each) => each === 'page').length;
+  void t.poller.readCached(
+    pr(1),
+    PAGED,
+    async (github, _known, aside) => {
+      await page(github, 'first');
+      aside('background');
+      for (let made = 0; made < 30; made++) await page(github, 'page');
+      return 1;
+    },
+    () => 'foreground',
+  );
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(16);
+  // The repository's poll and the details were due as it began.
+  expect(kindsOf(t)).toEqual(expect.arrayContaining(['details', 'repo']));
+  expect(pages()).toBeGreaterThan(0);
+  // The open pull request's next poll comes due meanwhile, and goes between two pages.
+  await t.runUntil(25);
+  const meanwhile = t.requests().map(([, what]) => what);
+  const check = meanwhile.indexOf('PullRequestCheck');
+  expect(meanwhile[check - 1]).toBe('GET /pulls/1 (since)');
+  expect(meanwhile[check - 2]).toBe('GET /pulls/1');
+  expect(meanwhile[check + 1]).toBe('GET /pulls/1');
+  expect(pages()).toBeLessThan(25);
+  // A read someone waits on makes all its requests before the next page.
+  void t.poller.readCached(
+    pr(1),
+    WAITED,
+    async (github) => {
+      await page(github, 'waited');
+      await page(github, 'waited');
+      return 1;
+    },
+    () => 'foreground',
+  );
+  await t.runUntil(30);
+  const waited = order.indexOf('waited');
+  expect(order.slice(waited, waited + 2)).toEqual(['waited', 'waited']);
+  expect(pages()).toBeLessThan(30);
+  await t.runUntil(80);
+  expect(pages()).toBe(30);
+  expect(t.events()).toContain('read Timeline #1');
+});
+
+/**
  * Starts a timeline-like read of PR #1 as a tab opening on its timeline does, its newest page then
  * `older` more, each request a second, its first run waited on; with the open pull request's poll.
  * `rest` stands in for the older pages, when given. What finished goes in `finished`.

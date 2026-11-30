@@ -902,7 +902,8 @@ export class StackFinder {
               repo,
               number,
               this.#forests.get(key)?.decides ?? NO_TRUNKS,
-              aside,
+              // The rest can be many requests: the polls due go between them.
+              () => aside('background'),
             ),
           // The section holds its place, or an overview names the stack. One that isn't known to be
           // in a stack waits for what its tab shows.

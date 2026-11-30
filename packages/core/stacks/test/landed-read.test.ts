@@ -55,9 +55,11 @@ interface Answers {
 }
 
 /** What's read of #2's stack, from a GitHub that answers as `answers` say, and what it was asked. */
-async function read(
-  answers: Answers,
-): Promise<{ record: StackRecord; asked: { operation: string; variables: Variables }[] }> {
+async function read(answers: Answers): Promise<{
+  record: StackRecord;
+  asked: { operation: string; variables: Variables }[];
+  asides: number[];
+}> {
   const asked: { operation: string; variables: Variables }[] = [];
   const fetch: typeof globalThis.fetch = (_input, init) => {
     const sent: Json = JSON.parse(typeof init?.body === 'string' ? init.body : '');
@@ -102,8 +104,11 @@ async function read(
     );
   };
   const client = new GithubClient({ fetch, token: new Token('gho_FAKE') });
-  const record = await readStackRecord(client, new RepoRef('zeit', 'next.js'), 2, NO_TRUNKS);
-  return { record, asked };
+  /** What was asked as it went aside. */
+  const asides: number[] = [];
+  const repo = new RepoRef('zeit', 'next.js');
+  const record = await readStackRecord(client, repo, 2, NO_TRUNKS, () => asides.push(asked.length));
+  return { record, asked, asides };
 }
 
 test('it searches by the name GitHub has for the repository now, a short page at a time', async () => {
@@ -189,12 +194,21 @@ function stacked(after: Json | undefined, pages: number): Json {
 test('a GitHub stack of more than a page of layers is read whole, as far as the most Lo keeps', async () => {
   const two = await read({ own: ({ after }) => stacked(after, 2) });
   expect(two.asked).toHaveLength(2);
+  expect(two.asides).toEqual([1]);
   expect(two.record.pulls).toHaveLength(50);
   expect(two.record.limited).toBeNull();
   const many = await read({ own: ({ after }) => stacked(after, 9) });
   expect(many.asked).toHaveLength(4);
   expect(many.record.pulls).toHaveLength(100);
   expect(many.record.limited).toBe('layers');
+});
+
+test('all but its first request is aside', async () => {
+  const { asked, asides } = await read({});
+  expect(asked.length).toBeGreaterThan(2);
+  expect(asides).toEqual(Array.from({ length: asked.length - 1 }, (_, index) => index + 1));
+  const one = await read({ own: ({ after }) => stacked(after, 1) });
+  expect([one.asked.length, one.asides]).toEqual([1, []]);
 });
 
 test('each page of a GitHub stack a layer is in counts as a request', async () => {

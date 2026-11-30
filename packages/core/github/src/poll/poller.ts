@@ -420,11 +420,17 @@ function erase<T>(kind: ReadKind<T>): Kind {
 }
 
 /**
- * A read's run: what it reads with `client`, given what it read before, `known`. One whose first
- * part is what someone waits on calls `aside` once that's in, and the rest goes on beside the poll
- * loop ({@link Poller.timeline}).
+ * Has the rest of a read's run go on beside the poll loop: `next`, as it's called plainly, polls wait
+ * for it while someone waits on the read; `background`, each of its requests takes its turn with the
+ * polls that are due, and gives way to what someone waits on. Called again, it does nothing.
  */
-type ReadFn = (client: GithubClient, known: unknown, aside: () => void) => Promise<unknown>;
+export type GoAside = (rest?: 'next' | 'background') => void;
+
+/**
+ * A read's run: what it reads with `client`, given what it read before, `known`. One whose first
+ * part is what someone waits on calls `aside` once that's in ({@link Poller.timeline}).
+ */
+type ReadFn = (client: GithubClient, known: unknown, aside: GoAside) => Promise<unknown>;
 
 /** A read the poller keeps for a pull request. */
 interface ReadState {
@@ -805,7 +811,10 @@ export class Poller {
   #leading: ReadPriorityNow | undefined;
   /** Whether the poll loop runs, which reads that give way wait on: false once it stopped on an error. */
   #looping = true;
-  /** The priorities of the reads whose runs go on beside the loop, which polls wait for. */
+  /**
+   * The priorities of the reads whose runs go on beside the loop, which polls wait for while they
+   * aren't background ones.
+   */
   readonly #asides = new Set<() => ReadPriority>();
   /** The error each target's polls keep failing with, so it's logged once. */
   readonly #failures = new Map<string, string>();
@@ -1280,7 +1289,7 @@ export class Poller {
   async readCached<T>(
     pull: PullRef,
     kind: ReadKind<T>,
-    request: (client: GithubClient, known: T | undefined, aside: () => void) => Promise<T>,
+    request: (client: GithubClient, known: T | undefined, aside: GoAside) => Promise<T>,
     first?: ReadPriorityNow,
   ): Promise<Cached<T> | undefined> {
     const { state, loaded } = this.#watching(pull);
@@ -2602,14 +2611,14 @@ export class Poller {
     // screen.
     //
     // This never waits on what waits on it. The files give way only while `#leadAhead` says
-    // something leads, and the rest of a read beside the loop waits only for the files. What leads
-    // is a run the loop holds now, the files themselves while the diff on screen wants them, a
-    // forced poll of the open pull request, or a read someone waits on: the loop runs those last two
-    // without waiting here, since a lead or a forced poll never waits, and a forced poll goes ahead
-    // of every poll merely due. A read someone waits on that comes due on the clock while the loop
-    // sleeps here, as its backoff ends, wakes the loop through `#leadAhead` once it leads. While the
-    // open pull request's cache loads, its forced poll waits for that alone, which wakes the loop
-    // once it's in.
+    // something leads, and the rest of a read beside the loop waits only for the files, or, in the
+    // background, which nothing here waits for, for what leads too. What leads is a run the loop
+    // holds now, the files themselves while the diff on screen wants them, a forced poll of the open
+    // pull request, or a read someone waits on: the loop runs those last two without waiting here,
+    // since a lead or a forced poll never waits, and a forced poll goes ahead of every poll merely
+    // due. A read someone waits on that comes due on the clock while the loop sleeps here, as its
+    // backoff ends, wakes the loop through `#leadAhead` once it leads. While the open pull request's
+    // cache loads, its forced poll waits for that alone, which wakes the loop once it's in.
     const behindAside = next?.job.kind !== 'details' && this.#asideWanted();
     if (next && next !== lead && !next.forced && (this.#pullFiles.wanted() || behindAside)) {
       return { kind: 'wait', wait: undefined };
@@ -2709,8 +2718,8 @@ export class Poller {
    * Runs `job`. Its requests start only once it holds the queue. A read, which can be many requests,
    * takes a turn for each, so a write can go between them; so do a repository's rulesets and
    * lookups, after its open pull requests. A read that goes aside, once what someone waits on first
-   * is in, has the rest of it go on beside the loop, at `next` while someone waits on it, behind a
-   * pull request's files someone wants soon.
+   * is in, has the rest of it go on beside the loop, behind a pull request's files someone wants
+   * soon: at `next` while someone waits on it, or, as it asks, in the background.
    */
   async #run(job: Job, client: GithubClient): Promise<Settled<Outcome> | Aside> {
     switch (job.kind) {
@@ -2719,30 +2728,27 @@ export class Poller {
         const kept = this.#pulls.get(job.pull.key)?.reads.get(read.name);
         /** Whether the read is still the one kept, not let go of, as by its tab closing. */
         const current = () => this.#pulls.get(job.pull.key)?.reads.get(read.name)?.id === read.id;
-        let beside = false;
+        let beside: 'next' | 'background' | undefined;
         const priority = (): ReadPriority => {
-          if (beside && !current()) return 'background';
+          if (beside === 'background' || (beside && !current())) return 'background';
           const now = priorityNow(read.priority);
           return beside && now === 'foreground' ? 'next' : now;
         };
         const aside = Promise.withResolvers<undefined>();
-        const goAside = () => {
+        const goAside: GoAside = (rest = 'next') => {
           if (beside) return;
-          beside = true;
+          beside = rest;
           if (kept) kept.aside = true;
           this.#asides.add(priority);
           aside.resolve(undefined);
         };
-        const turn = this.#queue.gate(
-          priority,
-          undefined,
-          false,
-          () => beside && current() && this.#pullFiles.wanted(),
-        );
+        const behindFiles = () => beside !== undefined && current() && this.#pullFiles.wanted();
+        const turn = this.#queue.gate(priority, undefined, false, behindFiles);
+        const last = this.#queue.gate('background', undefined, true, behindFiles);
         // Beside the loop, a read let go of stops at its next request, as a pull request's files
         // nobody wants do.
         const gate: RequestGate = async () => {
-          const release = await turn();
+          const release = await (beside === 'background' ? last() : turn());
           if (beside && !current()) {
             release();
             throw new ReadLetGo(read.name, job.pull);

@@ -11,6 +11,7 @@ import {
   STACK_LAYERS,
   Token,
   type Cached,
+  type GoAside,
   type ListSchedule,
   type OpenPullRequestList,
   type OverviewRefNumbers,
@@ -22,6 +23,7 @@ import {
   type TrunkRuleList,
 } from '@lo/github';
 import { STACK_RECORD, type StackRecord } from '@lo/stacks';
+import { replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
 
 import { stack as stackSchema, type StackState } from '../contract.ts';
@@ -66,7 +68,13 @@ class FakePoller implements FinderPoller {
   readonly overviewRequests: ((
     client: GithubClient,
     known: OverviewRefNumbers | undefined,
-    aside: () => void,
+    aside: GoAside,
+  ) => Promise<unknown>)[] = [];
+  /** How each read of a stack's record asks GitHub, in the same order as `recordsAsked`. */
+  readonly recordRequests: ((
+    client: GithubClient,
+    known: StackRecord | undefined,
+    aside: GoAside,
   ) => Promise<unknown>)[] = [];
   /** Each read of layers asked for: the pull request it's for, and the layers' node IDs. */
   readonly asked: [string, string[]][] = [];
@@ -102,17 +110,21 @@ class FakePoller implements FinderPoller {
   readCached<T>(
     pull: PullRef,
     kind: ReadKind<T>,
-    request: (client: GithubClient, known: T | undefined, aside: () => void) => Promise<T>,
+    request: (client: GithubClient, known: T | undefined, aside: GoAside) => Promise<T>,
   ): Promise<Cached<T> | undefined> {
     if (kind.name === STACK_RECORD.name) {
       this.recordsAsked.push(pull.toString());
+      this.recordRequests.push(
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the kind asked for is this.
+        request as (client: GithubClient, known: unknown, aside: GoAside) => Promise<T>,
+      );
       return Promise.resolve(this.cachedRead(pull, kind));
     }
     if (kind.name !== OVERVIEW_REFS.name) throw new Error(`The finder read ${kind.name}`);
     this.overviewsAsked.push(pull.toString());
     this.overviewRequests.push(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the kind asked for is this.
-      request as (client: GithubClient, known: unknown, aside: () => void) => Promise<T>,
+      request as (client: GithubClient, known: unknown, aside: GoAside) => Promise<T>,
     );
     return Promise.resolve(this.cachedRead(pull, kind));
   }
@@ -1098,6 +1110,20 @@ describe('what GitHub keeps of a stack', () => {
     poller.set(E2E, { list: pushed });
     await settle();
     expect(poller.afresh).toEqual(['rozed-dev/e2e#7', 'rozed-dev/e2e#7']);
+  });
+
+  it('is searched for in the background, so the polls that are due go between its pages', async () => {
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    finder.follow([tab(331, { state: 'merged', onScreen: true })]);
+    await settle();
+    const client = new GithubClient({
+      fetch: replayFetch('landed_chains'),
+      token: new Token('gho_FAKE'),
+    });
+    const rests: unknown[] = [];
+    await poller.recordRequests.at(-1)?.(client, undefined, (rest) => rests.push(rest));
+    expect(new Set(rests)).toEqual(new Set(['background']));
   });
 
   it('goes on being read for the other views of its pull request as one closes', async () => {

@@ -231,7 +231,8 @@ function joined(links: ReadonlyMap<number, number>, number: number): Set<number>
  * `trunks` as far as they're known. One in a GitHub stack is one request, which has every layer.
  * One that isn't follows its branches down, and the pull requests that were on a layer's, or still
  * hold its commits, up, as far as {@link MAX_SEARCHED}, {@link MAX_LOOKED_UP}, {@link MAX_LAYERS}
- * and {@link MAX_REQUESTS} allow; `aside` is called before that, as a read someone waits on does.
+ * and {@link MAX_REQUESTS} allow. `aside` is called before each request after the first, so the rest
+ * of them can wait for what's due.
  */
 export async function readStackRecord(
   client: GithubClient,
@@ -249,6 +250,7 @@ export async function readStackRecord(
       return false;
     }
     requests += 1;
+    aside();
     return true;
   };
   const own = await ownRecord(client, repo, number, asks);
@@ -278,7 +280,6 @@ export async function readStackRecord(
     for (const pull of own.stack.pulls) keep(pull);
     return record(read.values(), own.stack.more ? 'layers' : null);
   }
-  aside();
 
   const kept = () => {
     const layers = joined(recordedLinks([...read.values()], known), number);
@@ -503,9 +504,10 @@ export function wholeStack(number: number, input: WholeInput): WholeStack {
 }
 
 /**
- * Whether `upper`, a layer on `lower`, still holds one of its commits, or sits on one: one whose
- * commits GitHub listed only some of is taken to. A layer that merged with its head in its base
- * branch leaves the one on it listing none of its commits, though it sits on them.
+ * Whether `upper`, a layer on `lower`, still holds one of its commits, or sits on one. A layer that
+ * merged with its head in its base branch leaves the one on it listing none of its commits, though
+ * it sits on them. One with {@link COMMITS_READ} commits or more, whose oldest may not have been
+ * read, is taken to: if it was rebased, a diff of both may show other pull requests' changes.
  */
 export function holds(upper: RecordedPull, lower: RecordedPull): boolean {
   if (upper.commits.length >= COMMITS_READ) return true;
@@ -517,7 +519,8 @@ export function holds(upper: RecordedPull, lower: RecordedPull): boolean {
 /**
  * Says of each layer of a chain in turn, bottom first, whether it was brought up to date with commits
  * that none of the layers before it has, as its base branch's are, so a diff from where those start
- * would show other pull requests' changes. No, while what any of them sits on isn't known.
+ * would show other pull requests' changes. No, while what any of them sits on isn't known, as of one
+ * with {@link COMMITS_READ} commits or more.
  */
 export function updatesAlong(): (layer: RecordedPull) => boolean {
   const known = new Set<string>();
