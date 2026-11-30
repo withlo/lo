@@ -75,17 +75,19 @@ describe('SegmentedControl', () => {
       { value: 'diff', label: 'Diff' },
       { value: 'timeline', label: 'Timeline' },
     ] as const;
+    type View = (typeof views)[number]['value'];
     const chose: string[] = [];
-    const host = render(
+    const switchOf = (current: readonly View[], value: View) => (
       <SegmentedControl
         label="View"
         kind="views"
         items={views}
-        value="timeline"
-        current={['diff', 'timeline']}
+        value={value}
+        current={current}
         onChange={(view) => chose.push(view)}
-      />,
+      />
     );
+    const host = render(switchOf(['diff', 'timeline'], 'timeline'));
     const marks = [...host.querySelectorAll('[role="tab"]')].map((tab) => [
       tab.textContent,
       tab.getAttribute('aria-current'),
@@ -101,6 +103,11 @@ describe('SegmentedControl', () => {
     click(segment(host, 'Diff'));
     click(segment(host, 'Overview'));
     expect(chose).toEqual(['timeline', 'diff', 'overview']);
+    // Beside a view with no segment chosen, the one that is takes a click too.
+    rerender(host, switchOf(['diff'], 'diff'));
+    click(segment(host, 'Diff'));
+    expect(chose.at(-1)).toBe('diff');
+    expect(chose).toHaveLength(4);
   });
 });
 

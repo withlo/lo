@@ -279,12 +279,13 @@ where the action's target is.
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
   chosen, but to one the reader didn't choose and hasn't seen coming (`jump`), which it goes to in
-  one frame: a tab that goes to its timeline by itself as it opens, before its wait shows. The key
-  that steps through them follows it. It's `md` in the header alone, and `sm` everywhere else: a
-  panel's toolbar, a box's head, a Settings row. While it can't be changed it's `disabled`, and
-  `why` is each segment's tooltip, as the Files panel's "Reading files…" is; its key chip stays,
-  dimmed with it, as a dimmed `Button`'s does, so it never blinks out. One thing on or off, as
-  "Changed files only" is, stays a toggle of its own.
+  one frame: a tab that goes to its timeline by itself as it opens, before its wait shows. While
+  what will be chosen isn't known, as while a tab finds out whether it stays on its overview, none
+  is: it never marks one it may take back. The key that steps through them follows it. It's `md` in
+  the header alone, and `sm` everywhere else: a panel's toolbar, a box's head, a Settings row. While
+  it can't be changed it's `disabled`, and `why` is each segment's tooltip, as the Files panel's
+  "Reading files…" is; its key chip stays, dimmed with it, as a dimmed `Button`'s does, so it never
+  blinks out. One thing on or off, as "Changed files only" is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -448,6 +449,9 @@ changes in the same frame.
   what that view replaces, as for `Loading`. In a tab's middle, give them to `MiddlePlaceholder` as
   its `skeleton`, which carries the tab's wait: once GitHub hasn't answered for eight seconds, the
   mark takes the skeletons' place to say so and offer Cancel, as `Loading` does.
+- Skeletons say what's coming, so show them only once it's known to come. A view that may turn out
+  to have nothing to show and give way to another, as the overview does while a tab finds out
+  whether there is one, waits as `Loading`, over a line that doesn't name it.
 - A view that shows `Loading` or skeletons sets `aria-busy` on its own box until its content is in,
   so a screen reader waits for the content rather than reading the wait.
 - Pass `busy={false}` to a button that can be busy, not nothing, and its `working` too, so it holds

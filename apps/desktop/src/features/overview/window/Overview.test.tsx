@@ -33,7 +33,7 @@ import { copyPrompt as copyPromptOf } from './copy.ts';
 import { standingOf } from './facts.ts';
 import { revealBlock, setOpener } from './follow.ts';
 import { OverviewMark } from './Mark.tsx';
-import { openings } from './opening.ts';
+import { choosing, openings } from './opening.ts';
 import { OverviewView } from './Overview.tsx';
 import { folds, isCollapsed, openShown } from './sections.ts';
 import { blockInOverview, blockKey } from './shared.ts';
@@ -41,10 +41,11 @@ import { OverviewStatus } from './Status.tsx';
 import { stackStates, subjects } from './stack.ts';
 import { checked, publish, readAgain, states } from './store.ts';
 
-/** The middle view the tab opened on, as Settings said, and the tab on screen. */
+/** The middle view the tab opened on, as Settings said, the tab on screen, and the one of a run. */
 const tabs = vi.hoisted(() => ({
   opened: 'overview.view' as string | undefined,
   active: undefined as PullTab | undefined,
+  run: undefined as PullTab | undefined,
 }));
 /** The timeline, shown in the overview's place as the tab hands over to it. */
 const showInstead = vi.hoisted(() =>
@@ -55,6 +56,7 @@ vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
   ...(await original()),
   activeTab: () => tabs.active,
   openedOn: () => tabs.opened,
+  runOf: (id: string) => (tabs.run?.id === id ? tabs.run.run : undefined),
   showInstead,
 }));
 
@@ -188,6 +190,7 @@ beforeAll(() => {
 afterEach(() => {
   vi.useRealTimers();
   tabs.opened = 'overview.view';
+  tabs.run = undefined;
   showInstead.mockClear();
   checkUpdates.mockClear();
   copyPrompt.mockClear();
@@ -376,17 +379,24 @@ describe('as the tab opens', () => {
     expect(view.querySelector('.lo-ovmark[role="img"]')).not.toBeNull();
   });
 
-  it('waits as the overview’s skeleton, which the overview comes in over in one Swap', async () => {
+  it('waits as the tab does until it knows, then as the overview’s skeleton for what’s left, which the overview comes in over in one Swap', async () => {
     const tab = tabOf();
     const view = render(tab);
+    const status = () => view.querySelector('[data-lo-placeholder] [role="status"]');
     const skeleton = () => view.querySelector('[data-lo-placeholder] .lo-ov-skeleton');
-    // Nothing for the wait's first moments, but what a screen reader hears.
+    // Nothing for the wait's first moments, then the mark: nothing that's the overview's.
+    expect(status()?.textContent).toBe('');
+    await until(() => status()?.querySelector('svg') !== null);
+    expect(status()?.querySelector('p')?.textContent).toBe('Opening pull request…');
     expect(skeleton()).toBeNull();
-    expect(view.querySelector('[data-lo-placeholder] [role="status"]')?.textContent).toBe(
-      'Opening pull request…',
-    );
-    await until(() => skeleton() !== null);
+    expect(choosing.now(tab.id)).toBe(true);
+    // There's one, whose code is still coming.
     const checking = checkingFor(tab);
+    act(() => states.set(tab.id, stateOf(tab)));
+    checking.take(stateOf(tab));
+    await until(() => skeleton() !== null);
+    expect(choosing.now(tab.id)).toBe(false);
+    expect(view.querySelector('[data-lo-overview="shown"]')).not.toBeNull();
     act(() => states.set(tab.id, stateOf(tab, { code: 'noGit' })));
     checking.take(stateOf(tab, { code: 'noGit' }));
     await until(() => view.querySelector('[data-lo-placeholder]') === null);
@@ -548,6 +558,23 @@ describe('as the tab opens', () => {
     expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
   });
 
+  it('shows the overview the reader picks while it waits, as it is, and stays there', () => {
+    vi.useFakeTimers();
+    const tab = tabOf();
+    const view = render(tab);
+    expect(waits(view)).toBe(true);
+    act(() => choosing.stay(tab.id));
+    expect(choosing.now(tab.id)).toBe(false);
+    expect(view.querySelector('[data-lo-overview="reading"] [role="status"]')?.textContent).toBe(
+      'Fetching overview…',
+    );
+    act(() => {
+      vi.advanceTimersByTime(HOLD_LIMIT);
+    });
+    expect(showInstead).not.toHaveBeenCalled();
+    expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
+  });
+
   it('waits for an overview it reads as its skeleton, saying what it reads to a screen reader', async () => {
     tabs.opened = 'diff.view';
     const tab = tabOf();
@@ -601,8 +628,10 @@ describe('as the tab opens', () => {
     expect(showInstead).toHaveBeenCalledWith(tab.id, true);
     // Still on screen until the timeline takes its place, it draws the wait the timeline takes over.
     expect(waits(view)).toBe(true);
+    expect(choosing.now(tab.id)).toBe(true);
     view.shown(false);
     expect(openings.get(tab.id).handing).toBe(false);
+    expect(choosing.now(tab.id)).toBe(false);
     expect(view.querySelector('[data-lo-overview="none"]')).not.toBeNull();
     // The reader comes back to it: there's none, and nothing waits.
     view.shown(true);
@@ -681,12 +710,15 @@ describe('a run of a stack’s layers on screen as one diff', () => {
   it('says it has no overview, naming its layers, and leaves the tab to open on the diff', () => {
     // On screen, the run's view holds no stack: its tab in the strip does, and names the places.
     const tab: PullTab = { ...tabOf(), run: { layers: [6, 7], start: 'a'.repeat(40), from: 7 } };
+    tabs.run = tab;
     const view = render(tab);
     expect(view.querySelector('[data-lo-overview="run"] [data-lo-empty] p')?.textContent).toBe(
       'No overview for these layers',
     );
     expect(view.textContent).toContain('Each layer has its own.');
     expect(openings.get(tab.id).on).toBeUndefined();
+    // Opened here, it has nothing to choose: it's on the overview's view.
+    expect(choosing.now(tab.id)).toBe(false);
   });
 
   it('takes focus that’s free as it comes on screen, but not from the code beside it', () => {

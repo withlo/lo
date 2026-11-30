@@ -40,9 +40,10 @@ export interface SegmentedControlProps<T extends string> {
   /** The segment chosen, if any is. */
   value: T | undefined;
   /**
-   * For `views`, the segments whose views are on screen, where more than the chosen one is, as with
-   * the code beside a reading view: neighbours, which the thumb spans, each `aria-current`. A click
-   * on any of them calls `onChange`, as its view takes focus.
+   * For `views`, the segments whose views are on screen, where there are two views, as with the code
+   * beside a reading view: neighbours, which the thumb spans, each `aria-current`, or one, where
+   * the other view has no segment chosen. A click on any of them calls `onChange`, as its view
+   * takes focus.
    */
   current?: readonly T[] | undefined;
   onChange: (value: T) => void;
@@ -97,8 +98,9 @@ const NEXT = new Set(['ArrowRight', 'ArrowDown']);
 const PREVIOUS = new Set(['ArrowLeft', 'ArrowUp']);
 
 /**
- * Two to four options in a pill track, exactly one chosen at a time, each a state rather than an
+ * Two to four options in a pill track, at most one chosen at a time, each a state rather than an
  * action: the middle-view switch, the Files panel's Tree | Review order, or a setting's choices.
+ * None is while what's chosen isn't known yet, as while a tab is still choosing what it opens on.
  * Never draw such a choice as buttons of its own. The arrow keys move between the segments
  * and choose as they go; the control's own key, when it has one, follows it. One thumb marks the
  * chosen segment and slides to the next: the Slide move. Segments that come or go around a choice
@@ -127,12 +129,8 @@ export function SegmentedControl<T extends string>({
   // that changes is the observer's to see.
   const segments = JSON.stringify(items.map((item) => item.value));
   // The segments the thumb covers: the chosen one, or those on screen with it.
-  const spanned =
-    current !== undefined && value !== undefined && current.includes(value) && current.length > 1
-      ? current
-      : value === undefined
-        ? []
-        : [value];
+  const marked = current !== undefined && value !== undefined && current.includes(value);
+  const spanned = marked ? current : value === undefined ? [] : [value];
   const covered = JSON.stringify(spanned);
   // What the thumb was last measured under.
   const measured = useRef(covered);
@@ -208,7 +206,7 @@ export function SegmentedControl<T extends string>({
         )}
         {items.map((item) => {
           const chosen = item.value === value;
-          const onScreen = spanned.length > 1 && spanned.includes(item.value);
+          const onScreen = marked && spanned.includes(item.value);
           const button = (
             <button
               key={item.value}

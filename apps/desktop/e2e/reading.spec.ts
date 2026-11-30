@@ -57,7 +57,7 @@ declare global {
     loCodeSeen?: Record<string, string>;
     /** How the tab's overview opened, as {@link watchOpening} saw it. */
     loOpening?: Opening;
-    /** What of the overview was on screen as the tab went to its timeline: each state, a frame. */
+    /** What of the overview was on screen before the tab went to its timeline, frame by frame. */
     loHandedOver?: string[];
   }
 }
@@ -730,6 +730,7 @@ async function wheelTo(page: Page, part: number): Promise<void> {
 // bound asks for the real one.
 test.describe('as a pull request opens', () => {
   test('opens on its overview when Lo knows in time that it shows, with who wrote it and its mark', async ({
+    app,
     page,
   }) => {
     const refused: string[] = [];
@@ -747,6 +748,7 @@ test.describe('as a pull request opens', () => {
     // It opened on the overview: the timeline was never drawn.
     await expect(middleView(page, 'timeline.view')).toHaveCount(0);
     await expect(overviewTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => barItem(app, page, 'overview.show')).toBe(true);
     // Written for the first push, which the second force-pushed over.
     await expect(overviewTab(page).getByRole('img')).toHaveAccessibleName('Overview · out of date');
     const byline = page.locator('[data-lo-byline]');
@@ -839,9 +841,12 @@ test.describe('as a pull request opens', () => {
       ref,
     }) => {
       ref.delay = 2500;
+      await watchHandOver(page);
       const id = await open(page);
       await expect(middleView(page, 'timeline.view')).toBeVisible({ timeout: 10_000 });
       await expect(middleView(page, 'overview.view')).toBeHidden();
+      // Nothing was the overview's while the tab waited the bound out.
+      await expect.poll(() => page.evaluate(() => window.loHandedOver)).toEqual([]);
       await expect
         .poll(() => current(page, id), { timeout: 20_000 })
         .toMatchObject({ found: 'commit' });
@@ -2581,9 +2586,9 @@ async function openAgain(
 
 /**
  * Watches, every frame from now until the timeline is on screen, what of the overview is: its view
- * on screen, drawing what the overview is rather than the tab's placeholder, is a state of it seen
- * as the tab went to the timeline, and is kept in `loHandedOver` for each frame. Once the timeline
- * is on screen, the list is done.
+ * on screen, drawing what the overview is or its skeleton rather than the tab's wait, or its
+ * segment chosen in the view switch, is kept in `loHandedOver` for each frame, as a state of it
+ * seen as the tab went to the timeline. Once the timeline is on screen, the list is done.
  */
 async function watchHandOver(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -2594,6 +2599,11 @@ async function watchHandOver(page: Page): Promise<void> {
       const state = view?.querySelector('[data-lo-overview]');
       if (state && view?.checkVisibility(seenAs))
         seen.push(state.getAttribute('data-lo-overview') ?? '');
+      if (view?.querySelector('.lo-ov-skeleton')?.checkVisibility(seenAs)) seen.push('skeleton');
+      const chosen = document.querySelector(
+        '[aria-label="View"] [role="tab"][aria-selected="true"]',
+      );
+      if (chosen?.textContent?.includes('Overview')) seen.push('chosen');
       const timeline = document.querySelector('[data-lo-middle-view="timeline.view"]');
       if (timeline?.checkVisibility(seenAs)) window.loHandedOver = seen;
       else requestAnimationFrame(tick);

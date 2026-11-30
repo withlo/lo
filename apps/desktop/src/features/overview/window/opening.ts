@@ -1,15 +1,17 @@
 // What a pull request's tab opens on when Settings says the overview: its overview, when it has one
 // Lo can show, else its timeline, where the description is first. The tab opens on the overview's
-// view, which draws the tab's placeholder until it knows, for {@link holdLimit} at most, then stays
-// or hands the middle to the timeline. Handing it over, the view draws the placeholder until it's
-// gone from the screen, so the timeline takes the wait over at once and the overview's own state,
-// such as there being none, is never on screen on the way. Once chosen, it's never chosen again for
-// the tab: an overview that comes later is offered, never switched to. A view the reader picks
-// while the tab waits is where the tab stays. A tab that opened on another view, as Settings said,
-// shows the overview as it is whenever the reader comes to it.
+// view, which draws the tab's own wait until it knows, for {@link holdLimit} at most, then stays
+// or hands the middle to the timeline. Until then nothing on screen is the overview's: not its
+// skeleton, and not its segment in the view switch, which isn't chosen ({@link choosing}). Handing
+// the middle over, the view draws the same wait until it's gone from the screen, so the timeline
+// takes it over at once and the overview's own state, such as there being none, is never on screen
+// on the way. Once chosen, it's never chosen again for the tab: an overview that comes later is
+// offered, never switched to. A view the reader picks while the tab waits, the overview too, is
+// where the tab stays. A tab that opened on another view, as Settings said, shows the overview as
+// it is whenever the reader comes to it.
 
 import { holdLimit } from '../../revisions/window/shared.ts';
-import { tabState } from '../../tab/window/shared.ts';
+import { runOf, tabState, type Choosing } from '../../tab/window/shared.ts';
 import type { Known } from './facts.ts';
 
 /** What a tab that opened on the overview stays on, once it's chosen; `waiting` until then. */
@@ -33,7 +35,7 @@ export function openingOf(known: Known, waited: number): Opening {
  * - `on`: what it stayed on, once chosen: the timeline only for want of an overview to show, so
  *   one that comes later is offered;
  * - `seen`: the overview has been on screen since it showed, so it's no longer offered;
- * - `chose`: the reader showed another middle view while it waited, so it stays where they are;
+ * - `chose`: the reader picked a middle view while it waited, so it stays where they are;
  * - `handing`: it's handing its middle to the timeline, and the overview's view is still on screen.
  */
 export interface Opened {
@@ -51,6 +53,17 @@ export const openings = tabState<Opened>(() => ({
   chose: false,
   handing: false,
 }));
+
+/** How a tab that opened on the overview hasn't chosen yet whether it stays there. */
+export const choosing: Choosing = {
+  now(tab) {
+    const { on, chose, handing } = openings.get(tab);
+    // A run of layers has no overview to wait for.
+    return !chose && (on === undefined || handing) && runOf(tab) === undefined;
+  },
+  subscribe: openings.subscribe,
+  stay: (tab) => openings.update(tab, (was) => ({ ...was, chose: true })),
+};
 
 /**
  * Where history's place at the overview itself, at no block, goes in a tab that opened as `opened`:
