@@ -79,6 +79,25 @@ describe('StackLayers', () => {
     expect(rowOf(host, '84').querySelector('.skeleton')).not.toBeNull();
   });
 
+  it('says when a layer merged or closed, and draws its ball as the tree does, with the halo', () => {
+    const landed = LAYERS.map((layer) => ({ ...layer, when: '3 d ago', review: undefined }));
+    const host = render(<StackLayers layers={landed} current="81" />);
+    expect(rowOf(host, '81').textContent).toContain('Merged 3 d ago');
+    expect(rowOf(host, '85').textContent).toContain('Closed 3 d ago');
+    // A draft ended no time ago.
+    expect(rowOf(host, '83').textContent).not.toContain('3 d ago');
+    expect(rowOf(host, '81').querySelector('.stack-ball-merged-here')).not.toBeNull();
+    expect(rowOf(host, '85').querySelector('.stack-ball-closed')).not.toBeNull();
+  });
+
+  it('says under them why there are no others', () => {
+    const host = render(
+      <StackLayers layers={LAYERS.slice(0, 1)} note="The others can’t be found." />,
+    );
+    expect(host.lastElementChild?.textContent).toBe('The others can’t be found.');
+    expect(render(<StackLayers layers={LAYERS} />).querySelector('p')).toBeNull();
+  });
+
   it('marks the layer in the header, and shows the one clicked', () => {
     const shown = vi.fn<(key: string) => void>();
     const host = render(<StackLayers layers={LAYERS} current="82" onShow={shown} />);

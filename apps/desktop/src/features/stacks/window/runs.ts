@@ -15,7 +15,7 @@ export interface Choice {
 /**
  * The layers from `a` to `b`, in either order, bottom first, when one sits on the other through
  * the layers between: the chain one diff shows. Nothing when they're on different branches, or
- * either isn't a layer now, as a layer that merged isn't.
+ * either isn't a layer now.
  */
 export function chainIn(rows: readonly Row[], a: number, b: number): readonly number[] | undefined {
   const pathOf = (number: number) => rows.find((row) => row.number === number)?.path ?? [];
@@ -25,6 +25,15 @@ export function chainIn(rows: readonly Row[], a: number, b: number): readonly nu
   if (to.includes(a)) return to.slice(to.indexOf(a));
   if (from.includes(b)) return from.slice(from.indexOf(b));
   return undefined;
+}
+
+/**
+ * The layers one diff up to `row` shows, bottom first: from the lowest one of its path it still holds
+ * the commits of.
+ */
+export function heldUpTo(row: Row): readonly number[] {
+  const at = row.path.indexOf(row.from);
+  return at < 0 ? row.path : row.path.slice(at);
 }
 
 /**
@@ -74,9 +83,18 @@ export function layersName(rows: readonly Row[], layers: readonly number[]): str
 }
 
 /**
+ * The layer whose head a diff from layer `bottom` up starts at, the one below it; or none, when that's
+ * the branch the stack sits on, as for one that no longer holds the layer below's commits.
+ */
+export function startsOver(rows: readonly Row[], bottom: number | undefined): number | undefined {
+  const row = rows.find((each) => each.number === bottom);
+  return row === undefined || row.from === row.number ? undefined : row.path.at(-2);
+}
+
+/**
  * What the stack's tree says while `choice` is selected: the layer it started from, while it's one
  * layer; then which layers, and what they're compared with: the layer below the bottom one, or
- * `root`, the branch the stack sits on.
+ * `root`, the branch the stack sits on, where the diff starts there.
  */
 export function choiceLine(
   rows: readonly Row[],
@@ -85,8 +103,7 @@ export function choiceLine(
 ): { readonly name: string | undefined; readonly from: string; readonly code: boolean } {
   const layers = chainIn(rows, choice.anchor, choice.end) ?? [choice.anchor];
   if (layers.length < 2) return { name: undefined, from: `#${choice.anchor}`, code: false };
-  const bottom = rows.find((row) => row.number === layers[0])?.path ?? [];
-  const below = bottom.at(-2);
+  const below = startsOver(rows, layers[0]);
   return {
     name: layersName(rows, layers),
     from: below === undefined ? root : `#${below}`,

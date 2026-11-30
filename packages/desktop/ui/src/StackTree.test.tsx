@@ -9,7 +9,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import {
+  countText,
   STACK_OVERVIEW_KEY,
+  layersLost,
+  StackSkeleton,
   StackTree,
   type StackTreeLayer,
   type StackTreeProps,
@@ -153,6 +156,11 @@ function shape(host: HTMLElement): Record<string, string> {
   );
 }
 
+/** What the head says of layers in `states`. */
+function counted(...states: StackTreeLayer['state'][]): string {
+  return countText(states.map((state) => ({ state })));
+}
+
 /**
  * A tree drawn with the layout jsdom lacks: each row is 40 tall, the first 24 below the top of the
  * tree, which is 238 tall, and a ResizeObserver that tells when its size changes.
@@ -253,6 +261,24 @@ describe('StackTree', () => {
     expect(partly?.textContent?.replace('Stack', '')).toBe('Stack · 5 layers');
     // How the layers were found to sit on each other isn't said, on hover or anywhere.
     expect(partly?.querySelector('[title]')).toBeNull();
+  });
+
+  it('counts the layers that merged of them all, or all of them once none is open, and those closed', () => {
+    expect(counted('open', 'draft', 'open', 'open')).toBe('4 layers');
+    expect(counted('merged', 'merged', 'open', 'draft')).toBe('2 of 4 merged');
+    expect(counted('merged', 'merged', 'merged', 'merged')).toBe('4 merged');
+    expect(counted('open', 'open', 'closed', 'open')).toBe('4 layers · 1 closed');
+    expect(counted('merged', 'merged', 'closed', 'open')).toBe('2 of 4 merged · 1 closed');
+    expect(counted('merged', 'merged', 'merged', 'closed')).toBe('3 merged · 1 closed');
+    expect(counted('closed', 'closed')).toBe('2 closed');
+    expect(counted('merged')).toBe('1 merged');
+  });
+
+  it('gives up its kind in a narrow panel, and says neither of one layer found alone', () => {
+    const host = render(<StackTree {...props()} />);
+    expect(host.querySelector('[data-gives="kind"]')?.textContent).toBe('Branch stack · ');
+    const lone = render(<StackTree {...props({ layers: LAYERS.slice(0, 1), lone: true })} />);
+    expect(lone.querySelector('section > div')?.textContent).toBe('Stack');
   });
 
   it('keeps its head to one line, cutting its words before its controls', () => {
@@ -812,9 +838,45 @@ describe('StackTree', () => {
       const done = row(host, 'm');
       expect(done.getAttribute('aria-current')).toBe('true');
       expect(done.className).toContain('bg-on-screen');
-      // The ball stays purple, with no halo.
-      expect(done.querySelector('.stack-ball-merged')).toBeTruthy();
+      // The ball stays purple, with the halo of what's on screen, and its title isn't set back.
+      expect(done.querySelector('.stack-ball-merged-here')).toBeTruthy();
       expect(done.querySelector('.stack-ball-current')).toBeNull();
+      expect(titleIn(done)?.className).not.toContain('text-fg-muted');
+    });
+
+    it('has the halo around a closed one’s fill, and while the stack overview is on screen', () => {
+      const host = render(<StackTree {...props({ layers: finished, current: 'x' })} />);
+      expect(row(host, 'x').querySelector('.stack-ball-closed-here')).toBeTruthy();
+      rerender(
+        host,
+        <StackTree {...props({ layers: finished, current: 'm', overview: { shown: true } })} />,
+      );
+      expect(row(host, 'm').querySelector('.stack-ball-merged-here')).toBeTruthy();
+      expect(titleIn(row(host, 'm'))?.className).toContain('text-fg-muted');
+    });
+
+    it('isn’t set back once no layer is open', () => {
+      const host = render(<StackTree {...props({ layers: [merged, closed] })} />);
+      for (const key of ['m', 'x']) {
+        expect(titleIn(row(host, key))?.className).not.toContain('text-fg-muted');
+      }
+    });
+
+    it('never says which layer it was based on, and keeps its overview’s mark with its state', () => {
+      const branched = { ...merged, sitsOn: 2260, overview: 'current' as const };
+      const host = render(<StackTree {...props({ layers: [closed, branched] })} />);
+      expect(said(row(host, 'm'))).not.toContain('Based on');
+      const mark = row(host, 'm').querySelector('[data-overview]');
+      expect(mark?.parentElement?.textContent).toContain('Merged 40 min ago');
+    });
+
+    it('keeps the room of its overview’s mark until it’s known to have one, so its row never grows for it', () => {
+      const layers = [merged, { ...closed, overview: 'none' as const }];
+      const host = render(<StackTree {...props({ layers })} />);
+      const marks = (key: string) => [...row(host, key).querySelectorAll('.lo-ovmark')];
+      expect(marks('m').map((mark) => mark.getAttribute('aria-hidden'))).toEqual(['true']);
+      expect(marks('m')[0]?.classList).toContain('invisible');
+      expect(marks('x').map((mark) => mark.getAttribute('data-overview'))).toEqual(['none']);
     });
   });
 
@@ -1036,6 +1098,90 @@ describe('StackTree', () => {
     });
   });
 
+  describe('while its layers are read', () => {
+    it('holds a row for each, saying what it waits on, from its first frame', () => {
+      vi.useFakeTimers();
+      const host = render(
+        <StackSkeleton
+          layers={3}
+          status="Checking stack…"
+          actions={<button type="button">Up</button>}
+        />,
+      );
+      expect(host.querySelector('section')?.getAttribute('aria-label')).toBe('Stack');
+      expect(host.querySelectorAll('.stack-ball-held')).toHaveLength(3);
+      expect(host.querySelector('section > div')?.textContent).toBe('StackUp');
+      // Nothing is drawn of it until the wait has run a moment.
+      const held = host.querySelector('[role="status"] > [aria-hidden]');
+      expect(held?.className).toBe('invisible');
+      expect(host.querySelector('.stack-head-wait')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      const shown = host.querySelector('[role="status"] > [aria-hidden]');
+      expect(shown?.className).toBe('move-swap');
+      expect(shown?.textContent).toBe('Checking stack…');
+      expect(host.querySelector('.stack-head-wait')).not.toBeNull();
+      vi.useRealTimers();
+    });
+
+    it('has the stack overview’s row above them once there is one', () => {
+      const shown = vi.fn<() => void>();
+      const host = render(<StackSkeleton layers={2} status="Checking stack…" />);
+      expect(host.querySelector('button')).toBeNull();
+      rerender(
+        host,
+        <StackSkeleton
+          layers={2}
+          status="Checking stack…"
+          overview={{ shown: true }}
+          onShowOverview={shown}
+        />,
+      );
+      const overview = host.querySelector('button');
+      expect(overview?.textContent).toBe('Stack overview');
+      expect(overview?.getAttribute('aria-current')).toBe('true');
+      if (overview) click(overview);
+      expect(shown).toHaveBeenCalledOnce();
+    });
+
+    it('keeps its rows, with why, once they couldn’t be', () => {
+      const host = render(<StackSkeleton layers={2} note={<p>Couldn’t check</p>} />);
+      expect(host.querySelectorAll('.stack-ball-held')).toHaveLength(2);
+      // It's no longer a wait, so nothing shimmers.
+      expect(host.querySelector('[role="status"]')).toBeNull();
+      expect(host.querySelector('.skeleton')).toBeNull();
+      expect(host.querySelectorAll('.skeleton-still')).toHaveLength(5);
+      expect(host.querySelector('section')?.lastElementChild?.textContent).toBe('Couldn’t check');
+    });
+  });
+
+  it('says what’s being checked in its head, where nothing moves as it comes or goes', () => {
+    const host = render(<StackTree {...props()} />);
+    const section = host.querySelector('section');
+    const [head] = [...(section?.children ?? [])].filter((each) => each.querySelector('h2'));
+    const boxes = section?.childElementCount;
+    expect(head?.querySelector('[role="status"]')).toBeNull();
+    rerender(host, <StackTree {...props({ checking: 'Checking merged pull requests…' })} />);
+    expect(head?.querySelector('[role="status"]')?.textContent).toBe(
+      'Checking merged pull requests…',
+    );
+    expect(section?.childElementCount).toBe(boxes);
+    expect(host.querySelector('[role="note"]')).toBeNull();
+    // Too narrow, the head gives up the ring first, which is still heard, and keeps the kind.
+    expect(head?.querySelector('[role="status"]')?.getAttribute('data-gives')).toBe('drop1');
+    expect(head?.querySelector('[role="status"]')?.hasAttribute('data-heard')).toBe(true);
+    rerender(host, <StackTree {...props()} />);
+    expect(head?.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('says the other layers’ branches changed before a merge only of one that merged', () => {
+    expect(layersLost(true)).toBe(
+      'The other layers can’t be found. Their branches changed before they merged.',
+    );
+    expect(layersLost(false)).toBe('The other layers can’t be found.');
+  });
+
   it('only uses utilities that Lo’s stylesheet has, so nothing is silently dropped', async () => {
     const everything: StackTreeLayer[] = [
       ...LAYERS.map((layer, at) =>
@@ -1068,9 +1214,18 @@ describe('StackTree', () => {
     const stacked = render(
       <StackTree {...props({ current: 'c', focused: 'overview', overview: { shown: true } })} />,
     );
+    const closed = render(<StackTree {...props({ layers: everything, current: 'x' })} />);
+    const held = render(
+      <StackSkeleton
+        layers={2}
+        status="Checking stack…"
+        overview={{ shown: false }}
+        note={<p>Why</p>}
+      />,
+    );
     const classes = [
       ...new Set(
-        [host, open, stacked].flatMap((each) =>
+        [host, open, stacked, closed, held].flatMap((each) =>
           [...each.querySelectorAll('[class]')].flatMap(
             (element) => element.getAttribute('class')?.split(/\s+/) ?? [],
           ),

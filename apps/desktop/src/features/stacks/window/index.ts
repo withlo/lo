@@ -20,7 +20,7 @@ import { offerConvert, offerStart } from '../settings.ts';
 import { leaveConversion, take } from './actions.ts';
 import { ConversionDialog } from './Conversion.tsx';
 import { dismissConvert, dismissStart, offerConvertSwitch, offerStartSwitch } from './dismiss.ts';
-import { catchUp, focused, stacks, takeStack } from './layers.ts';
+import { catchUp, focused, look, stacks, takeStack } from './layers.ts';
 import { main } from './main.ts';
 import { startSwitch, takeStack as takeOffer } from './offers.ts';
 import { RunOnScreen } from './RunOnScreen.tsx';
@@ -114,6 +114,7 @@ export default {
       ask: (id) => {
         if (stacks.get(id) === undefined) catchUp(id);
       },
+      look: (id) => look(id),
       showLayer: (tab, number) => {
         focused.set(tab.id, number);
         void showLayer(tab, number);

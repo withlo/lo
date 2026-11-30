@@ -197,6 +197,11 @@ export interface LocalCopyOptions<R extends Clone = Repo> {
   /** The commit a stack's layer is compared with, as {@link LocalCopy.compareFrom} sets it. */
   readonly from?: string | undefined;
   /**
+   * Whether it's a run of layers, whose diff starts at `from` itself, below the base branch its top
+   * layer is on.
+   */
+  readonly run?: boolean | undefined;
+  /**
    * Hears the state each time it changes, but for what git is doing, which it hears at most every
    * {@link PROGRESS_EVERY} milliseconds, with the latest.
    */
@@ -547,7 +552,11 @@ export class LocalCopy<R extends Clone = Repo> {
         try {
           const has = await this.#have(opened, from);
           compared = { commit: from, missing: !has };
-          if (has) mergeBase = await this.#meet(opened, head, from, branched);
+          if (has) {
+            mergeBase = this.#options.run
+              ? ((await opened.mergeBase(head, from)) ?? branched)
+              : await this.#meet(opened, head, from, branched);
+          }
         } catch (error) {
           // Ready all the same, from where the head branched, so what waits for it doesn't wait on.
           this.#options.log(`comparing ${this.#name()} with ${from}: ${failureOf(error).message}`);

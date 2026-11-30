@@ -1,0 +1,313 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordAbove",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "stack/m",
+      "onBranch": true,
+      "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-13T01:17:49Z updated:>=2026-11-13T01:17:44Z -closed:<2026-11-13T01:17:44Z sort:created-desc",
+      "searched": true,
+      "first": 25,
+      "after": null
+    },
+    "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3745",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1255"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 2,
+          "limit": 5000,
+          "remaining": 3745,
+          "used": 1255,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "pullRequests": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABOzOI9A",
+                "number": 87,
+                "state": "OPEN",
+                "isDraft": false,
+                "title": "Stack E: expire cached plans",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "createdAt": "2026-11-13T01:17:39Z",
+                "mergedAt": null,
+                "closedAt": null,
+                "baseRefName": "stack/m",
+                "baseRefOid": "a5f519461fbac8b315f978b48deb5cf66ca22a22",
+                "baseRef": {
+                  "refUpdateRule": null
+                },
+                "headRefName": "stack/e",
+                "headRefOid": "b0e71e0b3274ad2bba7ddd21c6bcf04810d056f2",
+                "isCrossRepository": false,
+                "mergeCommit": null,
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "b0e71e0b3274ad2bba7ddd21c6bcf04810d056f2"
+                      }
+                    }
+                  ]
+                },
+                "moves": {
+                  "nodes": []
+                },
+                "stackEntry": null
+              }
+            ]
+          }
+        },
+        "search": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjQ="
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABOzOIMw",
+              "number": 86,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Stack M: cache the plans",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-13T01:17:38Z",
+              "mergedAt": "2026-11-13T01:17:49Z",
+              "closedAt": "2026-11-13T01:17:49Z",
+              "baseRefName": "stack/mroot",
+              "baseRefOid": "28c4eeff168c2baf91d2b902b85d06e94f8a90c9",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "stack/m",
+              "headRefOid": "a5f519461fbac8b315f978b48deb5cf66ca22a22",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "b9050e628da6814abaf5ccf553627bdd627910d0",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "28c4eeff168c2baf91d2b902b85d06e94f8a90c9"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "f172f534665fa9972cb7efc8ed4881b381bcd304"
+                    }
+                  },
+                  {
+                    "commit": {
+                      "oid": "a5f519461fbac8b315f978b48deb5cf66ca22a22"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABOzOGjw",
+              "number": 84,
+              "state": "OPEN",
+              "isDraft": false,
+              "title": "Stack C: count a query's nodes",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-13T01:17:35Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "stack/root",
+              "baseRefOid": "28c4eeff168c2baf91d2b902b85d06e94f8a90c9",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "stack/c",
+              "headRefOid": "f9db1743681826e72f3b31e3d9967d28a55af20d",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "59b27c734c12089f5a795fe1f30bb1b5cad89650"
+                    }
+                  },
+                  {
+                    "commit": {
+                      "oid": "57dbd43bc2ea7a521b1f9218a22cdd96b4c4f5d1"
+                    }
+                  },
+                  {
+                    "commit": {
+                      "oid": "f9db1743681826e72f3b31e3d9967d28a55af20d"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T02:42:19Z",
+                    "previousRefName": "stack/root",
+                    "currentRefName": "stack/b"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T02:43:48Z",
+                    "previousRefName": "stack/b",
+                    "currentRefName": "stack/root"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T04:17:53Z",
+                    "previousRefName": "stack/root",
+                    "currentRefName": "stack/b"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T04:18:46Z",
+                    "previousRefName": "stack/b",
+                    "currentRefName": "stack/root"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T07:04:40Z",
+                    "previousRefName": "stack/root",
+                    "currentRefName": "stack/b"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T07:14:20Z",
+                    "previousRefName": "stack/b",
+                    "currentRefName": "stack/root"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T09:27:35Z",
+                    "previousRefName": "stack/root",
+                    "currentRefName": "stack/b"
+                  },
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-13T09:27:50Z",
+                    "previousRefName": "stack/b",
+                    "currentRefName": "stack/root"
+                  }
+                ]
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABOzOF4Q",
+              "number": 83,
+              "state": "OPEN",
+              "isDraft": false,
+              "title": "Stack B: rate limit GraphQL queries by cost",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-13T01:17:34Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "stack/a",
+              "baseRefOid": "59b27c734c12089f5a795fe1f30bb1b5cad89650",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "stack/b",
+              "headRefOid": "57dbd43bc2ea7a521b1f9218a22cdd96b4c4f5d1",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "57dbd43bc2ea7a521b1f9218a22cdd96b4c4f5d1"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            },
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABNeGO7Q",
+              "number": 23,
+              "state": "OPEN",
+              "isDraft": false,
+              "title": "E11: review writes",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-07T05:58:18Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "baseRefName": "e11/base",
+              "baseRefOid": "5055651e117287d286d48a0eb3fa757ca359715f",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "e11/writes",
+              "headRefOid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630",
+              "isCrossRepository": false,
+              "mergeCommit": null,
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}
