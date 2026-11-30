@@ -1,12 +1,21 @@
 import { Menu } from '@base-ui/react/menu';
 import { Separator } from '@base-ui/react/separator';
 import { cva } from 'class-variance-authority';
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react';
 
 import { useTakeFocus } from './focus.ts';
 import { Icon } from './Icon.tsx';
 import { Key, keyAria } from './Key.tsx';
 import { focusStillIn, giveFocusBack, useHeld, useOnClose } from './motion.ts';
+import { Spinner } from './Spinner.tsx';
 
 /** One action in a context menu. */
 export interface ContextMenuItem {
@@ -31,6 +40,22 @@ export interface ContextMenuItem {
    * else.
    */
   readonly checked?: boolean | undefined;
+  /**
+   * For one of several to choose from, whether it's the one in use: it shows a check while it is,
+   * and a screen reader hears its section as radio buttons, named by the menu's `caption`.
+   */
+  readonly chosen?: boolean | undefined;
+  /** A picture of 16 px before its label, as an account's. */
+  readonly picture?: ReactNode;
+  /** It's a command of the row above it, whose label it lines up with. */
+  readonly under?: boolean | undefined;
+  /** Why it can't be done isn't known yet: a ring turns at its end. */
+  readonly busy?: boolean | undefined;
+  /**
+   * What its reason may come to be while the menu is open, longest of all: its second line is there
+   * from the first draw, and as wide, so nothing moves as the reason changes or goes.
+   */
+  readonly room?: readonly string[] | undefined;
 }
 
 /** Where a menu opens in the window: a point, or the box of what it's for, in window pixels. */
@@ -48,6 +73,13 @@ export interface ContextMenuProps {
   label: string;
   /** Where it opens. Its top left corner is at the anchor, or under its box, unless that's off screen. */
   anchor: ContextMenuAnchor | undefined;
+  /**
+   * `end` for one that opens under a control at a row's end: their end edges line up, 4 px between
+   * them.
+   */
+  align?: 'start' | 'end' | undefined;
+  /** What its rows are for, over them: "Account for rozed-dev/e2e". It's no row. */
+  caption?: string | undefined;
   /** The actions, with a separator between sections. */
   sections: readonly (readonly ContextMenuItem[])[];
   /**
@@ -88,12 +120,23 @@ export interface ContextMenuProps {
 const ITEM =
   'group flex min-h-menu-item-h cursor-default items-center gap-8 rounded-sm px-8 py-2 text-fg outline-none select-none focus-visible:shadow-none data-disabled:text-fg-disabled data-highlighted:bg-accent data-highlighted:text-on-accent data-highlighted:data-disabled:bg-hover data-highlighted:data-disabled:text-fg-disabled';
 
+/** A row that may change while its menu is open, as whether an account can be switched to does. */
+const CHANGES = `${ITEM} move-tint`;
+
+/** For a row under one with a picture: its label is where that row's is, past the picture. */
+const UNDER = 'ps-32';
+
 /**
- * The box a row's key sits in: as tall as the label's line, and at the row's top when a reason
- * makes the row two lines, so the keys of a menu line up with their labels in every row.
+ * The box a row's key sits in, or its picture: as tall as the label's line, and at the row's top
+ * when a reason makes the row two lines, so each lines up with its label in every row.
  */
 const keyBox = cva('flex h-1lh flex-none items-center', {
   variants: { reason: { true: 'self-start', false: '' } },
+});
+
+/** A row's reason, under its label: on one line, where its room is held for what it may come to say. */
+const reasonLine = cva('grid text-fg-muted text-micro', {
+  variants: { held: { true: 'grid-cols-1 *:truncate', false: '' } },
 });
 
 /**
@@ -107,6 +150,8 @@ export function ContextMenu({
   onOpenChange,
   label,
   anchor,
+  align = 'start',
+  caption,
   sections,
   finalFocus,
   opener,
@@ -117,6 +162,7 @@ export function ContextMenu({
 }: ContextMenuProps) {
   const chosen = useRef<string | undefined>(undefined);
   const popup = useRef<HTMLDivElement | null>(null);
+  const captionId = useId();
   // The menu takes focus as it mounts, not a frame on. An action that has focus by then keeps it.
   const takeFocus = useTakeFocus();
   const mounted = useCallback(
@@ -129,7 +175,7 @@ export function ContextMenu({
   const at = useMemo(() => (anchor ? virtual(anchor) : undefined), [anchor]);
   const shown = open && at !== undefined;
   // What it shows, and where, stay as they were while it leaves.
-  const held = useHeld(shown, { at, sections, label });
+  const held = useHeld(shown, { at, sections, label, caption });
   // Each opening starts with nothing chosen: an action pressed as the last one faded ran nothing,
   // and isn't this one's.
   useLayoutEffect(() => {
@@ -172,8 +218,8 @@ export function ContextMenu({
         <Menu.Positioner
           anchor={held.at}
           side="bottom"
-          align="start"
-          sideOffset={0}
+          align={align}
+          sideOffset={align === 'end' ? 4 : 0}
           collisionPadding={8}
           className="z-popover outline-none"
         >
@@ -188,66 +234,123 @@ export function ContextMenu({
             inert={!shown}
             aria-label={held.label}
             data-lo-scope="menu"
-            className={`move-pop min-w-menu-w rounded-md bg-bg-overlay p-4 text-fg shadow-pop outline-none text-ui ${long ? 'max-h-palette-list-h overflow-y-auto' : ''}`}
+            className={`move-pop min-w-menu-w rounded-md bg-bg-overlay p-4 text-fg shadow-pop outline-none text-ui ${long ? 'max-h-palette-list-h overflow-y-auto' : ''} ${held.caption === undefined ? '' : 'max-w-toast-w'}`}
           >
-            {held.sections.map((section, index) => (
-              <Fragment key={section.map((item) => item.id).join(' ')}>
-                {index > 0 && <Separator className="mx-6 my-4 h-px bg-border" />}
-                {section.map((item) => {
-                  const own = {
-                    label: item.label,
-                    disabled: item.disabled !== undefined,
-                    ...keyAria(item.keys, item.shortcut),
-                    onClick: () => {
-                      // Leaving, it has said what was chosen already.
-                      if (shown) chosen.current = item.id;
-                    },
-                    className: ITEM,
-                  };
-                  const face = (
-                    <>
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span>{item.label}</span>
-                        {item.disabled && (
-                          <span className="text-fg-muted text-micro">{item.disabled}</span>
-                        )}
-                      </span>
-                      {item.checked === true && (
-                        // On the label's line, before its key, as the palette draws a switch's.
-                        <span className={keyBox({ reason: Boolean(item.disabled) })}>
-                          <Icon name="check" size={14} />
-                        </span>
-                      )}
-                      {item.keys && item.keys.length > 0 && (
-                        // On the label's line, where it is in a row with no reason under it.
-                        <span className={keyBox({ reason: Boolean(item.disabled) })}>
-                          <Key
-                            keys={item.keys}
-                            decorative
-                            className="group-data-highlighted:border-current group-data-highlighted:text-inherit group-data-highlighted:opacity-70 group-data-highlighted:shadow-none"
-                          />
-                        </span>
-                      )}
-                    </>
-                  );
-                  // A switch is ticked as it is, and choosing it closes the menu, as any item does:
-                  // its action, run as the menu goes, turns it.
-                  return item.checked === undefined ? (
-                    <Menu.Item key={item.id} {...own}>
-                      {face}
-                    </Menu.Item>
+            {held.caption !== undefined && (
+              // As wide as the rows are: a long name ends where they do.
+              <div
+                id={captionId}
+                className="flex h-menu-item-h w-0 min-w-full items-center px-8 text-fg-muted text-micro"
+              >
+                <span className="truncate">{held.caption}</span>
+              </div>
+            )}
+            {held.sections.map((section, index) => {
+              const rows = section.map((item) => (
+                <Row
+                  key={item.id}
+                  item={item}
+                  onClick={() => {
+                    // Leaving, it has said what was chosen already.
+                    if (shown) chosen.current = item.id;
+                  }}
+                />
+              ));
+              const among = section.some((item) => item.chosen !== undefined);
+              return (
+                <Fragment key={section.map((item) => item.id).join(' ')}>
+                  {index > 0 && <Separator className="mx-6 my-4 h-px bg-border" />}
+                  {among ? (
+                    <Menu.RadioGroup
+                      value={section.find((item) => item.chosen === true)?.id ?? ''}
+                      aria-labelledby={held.caption === undefined ? undefined : captionId}
+                    >
+                      {rows}
+                    </Menu.RadioGroup>
                   ) : (
-                    <Menu.CheckboxItem key={item.id} {...own} checked={item.checked} closeOnClick>
-                      {face}
-                    </Menu.CheckboxItem>
-                  );
-                })}
-              </Fragment>
-            ))}
+                    rows
+                  )}
+                </Fragment>
+              );
+            })}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+/** A row: an action, a switch, or one of several to choose from. */
+function Row({ item, onClick }: { item: ContextMenuItem; onClick: () => void }) {
+  const { disabled, room } = item;
+  // Two lines, the second under its label, where it has a reason or may come to.
+  const reason = Boolean(disabled) || room !== undefined;
+  const own = {
+    label: item.label,
+    disabled: disabled !== undefined,
+    ...keyAria(item.keys, item.shortcut),
+    onClick,
+    className: `${room === undefined ? ITEM : CHANGES} ${item.under === true ? UNDER : ''}`,
+  };
+  const face = (
+    <>
+      {item.picture !== undefined && (
+        <span className={`${keyBox({ reason })} group-data-disabled:opacity-50`}>
+          {item.picture}
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>{item.label}</span>
+        {reason && (
+          <span className={reasonLine({ held: room !== undefined })}>
+            {/* A line, whatever it says now. */}
+            <span className="col-start-1 row-start-1 min-h-1lh">{disabled}</span>
+            {room?.map((each) => (
+              <span key={each} aria-hidden="true" className="invisible col-start-1 row-start-1">
+                {each}
+              </span>
+            ))}
+          </span>
+        )}
+      </span>
+      {item.busy === true && (
+        <span className={keyBox({ reason })}>
+          <Spinner />
+        </span>
+      )}
+      {(item.checked === true || item.chosen === true) && (
+        // On the label's line, before its key, as the palette draws a switch's.
+        <span className={keyBox({ reason })}>
+          <Icon name="check" size={14} />
+        </span>
+      )}
+      {item.keys && item.keys.length > 0 && (
+        // On the label's line, where it is in a row with no reason under it.
+        <span className={keyBox({ reason })}>
+          <Key
+            keys={item.keys}
+            decorative
+            className="group-data-highlighted:border-current group-data-highlighted:text-inherit group-data-highlighted:opacity-70 group-data-highlighted:shadow-none"
+          />
+        </span>
+      )}
+    </>
+  );
+  if (item.chosen !== undefined) {
+    return (
+      <Menu.RadioItem {...own} value={item.id} closeOnClick>
+        {face}
+      </Menu.RadioItem>
+    );
+  }
+  // A switch is ticked as it is, and choosing it closes the menu, as any item does: its action, run
+  // as the menu goes, turns it.
+  return item.checked === undefined ? (
+    <Menu.Item {...own}>{face}</Menu.Item>
+  ) : (
+    <Menu.CheckboxItem {...own} checked={item.checked} closeOnClick>
+      {face}
+    </Menu.CheckboxItem>
   );
 }
 

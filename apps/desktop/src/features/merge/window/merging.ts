@@ -15,7 +15,7 @@ import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
 import type {
   Asked,
   JobView,
@@ -69,13 +69,16 @@ function setDialog(dialog: MergeDialog | undefined): void {
   merging.setState({ dialog });
 }
 
-/** Whether the open panel can ask for something now, as `cant` says of its status, or why not. */
+/**
+ * Whether the open panel can ask for something now, as `cant` says of its status, or why not: not
+ * while its pull request isn't read yet as the account its repo was switched to.
+ */
 function canAsk(cant: typeof cantMerge): true | string {
   const open = opened();
   if (!open) return PANEL_FIRST;
   const tab = activeTab();
   if (tab?.kind !== 'pull') return PANEL_FIRST;
-  return cant(open.state, tab.number, whoOf(tab)) ?? true;
+  return cant(open.state, tab.number, whoOf(tab)) ?? sendsOff(pullOf(tab.id)) ?? true;
 }
 
 /**
@@ -260,10 +263,16 @@ export async function turnOffAutoMerge(tab: {
     panelTrouble(id, tab.number, { title: 'Couldn’t turn off auto-merge', reason, details });
     return false;
   };
+  const acting = pullOf(id)?.acting;
+  const off = acting?.kind === 'account' ? sendsOff(pullOf(id)) : 'Sign in to merge';
+  if (acting?.kind !== 'account' || off !== undefined) {
+    sent.stop();
+    return failed(off, undefined);
+  }
   asking(true);
   panels.update(id, (panel) => ({ ...panel, trouble: undefined }));
   try {
-    const done = await main().autoMergeOff({ id });
+    const done = await main().autoMergeOff({ id, as: acting.login });
     if (done.kind !== 'refused') {
       await sent.heard;
       return true;
@@ -569,6 +578,21 @@ export function leaveDialog(): void {
     default:
       dialog satisfies never;
   }
+}
+
+/**
+ * View `view`'s repo is switched to another account: its dialog closes, since what it would have
+ * merged, or merged, was the other account's, and what the panel said went wrong goes. A plan not
+ * confirmed is forgotten; how a merge that went ended, the tab's banner says.
+ */
+export function leaveMerging(view: string): void {
+  panels.update(view, (panel) =>
+    panel.trouble === undefined ? panel : { ...panel, trouble: undefined },
+  );
+  const { dialog } = merging.getState();
+  if (!dialog || (dialog.kind === 'planning' ? dialog.id : dialog.plan.id) !== view) return;
+  setDialog(undefined);
+  if (dialog.kind === 'confirm') void main().cancel({ key: dialog.plan.key });
 }
 
 /** Opens pull request `number` of `job`'s repository in its tab, as "Open #4824" does. */

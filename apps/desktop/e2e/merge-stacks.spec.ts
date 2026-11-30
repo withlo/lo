@@ -132,6 +132,10 @@ test('a GitHub stack’s top layer merges with the layer below it as one, showin
   await expect(said(page, 'Merged 2 layers')).toHaveCount(1);
   await dialog(page).getByRole('button', { name: /^Done/ }).click();
   await expect(dialog(page)).toBeHidden();
+  // The tree keeps them both.
+  await expect(page.getByRole('region', { name: 'Stack' })).toContainText('2 merged', {
+    timeout: MERGING,
+  });
 
   // One merge, of the top layer's head, which GitHub merges the layer below with, sent once Lo
   // had read the stack again and found the layer below at the head it showed.
@@ -188,6 +192,11 @@ test.describe('a chain that can’t be a GitHub stack', () => {
     ).toBeVisible({ timeout: MERGING });
     await expect(said(page, `Merged #${chain1.number}`)).toHaveCount(1);
     await expect(said(page, 'rebase')).toHaveCount(0);
+    // The tree keeps it, under the layers that moved off its branch.
+    await dialog(page).getByRole('button', { name: /^Done/ }).click();
+    const stack = page.getByRole('region', { name: 'Stack' });
+    await expect(stack).toContainText('1 of 3 merged', { timeout: MERGING });
+    await expect(stack.locator(`[data-key="${chain1.number}"]`)).toContainText(/Merged/);
 
     // Each moved once, after the merge.
     const sent = github.replay.seen.flatMap(({ method, url }) =>

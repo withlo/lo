@@ -53,7 +53,13 @@ import { registry, setMiddle, useKeys } from '../../../window/commands/registry.
 import { offlineLabel } from '../../../window/explain.ts';
 import { useSetting } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
-import { showTabOf, tabHolding, useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import {
+  PageAccount,
+  showTabOf,
+  tabHolding,
+  useTabState,
+  withoutBidi,
+} from '../../tab/window/shared.ts';
 import type { Problem as ReadProblem } from '../contract.ts';
 import { on } from '../settings.ts';
 import { changeFailures, dropFailure, type ChangeFailure } from './changes.ts';
@@ -65,6 +71,7 @@ import {
   failureOf,
   filters,
   groupsOpen,
+  hasNone,
   landingIn,
   landWhenDrawn,
   listOf,
@@ -518,7 +525,8 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   const field = useRef<HTMLInputElement>(null);
 
   const read = listable(known);
-  const failure = failureOf(known);
+  const none = hasNone(known, state);
+  const failure = failureOf(known, state);
   const listed = useMemo(
     () => (read ? listOf(read, ignored, filter) : undefined),
     [read, ignored, filter],
@@ -559,10 +567,13 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       here: () => undefined,
     });
   }, []);
-  // A list drawn once the definitions are read takes focus that was on the page itself.
+  // A list drawn once the definitions are read takes focus that was on the page itself, which takes
+  // what was on one that goes, as while they're read as another account.
   const drawn = listed !== undefined;
   useEffect(() => {
-    if (drawn && document.activeElement === root.current) list.current?.focus();
+    const focused = document.activeElement;
+    if (drawn && focused === root.current) list.current?.focus();
+    else if (!drawn && (focused === null || focused === document.body)) root.current?.focus();
   }, [drawn]);
   useEffect(
     () =>
@@ -610,7 +621,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   });
 
   // Hints for a list that's there, or coming.
-  const empty = !shown || known.kind === 'none' || failure !== undefined;
+  const empty = !shown || none || failure !== undefined;
   // Not read yet, or refused while they're being read again.
   const reading = !empty && listed === undefined;
   // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
@@ -632,17 +643,13 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       tabIndex={-1}
       data-lo-glossary-tab={tab.id}
       // With no list for its keys to be in, New term…'s is the tab's.
-      data-lo-scope={shown && known.kind === 'none' ? 'glossary' : undefined}
+      data-lo-scope={shown && none ? 'glossary' : undefined}
       className="flex h-full min-h-0 flex-col focus-visible:shadow-none"
     >
       <Page
         title="Glossary"
         connection={connection}
-        account={
-          <span className="flex-none whitespace-nowrap text-fg text-small">
-            <span className="text-fg-muted">as</span> {tab.login}
-          </span>
-        }
+        account={<PageAccount tab={tab} />}
         facts={<GlossaryFacts tab={tab} list={listed} />}
         tools={
           empty ? undefined : (
@@ -652,17 +659,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
             </>
           )
         }
-        shows={
-          !shown
-            ? 'off'
-            : known.kind === 'none'
-              ? 'none'
-              : failure
-                ? 'failed'
-                : reading
-                  ? 'reading'
-                  : 'list'
-        }
+        shows={!shown ? 'off' : none ? 'none' : failure ? 'failed' : reading ? 'reading' : 'list'}
         waiting={reading}
         fills={empty}
       >
@@ -672,7 +669,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
             title="Overviews are off"
             line="Turn on Show overviews in Settings to read the glossary."
           />
-        ) : known.kind === 'none' ? (
+        ) : none ? (
           <EmptyState
             icon="book-a"
             title="No glossary yet"

@@ -19,6 +19,7 @@ import {
 } from '@lo/github';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { MergeTurn, MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { QueueTab } from '../../tab/contract.ts';
@@ -291,6 +292,12 @@ function setup() {
   const writes = new FakeWrites();
   const state = {
     open: true,
+    /** The account the tab acts as. */
+    login: TAB.login,
+    /** Whether the repository's account is being switched: no run of writes begins. */
+    switching: false,
+    /** Who each run of writes under way goes as. */
+    under: [] as string[],
     converting: undefined as Converting | undefined,
     /** Whether Lo has the tab's account. */
     account: true,
@@ -301,12 +308,18 @@ function setup() {
   };
   let keys = 0;
   const acts = new QueueActs({
-    tab: (id) => (state.open && id === TAB.id ? { tab: TAB, watch } : undefined),
+    tab: (id) =>
+      state.open && id === TAB.id ? { tab: { ...TAB, login: state.login }, watch } : undefined,
     poller: () =>
       state.account
         ? Promise.resolve(poller)
         : Promise.reject(new Error('Lo has no account rozed-bot.')),
     writes,
+    begin(login) {
+      if (state.switching) throw new Error('switching');
+      state.under.push(login);
+      return () => state.under.splice(state.under.indexOf(login), 1);
+    },
     converting: () => state.converting,
     readBranch: (_on, branch, kind) => {
       state.reads.push({ branch, kind });
@@ -865,6 +878,36 @@ describe('confirming a change to the queue', () => {
     expect(writes.taken.size).toBe(0);
   });
 
+  it('gives a lost change’s turn back once GitHub refuses its account the read twice in a row', async () => {
+    const { acts, watch, poller, writes, state } = setup();
+    poller.dequeued = new Later(() => {
+      watch.view = 'GitHub couldn’t be reached';
+      return Promise.reject(LOST);
+    });
+    await acts.confirm((await planned(acts, 260)).key);
+    await vi.advanceTimersByTimeAsync(0);
+    const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
+    state.open = false;
+    state.readBranch = hidden;
+    acts.drop(TAB.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.reads).toHaveLength(1);
+    // Not in a row.
+    state.readBranch = new Error('GitHub couldn’t be reached.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state.reads).toHaveLength(2);
+    state.readBranch = hidden;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(state.reads).toHaveLength(3);
+    expect(writes.busy(REPO, [260])).toEqual([260]);
+    state.readBranch = new GithubError({ kind: 'unauthorized', message: 'signed out' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(writes.taken.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(state.reads).toHaveLength(4);
+    expect(poller.sent).toHaveLength(1);
+  });
+
   it('gives the turns back once Lo stops', async () => {
     const { acts, watch, poller, writes } = setup();
     poller.jumped = new Later(() => {
@@ -902,10 +945,68 @@ describe('a question that no longer stands', () => {
   });
 });
 
+describe('a tab switched to another account', () => {
+  const changed = { kind: 'refused', why: ACCOUNT_CHANGED, next: 'gone' };
+
+  it('sends no change planned as the account it acted as before, however late it was switched', async () => {
+    const { acts, watch, poller, state } = setup();
+    const before = await planned(acts, 260);
+    state.login = 'elle-kzn';
+    expect(await acts.confirm(before.key)).toEqual(changed);
+    state.login = TAB.login;
+    const meanwhile = await planned(acts, 260);
+    watch.onFresh = () => {
+      state.login = 'elle-kzn';
+    };
+    expect(await acts.confirm(meanwhile.key)).toEqual(changed);
+    expect(poller.sent).toEqual([]);
+  });
+
+  it('plans nothing as the account it acted as before it was switched', async () => {
+    const { acts, poller, state } = setup();
+    poller.onRead = () => {
+      state.login = 'elle-kzn';
+    };
+    expect(await acts.plan(TAB.id, 260, 'remove')).toEqual(changed);
+  });
+
+  it('turns auto-merge off only as the account it showed', async () => {
+    const { acts, watch, poller, state } = setup();
+    expect(await acts.autoMergeOff(TAB.id, 'elle-kzn', 258)).toEqual(changed);
+    watch.onWaiting = () => {
+      state.login = 'elle-kzn';
+    };
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toEqual(changed);
+    expect(poller.sent).toEqual([]);
+  });
+
+  it('isn’t switched while a change is sent, and sends none while it is', async () => {
+    const { acts, poller, state, writes } = setup();
+    const { key } = await planned(acts, 260, 'jump');
+    let moved: (() => void) | undefined;
+    const answer = poller.jumped;
+    poller.jumped = new Later(
+      () => new Promise((resolve) => (moved = () => resolve(answered(answer)))),
+    );
+    const confirming = acts.confirm(key);
+    await vi.waitFor(() => expect(moved).toBeDefined());
+    expect(state.under).toEqual([TAB.login]);
+    moved?.();
+    expect(await confirming).toMatchObject({ kind: 'moved' });
+    expect(state.under).toEqual([]);
+
+    const next = await planned(acts, 259);
+    state.switching = true;
+    expect(await acts.confirm(next.key)).toEqual(changed);
+    expect(poller.sent).toHaveLength(1);
+    expect(writes.taken.size).toBe(0);
+  });
+});
+
 describe('`a` on a pull request waiting to join', () => {
   it('turns its auto-merge off at once, in its turn, from a read no older than 40 s', async () => {
     const { acts, watch, poller, writes } = setup();
-    expect(await acts.autoMergeOff(TAB.id, 258)).toEqual({ kind: 'autoMergeOff' });
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toEqual({ kind: 'autoMergeOff' });
     expect(poller.sent).toEqual([['disableAutoMerge', 258, 'PR_258']]);
     expect(watch.asked[0]).toEqual({ kind: 'waiting', within: ACT_WITHIN, since: undefined });
     expect(writes.taken.size).toBe(0);
@@ -917,20 +1018,20 @@ describe('`a` on a pull request waiting to join', () => {
       { number: 258, inQueue: true },
       { number: 259, autoMerge: false },
     ]);
-    expect(await acts.autoMergeOff(TAB.id, 258)).toEqual({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toEqual({
       kind: 'refused',
       why: '#258 is already in the merge queue.',
       next: 'none',
     });
-    expect(await acts.autoMergeOff(TAB.id, 259)).toMatchObject({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 259)).toMatchObject({
       why: 'Auto-merge is already off.',
     });
-    expect(await acts.autoMergeOff(TAB.id, 260)).toMatchObject({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 260)).toMatchObject({
       why: '#260 is no longer open into e4/queued.',
       next: 'gone',
     });
     watch.waiting = 'GitHub couldn’t be reached';
-    expect(await acts.autoMergeOff(TAB.id, 258)).toMatchObject({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toMatchObject({
       why: '',
       details: 'GitHub couldn’t be reached',
     });
@@ -940,12 +1041,14 @@ describe('`a` on a pull request waiting to join', () => {
   it('turns nothing off while another merge write to it is under way, or Lo is offline', async () => {
     const { acts, poller, writes } = setup();
     writes.taken.add(258);
-    expect(await acts.autoMergeOff(TAB.id, 258)).toMatchObject({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toMatchObject({
       why: '#258 is still merging.',
     });
     writes.taken.clear();
     poller.offline = true;
-    expect(await acts.autoMergeOff(TAB.id, 258)).toMatchObject({ cause: { kind: 'offline' } });
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toMatchObject({
+      cause: { kind: 'offline' },
+    });
     expect(poller.sent).toEqual([]);
   });
 
@@ -954,7 +1057,7 @@ describe('`a` on a pull request waiting to join', () => {
     watch.onWaiting = () => {
       watch.branch = 'main';
     };
-    expect(await acts.autoMergeOff(TAB.id, 258)).toEqual({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toEqual({
       kind: 'refused',
       why: 'The queue has changed.',
     });
@@ -969,7 +1072,7 @@ describe('`a` on a pull request waiting to join', () => {
       autoMerge: undefined,
       inQueue: true,
     };
-    expect(await acts.autoMergeOff(TAB.id, 258)).toMatchObject({
+    expect(await acts.autoMergeOff(TAB.id, TAB.login, 258)).toMatchObject({
       kind: 'partly',
       why: '#258 had already joined the merge queue.',
       next: 'remove',
@@ -980,7 +1083,7 @@ describe('`a` on a pull request waiting to join', () => {
     const { acts, watch, poller, writes } = setup();
     poller.turnedOff = LOST;
     watch.waiting = waitingOf([{ number: 258 }]);
-    const answer = acts.autoMergeOff(TAB.id, 258);
+    const answer = acts.autoMergeOff(TAB.id, TAB.login, 258);
     expect(await answer).toMatchObject({
       kind: 'unknown',
       why: 'GitHub didn’t respond.',

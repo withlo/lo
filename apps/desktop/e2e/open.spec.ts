@@ -135,7 +135,7 @@ test('says what a link it doesn’t open is, and sends a web link to the browser
 
     await expect(box(page)).toBeHidden();
     await expect(heading(page)).toHaveText(TITLE);
-    await expect(header(page)).toContainText('as rozed-bot');
+    await expect(header(page).getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
     // `⌘O` opens it too on macOS, and the link to an open pull request shows its tab.
     await page.keyboard.press(mac ? 'Meta+O' : 'Control+L');
     await input(page).fill(E2E);
@@ -155,7 +155,7 @@ test.describe('without an account', () => {
     await page.keyboard.press('Enter');
 
     await expect(heading(page)).toHaveText(TITLE);
-    await expect(header(page)).toContainText('Not signed in');
+    await expect(header(page).getByRole('button', { name: 'Not signed in' })).toBeVisible();
     await expect(header(page)).toContainText('Read only');
     await expect(
       header(page).getByRole('button', { name: 'Sign in to compare revisions' }),
@@ -306,7 +306,7 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await page.keyboard.press('j');
   await page.keyboard.press('Enter');
   await expect(heading(page)).toHaveText(TITLE);
-  await expect(header(page)).toContainText('as rozed-bot');
+  await expect(header(page).getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
 });
 
 test('fills the box from the clipboard, and never takes anything else on it', async ({

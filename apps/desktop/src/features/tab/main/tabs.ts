@@ -6,6 +6,8 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { RepoRef, sameLogin } from '@lo/github';
+
 import type { Database, Row } from '../../../main/database.ts';
 import { login as accountLogin } from '../../accounts/contract.ts';
 import {
@@ -138,6 +140,21 @@ export interface TabList {
     id: string,
     kept: { login?: string | null | undefined; repository?: string | undefined },
   ): void;
+  /**
+   * Every name the repository of tab `id`, or of the tab of view `id`, is known by among the open
+   * tabs, and by `also`: as each was opened, and as GitHub last named it. None for a tab that isn't
+   * a repository's.
+   */
+  names(id: string, also?: readonly RepoRef[]): RepoRef[];
+  /** The accounts the open tabs of `repo` act as, as {@link TabService.acting} gives them. */
+  acting(repo: RepoRef): string[];
+  /**
+   * Has the tabs of the repository known by `names` act as `login`, which the reader switched it to:
+   * its pull requests' keep it as their account, and its merge queues' and its glossary's are
+   * `login`'s from now on. Where the account has a tab of those already, the two become one: the one
+   * on screen, else the first. Throws, and changes nothing, where they can't be written.
+   */
+  actAs(login: string, names: readonly RepoRef[]): void;
 }
 
 export interface TabListOptions {
@@ -245,6 +262,21 @@ export function createTabs(options: TabListOptions): TabList {
       active: tab.id,
     });
     return id;
+  };
+
+  /** Every name the repository known by `start` is known by among the open tabs, by its key. */
+  const namesLeading = (start: readonly RepoRef[]): Map<string, RepoRef> => {
+    const known = new Map(start.map((name) => [name.key, name]));
+    // One tab's two names may lead to another's.
+    for (let size = 0; size !== known.size;) {
+      size = known.size;
+      for (const tab of state.kept) {
+        const names = namesOf(tab);
+        if (!names.some(({ key }) => known.has(key))) continue;
+        for (const name of names) if (!known.has(name.key)) known.set(name.key, name);
+      }
+    }
+    return known;
   };
 
   const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
@@ -408,7 +440,73 @@ export function createTabs(options: TabListOptions): TabList {
       if (next.login === tab.login && next.repository === tab.repository) return;
       quietly({ ...state, kept: state.kept.with(index, next) });
     },
+
+    names(id, also = []) {
+      const asked = state.kept.find((tab) => tab.id === tabOf(id));
+      const start = asked ? namesOf(asked) : [];
+      return start.length === 0 ? [] : [...namesLeading([...start, ...also]).values()];
+    },
+
+    acting(repo) {
+      const names = namesLeading([repo]);
+      const acting = state.kept.flatMap((tab) =>
+        tab.kind !== 'settings' &&
+        tab.login !== undefined &&
+        namesOf(tab).some(({ key }) => names.has(key))
+          ? [{ login: tab.login, first: tab.id === state.active }]
+          : [],
+      );
+      const ordered = [
+        ...acting.filter(({ first }) => first),
+        ...acting.filter(({ first }) => !first),
+      ];
+      const logins = new Map<string, string>();
+      for (const { login } of ordered) {
+        const key = login.toLowerCase();
+        if (!logins.has(key)) logins.set(key, login);
+      }
+      return [...logins.values()];
+    },
+
+    actAs(login, names) {
+      const keys = new Set(names.map(({ key }) => key));
+      let changes = false;
+      const moved = state.kept.map((tab): Kept => {
+        if (tab.kind === 'settings' || !namesOf(tab).some(({ key }) => keys.has(key))) return tab;
+        if (tab.login !== undefined && sameLogin(tab.login, login)) return tab;
+        changes = true;
+        return { ...tab, login };
+      });
+      if (!changes) return;
+      const onScreen = moved.find((tab) => tab.id === state.active);
+      // The one on screen stays, wherever it is among those it's the same as.
+      const kept = moved.filter((tab, at) => {
+        if (tab === onScreen) return true;
+        if (tab.kind !== 'queue' && tab.kind !== 'glossary') return true;
+        if (onScreen && isSameTab(onScreen, tab)) return false;
+        return !moved.slice(0, at).some((before) => isSameTab(before, tab));
+      });
+      commit({ ...state, kept });
+    },
   };
+}
+
+/** The names a tab's repository is known by: as the tab was opened, and as GitHub last named it. */
+function namesOf(tab: Kept): RepoRef[] {
+  switch (tab.kind) {
+    case 'pull': {
+      const named = tab.repository === undefined ? undefined : RepoRef.parse(tab.repository);
+      return [new RepoRef(tab.owner, tab.repo), ...(named ? [named] : [])];
+    }
+    case 'queue':
+    case 'glossary':
+      return [new RepoRef(tab.owner, tab.repo)];
+    case 'settings':
+      return [];
+    default:
+      tab satisfies never;
+      throw new Error(`A tab of an unknown kind: ${JSON.stringify(tab)}.`);
+  }
 }
 
 /**

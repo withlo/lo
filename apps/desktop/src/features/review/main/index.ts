@@ -42,10 +42,14 @@ export default defineFeature(contract, {
   ],
   handlers: {
     dialog: ({ id }) => started().dialog(id),
-    draft({ id, text }) {
-      started().draft(id, text);
+    draft({ id, as, text }) {
+      started().draft(id, as, text);
     },
-    submit: ({ id, event, body }) => started().submit(id, event, body),
+    kept: ({ id, as }) => started().kept(id, as),
+    submit: ({ id, as, event, body }, { use }) =>
+      started().keeping(id, as, body, () =>
+        use(tabs).sending(id, as, () => started().submit(id, event, body)),
+      ),
     check: ({ id }) => started().check(id),
   },
   start({ use, publish }) {

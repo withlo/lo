@@ -326,6 +326,45 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(view.markers).toEqual({ review: null, lastSeen: APP_PULL.firstHead });
   });
 
+  it('keeps what it compares as it’s switched to another account, and only that account’s markers', async () => {
+    const history = await e2eHistory();
+    const made = revisionsTab({
+      repo: await e2eClone(),
+      history: {
+        ...history,
+        viewerLastReview: { at: history.openedAt, commit: APP_PULL.firstHead, author: undefined },
+      },
+    });
+    made.marks.setLastSeen('elle-kzn', PULL, APP_PULL.firstHead, Date.now() - 60_000);
+    made.marks.noteViewed(LOGIN, PULL, 'src/parser.ts', APP_PULL.firstHead, Date.now());
+    made.tab.update(e2eInfo());
+    await made.source.polled([['src/parser.ts', 'DISMISSED']]);
+    await made.onScreen((shown) => sinceOf(shown) !== undefined);
+    made.tab.compare(APP_PULL.firstHead, APP_PULL.head);
+    const before = await made.onScreen((shown) => shown.kind === 'revisions');
+    const { revisions } = await made.settled((sent) => sent.markers.review !== null);
+    made.tab.drawn(APP_PULL.head);
+
+    // Read as elle-kzn, who has marked and reviewed nothing.
+    made.source.read({ ...history, viewerLastReview: undefined });
+    const elle: PullTabInfo['acting'] = { kind: 'account', login: 'elle-kzn' };
+    made.tab.update({ ...e2eInfo(), acting: elle });
+    const now = made.tab.onScreen();
+    if (before.kind !== 'revisions' || now.kind !== 'revisions') throw new Error('not comparing');
+    expect(now.comparing).toBe(before.comparing);
+    expect(made.sent.at(-1)).toMatchObject({
+      status: 'ready',
+      revisions,
+      markers: { review: null, lastSeen: APP_PULL.firstHead },
+      offered: null,
+    });
+    // Where rozed-bot left off is kept, and what it marked viewed says nothing of elle-kzn's.
+    expect(made.marks.lastSeen(LOGIN, PULL)).toBe(APP_PULL.head);
+    made.tab.compare(null, APP_PULL.head);
+    const whole = await made.onScreen((shown) => shown.kind === 'head');
+    expect(sinceOf(whole)).toBeUndefined();
+  });
+
   it('offers what changed since the account last reviewed, which only the push history says', async () => {
     const history = await e2eHistory();
     const reviewed: PushHistory = {

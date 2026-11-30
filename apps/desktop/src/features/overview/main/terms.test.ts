@@ -519,8 +519,10 @@ describe("a repository's definitions", () => {
     await vi.advanceTimersByTimeAsync(1000);
     stores.wrote(ROZED, E2E, found, new TextEncoder().encode(json));
     expect(one.last()).toMatchObject({ found, readable: true, problem: null });
+    // Nor is it theirs to see, whatever each was listed before.
+    expect(before[1]).toMatchObject({ readable: null, problem });
     [refused, unheard].forEach((each, at) => {
-      expect(each.last()).toEqual({ ...before[at], found });
+      expect(each.last()).toEqual({ ...before[at], found, readable: false });
     });
     for (const each of [one, refused, unheard]) each.tab.close();
   });
@@ -555,6 +557,112 @@ describe("a repository's definitions", () => {
     expect(meanwhile).toMatchObject({ found, problem: null, readable: false });
     expect(last()).toMatchObject({ problem: { kind: 'failed' }, readable: false });
     tab.close();
+  });
+
+  it('gives what it kept only to an account GitHub gave it to and hasn’t refused since', async () => {
+    const github = new FakeGithub();
+    const ref = 'rozed-dev/e2e/git/matching-refs/lo/terms';
+    github.push('rozed-dev/e2e', TERMS, overview('one', { 'terms.json': termsJson('Bucket') }));
+    const ELLE: Acting = { kind: 'account', login: 'elle-kzn' };
+    const db = database();
+    /** What a tab opened as `acting`, in a Lo started again, has before its read answers, and after. */
+    const opened = async (acting: Acting | null, read = true) => {
+      const { stores } = storesWith(github, db);
+      const { tab, last } = tabOf(stores, 't1', acting);
+      const before = last()?.readable;
+      expect(last()?.found.kind).toBe('file');
+      if (read) {
+        tab.read('foreground', true);
+        await settle();
+      }
+      tab.close();
+      return [before, last()?.readable];
+    };
+    // Nothing's kept yet.
+    const first = storesWith(github, db);
+    const one = tabOf(first.stores);
+    one.tab.read('foreground', true);
+    await settle();
+    one.tab.close();
+
+    // As kept for the account that read it, alone; before a tab knows its account, it's nobody's.
+    expect(await opened(null, false)).toEqual([null, null]);
+    expect((await opened(ROZED, false))[0]).toBe(null);
+    expect(await opened(ELLE, false)).toEqual([false, false]);
+    expect(await opened({ kind: 'anonymous' }, false)).toEqual([false, false]);
+    // Until it reads it too: found as it's kept, it's both's.
+    expect(await opened(ELLE)).toEqual([false, true]);
+    expect((await opened(ELLE, false))[0]).toBe(null);
+    expect((await opened({ kind: 'account', login: 'Rozed-Bot' }, false))[0]).toBe(null);
+
+    // Refused, it's that one's no more, reopened in the same Lo or another.
+    github.answer.set(ref, notFound);
+    const same = storesWith(github, db);
+    const elle = tabOf(same.stores, 't1', ELLE);
+    elle.tab.read('foreground', true);
+    await settle();
+    expect(elle.last()).toMatchObject({ readable: false, problem: { kind: 'failed' } });
+    elle.tab.update(ROZED, E2E);
+    expect(elle.last()).toMatchObject({ readable: null });
+    elle.tab.update(ELLE, E2E);
+    expect(elle.last()).toMatchObject({ readable: false });
+    elle.tab.close();
+    expect(await opened(ELLE, false)).toEqual([false, false]);
+    expect((await opened(ROZED, false))[0]).toBe(null);
+    // Nor once the overview's read says so.
+    const overviews = storesWith(github, db);
+    const rozed = tabOf(overviews.stores);
+    rozed.tab.failed({ kind: 'offline', cause: { kind: 'offline' }, message: '', retryAt: 0 });
+    expect((await opened(ROZED, false))[0]).toBe(null);
+    rozed.tab.failed({ kind: 'signedOut', login: 'rozed-bot', retryAt: 0 });
+    rozed.tab.close();
+    expect(await opened(ROZED, false)).toEqual([false, false]);
+    // Until GitHub gives it to it again.
+    github.answer.clear();
+    expect(await opened(ELLE)).toEqual([false, true]);
+    expect((await opened(ELLE, false))[0]).toBe(null);
+
+    // A newer one is its reader's alone.
+    github.push('rozed-dev/e2e', TERMS, overview('two', { 'terms.json': termsJson('Tenant') }));
+    expect(await opened(ROZED)).toEqual([false, true]);
+    expect((await opened(ROZED, false))[0]).toBe(null);
+    expect(await opened(ELLE, false)).toEqual([false, false]);
+  });
+
+  it('gives what an edit wrote to none but the account that made it and those that may read it', async () => {
+    const github = new FakeGithub();
+    github.push('rozed-dev/e2e', TERMS, overview('one', { 'terms.json': termsJson('Bucket') }));
+    const ELLE: Acting = { kind: 'account', login: 'elle-kzn' };
+    const RAVI: Acting = { kind: 'account', login: 'ravi-k' };
+    const first = storesWith(github);
+    for (const acting of [ROZED, ELLE, RAVI]) {
+      const each = tabOf(first.stores, 't1', acting);
+      each.tab.read('foreground', true);
+      await settle();
+      each.tab.close();
+    }
+    // All three read it before; ravi-k's hasn't answered since.
+    const { stores, kept } = storesWith(github, first.db);
+    const [one, other, unheard] = [ROZED, ELLE, RAVI].map((acting) => tabOf(stores, 't1', acting));
+    one?.tab.read('foreground', true);
+    other?.tab.read('foreground', true);
+    await settle();
+    expect([one, other, unheard].map((each) => each?.last()?.readable)).toEqual([true, true, null]);
+    const json = new TextEncoder().encode(termsJson('Tenant'));
+    const found: StoreFound = {
+      kind: 'file',
+      commit: fakeId('two'),
+      id: idOf(json),
+      size: json.length,
+    };
+    stores.wrote(ROZED, E2E, found, json);
+    expect([one, other, unheard].map((each) => each?.last()?.readable)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(kept.get(E2E)?.readers).toEqual(['@rozed-bot', '@elle-kzn']);
+    for (const each of [one, other, unheard]) each?.tab.close();
   });
 
   it('never puts back what a read that began before an edit wrote found, where the edit’s comes after it', async () => {
@@ -608,11 +716,16 @@ describe("a repository's definitions", () => {
   it('forgets what was kept that no longer reads', () => {
     const { kept, db } = storesWith(new FakeGithub());
     const json = new TextEncoder().encode(termsJson('Bucket'));
-    kept.set(E2E, { kind: 'file', commit: fakeId('c'), id: idOf(json), size: json.length }, json);
+    kept.set(
+      E2E,
+      { kind: 'file', commit: fakeId('c'), id: idOf(json), size: json.length },
+      json,
+      [],
+    );
     expect(kept.get(new RepoRef('Rozed-Dev', 'E2E'))?.bytes).toEqual(json);
     db.prepare('UPDATE overview_stores SET bytes = ?').run(new TextEncoder().encode('{}'));
     expect(kept.get(E2E)).toBeUndefined();
-    kept.set(E2E, { kind: 'none' }, null);
+    kept.set(E2E, { kind: 'none' }, null, []);
     db.prepare('UPDATE overview_stores SET found = ?').run('{"kind":"file"}');
     expect(kept.get(E2E)).toBeUndefined();
   });
@@ -657,7 +770,7 @@ describe("a repository's definitions", () => {
     expect(turns.at(-1)).toBe(`rozed-dev/e2e/git/matching-refs/lo/terms ${blob}`);
     expect(new TextDecoder().decode(tab.file(id))).toBe(json);
     // Another account's older read, kept after it.
-    kept.set(E2E, { kind: 'none' }, null);
+    kept.set(E2E, { kind: 'none' }, null, []);
     expect(() => tab.file(id)).toThrow(IpcError);
     await vi.advanceTimersByTimeAsync(STORE_EVERY);
     tab.read('background', false);
@@ -789,33 +902,57 @@ describe('what’s kept of the definitions', () => {
   it('forgets a repository’s not read for 30 days, however small', () => {
     let now = at;
     const kept = new KeptStores(database(), { now: () => now });
-    kept.set(repo('old'), { kind: 'none' }, null);
-    kept.set(repo('read'), { kind: 'none' }, null);
+    kept.set(repo('old'), { kind: 'none' }, null, []);
+    kept.set(repo('read'), { kind: 'none' }, null, []);
     now += STORES_KEPT_FOR - 1;
     // Read again, and found as it was.
-    kept.touch(repo('read'));
+    kept.touch(repo('read'), '@rozed-bot');
     now += 2;
-    kept.set(repo('new'), ...file('{}'));
+    kept.set(repo('new'), ...file('{}'), []);
     expect(kept.found(repo('old'))).toBeUndefined();
     expect(kept.found(repo('read'))).toEqual({ kind: 'none' });
     expect(kept.found(repo('new'))?.kind).toBe('file');
   });
 
+  it('has readers of what’s kept, and none of what isn’t theirs, or doesn’t read as any', () => {
+    const db = database();
+    const kept = new KeptStores(db);
+    const readers = () => kept.get(repo('a'))?.readers;
+    kept.set(repo('a'), ...file('{}'), ['@rozed-bot']);
+    kept.touch(repo('a'), '@elle-kzn');
+    kept.touch(repo('a'), '@elle-kzn');
+    expect(readers()).toEqual(['@rozed-bot', '@elle-kzn']);
+    // Kept again as it was, it has those it had.
+    kept.set(repo('a'), ...file('{}'), ['@ravi-k']);
+    expect(readers()).toEqual(['@rozed-bot', '@elle-kzn', '@ravi-k']);
+    kept.refuse(repo('a'), '@rozed-bot');
+    kept.refuse(repo('a'), 'nobody');
+    expect(readers()).toEqual(['@elle-kzn', '@ravi-k']);
+    kept.set(repo('a'), { kind: 'none' }, null, ['@rozed-bot']);
+    expect(readers()).toEqual(['@rozed-bot']);
+    kept.refuse(repo('b'), '@rozed-bot');
+    expect(kept.get(repo('b'))).toBeUndefined();
+    for (const wrong of ['', '{}', '[1]', 'null']) {
+      db.prepare('UPDATE overview_stores SET readers = ?').run(wrong);
+      expect(readers()).toEqual([]);
+    }
+  });
+
   it('past its cap, forgets the files read least recently, never the one just kept', () => {
     let now = at;
     const kept = new KeptStores(database(), { now: () => now, cap: 20 });
-    kept.set(repo('a'), ...file('0123456789'));
+    kept.set(repo('a'), ...file('0123456789'), []);
     now += 1000;
-    kept.set(repo('b'), ...file('abcdefghij'));
+    kept.set(repo('b'), ...file('abcdefghij'), []);
     now += 2 * 60 * 60_000;
     // Read again: now the latest.
-    kept.touch(repo('a'));
-    kept.set(repo('c'), ...file('klmnopqrst'));
+    kept.touch(repo('a'), '@rozed-bot');
+    kept.set(repo('c'), ...file('klmnopqrst'), []);
     expect(kept.found(repo('a'))?.kind).toBe('file');
     expect(kept.found(repo('b'))).toBeUndefined();
     expect(kept.found(repo('c'))?.kind).toBe('file');
     // One past the cap alone stays.
-    kept.set(repo('d'), ...file('x'.repeat(30)));
+    kept.set(repo('d'), ...file('x'.repeat(30)), []);
     expect(kept.found(repo('d'))?.kind).toBe('file');
     expect(kept.found(repo('a'))).toBeUndefined();
     expect(kept.found(repo('c'))).toBeUndefined();

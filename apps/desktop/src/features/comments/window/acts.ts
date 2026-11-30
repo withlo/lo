@@ -14,6 +14,7 @@
 // the dot on the thread's mark while it does. Where the card isn't on screen to say it, as beside
 // lines once its popover has closed, a toast says it too, whose "Show thread" shows the card.
 
+import { sameLogin } from '@lo/github';
 import { deleteFacts, newestYours, changeRefusal, type ThreadComment } from '@lo/review';
 import type { ThreadView } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, ThreadTarget } from '@lo/ui/commands';
@@ -53,7 +54,7 @@ import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
-import { actText, noReply, type Doing } from './writing.ts';
+import { actText, noReply, SIGN_IN, type Doing } from './writing.ts';
 
 /** Why a thread can't be acted on in the diff on screen. */
 const NOT_HERE = 'This thread isn’t in this diff';
@@ -189,8 +190,39 @@ export function settleActs(view: string): void {
   for (const key of unshown.get(view)) settled(view, key, false);
 }
 
+/** What main sent of changes asked as an account a view doesn't act as yet, or no longer does. */
+const early = new Map<string, ActsView>();
+
+/**
+ * View `view`'s repo is switched to another account: how the changes asked as the one before stand
+ * goes, with what its cards said of them. Main says again how they stand as the view acts as that
+ * account again.
+ */
+export function leaveActs(view: string): void {
+  for (const timer of settling.get(view)?.values() ?? []) clearTimeout(timer);
+  settling.delete(view);
+  answers.delete(view);
+  unshown.set(view, new Set());
+  threw.set(view, new Map());
+  closedActs.set(view, new Set());
+  acting.set(view, new Map());
+}
+
+/** View `view` was switched to another account: what main sent of its changes already comes. */
+export function takeEarlyActs(view: string): void {
+  const given = early.get(view);
+  if (given) takeActs(given);
+}
+
+/** Whether view `view` acts as an account other than `as`, which something was asked as. */
+export function actsAsAnother(view: string, as: string): boolean {
+  const now = loginOf(view);
+  return now !== undefined && !sameLogin(now, as);
+}
+
 /** Forgets the changes of every view but those in `kept`, as their tabs close. */
 export function keepActsOf(kept: ReadonlySet<string>): void {
+  for (const view of early.keys()) if (!kept.has(view)) early.delete(view);
   for (const view of answers.keys()) if (!kept.has(view)) answers.delete(view);
   for (const [view, waits] of settling) {
     if (kept.has(view)) continue;
@@ -258,6 +290,12 @@ function answered(view: string, asked: Asked, outcome: ActOutcome, onPull: boole
  * answers, and the threads are read again only after.
  */
 export function takeActs(view: ActsView): void {
+  const me = loginOf(view.id);
+  if (view.login !== null && me !== undefined && !sameLogin(view.login, me)) {
+    early.set(view.id, view);
+    return;
+  }
+  early.delete(view.id);
   const was = acting.get(view.id);
   const now = new Map(view.acts.map((row) => [actKey(row), row]));
   // What main sent before its answer to a change asked here, coming after it, changes nothing of
@@ -686,9 +724,9 @@ function pendingOnly(row: ThreadRow): boolean {
   return row.comments.every((each) => each.state === 'PENDING');
 }
 
-/** Says why a change to a thread of view `view`'s wasn't made. */
-function refused(view: string, refusal: ActRefusal, doing: Doing): void {
-  refuse(actText(refusal, doing, loginOf(view)));
+/** Says why a change asked as account `as` wasn't made. */
+function refused(refusal: ActRefusal, doing: Doing, as: string | undefined): void {
+  refuse(actText(refusal, doing, as));
 }
 
 /**
@@ -732,6 +770,15 @@ export function failed(
   }
 }
 
+/**
+ * Says in a toast that a change asked as the account a view acted as before failed, with `error`,
+ * what came back: its card is another account's now, and offers nothing to do about it.
+ */
+export function failedBefore(title: string, error: unknown): void {
+  console.error("Lo couldn't change what was asked as another account:", error);
+  notify(title, '', { details: error instanceof Error ? error.message : String(error) });
+}
+
 /** Takes away what the card of view `view`'s thread or comment `key` says of a write that failed. */
 export function unfailed(view: string, key: string): void {
   if (!threw.get(view).has(key)) return;
@@ -767,7 +814,7 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
   // What the threads say you can do is of the thread as it was before a change they don't show.
   const stale = asked !== undefined && asked.change !== 'delete';
   if (!stale && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
-    refused(view, { kind: 'cantResolve', resolved }, doing);
+    refused({ kind: 'cantResolve', resolved }, doing, loginOf(view));
     return;
   }
   const away = offline(view);
@@ -775,21 +822,31 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
     refuse(away);
     return;
   }
+  const as = loginOf(view);
+  if (as === undefined) {
+    refuse(SIGN_IN);
+    return;
+  }
   unfailed(view, row.id);
   const release = writingDiff(view)?.claimThread(row.id) ?? (() => {});
   const ask = answersOf(view).ask(row.id);
   let answeredYet = false;
   try {
-    const outcome = await main().resolve({ id: view, thread: row.id, resolved });
+    const outcome = await main().resolve({ id: view, as, thread: row.id, resolved });
     answeredYet = true;
-    answered(view, ask, outcome, false);
+    // An answer that comes once the view acts as another account is of none of its changes.
+    if (!actsAsAnother(view, as)) answered(view, ask, outcome, false);
     if (outcome.kind === 'refused') {
       release();
-      refused(view, outcome.refusal, doing);
+      refused(outcome.refusal, doing, as);
     }
   } catch (error) {
-    if (!answeredYet) answersOf(view).answered(ask, false);
     release();
+    if (actsAsAnother(view, as)) {
+      failedBefore(NOT_DONE[doing], error);
+      return;
+    }
+    if (!answeredYet) answersOf(view).answered(ask, false);
     endAct(view, row.id);
     failed(view, row.id, NOT_DONE[doing], error, () => {
       const now = threadFor(view, { kind: 'thread', thread: row.id });
@@ -881,6 +938,11 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
     refuse(asked);
     return;
   }
+  const as = loginOf(view);
+  if (as === undefined) {
+    refuse(SIGN_IN);
+    return;
+  }
   const place = { kind: 'edit' as const, thread: row.id, comment: chosen.id };
   unfailed(view, row.id);
   // A draft of the edit kept from before stays, whatever comes; one main starts now goes if no box
@@ -888,30 +950,34 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
   const started = !hasBox(view, place);
   const inputs = inputsSoFar();
   try {
-    const outcome = await main().editing({ id: view, place, base: chosen.body });
+    const outcome = await main().editing({ id: view, as, place, base: chosen.body });
     if (outcome.kind === 'refused') {
-      refused(view, outcome.refusal, 'edit');
+      refused(outcome.refusal, 'edit', as);
       return;
     }
   } catch (error) {
-    failed(view, row.id, COULDNT_EDIT, error, () => void edit(tab, target, chosen.id));
+    if (actsAsAnother(view, as)) failedBefore(COULDNT_EDIT, error);
+    else failed(view, row.id, COULDNT_EDIT, error, () => void edit(tab, target, chosen.id));
     return;
   }
   // The reader moved on meanwhile, by a key, a click or the wheel, as to another tab, which may
-  // have closed, or where it's written went: nothing opens, what they typed went where it went, and
-  // the draft main started goes, as an untouched edit's does as its box closes.
-  const moved = inputsSoFar() !== inputs || activeTab()?.id !== view;
+  // have closed, or to another account, or where it's written went: nothing opens, what they typed
+  // went where it went, and the draft main started goes, as an untouched edit's does as its box
+  // closes.
+  const moved = inputsSoFar() !== inputs || activeTab()?.id !== view || actsAsAnother(view, as);
   const where = moved ? undefined : whereToWrite(view, row.id);
   if (where !== undefined && typeof where !== 'string') {
     knowPull(tab);
     if (where.open(place, chosen.body)) return;
   }
-  if (started) dropStartedEdit(view, place);
+  if (started) dropStartedEdit(view, place, as);
 }
 
 /** What the dialog that asks before a comment is deleted shows, while it's open. */
 export interface DeleteAsking {
   readonly tab: PullTab;
+  /** The account it's asked as. */
+  readonly as: string;
   /** Its thread: none for a comment on the pull request itself. */
   readonly thread: string | null;
   readonly comment: string;
@@ -959,15 +1025,23 @@ export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string):
     refuse(away);
     return;
   }
+  const as = loginOf(tab.id);
+  if (as === undefined) return;
   const facts = deleteFacts(threadOf(row), chosen, undefined);
   setAsking({
     tab,
+    as,
     thread: row.id,
     comment: chosen.id,
     body: chosen.body,
     pending: facts.pending,
     onlyComment: facts.onlyComment,
   });
+}
+
+/** Closes a question asked in view `view`, whose repo is switched to another account. */
+export function leaveAsking(view: string): void {
+  if (asking?.tab.id === view) setAsking(undefined);
 }
 
 /** Closes the question with nothing deleted. */
@@ -984,7 +1058,7 @@ export async function confirmDelete(): Promise<void> {
   const asked = asking;
   if (!asked) return;
   setAsking(undefined);
-  const { tab, thread, comment, body, pending, onlyComment } = asked;
+  const { tab, as, thread, comment, body, pending, onlyComment } = asked;
   // One at a time: a change asked of it since the question opened is still at work.
   const busy = atWork(tab.id, thread ?? comment);
   if (busy !== undefined) {
@@ -1005,27 +1079,32 @@ export async function confirmDelete(): Promise<void> {
   try {
     const outcome = await main().remove({
       id: tab.id,
+      as,
       thread,
       comment,
       asked: { body, pending, onlyComment },
     });
     answeredYet = true;
-    answered(tab.id, ask, outcome, thread === null);
+    if (!actsAsAnother(tab.id, as)) answered(tab.id, ask, outcome, thread === null);
     if (outcome.kind === 'refused') {
       release();
-      refused(tab.id, outcome.refusal, 'delete');
+      refused(outcome.refusal, 'delete', as);
     } else if (outcome.kind === 'done' && thread === null) {
       tell(DID.delete);
       wrotePull(tab.id, { kind: 'deleted', comment });
     }
   } catch (error) {
-    if (!answeredYet) answersOf(tab.id).answered(ask, false);
     release();
+    if (actsAsAnother(tab.id, as)) {
+      failedBefore(NOT_DONE.delete, error);
+      return;
+    }
+    if (!answeredYet) answersOf(tab.id).answered(ask, false);
     endAct(tab.id, key);
     // Asked again, it asks first again.
     failed(tab.id, thread ?? comment, NOT_DONE.delete, error, () => {
       if (thread !== null) remove(tab, { kind: 'thread', thread }, comment);
-      else setAsking({ ...asked, tab });
+      else setAsking({ ...asked, tab, as: loginOf(tab.id) ?? as });
     });
   }
 }
@@ -1036,12 +1115,15 @@ export async function confirmDelete(): Promise<void> {
  */
 export function checkAgain(tab: PullTab, row: ActRow): void {
   const key = actKey(row);
+  const as = loginOf(tab.id);
   unfailed(tab.id, key);
   main()
     .checkAct({ id: tab.id, node: key })
-    .catch((error: unknown) =>
-      failed(tab.id, key, NOT_CONFIRMED[row.change], error, () => checkAgain(tab, row), 'check'),
-    );
+    .catch((error: unknown) => {
+      const title = NOT_CONFIRMED[row.change];
+      if (as !== undefined && actsAsAnother(tab.id, as)) failedBefore(title, error);
+      else failed(tab.id, key, title, error, () => checkAgain(tab, row), 'check');
+    });
 }
 
 /** Asks for the change `row` names again, as its note's "Try again" does. */

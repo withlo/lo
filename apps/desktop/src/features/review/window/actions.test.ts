@@ -13,14 +13,25 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { DialogView, ReviewEventRow, Submission } from '../contract.ts';
-import { checkAgain, heard, stepNow, submit, summaryBox } from './actions.ts';
+import {
+  checkAgain,
+  heard,
+  leaveDialog,
+  stepNow,
+  submit,
+  summariesIn,
+  summaryBox,
+  typed,
+} from './actions.ts';
 import { reviewStore, submitting } from './store.ts';
 
+const reading = vi.hoisted(() => ({ now: {} as { reading?: true } }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => ({
     acting: { kind: 'account', login: 'rozed-bot' },
-    connection: { kind: 'online' },
+    connection: { kind: 'live' },
+    ...reading.now,
   }),
   runOf: () => undefined,
 }));
@@ -97,6 +108,43 @@ afterEach(() => {
   vi.useRealTimers();
   reviewStore.setState({ dialog: undefined });
   submitting.set('v0', null);
+  reading.now = {};
+});
+
+test('as the repo is switched to another account, the dialog closes, its summary kept as the account’s that wrote it', async () => {
+  // Main keeps what it's sent, though the dialog hasn't opened on it since Lo started.
+  let kept: unknown = 'Kept from before.';
+  answers['review.kept'] = () => kept !== '';
+  answers['review.draft'] = (input) => {
+    kept = Reflect.get(Object(input), 'text');
+  };
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
+  expect(bridge.calls.at(-1)).toEqual(['review.kept', { id: 'v0', as: 'rozed-bot' }]);
+  open(read());
+  typed('');
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(0);
+  typed('Ship it soon.');
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
+  bridge.calls.length = 0;
+  typed('Ship it now.');
+  leaveDialog('another');
+  expect(reviewStore.getState().dialog).toBeDefined();
+  leaveDialog('v0');
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  const drafts = bridge.calls.filter(([channel]) => channel === 'review.draft');
+  expect(drafts.map(([, input]) => input)).toEqual([
+    { id: 'v0', as: 'rozed-bot', text: 'Ship it now.' },
+  ]);
+});
+
+test('nothing is submitted until the tab is read as the account its repo was switched to', async () => {
+  reading.now = { reading: true };
+  open(read());
+  expect(stepNow()?.primary.off).toBe('Reading as rozed-bot…');
+  await submit();
+  expect(sent()).toEqual([]);
+  reading.now = {};
+  expect(stepNow()?.primary.off).toBeUndefined();
 });
 
 test('while GitHub asks Lo to hold off, `⌘⏎` sends nothing, and once it’s over the review goes', async () => {
@@ -106,7 +154,7 @@ test('while GitHub asks Lo to hold off, `⌘⏎` sends nothing, and once it’s 
   expect(sent()).toEqual([]);
   vi.setSystemTime(5_000);
   await submit();
-  expect(sent()).toEqual([{ id: 'v0', event: 'APPROVE', body: 'Ship it.' }]);
+  expect(sent()).toEqual([{ id: 'v0', as: 'rozed-bot', event: 'APPROVE', body: 'Ship it.' }]);
   // Approved, the dialog stays to show it's done.
   expect(stepNow()).toMatchObject({ state: 'done', result: 'Approved #94' });
   said('APPROVE');

@@ -139,9 +139,9 @@ async function widestGivingUp(page: Page, count: number): Promise<number> {
 }
 
 /** The first row's steps, in the order it takes them. */
-const ORDER = ['keys', 'detail', 'cut', 'title'];
+const ORDER = ['keys', 'detail', 'as', 'cut', 'title', 'account'];
 
-test('narrowed from 1440 to 600 px, the header’s first row gives up its key chips, then the merge status’s detail, then cuts its title, and its title is cut only after the first two', async () => {
+test('narrowed from 1440 to 600 px, the header’s first row gives up its key chips, then the merge status’s detail, then the account’s “as”, then cuts its title, and its title is cut only after the first three', async () => {
   const page = await open();
   const seen: string[] = [];
   let before = 0;
@@ -151,14 +151,20 @@ test('narrowed from 1440 to 600 px, the header’s first row gives up its key ch
     expect(steps, `${width} px`).toEqual(ORDER.slice(0, steps.length));
     expect(steps.length, `${width} px`).toBeGreaterThanOrEqual(before);
     before = steps.length;
-    // Whole until the chips and the detail have gone, and cut once they have and it still doesn't
-    // fit.
+    // Whole until the chips, the detail and “as” have gone, and cut once they have and it still
+    // doesn't fit.
     expect(cut, `${width} px`).toBe(steps.includes('cut'));
     const said = steps.join(' ');
     if (seen.at(-1) !== said) seen.push(said);
   }
   // The status's words go only once the title is as short as it gets, which may be past 600 px.
-  expect(seen.slice(0, 4)).toEqual(['', 'keys', 'keys detail', 'keys detail cut']);
+  expect(seen.slice(0, 5)).toEqual([
+    '',
+    'keys',
+    'keys detail',
+    'keys detail as',
+    'keys detail as cut',
+  ]);
   const { apart, heard } = await status(page);
   expect([apart, heard]).toEqual([true, true]);
 });
@@ -175,16 +181,32 @@ test('the header’s first row says what it gave up in the merge status’s tool
   expect(await status(page)).toEqual({ apart: true, whole: true, heard: true });
   expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
   // The verdict's words go only once the title is as short as it gets: a pixel wider, they're there.
-  const widest = await widestGivingUp(page, 4);
+  const widest = await widestGivingUp(page, 5);
   const [title] = await fittedAt(page, [widest + 1]);
-  expect(title!.steps).toEqual(['keys', 'detail', 'cut']);
+  expect(title!.steps).toEqual(['keys', 'detail', 'as', 'cut']);
   expect(title!.title).toBeLessThanOrEqual(49);
   // At last the verdict, which leaves its dot beside "Submit review…", what it says its tooltip.
   const [words] = await fittedAt(page, [widest]);
-  expect(words!.steps).toEqual(ORDER);
+  expect(words!.steps).toEqual(ORDER.slice(0, -1));
   const narrow = await status(page);
   expect([narrow.apart, narrow.heard]).toEqual([true, true]);
   expect(await statusTip(page)).toContain('Ready to merge · Merge commit into comments/base');
+  // And last the account's name, whole until then, which leaves its picture in a square as tall as
+  // the header's controls, and who it is as its tooltip.
+  const account = page.getByRole('button', { name: 'as rozed-bot' });
+  const named = async () => [
+    await account.evaluate((button) => button.getBoundingClientRect().width === 28),
+    await account.getByText('rozed-bot', { exact: true }).isVisible(),
+  ];
+  const last = await widestGivingUp(page, 6);
+  await fittedAt(page, [last + 1]);
+  expect(await named()).toEqual([false, true]);
+  await fittedAt(page, [last]);
+  expect(await named()).toEqual([true, false]);
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.tooltip')).toHaveCount(0);
+  await account.hover();
+  await expect(page.locator('.tooltip')).toContainText('as rozed-bot');
   // And back, as the room grows.
   expect(await at(page, 1440, TOP)).toEqual(['']);
 });

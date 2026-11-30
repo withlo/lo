@@ -20,6 +20,7 @@ import {
   type Logged,
 } from './support/polling.ts';
 import { prepareAttachment, type PreparedAttachment } from '../src/attachments.ts';
+import { GithubError } from '../src/errors.ts';
 import { RepoRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
 
@@ -150,6 +151,35 @@ test('an upload given up while it waits is never sent, and one under way is canc
 function sentAs(t: Polling): (string | null)[] {
   return t.http.seen.map((request) => request.headers.get('authorization'));
 }
+
+function notSent(): GithubError {
+  return new GithubError({ kind: 'notSent', message: 'Not as this account.' });
+}
+
+test('an upload its guard stops is never sent, as it begins or at its turn', async () => {
+  let refuses: 'begin' | 'check' | undefined = 'begin';
+  const asked: string[] = [];
+  const t = await Polling.start('uploads_guarded', uploaded(), {
+    guard: {
+      began(login, repos) {
+        asked.push(`began ${login} ${repos.join(' ')}`);
+        if (refuses === 'begin') throw notSent();
+        return () => asked.push('over');
+      },
+      check() {
+        if (refuses === 'check') throw notSent();
+      },
+    },
+  });
+  const begun = await outcome(t.poller.upload(E2E, png()));
+  expect(begun.ok ? undefined : begun.error).toMatchObject({ detail: { kind: 'notSent' } });
+  refuses = 'check';
+  const stopped = await t.finish(outcome(t.poller.upload(E2E, png())));
+  expect(stopped.ok ? undefined : stopped.error).toMatchObject({ detail: { kind: 'notSent' } });
+  const began = `began rozed-bot ${E2E.toString()}`;
+  expect(asked).toEqual([began, began, 'over']);
+  expect(t.requests().map(([, what]) => what)).toEqual([TARGET]);
+});
 
 test('an upload given a token is sent as it, alone, through the same queue and checks', async () => {
   const t = await Polling.start('uploads_as_gh', uploaded(), { delay: slowUploads });

@@ -7,6 +7,7 @@
 import { useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { AccountButton } from '../../src/AccountButton.tsx';
 import { Button } from '../../src/Button.tsx';
 import { useGiveUp } from '../../src/giveUp.ts';
 import { HintRow } from '../../src/HintRow.tsx';
@@ -109,7 +110,15 @@ function Scene() {
           author="rozed-bot"
           head={{ branch: 'comments/feature' }}
           base={{ branch: 'comments/base' }}
-          acting={{ login: 'rozed-bot' }}
+          account={
+            <AccountButton
+              account="rozed-bot"
+              image={undefined}
+              label="Choose account…"
+              keys={['g', 'a']}
+              onClick={() => {}}
+            />
+          }
           status={
             <>
               <MergeStatus

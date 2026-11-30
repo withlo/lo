@@ -6,7 +6,14 @@
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
-import { createElement, type ReactNode } from 'react';
+import {
+  createElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useStore } from 'zustand';
 
 import { defineSlot } from '../../../window/slots.tsx';
@@ -19,7 +26,9 @@ import {
   type Run,
   type Tab,
 } from '../contract.ts';
-import { blocked } from './banners.ts';
+import { Account } from './Account.tsx';
+import { blocked, sendsOff as sendsOffIn } from './banners.ts';
+import { holdAbove, holdRows, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
@@ -50,7 +59,15 @@ import {
   type ViewKind,
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
-import { activeOf, pullsStore, tabsStore, type TabsState } from './store.ts';
+import {
+  activeOf,
+  followPages,
+  pullsStore,
+  tabsStore,
+  type PageTab,
+  type TabsState,
+} from './store.ts';
+import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
   Acting,
@@ -67,6 +84,7 @@ export type {
 export type { ViewEdge } from './layout.ts';
 export type { Choosing, RightKept, ViewKind } from './panels.ts';
 export type { TabsState } from './store.ts';
+export type { OnSwitch } from './switched.ts';
 
 /**
  * A pull request's tab, as what's shared names it: by its view on screen, that view's id and its
@@ -481,6 +499,78 @@ export const status = defineSlot<{ tab: PullTab }>('tab.status');
 
 export { withoutBidi } from '../../../ipc/cause.ts';
 
+/**
+ * Holds what's under `came` in its left panel as `came` takes its place there, while `holds`: asked
+ * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
+ * takes its place as it would have. It ends as `came` goes.
+ *
+ * `top` is what `came` shows first. Once that's drawn, when `grows` says something came above what it
+ * was, `came` stays as tall as it was, and its rows stay where they were, in `rows`, its scroller.
+ */
+export function useHeldAbove(
+  came: RefObject<HTMLElement | null>,
+  there: boolean,
+  holds: () => boolean,
+  {
+    top,
+    grows,
+    rows,
+  }: {
+    top: string;
+    grows: (before: string) => boolean;
+    rows: (came: HTMLElement) => HTMLElement | null;
+  },
+): void {
+  const above = useRef<(() => void) | undefined>(undefined);
+  const held = useRef<HeldRows | undefined>(undefined);
+  const drawn = useRef({ top, height: 0, rows: 0 });
+  useLayoutEffect(() => {
+    const element = came.current;
+    if (!there || !element) return undefined;
+    if (holds()) {
+      above.current = holdAbove(element, () => {
+        above.current = undefined;
+      });
+    }
+    /** How tall it and its rows are, as they're drawn. */
+    const measure = () => {
+      drawn.current.height = element.getBoundingClientRect().height;
+      drawn.current.rows = rows(element)?.scrollHeight ?? 0;
+    };
+    measure();
+    const sized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    sized?.observe(element);
+    return () => {
+      sized?.disconnect();
+      above.current?.();
+      held.current?.end();
+    };
+    // Only as it comes: what it holds is for its own height to say.
+  }, [came, there]);
+  useLayoutEffect(() => {
+    const before = { ...drawn.current };
+    drawn.current.top = top;
+    const element = came.current;
+    if (!element || before.top === top || before.height === 0 || !grows(before.top)) return;
+    // One held out of sight takes what comes in it as it's sized.
+    if (above.current !== undefined) return;
+    const list = () => rows(element);
+    const by = (list()?.scrollHeight ?? 0) - before.rows;
+    held.current ??= holdRows(element, before.height, list, () => {
+      held.current = undefined;
+    });
+    held.current.grew(Math.max(0, by));
+    // Only as what it shows first changes.
+  }, [came, top]);
+  useLayoutEffect(() => {
+    drawn.current.rows = (came.current && rows(came.current)?.scrollHeight) ?? 0;
+    // The tree takes the place of what held it in a scroller of its own, and brings the layer on
+    // screen into view in an effect, before this one's.
+    held.current?.keep(false);
+  });
+  useEffect(() => held.current?.keep(true));
+}
+
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */
 export function usePull(tab: string): PullView | undefined {
   return useStore(pullsStore, (state) => state.views.get(tab));
@@ -508,6 +598,33 @@ export function useChangedFiles(tab: string): Files | undefined {
 /** What main last said of a pull request's tab, read once. */
 export function pullOf(tab: string): PullView | undefined {
   return pullsStore.getState().views.get(tab);
+}
+
+/**
+ * Calls `listener` each time main says view `tab` of a pull request's tab anew. Returns a function
+ * that stops it.
+ */
+export function onPullView(tab: string, listener: () => void): () => void {
+  return pullsStore.subscribe((next, previous) => {
+    if (next.views.get(tab) !== previous.views.get(tab)) listener();
+  });
+}
+
+/**
+ * Why nothing is sent from a view now, as main last said of it, in a dimmed control's few words:
+ * "Offline", or "Reading as elle-kzn…" until it's read as the account its repository was switched
+ * to. Nothing while it's as usual.
+ */
+export function sendsOff(view: PullView | undefined): string | undefined {
+  return sendsOffIn(view);
+}
+
+/**
+ * Hears each view whose repository is switched to another account, until the function it returns is
+ * called: what a feature keeps there for the account it had goes, and comes back with that account.
+ */
+export function onSwitch(listener: OnSwitch): () => void {
+  return hearSwitches(listener);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */
@@ -669,6 +786,24 @@ export function onClosed(listener: (id: string) => void): () => void {
     const open = new Set(viewIds(next.tabs));
     for (const id of viewIds(previous.tabs)) if (!open.has(id)) listener(id);
   });
+}
+
+/**
+ * Who `tab`, a merge queue's tab or a glossary's, acts as, for the end of its page's title, and the
+ * menu that changes it.
+ */
+export function PageAccount({ tab }: { tab: PageTab }): ReactNode {
+  const { id, owner, repo, login } = tab;
+  return createElement(Account, { id, owner, repo, account: login });
+}
+
+/**
+ * Calls `listener` with the id of each merge queue's tab, and each glossary's, as its repository is
+ * switched to another account; {@link onSwitch} says it of a pull request's views. Returns a function
+ * that stops it.
+ */
+export function onTabSwitch(listener: (id: string) => void): () => void {
+  return followPages(({ id }) => listener(id));
 }
 
 /**

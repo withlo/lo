@@ -11,7 +11,7 @@
 // the watch over auto-merge it turned on after your approval (`./watch.ts`), kept in
 // `merge_shipped` for a Lo started again.
 
-import { MergeJobs, squashText } from '@lo/github';
+import { MergeJobs, PullRef, squashText } from '@lo/github';
 import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -111,7 +111,7 @@ export default defineFeature(contract, {
     plan: ({ id, method, title, message, asked }) =>
       merges().plan(id, { method, title, message, asked }),
     confirm: ({ key, typed }) => merges().confirm(key, typed),
-    autoMergeOff: ({ id }) => merges().autoMergeOff(id),
+    autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     cancel({ key }) {
       merging?.cancel(key);
       shipping?.cancel(key);
@@ -120,6 +120,9 @@ export default defineFeature(contract, {
     askAgain: ({ key }) => merges().askAgain(key),
     dismiss({ key }) {
       merging?.dismiss(key);
+    },
+    dismissWatched({ key }) {
+      watch?.dismiss(key);
     },
     place: ({ id }) => merges().place(id),
     ship: ({ id, afresh }) => ships().plan(id, afresh === true),
@@ -172,6 +175,9 @@ export default defineFeature(contract, {
       forest: (repo, login) => stacks.forest(repo, login),
       converting: (repo) => stacks.converting(repo),
       turns,
+      begin: (login, repo) => use(github).sends.begin(login, repo),
+      // Off again as the account that turned it on, whoever the tabs act as since.
+      undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
       jobs: following,
       publish: (job) => publish('jobs', job),
       log,
@@ -180,8 +186,11 @@ export default defineFeature(contract, {
     const watching = new ShipWatch({
       store: new ShippedStore(database),
       poller: (login) => use(github).poller(login),
-      turnOff: (pull, login, poller, heard) => made.turnOffWatched(pull, login, poller, heard),
+      turnOff: (pull, login, poller, heard, read) =>
+        made.turnOffWatched(pull, login, poller, heard, read),
       publish: (notice) => publish('watched', notice),
+      over: ({ repo, number }) =>
+        publish('watchedOver', { owner: repo.owner, repo: repo.name, number }),
       log,
     });
     watch = watching;
@@ -194,6 +203,7 @@ export default defineFeature(contract, {
       method: (repo) => methods.get(repo),
       converting: (repo) => stacks.converting(repo),
       turns,
+      begin: (login, repo) => use(github).sends.begin(login, repo),
       merging: made,
       summary: (id) => reviewing.summary(id),
       approve: (id, head, lost) => reviewing.approve(id, head, lost),
@@ -211,6 +221,12 @@ export default defineFeature(contract, {
         followed.follow(id);
         inQueue.follow(id);
         shipper.viewChanged(id);
+        const view = service.pull(id);
+        if (view?.latest) {
+          const { owner, name } = view.repository;
+          const done = view.state === 'merged' || view.state === 'closed';
+          watching.shown(new PullRef(owner, name, view.number), view.latest, done);
+        }
       }),
       // The view shown reads its status, the first time it's on screen.
       service.onTabs(({ active }) => {

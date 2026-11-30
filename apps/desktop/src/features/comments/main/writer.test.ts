@@ -13,8 +13,10 @@ import {
 } from '@lo/github';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import {
   type DraftHomeRow,
@@ -29,7 +31,7 @@ import {
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
 import { threadRows as threadRowsOf } from './threads.ts';
-import { holdsComment, Writer, type WriterPoller } from './writer.ts';
+import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
 const migrations = Object.fromEntries(
@@ -260,7 +262,12 @@ function fresh() {
   return database;
 }
 
-function writer(fake: ReturnType<typeof poller>, view = info(), database = fresh()) {
+function writer(
+  fake: ReturnType<typeof poller>,
+  view = info(),
+  database = fresh(),
+  unchanged?: WriterOptions['unchanged'],
+) {
   const published: DraftsView[] = [];
   /** The comments said to have joined your pending review, with how many drafts were left then. */
   const joined: { view: JoinedView; drafts: number }[] = [];
@@ -275,6 +282,7 @@ function writer(fake: ReturnType<typeof poller>, view = info(), database = fresh
     log: () => {},
     settleAfter: 10_000,
     readWait: 60_000,
+    unchanged,
   });
   made.follow(view.id);
   const last = () => published.at(-1)?.drafts ?? [];
@@ -289,7 +297,7 @@ describe('sending', () => {
   test('⌘⏎ with no pending review starts one with the thread, and the draft goes', async () => {
     const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
     const { made, last } = writer(fake);
-    made.save('t1', onLine(), 'Start a little higher?');
+    made.save('t1', 'rozed-bot', onLine(), 'Start a little higher?');
     expect(last().map((draft) => draft.text)).toEqual(['Start a little higher?']);
     const outcome = await made.send('t1', onLine(), 'Start a little higher?', 'review');
     expect(outcome).toEqual({
@@ -411,7 +419,7 @@ describe('sending', () => {
     const sending = made.send('t1', onLine(), 'Sent.', 'review');
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
     // Typed meanwhile, as in another tab on the pull request.
-    made.save('t1', onLine(), 'Sent. And more.');
+    made.save('t1', 'rozed-bot', onLine(), 'Sent. And more.');
     answer({ review: 'PRR_1', comment: 'C_1' });
     expect(await sending).toMatchObject({ kind: 'sent' });
     expect(last()).toMatchObject([{ text: 'Sent. And more.', sending: null, sent: null }]);
@@ -443,7 +451,7 @@ describe('sending', () => {
     const fake = poller(['IC_1'], pending);
     const { made, last } = writer(fake);
     const onPull: DraftPlaceRow = { kind: 'conversation' };
-    made.save('t1', onPull, 'Looks right to me.');
+    made.save('t1', 'rozed-bot', onPull, 'Looks right to me.');
     expect(last()).toMatchObject([{ place: onPull, text: 'Looks right to me.' }]);
     // GitHub's copy, as its answer named it.
     expect(await made.send('t1', onPull, 'Looks right to me.', 'now')).toEqual({
@@ -467,6 +475,72 @@ describe('sending', () => {
     expect(kept.last()).toMatchObject([{ text: 'Kept.', sending: null, sent: null }]);
   });
 
+  test('what was typed as the account its view acted as before stays that account’s', () => {
+    const { made, drafts, database } = writer(
+      poller([]),
+      info({ acting: { kind: 'account', login: 'elle-kzn' }, acted: ['rozed-bot'] }),
+    );
+    // Kept from a box that was open as the account was switched, and from elle-kzn's own.
+    made.save('t1', 'rozed-bot', onLine(), 'As rozed-bot.');
+    made.save('t1', 'elle-kzn', onLine(), 'As elle-kzn.');
+    expect(made.draftsOf('t1')).toMatchObject({
+      login: 'elle-kzn',
+      drafts: [{ text: 'As elle-kzn.' }],
+    });
+    expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['As rozed-bot.']);
+    made.discard('t1', 'elle-kzn', onLine());
+    expect(drafts.of('rozed-bot', PULL)).toHaveLength(1);
+    // Back as rozed-bot, it's there.
+    const back = writer(poller([]), info({ acted: ['elle-kzn'] }), database);
+    expect(back.made.draftsOf('t1')).toMatchObject({
+      login: 'rozed-bot',
+      drafts: [{ text: 'As rozed-bot.' }],
+    });
+    expect(() => made.save('t1', 'tess-okafor', onLine(), 'x')).toThrow('tess-okafor');
+  });
+
+  test('moves each account’s drafts to the head on screen, once its view acts as it', async () => {
+    const old = 'e'.repeat(40);
+    const view = info();
+    const asked: string[] = [];
+    const { made, drafts } = writer(poller([]), view, fresh(), (_id, from, to, path) => {
+      asked.push(`${from} ${to} ${path}`);
+      return Promise.resolve(true);
+    });
+    const onOld = { ...onLine(), commit: old };
+    const revisions = (login: string) =>
+      drafts.of(login, PULL).map(({ place }) => place.kind === 'thread' && place.commit);
+    drafts.save('rozed-bot', PULL, onOld, 'As rozed-bot.');
+    drafts.save('elle-kzn', PULL, onOld, 'As elle-kzn.');
+    await made.headShown('t1');
+    expect(revisions('rozed-bot')).toEqual([HEAD]);
+    expect(revisions('elle-kzn')).toEqual([old]);
+    Object.assign(view, { acting: { kind: 'account', login: 'elle-kzn' }, acted: ['rozed-bot'] });
+    await made.headShown('t1');
+    expect(revisions('elle-kzn')).toEqual([HEAD]);
+    // Once each, however often it's said.
+    await made.headShown('t1');
+    expect(asked).toHaveLength(2);
+  });
+
+  test('keeps what it doesn’t send once its view acts as another account, as the one’s that wrote it', async () => {
+    const { made, drafts } = writer(
+      poller([]),
+      info({ acting: { kind: 'account', login: 'elle-kzn' }, acted: ['rozed-bot'] }),
+    );
+    const changed = new IpcError('account', ACCOUNT_CHANGED);
+    const send = () => Promise.reject(changed);
+    await expect(made.keeping('t1', 'rozed-bot', onLine(), 'Typed.', send)).rejects.toBe(changed);
+    expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['Typed.']);
+    expect(drafts.of('elle-kzn', PULL)).toEqual([]);
+    // Any other failure is the send's own to keep it after.
+    const failed = new Error('failed');
+    await expect(
+      made.keeping('t1', 'rozed-bot', ON_FILE, 'x', () => Promise.reject(failed)),
+    ).rejects.toBe(failed);
+    expect(drafts.of('rozed-bot', PULL)).toHaveLength(1);
+  });
+
   test('nobody, and a run of layers, are refused before anything is sent', async () => {
     const fake = poller([]);
     const nobody = writer(fake, info({ acting: { kind: 'anonymous' } }));
@@ -474,7 +548,7 @@ describe('sending', () => {
       kind: 'refused',
       refusal: { kind: 'signIn' },
     });
-    expect(() => nobody.made.save('t1', onLine(), 'x')).toThrow('Sign in to comment.');
+    expect(() => nobody.made.save('t1', 'rozed-bot', onLine(), 'x')).toThrow('Sign in to comment.');
     const run = writer(fake, info({ run: [82, 83] }));
     expect(await run.made.send('t1', onLine(), 'x', 'review')).toEqual({
       kind: 'refused',
@@ -568,10 +642,10 @@ describe('a draft written from a code block', () => {
     const database = fresh();
     const before = writer(poller([]), info(), database);
     const onPull: DraftPlaceRow = { kind: 'conversation' };
-    before.made.save('t1', onLine(), 'On the line.', BLOCK);
-    before.made.save('t1', ON_FILE, 'On the file.', BLOCK);
-    before.made.save('t1', onPull, 'On the pull request.', BLOCK);
-    before.made.save('t1', onLine(OLDER), 'In the diff.', null);
+    before.made.save('t1', 'rozed-bot', onLine(), 'On the line.', BLOCK);
+    before.made.save('t1', 'rozed-bot', ON_FILE, 'On the file.', BLOCK);
+    before.made.save('t1', 'rozed-bot', onPull, 'On the pull request.', BLOCK);
+    before.made.save('t1', 'rozed-bot', onLine(OLDER), 'In the diff.', null);
     before.made.stop();
     const after = writer(poller([]), info(), database);
     expect(after.last()).toEqual(
@@ -584,9 +658,9 @@ describe('a draft written from a code block', () => {
     );
     expect(after.last()).toHaveLength(4);
     // Saved with no home given, it keeps the one it has; moved to the diff, it has none.
-    after.made.save('t1', onLine(), 'On the line, still.');
+    after.made.save('t1', 'rozed-bot', onLine(), 'On the line, still.');
     expect(after.drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ home: BLOCK });
-    after.made.save('t1', onLine(), 'On the line, still.', null);
+    after.made.save('t1', 'rozed-bot', onLine(), 'On the line, still.', null);
     expect(after.drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ home: null });
   });
 });
@@ -842,7 +916,7 @@ describe('a lost answer', () => {
       const onPull: DraftPlaceRow = { kind: 'conversation' };
       const database = fresh();
       const before = writer(poller([lost()]), info(), database);
-      before.made.save('t1', onPull, 'Lost?', BLOCK);
+      before.made.save('t1', 'rozed-bot', onPull, 'Lost?', BLOCK);
       expect(await before.made.send('t1', onPull, 'Lost?', 'now')).toEqual({ kind: 'lost' });
       before.made.stop();
       // The poller has the timeline an earlier run kept, from before the write.
@@ -865,7 +939,7 @@ describe('a lost answer', () => {
     const { made, last, database } = writer(fake);
     await made.send('t1', onLine(), 'Lost?', 'review');
     expect(last()).toMatchObject([{ sending: 'checking' }]);
-    made.discard('t1', onLine());
+    made.discard('t1', 'rozed-bot', onLine());
     expect(last()).toEqual([]);
     fake.threads.now = { nodes: [node('src/backoff.ts', 'Something else')], missing: 0 };
     await vi.advanceTimersByTimeAsync(10_000);

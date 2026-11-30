@@ -82,6 +82,33 @@ const items = (page: HTMLElement) => [...page.querySelectorAll('[role="menuitem"
 const highlighted = (page: HTMLElement) =>
   items(page).find((item) => item.hasAttribute('data-highlighted'))?.textContent;
 
+/** The accounts to choose from, the second dimmed for `why`. */
+function rows(why: string | undefined): ContextMenuItem[][] {
+  return [
+    [
+      { id: 'rozed-bot', label: 'rozed-bot', picture: <i>R</i>, chosen: true },
+      {
+        id: 'elle-kzn',
+        label: 'elle-kzn',
+        chosen: false,
+        disabled: why,
+        busy: why === 'Checking…',
+        room: ['rozed-dev requires single sign-on'],
+      },
+      { id: 'tess', label: 'tess', chosen: false, disabled: 'rozed-dev requires single sign-on' },
+      { id: 'fix', label: 'Authorize on GitHub', under: true },
+    ],
+    [{ id: 'add', label: 'Add account…' }],
+  ];
+}
+
+/** Chooses `row` with a click. */
+function choose(row: Element | undefined): void {
+  act(() => {
+    if (row instanceof HTMLElement) row.click();
+  });
+}
+
 describe('ContextMenu', () => {
   it('lists the actions with their keys, in the menu scope, a separator between sections', () => {
     const page = render(<Harness />);
@@ -130,6 +157,57 @@ describe('ContextMenu', () => {
       if (switches[1] instanceof HTMLElement) switches[1].click();
     });
     await vi.waitFor(() => expect(onClosed).toHaveBeenCalledWith('every'));
+  });
+
+  it('lists what there is to choose from under its caption, the one in use ticked, each reason and fix under its row', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    function Accounts({ why }: { why: string | undefined }) {
+      return (
+        <ContextMenu
+          open
+          onOpenChange={onOpenChange}
+          label="Accounts"
+          caption="Account for rozed-dev/e2e"
+          align="end"
+          anchor={{ x: 40, y: 60 }}
+          sections={rows(why)}
+        />
+      );
+    }
+    const page = render(<Accounts why="Checking…" />);
+    const radios = [...page.querySelectorAll('[role="menuitemradio"]')];
+    expect(radios.map((item) => item.getAttribute('aria-checked'))).toEqual([
+      'true',
+      'false',
+      'false',
+    ]);
+    expect(radios.map((item) => item.querySelector('svg') !== null)).toEqual([true, false, false]);
+    expect(radios.map((item) => item.getAttribute('aria-disabled') === 'true')).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(radios[1]?.querySelector('.spinner')).not.toBeNull();
+    const group = page.querySelector('[role="group"]')!;
+    const caption = document.getElementById(group.getAttribute('aria-labelledby') ?? '');
+    expect(caption?.textContent).toBe('Account for rozed-dev/e2e');
+    expect(items(page).map((item) => item.textContent)).toEqual([
+      'Authorize on GitHub',
+      'Add account…',
+    ]);
+    // Once it's known it can be, its second line stays, with nothing on it, as wide as it was.
+    act(() => root?.render(<Accounts why={undefined} />));
+    const second = page.querySelectorAll('[role="menuitemradio"]')[1]!;
+    expect(second.hasAttribute('data-disabled')).toBe(false);
+    expect(second.querySelector('.spinner')).toBeNull();
+    expect(second.querySelector('.invisible')?.textContent).toBe(
+      'rozed-dev requires single sign-on',
+    );
+    // One that can't be chosen does nothing; one that can closes the menu.
+    choose(radios[2]);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    choose(second);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('gives a screen reader an action’s key as aria-keyshortcuts, or a sequence described, never the key caps', () => {

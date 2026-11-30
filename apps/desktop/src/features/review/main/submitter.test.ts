@@ -8,6 +8,8 @@ import {
 } from '@lo/github';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { ThreadRow } from '../../comments/contract.ts';
 import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -298,7 +300,7 @@ describe('submitting', () => {
       pending: pendingOn(HEAD),
       answers: [{ review: 'PRR_1' }],
     });
-    made.draft('t1', 'Two small things inline.');
+    made.draft('t1', 'rozed-bot', 'Two small things inline.');
     expect(summary()?.text).toBe('Two small things inline.');
     const outcome = await made.submit('t1', 'APPROVE', 'Two small things inline.');
     expect(outcome).toEqual({ kind: 'submitted', event: 'APPROVE' });
@@ -608,10 +610,45 @@ test('a review is found by its pending review, or else by when it was submitted,
   ).toEqual({ event: null });
 });
 
+describe('a view switched to another account', () => {
+  test('keeps the summary as the account’s that wrote it, and submits nothing as it', async () => {
+    const kept = new Map<string, SummaryDraft>();
+    const { made, sent } = setup({
+      view: info({ acting: { kind: 'account', login: 'elle-kzn' }, acted: ['rozed-bot'] }),
+      kept,
+    });
+    const texts = () => [...kept].map(([each, { text }]) => [each.split('|')[0], text]);
+    made.draft('t1', 'rozed-bot', 'As rozed-bot.');
+    made.draft('t1', 'elle-kzn', 'As elle-kzn.');
+    expect(texts()).toEqual([
+      ['rozed-bot', 'As rozed-bot.'],
+      ['elle-kzn', 'As elle-kzn.'],
+    ]);
+    const changed = new IpcError('account', ACCOUNT_CHANGED);
+    await expect(
+      made.keeping('t1', 'rozed-bot', 'Submitted too late.', () => Promise.reject(changed)),
+    ).rejects.toBe(changed);
+    expect(texts()[0]).toEqual(['rozed-bot', 'Submitted too late.']);
+    expect(sent).toEqual([]);
+    expect(() => made.draft('t1', 'tess-okafor', 'x')).toThrow('tess-okafor');
+  });
+
+  test('says whether a summary is kept of the account it had, which a run has none of', () => {
+    const acting = { kind: 'account', login: 'elle-kzn' } as const;
+    const { made } = setup({ view: info({ acting, acted: ['rozed-bot'] }) });
+    made.draft('t1', 'rozed-bot', 'As rozed-bot.');
+    expect(made.kept('t1', 'rozed-bot')).toBe(true);
+    expect(made.kept('t1', 'elle-kzn')).toBe(false);
+    made.draft('t1', 'rozed-bot', ' ');
+    expect(made.kept('t1', 'rozed-bot')).toBe(false);
+    expect(() => made.kept('t1', 'tess-okafor')).toThrow('tess-okafor');
+  });
+});
+
 describe('approving, as approve and ship does', () => {
   test('approves the revision on screen, with the summary kept, which then goes', async () => {
     const { made, sent, summary, published } = setup({ answers: [{ review: 'PRR_3' }] });
-    made.draft('t1', 'Ship it.');
+    made.draft('t1', 'rozed-bot', 'Ship it.');
     expect(made.summaryOf('t1')).toBe('text');
     await expect(made.approve('t1', HEAD.toUpperCase())).resolves.toEqual({ kind: 'approved' });
     expect(sent).toEqual([
@@ -671,7 +708,7 @@ describe('approving, as approve and ship does', () => {
 
   test('a summary holding a file that may still be on its way in isn’t sent from here', async () => {
     const { made, sent } = setup();
-    made.draft('t1', 'See ![shot](lo-upload:0123456789abcdef)');
+    made.draft('t1', 'rozed-bot', 'See ![shot](lo-upload:0123456789abcdef)');
     expect(made.summaryOf('t1')).toBe('uploading');
     await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
     expect(sent).toEqual([]);
@@ -683,7 +720,7 @@ describe('approving, as approve and ship does', () => {
       answers: [lost()],
       reads: [{ reviews: [review({ state: 'APPROVED', body: 'Ship it.' })], ahead: 0 }],
     });
-    made.draft('t1', 'Ship it.');
+    made.draft('t1', 'rozed-bot', 'Ship it.');
     let approved: unknown;
     let heard = 0;
     void made.approve('t1', HEAD, () => (heard += 1)).then((answer) => (approved = answer));

@@ -65,7 +65,7 @@ import {
   type PullRequestCheck,
 } from '../queries.ts';
 import { RateLimits } from '../rate-limit.ts';
-import { PullRef, RepoRef, type Target } from '../refs.ts';
+import { PullRef, RepoRef, targetRepo, type Target } from '../refs.ts';
 import type { CommentId, ReviewWrite, ReviewWriteRefusal, Sent } from '../review-writes.ts';
 import { readPullRequestSidebar, type PullRequestSidebar } from '../sidebar.ts';
 import { readStackLayers, type StackLayerList } from '../stack-layers.ts';
@@ -290,6 +290,23 @@ export interface WriteOptions<T> {
    * write answers what it did, even when making or sending the follow-up throws.
    */
   followUp?: ((answer: T) => ((client: GithubClient) => Promise<unknown>) | undefined) | undefined;
+  /** The repository it changes, for a write that makes none of what Lo knows about a target due again. */
+  repo?: RepoRef | undefined;
+}
+
+/**
+ * Who decides whether an account's writes and uploads to a repository may go now, such as whoever
+ * keeps which account is on screen. Each is told of as it's asked for and as it's over, and asked
+ * about again right before it's sent.
+ */
+export interface WriteGuard {
+  /**
+   * A write to `repos` was asked for, as `login`: it's on its way until the function returned is
+   * called. Throws, and it's never sent, where it can't be begun.
+   */
+  began(login: string, repos: readonly RepoRef[]): () => void;
+  /** Throws, so a write to `repos` as `login` isn't sent, where it may not go now. */
+  check(login: string, repos: readonly RepoRef[]): void;
 }
 
 /**
@@ -338,6 +355,8 @@ export interface PollerOptions {
   seen?:
     | ((login: string, pull: PullRef, heads: readonly string[], at: number) => Promise<void>)
     | undefined;
+  /** Decides whether each write and upload may go. Without it, every one may. */
+  guard?: WriteGuard | undefined;
   /** Where the poller says what it did that's worth a line in a log. */
   log?: ((message: string) => void) | undefined;
 }
@@ -406,23 +425,31 @@ interface Kind {
   name: string;
   watched: readonly string[];
   complete: (value: unknown) => boolean;
+  settled: (value: unknown, fetchedAt: number) => boolean;
 }
 
 function erase<T>(kind: ReadKind<T>): Kind {
-  const { complete } = kind;
+  const { complete, settled } = kind;
   return {
     name: kind.name,
     watched: kind.watched,
     complete: (value) => complete?.(unchecked<T>(value)) ?? true,
+    settled: (value, fetchedAt) => settled?.(unchecked<T>(value), fetchedAt) ?? false,
   };
 }
 
 /**
- * A read's run: what it reads with `client`, given what it read before, `known`. One whose first
- * part is what someone waits on calls `aside` once that's in, and the rest goes on beside the poll
- * loop ({@link Poller.timeline}).
+ * Has the rest of a read's run go on beside the poll loop: `next`, as it's called plainly, polls wait
+ * for it while someone waits on the read; `background`, each of its requests takes its turn with the
+ * polls that are due, and gives way to what someone waits on. Called again, it does nothing.
  */
-type ReadFn = (client: GithubClient, known: unknown, aside: () => void) => Promise<unknown>;
+export type GoAside = (rest?: 'next' | 'background') => void;
+
+/**
+ * A read's run: what it reads with `client`, given what it read before, `known`. One whose first
+ * part is what someone waits on calls `aside` once that's in ({@link Poller.timeline}).
+ */
+type ReadFn = (client: GithubClient, known: unknown, aside: GoAside) => Promise<unknown>;
 
 /** A read the poller keeps for a pull request. */
 interface ReadState {
@@ -700,7 +727,17 @@ function behind(result: Settled<unknown>): GithubErrorDetail | undefined {
 export function answered(result: Settled<unknown>): boolean {
   if (!result.ok && !(result.error instanceof GithubError)) return false;
   const kind = behind(result)?.kind;
-  return kind !== 'network' && kind !== 'refusedUrl' && kind !== 'tokenUnavailable';
+  return (
+    kind !== 'network' && kind !== 'refusedUrl' && kind !== 'tokenUnavailable' && kind !== 'notSent'
+  );
+}
+
+/** The repositories of `targets`, and `repo`, each once. */
+function reposOf(targets: readonly Target[], repo: RepoRef | undefined): RepoRef[] {
+  const repos = new Map<string, RepoRef>();
+  for (const each of targets) repos.set(targetRepo(each).key, targetRepo(each));
+  if (repo) repos.set(repo.key, repo);
+  return [...repos.values()];
 }
 
 /** Whether a write's answer is a refusal, Lo's or GitHub's, rather than what the write made. */
@@ -772,6 +809,7 @@ export class Poller {
   readonly #queue: RequestQueue;
   readonly #lookUpMerged: LookUpMerged | undefined;
   readonly #seen: PollerOptions['seen'];
+  readonly #guard: WriteGuard | undefined;
   readonly #log: (message: string) => void;
   #presence: Presence = 'front';
   #open: PullRef | undefined;
@@ -803,7 +841,10 @@ export class Poller {
   #leading: ReadPriorityNow | undefined;
   /** Whether the poll loop runs, which reads that give way wait on: false once it stopped on an error. */
   #looping = true;
-  /** The priorities of the reads whose runs go on beside the loop, which polls wait for. */
+  /**
+   * The priorities of the reads whose runs go on beside the loop, which polls wait for while they
+   * aren't background ones.
+   */
   readonly #asides = new Set<() => ReadPriority>();
   /** The error each target's polls keep failing with, so it's logged once. */
   readonly #failures = new Map<string, string>();
@@ -844,6 +885,7 @@ export class Poller {
     );
     this.#lookUpMerged = options.lookUpMerged;
     this.#seen = options.seen;
+    this.#guard = options.guard;
     this.#log = options.log ?? (() => {});
     // An account that signs in again resumes polling.
     this.#unsubscribe = this.#accounts.onChange(() => {
@@ -1278,7 +1320,7 @@ export class Poller {
   async readCached<T>(
     pull: PullRef,
     kind: ReadKind<T>,
-    request: (client: GithubClient, known: T | undefined, aside: () => void) => Promise<T>,
+    request: (client: GithubClient, known: T | undefined, aside: GoAside) => Promise<T>,
     first?: ReadPriorityNow,
   ): Promise<Cached<T> | undefined> {
     const { state, loaded } = this.#watching(pull);
@@ -1410,6 +1452,16 @@ export class Poller {
     return this.readCached(pull, MERGE_FACTS, (client, known) =>
       readMergeFacts(client, pull, this.#login, known),
     );
+  }
+
+  /**
+   * What decides `pull`'s merge, read once, in the account's queue, whether or not the poller watches
+   * `pull`: it keeps its reads only for pull requests in tabs, and runs them only for the one on
+   * screen, so what must hear of any other, such as a write's lost answer, asks here. `known`, read
+   * before, makes rules that didn't change free.
+   */
+  mergeFactsOnce(pull: PullRef, known?: MergeFacts, signal?: AbortSignal): Promise<MergeFacts> {
+    return this.readOnce((client) => readMergeFacts(client, pull, this.#login, known), signal);
   }
 
   /**
@@ -1711,7 +1763,8 @@ export class Poller {
    *
    * Never sent again by Lo itself: one that failed may still have been done
    * ({@link GithubError.mayHavePosted}). Nothing stops it once it's sent, so closing what asked for
-   * it can't cut a merge or a review off halfway.
+   * it can't cut a merge or a review off halfway. One the guard stops ({@link PollerOptions.guard}),
+   * asked for or at its turn, isn't sent, and fails with the guard's error.
    */
   write<T>(target: Target, request: (client: GithubClient) => Promise<T>): Promise<T> {
     return this.writeChanging([target], request);
@@ -1728,8 +1781,20 @@ export class Poller {
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T> = {},
   ): Promise<T> {
-    const written = this.#writeChanging(targets, request, options);
-    const finished = written.then(() => {}).finally(() => this.#writes.delete(finished));
+    const repos = reposOf(targets, options.repo);
+    let over: (() => void) | undefined;
+    try {
+      over = this.#guard?.began(this.#login, repos);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    const written = this.#writeChanging(targets, repos, request, options);
+    const finished = written
+      .then(() => {})
+      .finally(() => {
+        this.#writes.delete(finished);
+        over?.();
+      });
     this.#writes.add(finished);
     return written.then((result) => {
       if (result.ok) return result.value;
@@ -1739,6 +1804,7 @@ export class Poller {
 
   async #writeChanging<T>(
     targets: readonly Target[],
+    repos: readonly RepoRef[],
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
@@ -1768,6 +1834,8 @@ export class Poller {
           // recorded it before that request's turn ended.
           this.#takeIn(client);
           if (this.writesHeldUntil() !== undefined) return undefined;
+          // Right before it goes: nothing waits between this and the request.
+          this.#guard?.check(this.#login, repos);
           const answer = await settle(request(sending));
           // Taken in within the turn, so the write after it sees what this one's answer said.
           this.#answeredWith(client, answer);
@@ -2006,6 +2074,8 @@ export class Poller {
    * Lo to hold off writing ({@link Poller.writesHeldUntil}), it isn't sent: it's refused as
    * `paused`, when asked for and again at its turn.
    *
+   * One the guard stops ({@link PollerOptions.guard}) isn't sent either, and fails with its error.
+   *
    * Uploads go one at a time, in the order they came, in a queue of their own: a large video takes
    * minutes, and never holds the account's queue, where polls and writes go. Only the first read of
    * where `repo`'s attachments go ({@link Poller.attachmentTarget}) takes a turn there. A rate limit
@@ -2025,6 +2095,20 @@ export class Poller {
   ): Promise<string | UploadRefusal> {
     const { signal } = options;
     if (signal?.aborted) throw abandoned(signal);
+    const over = this.#guard?.began(this.#login, [repo]);
+    try {
+      return await this.#upload(repo, file, options);
+    } finally {
+      over?.();
+    }
+  }
+
+  async #upload(
+    repo: RepoRef,
+    file: PreparedAttachment,
+    options: UploadOptions,
+  ): Promise<string | UploadRefusal> {
+    const { signal } = options;
     this.#takeIn(await this.#client());
     const held = this.writesHeldUntil();
     if (held !== undefined) return { refusal: 'paused', until: held };
@@ -2036,6 +2120,7 @@ export class Poller {
       this.#takeIn(client);
       const until = this.writesHeldUntil();
       if (until !== undefined) return { refusal: 'paused', until };
+      this.#guard?.check(this.#login, [repo]);
       const result = await settle(uploadAttachment(client, target.repositoryId, file, options));
       this.#answeredWith(client, result);
       if (result.ok) return result.value;
@@ -2373,7 +2458,11 @@ export class Poller {
       let at: number | undefined;
       if (read.value === undefined || read.stamp !== current) {
         at = now;
-      } else if (refreshDetails && read.fetchedAt !== undefined) {
+      } else if (
+        refreshDetails &&
+        read.fetchedAt !== undefined &&
+        !read.kind.settled(read.value, read.fetchedAt)
+      ) {
         at = now + Math.max(config.detailsMaxAge - (wall - read.fetchedAt), 0);
       }
       // A write reads it back a little later.
@@ -2596,14 +2685,14 @@ export class Poller {
     // screen.
     //
     // This never waits on what waits on it. The files give way only while `#leadAhead` says
-    // something leads, and the rest of a read beside the loop waits only for the files. What leads
-    // is a run the loop holds now, the files themselves while the diff on screen wants them, a
-    // forced poll of the open pull request, or a read someone waits on: the loop runs those last two
-    // without waiting here, since a lead or a forced poll never waits, and a forced poll goes ahead
-    // of every poll merely due. A read someone waits on that comes due on the clock while the loop
-    // sleeps here, as its backoff ends, wakes the loop through `#leadAhead` once it leads. While the
-    // open pull request's cache loads, its forced poll waits for that alone, which wakes the loop
-    // once it's in.
+    // something leads, and the rest of a read beside the loop waits only for the files, or, in the
+    // background, which nothing here waits for, for what leads too. What leads is a run the loop
+    // holds now, the files themselves while the diff on screen wants them, a forced poll of the open
+    // pull request, or a read someone waits on: the loop runs those last two without waiting here,
+    // since a lead or a forced poll never waits, and a forced poll goes ahead of every poll merely
+    // due. A read someone waits on that comes due on the clock while the loop sleeps here, as its
+    // backoff ends, wakes the loop through `#leadAhead` once it leads. While the open pull request's
+    // cache loads, its forced poll waits for that alone, which wakes the loop once it's in.
     const behindAside = next?.job.kind !== 'details' && this.#asideWanted();
     if (next && next !== lead && !next.forced && (this.#pullFiles.wanted() || behindAside)) {
       return { kind: 'wait', wait: undefined };
@@ -2703,8 +2792,8 @@ export class Poller {
    * Runs `job`. Its requests start only once it holds the queue. A read, which can be many requests,
    * takes a turn for each, so a write can go between them; so do a repository's rulesets and
    * lookups, after its open pull requests. A read that goes aside, once what someone waits on first
-   * is in, has the rest of it go on beside the loop, at `next` while someone waits on it, behind a
-   * pull request's files someone wants soon.
+   * is in, has the rest of it go on beside the loop, behind a pull request's files someone wants
+   * soon: at `next` while someone waits on it, or, as it asks, in the background.
    */
   async #run(job: Job, client: GithubClient): Promise<Settled<Outcome> | Aside> {
     switch (job.kind) {
@@ -2713,30 +2802,27 @@ export class Poller {
         const kept = this.#pulls.get(job.pull.key)?.reads.get(read.name);
         /** Whether the read is still the one kept, not let go of, as by its tab closing. */
         const current = () => this.#pulls.get(job.pull.key)?.reads.get(read.name)?.id === read.id;
-        let beside = false;
+        let beside: 'next' | 'background' | undefined;
         const priority = (): ReadPriority => {
-          if (beside && !current()) return 'background';
+          if (beside === 'background' || (beside && !current())) return 'background';
           const now = priorityNow(read.priority);
           return beside && now === 'foreground' ? 'next' : now;
         };
         const aside = Promise.withResolvers<undefined>();
-        const goAside = () => {
+        const goAside: GoAside = (rest = 'next') => {
           if (beside) return;
-          beside = true;
+          beside = rest;
           if (kept) kept.aside = true;
           this.#asides.add(priority);
           aside.resolve(undefined);
         };
-        const turn = this.#queue.gate(
-          priority,
-          undefined,
-          false,
-          () => beside && current() && this.#pullFiles.wanted(),
-        );
+        const behindFiles = () => beside !== undefined && current() && this.#pullFiles.wanted();
+        const turn = this.#queue.gate(priority, undefined, false, behindFiles);
+        const last = this.#queue.gate('background', undefined, true, behindFiles);
         // Beside the loop, a read let go of stops at its next request, as a pull request's files
         // nobody wants do.
         const gate: RequestGate = async () => {
-          const release = await turn();
+          const release = await (beside === 'background' ? last() : turn());
           if (beside && !current()) {
             release();
             throw new ReadLetGo(read.name, job.pull);

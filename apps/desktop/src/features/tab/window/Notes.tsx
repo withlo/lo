@@ -3,6 +3,7 @@
 // the account to choose; how it stands with GitHub, in the header chip's details; and its local
 // copy and its rate limit, as status bar items, with their details. `banners.ts` has the words.
 
+import { sameLogin } from '@lo/github';
 import {
   ago,
   Banner,
@@ -10,7 +11,6 @@ import {
   BannerPlaceProvider,
   Collapse,
   ConnectionDetails,
-  ContextMenu,
   CopyFaces,
   CopyStatus,
   Countdown,
@@ -46,16 +46,29 @@ import { focusMiddle, registry, systemOf } from '../../../window/commands/regist
 import { chipLabel, explain } from '../../../window/explain.ts';
 import { client } from '../../../window/ipc.ts';
 import { useViews, type View } from '../../../window/slots.tsx';
-import { signInAgain } from '../../accounts/window/shared.ts';
+import { signInAgain, useAccounts } from '../../accounts/window/shared.ts';
 import { useRevisions } from '../../revisions/window/shared.ts';
 import { contract as settings } from '../../settings/contract.ts';
-import { viewIds, type Connection, type LocalState, type PullView } from '../contract.ts';
+import { viewIds, type Connection, type LocalState, type PullView, type Tab } from '../contract.ts';
+import { CHOOSE } from './Account.tsx';
+import {
+  accountsOpener,
+  accountsOf,
+  askAccounts,
+  askedFor,
+  notePress,
+  repoKey,
+  switchesStore,
+} from './accounts.ts';
+import { othersMay } from './accountWords.ts';
 import {
   accountChoice,
   bannersFor,
   blocked,
   connectionNote,
   failureOf,
+  GITHUB_ERROR,
+  hiddenFrom,
   localNote,
   systemClock,
   type BannerDo,
@@ -73,6 +86,7 @@ import {
   type BannerSwitch,
   type PullTab,
 } from './shared.ts';
+import { isPage } from './store.ts';
 
 /** Where a tab's details are put in the page: inside `.lo-app`. */
 function container(): HTMLElement | null {
@@ -85,6 +99,11 @@ export function run(id: string, action: BannerDo): void {
     switch (action.kind) {
       case 'retry':
         return main().retry({ id });
+      case 'accounts': {
+        const opener = accountsOpener(id);
+        if (opener) askedFor(id, opener);
+        return Promise.resolve();
+      }
       case 'reload':
         return main().reload({ id });
       case 'choose':
@@ -136,121 +155,135 @@ function useOwn(tab: PullTab): number | undefined {
  */
 export function TabFailed({ tab, view }: { tab: PullTab; view: PullView | undefined }) {
   const own = useOwn(tab);
-  const failure = blocked(view) ? failureOf(view, tab, own) : undefined;
+  const others = useOthers(tab, view);
+  const failure = blocked(view) ? failureOf(view, tab, own, others) : undefined;
   const choice = accountChoice(view, tab);
+  const mainButton = useRef<HTMLButtonElement>(null);
   if (failure) {
     const [first, ...rest] = failure.actions;
     const act = (each: { label: string; do: BannerDo }) => ({
       label: each.label,
-      onClick: () => run(tab.id, each.do),
+      onClick: () => {
+        // The one that opens the menu of accounts is the main button, which it opens under.
+        if (each.do.kind !== 'accounts') run(tab.id, each.do);
+        else if (mainButton.current) askedFor(tab.id, mainButton.current);
+      },
     });
     return (
-      <div className="absolute inset-0 sheet" data-lo-failed>
+      <div className="absolute inset-0 sheet" data-lo-failed onClickCapture={notePress}>
         <Problem
           layout="view"
           title={failure.title}
           reason={reasonOf(failure.detail, failure.retryAt)}
-          action={first && act(first)}
+          action={first && { ...act(first), ref: mainButton }}
           others={rest.map(act)}
           details={failure.details}
         />
       </div>
     );
   }
-  if (choice)
-    return <Accounts tab={tab} title={choice.title} line={choice.line} logins={choice.logins} />;
+  if (choice) return <Accounts title={choice.title} line={choice.line} logins={choice.logins} />;
   return null;
 }
 
-/** The command that opens a tab's pull request as an account, or the menu of them. */
-const CHOOSE = 'tab.chooseAccount';
+/**
+ * Whether another of Lo's accounts than the one tab `tab` acts as may see its pull request, while
+ * the tab can't show it for that: as GitHub says of each, and until it has, whenever there's one
+ * signed in.
+ */
+function useOthers(tab: PullTab, view: PullView | undefined): boolean {
+  const { id } = tab;
+  const hidden = hiddenFrom(view);
+  const accounts = useTabState(accountsOf, id);
+  const signedIn = useAccounts();
+  useEffect(() => {
+    if (hidden === undefined) return;
+    askAccounts(id).catch((error: unknown) =>
+      console.error('Lo couldn’t ask which accounts can see a pull request:', error),
+    );
+  }, [id, hidden]);
+  if (hidden === undefined) return false;
+  if (accounts?.using != null && sameLogin(accounts.using, hidden)) return othersMay(accounts);
+  return (
+    signedIn?.some((each) => each.signedOut === null && !sameLogin(each.login, hidden)) ?? false
+  );
+}
 
-/** Which tabs have their menu of accounts open, as Choose account… opens it. */
-const choosing = tabState<boolean>(() => false);
+/** Why no account can be chosen for what's on screen. */
+const NO_ACCOUNTS = 'No account to choose';
 
-/** Why tab `tab` can't be opened as an account now: `true` where it can. */
-export function choosable(tab: PullTab): true | string {
-  return accountChoice(pullOf(tab.id), tab) ? true : 'No account to choose';
+/**
+ * Why tab `tab`, the one on screen, can't be opened as, or switched to, an account now: `true` where
+ * it can. Nothing to say while it's being switched, as its header's button, or its page's, does.
+ */
+export function choosable(tab: Tab | undefined): true | string {
+  if (tab?.kind === 'pull') {
+    const view = pullOf(tab.id);
+    if (accountChoice(view, tab)) return true;
+    if (view?.acting === undefined || view.acting === null) return NO_ACCOUNTS;
+  } else if (!isPage(tab)) {
+    return NO_ACCOUNTS;
+  }
+  return switchesStore.getState().has(repoKey(tab)) ? '' : true;
 }
 
 /**
- * Opens tab `tab`'s pull request as `row`, the login of an account that can see it, which Lo
- * remembers for the repo's owner; or, for anything else, as a row of another list a key or the
- * palette had, opens the menu of the accounts it can be opened as.
+ * Opens the menu of accounts of `tab`, the one on screen; or, where it asks which it opens with,
+ * opens its pull request as `row`, the login of an account that can see it, which Lo remembers for
+ * the repo's owner, or, for anything else, as a row of another list a key or the palette had, the
+ * same menu.
  */
-export function chooseAccount(tab: PullTab, row: string | null): void {
-  const choice = accountChoice(pullOf(tab.id), tab);
-  if (!choice) return;
-  if (row !== null && choice.logins.includes(row)) run(tab.id, { kind: 'choose', login: row });
-  else choosing.set(tab.id, true);
+export function chooseAccount(tab: Tab, row: string | null): void {
+  const choice = tab.kind === 'pull' ? accountChoice(pullOf(tab.id), tab) : undefined;
+  if (choice && row !== null && choice.logins.includes(row)) {
+    run(tab.id, { kind: 'choose', login: row });
+    return;
+  }
+  const opener = accountsOpener(tab.id);
+  if (opener) askedFor(tab.id, opener);
+}
+
+/** The button that opens a pull request as account `login`. */
+function openAs(login: string): EmptyAction {
+  return {
+    command: CHOOSE,
+    target: { kind: 'row', row: login },
+    label: `Open as ${login}`,
+    // Its key opens the menu of them.
+    keyless: true,
+  };
 }
 
 /**
  * The accounts a tab can open its pull request as: "Open as" for each of two, the first the main
- * button, or past two, "Choose account…", whose menu lists them. Each runs the command that takes
- * an account, which the palette and the File menu run too, without one, to open the menu.
+ * button, or past two, "Choose account…", which opens the menu of them under it. Each runs the
+ * command that takes an account, which its key, the palette and the File menu run too, without one,
+ * to open the menu.
  */
 function Accounts({
-  tab,
   title,
   line,
   logins,
 }: {
-  tab: PullTab;
   title: string;
   line: string;
   logins: readonly string[];
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const open = useTabState(choosing, tab.id);
-  // Opened by a click, the menu highlights nothing; from the keyboard, its first account, so `⏎`
-  // opens it at once.
-  const pointed = useRef(false);
   const [first, second, third] = logins;
-  const as = (login: string): EmptyAction => ({
-    command: CHOOSE,
-    target: { kind: 'row', row: login },
-    label: `Open as ${login}`,
-  });
   const actions: readonly [] | readonly [EmptyAction] | readonly [EmptyAction, EmptyAction] =
     first === undefined || third !== undefined
       ? [CHOOSE]
       : second === undefined
-        ? [as(first)]
-        : [as(first), as(second)];
-  // The menu opens under the main button, and gives focus back to it as it closes.
-  const opener = useRef<HTMLElement | undefined>(undefined);
-  if (open) opener.current = box.current?.querySelector('button') ?? undefined;
-  const rect = open ? opener.current?.getBoundingClientRect() : undefined;
+        ? [openAs(first)]
+        : [openAs(first), openAs(second)];
   return (
     <div
-      ref={box}
       className="absolute inset-0 sheet"
       data-lo-failed
-      onPointerDownCapture={() => {
-        pointed.current = true;
-      }}
-      onKeyDownCapture={() => {
-        pointed.current = false;
-      }}
+      data-lo-accounts
+      onClickCapture={notePress}
     >
       <EmptyState icon="users-round" title={title} line={line} actions={actions} />
-      <ContextMenu
-        open={rect !== undefined}
-        onOpenChange={(next) => {
-          if (!next) choosing.set(tab.id, false);
-        }}
-        label="Accounts"
-        anchor={rect && { x: rect.left, y: rect.top, width: rect.width, height: rect.height }}
-        sections={[logins.map((login) => ({ id: login, label: login }))]}
-        finalFocus={opener.current}
-        highlightFirst={!pointed.current}
-        onClosed={(chosen) => {
-          choosing.set(tab.id, false);
-          if (chosen !== undefined) run(tab.id, { kind: 'choose', login: chosen });
-        }}
-        container={container()}
-      />
     </div>
   );
 }
@@ -272,7 +305,7 @@ function useNow(ticking: boolean): number {
  */
 function readFailed(view: PullView | undefined): string {
   const problem = view?.problem;
-  return problem?.kind === 'failed' ? chipLabel(problem.cause, 'GitHub error') : 'GitHub error';
+  return problem?.kind === 'failed' ? chipLabel(problem.cause, GITHUB_ERROR) : GITHUB_ERROR;
 }
 
 /**

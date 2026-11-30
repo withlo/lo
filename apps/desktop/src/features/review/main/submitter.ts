@@ -394,13 +394,40 @@ export class Submitter {
     };
   }
 
-  /** Keeps `text` as the summary on view `id`'s pull request, as typed: blank removes it. */
-  draft(id: string, text: string): void {
-    const { target } = this.#writing(id);
+  /**
+   * Runs `submit`, with the summary `text` on view `id`'s pull request, and keeps that as the
+   * draft of the account that wrote it, `as`, where it's refused before it began, as once the view
+   * acts as another account.
+   */
+  async keeping<T>(id: string, as: string, text: string, submit: () => Promise<T>): Promise<T> {
+    try {
+      return await submit();
+    } catch (error) {
+      if (error instanceof IpcError && error.code === 'account') this.draft(id, as, text);
+      throw error;
+    }
+  }
+
+  /**
+   * Keeps `text` as the summary on view `id`'s pull request of the account that wrote it, `as`, as
+   * typed: blank removes it.
+   */
+  draft(id: string, as: string, text: string): void {
+    const target = this.#wrote(id, as);
     const key = keyOf(target);
     // What's typed after it wasn't submitted says nothing more of it.
     if (this.#submitting.get(key) === 'notSubmitted') this.#settled(target, null, null);
     this.#options.drafts.saveSummary(target.login, target.pull, text);
+  }
+
+  /**
+   * Whether a summary of `as`'s is kept on view `id`'s pull request, unsubmitted as far as Lo knows.
+   */
+  kept(id: string, as: string): boolean {
+    const info = this.#options.view(id);
+    if (!info || info.run) return false;
+    const { login, pull } = this.#wrote(id, as);
+    return (this.#options.drafts.summary(login, pull)?.text ?? '').trim() !== '';
   }
 
   /**
@@ -724,6 +751,22 @@ export class Submitter {
     if (info?.acting?.kind !== 'account' || info.run) return undefined;
     const { owner, name } = info.repository;
     return { login: info.acting.login, pull: new PullRef(owner, name, info.number) };
+  }
+
+  /**
+   * View `id`'s pull request, and the account `as`, which wrote a summary on it: the one it acts as,
+   * or one it did, as before its repository's account was switched.
+   */
+  #wrote(id: string, as: string): Target {
+    const info = this.#options.view(id);
+    const acted = info?.acted?.find((each) => sameLogin(each, as));
+    if (!info || info.run || acted === undefined) {
+      const { target } = this.#writing(id);
+      if (sameLogin(target.login, as)) return target;
+      throw new IpcError('refused', `This tab never acted as ${as}.`);
+    }
+    const { owner, name } = info.repository;
+    return { login: acted, pull: new PullRef(owner, name, info.number) };
   }
 
   /** View `id` and what it submits as and on, or the refusal of one that can't. */

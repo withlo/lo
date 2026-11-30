@@ -47,7 +47,7 @@ export default defineFeature(contract, {
     cancel({ key }) {
       acts?.cancel(key);
     },
-    autoMergeOff: ({ id, number }) => acting().autoMergeOff(id, number),
+    autoMergeOff: ({ id, as, number }) => acting().autoMergeOff(id, as, number),
     look: ({ id }) => started().look(id),
   },
   start(context) {
@@ -74,6 +74,7 @@ export default defineFeature(contract, {
       tab: (id) => shown.found(id),
       poller: (login) => access.poller(login),
       writes: context.use(writes),
+      begin: (login, repo) => access.sends.begin(login, repo),
       converting: (repo) => stacks.converting(repo),
       readBranch: async (on, branch, kind) => {
         const repo = new RepoRef(on.owner, on.repo);

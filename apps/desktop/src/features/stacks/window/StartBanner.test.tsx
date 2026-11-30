@@ -98,7 +98,9 @@ async function until(done: () => boolean): Promise<void> {
 it('offers the start main offers, and asks main to use it', async () => {
   const page = draw(<StartBanner tab={tabOf('t1:84')} />);
   expect(page.textContent).toBe('');
-  act(() => bridge.push('stacks.stack', { id: 't1:84', stack: { kind: 'none' }, offer: OFFER }));
+  act(() =>
+    bridge.push('stacks.stack', { id: 't1:84', stack: { kind: 'none', lone: null }, offer: OFFER }),
+  );
   expect(page.querySelector('[role="status"]')?.textContent).toContain(OFFER.title);
   const button = [...page.querySelectorAll('button')].find(
     (each) => each.textContent === OFFER.action,
@@ -113,7 +115,7 @@ it('offers the start main offers, and asks main to use it', async () => {
 });
 
 it('shows only while a start is offered, asking main for it as a tab drawn before main said anything comes on screen', async () => {
-  states.set('t2:84', { id: 't2:84', stack: { kind: 'none' }, offer: OFFER });
+  states.set('t2:84', { id: 't2:84', stack: { kind: 'none', lone: null }, offer: OFFER });
   const tab = tabOf('t2:84');
   expect(startSwitch.said(tab)).toBeUndefined();
   let changes = 0;
@@ -125,7 +127,9 @@ it('shows only while a start is offered, asking main for it as a tab drawn befor
   expect(changes).toBeGreaterThan(0);
   const page = draw(<StartBanner tab={tab} />);
   expect(page.textContent).toContain(OFFER.title);
-  act(() => bridge.push('stacks.stack', { id: 't2:84', stack: { kind: 'none' }, offer: null }));
+  act(() =>
+    bridge.push('stacks.stack', { id: 't2:84', stack: { kind: 'none', lone: null }, offer: null }),
+  );
   expect(startSwitch.said(tab)).toBeUndefined();
   expect(page.textContent).toBe('');
 });
@@ -153,9 +157,9 @@ it('doesn’t offer a start the diff on screen has', () => {
 });
 
 it('goes once the diff on screen starts where it offers, and stays while it starts elsewhere', async () => {
-  states.set('t3:84', { id: 't3:84', stack: { kind: 'none' }, offer: OFFER });
+  states.set('t3:84', { id: 't3:84', stack: { kind: 'none', lone: null }, offer: OFFER });
   diffs.set('t3:84', diffOf('t3:84', { start: BELOW }));
-  states.set('t4:84', { id: 't4:84', stack: { kind: 'none' }, offer: OFFER });
+  states.set('t4:84', { id: 't4:84', stack: { kind: 'none', lone: null }, offer: OFFER });
   diffs.set('t4:84', diffOf('t4:84', { start: '6'.repeat(40) }));
   const [started, elsewhere] = [tabOf('t3:84'), tabOf('t4:84')];
   for (const tab of [started, elsewhere]) {

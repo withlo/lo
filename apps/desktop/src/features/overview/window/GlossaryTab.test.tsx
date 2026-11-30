@@ -132,7 +132,12 @@ function read(problem: Problem | null = null, checkedAt = minutes(4), readable =
 const minutes = (count: number) => Date.now() - count * 60_000 - 1_000;
 
 /** What's known of the definitions, as main said it, last checked 4 minutes ago unless it says. */
-function known(value: RepoTerms, problem: Problem | null = null, checkedAt = minutes(4)): void {
+function known(
+  value: RepoTerms,
+  problem: Problem | null = null,
+  checkedAt = minutes(4),
+  readable = true,
+): void {
   const state: StoreState = {
     id: TAB.id,
     repository: { owner: 'rozed-dev', name: 'e2e' },
@@ -140,7 +145,7 @@ function known(value: RepoTerms, problem: Problem | null = null, checkedAt = min
     saved: false,
     checkedAt,
     problem,
-    readable: true,
+    readable,
     push: true,
   };
   act(() => {
@@ -166,6 +171,9 @@ function render(): HTMLElement {
 const head = (host: HTMLElement) => host.querySelector('header');
 const body = (host: HTMLElement) => host.querySelector('[data-lo-page-body]');
 const bar = (host: HTMLElement) => host.querySelector('footer');
+/** Who the head's button says the tab acts as. */
+const account = (host: HTMLElement) =>
+  head(host)?.querySelector('button[aria-haspopup="menu"]')?.getAttribute('aria-label');
 const button = (within: Element | null | undefined, label: string) =>
   [...(within?.querySelectorAll('button') ?? [])].find((each) =>
     each.textContent.startsWith(label),
@@ -177,7 +185,7 @@ describe('a glossary’s tab', () => {
     known(read());
     const host = render();
     expect(head(host)?.textContent).toContain('rozed-dev/e2e · 2 terms');
-    expect(head(host)?.textContent).toContain('as rozed-bot');
+    expect(account(host)).toBe('as rozed-bot');
     expect(bar(host)?.textContent).not.toContain('rozed-bot');
     expect(bar(host)?.textContent).toMatch(/^Checked 4 min ago/);
     expect(bar(host)?.querySelector('[data-ball]')).toBeNull();
@@ -189,7 +197,7 @@ describe('a glossary’s tab', () => {
     onTestFinished(() => void vi.useRealTimers());
     const host = render();
     expect(head(host)?.textContent).toContain('Glossary');
-    expect(head(host)?.textContent).toContain('as rozed-bot');
+    expect(account(host)).toBe('as rozed-bot');
     expect(head(host)?.textContent).not.toContain('rozed-dev/e2e');
     expect(head(host)?.querySelector('.skeleton')).not.toBeNull();
     expect(head(host)?.querySelector<HTMLInputElement>('input')?.disabled).toBe(true);
@@ -212,7 +220,7 @@ describe('a glossary’s tab', () => {
     );
     const host = render();
     expect(head(host)?.textContent).toContain('rozed-dev/e2e');
-    expect(head(host)?.textContent).toContain('as rozed-bot');
+    expect(account(host)).toBe('as rozed-bot');
     expect(head(host)?.querySelector('input')).toBeNull();
     expect(body(host)?.querySelector('[role="alert"]')?.textContent).toContain(
       'Can’t show the glossary',
@@ -299,6 +307,36 @@ describe('a glossary’s tab', () => {
     expect(body(host)?.querySelectorAll('[role="option"]')).toHaveLength(0);
     expect(body(host)?.getAttribute('aria-busy')).toBe('true');
     expect(canFilter()).toBe('Reading glossary…');
+  });
+
+  it('says nothing of what GitHub gave another account, until it’s read as its own', () => {
+    const host = render();
+    const none: RepoTerms = { kind: 'none', repository: REPO, problem: null };
+    known(none, null, minutes(4), false);
+    expect(body(host)?.textContent).not.toContain('No glossary yet');
+    expect(body(host)?.getAttribute('aria-busy')).toBe('true');
+    expect(canFilter()).toBe('Reading glossary…');
+    known({ ...none, problem: BROKEN }, BROKEN, minutes(4), false);
+    expect(body(host)?.textContent).not.toContain('No glossary yet');
+    expect(body(host)?.querySelector('[role="alert"]')?.textContent).toContain(
+      'Can’t show the glossary',
+    );
+    expect(canFilter()).toBe('The glossary can’t be read');
+    known(none);
+    expect(body(host)?.textContent).toContain('No glossary yet');
+  });
+
+  it('keeps focus as its list goes and comes back, as while it’s read as another account', () => {
+    known(read());
+    const host = render();
+    const list = () => host.querySelector<HTMLElement>('[role="listbox"]');
+    act(() => list()?.focus());
+    expect(document.activeElement).toBe(list());
+    known({ kind: 'reading' });
+    expect(document.activeElement).toBe(host.querySelector('[data-lo-glossary-tab]'));
+    known(read());
+    expect(list()).not.toBeNull();
+    expect(document.activeElement).toBe(list());
   });
 
   it('with overviews off, says so where its filter and Next suggestion are refused', () => {

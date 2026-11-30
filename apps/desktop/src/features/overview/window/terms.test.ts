@@ -142,6 +142,9 @@ describe("a tab's repository's definitions", () => {
     await settle();
     const after = terms.get('t1');
     expect(after.kind === 'read' && after.terms.terms.size).toBe(2);
+    // Meanwhile, whether they're the account's to read is as main says it.
+    takeStore(stateOf(fileOf('3'.repeat(40)), { readable: false }));
+    expect(terms.get('t1')).toEqual({ ...after, readable: false });
     // Another repository's are never shown meanwhile.
     takeStore(stateOf(fileOf('3'.repeat(40)), { repository: { owner: 'x', name: 'y' } }));
     expect(terms.get('t1')).toEqual({ kind: 'reading' });

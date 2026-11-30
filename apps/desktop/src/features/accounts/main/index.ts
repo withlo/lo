@@ -5,7 +5,7 @@
 
 import { fileURLToPath } from 'node:url';
 
-import { RepoRef, sameLogin, TokenLeftover, type PollConfig } from '@lo/github';
+import { sameLogin, TokenLeftover, type PollConfig } from '@lo/github';
 import { app, clipboard, net, safeStorage, session } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -241,20 +241,6 @@ export default defineFeature(contract, {
         chosen,
       );
       return results.map((result) => imported.parse(result));
-    },
-    async choose({ owner, name, login, remember }) {
-      const { github: service } = feature();
-      const state = (await service.accounts()).find(({ account }) =>
-        sameLogin(account.login, login),
-      );
-      if (state === undefined)
-        throw new IpcError('missing', `${login} isn’t one of your accounts.`);
-      if (state.signedOut !== undefined) {
-        throw new IpcError('signedOut', `${state.account.login} is signed out.`);
-      }
-      const chosen = state.account.login;
-      if (remember === 'owner') await service.rememberAccountForOwner(owner, chosen);
-      else await service.rememberAccountForRepo(new RepoRef(owner, name), chosen);
     },
   },
   start({ publish }) {

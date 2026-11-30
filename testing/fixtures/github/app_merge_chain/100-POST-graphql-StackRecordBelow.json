@@ -1,0 +1,121 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordBelow",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "b0": "merge/8/base",
+      "b1": "merge/8/base",
+      "b2": "merge/8/base",
+      "b3": "merge/8/base",
+      "b4": "merge/8/base",
+      "ids": [
+        "PR_kwDOVleUfc8AAAABPuexVw"
+      ]
+    },
+    "query_sha256": "93430c8522a11d53836778eee9a023effa58ab39fdff16d78353bc79788beccb"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3889",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1111"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3889,
+          "used": 1111,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "b0": {
+            "totalCount": 0,
+            "nodes": []
+          },
+          "b1": {
+            "totalCount": 0,
+            "nodes": []
+          },
+          "b2": {
+            "totalCount": 0,
+            "nodes": []
+          },
+          "b3": {
+            "totalCount": 0,
+            "nodes": []
+          },
+          "b4": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        "nodes": [
+          {
+            "__typename": "PullRequest",
+            "repository": {
+              "nameWithOwner": "rozed-dev/e2e"
+            },
+            "id": "PR_kwDOVleUfc8AAAABPuexVw",
+            "number": 236,
+            "state": "OPEN",
+            "isDraft": false,
+            "title": "Fixture M8: chain, top layer",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-17T03:59:20Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "baseRefName": "merge/8/base",
+            "baseRefOid": "306c7e374e3b807814a6d88ff2c313a1ad6fcf7f",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "merge/8/chain-2",
+            "headRefOid": "e6ce3d710f1951f48db99a5b5fd30b7008ec5b83",
+            "isCrossRepository": false,
+            "mergeCommit": null,
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "e6ce3d710f1951f48db99a5b5fd30b7008ec5b83",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "2b43b64f1e5aa796d5b6cc86e40d7fb3c693165a"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": [
+                {
+                  "__typename": "BaseRefChangedEvent",
+                  "createdAt": "2026-11-17T04:21:03Z",
+                  "previousRefName": "merge/8/chain-1",
+                  "currentRefName": "merge/8/base"
+                }
+              ]
+            },
+            "stackEntry": null
+          }
+        ]
+      }
+    }
+  }
+}

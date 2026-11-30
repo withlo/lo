@@ -34,15 +34,42 @@ import { closePanel } from './actions.ts';
 import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
-import { autoMergeFromPanel, mergeFromPanel } from './merging.ts';
-import { merging, panels } from './store.ts';
+import {
+  autoMergeFromPanel,
+  canAutoMerge,
+  canMerge,
+  canOverride,
+  mergeFromPanel,
+  turnOffAutoMerge,
+} from './merging.ts';
+import { canShip } from './shipping.ts';
+import { merging, panels, shipping } from './store.ts';
 import { placedWhy } from './words.ts';
 
-// The tab on screen, as the tab feature names it: none, unless a test says.
-const on = vi.hoisted(() => ({ tab: undefined as unknown }));
+// The tab on screen, as the tab feature names it: none, unless a test says. And the view of each,
+// read as its account unless a test says it isn't yet.
+const on = vi.hoisted(() => {
+  const tabs = {
+    tab: undefined as unknown,
+    reading: undefined as true | undefined,
+    /** Hears each view whose repo is switched to another account. */
+    left: undefined as ((view: string) => void) | undefined,
+  };
+  const view = () => ({
+    acting: { kind: 'account', login: 'rozed-bot' },
+    connection: { kind: 'live' },
+    reading: tabs.reading,
+  });
+  return Object.assign(tabs, { view });
+});
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
+  pullOf: on.view,
+  usePull: on.view,
+  onSwitch: ({ leave }: { leave: (view: string) => void }) => {
+    on.left = leave;
+  },
 }));
 
 // The views whose stack the stacks offer to convert to a GitHub stack, standing in for the stacks
@@ -334,6 +361,83 @@ it('offers no bypass to an account GitHub won’t let past the rules', async () 
   await until(() => panel() !== null);
   expect(panel()?.querySelectorAll('[role="option"]')).toHaveLength(2);
   expect(buttonSaying('Bypass rules and merge…', panel() ?? undefined)).toBeUndefined();
+});
+
+/** Main says view `t48`'s status is `next`, the tab not `reading` as its account yet, where it isn't. */
+function saysOfT48(next: MergeState, reading?: true): void {
+  on.reading = reading;
+  act(() => bridge.push('merge.status', { id: 't48', view: { kind: 'known', state: next } }));
+}
+
+/** How many requests main had on `channel`. */
+function asks(channel: string): number {
+  return bridge.calls.filter(([each]) => each === channel).length;
+}
+
+it('dims what merges, each saying why, until the tab is read as the account its repo was switched to', async () => {
+  onScreen(tabOf('t48'));
+  onTestFinished(() => {
+    on.reading = undefined;
+  });
+  const page = draw(<MergeHeader tab={tabOf('t48')} />);
+  const READY = state();
+  const WAITING = state({
+    ...BLOCKED,
+    base: 'main',
+    auto: { kind: 'on' },
+    autoMerge: { method: 'SQUASH', by: 'rozed-bot' },
+  });
+  saysOfT48(READY);
+  expect([canShip(), canMerge()]).toEqual([true, true]);
+  act(() => page.querySelector('button')?.click());
+  await until(() => primary() !== undefined && primary()?.getAttribute('aria-disabled') === null);
+  expect(canMerge()).toBe(true);
+
+  const off = 'Reading as rozed-bot…';
+  saysOfT48({ ...READY, readAt: NOW + 1 }, true);
+  expect([canMerge(), canShip()]).toEqual([off, off]);
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(primary()?.getAttribute('aria-description')).toContain(off);
+  const planned = asks('merge.plan');
+  act(() => mergeFromPanel());
+  expect(asks('merge.plan')).toBe(planned);
+
+  saysOfT48(WAITING);
+  expect([canAutoMerge(), canOverride()]).toEqual([true, true]);
+  saysOfT48({ ...WAITING, readAt: NOW + 1 }, true);
+  expect([canAutoMerge(), canOverride()]).toEqual([off, off]);
+  // Asked from the banner of a pull request it's watched on, the panel says why.
+  const sent = asks('merge.autoMergeOff');
+  await act(async () => {
+    await turnOffAutoMerge({ id: 't48', owner: 'rozed-dev', repo: 'e2e', number: 138 });
+  });
+  expect(asks('merge.autoMergeOff')).toBe(sent);
+  expect(panel()?.textContent).toContain(off);
+});
+
+it('keeps nothing of a merge as the tab’s repo is switched to another account', () => {
+  const job = { id: 't48', number: 138 };
+  act(() => {
+    panels.update('t48', (each) => ({
+      ...each,
+      trouble: { title: 'x', reason: 'x', details: undefined },
+    }));
+    merging.setState({
+      dialog: {
+        kind: 'planning',
+        ...job,
+        label: 'x',
+        title: 'x',
+        ask: { id: job.id, asked: 'merge', method: 'SQUASH', title: '', message: '' },
+      },
+    });
+    shipping.setState({ dialog: { kind: 'planning', ...job } });
+    on.left?.('another');
+  });
+  expect(merging.getState().dialog).toBeDefined();
+  act(() => on.left?.('t48'));
+  expect([merging.getState().dialog, shipping.getState().dialog]).toEqual([undefined, undefined]);
+  expect(panels.get('t48').trouble).toBeUndefined();
 });
 
 it('asks main for a tab drawn before main said anything', async () => {
@@ -737,10 +841,12 @@ function chainOf(layers: readonly number[]): StackView {
       authorType: 'User',
       head: `chain/${number}`,
       state: 'open',
+      endedAt: null,
       current: number === 138,
       branch: false,
       on: null,
       path: layers.slice(0, index + 1),
+      from: layers[0] ?? number,
       review: null,
       checks: null,
       queue: null,

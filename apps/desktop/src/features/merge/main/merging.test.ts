@@ -34,6 +34,7 @@ import {
 import { findStacks, type PullRequest } from '@lo/stacks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import {
@@ -131,6 +132,10 @@ interface Setup {
   followFor?: number;
   /** How often a chain's merge reads its bottom layer while it waits for it to merge: 1 ms. */
   chainEvery?: number;
+  /** Whether its repository's account is being switched: no run of writes begins. */
+  switching?: boolean;
+  /** How many reads of the merge facts the poller doesn't keep fail, as offline: none. */
+  readsFail?: number;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -165,6 +170,15 @@ function setup(options: Setup = {}) {
   const auto: [string, string, AutoMergeRequest | undefined][] = [];
   const reads: string[] = [];
   const published: JobView[] = [];
+  /** The runs of writes under way, by what each began as, and whose. */
+  const under = new Set<{ as: 'run' | 'undo'; login: string }>();
+  let switching = options.switching ?? false;
+  const begin = (as: 'run' | 'undo') => (login: string) => {
+    if (switching) throw new Error('switching');
+    const each = { as, login };
+    under.add(each);
+    return () => under.delete(each);
+  };
   const remembered: [string, Method][] = [];
   let status: PollStatus = { rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false };
   let held: number | undefined;
@@ -177,10 +191,18 @@ function setup(options: Setup = {}) {
   const signals: (AbortSignal | undefined)[] = [];
   /** Whether the list of open pull requests is older than it's read every, so Lo lists it again. */
   let stale = false;
+  /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
+  let heldReads: (() => void)[] = [];
+  /** What GitHub refuses such reads with, if it does. */
+  let refusing: GithubError | undefined;
+  /** How many such reads fail before GitHub answers. */
+  let failing = options.readsFail ?? 0;
   /** The read of the merge facts the poller keeps, which goes when its tab closes. */
   let readId = 1;
   let readKept = true;
   let closed = false;
+  /** How many times the merge facts were read without being kept. */
+  let once = 0;
   /** How many times the merge facts were asked to be read again. */
   let factsReadAgain = 0;
   const results = options.results ?? [answer('merged', { sha: 'd'.repeat(40) })];
@@ -229,7 +251,7 @@ function setup(options: Setup = {}) {
     login: 'rozed-bot',
     mergeFacts: () => Promise.resolve(cached),
     cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
-      if (kind.name !== MERGE_FACTS.name) return undefined;
+      if (kind.name !== MERGE_FACTS.name || !readKept) return undefined;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what MERGE_FACTS reads.
       return cached as Cached<T>;
     },
@@ -251,6 +273,17 @@ function setup(options: Setup = {}) {
     },
     readMergeFactsAgain: () => {
       factsReadAgain += 1;
+    },
+    async mergeFactsOnce(_pull, _known, signal) {
+      once += 1;
+      if (gates.reads) await new Promise<void>((resolve) => heldReads.push(resolve));
+      signal?.throwIfAborted();
+      if (failing > 0) {
+        failing -= 1;
+        throw new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
+      }
+      if (refusing) throw refusing;
+      return options.reread ?? cached.value;
     },
     onEvent(listener) {
       listeners.add(listener);
@@ -289,12 +322,14 @@ function setup(options: Setup = {}) {
     },
     mergeAsyncResult: () => Promise.resolve(results.length > 1 ? results.shift()! : results[0]!),
     pullRequest: () =>
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its node ID is read.
-      ({
-        details: { id: 'PR_138' },
-        fetchedAt: NOW,
-        offlineAge: undefined,
-      }) as unknown as PullRequestAnswer,
+      readKept
+        ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its node ID is read.
+          ({
+            details: { id: 'PR_138' },
+            fetchedAt: NOW,
+            offlineAge: undefined,
+          } as unknown as PullRequestAnswer)
+        : undefined,
     enableAutoMerge(_pull, id, request) {
       auto.push(['on', id, request]);
       return options.autoOn?.() ?? Promise.resolve(autoState(request.method));
@@ -351,6 +386,8 @@ function setup(options: Setup = {}) {
           : forestNow,
     converting: () => (converting.length > 0 ? { kind: 'running', prs: converting } : undefined),
     turns,
+    begin: begin('run'),
+    undo: begin('undo'),
     jobs,
     publish: (job) => published.push(job),
     log: () => undefined,
@@ -366,6 +403,7 @@ function setup(options: Setup = {}) {
     turns,
     sent,
     auto,
+    under: () => [...under],
     moves,
     onto,
     reads,
@@ -373,6 +411,8 @@ function setup(options: Setup = {}) {
     remembered,
     emit,
     signals,
+    /** How many times the merge facts were read without being kept. */
+    once: () => once,
     /** Holds back each wait at the press until it's let go: the account's poller, a read again, or GitHub's list of open pull requests from a branch. */
     hold: {
       poller: () => {
@@ -398,6 +438,8 @@ function setup(options: Setup = {}) {
       if (gates.reads) {
         gates.reads = false;
         cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
+        for (const go of heldReads) go();
+        heldReads = [];
         emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
       }
     },
@@ -422,6 +464,14 @@ function setup(options: Setup = {}) {
       },
       acting: (acting: PullTabInfo['acting']) => {
         view = { ...view, acting };
+      },
+      /** GitHub refuses the account the reads of the merge facts the poller doesn't keep. */
+      refuses: (error: GithubError | undefined) => {
+        refusing = error;
+      },
+      /** Its repository's account was switched: no run of writes begins as the one before. */
+      switched: () => {
+        switching = true;
       },
       offline: () => {
         status = {
@@ -719,6 +769,7 @@ describe('at the press', () => {
     const changes: [string, (run: Run) => void][] = [
       ['closed', (run) => run.set.closed()],
       ['account', (run) => run.set.acting({ kind: 'anonymous' })],
+      ['account', (run) => run.set.acting({ kind: 'account', login: 'elle-kzn' })],
       ['offline', (run) => run.set.offline()],
       ['signedOut', (run) => run.set.signedOut()],
       ['paused', (run) => run.set.paused(NOW + 60_000)],
@@ -866,24 +917,159 @@ describe('how it ends', () => {
     expect(run.sent).toHaveLength(2);
   });
 
-  it('lets the pull request go once its tab, closed meanwhile, opens again and reads it', async () => {
+  it('lets the pull request go though its account’s tab keeps no read of it, as once its repository’s account is switched', async () => {
     const run = setup({ submitted: lost });
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     run.hold.reads();
     await run.merging.confirm(plan.key);
     await run.ended('unknown');
-    // The tab closes, and its read goes with it, unanswered.
+    // Its tab acts as another account: the poller lets go of its reads, unanswered.
     run.set.tabRead(false);
-    run.release();
-    await moment();
     expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-
-    // It opens again: the read it keeps is made after the merge ended.
-    run.set.tabRead(true);
+    run.release();
     await vi.waitFor(() => expect(run.turns.busy(PULL.repo, [138])).toEqual([]));
+    expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' });
+    expect(run.sent).toHaveLength(1);
+
+    // Any account may merge it now.
+    run.set.tabRead(true);
     const again = planOf(await run.merging.plan(ID, SQUASH));
     expect(await run.merging.confirm(again.key)).toEqual({ kind: 'sent' });
     expect(run.sent).toHaveLength(2);
+  });
+
+  it('settled once, says what becomes of one still open as its tab reads it', async () => {
+    const run = setup({ submitted: lost, reread: factsOf({ state: 'OPEN' }) });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await vi.waitFor(() =>
+      expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' }),
+    );
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    run.emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
+    expect(run.published.at(-1)?.state.kind).toBe('merged');
+  });
+
+  it('reads again after a wait when the read that would settle a lost answer fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost, readsFail: 2 });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
+      // Its tab acts as another account.
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(run.published.at(-1)?.state.kind).toBe('unknown');
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.once()).toBe(3);
+      // Settled, it's read no more.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(run.once()).toBe(3);
+      expect(run.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up on a lost answer, and says why, once GitHub doesn’t show the account the pull request any more', async () => {
+    vi.useFakeTimers();
+    try {
+      const refusals = [
+        [
+          { kind: 'notFound', message: 'Not Found' },
+          'It doesn’t exist, or rozed-bot can’t see it.',
+        ],
+        [
+          { kind: 'ssoRequired', message: '', url: undefined },
+          'rozed-dev requires single sign-on.',
+        ],
+        [{ kind: 'unauthorized', message: '' }, 'rozed-bot is signed out.'],
+      ] as const;
+      for (const [detail, text] of refusals) {
+        const run = setup({ submitted: lost });
+        const plan = planOf(await run.merging.plan(ID, SQUASH));
+        run.set.refuses(new GithubError(detail));
+        expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
+        // Its tab acts as another account.
+        run.set.tabRead(false);
+        await vi.advanceTimersByTimeAsync(100);
+        // Once may be a slip.
+        expect(run.once()).toBe(1);
+        expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+        expect(run.published.at(-1)?.state).toMatchObject({ text: 'GitHub didn’t respond.' });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+        expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', text, shows: null });
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        expect(run.once()).toBe(2);
+        // Asked to check again, it's read again, and settles once the account can see it.
+        run.set.refuses(undefined);
+        run.merging.askAgain(plan.key);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(run.published.at(-1)?.state).toMatchObject({
+          kind: 'unknown',
+          text: 'GitHub didn’t respond.',
+          shows: 'open',
+        });
+        expect(run.sent).toHaveLength(1);
+        // Any account may merge it now.
+        run.set.tabRead(true);
+        const again = planOf(await run.merging.plan(ID, SQUASH));
+        expect(await run.merging.confirm(again.key)).toEqual({ kind: 'sent' });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes on reading to settle a lost answer when GitHub refuses the account but once', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
+      run.set.refuses(hidden);
+      await run.merging.confirm(plan.key);
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      run.set.refuses(new GithubError({ kind: 'api', status: 502, message: '', errors: [] }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      run.set.refuses(hidden);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(run.once()).toBe(3);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      run.set.refuses(undefined);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forgets a lost answer it gives up on that the reader dismissed', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      run.set.refuses(new GithubError({ kind: 'notFound', message: 'Not Found' }));
+      await run.merging.confirm(plan.key);
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      run.merging.dismiss(plan.key);
+      const said = run.published.length;
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.merging.list()).toEqual([]);
+      expect(run.published).toHaveLength(said);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sends nothing again after a lost answer, however long Lo goes on', async () => {
@@ -1097,10 +1283,47 @@ describe('auto-merge', () => {
 
   it('turns off at once, asking nothing, in the pull request’s turn', async () => {
     const run = setup({ facts: factsOf(AUTO_ON) });
-    expect(await run.merging.autoMergeOff(ID)).toEqual({ kind: 'sent' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toEqual({ kind: 'sent' });
     expect(run.auto).toEqual([['off', 'PR_138', undefined]]);
     expect(await run.ended('autoMergeOff')).toMatchObject({ number: 138 });
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('turns off only as the account its tab showed', async () => {
+    const run = setup({ facts: factsOf(AUTO_ON) });
+    run.set.acting({ kind: 'account', login: 'elle-kzn' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    expect(run.auto).toEqual([]);
+  });
+
+  /** What the watch read of it, on a push. */
+  const READ = { facts: factsOf(AUTO_ON), pullRequestId: 'PR_138' };
+
+  it('turns off what the watch undoes as the account that turned it on, whoever the tab acts as', async () => {
+    let off: ((state: AutoMergeState) => void) | undefined;
+    const run = setup({
+      facts: factsOf(AUTO_ON),
+      autoOff: () => new Promise((resolve) => (off = resolve)),
+    });
+    run.set.acting({ kind: 'account', login: 'elle-kzn' });
+    // Its tab acts as another account, so the poller of the one that turned it on keeps nothing.
+    run.set.tabRead(false);
+    expect(
+      run.merging.turnOffWatched(PULL, 'rozed-bot', run.poller, () => undefined, READ),
+    ).toEqual({ kind: 'sent' });
+    expect(run.auto).toEqual([['off', 'PR_138', undefined]]);
+    expect(run.under()).toEqual([{ as: 'undo', login: 'rozed-bot' }]);
+    off?.(autoState(undefined));
+    await run.ended('autoMergeOff');
+    expect(run.under()).toEqual([]);
+
+    const switching = setup({ facts: factsOf(AUTO_ON), switching: true });
+    expect(
+      switching.merging.turnOffWatched(PULL, 'rozed-bot', switching.poller, () => undefined, READ),
+    ).toMatchObject({ refusal: { kind: 'busy' } });
+    expect(switching.auto).toEqual([]);
   });
 
   it('turned off after it joined the queue says it merges once the queue’s checks pass', async () => {
@@ -1108,7 +1331,7 @@ describe('auto-merge', () => {
       facts: factsOf(AUTO_ON),
       autoOff: () => Promise.resolve(autoState(undefined, true)),
     });
-    await run.merging.autoMergeOff(ID);
+    await run.merging.autoMergeOff(ID, 'rozed-bot');
     expect((await run.ended('refused')).state).toMatchObject({
       refusal: {
         kind: 'queued',
@@ -1119,9 +1342,11 @@ describe('auto-merge', () => {
 
   it('waits for a merge under way, and a merge waits for it', async () => {
     const run = setup({ facts: factsOf(AUTO_ON), autoOff: () => new Promise(() => undefined) });
-    expect(await run.merging.autoMergeOff(ID)).toEqual({ kind: 'sent' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toEqual({ kind: 'sent' });
     expect(run.turns.take(PULL.repo, [138])).toEqual({ busy: 138 });
-    expect(await run.merging.autoMergeOff(ID)).toMatchObject({ refusal: { kind: 'busy' } });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toMatchObject({
+      refusal: { kind: 'busy' },
+    });
     expect(run.auto).toHaveLength(1);
   });
 
@@ -1847,6 +2072,52 @@ describe('a chain’s merge that waits', () => {
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);
+  });
+
+  it('keeps its account from being switched while it sends, and not while it waits to merge', async () => {
+    let merged: ((answer: Submitted) => void) | undefined;
+    const run = queuedChain({ submitted: () => new Promise((resolve) => (merged = resolve)) });
+    let moved: ((done: StepDone) => void) | undefined;
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    expect(run.under()).toEqual([{ as: 'run', login: 'rozed-bot' }]);
+    merged?.({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
+    await phase(run, 'waiting');
+    expect(run.under()).toEqual([]);
+    run.poller.runConversionStep = () => new Promise((resolve) => (moved = resolve));
+    run.merged();
+    await phase(run, 'moving');
+    expect(run.under()).toEqual([{ as: 'run', login: 'rozed-bot' }]);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
+    moved?.({ kind: 'retargeted', pull: {} as unknown as PullSummary });
+    await phase(run, 'done');
+    expect(run.under()).toEqual([]);
+  });
+
+  it('moves nothing once it merged, if its account was switched while it waited, and says so', async () => {
+    const run = queuedChain();
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await phase(run, 'waiting');
+    run.set.switched();
+    run.merged();
+    await phase(run, 'stopped');
+    expect(run.moves).toEqual([]);
+    expect(run.published.at(-1)?.together).toMatchObject({
+      text: ACCOUNT_CHANGED,
+      moves: [{ status: 'failed' }],
+    });
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('sends nothing while its account is being switched, and gives every turn back', async () => {
+    const run = chained({ switching: true });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    expect(await run.merging.confirm(plan.key)).toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    expect([...run.sent, ...run.moves]).toEqual([]);
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
   });
 
   it('after a lost answer, moves nothing while a read shows it open', async () => {

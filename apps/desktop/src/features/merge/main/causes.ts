@@ -74,6 +74,8 @@ export function causeOfDetail(detail: GithubErrorDetail, { login, owner }: Asker
     case 'inconsistent':
     case 'decode':
       return RETURNED;
+    case 'notSent':
+      return detail.message;
     case 'refusedUrl':
       return '';
     default:

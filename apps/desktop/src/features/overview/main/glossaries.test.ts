@@ -71,7 +71,14 @@ function harness() {
       };
     },
   });
-  return { glossaries, reads, sent, tick: () => tick?.(), ticking: () => tick !== undefined };
+  return {
+    glossaries,
+    github,
+    reads,
+    sent,
+    tick: () => tick?.(),
+    ticking: () => tick !== undefined,
+  };
 }
 
 /** The tabs, `active` on screen. */
@@ -127,6 +134,46 @@ describe('a glossary’s tab', () => {
     expect(ticking()).toBe(false);
     glossaries.follow(tabsOf('g1', PULL, GLOSSARY), true, false);
     expect(ticking()).toBe(false);
+  });
+
+  it('reads them at once as the account it’s switched to, while it’s on screen', async () => {
+    const { glossaries, reads } = harness();
+    glossaries.follow(tabsOf('g1', PULL, GLOSSARY), true, true);
+    await settle();
+    reads.length = 0;
+    glossaries.follow(tabsOf('g1', PULL, { ...GLOSSARY, login: 'elle-kzn' }), true, true);
+    await settle();
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(({ as }) => as.kind === 'account' && as.login === 'elle-kzn')).toBe(true);
+    expect(glossaries.tab('g1')?.login).toBe('elle-kzn');
+  });
+
+  it('lists nothing kept to an account GitHub refused, switched back to, and reads them at once', async () => {
+    const { glossaries, github, reads, sent } = harness();
+    const ref = 'rozed-dev/e2e/git/matching-refs/lo/terms';
+    const switchTo = (login: string) =>
+      glossaries.follow(tabsOf('g1', PULL, { ...GLOSSARY, login }), true, true);
+    switchTo('rozed-bot');
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ found: { kind: 'file' }, readable: true });
+    github.answer.set(ref, () => Response.json({ message: 'Not Found' }, { status: 404 }));
+    switchTo('elle-kzn');
+    expect(sent.at(-1)).toMatchObject({ readable: false, problem: null });
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ readable: false, problem: { kind: 'failed' } });
+    github.answer.clear();
+    switchTo('rozed-bot');
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ readable: true, problem: null });
+
+    reads.length = 0;
+    sent.length = 0;
+    github.answer.set(ref, () => Response.json({ message: 'Not Found' }, { status: 404 }));
+    switchTo('elle-kzn');
+    expect(reads).toEqual([{ as: { kind: 'account', login: 'elle-kzn' }, priority: 'foreground' }]);
+    await settle();
+    expect(sent.map(({ readable }) => readable)).toEqual([false, false]);
+    expect(sent.at(-1)).toMatchObject({ problem: { kind: 'failed' } });
   });
 
   it('reads nothing in the background, follows none while overviews are off, and forgets one closed', async () => {

@@ -17,16 +17,21 @@ import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Acted, Entry, QueueRead, QueueState } from '../contract.ts';
-import { acting } from './acting.ts';
+import { acting, canAct, canAutoMerge, problemKey } from './acting.ts';
+import { canStepBranch, stepBranch } from './actions.ts';
 import feature from './index.ts';
 import { dropTurns, QueueTabView } from './QueueTabView.tsx';
 import { focusedRows, forgetQueue, showQueue } from './store.ts';
 
 // The tab on screen, as the tab feature names it: the queue's, unless a test says.
-const on = vi.hoisted(() => ({ tab: undefined as unknown }));
+const on = vi.hoisted(() => ({
+  tab: undefined as unknown,
+  switched: [] as ((id: string) => void)[],
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
+  onTabSwitch: (listener: (id: string) => void) => on.switched.push(listener),
 }));
 
 const TAB: QueueTab = {
@@ -60,6 +65,7 @@ beforeAll(() => {
     'queue.autoMergeOff': () => turningOff(),
     'tab.openExternal': () => undefined,
   });
+  feature.start?.();
 });
 
 beforeEach(() => {
@@ -225,6 +231,10 @@ function calls(channel: string): unknown[] {
   return bridge.calls.filter(([each]) => each === channel).map(([, input]) => input);
 }
 
+/** Who a head's button says the tab acts as. */
+const account = (head: Element | null) =>
+  head?.querySelector('button[aria-haspopup="menu"]')?.getAttribute('aria-label');
+
 describe('a merge queue’s tab', () => {
   it('names the repository, the branch, the queue’s settings, the branches and the account', () => {
     act(() => showQueue(stateOf(QUEUE)));
@@ -234,7 +244,7 @@ describe('a merge queue’s tab', () => {
     expect(header?.textContent).toContain('rozed-dev/e2e into');
     expect(header?.textContent).toContain('e4/queued');
     expect(header?.textContent).toContain('Squash · groups of up to 5');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     const tabs = [...(header?.querySelectorAll('[role="tab"]') ?? [])];
     expect(tabs.map((each) => each.textContent)).toEqual(['e4/queued3', 'merge/4/base']);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
@@ -392,7 +402,7 @@ describe('a merge queue’s tab', () => {
     const host = render();
     const header = host.querySelector('header');
     expect(header?.textContent).toContain('rozed-dev/e2e into');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     // Said once, by the problem in the body.
     expect(buttonOf(header, 'Offline')).toBeUndefined();
     expect(host.querySelector('footer [data-ball]')).toBeNull();
@@ -454,15 +464,22 @@ describe('a merge queue’s tab', () => {
     expect(row()).toBe('none');
     show(QUEUE, one, true);
     expect(row()).toBe('none');
-    // Others come by themselves: the table stays where it is.
+    // Others come by themselves: the table stays where it is, and the keys step through none of them.
     show(QUEUE, two, true);
     expect(row()).toBe('none');
+    expect(canStepBranch()).toBe('');
+    void stepBranch(1);
+    expect(calls('queue.show')).toEqual([]);
     // Read again from nothing, not known till after it's read: held, and the switch comes in it.
     show({ kind: 'reading' }, one, false);
     show(QUEUE, one, false);
     expect(row()).toBe('held');
+    expect(canStepBranch()).toBe('No other branch has a merge queue');
     show(QUEUE, two, true);
     expect(row()).toBe('switch');
+    expect(canStepBranch()).toBe(true);
+    void stepBranch(1);
+    expect(calls('queue.show')).toEqual([{ id: 'q', branch: 'main' }]);
     // Those others go: the row stays.
     show(QUEUE, one, true);
     expect(row()).toBe('held');
@@ -511,7 +528,7 @@ describe('a merge queue’s tab', () => {
     expect(body?.querySelector('[role="status"]')).not.toBeNull();
     const header = host.querySelector('header');
     expect(header?.textContent).toContain('Merge queue');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     expect(header?.querySelector('.skeleton')).not.toBeNull();
     expect(host.querySelector('footer')?.textContent).not.toContain('Checked');
     expect(bridge.calls).toContainEqual(['queue.state', { id: 'q' }]);
@@ -553,7 +570,7 @@ describe('a row’s actions', () => {
     const row = () => host.querySelector('[data-key="waiting-153"]');
     act(() => void registry.run('queue.autoMerge', { kind: 'row', row: 'waiting-153' }));
     await until(() => calls('queue.autoMergeOff').length === 1);
-    expect(calls('queue.autoMergeOff')).toEqual([{ id: 'q', number: 153 }]);
+    expect(calls('queue.autoMergeOff')).toEqual([{ id: 'q', as: 'rozed-bot', number: 153 }]);
     await until(() => row()?.textContent.includes('Turning off…') === true);
     expect(buttonsIn(host, 'waiting-153')).toEqual([]);
     await act(async () => answer?.({ kind: 'autoMergeOff' }));
@@ -725,5 +742,58 @@ describe('a row’s right-click menu', () => {
     expect(listed('queued-150')).toEqual([]);
     render();
     expect(listed('comment-150')).toEqual([]);
+  });
+});
+
+describe('a queue whose repo is switched to another account', () => {
+  const problem = {
+    id: TAB.id,
+    number: 152,
+    asked: 'remove',
+    title: 'Couldn’t remove #152 from merge queue',
+    why: '',
+  } as const;
+
+  it('changes nothing until it’s read as that one, each saying so', () => {
+    act(() => showQueue(stateOf(QUEUE)));
+    const row = { kind: 'row', row: 'queued-152' } as const;
+    const waiting = { kind: 'row', row: 'waiting-153' } as const;
+    const can = () => [canAct('remove', row), canAct('jump', row), canAutoMerge(waiting)];
+    expect(can()).toEqual([true, true, true]);
+    on.tab = { ...TAB, login: 'elle-kzn' };
+    act(() => showQueue(stateOf({ kind: 'reading' })));
+    const off = 'Reading as elle-kzn…';
+    expect(can()).toEqual([off, off, off]);
+  });
+
+  it('forgets what was asked as the one before, and what went wrong with it', () => {
+    act(() => {
+      showQueue(stateOf(QUEUE));
+      acting.setState({
+        dialog: {
+          sketch: {
+            id: TAB.id,
+            branch: TAB.branch,
+            login: TAB.login,
+            kind: 'remove',
+            number: 151,
+            title: 'Fixture M4: 151',
+            position: 2,
+            enqueuedAt: 1,
+          },
+          step: { kind: 'planning', again: undefined, note: undefined },
+        },
+        problems: new Map([[problemKey(TAB.id, 152), problem]]),
+      });
+    });
+    act(() => {
+      for (const listener of on.switched) listener('another');
+    });
+    expect(acting.getState().dialog).toBeDefined();
+    act(() => {
+      for (const listener of on.switched) listener(TAB.id);
+    });
+    expect(acting.getState().dialog).toBeUndefined();
+    expect(acting.getState().problems.size).toBe(0);
   });
 });

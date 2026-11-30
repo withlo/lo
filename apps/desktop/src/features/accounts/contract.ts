@@ -7,15 +7,6 @@ import { distrustWhy } from '../../ipc/git.ts';
 /** A GitHub login: letters, digits and hyphens, at most 39. */
 export const login = z.string().regex(/^[A-Za-z0-9-]{1,39}$/);
 
-/** A repository's owner, as GitHub names them. */
-export const owner = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
-
-/** A repository's name, without its owner. */
-export const repoName = z
-  .string()
-  .regex(/^[A-Za-z0-9_.-]{1,100}$/)
-  .refine((name) => name !== '.' && name !== '..');
-
 /** Why an account is signed out: GitHub refused its token, or its token isn't kept any more. */
 export const signedOut = z.enum(['refused', 'tokenMissing']);
 
@@ -210,19 +201,6 @@ export const contract = defineContract('accounts', {
     importGh: {
       input: z.strictObject({ logins: z.array(login).min(1).max(20) }),
       reply: reply<Imported[]>(),
-    },
-    /**
-     * Remembers `login` as the account to open a repository's pull requests with: for every
-     * repository of its owner, or for this one alone.
-     */
-    choose: {
-      input: z.strictObject({
-        owner,
-        name: repoName,
-        login,
-        remember: z.enum(['owner', 'repo']),
-      }),
-      reply: reply<void>(),
     },
   },
   topics: {

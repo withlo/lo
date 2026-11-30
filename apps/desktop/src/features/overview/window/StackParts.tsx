@@ -3,13 +3,28 @@
 // description says; and, on a layer's own overview, the line that says it's part of a stack whose
 // overview Lo has, with the way to it.
 
-import { Collapse, type StackReview } from '@lo/ui';
-import { OverviewLine, StackLayers, type LayerSummary, type StackLayer } from '@lo/ui/overview';
-import { useEffect, useMemo } from 'react';
+import { ago, Collapse, layersLost, type StackReview } from '@lo/ui';
+import {
+  holdUnder,
+  OverviewLine,
+  StackLayers,
+  type LayerSummary,
+  type StackLayer,
+} from '@lo/ui/overview';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { Review } from '../../stacks/contract.ts';
-import { useTabState, type PullTab } from '../../tab/window/shared.ts';
-import { followedStack, layersSaid, readLines, stackStates, type LayerSaid } from './stack.ts';
+import type { Review, StackView } from '../../stacks/contract.ts';
+import { pullOf, useTabState, type PullTab } from '../../tab/window/shared.ts';
+import { useNow } from './hooks.ts';
+import {
+  followedStack,
+  layersSaid,
+  presentIn,
+  readLines,
+  rowsOf,
+  stackStates,
+  type LayerSaid,
+} from './stack.ts';
 import { showStackLayer, useStackView } from './stacked.ts';
 
 /** The command that shows the stack overview. */
@@ -41,7 +56,11 @@ export function Layers({ tab }: { tab: PullTab }) {
   useEffect(() => {
     readLines(tab.id, view);
   }, [tab.id, view, said]);
-  const rows = useMemo(() => (view?.kind === 'stack' ? view.rows : []), [view]);
+  const rows = useMemo(() => rowsOf(view), [view]);
+  const now = useNow(
+    rows.some((row) => row.endedAt !== null),
+    30_000,
+  );
   const layers = useMemo(
     () =>
       rows.map((row): StackLayer => ({
@@ -49,42 +68,62 @@ export function Layers({ tab }: { tab: PullTab }) {
         number: row.number,
         title: row.title,
         state: row.state,
+        when: row.endedAt === null ? undefined : ago(row.endedAt, now),
         branch: row.branch,
         sitsOn: row.on ?? undefined,
         review: row.review === null ? undefined : REVIEWS[row.review],
         summary: summaryOf(said.get(row.number)),
       })),
-    [rows, said],
+    [rows, said, now],
   );
   const current = rows.find((row) => row.current);
+  const notes = view?.kind === 'none' ? (view.lone?.notes ?? []) : [];
+  const lost = notes.find((note) => note.kind === 'lost');
   return (
     <StackLayers
       layers={layers}
       current={current === undefined ? undefined : String(current.number)}
       onShow={(key) => showStackLayer(tab, Number(key))}
+      note={lost && layersLost(lost.merged)}
     />
   );
+}
+
+/** What the notice says of `view`: how many layers its stack has, unless no other can be found. */
+export function noticeText(view: StackView | undefined): string | undefined {
+  if (view?.kind === 'stack') return `Part of a ${view.rows.length}-layer stack`;
+  return view?.kind === 'none' && view.lone ? 'Part of a stack' : undefined;
 }
 
 /**
  * On a layer's own overview, which names stack `named`: that the layer is part of a stack of so
  * many layers, with the way to its overview, while Lo has that stack's overview. It comes and goes
- * with the Open move; nothing otherwise.
+ * with the Open move; nothing otherwise. One of a pull request that merged or closed, whose stack
+ * was found after its overview was drawn, comes whole, with the overview's scroll held.
  */
 export function StackNotice({ tab, named }: { tab: PullTab; named: number | undefined }) {
   const view = useStackView(tab.id);
-  const present = useTabState(stackStates, tab.id, (state) => (state?.overview ?? null) !== null);
-  const layers = view?.kind === 'stack' ? view.rows.length : 0;
-  const shown = named !== undefined && present && followedStack(tab.id) === named && layers > 0;
-  return (
-    <Collapse open={shown}>
-      {shown && (
-        <div className="pt-8">
-          <OverviewLine icon="layers" action={{ command: SHOW_STACK, label: 'Stack overview' }}>
-            Part of a {layers}-layer stack
-          </OverviewLine>
-        </div>
-      )}
-    </Collapse>
+  const present = useTabState(stackStates, tab.id, presentIn) === true;
+  const text = noticeText(view);
+  const shown =
+    named !== undefined && present && followedStack(tab.id) === named && text !== undefined;
+  const line = useRef<HTMLDivElement>(null);
+  const [drewFirst] = useState(shown);
+  const [held, setHeld] = useState(false);
+  if (shown && !drewFirst && !held) {
+    const state = pullOf(tab.id)?.header?.state;
+    if (state === 'merged' || state === 'closed') setHeld(true);
+  }
+  const holds = shown && held;
+  useLayoutEffect(() => {
+    if (holds && line.current) holdUnder(line.current);
+  }, [holds]);
+  const notice = shown && (
+    <div className="pt-8">
+      <OverviewLine icon="layers" action={{ command: SHOW_STACK, label: 'Stack overview' }}>
+        {text}
+      </OverviewLine>
+    </div>
   );
+  return <div ref={line}>{held ? notice : <Collapse open={shown}>{notice}</Collapse>}</div>;
 }

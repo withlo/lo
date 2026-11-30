@@ -421,21 +421,28 @@ export class Writer {
   /** The drafts of view `id`'s account on its pull request now. */
   draftsOf(id: string): DraftsView {
     const target = this.#targetOf(id);
-    if (!target) return { id, drafts: [] };
+    if (!target) return { id, login: null, drafts: [] };
     const { login, pull } = target;
     const drafts = this.#options.drafts.of(login, pull);
     // One on the pull request itself marked sent says when by GitHub's clock, once Lo knows it: the
     // timeline tells GitHub's copy of it by that.
     if (drafts.some(sentOnPull) && !this.#ahead.has(login.toLowerCase())) this.#readAhead(login);
-    return { id, drafts: drafts.map((kept) => this.#row(target, kept)) };
+    return { id, login, drafts: drafts.map((kept) => this.#row(target, kept)) };
   }
 
   /**
-   * Keeps `text` as the draft at `place` on view `id`, as typed: blank removes it. `home`, when
-   * it's given, is the overview's code block its box was written on, or none.
+   * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
+   * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
+   * or none.
    */
-  save(id: string, place: DraftPlaceRow, text: string, home?: DraftHomeRow | null): void {
-    const { login, pull } = this.#writing(id);
+  save(
+    id: string,
+    as: string,
+    place: DraftPlaceRow,
+    text: string,
+    home?: DraftHomeRow | null,
+  ): void {
+    const { login, pull } = this.#wrote(id, as);
     const key = this.#key({ login, pull }, place);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
@@ -444,11 +451,30 @@ export class Writer {
   }
 
   /**
-   * Removes the draft at `place` on view `id`, as "Discard" does: whatever Lo was looking for of it
-   * on GitHub, it stops.
+   * Runs `send`, of the text at `place` on view `id` written as `as`, and keeps it as `as`'s draft
+   * where it's refused before it began, as once the view acts as another account.
    */
-  discard(id: string, place: DraftPlaceRow): void {
-    const target = this.#writing(id);
+  async keeping<T>(
+    id: string,
+    as: string,
+    place: DraftPlaceRow,
+    text: string,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof IpcError && error.code === 'account') this.save(id, as, place, text);
+      throw error;
+    }
+  }
+
+  /**
+   * Removes the draft at `place` on view `id` of the account that wrote it, `as`, as "Discard" does:
+   * whatever Lo was looking for of it on GitHub, it stops.
+   */
+  discard(id: string, as: string, place: DraftPlaceRow): void {
+    const target = this.#wrote(id, as);
     const key = this.#key(target, place);
     const had = this.#sending.delete(key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
@@ -633,11 +659,11 @@ export class Writer {
   /** How the changes asked of view `id`'s pull request stand now. */
   actsOf(id: string): ActsView {
     const target = this.#targetOf(id);
-    if (!target) return { id, acts: [] };
+    if (!target) return { id, login: null, acts: [] };
     const acts = [...this.#acts.values()]
       .filter(({ target: of }) => sameLogin(of.login, target.login) && of.pull.equals(target.pull))
       .map(({ row }) => row);
-    return { id, acts };
+    return { id, login: target.login, acts };
   }
 
   /**
@@ -689,9 +715,12 @@ export class Writer {
     const head = this.#options.view(id)?.shown;
     const target = this.#targetOf(id);
     const unchanged = this.#options.unchanged;
-    if (head === undefined || !target || !unchanged || this.#shown.get(id) === head) return;
-    this.#shown.set(id, head);
+    if (head === undefined || !target || !unchanged) return;
     const { login, pull } = target;
+    // Each account's drafts move, as once the view acts as another.
+    const shown = `${login.toLowerCase()}|${head}`;
+    if (this.#shown.get(id) === shown) return;
+    this.#shown.set(id, shown);
     const same = new Set<string>();
     for (const kept of this.#options.drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
@@ -1417,6 +1446,22 @@ export class Writer {
     if (info?.acting?.kind !== 'account' || info.run) return undefined;
     const { owner, name } = info.repository;
     return { login: info.acting.login, pull: new PullRef(owner, name, info.number) };
+  }
+
+  /**
+   * View `id`'s pull request, and the account `as`, which wrote a draft on it: the one it acts as, or
+   * one it did, as before its repository's account was switched.
+   */
+  #wrote(id: string, as: string): Target {
+    const info = this.#options.view(id);
+    const acted = info?.acted?.find((each) => sameLogin(each, as));
+    if (!info || info.run || acted === undefined) {
+      const target = this.#writing(id);
+      if (sameLogin(target.login, as)) return target;
+      throw new IpcError('refused', `This tab never acted as ${as}.`);
+    }
+    const { owner, name } = info.repository;
+    return { login: acted, pull: new PullRef(owner, name, info.number) };
   }
 
   /** {@link Writer.#targetOf}, or the refusal of a view that can't write. */

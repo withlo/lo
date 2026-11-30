@@ -4,10 +4,12 @@
 // one edit of a repository at a time; and an answer lost settled by reading the ref.
 
 import { parseStore } from '@lo/artifact';
-import { RepoRef, type GithubClient } from '@lo/github';
+import { RepoRef, Sends, type GithubClient } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Acting } from '../../tab/contract.ts';
+import { TabSends } from '../../tab/main/sends.ts';
 import { makeChange, makeEdit, makeRemoval } from '../background/index.ts';
 import type { StoreState, TermChange, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
@@ -56,7 +58,7 @@ function bucketEdit(definition: string, more: Partial<TermEdit> = {}): TermEdit 
 }
 
 /** The definitions in `github`, read and written through `Edits`, with a tab following them. */
-function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
+function editsWith(github: FakeGithub, options: { pausedUntil?: number; guard?: Sends } = {}) {
   const lines: string[] = [];
   const turns: string[] = [];
   const turn = async <T>(request: () => Promise<T>): Promise<T> => {
@@ -72,16 +74,25 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
     kept: new KeptStores(database()),
     log: (line) => lines.push(line),
   });
-  const { pausedUntil } = options;
+  const { pausedUntil, guard } = options;
   const edits = new Edits({
-    write: <T>(
-      _login: string,
+    async write<T>(
+      login: string,
+      repository: RepoRef,
       request: (client: GithubClient, spacing: number) => Promise<T>,
       paused: (until: number) => T,
-    ): Promise<T> =>
-      pausedUntil === undefined
-        ? turn(() => request(github.client, 0))
-        : Promise.resolve(paused(pausedUntil)),
+    ): Promise<T> {
+      if (pausedUntil !== undefined) return paused(pausedUntil);
+      const over = guard?.began(login, [repository]);
+      try {
+        return await turn(() => {
+          guard?.check(login, [repository]);
+          return request(github.client, 0);
+        });
+      } finally {
+        over?.();
+      }
+    },
     read: <T>(_login: string, request: (client: GithubClient) => Promise<T>): Promise<T> =>
       turn(() => request(github.client)),
     make: async (input) => makeEdit(input),
@@ -867,6 +878,87 @@ describe('a term that waits for a pull request', () => {
         base: { definition: 'Hers.', aliases: [] },
       }),
     ).toEqual({ kind: 'saved' });
+  });
+});
+
+/** A tab on {@link E2E} that acts as `acting.login`, and edits sent as what it draws. */
+function tabbed(github: FakeGithub) {
+  const acting = { login: 'rozed-bot' };
+  const guard = new Sends(ACCOUNT_CHANGED);
+  guard.follow(() => [acting.login]);
+  const { edits } = editsWith(github, { guard });
+  const tab = new TabSends({
+    sends: guard,
+    subject: () => ({ login: acting.login, repo: E2E }),
+  });
+  /** The account a switch would be refused for, as one of its sends is on its way. */
+  const underWay = () => guard.underWay([E2E]);
+  return { acting, guard, edits, tab, underWay };
+}
+
+describe('a repository switched to another account', () => {
+  it('is sent nothing as the account it was drawn with, once switched as the dialog is open', async () => {
+    const { github, first } = githubWithFirst();
+    const { acting, edits, tab, underWay } = tabbed(github);
+    // Drawn as rozed-bot, and switched before Save.
+    acting.login = 'elle-kzn';
+    const changed = { code: 'account', message: ACCOUNT_CHANGED };
+    await expect(
+      tab.sending('t1', 'rozed-bot', () =>
+        edits.edit(acting.login, E2E, leaseEdit('How long a bucket is held.')),
+      ),
+    ).rejects.toMatchObject(changed);
+    await expect(
+      tab.sending('t1', 'rozed-bot', () =>
+        edits.remove(acting.login, E2E, {
+          key: 'tenant',
+          term: 'tenant',
+          base: { definition: 'Who pays.', aliases: [] },
+          waits: null,
+        }),
+      ),
+    ).rejects.toMatchObject(changed);
+    expect(github.written).toEqual([]);
+    expect(github.paths()).toEqual([]);
+    expect(github.held('rozed-dev/e2e', TERMS)).toBe(first);
+    expect(underWay()).toBeUndefined();
+  });
+
+  it('isn’t while one is on its way, waiting for another, or made again: it goes whole, as the account it was drawn with', async () => {
+    const { github } = githubWithFirst();
+    const { edits, tab, guard, underWay } = tabbed(github);
+    const seen: (string | undefined)[] = [];
+    let moved = 0;
+    github.before.set('graphql MoveTerms', async () => {
+      seen.push(underWay());
+      // Someone else's, once, so that it's made again.
+      moved += 1;
+      if (moved === 1) {
+        await theirs(github, {
+          bucket: termOf('bucket', 'The tokens a tenant has.'),
+          tenant: termOf('tenant', 'Who pays now.'),
+        });
+      }
+    });
+    const both = [
+      tab.sending('t1', 'rozed-bot', () =>
+        edits.edit('rozed-bot', E2E, leaseEdit('How long a bucket is held.')),
+      ),
+      tab.sending('t1', 'rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Mine.'))),
+    ];
+    expect(underWay()).toBe('rozed-bot');
+    expect(await Promise.all(both)).toEqual([{ kind: 'saved' }, { kind: 'saved' }]);
+    expect(seen).toEqual(['rozed-bot', 'rozed-bot', 'rozed-bot']);
+    const { store } = heldIn(github);
+    expect(store.terms.get('bucket')?.by).toEqual({ login: 'rozed-bot' });
+    expect(waiting(github).lease?.by).toEqual({ login: 'rozed-bot' });
+    expect(underWay()).toBeUndefined();
+    // While a switch is written, nothing begins.
+    const resume = guard.pause([E2E]);
+    await expect(
+      tab.sending('t1', 'rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Again.'))),
+    ).rejects.toMatchObject({ code: 'account' });
+    resume();
   });
 });
 

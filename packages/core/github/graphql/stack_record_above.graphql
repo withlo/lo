@@ -1,0 +1,117 @@
+# The pull requests that may have sat on a layer: those whose base branch is the layer's, newest
+# first, and, for a layer that merged or closed, a page of a search for those open as it did, whose
+# timelines say whether they moved off its branch, and whose commits say whether they held its own.
+# Only a layer's first request reads those on the branch, and only a layer still open skips the
+# search.
+query StackRecordAbove(
+  $owner: String!
+  $name: String!
+  $branch: String!
+  $onBranch: Boolean!
+  $search: String!
+  $searched: Boolean!
+  $first: Int!
+  $after: String
+) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequests(baseRefName: $branch, orderBy: { field: CREATED_AT, direction: DESC }, first: 30)
+      @include(if: $onBranch) {
+      totalCount
+      nodes {
+        ...RecordedPullRequest
+      }
+    }
+  }
+  search(query: $search, type: ISSUE, first: $first, after: $after) @include(if: $searched) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      __typename
+      ...RecordedPullRequest
+    }
+  }
+}
+
+# What finding a stack after a merge reads of a pull request. Its moves are every branch it was on
+# before, whether GitHub moved it as that branch was deleted or someone changed its base, and when
+# its own head branch was deleted.
+fragment RecordedPullRequest on PullRequest {
+  id
+  number
+  state
+  isDraft
+  title
+  author {
+    __typename
+    login
+  }
+  createdAt
+  mergedAt
+  closedAt
+  baseRefName
+  baseRefOid
+  baseRef {
+    refUpdateRule {
+      pattern
+    }
+  }
+  headRefName
+  headRefOid
+  isCrossRepository
+  mergeCommit {
+    oid
+    parents(first: 2) {
+      nodes {
+        oid
+      }
+    }
+  }
+  commits(last: 20) {
+    nodes {
+      commit {
+        oid
+      }
+    }
+  }
+  moves: timelineItems(
+    itemTypes: [
+      AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT
+      BASE_REF_CHANGED_EVENT
+      HEAD_REF_DELETED_EVENT
+    ]
+    last: 20
+  ) {
+    nodes {
+      __typename
+      ... on AutomaticBaseChangeSucceededEvent {
+        createdAt
+        oldBase
+        newBase
+      }
+      ... on BaseRefChangedEvent {
+        createdAt
+        previousRefName
+        currentRefName
+      }
+      ... on HeadRefDeletedEvent {
+        createdAt
+      }
+    }
+  }
+  stackEntry {
+    position
+    stack {
+      number
+    }
+  }
+}

@@ -143,6 +143,7 @@ describe('the box at the end of the timeline', () => {
     expect(box.state.text).toBe('');
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ sending: 'unknown', sent: 'Ship it.' })],
     });
     expect(timelineBoxes.get(VIEW).own).toBe(box);
@@ -154,7 +155,11 @@ describe('the box at the end of the timeline', () => {
     vi.useFakeTimers();
     const box = ownBox();
     const composer = drawn(box);
-    takeDrafts({ id: VIEW, drafts: [draft({ sending: 'notPosted', savedAt: 7 })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ sending: 'notPosted', savedAt: 7 })],
+    });
     expect(composer.text).toBe('Ship it.');
     expect(box.state).toMatchObject({ text: 'Ship it.', sending: 'notPosted', restored: 7 });
     vi.advanceTimersByTime(SAVE_AFTER * 2);
@@ -164,12 +169,12 @@ describe('the box at the end of the timeline', () => {
 
   test('a draft discarded stays so, though main’s drafts sent before it heard still hold it', () => {
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     expect(box.state.text).toBe('Ship it.');
     act(box, 'discard');
     const next = ownBox();
     expect(next).not.toBe(box);
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     expect(next.state.text).toBe('');
   });
 
@@ -180,15 +185,16 @@ describe('the box at the end of the timeline', () => {
         answer = resolve;
       });
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     // Main marked it sent, then found it posted: its draft goes before the answer comes here.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.' })],
     });
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     const next = ownBox();
     answer({ kind: 'sent', pending: false, joined: false, thread: null, landedOn: null });
     await sending;
@@ -203,7 +209,7 @@ describe('the box at the end of the timeline', () => {
         answer = resolve;
       });
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     // GitHub's answer comes before the drafts main sent on the way to it.
@@ -219,12 +225,17 @@ describe('the box at the end of the timeline', () => {
     const next = ownBox();
     expect(next).not.toBe(box);
     const composer = drawn(next);
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false, sending: 'sending' })] });
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ restored: false, sending: 'sending' })],
+    });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.', sentAt: 9_000 })],
     });
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     expect(timelineBox(VIEW, ON_PULL)).toBe(next);
     expect(composer.text).toBe('');
     expect(next.state).toMatchObject({ text: '', sending: null, busy: false, landing: false });
@@ -234,7 +245,11 @@ describe('the box at the end of the timeline', () => {
       expect.objectContaining({ key: box.id, state: 'sent', copy: 'IC_9' }),
     ]);
     // What main sends after its answer is taken as ever.
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false, text: 'One more thing.' })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ restored: false, text: 'One more thing.' })],
+    });
     expect(composer.text).toBe('One more thing.');
   });
 
@@ -245,7 +260,7 @@ describe('the box at the end of the timeline', () => {
         answer = resolve;
       });
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     answer({ kind: 'sent', pending: false, joined: false, thread: null, landedOn: null });
@@ -255,11 +270,16 @@ describe('the box at the end of the timeline', () => {
     // What main sent on the way to its answer comes after it, and changes nothing.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.', sentAt: 9_000 })],
     });
     expect(composer.text).toBe('');
     // Main keeps the draft, its text changed since it was sent, and says it's sent no more.
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false, text: 'Ship it, then.' })] });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ restored: false, text: 'Ship it, then.' })],
+    });
     expect(composer.text).toBe('Ship it, then.');
     expect(next.state).toMatchObject({ text: 'Ship it, then.', sending: null });
   });
@@ -272,7 +292,7 @@ describe('the box at the end of the timeline', () => {
       });
     const box = ownBox();
     const composer = drawn(box);
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     expect(onPull.get(VIEW)).toHaveLength(1);
@@ -280,15 +300,20 @@ describe('the box at the end of the timeline', () => {
     await sending;
     // The row goes as the answer comes, and what main said on the way to it brings it back nowhere.
     expect(onPull.get(VIEW)).toEqual([]);
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false, sending: 'sending' })] });
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ restored: false, sending: 'sending' })],
+    });
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.', sentAt: 9_000 })],
     });
     expect(onPull.get(VIEW)).toEqual([]);
     expect(timelineBox(VIEW, ON_PULL)).toBe(box);
     expect(box.state).toMatchObject({ text: 'Ship it.', sending: null, busy: false });
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     expect(onPull.get(VIEW)).toEqual([]);
     expect(composer.text).toBe('Ship it.');
   });
@@ -297,7 +322,7 @@ describe('the box at the end of the timeline', () => {
     answers['comments.current'] = () => ({
       threads: undefined,
       review: undefined,
-      drafts: { id: VIEW, drafts: [draft({ sending: 'notPosted' })] },
+      drafts: { id: VIEW, login: 'rozed-bot', drafts: [draft({ sending: 'notPosted' })] },
     });
     const box = ownBox();
     catchUpDrafts(VIEW);
@@ -316,7 +341,7 @@ describe('what the timeline draws of a comment sent', () => {
         answer = resolve;
       });
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     expect(onPull.get(VIEW)).toMatchObject([
@@ -332,6 +357,7 @@ describe('what the timeline draws of a comment sent', () => {
     // Main says when it went, by GitHub's clock.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.', sentAt: 9_000 })],
     });
     expect(onPull.get(VIEW)).toMatchObject([{ send: 1, sentAt: 9_000 }]);
@@ -350,16 +376,17 @@ describe('what the timeline draws of a comment sent', () => {
         answer = resolve;
       });
     const box = ownBox();
-    takeDrafts({ id: VIEW, drafts: [draft({ restored: false })] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [draft({ restored: false })] });
     const sending = send(box, 'now');
     await vi.waitFor(() => expect(answer).toBeDefined());
     expect(onPull.get(VIEW)).toMatchObject([{ before: undefined, sentAt: undefined }]);
     // Main took it down as posted before its answer came here, not yet knowing GitHub's clock.
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ restored: false, sending: 'sending', sent: 'Ship it.' })],
     });
-    takeDrafts({ id: VIEW, drafts: [] });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
     expect(onPull.get(VIEW)).toMatchObject([{ state: 'sent', copy: undefined }]);
     answer({
       kind: 'sent',
@@ -390,6 +417,7 @@ describe('what the timeline draws of a comment sent', () => {
     ownBox();
     takeDrafts({
       id: VIEW,
+      login: 'rozed-bot',
       drafts: [draft({ sending: 'checking', sent: 'Ship it.', sentAt: 1234 })],
     });
     expect(onPull.get(VIEW)).toMatchObject([
@@ -417,11 +445,33 @@ describe('changing your comment on the pull request', () => {
     await editOnPull(tab(), comment());
     expect(bridge.calls).toContainEqual([
       'comments.editing',
-      { id: VIEW, place: { kind: 'edit', thread: null, comment: 'IC_1' }, base: 'Looks right.' },
+      {
+        id: VIEW,
+        as: 'rozed-bot',
+        place: { kind: 'edit', thread: null, comment: 'IC_1' },
+        base: 'Looks right.',
+      },
     ]);
     const box = timelineBoxes.get(VIEW).edits.get('IC_1');
     expect(box?.state.text).toBe('Looks right.');
     expect(box?.focusOnOpen).toBe(true);
+  });
+
+  test('an edit asked before the repo was switched to another account opens no box, and its draft goes', async () => {
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    answers['comments.discard'] = () => undefined;
+    const asked = editOnPull(tab(), comment());
+    said.pull = pull({ acting: { kind: 'account', login: 'elle-kzn' } });
+    await asked;
+    expect(timelineBoxes.get(VIEW).edits.size).toBe(0);
+    expect(bridge.calls.at(-1)).toEqual([
+      'comments.discard',
+      {
+        id: VIEW,
+        as: 'rozed-bot',
+        place: { kind: 'edit', thread: null, comment: 'IC_1' },
+      },
+    ]);
   });
 
   test('a delete asks first, and nothing is asked offline or of someone else’s comment', () => {

@@ -67,8 +67,11 @@ export class GlossaryTabs {
         };
         this.#open.set(tab.id, open);
       }
+      const switched = open.tab.login.toLowerCase() !== tab.login.toLowerCase();
       open.tab = tab;
       open.store.update({ kind: 'account', login: tab.login }, new RepoRef(tab.owner, tab.repo));
+      // One on screen is read as the account it was switched to at once.
+      if (switched && foreground && list.active === tab.id) open.store.readShown(true);
     }
     const shown = foreground && listed.has(list.active) ? list.active : undefined;
     if (shown === this.#shown) return;

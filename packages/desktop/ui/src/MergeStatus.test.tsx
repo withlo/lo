@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { missingRules } from '../test/classes.ts';
 import { cleanUp, click, render, tipOf } from '../test/dom.ts';
 import { MergeStatus, type MergeKind } from './MergeStatus.tsx';
+import { AccountButton } from './AccountButton.tsx';
 import { PRHeader } from './PRHeader.tsx';
 
 beforeAll(() => {
@@ -149,7 +150,14 @@ describe('PRHeader’s status', () => {
         author="ravi-k"
         head={{ branch: 'ravi/graphql-cost' }}
         base={{ branch: 'ravi/plan-limits' }}
-        acting={{ login: 'tess-okafor' }}
+        account={
+          <AccountButton
+            account="tess-okafor"
+            image={undefined}
+            label="Choose account…"
+            onClick={() => {}}
+          />
+        }
         connection={{ kind: 'offline', tone: 'warn', label: 'Offline' }}
         status={status}
       >
@@ -169,7 +177,7 @@ describe('PRHeader’s status', () => {
   });
 
   it('draws nothing where it has none', () => {
-    const host = render(<PRHeader number={1} title="A" state="open" acting={{ login: 'x' }} />);
+    const host = render(<PRHeader number={1} title="A" state="open" account={<span>as x</span>} />);
     expect(host.querySelector('button')).toBeNull();
   });
 });

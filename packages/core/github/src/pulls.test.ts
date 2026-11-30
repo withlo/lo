@@ -8,6 +8,7 @@ import {
   fetchPublicPull,
   fetchPullAs,
   pullBody,
+  pullNodeId,
   readPullBody,
   readPullToOpen,
   type PullToOpen,
@@ -132,6 +133,16 @@ test('reads the base branch head and clone url', async () => {
   expect(renamed.seen.map((seen) => seen.url)).toEqual([PULL_URL, moved]);
 });
 
+test('reads the node ID a mutation names it by', async () => {
+  const fetch = canned(200, '{"number":2212,"node_id":"PR_kwDOB1a2b3"}');
+  expect(await pullNodeId(new GithubClient({ fetch }), PULL)).toBe('PR_kwDOB1a2b3');
+  const [request] = fetch.seen;
+  expect(request?.url).toBe(PULL_URL);
+  await githubFailure(
+    pullNodeId(new GithubClient({ fetch: canned(200, '{"number":2212}') }), PULL),
+  );
+});
+
 test('signed in it reads with the accounts client', async () => {
   const fetch = canned(200, FD_2212);
   const pull = await fetchSignedIn(fetch);
@@ -168,6 +179,18 @@ test('a deleted fork is no head repository', () => {
 test('a deleted author is no author', () => {
   const body = FD_2212.replace('{ "login": "voidsipp", "id": 1 }', 'null');
   expect(read(body).user).toBeUndefined();
+});
+
+/** The GitHub stack a pull request says it's in, given as `stack`. */
+function inStack(stack: string): PullToOpen['stack'] {
+  return read(FD_2212.replace(/^\s*\{/, `{ "stack": ${stack},`)).stack;
+}
+
+test('says how many layers the GitHub stack its in has', () => {
+  expect(inStack('{ "id": 1, "number": 299, "position": 2, "size": 4 }')).toEqual({ size: 4 });
+  expect(inStack('null')).toBeUndefined();
+  // One GitHub says less of doesn't keep it from opening.
+  expect(inStack('{ "number": 299 }')).toEqual({ size: undefined });
 });
 
 test('refuses a repository name that isnt owner slash name', () => {

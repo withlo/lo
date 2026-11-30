@@ -71,6 +71,11 @@ export interface PullBody {
   etag: string | undefined;
 }
 
+/** Pull request `pull`'s GraphQL node ID, which a mutation names it by. */
+export function pullNodeId(client: GithubClient, pull: PullRef): Promise<string> {
+  return client.get(pull.restPath(), (json) => new Fields(json, 'pull').text('node_id'));
+}
+
 /** GitHub's answer for a pull request, read for its description: empty when it has none. */
 export function readPullBody(json: unknown): string {
   return new Fields(json, 'pull').maybeText('body') ?? '';
@@ -260,6 +265,8 @@ export interface PullToOpen {
   };
   /** How many files it changes. GitHub lists no more than 3,000 of them. */
   changed_files?: number | undefined;
+  /** The GitHub stack it's in, open, merged or closed: how many layers it has. */
+  stack?: { size: number | undefined } | undefined;
   /** Whether it merged. */
   merged: boolean;
   /**
@@ -289,6 +296,7 @@ export function readPullToOpen(json: unknown): PullToOpen {
   const fork = head.maybeFields('repo');
   const base = pull.fields('base');
   const repo = base.fields('repo');
+  const stack = pull.maybeFields('stack');
   const opened = pull.text('created_at');
   const createdAt = new Date(opened);
   if (Number.isNaN(createdAt.getTime())) {
@@ -312,6 +320,7 @@ export function readPullToOpen(json: unknown): PullToOpen {
       },
     },
     changed_files: pull.maybeInteger('changed_files'),
+    stack: stack && { size: stack.maybeInteger('size') },
     merged: pull.flag('merged'),
     merge_commit_sha: pull.maybeText('merge_commit_sha'),
   };

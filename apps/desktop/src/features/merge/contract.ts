@@ -26,6 +26,7 @@ import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { oid, tabId } from '../tab/contract.ts';
 
 /** A count of something. */
@@ -869,8 +870,9 @@ export type ShipView = z.output<typeof ship>;
 /**
  * What the auto-merge watch did about a push, `head`, after you approved `approved`, on a pull
  * request whose auto-merge approve and ship turned on: turned auto-merge off; couldn't
- * (`notTurnedOff`, for `why`); or couldn't tell whether the push would merge with your approval
- * (`cantTell`), so it reads again.
+ * (`notTurnedOff`, for `why`); couldn't tell whether the push would merge with your approval
+ * (`cantTell`), so it reads again; or watches no more, since GitHub doesn't show the pull request to
+ * the account that turned it on (`cantWatch`, for `cause`), whether or not anything was pushed.
  */
 export const watched = z.strictObject({
   key: planKey,
@@ -878,12 +880,17 @@ export const watched = z.strictObject({
   repo: text,
   number,
   login: text,
-  kind: z.enum(['turnedOff', 'notTurnedOff', 'cantTell']),
+  kind: z.enum(['turnedOff', 'notTurnedOff', 'cantTell', 'cantWatch']),
   approved: oid,
   head: oid,
   why: words.nullable(),
+  cause: cause.nullable(),
 });
 export type Watched = z.output<typeof watched>;
+
+/** A pull request whose last word of the auto-merge watch, as `watched` had it, is over. */
+export const watchedOver = z.strictObject({ owner: text, repo: text, number });
+export type WatchedOver = z.output<typeof watchedOver>;
 
 const byKey = z.strictObject({ key: planKey });
 
@@ -938,11 +945,12 @@ export const contract = defineContract('merge', {
       reply: reply<Confirmed>(),
     },
     /**
-     * Turns off auto-merge for view `id`'s pull request at once, asking nothing, since that merges
-     * nothing: sent, as `jobs` then says, or refused.
+     * Turns off auto-merge for view `id`'s pull request at once, as its account, `as`, asking
+     * nothing, since that merges nothing: sent, as `jobs` then says, or refused, as once the view
+     * acts as another account.
      */
     autoMergeOff: {
-      input: z.strictObject({ id: tabId }),
+      input: z.strictObject({ id: tabId, as: account }),
       reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
     },
     /** Forgets the plan named `key`, unless it was confirmed. */
@@ -958,6 +966,11 @@ export const contract = defineContract('merge', {
     askAgain: { input: byKey, reply: reply<boolean>() },
     /** Forgets the merge from the plan named `key` once it has ended, as when the reader has seen how. */
     dismiss: { input: byKey, reply: reply<void>() },
+    /**
+     * Forgets what `watched` said by the key `key`, once the reader dismisses it: why a pull request
+     * couldn't be watched isn't said again by a Lo started again, until it can be.
+     */
+    dismissWatched: { input: byKey, reply: reply<void>() },
     /**
      * Where view `id`'s pull request sits, as the merge panel says it as it opens: what merges with
      * it, or why Lo doesn't merge it from there. Read afresh from GitHub's Stacks API and the open
@@ -991,5 +1004,6 @@ export const contract = defineContract('merge', {
     ships: ship,
     /** What the auto-merge watch did about a push after your approval. */
     watched,
+    watchedOver,
   },
 });

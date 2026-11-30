@@ -288,3 +288,21 @@ test('a button with focus that goes as its box drops under 160 px leaves focus o
   act(() => box.blur());
   expect(box.hasAttribute('tabindex')).toBe(false);
 });
+
+test('a button whose command’s key does something else leaves the key out', () => {
+  const ran = held();
+  const host = draw(
+    <EmptyState
+      icon="message-square"
+      title="No comments yet"
+      actions={[
+        { command: 'diff.comment', target: LINE, label: 'Add as rozed-bot', keyless: true },
+      ]}
+    />,
+  );
+  const button = host.querySelector('button')!;
+  expect(button.textContent).toBe('Add as rozed-bot');
+  expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);
+  act(() => button.click());
+  expect(ran).toEqual([['diff.comment', LINE]]);
+});

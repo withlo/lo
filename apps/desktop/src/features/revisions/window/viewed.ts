@@ -11,6 +11,7 @@ import {
   changedFiles,
   pullOf,
   runOf,
+  sendsOff,
   tabState,
   type Files,
   type PullView,
@@ -109,6 +110,16 @@ function show(tab: string, model: Model): void {
   });
 }
 
+/** `tab`'s repo is switched to another account: what GitHub didn't take of the one before goes. */
+export function leaveMarks(tab: string): void {
+  const model = models.get(tab);
+  if (!model) return;
+  // One whose answer comes later fails on the model before, which shows nowhere.
+  const next: Model = { ...model, failed: new Map() };
+  models.set(tab, next);
+  show(tab, next);
+}
+
 /** Main said `tab`'s changed files anew. */
 export function takeFiles(tab: string, files: Files): void {
   const model = models.get(tab);
@@ -188,7 +199,7 @@ function connectionRefusal(pull: PullView): string | undefined {
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
     case 'limitLow':
-      return undefined;
+      return sendsOff(pull);
     default:
       connection satisfies never;
       return undefined;
@@ -215,14 +226,14 @@ export function toggle(
 ): Toggled {
   const can = writable(tab, file);
   if (can.kind === 'refused') return can;
-  const { model, path, marking, at } = can;
+  const { as, model, path, marking, at } = can;
   const name = file.path.text.slice(file.path.text.lastIndexOf('/') + 1);
   const title = marking ? `Couldn’t mark ${name} viewed` : `Couldn’t unmark ${name}`;
   const made = model.marks.toggle(path);
   // A new mark or clear on the file takes the place of one that failed.
   model.failed.delete(path);
   show(tab, model);
-  void write(tab, model, made, at, title);
+  void write(tab, as, model, made, at, title);
   return { kind: marking ? 'marking' : 'clearing' };
 }
 
@@ -244,7 +255,7 @@ function writable(
   file: { readonly path: TreePath; readonly previous: TreePath | null },
 ):
   | { kind: 'refused'; why: string }
-  | { kind: 'can'; model: Model; path: string; marking: boolean; at: string } {
+  | { kind: 'can'; as: string; model: Model; path: string; marking: boolean; at: string } {
   // A run shows its layers' changes combined, and a mark says which layer's version was seen.
   if (runOf(tab)) return refused('Show a single layer first');
   const pull = pullOf(tab);
@@ -270,16 +281,17 @@ function writable(
   // GitHub marks a file viewed as of the newest push, so only a diff up to it can.
   if (marking && pull.newer !== null) return refused('This revision is out of date');
   if (marking && at !== pull.shown) return refused('Compare up to the latest revision first');
-  return { kind: 'can', model, path, marking, at };
+  return { kind: 'can', as: pull.acting.login, model, path, marking, at };
 }
 
 /**
- * Sends a toggle to main, and takes its answer: if GitHub didn't take it, GitHub's mark again, and
- * the failure, `title`, why and what was said, kept on the file for its header to show until the
- * next toggle.
+ * Sends a toggle to main as `as`, the account it was made as, and takes its answer: if GitHub didn't
+ * take it, GitHub's mark again, and the failure, `title`, why and what was said, kept on the file
+ * for its header to show until the next toggle.
  */
 async function write(
   tab: string,
+  as: string,
   model: Model,
   made: ViewedToggle,
   at: string,
@@ -289,6 +301,7 @@ async function write(
   try {
     const marked: Marked = await main().markViewed({
       id: tab,
+      as,
       path: made.path,
       viewed: made.mark,
       at,
@@ -321,7 +334,8 @@ async function write(
   if (failure === undefined) model.failed.delete(made.path);
   else model.failed.set(made.path, failure);
   // Unless the tab closed meanwhile.
-  if (models.get(tab) === model) show(tab, model);
+  const now = models.get(tab);
+  if (now?.marks === model.marks) show(tab, now);
 }
 
 /**

@@ -11,7 +11,7 @@ export interface PageProps {
   title: string;
   /** How it stands with GitHub: shown only when the connection isn't as usual. */
   connection?: HeaderConnection | undefined;
-  /** Who it's read as, at the title's end. */
+  /** Who it acts as, an `AccountButton`, at the title's end. */
   account: ReactNode;
   /** What it's about, under its title: its repo, and how many of what. It wraps, and is never cut. */
   facts: ReactNode;
@@ -53,7 +53,8 @@ export function Page({
     <div className="flex min-h-0 flex-1 flex-col bg-bg">
       <header className="flex-none gutter-stable overflow-hidden page-inset">
         <div className="mx-auto w-full max-w-timeline-w pt-16 pb-12">
-          <div className="flex h-control-h min-w-0 items-center gap-12">
+          {/* It has room for the account whole, which never gives up its name. */}
+          <div className="give-up flex h-control-h min-w-0 items-center gap-12">
             <h1 className="m-0 min-w-0 truncate text-title">{title}</h1>
             <span className="min-w-8 flex-1" />
             {connection !== undefined && <ConnectionChip connection={connection} />}

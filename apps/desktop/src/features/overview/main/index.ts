@@ -189,10 +189,11 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
     stacked: new SavedRefs(context.database, { log, of: 'stack' }),
     stores,
     edits: new Edits({
-      async write(login, request, paused) {
+      async write(login, repo, request, paused) {
         const poller = await context.use(github).poller(login);
         return poller.writeChanging([], (client) => request(client, poller.writeSpacing), {
           whilePaused: paused,
+          repo,
         });
       },
       read: (login, request) => readAs(context, { kind: 'account', login }, request, 'foreground'),
@@ -403,21 +404,29 @@ export default defineFeature(contract, {
     retryStore({ id }) {
       return definitionsOf(id).retry();
     },
-    editTerm({ id, edit }, context) {
+    editTerm({ id, as, edit }, context) {
       const { login, repository } = editorOf(context, id, edit.waits?.pull);
-      return keptIn(context).edits.edit(login, repository, edit);
+      return context
+        .use(tabs)
+        .sending(id, as, () => keptIn(context).edits.edit(login, repository, edit));
     },
-    changeTerm({ id, key, term, change }, context) {
+    changeTerm({ id, as, key, term, change }, context) {
       const { login, repository } = editorOf(context, id);
-      return keptIn(context).edits.change(login, repository, key, term, change);
+      return context
+        .use(tabs)
+        .sending(id, as, () => keptIn(context).edits.change(login, repository, key, term, change));
     },
     checkEdit({ id, commit }, context) {
       const { login, repository } = editorOf(context, id);
       return keptIn(context).edits.check(login, repository, commit);
     },
-    deleteTerm({ id, key, term, base, waits }, context) {
+    deleteTerm({ id, as, key, term, base, waits }, context) {
       const { login, repository } = editorOf(context, id, waits);
-      return keptIn(context).edits.remove(login, repository, { key, term, base, waits });
+      return context
+        .use(tabs)
+        .sending(id, as, () =>
+          keptIn(context).edits.remove(login, repository, { key, term, base, waits }),
+        );
     },
     showGlossary: ({ id }, context) => context.use(tabs).open(glossaryFor(context, id)),
     currentSkill: () => skillState(process.env),

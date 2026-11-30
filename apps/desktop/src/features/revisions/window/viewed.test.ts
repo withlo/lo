@@ -16,7 +16,7 @@ import {
   viewedMarksOf,
 } from './shared.ts';
 import { showView } from './store.ts';
-import { takeFiles } from './viewed.ts';
+import { leaveMarks, takeFiles } from './viewed.ts';
 
 /** A tab of its own for each test, so no write of one is still in another's marks. */
 let TAB = 't0';
@@ -119,7 +119,10 @@ describe('e on a file', () => {
     expect(viewedMarksOf(TAB).count).toEqual({ viewed: 2, total: 2 });
     await answered();
     expect(bridge.calls).toEqual([
-      ['revisions.markViewed', { id: TAB, path: 'src/a.ts', viewed: true, at: HEAD }],
+      [
+        'revisions.markViewed',
+        { id: TAB, as: 'rozed-bot', path: 'src/a.ts', viewed: true, at: HEAD },
+      ],
     ]);
     expect(mark('src/a.ts')).toBe('viewed');
   });
@@ -129,7 +132,10 @@ describe('e on a file', () => {
     expect(mark('src/b.ts')).toBe('unviewed');
     await answered();
     expect(bridge.calls).toEqual([
-      ['revisions.markViewed', { id: TAB, path: 'src/b.ts', viewed: false, at: HEAD }],
+      [
+        'revisions.markViewed',
+        { id: TAB, as: 'rozed-bot', path: 'src/b.ts', viewed: false, at: HEAD },
+      ],
     ]);
   });
 
@@ -179,6 +185,21 @@ describe('e on a file', () => {
     expect(failure()).toBeUndefined();
     await answered();
     expect(failure()).toBeUndefined();
+  });
+
+  it('a failure goes as the repo is switched to another account, and one that comes later shows nowhere', async () => {
+    const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: 'src/a.ts' });
+    answers['revisions.markViewed'] = () => ({ kind: 'failed', reason: null, details: 'x' });
+    toggleViewed(TAB, file('src/a.ts'));
+    await answered();
+    expect(failure()).toBeDefined();
+    leaveMarks(TAB);
+    expect(failure()).toBeUndefined();
+    toggleViewed(TAB, file('src/a.ts'));
+    leaveMarks(TAB);
+    await answered();
+    expect(failure()).toBeUndefined();
+    expect(mark('src/a.ts')).toBe('unviewed');
   });
 
   it('main’s refusals in a pause or after a push show GitHub’s mark again', async () => {
@@ -248,6 +269,10 @@ describe('what e refuses before anything is sent', () => {
       connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: 'offline' },
     });
     expect(await refused('src/a.ts')).toBe('Offline');
+
+    // Nor until it's read as the account its repo was switched to.
+    said.pull = pull({ reading: true });
+    expect(await refused('src/a.ts')).toMatch(/^Reading as /);
   });
 
   it('a run of a stack’s layers on screen as one diff, which has no marks to set or clear', async () => {

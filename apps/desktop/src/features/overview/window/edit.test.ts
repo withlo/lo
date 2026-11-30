@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
 import type { GlossaryTab, PullState } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
@@ -27,6 +28,7 @@ import {
   editStore,
   editWith,
   forgetDrafts,
+  leaveEdit,
   markedFields,
   namesFor,
   offeredPull,
@@ -36,6 +38,7 @@ import {
   saveLabel,
   saveOff,
   saveTried,
+  termDraftsIn,
   wordsOf,
   type EditNote,
   type EditOpen,
@@ -144,16 +147,20 @@ vi.mock('./hooks.ts', () => ({
 }));
 
 /** The tab acting as `login`, or as nobody. */
-function acting(login: string | undefined, state: PullState = 'open'): void {
-  const view: Pick<PullView, 'id' | 'acting'> = {
+function acting(login: string | undefined, state: PullState = 'open', reading = false): void {
+  const view: Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> = {
     id: TAB.id,
     acting: login === undefined ? { kind: 'anonymous' } : { kind: 'account', login },
+    connection: { kind: 'live' },
+    ...(reading ? { reading } : {}),
   };
   said.pull = { ...view, header: { state } };
 }
 
 /** What main is asked, and answers each edit and check with. */
 let sent: TermEdit[];
+/** The account each edit named. */
+let sentAs: string[];
 let answers: EditOutcome[];
 let checked: string[];
 
@@ -161,6 +168,11 @@ function open(): EditOpen {
   const now = editStore.getState().open;
   if (!now) throw new Error('Edit term isn’t open.');
   return now;
+}
+
+/** How many drafts of {@link REPO}'s terms `ravi-k` has, whatever case each is named in. */
+function draftsOfRavi(): number {
+  return termDraftsIn({ owner: 'Rozed-Dev', name: 'e2e' }, 'Ravi-K');
 }
 
 /** Lets the background process's reads of the draft land. */
@@ -191,14 +203,16 @@ let undo: () => void;
 
 beforeEach(() => {
   sent = [];
+  sentAs = [];
   answers = [];
   checked = [];
   forgetDrafts();
   acting('ravi-k');
   given();
   undo = editWith({
-    edit: async ({ edit }) => {
+    edit: async ({ as, edit }) => {
       sent.push(edit);
+      sentAs.push(as);
       return answers.shift() ?? { kind: 'saved' };
     },
     check: async ({ commit }) => {
@@ -304,6 +318,24 @@ describe('Edit term', () => {
     closeEdit(4_000);
     openEdit(TAB, 'bucket', 5_000);
     expect(open().draftAt).toBeUndefined();
+  });
+
+  it('counts an account’s drafts of the repository’s terms, the one open as it would be left', () => {
+    openEdit(TAB, 'bucket', 1_000);
+    expect(draftsOfRavi()).toBe(0);
+    changeDefinition('Mine.');
+    expect(draftsOfRavi()).toBe(1);
+    closeEdit(2_000);
+    openEdit(TAB, 'tenant', 3_000);
+    changeDefinition('Who pays for it.');
+    closeEdit(4_000);
+    expect(draftsOfRavi()).toBe(2);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+    expect(termDraftsIn({ ...REPO, name: 'e2e2' }, 'ravi-k')).toBe(0);
+    // Taken back as the dialog has it, and left.
+    openEdit(TAB, 'bucket', 5_000);
+    changeDefinition('The tokens a tenant has.');
+    expect(draftsOfRavi()).toBe(1);
   });
 
   it('saves as written, from the term as it opened, and closes', async () => {
@@ -789,6 +821,77 @@ describe('Add to glossary', () => {
   });
 });
 
+describe('a repository switched to another account', () => {
+  it('names the account the dialog was drawn with, which keeps what it wrote: another’s finds none of it', async () => {
+    openEdit(TAB, 'bucket', 1_500);
+    changeDefinition('Mine.');
+    expect(draftsOfRavi()).toBe(1);
+    // Switched with the dialog open, as main says.
+    acting('elle-kzn');
+    leaveEdit('t2');
+    expect(open().definition).toBe('Mine.');
+    leaveEdit(TAB.id);
+    expect(editStore.getState().open).toBeUndefined();
+    expect(draftsOfRavi()).toBe(1);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+    openEdit(TAB, 'bucket', 2_000);
+    expect(open()).toMatchObject({ definition: 'The tokens a tenant has.', login: 'elle-kzn' });
+    changeDefinition('Hers.');
+    await saveEdit();
+    expect(sentAs).toEqual(['elle-kzn']);
+    // Back as it was, with its draft.
+    acting('ravi-k');
+    openEdit(TAB, 'bucket', 3_000);
+    expect(open()).toMatchObject({ definition: 'Mine.', login: 'ravi-k' });
+    await saveEdit();
+    expect(sentAs).toEqual(['elle-kzn', 'ravi-k']);
+  });
+
+  it('sends nothing as the account it has now, where the dialog was drawn with another', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    undo();
+    undo = editWith({
+      edit: ({ as, edit }) => {
+        sent.push(edit);
+        sentAs.push(as);
+        return Promise.reject(new IpcError('account', 'The tab acts as another account.'));
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: async (input) => readDraft(input),
+    });
+    openAdd(TAB, 'quota');
+    changeDefinition('What a tenant may spend.');
+    // Switched before main said, so the dialog is still open.
+    acting('elle-kzn');
+    await saveEdit();
+    expect(sentAs).toEqual(['ravi-k']);
+    expect(open()).toMatchObject({
+      term: 'quota',
+      definition: 'What a tenant may spend.',
+      step: { kind: 'failed', details: 'The tab acts as another account.' },
+    });
+    // What was typed is kept for the account that wrote it.
+    leaveEdit(TAB.id);
+    expect(draftsOfRavi()).toBe(1);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+  });
+
+  it('stays open while a save is on its way, which ends as the account it was sent as', async () => {
+    openAdd(TAB, 'quota');
+    changeDefinition('What a tenant may spend.');
+    await settle();
+    const saving = saveEdit();
+    expect(open().step.kind).toBe('working');
+    acting('elle-kzn');
+    leaveEdit(TAB.id);
+    expect(open().step.kind).toBe('working');
+    await saving;
+    expect(sentAs).toEqual(['ravi-k']);
+    expect(editStore.getState().open).toBeUndefined();
+    expect(draftsOfRavi()).toBe(0);
+  });
+});
+
 describe('why Edit term can’t open', () => {
   it('says so in the refusals’ words', () => {
     expect(editRefusal(TAB, 'bucket')).toBe(true);
@@ -812,6 +915,8 @@ describe('why Edit term can’t open', () => {
     expect(all()).toEqual(Array(4).fill('Needs push access to rozed-dev/e2e'));
     acting(undefined);
     expect(all()).toEqual(Array(4).fill('Sign in to edit terms'));
+    acting('ravi-k', 'open', true);
+    expect(all()).toEqual(Array(4).fill('Reading as ravi-k…'));
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
     expect(all()).toEqual(Array(4).fill('Reading glossary…'));
@@ -845,6 +950,9 @@ describe('why Edit term can’t open', () => {
     expect(addRefusal(glossary)).toBe(true);
     const known = terms.get(TAB.id);
     if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+    // As kept, until they're read as that account.
+    terms.set(TAB.id, { ...known, readable: null });
+    expect(editRefusal(glossary, 'bucket')).toBe('Reading as tess-okafor…');
     terms.set(TAB.id, {
       ...known,
       problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },

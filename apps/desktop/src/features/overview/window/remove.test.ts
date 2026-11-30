@@ -10,7 +10,7 @@ import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
-import type { EditBase, EditOutcome, StoreState, TermNow } from '../contract.ts';
+import type { EditOutcome, StoreState, TermNow } from '../contract.ts';
 import { definitionsOf } from './definitions.ts';
 import {
   checkDelete,
@@ -21,7 +21,9 @@ import {
   deleteStore,
   deleteWith,
   forgetDelete,
+  leaveDelete,
   openDelete,
+  type DeleteCalls,
   type DeleteOpen,
 } from './remove.ts';
 import { storeStates, terms } from './terms.ts';
@@ -36,12 +38,15 @@ const TAB: GlossaryTab = {
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 const PULL: PullTab = { id: 'p1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
 
-/** The tab on screen, as the window has it. */
-const said = vi.hoisted((): { tab: { id: string } | undefined } => ({ tab: undefined }));
+/** The tab on screen, as the window has it, and whom {@link PULL} acts as. */
+const said = vi.hoisted((): { tab: { id: string } | undefined; login: string } => ({
+  tab: undefined,
+  login: 'ravi-k',
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
-  pullOf: () => ({ acting: { kind: 'account', login: 'ravi-k' }, header: { state: 'open' } }),
+  pullOf: () => ({ acting: { kind: 'account', login: said.login }, header: { state: 'open' } }),
 }));
 /** What the overview on screen shows: the definitions' own alone. */
 vi.mock('./hooks.ts', () => ({
@@ -123,7 +128,7 @@ function given(
 const ROW = { kind: 'term', term: 'buckets', row: true } as const;
 
 /** What main is asked, and answers each delete and check with. */
-let asked: { id: string; key: string; term: string; base: EditBase; waits: number | null }[];
+let asked: Parameters<DeleteCalls['remove']>[0][];
 let checked: string[];
 let answers: EditOutcome[];
 let undo: () => void;
@@ -136,6 +141,7 @@ function open(): DeleteOpen {
 
 beforeEach(() => {
   said.tab = TAB;
+  said.login = 'ravi-k';
   asked = [];
   checked = [];
   answers = [];
@@ -183,6 +189,7 @@ describe('Delete term', () => {
     expect(asked).toEqual([
       {
         id: 'g1',
+        as: 'tess-okafor',
         key: 'bucket',
         term: 'bucket',
         base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
@@ -216,7 +223,7 @@ describe('Delete term', () => {
     expect(open().step).toMatchObject({ kind: 'failed', reason: '#80 has merged.' });
     await confirmDelete();
     const base = { definition: 'How long a bucket is held.', aliases: ['leases'] };
-    const lease = { id: 'p1', key: 'lease', term: 'lease', base, waits: 80 };
+    const lease = { id: 'p1', as: 'ravi-k', key: 'lease', term: 'lease', base, waits: 80 };
     expect(asked).toEqual([lease, lease]);
     // One the glossary has by now would only be suggested.
     const pail = { kind: 'term', term: 'bucket', row: true } as const;
@@ -260,6 +267,28 @@ describe('Delete term', () => {
       'What a tenant spends from.',
     ]);
     expect(deleteStore.getState().open).toBeUndefined();
+  });
+
+  it('closes as its tab’s repo is switched to another account, and for no other, nor while it’s deleting', async () => {
+    openDelete(ROW);
+    leaveDelete('g2');
+    expect(open().key).toBe('bucket');
+    leaveDelete('g1');
+    expect(deleteStore.getState().open).toBeUndefined();
+    openDelete(ROW);
+    const deleting = confirmDelete();
+    leaveDelete('g1');
+    expect(open().step).toEqual({ kind: 'working' });
+    await deleting;
+  });
+
+  it('names the account it was drawn with, in an overview too, whoever its tab acts as by now', async () => {
+    said.tab = PULL;
+    given();
+    openDelete({ kind: 'term', term: 'leases', row: true });
+    said.login = 'elle-kzn';
+    await confirmDelete();
+    expect(asked).toMatchObject([{ as: 'ravi-k', key: 'lease', waits: 80 }]);
   });
 
   it('says why it failed, and stays open to try again', async () => {

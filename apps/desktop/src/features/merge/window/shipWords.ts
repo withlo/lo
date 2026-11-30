@@ -5,6 +5,7 @@
 
 import { ago, type StepState } from '@lo/ui';
 
+import { explain } from '../../../window/explain.ts';
 import type { RevisionRow } from '../../revisions/contract.ts';
 import type {
   JobView,
@@ -637,38 +638,50 @@ export interface WatchedWords {
   readonly title: string;
   /** The reason, for a failure. */
   readonly detail: string | undefined;
-  /** "Show r5", or "Turn off auto-merge". */
-  readonly action: 'show' | 'turnOff';
+  /** "Show r5", "Turn off auto-merge", or the merge panel, which says how it stands. */
+  readonly action: 'show' | 'turnOff' | 'panel';
 }
 
-/** What the auto-merge watch says of `watched`, a push after your approval. */
+/**
+ * What the auto-merge watch says of `watched`, a push after your approval: in the past, with nothing
+ * left to turn off, once its pull request is over, as `ended` says.
+ */
 export function watchedWords(
   watched: Watched,
+  ended: 'merged' | 'closed' | undefined,
   revisions: readonly RevisionRow[] | undefined,
   label: Label,
 ): WatchedWords {
   const pushed = pushedWords(revisions, watched.head, label, undefined);
+  const is = ended === undefined ? 'is' : 'was';
   switch (watched.kind) {
     case 'turnedOff':
       return {
         tone: 'warn',
-        title: `${pushed} after your approval · Auto-merge is off`,
+        title: `${pushed} after your approval · Auto-merge ${is} off`,
         detail: undefined,
         action: 'show',
       };
     case 'notTurnedOff':
       return {
         tone: 'danger',
-        title: 'Couldn’t turn off auto-merge',
+        title: `Couldn’t turn off auto-merge${ended === undefined ? '' : ` before it ${ended}`}`,
         detail: `${pushed} after your approval.`,
-        action: 'turnOff',
+        action: ended === undefined ? 'turnOff' : 'show',
       };
     case 'cantTell':
       return {
         tone: 'warn',
-        title: `${pushed} after your approval · Auto-merge is on`,
+        title: `${pushed} after your approval · Auto-merge ${is} on`,
         detail: undefined,
-        action: 'turnOff',
+        action: ended === undefined ? 'turnOff' : 'show',
+      };
+    case 'cantWatch':
+      return {
+        tone: 'warn',
+        title: 'Can’t watch auto-merge',
+        detail: watched.cause === null ? undefined : explain(watched.cause),
+        action: 'panel',
       };
     default:
       watched.kind satisfies never;
