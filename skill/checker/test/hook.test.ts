@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {
   actionsIn,
   answerFor,
+  callerOf,
   branchOf,
   clearStale,
   commandsIn,
@@ -41,6 +42,7 @@ import {
   personalSettings,
   programAt,
   pullOf,
+  readCaller,
   readJsonc,
   takeLock,
   textOf,
@@ -818,12 +820,13 @@ describe('the hook', () => {
   test('asks Claude Code to start the skill in the background, once per writer', () => {
     const env = { HOME: fresh('home'), ...tmpEnv() };
     const top = clone();
-    const first = answer(claudeInput('git push', top), env, { '*': link });
+    const input = { ...claudeInput('git push', top), tool_use_id: 'toolu_01' };
+    const first = answer(input, env, { '*': link });
     expect(first.hookEventName).toBe('PostToolUse');
     expect(first.additionalContext).toContain(`write the overview of ${link} for this push`);
     expect(first.additionalContext).toContain('`mktemp -d`');
     expect(first.additionalContext).toContain(
-      `Start the lo-overview skill with the arguments \`${link} <folder>/handoff.md ${cloneLink(top)}\`. It runs in the background`,
+      `Start the lo-overview skill with the arguments \`${link} <folder>/handoff.md ${cloneLink(top)} main:toolu_01\`. It runs in the background`,
     );
     // Short: the brief is the handoff file's.
     expect(first.additionalContext.length).toBeLessThan(1000);
@@ -853,7 +856,9 @@ describe('the hook', () => {
       { work: link },
     );
     expect(said.additionalContext).toContain('Start a subagent with spawn_agent');
-    expect(said.additionalContext).toContain(`\`${link} <folder>/handoff.md ${cloneLink(top)}\``);
+    expect(said.additionalContext).toContain(
+      `\`${link} <folder>/handoff.md ${cloneLink(top)} main:call_1\``,
+    );
     // Codex's writer keeps its lock in /tmp, as Codex's sandbox lets its commands write there.
     expect(readdirSync(tmpLockFolder(env))).toEqual(['acme.demo.7.lock']);
     // A failed command, which Codex gives the hook too, starts nothing.
@@ -1027,11 +1032,47 @@ describe('the hook', () => {
         { pull: two, top: '/work/two', lock: 'taken' },
       ],
       'claude',
+      'main:toolu_01',
     );
     expect(said.split('\n')).toHaveLength(4);
     expect(said).toContain(`${link} is being written`);
     expect(said).toContain(`write the overview of ${two.url}`);
-    expect(said).toContain(`\`${two.url} <folder>/handoff.md file:///work/two\``);
+    expect(said).toContain(`\`${two.url} <folder>/handoff.md file:///work/two main:toolu_01\``);
+  });
+
+  test('names who pushed, the session’s own agent or its subagent, and the call', () => {
+    const top = clone();
+    const input = { ...claudeInput('git push', top), tool_use_id: 'toolu_01' };
+    const callers: [object, string | undefined][] = [
+      [{}, 'main:toolu_01'],
+      [{ agent_id: 'a0123456789abcdef', agent_type: 'x' }, 'a0123456789abcdef:toolu_01'],
+      [{ agent_id: 'areader-b-0123456789abcdef' }, 'areader-b-0123456789abcdef:toolu_01'],
+      // Never the session's own agent where it names another it can't: Codex's, or none it knows.
+      [{ agent_id: '019ac5e1-2b3c-7d4e-8f90-a1b2c3d4e5f6' }, undefined],
+      [{ agent_id: '../a0123456789abcdef' }, undefined],
+      [{ agent_id: 'main' }, undefined],
+      [{ agent_id: '' }, undefined],
+      [{ agent_id: null }, undefined],
+      [{ tool_use_id: undefined }, undefined],
+      [{ tool_use_id: 'toolu_01 file:///x' }, undefined],
+      [{ tool_use_id: '$(x)' }, undefined],
+    ];
+    for (const [more, caller] of callers) {
+      expect([more, callerOf({ ...input, ...more })]).toEqual([more, caller]);
+      const said = answer(
+        { ...input, ...more },
+        { HOME: fresh('home'), ...tmpEnv() },
+        { '*': link },
+      );
+      const args = [link, '<folder>/handoff.md', cloneLink(top), ...(caller ? [caller] : [])];
+      expect(said.additionalContext).toContain(`\`${args.join(' ')}\``);
+      rmSync(locksIn(top), { recursive: true });
+    }
+    expect(readCaller('a0123456789abcdef:toolu_01')).toEqual({
+      agent: 'a0123456789abcdef',
+      call: 'toolu_01',
+    });
+    expect(readCaller('main:toolu_01')).toEqual({ agent: undefined, call: 'toolu_01' });
   });
 
   test('names the clone the push came from, whose lock it took, for the writer to keep', () => {
@@ -1039,7 +1080,9 @@ describe('the hook', () => {
     const top = clone();
     const other = clone();
     const said = answer(claudeInput(`cd '${other}' && git push`, top), env, { '*': link });
-    expect(said.additionalContext).toContain(`\`${link} <folder>/handoff.md ${cloneLink(other)}\``);
+    expect(said.additionalContext).toContain(
+      `\`${link} <folder>/handoff.md ${cloneLink(other)} main:toolu_`,
+    );
     expect(inFolder(locksIn(other))).toEqual(['acme.demo.7.lock']);
     expect(inFolder(locksIn(top))).toEqual([]);
   });

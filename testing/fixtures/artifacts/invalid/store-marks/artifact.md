@@ -11,8 +11,8 @@ and a [limit](term:limit).
 
 ## Glossary
 
-- **Bucket**: the credits a tenant has.
-- **Credit** (new): what a request spends.
-- **Tenant** (changed): the accounts the quota is counted for.
-- **Quota**: how many requests a tenant may make.
-- **Limit** (changed): the most a *bucket* holds.
+- **bucket** (changed): the credits a tenant has.
+- **credit** (new): what a request spends, each time.
+- **tenant** (changed): the accounts the quota is counted for.
+- **quota**: how many requests a tenant may make.
+- **limit** (changed): the most a *bucket* holds.

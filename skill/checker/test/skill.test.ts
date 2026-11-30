@@ -248,6 +248,8 @@ describe('SKILL.md', () => {
       "'<link>'": 'https://github.com/acme/demo/pull/4797',
       // The clone the hook named, whose lock the writer keeps.
       "'<lock-clone>'": cloneLink(repo),
+      // Who pushed, as the hook names them.
+      "'<caller>'": 'main:toolu_01',
     };
     const said = npx.map((line) => {
       const [, spec, rest] = shape.exec(line) ?? [];
@@ -257,7 +259,7 @@ describe('SKILL.md', () => {
     const link = 'https://github.com/acme/demo/pull/4797';
     expect(said.map(({ spec, args }) => `${spec} ${args.join(' ')}`)).toEqual([
       `${manifest.name}@{version} start ${link} --repo ${cloneLink(repo)}`,
-      `${manifest.name}@{version} transcript --out ${work}`,
+      `${manifest.name}@{version} transcript --out ${work} --caller main:toolu_01`,
       `${manifest.name}@{version} check ${dir} --pr 4797 --repo ${repo}`,
       `${manifest.name}@{version} commit ${dir} --pr 4797 --repo ${repo}`,
       `${manifest.name}@{version} check ${stack} --stack 4790 --repo ${repo}`,
@@ -384,6 +386,26 @@ describe('its git commands, run as written', () => {
           at: '2026-11-27T10:30:00Z',
         },
       },
+      waiting: {
+        '#4797': {
+          lease: {
+            term: 'lease',
+            definition: 'How long a bucket is held.',
+            written: 'human',
+            by: { login: 'mona' },
+            at: '2026-11-28T10:30:00Z',
+          },
+        },
+        '#4798': {
+          tenant: {
+            term: 'tenant',
+            definition: 'Another pull request’s.',
+            written: 'human',
+            by: { login: 'mona' },
+            at: '2026-11-28T10:30:00Z',
+          },
+        },
+      },
     };
     const tree = (name: string, content: string): string => {
       writeFileSync(join(seed, name), content);
@@ -495,7 +517,7 @@ describe('its git commands, run as written', () => {
     ok(command("'refs/lo/terms:terms.json'"));
     ok(command('node -e'));
     expect(readFileSync(join(work, 'terms.txt'), 'utf8')).toBe(
-      'Bucket\tbuckets\tThe tokens a tenant has to spend.\n',
+      'Bucket\tbuckets\tThe tokens a tenant has to spend.\nlease\t\tHow long a bucket is held.\n',
     );
 
     // The pull request's overview, to start from.
@@ -510,7 +532,7 @@ describe('its git commands, run as written', () => {
 
     writeFileSync(
       join(work, 'overview/artifact.md'),
-      `${header(head)}\n## tl;dr\n\nEach [bucket](term:bucket) holds a [token](term:token).\n\n## Glossary\n\n- **Bucket**: The tokens a tenant has to spend.\n- **Token** (new): What a request spends to go through.\n`,
+      `${header(head)}\n## tl;dr\n\nEach [bucket](term:bucket) holds a [token](term:token).\n\n## Glossary\n\n- **Bucket**: The tokens a tenant has to spend.\n- **token**: What a request spends to go through.\n`,
     );
     ok(command(`check '<work>/overview'`));
     const committed = ok(command(`commit '<work>/overview'`));

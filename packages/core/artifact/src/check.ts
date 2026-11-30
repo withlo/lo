@@ -52,10 +52,9 @@ export type CheckOptions = {
   /** Stops reading its code and figures: what isn't read by then is left unread. */
   signal?: AbortSignal | undefined;
   /**
-   * The repository's definitions, as read from {@link STORE_REF}, which the glossary's marks are
-   * checked against: each term it doesn't mark must be there with the same definition, each it
-   * marks new must not be there, and each it marks changed must be there with another. Without
-   * them, the marks aren't checked.
+   * The repository's definitions, as read from {@link STORE_REF}, which the glossary is checked
+   * against: each term it doesn't mark that's there must have the same definition, and each it
+   * marks changed must be there with another. Without them, it isn't checked against them.
    */
   store?: StoreRead | undefined;
 } & OnRef;
@@ -193,7 +192,12 @@ async function check(
       : [],
   }));
   // Like the code, the marks are the overview's to get right, but Lo shows it all the same.
-  checkMarks(parsed.glossary, options.store, findings);
+  checkMarks(
+    parsed.glossary,
+    options.store,
+    header !== undefined && header.pr === undefined,
+    findings,
+  );
   if (invalid || mismatch || !header) {
     return { outcome: { kind: 'invalid' }, findings: findings.list() };
   }
@@ -201,29 +205,39 @@ async function check(
 }
 
 /**
- * Adds what's wrong with the marks of `glossary`, the overview's: a marked term's definition that
- * the repository's definitions can't hold, and, given `store`, each mark that doesn't say how the
- * term stands to them.
+ * Adds what's wrong with the marks of `glossary`, the overview's, or with `stack`, a stack's: a
+ * marked term in a stack's, which suggests nothing; a marked term's definition that the
+ * repository's definitions can't hold; and, given `store`, each entry that doesn't stand to them as
+ * its mark, or its having none, says.
  */
 function checkMarks(
   glossary: readonly GlossaryEntry[],
   store: StoreRead | undefined,
+  stack: boolean,
   findings: Findings,
 ): void {
   for (const { name, mark, line, unstorable } of glossary) {
-    if (mark === undefined || unstorable === undefined) continue;
-    findings.add(
-      'mark-definition',
-      line,
-      `"${quote(name)}" is marked (${mark}), so its definition goes into the repository's definitions, and it ${unstorable}. They hold one paragraph of text, inline code and links to code and terms, in at most ${STORE_LIMITS.definition.toLocaleString('en-US')} bytes: write it so, or take the mark off.`,
-    );
+    if (mark === undefined) continue;
+    if (stack) {
+      findings.add(
+        'glossary-mark',
+        line,
+        `"${quote(name)}" is marked (${mark}) in a stack's overview, and only a pull request's suggests a definition as it merges. Take the mark off, and mark it in the overview of the layer that changes it.`,
+      );
+    } else if (unstorable !== undefined) {
+      findings.add(
+        'mark-definition',
+        line,
+        `"${quote(name)}" is marked (${mark}), so its definition is suggested for the repository's definitions, and it ${unstorable}. They hold one paragraph of text, inline code and links to code and terms, in at most ${STORE_LIMITS.definition.toLocaleString('en-US')} bytes: write it so, or take the mark off.`,
+      );
+    }
   }
   if (store === undefined || glossary.length === 0) return;
   if (!store.ok) {
     findings.add(
       'store-unread',
       undefined,
-      `The repository's definitions, at ${STORE_REF}, can't be read, so the glossary's marks weren't checked. ${store.problem.message}`,
+      `The repository's definitions, at ${STORE_REF}, can't be read, so the glossary wasn't checked against them. ${store.problem.message}`,
     );
     return;
   }
@@ -233,42 +247,36 @@ function checkMarks(
     const stored = owner === undefined ? undefined : terms.get(owner);
     const term = `"${quote(name)}"`;
     if (stored === undefined) {
-      if (mark === 'new') continue;
+      // Unmarked, it's the overview's own.
+      if (mark === undefined) continue;
       findings.add(
         'term-not-stored',
         line,
-        mark === 'changed'
-          ? `${term} is marked (changed), and the repository's definitions don't have it. Mark it (new).`
-          : `The repository's definitions don't have ${term}. Mark it (new): **${quote(name)}** (new): definition.`,
+        `${term} is marked (${mark}), and the repository's definitions don't have it. Take the mark off.`,
       );
       continue;
     }
     const same = definition !== undefined && sameDefinition(definition, stored.definition);
     // A term may be in them as another's alias.
     const as = stored.key === key ? '' : `, as another name for "${quote(stored.term)}"`;
-    if (mark === 'new') {
-      findings.add(
-        'term-stored',
-        line,
-        same
-          ? `${term} is marked (new), and the repository's definitions have it${as}, with this definition. Take the mark off.`
-          : `${term} is marked (new), and the repository's definitions have it${as}. Mark it (changed) to change its definition.`,
-      );
-    } else if (mark === 'changed') {
+    if (mark !== undefined) {
       // A definition they can't hold is a finding of its own, above.
       if (same) {
         findings.add(
           'term-unchanged',
           line,
-          `${term} is marked (changed), and its definition is the repository's${as} already. Take the mark off.`,
+          `${term} is marked (${mark}), and its definition is the repository's${as} already. Take the mark off.`,
         );
       }
     } else if (!same) {
+      const suggest = stack
+        ? ''
+        : `, or mark it (changed) to suggest yours: **${quote(name)}** (changed): definition`;
       // Whole, to be copied: the store holds it on one line, with nothing unsafe, in 2,048 bytes.
       findings.add(
         'term-differs',
         line,
-        `${term}'s definition isn't the one in the repository's definitions${as}. Write theirs, or mark it (changed): **${quote(name)}** (changed): definition. Theirs reads: ${stored.definition}`,
+        `${term}'s definition isn't the one in the repository's definitions${as}. Write theirs${suggest}. Theirs reads: ${stored.definition}`,
       );
     }
   }

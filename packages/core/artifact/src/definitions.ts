@@ -1,8 +1,8 @@
 /**
  * What the repository's definitions may hold. A term is plain text, as a glossary writes it. A
  * definition is part of a paragraph, read as Markdown: text, inline code, and links to code and
- * terms, nothing else. An overview's glossary marks the terms whose definitions go into them, and
- * both are held to these rules, so whatever an overview may mark, they may hold.
+ * terms, nothing else. An overview's glossary marks the definitions it suggests for them, and both
+ * are held to these rules, so whatever an overview may suggest, they may hold.
  */
 
 import { ANY_REFERENCE, inlineTokens, type Inline } from '@lo/markdown';

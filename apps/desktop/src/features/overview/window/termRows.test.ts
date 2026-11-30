@@ -18,9 +18,9 @@ import type { RepoTerms } from './terms.ts';
 
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 
-/** An overview of pull request #264 that adds Bucket and defines Credit, unmarked. */
+/** An overview of pull request #264 that marks Bucket and defines Credit, unmarked. */
 const PARSED = parseArtifact(
-  `---\nformat: 1\npr: 264\ncommit: ${'c'.repeat(40)}\n---\n\n## tl;dr\n\n[Bucket](term:bucket) [Credit](term:credit)\n\n## Glossary\n\n- **Bucket** (new): The tokens a tenant has.\n- **Credit**: What a request spends.\n`,
+  `---\nformat: 1\npr: 264\ncommit: ${'c'.repeat(40)}\n---\n\n## tl;dr\n\n[Bucket](term:bucket) [Credit](term:credit)\n\n## Glossary\n\n- **Bucket** (changed): The tokens a tenant has.\n- **Credit**: What a request spends.\n`,
 );
 
 const CREDIT: StoredTerm = {
@@ -72,7 +72,7 @@ describe('what the repo’s glossary holds of a term', () => {
     expect(held('credit', READ, OPEN)).toBe(true);
   });
 
-  it('says a term an open pull request adds joins it as it merges, and otherwise isn’t in it', () => {
+  it('says a term an open pull request marks that it doesn’t have joins it as it merges, and otherwise isn’t in it', () => {
     expect(held('bucket', READ, OPEN)).toBe(joinsGlossary(264));
     expect(held('bucket', READ, { kind: 'pull', number: 264, state: 'draft' })).toBe(
       joinsGlossary(264),
