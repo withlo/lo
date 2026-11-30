@@ -1,15 +1,4 @@
 {
   "format": 1,
-  "terms": {
-    "other end": {
-      "term": "Other end",
-      "definition": "where moved code went, seen from where it came from, or the reverse. A move has two ends: the lines removed from one place and the same lines added in another.",
-      "written": "agent",
-      "by": {
-        "login": "scornz"
-      },
-      "from": "#182",
-      "at": "2026-11-16T00:46:05Z"
-    }
-  }
+  "terms": {}
 }
