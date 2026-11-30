@@ -112,17 +112,17 @@ export interface Definition {
   name: string;
   /** What `term:` links name it by: see {@link TermTarget}. */
   key: string;
-  /** What the pull request does to the repository's definition of it, if anything. */
+  /** What the pull request suggests of the repository's definition of it, if anything. */
   mark?: Mark;
   children: Block<Overview>[];
 }
 
 /**
- * A glossary entry's mark: `new`, a term the repository's definitions don't have, which the pull
- * request adds; `changed`, one whose definition it changes. Unmarked, the entry is the repository's
- * definition, copied.
+ * A glossary entry's mark: `changed`, a term of the repository's definitions that the pull request
+ * suggests another definition of. Unmarked, the entry is the repository's definition, copied, or,
+ * for a term they don't have, the overview's own.
  */
-export type Mark = 'new' | 'changed';
+export type Mark = 'changed';
 
 /** An overview's tree. A `:::fold` is `@lo/markdown`'s `details` block, closed. */
 export type OverviewTree = Tree<Overview>;
