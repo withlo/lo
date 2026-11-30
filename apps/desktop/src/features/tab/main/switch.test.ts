@@ -43,6 +43,13 @@ function switching() {
   migrate(database, migrations);
   let made = 0;
   const list = createTabs({ database, changed: () => {}, newId: () => `t${++made}` });
+  /** Has the list of tabs refuse to be written, as where the disk is full, or take it again. */
+  const full = (is: boolean) =>
+    database.exec(
+      is
+        ? "CREATE TRIGGER full BEFORE INSERT ON tab_tabs BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        : 'DROP TRIGGER full',
+    );
   const sends = new Sends(ACCOUNT_CHANGED);
   const signedOut = new Set<string>();
   const logins = ['rozed-bot', 'elle-kzn', 'tess'];
@@ -56,6 +63,8 @@ function switching() {
   const answers = new Map<string, () => Promise<RepoRef>>();
   const asked: string[] = [];
   const remembered: string[] = [];
+  /** The account remembered for each repository. */
+  const kept = new Map<string, string>();
   let remember: () => Promise<void> = done;
   const listeners = new Set<() => void>();
   let reach: { cause: { kind: 'offline' } } | undefined;
@@ -86,9 +95,12 @@ function switching() {
       asked.push(`${login} ${repo.toString()}`);
       return (answers.get(login) ?? (() => Promise.resolve(repo)))();
     },
-    rememberAccountForRepo: (repo: RepoRef, login: string) => {
+    rememberedForRepo: (repo: RepoRef) => Promise.resolve(kept.get(repo.key)),
+    rememberAccountForRepo: async (repo: RepoRef, login: string | undefined) => {
       remembered.push(`${repo.toString()} ${login}`);
-      return remember();
+      await remember();
+      if (login === undefined) kept.delete(repo.key);
+      else kept.set(repo.key, login);
     },
     onChange: (listener: () => void) => {
       listeners.add(listener);
@@ -141,6 +153,7 @@ function switching() {
     answers,
     asked,
     remembered,
+    kept,
     told,
     said,
     switcher,
@@ -148,6 +161,7 @@ function switching() {
     other,
     refuse: (login: string, detail: GithubErrorDetail) =>
       answers.set(login, () => Promise.reject(new GithubError(detail))),
+    full,
     onRemember: (run: () => Promise<void>) => (remember = run),
     changed: () => {
       for (const listener of listeners) listener();
@@ -277,6 +291,44 @@ describe('switching a repository’s account', () => {
     t.onRemember(() => Promise.reject(new Error('disk full')));
     await expect(t.switcher.switch('t1', 'elle-kzn')).rejects.toThrow('disk full');
     expect(t.told).toEqual([]);
+    t.tabs.begin('t1', 'rozed-bot')();
+  });
+
+  it.each([
+    ['the account', 'rozed-bot'],
+    ['no account', undefined],
+  ])('changes nothing when its tabs can’t be written, with %s remembered again', async (_, was) => {
+    const t = switching();
+    if (was !== undefined) t.kept.set(E2E.key, was);
+    t.full(true);
+    const back = Promise.withResolvers<void>();
+    t.onRemember(() => (t.remembered.length === 1 ? done() : back.promise));
+    const switched = t.switcher.switch('t1', 'elle-kzn');
+    const failed = switched.catch(String);
+    await settled();
+    // Nothing is sent there until it's all as it was.
+    expect(t.remembered).toEqual(['rozed-dev/e2e elle-kzn', `rozed-dev/e2e ${was}`]);
+    expect(() => t.tabs.begin('t1', 'rozed-bot')).toThrow(ACCOUNT_CHANGED);
+    back.resolve();
+    expect(await failed).toContain('disk full');
+    expect(t.kept.get(E2E.key)).toBe(was);
+    expect(t.told).toEqual([]);
+    expect(t.list.kept('t1').login).toBe('rozed-bot');
+    t.tabs.begin('t1', 'rozed-bot')();
+    expect(() => t.tabs.begin('t1', 'elle-kzn')).toThrow(ACCOUNT_CHANGED);
+
+    t.full(false);
+    expect(await t.switcher.switch('t1', 'elle-kzn')).toMatchObject({ kind: 'switched' });
+    expect(t.kept.get(E2E.key)).toBe('elle-kzn');
+  });
+
+  it('says why its tabs can’t be written, though what was remembered can’t be put back', async () => {
+    const t = switching();
+    t.full(true);
+    t.onRemember(() =>
+      t.remembered.length === 1 ? done() : Promise.reject(new Error('still full')),
+    );
+    await expect(t.switcher.switch('t1', 'elle-kzn')).rejects.toThrow('disk full');
     t.tabs.begin('t1', 'rozed-bot')();
   });
 

@@ -14,12 +14,14 @@
 // restored reopens there, unfocused, once its view's diff draws its line, its block is drawn or its
 // timeline is, and so does a box the diff or a block took down as it was drawn again, or the
 // timeline let go as it went, and, after the window is loaded again, every draft's. Text is saved
-// 300 ms after typing stops, and at once as the box closes or the window goes. While it's sent, and
-// until Lo knows whether it posted, its text is held as it is. A box goes once what it sent is on
-// GitHub, or its draft is discarded; `Esc Esc` closes it and keeps the draft for the next box
-// there. Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). It isn't sent
-// while one is on its way in, nor while its text holds a placeholder whose upload isn't, and its
-// uploads are given up as its draft goes.
+// 300 ms after typing stops, and at once as the box closes or the window goes. What main refuses to
+// save of a box a switch of account closes stays here, as the account's that wrote it: main is asked
+// again, and its box has it as the account is back. While it's sent, and until Lo knows whether it
+// posted, its text is held as it is. A box goes once what it sent is on GitHub, or its draft is
+// discarded; `Esc Esc` closes it and keeps the draft for the next box there. Files dropped on it,
+// pasted into it or picked are attached (`./uploads.ts`). It isn't sent while one is on its way in,
+// nor while its text holds a placeholder whose upload isn't, and its uploads are given up as its
+// draft goes.
 
 import { sameLogin } from '@lo/github';
 import {
@@ -455,6 +457,10 @@ export class Box {
   #login: string | undefined;
   #state: BoxState;
   #save: ReturnType<typeof setTimeout> | undefined;
+  /** Counts the saves of its text asked of main: only the last one says whether main has it. */
+  #asked = 0;
+  /** Whether main refused the last save of its text. */
+  #refused = false;
   readonly #listeners = new Set<() => void>();
 
   constructor(view: string, place: DraftPlaceRow, primary: Send, text: string) {
@@ -536,17 +542,31 @@ export class Box {
     this.#save = setTimeout(() => this.saveNow(), SAVE_AFTER);
   }
 
-  /** Saves its text now, if it's waiting to be saved. */
+  /** Saves its text now, if it's waiting to be saved, or main refused to save it. */
   saveNow(): void {
-    if (this.#save === undefined) return;
+    if (!this.saving) return;
     clearTimeout(this.#save);
     this.#save = undefined;
     save(this, this.state.place, this.state.text, homeRow(this.home));
   }
 
-  /** Whether its text is waiting to be saved. */
+  /** Whether its text is waiting to be saved, or main refused to save it. */
   get saving(): boolean {
-    return this.#save !== undefined;
+    return this.#save !== undefined || this.#refused;
+  }
+
+  /**
+   * Its text is asked of main to be saved: what's returned takes whether main did, and says whether
+   * that's still so, with nothing saved or forgotten since.
+   */
+  asksSave(): (saved: boolean) => boolean {
+    this.#asked += 1;
+    const asked = this.#asked;
+    return (saved) => {
+      if (asked !== this.#asked) return false;
+      this.#refused = !saved;
+      return true;
+    };
   }
 
   /**
@@ -562,6 +582,8 @@ export class Box {
   dropSave(): void {
     clearTimeout(this.#save);
     this.#save = undefined;
+    this.#asked += 1;
+    this.#refused = false;
   }
 }
 
@@ -638,9 +660,94 @@ function boxesOf(view: string): Map<string, Box> {
 function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
   const { view, login } = box;
   if (login === undefined) return;
+  // What leaves a place its box moved from says nothing of its text.
+  const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   main()
     .draft({ id: view, as: login, place, text, home })
-    .catch((error: unknown) => console.error("Lo couldn't save a comment's draft:", error));
+    .then(
+      () => settle?.(true),
+      (error: unknown) => {
+        console.error("Lo couldn't save a comment's draft:", error);
+        if (settle?.(false) === true && switchedAway.has(box)) keepUnsaved(box, login);
+      },
+    );
+}
+
+/** The boxes a switch of their view's account closed. */
+const switchedAway = new WeakSet<Box>();
+
+/** The text of a box a switch of account closed, which main refused to save. */
+interface Unsaved extends Discarded {
+  /** The account that wrote it. */
+  readonly login: string;
+}
+
+/** What main refused to save of each view's boxes as they closed, by who wrote it and its place. */
+const unsaved = new Map<string, Map<string, Unsaved>>();
+
+/** How long after main refused to save what a switch left it's asked again, in milliseconds. */
+export const SAVE_AGAIN = 5_000;
+
+let savingAgain: ReturnType<typeof setTimeout> | undefined;
+
+/** Keeps the text of `box`, closed as its view's account was switched, as `login`'s. */
+function keepUnsaved(box: Box, login: string): void {
+  const { view, home } = box;
+  const { place, primary, text, where } = box.state;
+  const own = unsaved.get(view) ?? new Map<string, Unsaved>();
+  // Nothing typed is left of it, or its tab closed.
+  if (text.trim() === '' || !views.has(view)) return;
+  unsaved.set(view, own);
+  const key = `${login.toLowerCase()} ${placeKey(place)}`;
+  own.set(key, { view, login, place, home, primary, text, where });
+  // Switched back already.
+  if (takeUnsaved(view)) {
+    reopen(view);
+    replyingChanged(view);
+  }
+  saveAgainSoon();
+}
+
+/**
+ * Puts what main refused to save of the account view `view` acts as back in its boxes, as it's
+ * switched back to. Says whether there was any.
+ */
+function takeUnsaved(view: string): boolean {
+  const me = loginOf(view);
+  let any = false;
+  for (const [key, each] of unsaved.get(view) ?? []) {
+    if (me === undefined || !sameLogin(each.login, me)) continue;
+    unsaved.get(view)?.delete(key);
+    putBack(each);
+    any = true;
+  }
+  return any;
+}
+
+/** Asks main in a while to save what it refused to of boxes a switch closed, if there's any. */
+function saveAgainSoon(): void {
+  clearTimeout(savingAgain);
+  const any = [...unsaved.values()].some(({ size }) => size > 0);
+  savingAgain = any ? setTimeout(saveUnsaved, SAVE_AGAIN) : undefined;
+}
+
+/** Asks main again to save what it refused to of boxes a switch closed: what it takes is done with. */
+function saveUnsaved(): void {
+  for (const own of unsaved.values()) {
+    for (const [key, each] of own) {
+      const { view, login, place, text, home } = each;
+      main()
+        .draft({ id: view, as: login, place, text, home: homeRow(home) })
+        .then(
+          () => {
+            if (own.get(key) === each) own.delete(key);
+          },
+          // Said as it was first refused: it's asked again.
+          () => undefined,
+        );
+    }
+  }
+  saveAgainSoon();
 }
 
 /** The box named `id`, its frame's name for it, in any view. */
@@ -1318,6 +1425,7 @@ export function takeDrafts(given: DraftsView): void {
   // comes back, as after a restart.
   const first = !heard.has(view);
   heard.add(view);
+  takeUnsaved(view);
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
@@ -2990,10 +3098,22 @@ export function undiscard(): void {
   const last = discarded;
   if (!last) return;
   setDiscarded(undefined);
-  const { view, place, home, primary, text, where } = last;
+  const { view, place } = last;
+  dropped.get(view)?.delete(placeKey(place));
+  const box = putBack(last);
+  box.focusOnOpen = true;
+  box.composer?.focus();
+  reopen(view);
+  replyingChanged(view);
+}
+
+/**
+ * Puts `draft` back in its place's box, open as its view next opens its boxes, and has it saved. One
+ * there since keeps what was typed in it, with the draft's text after.
+ */
+function putBack({ view, place, home, primary, text, where }: Discarded): Box {
   const own = boxesOf(view);
   const key = placeKey(place);
-  dropped.get(view)?.delete(key);
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, primary, text);
@@ -3007,12 +3127,9 @@ export function undiscard(): void {
     else box.set({ text: whole, restored: undefined });
   }
   box.open = true;
-  box.focusOnOpen = true;
   // Saved in a moment, as typing is: main's drafts from before it hears leave the box be meanwhile.
   box.saveSoon();
-  box.composer?.focus();
-  reopen(view);
-  replyingChanged(view);
+  return box;
 }
 
 /** "Undo", for the draft last discarded: in the palette while there's one to bring back. */
@@ -3131,6 +3248,7 @@ function toFile(box: Box, chose = false): void {
 /** Saves every box's text waiting to be saved, as the window goes. */
 export function saveAll(): void {
   for (const own of views.values()) for (const box of own.values()) box.saveNow();
+  saveUnsaved();
 }
 
 /** How many drafts view `view` holds, in boxes or not, but those GitHub took. */
@@ -3143,12 +3261,14 @@ export function draftsIn(view: string): number {
 /**
  * View `view`'s repo is switched to another account: its boxes close, each with its text kept as a
  * draft of the account that wrote it, which brings it back as the view acts as it again, with what
- * was sent on the pull request itself that its timeline doesn't show yet. A draft that account
- * discarded doesn't come back as the other's.
+ * was sent on the pull request itself that its timeline doesn't show yet. What main refuses to save
+ * is kept here meanwhile, as that account's ({@link keepUnsaved}). A draft that account discarded
+ * doesn't come back as the other's.
  */
 export function leaveBoxes(view: string): void {
   const own = views.get(view);
   for (const box of own?.values() ?? []) {
+    switchedAway.add(box);
     box.saveNow();
     const waiting = landings.get(box);
     if (waiting) clearTimeout(waiting.timer);
@@ -3190,10 +3310,12 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
     if (discarded?.view === view) setDiscarded(undefined);
     caught.delete(view);
     early.delete(view);
+    unsaved.delete(view);
     clearTimeout(retrying.get(view));
     retrying.delete(view);
   }
   for (const [key, { view }] of commentables) if (!kept.has(view)) commentables.delete(key);
+  saveAgainSoon();
 }
 
 /** The threads of each view a reply box is open in, by their ids. */
