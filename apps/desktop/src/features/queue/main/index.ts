@@ -4,57 +4,25 @@
 // read. And it changes the queue as the reader confirms (`./acts.ts`), each change in its pull
 // requests' turns among merge writes, which the merge feature hands out.
 
-import { PullRef, queueRemoval, queueView, queueWaiting, RepoRef, type Poller } from '@lo/github';
+import { queueView, queueWaiting, RepoRef } from '@lo/github';
 import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { pollEvery } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
-import { github, type GithubAccess } from '../../accounts/service.ts';
+import { github } from '../../accounts/service.ts';
 import { writes } from '../../merge/service.ts';
-import { forest, type ForestService } from '../../stacks/service.ts';
-import type { QueueTab } from '../../tab/contract.ts';
+import { forest } from '../../stacks/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { QueueActs } from './acts.ts';
-import { Queues, type TabSource } from './queues.ts';
+import { Queues } from './queues.ts';
+import { sourceFor } from './source.ts';
 
 let queues: Queues | undefined;
 let acts: QueueActs | undefined;
 /** Stops the merge queues' tabs reading again as the reader asks. */
 let stopRefresh: (() => void) | undefined;
-
-/**
- * Where `tab` reads from: GitHub, as its account, in that account's poller's queue, and the stacks
- * the stacks feature found in its repository.
- */
-function sourceFor(access: GithubAccess, stacks: ForestService, tab: QueueTab): TabSource {
-  const repo = new RepoRef(tab.owner, tab.repo);
-  let known: Poller | undefined;
-  const poller = async () => {
-    known = await access.poller(tab.login);
-    return known;
-  };
-  return {
-    view: async (branch, signal) =>
-      (await poller()).readOnce((client) => queueView(client, repo, branch), signal),
-    waiting: async (branch, signal) =>
-      (await poller()).readOnce((client) => queueWaiting(client, repo, branch), signal),
-    removal: async (number, signal) =>
-      (await poller()).readOnce(
-        (client) => queueRemoval(client, new PullRef(tab.owner, tab.repo, number)),
-        signal,
-      ),
-    repository: () => ({
-      list: known?.openPullRequests(repo)?.value,
-      rules: known?.trunkRules(repo)?.value,
-      stacks: stacks.forest(repo, tab.login)?.stacks,
-    }),
-    forget: () => {
-      known = undefined;
-    },
-  };
-}
 
 /** The merge queues, once the feature has started. */
 function started(): Queues {
@@ -88,7 +56,7 @@ export default defineFeature(contract, {
     const shown = new Queues({
       tabs: context.use(tabs),
       github: access,
-      sourceFor: (tab) => sourceFor(access, stacks, tab),
+      sourceFor: (tab) => sourceFor({ access, stacks, tabs: context.use(tabs) }, tab),
       publish: (state) => context.publish('queue', state),
       heard(id, read) {
         if (read.kind === 'queue') acts?.heard(id, read.view);

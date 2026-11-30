@@ -24,7 +24,17 @@ import type { Stacks } from '@lo/stacks';
 import type { Cause } from '../../../ipc/cause.ts';
 import { QUEUE_EVERY, type LeftEntry, type QueueState } from '../contract.ts';
 import { causeOf, unansweredWhy } from './causes.ts';
-import { countOf, leftOf, readOf, stacksOf, switchBranches, timeOf, type Leaver } from './read.ts';
+import {
+  countOf,
+  leftOf,
+  queuedIn,
+  readOf,
+  stacksOf,
+  switchBranches,
+  timeOf,
+  type Leaver,
+  type Queued,
+} from './read.ts';
 
 /** The longest wait between reads of the queue on screen, while they fail. */
 export const QUEUE_MOST = 120_000;
@@ -70,13 +80,20 @@ export interface QueueSource {
   removal(number: number, signal: AbortSignal): Promise<QueueRemoval>;
   /**
    * The repository's open pull requests and rulesets, as the account's poller last read them, and
-   * the stacks found among them.
+   * the stacks found among them. `coming` says the poller reads them, or is to, so they come if
+   * they're not there yet.
    */
   repository(): {
     list: OpenPullRequestList | undefined;
     rules: TrunkRuleList | undefined;
     stacks?: Stacks | undefined;
+    coming: boolean;
   };
+  /**
+   * Calls `listener` each time what {@link QueueSource.repository} gives may have changed, until the
+   * returned function is called.
+   */
+  follow(listener: () => void): () => void;
 }
 
 export interface QueueWatchOptions {
@@ -187,6 +204,12 @@ export class QueueWatch {
   #branch: string;
   /** The branches shown before, oldest first, which the switch keeps offering. */
   readonly #before: string[] = [];
+  /** The branches that have a queue, as they were last known. */
+  #queued: Queued | undefined;
+  /** The branches the tab was last told of, as {@link #switch} gives them. */
+  #told: string | undefined;
+  /** Stops following the source's repository. */
+  readonly #unfollow: () => void;
   /** How many entries each branch's queue held, and when that was read. */
   readonly #counts = new Map<string, { count: number | null; at: number }>();
   #view: QueueView | undefined;
@@ -228,6 +251,7 @@ export class QueueWatch {
     this.#queue = new Cadence(options.every ?? QUEUE_EVERY, QUEUE_MOST);
     this.#now = options.now ?? Date.now;
     this.#branch = options.branch;
+    this.#unfollow = options.source.follow(() => this.repositoryChanged());
   }
 
   /** The account the tab reads as. */
@@ -247,15 +271,12 @@ export class QueueWatch {
 
   /** What the tab shows now. */
   state(): QueueState {
-    const { list, rules, stacks } = this.#options.source.repository();
+    const { stacks } = this.#options.source.repository();
     const { login } = this.#options;
     return {
       id: this.#options.id,
       branch: this.#branch,
-      branches: switchBranches(this.#branch, this.#before, list, rules).map((name) => ({
-        name,
-        count: this.#counts.get(name)?.count ?? null,
-      })),
+      ...this.#switch(),
       read: readOf(
         this.#view,
         this.#waiting,
@@ -456,9 +477,32 @@ export class QueueWatch {
     this.#start();
   }
 
+  /**
+   * The branches the tab can switch between, with how many entries each one's queue holds, and
+   * whether those are all Lo will find. Once known, those with a queue stay so as the poller no
+   * longer has them, as when the account is removed, so the switch on screen stays.
+   */
+  #switch(): Pick<QueueState, 'branches' | 'branchesKnown'> {
+    const { list, rules, coming } = this.#options.source.repository();
+    this.#queued = queuedIn(list, rules) ?? this.#queued;
+    return {
+      branches: switchBranches(this.#branch, this.#before, this.#queued).map((name) => ({
+        name,
+        count: this.#counts.get(name)?.count ?? null,
+      })),
+      branchesKnown: this.#queued !== undefined || !coming,
+    };
+  }
+
+  /** What the source has of the repository may have changed: the tab's told if its branches did. */
+  repositoryChanged(): void {
+    if (JSON.stringify(this.#switch()) !== this.#told) this.#publish();
+  }
+
   /** The tab closed: nothing more is read, and what's waiting to be read is given up. */
   stop(): void {
     this.#stopped = true;
+    this.#unfollow();
     this.hide();
     this.#abort.abort();
   }
@@ -500,7 +544,11 @@ export class QueueWatch {
   }
 
   #publish(): void {
-    if (!this.#stopped) this.#options.publish(this.state());
+    if (this.#stopped) return;
+    const state = this.state();
+    const { branches, branchesKnown } = state;
+    this.#told = JSON.stringify({ branches, branchesKnown });
+    this.#options.publish(state);
   }
 
   /** Reads the queue now, or waits for the read of it under way, for the branch shown. */
@@ -675,11 +723,11 @@ export class QueueWatch {
    */
   async #countOthers(): Promise<void> {
     const { source } = this.#options;
-    const { list, rules } = source.repository();
     const now = this.#now();
-    const due = switchBranches(this.#branch, this.#before, list, rules).filter((each) => {
-      const known = this.#counts.get(each);
-      return each !== this.#branch && (known === undefined || now - known.at >= WAITING_EVERY);
+    const due = this.#switch().branches.flatMap(({ name }) => {
+      const known = this.#counts.get(name);
+      const old = known === undefined || now - known.at >= WAITING_EVERY;
+      return name !== this.#branch && old ? [name] : [];
     });
     this.#others.inFlight = this.#generation;
     let counted = false;

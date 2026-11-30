@@ -59,7 +59,15 @@ function read(...held: StoredTerm[]): RepoTerms {
       ]),
     ),
   };
-  return { kind: 'read', repository: REPO, terms, saved: false, checkedAt: 0, problem: null };
+  return {
+    kind: 'read',
+    repository: REPO,
+    terms,
+    saved: false,
+    checkedAt: 0,
+    problem: null,
+    readable: true,
+  };
 }
 
 const OPEN: Subject = { kind: 'pull', number: 264, state: 'open' };

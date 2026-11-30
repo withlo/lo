@@ -25,6 +25,7 @@ import {
   methodOf,
   readOf,
   stacksOf,
+  queuedIn,
   switchBranches,
   type Leaver,
 } from './read.ts';
@@ -260,7 +261,7 @@ describe('the branches a merge queue’s tab switches between', () => {
   it('are the one shown, those shown before, and the open pull requests’ bases with a queue', () => {
     const list = listOf(['main', 'release/2.8', 'feature/x', 'release/2.9']);
     const rules = queueRules(['~DEFAULT_BRANCH', 'refs/heads/release/*']);
-    expect(switchBranches('topic', ['feature/x'], list, rules)).toEqual([
+    expect(switchBranches('topic', ['feature/x'], queuedIn(list, rules))).toEqual([
       'main',
       'feature/x',
       'release/2.8',
@@ -270,11 +271,13 @@ describe('the branches a merge queue’s tab switches between', () => {
   });
 
   it('are the one shown and those before while the rulesets or the list haven’t been read', () => {
-    expect(switchBranches('e4/queued', ['merge/4/base'], undefined, undefined)).toEqual([
+    expect(switchBranches('e4/queued', ['merge/4/base'], queuedIn(undefined, undefined))).toEqual([
       'e4/queued',
       'merge/4/base',
     ]);
-    expect(switchBranches('main', [], listOf(['main', 'dev']), undefined)).toEqual(['main']);
+    expect(switchBranches('main', [], queuedIn(listOf(['main', 'dev']), undefined))).toEqual([
+      'main',
+    ]);
   });
 });
 

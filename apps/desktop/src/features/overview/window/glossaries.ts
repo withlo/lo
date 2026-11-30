@@ -10,9 +10,11 @@ import { reveal } from '@lo/ui';
 import type { TermTarget } from '@lo/ui/commands';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { settingNow } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import { activeTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { StoredTerm } from '../jobs.ts';
+import { on } from '../settings.ts';
 import { byName, storedShown, type ShownTerm } from './definitions.ts';
 import { termHere, termsTab } from './here.ts';
 import { ignoredKeys, ignoring } from './ignored.ts';
@@ -315,6 +317,7 @@ export function canFilter(): true | string {
 
 /** Why glossary tab `tab` lists nothing, as what acts on its list refuses. */
 function whyNoList(tab: GlossaryTab): string {
+  if (!settingNow(on)) return 'Overviews are off';
   const known = terms.get(tab.id);
   if (known.kind === 'none') return NO_GLOSSARY;
   return failureOf(known) ? 'The glossary can’t be read' : GLOSSARY_READING;

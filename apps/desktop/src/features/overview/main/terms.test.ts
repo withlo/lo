@@ -80,6 +80,9 @@ function tabOf(stores: Stores, id = 't1', acting: Acting | null = ROZED, reposit
   return { tab, sent, last: () => sent.at(-1) };
 }
 
+/** GitHub's answer for what isn't there, or the account can't see. */
+const notFound = () => Response.json({ message: 'Not Found' }, { status: 404 });
+
 async function settle(): Promise<void> {
   for (let round = 0; round < 5; round++) await vi.advanceTimersByTimeAsync(0);
 }
@@ -108,6 +111,7 @@ describe("a repository's definitions", () => {
       saved: false,
       checkedAt: null,
       problem: null,
+      readable: null,
       push: null,
     });
     tab.read('foreground', true);
@@ -128,6 +132,7 @@ describe("a repository's definitions", () => {
       saved: false,
       checkedAt: Date.now(),
       problem: null,
+      readable: true,
       push: true,
     });
     expect(new TextDecoder().decode(tab.file(idOf(json)))).toBe(json);
@@ -486,6 +491,38 @@ describe("a repository's definitions", () => {
     other.tab.close();
   });
 
+  it('takes nothing an edit wrote as read by an account GitHub refused, or hasn’t answered', async () => {
+    const github = new FakeGithub();
+    github.push('rozed-dev/e2e', TERMS, overview('one', { 'terms.json': termsJson('Bucket') }));
+    const { stores } = storesWith(github);
+    const one = tabOf(stores);
+    const refused = tabOf(stores, 't2', { kind: 'account', login: 'elle-kzn' });
+    const unheard = tabOf(stores, 't3', { kind: 'account', login: 'ravi-k' });
+    one.tab.read('foreground', true);
+    refused.tab.read('foreground', true);
+    await settle();
+    github.answer.set('rozed-dev/e2e/git/matching-refs/lo/terms', notFound);
+    await refused.tab.retry();
+    const problem: Problem = { kind: 'rateLimited', secondary: false, retryAt: 5 };
+    unheard.tab.failed(problem);
+    const json = termsJson('Tenant');
+    const found: StoreFound = {
+      kind: 'file',
+      commit: fakeId('two'),
+      id: idOf(json),
+      size: json.length,
+    };
+    const before = [refused, unheard].map((each) => each.last());
+    expect(before[0]).toMatchObject({ readable: false, problem: { kind: 'failed' } });
+    await vi.advanceTimersByTimeAsync(1000);
+    stores.wrote(ROZED, E2E, found, new TextEncoder().encode(json));
+    expect(one.last()).toMatchObject({ found, readable: true, problem: null });
+    [refused, unheard].forEach((each, at) => {
+      expect(each.last()).toEqual({ ...before[at], found });
+    });
+    for (const each of [one, refused, unheard]) each.tab.close();
+  });
+
   it('never puts back what a read that began before an edit wrote found, where the edit’s comes after it', async () => {
     const github = new FakeGithub();
     const older = overview('one', { 'terms.json': termsJson('Bucket') });
@@ -620,6 +657,60 @@ describe("a repository's definitions", () => {
     expect(last()).toMatchObject({ found: { kind: 'none' }, problem: null });
     tab.close();
   });
+
+  it('says the account may read them from a read that went through until one is refused, whatever fails since', async () => {
+    const path = 'rozed-dev/e2e/git/matching-refs/lo/terms';
+    const refusals: [string, () => Response][] = [
+      ['not found', notFound],
+      ['signed out', () => Response.json({ message: 'Bad credentials' }, { status: 401 })],
+      ['taken down', () => Response.json({ message: 'Access blocked' }, { status: 451 })],
+      ['forbidden', () => Response.json({ message: 'Forbidden' }, { status: 403 })],
+    ];
+    const passing: (() => Response)[] = [
+      () => Response.json({ message: 'Server Error' }, { status: 502 }),
+      () =>
+        Response.json(
+          { message: 'API rate limit exceeded' },
+          { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '0' } },
+        ),
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ];
+    for (const [name, refusal] of refusals) {
+      const github = new FakeGithub();
+      github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('A') }));
+      const { stores } = storesWith(github);
+      const { tab, last } = tabOf(stores);
+      const readable = async (answer: (() => Response) | undefined) => {
+        if (answer) github.answer.set(path, answer);
+        else github.answer.delete(path);
+        await tab.retry();
+        return { problem: last()?.problem?.kind ?? null, readable: last()?.readable };
+      };
+      const failures = ['failed', 'rateLimited', 'offline'];
+      for (const [at, answer] of passing.entries()) {
+        expect({ name, ...(await readable(answer)) }).toEqual({
+          name,
+          problem: failures[at],
+          readable: null,
+        });
+      }
+      expect(await readable(undefined)).toEqual({ problem: null, readable: true });
+      for (const answer of passing) expect((await readable(answer)).readable).toBe(true);
+      expect((await readable(refusal)).readable).toBe(false);
+      for (const answer of passing) expect((await readable(answer)).readable).toBe(false);
+      // Nor does what a pull request's tab that shares its reads runs into.
+      tab.failed({ kind: 'rateLimited', secondary: false, retryAt: 0 });
+      expect(last()).toMatchObject({ problem: { kind: 'rateLimited' }, readable: false });
+      expect(await readable(undefined)).toEqual({ problem: null, readable: true });
+      // Refused, as the overview's read is.
+      tab.failed({ kind: 'signedOut', login: 'rozed-bot', retryAt: 0 });
+      expect(last()).toMatchObject({ readable: false });
+      tab.close();
+    }
+  });
+
   it('takes no failure of one tab’s overview with what it read as every tab’s reason', async () => {
     const github = new FakeGithub();
     github.answer.set(
@@ -632,7 +723,7 @@ describe("a repository's definitions", () => {
     one.tab.read('foreground', true);
     await settle();
     const before = two.last();
-    expect(before?.problem).toMatchObject({ kind: 'failed', cause: { kind: 'github' } });
+    expect(before?.problem).toMatchObject({ kind: 'failed' });
     // Another tab's overview read a commit that isn't the one its ID names: that's its own.
     one.tab.failed({ kind: 'failed', message: 'Not the file its ID names.', retryAt: 0 });
     expect(two.last()).toBe(before);

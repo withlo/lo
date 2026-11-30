@@ -919,8 +919,10 @@ Build new screens from these. If something new is needed, make it from the same 
 to one job.
 
 A `Page`'s head doesn't scroll: title, facts, tools. It shows whatever the body does, so a page that
-can't be read still says what it is and who it's read as. Its one column is `lo-timeline-w` at most,
-centred, and what fills the body, as a `Problem` does, has the tab's whole width.
+can't be read still says what it is and who it's read as. Controls not known yet hold their row, and
+a row comes or goes only as the body shows something else, so nothing drawn moves. Its one column is
+`lo-timeline-w` at most, centred, and what fills the body, as a `Problem` does, has the tab's whole
+width.
 
 An `Avatar` with its picture's address is an empty disc on `lo-bg-raised` until the picture has
 loaded, which then fades in over it in one Swap. Its initials show only with no address, or once the

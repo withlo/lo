@@ -13,19 +13,32 @@ import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import glossaryKeys from '../../glossary/keys.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
+import type { Setting } from '../../settings/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
 import type { Problem, StoreState } from '../contract.ts';
 import { GlossaryTabView } from './GlossaryTab.tsx';
-import { canFilter } from './glossaries.ts';
+import { canFilter, canNextSuggestion } from './glossaries.ts';
 import feature from './index.ts';
 import { storeStates, terms, type RepoTerms } from './terms.ts';
 
-const on = vi.hoisted(() => ({ tab: undefined as unknown }));
+const on = vi.hoisted(() => ({ tab: undefined as unknown, overviews: true }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
 }));
+/** `kept`, what `setting` is, but overviews off while a test says so. */
+function valueOf<T>(setting: Setting<T>, kept: T): T {
+  return setting.key === 'overview.on' && !on.overviews ? setting.schema.parse(false) : kept;
+}
+vi.mock(import('../../settings/window/shared.ts'), async (original) => {
+  const shared = await original();
+  return {
+    ...shared,
+    settingNow: (setting) => valueOf(setting, shared.settingNow(setting)),
+    useSetting: (setting) => valueOf(setting, shared.useSetting(setting)),
+  };
+});
 
 const TAB: GlossaryTab = {
   id: 'g',
@@ -36,12 +49,7 @@ const TAB: GlossaryTab = {
 };
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 
-const BROKEN: Problem = {
-  kind: 'failed',
-  cause: { kind: 'github' },
-  message: 'HTTP 502',
-  retryAt: 5,
-};
+const BROKEN: Problem = { kind: 'failed', message: 'HTTP 502', retryAt: 5 };
 const OFFLINE: Problem = {
   kind: 'offline',
   cause: { kind: 'offline' },
@@ -71,6 +79,7 @@ afterEach(() => {
   });
   bridge.calls.length = 0;
   checking = () => Promise.resolve();
+  on.overviews = true;
 });
 
 /** Term `term`, as `terms.json` holds it. */
@@ -86,7 +95,7 @@ function entry(term: string) {
 }
 
 /** Two terms, read. */
-function read(problem: Problem | null = null, checkedAt: number | null = minutes(4)): RepoTerms {
+function read(problem: Problem | null = null, checkedAt = minutes(4), readable = true): RepoTerms {
   const parsed = readTerms(
     new TextEncoder().encode(
       JSON.stringify({ format: 1, terms: { bucket: entry('bucket'), lease: entry('lease') } }),
@@ -104,6 +113,7 @@ function read(problem: Problem | null = null, checkedAt: number | null = minutes
     saved: false,
     checkedAt,
     problem,
+    readable,
   };
 }
 
@@ -119,6 +129,7 @@ function known(value: RepoTerms, problem: Problem | null = null, checkedAt = min
     saved: false,
     checkedAt,
     problem,
+    readable: true,
     push: true,
   };
   act(() => {
@@ -229,6 +240,27 @@ describe('a glossary’s tab', () => {
     expect(button(head(host), 'No response')).toBeDefined();
     act(() => button(head(host), 'No response')?.click());
     expect(button(details(), 'Try again')).toBeDefined();
+  });
+
+  it('lists nothing GitHub refused the account, whatever its checks fail for since', () => {
+    known(read());
+    const host = render();
+    for (const problem of [BROKEN, OFFLINE]) {
+      known(read(problem, minutes(4), false), problem);
+      expect(body(host)?.querySelectorAll('[role="option"]')).toHaveLength(0);
+      expect(body(host)?.querySelector('[role="alert"]')?.textContent).toContain(
+        'Can’t show the glossary',
+      );
+    }
+  });
+
+  it('with overviews off, says so where its filter and Next suggestion are refused', () => {
+    expect(canFilter()).toBe('Reading glossary…');
+    on.overviews = false;
+    const host = render();
+    expect(body(host)?.textContent).toContain('Overviews are off');
+    expect(canFilter()).toBe('Overviews are off');
+    expect(canNextSuggestion()).toBe('Overviews are off');
   });
 
   it('with no glossary yet, still says when it checked, and that a check failed', () => {

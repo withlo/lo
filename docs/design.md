@@ -260,14 +260,15 @@ and the whole-file view.
   weren't read in the last 30 s, and every 5 minutes while it's on screen. A glossary's tab, which
   shows nothing else, reads its repo's as its account in a turn of their own, ahead of reads in the
   background: as it's shown, if they weren't read in the last 30 s, then every 5 minutes, checked
-  every 30 s, while it's in front and Lo is. While a check fails, the tab keeps its terms if GitHub
-  gave no answer, returned an error of its own or reached its rate limit. For any other cause, as an
-  account that's signed out or can't see the repo, or where GitHub has only failed since Lo started,
-  it says why in their place. One read serves every tab of the repo that acts as the same account,
-  and a read that began before a change Lo wrote never puts back what that change replaced. What's
-  read is kept for 30 days after its last read, up to 16 MiB of files in all. With a commit of them,
-  Lo asks once whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or
-  `ADMIN`), which a change to a term needs.
+  every 30 s, while it's in front and Lo is. While a check fails because GitHub gave no answer,
+  returned an error of its own or reached its rate limit, the tab keeps the terms GitHub gave the
+  account. Refused, as signed out or unable to see the repo, it says why in their place until a
+  check goes through, whatever the next failure is. Terms kept from before Lo started, which GitHub
+  hasn't given the account since, stay only offline. One read serves every tab of the repo that acts
+  as the same account, and a read that began before a change Lo wrote never puts back what that
+  change replaced. What's read is kept for 30 days after its last read, up to 16 MiB of files in
+  all. With a commit of them, Lo asks once whether the account has push access (`viewerPermission`
+  `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the

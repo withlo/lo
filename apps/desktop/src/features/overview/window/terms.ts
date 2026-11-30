@@ -60,7 +60,8 @@ export type StoreFailure =
  * - `read`: read, as kept from an earlier read (`saved`) or as GitHub last said, at `checkedAt`;
  * - `unreadable`: they can't be used, and why: each overview shows its own definitions.
  *
- * `problem`, beside what's known, says why main's last read failed, as when Lo is offline.
+ * `problem`, beside what's known, says why main's last read failed, as when Lo is offline, and
+ * `readable`, whether the account may read them, as GitHub last answered it (`StoreState`).
  */
 export type RepoTerms =
   | { kind: 'reading' }
@@ -72,23 +73,22 @@ export type RepoTerms =
       saved: boolean;
       checkedAt: number | null;
       problem: Problem | null;
+      readable: boolean | null;
     }
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
 
 /**
  * The definitions a glossary's tab lists, of what's known of them: none until they're read. Nor any
- * where the last read failed, when a copy kept from before may no longer be what the account can
- * read, unless that says nothing of what it can: offline, and, once GitHub has listed them to the
- * account since Lo started, an error of GitHub's own or the rate limit.
+ * where the last read failed, when they may not be the account's to read: they're listed if GitHub
+ * has given them to the account since it last refused it (`readable`), and kept from before, not
+ * refused, only offline.
  */
 export function listable(known: RepoTerms): Terms | undefined {
   if (known.kind !== 'read') return undefined;
-  const { problem } = known;
-  if (problem === null || problem.kind === 'offline') return known.terms;
-  const passing =
-    problem.kind === 'rateLimited' ||
-    (problem.kind === 'failed' && problem.cause?.kind === 'github');
-  return passing && known.checkedAt !== null ? known.terms : undefined;
+  const { problem, readable } = known;
+  const listed =
+    problem === null || readable === true || (readable === null && problem.kind === 'offline');
+  return listed ? known.terms : undefined;
 }
 
 /** Each tab's repository's definitions. */
@@ -213,6 +213,7 @@ function settle(state: StoreState): void {
             saved: state.saved,
             checkedAt: state.checkedAt,
             problem,
+            readable: state.readable,
           }
         : { kind: 'unreadable', repository, why: read.why },
     );

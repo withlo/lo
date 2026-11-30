@@ -49,6 +49,7 @@ const READ: RepoTerms = {
   saved: false,
   checkedAt: 0,
   problem: null,
+  readable: true,
 };
 
 /** Whether the glossary holds the term `key` names, with `terms`, in an overview of `subject`. */

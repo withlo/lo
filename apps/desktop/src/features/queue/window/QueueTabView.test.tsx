@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
+import { explain } from '../../../window/explain.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -102,6 +103,7 @@ function stateOf(read: QueueRead, extra: Partial<QueueState> = {}): QueueState {
       { name: 'e4/queued', count: 3 },
       { name: 'merge/4/base', count: null },
     ],
+    branchesKnown: true,
     read,
     readAt: Date.now(),
     failure: null,
@@ -410,6 +412,60 @@ describe('a merge queue’s tab', () => {
     const details = document.body.querySelector('[role="dialog"]');
     expect(details?.textContent).toContain('rozed-bot is signed out.');
     expect(buttonOf(details, 'Sign in again')).toBeDefined();
+  });
+
+  it('says why GitHub gave no answer by its cause, where main has no words for it', async () => {
+    const failure = {
+      message: 'net::ERR_CERT_AUTHORITY_INVALID',
+      cause: { kind: 'certificate' },
+      retryAt: Date.now() + 40_000,
+    } as const;
+    act(() => showQueue(stateOf(QUEUE, { failure })));
+    const host = render();
+    act(() => host.querySelector<HTMLElement>('header button[aria-haspopup="dialog"]')?.click());
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+      `${explain({ kind: 'certificate' })} Retrying in 40 s`,
+    );
+    act(() => showQueue(stateOf({ kind: 'reading' }, { readAt: null, failure })));
+    expect(host.querySelector('[data-lo-page-body] [role="alert"]')?.textContent).toContain(
+      `${explain({ kind: 'certificate' })} Retrying in 40 s`,
+    );
+  });
+
+  it('holds the switch’s row until its branches are known, and moves nothing it drew as they come or go', () => {
+    const one = [{ name: 'e4/queued', count: 3 }];
+    const two = [...one, { name: 'main', count: 1 }];
+    const host = render();
+    // The row: there with the switch, or held for it, or not there.
+    const row = () => {
+      const head = host.querySelector('header');
+      if (head?.querySelector('[role="tablist"]')) return 'switch';
+      return head?.querySelector('[data-lo-page-tools]') ? 'held' : 'none';
+    };
+    const show = (read: QueueRead, branches: typeof one, branchesKnown: boolean) =>
+      act(() => showQueue(stateOf(read, { branches, branchesKnown, readAt: null })));
+    expect(row()).toBe('held');
+    // Known to be one before anything is read: no row, then nor with what's read.
+    show({ kind: 'reading' }, one, false);
+    expect(row()).toBe('held');
+    show({ kind: 'reading' }, one, true);
+    expect(row()).toBe('none');
+    show(QUEUE, one, true);
+    expect(row()).toBe('none');
+    // Others come by themselves: the table stays where it is.
+    show(QUEUE, two, true);
+    expect(row()).toBe('none');
+    // Read again from nothing, not known till after it's read: held, and the switch comes in it.
+    show({ kind: 'reading' }, one, false);
+    show(QUEUE, one, false);
+    expect(row()).toBe('held');
+    show(QUEUE, two, true);
+    expect(row()).toBe('switch');
+    // Those others go: the row stays.
+    show(QUEUE, one, true);
+    expect(row()).toBe('held');
+    show({ kind: 'none' }, one, true);
+    expect(row()).toBe('none');
   });
 
   it('cuts a long branch in its middle, in its facts and in the switch, which still name it whole', () => {

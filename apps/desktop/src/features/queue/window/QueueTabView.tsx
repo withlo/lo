@@ -27,6 +27,7 @@ import {
   Spinner,
   StatusBar,
   StatusKeys,
+  Swap,
   Tooltip,
   type HeaderConnection,
   type ProblemAction,
@@ -40,7 +41,7 @@ import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
-import { offlineLabel } from '../../../window/explain.ts';
+import { explain, offlineLabel } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import { useTabState, withoutBidi } from '../../tab/window/shared.ts';
@@ -233,6 +234,12 @@ function container(): HTMLElement | null {
 /** Why a queue can't be checked, as main says it. */
 type Failure = NonNullable<QueueState['failure']>;
 
+/** Why the queue couldn't be checked: why GitHub gave no answer, or what main said of any other cause. */
+function whyOf({ cause, reason }: Failure): string | undefined {
+  const why = (cause && explain(cause)) ?? reason;
+  return why && withoutBidi(why);
+}
+
 /**
  * Why the queue can't be checked now, as the error's shape says it: its cause, and when it's read
  * again, with GitHub's own words behind Details: the whole `view` when there's no queue to draw, or
@@ -258,15 +265,14 @@ function Failed({
       />
     );
   }
-  const { reason, retryAt, message } = failure;
+  const { retryAt, message } = failure;
+  const why = whyOf(failure);
   return (
     <Problem
       layout={layout}
       title="Can’t check the merge queue"
       reason={
-        reason === undefined && retryAt === null ? undefined : (
-          <Retrying why={reason && withoutBidi(reason)} at={retryAt} />
-        )
+        why === undefined && retryAt === null ? undefined : <Retrying why={why} at={retryAt} />
       }
       details={message}
       action={tryNow}
@@ -279,7 +285,7 @@ function Offline({ state, failure }: { state: QueueState; failure: Failure }) {
   const tryNow = useTryNow(state.id);
   return (
     <ConnectionDetails
-      reason={<Retrying why={failure.reason && withoutBidi(failure.reason)} at={failure.retryAt} />}
+      reason={<Retrying why={whyOf(failure)} at={failure.retryAt} />}
       action={tryNow}
       details={failure.message}
     />
@@ -392,6 +398,18 @@ function QueueFacts({ tab, state }: { tab: QueueTab; state: QueueState | undefin
       {settings !== undefined && ` · ${settings}`}
     </>
   );
+}
+
+/**
+ * Whether the head has the branch switch's row now, where the body shows `shows`, `waiting` or not.
+ * While what's read is on screen the row stays as it was, there or not, so a switch that comes by
+ * itself, or goes, moves none of it: it's `wanted` as the body next shows something else.
+ */
+function useSwitchRow(shows: string, waiting: boolean, wanted: boolean): boolean {
+  const [held, hold] = useState({ shows, row: wanted });
+  const row = waiting || shows !== held.shows ? wanted : held.row;
+  if (shows !== held.shows || row !== held.row) hold({ shows, row });
+  return row;
 }
 
 /** The switch of the branches whose queues the tab can show, each with how many it holds. */
@@ -543,7 +561,15 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
   const reading = read === undefined || read.kind === 'reading';
   // Nothing read yet, and nothing failed: the body waits.
   const waiting = reading && !failure;
+  const shows = waiting ? 'reading' : reading ? 'failed' : read.kind;
   const branches = state?.branches ?? [];
+  const switched = branches.length > 1;
+  // The switch's row is there, empty, until it's known whether there's one to draw.
+  const switchRow = useSwitchRow(
+    `${tab.branch} ${shows}`,
+    waiting,
+    switched || !state?.branchesKnown,
+  );
   // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
   // where it's anything else: neither, while the body is that problem.
   const failed = reading ? undefined : failure;
@@ -574,8 +600,14 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
           </span>
         }
         facts={<QueueFacts tab={tab} state={state} />}
-        tools={branches.length > 1 ? <Branches tab={tab} branches={branches} /> : undefined}
-        shows={waiting ? 'reading' : reading ? 'failed' : read.kind}
+        tools={
+          switchRow ? (
+            <Swap id={switched ? 'switch' : 'none'} className="flex flex-none items-center">
+              {switched && <Branches tab={tab} branches={branches} />}
+            </Swap>
+          ) : undefined
+        }
+        shows={shows}
         waiting={waiting}
         fills={!waiting && (reading || read.kind === 'none')}
       >

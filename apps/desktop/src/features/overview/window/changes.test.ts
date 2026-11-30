@@ -128,6 +128,7 @@ function given(locked: boolean, suggestions = locked, definition = OURS, tab = T
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
   });
 }
 
@@ -198,6 +199,7 @@ beforeEach(() => {
     saved: false,
     checkedAt: 1,
     problem: null,
+    readable: true,
     push: true,
   });
   answer = () => Promise.resolve({ kind: 'saved' });

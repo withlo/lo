@@ -74,7 +74,7 @@ export function Page({
           {tools !== undefined && (
             // What doesn't fit scrolls sideways in its row, so the head never does. The row's room
             // clears a ring at its edges.
-            <div className="-mx-4 mt-12 -mb-4 scroll-quiet p-4">
+            <div data-lo-page-tools="" className="-mx-4 mt-12 -mb-4 scroll-quiet p-4">
               <div className="flex h-control-h min-w-0 items-center gap-8">{tools}</div>
             </div>
           )}

@@ -104,9 +104,8 @@ export type OverviewCommit = z.output<typeof overviewCommit>;
  * organization, `org`, blocks the account until it's authorized for single sign-on (`sso`) or
  * until the organization approves Lo (`approval`), with GitHub's links to fix that; GitHub gave no
  * answer, for `cause`, such as no connection or no answer in time; or anything else GitHub
- * answered, or sent, such as a file that isn't the one its ID names, with its `cause` where it
- * tells one: an error of GitHub's own (`github`), or that what was asked for doesn't exist or can't
- * be seen (`hidden`). A `message` is what GitHub or the system said, as it said it, for Details.
+ * answered, or sent, such as a file that isn't the one its ID names. A `message` is what GitHub or
+ * the system said, as it said it, for Details.
  */
 export const problem = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('signedOut'), login, retryAt: time }),
@@ -120,12 +119,7 @@ export const problem = z.discriminatedUnion('kind', [
     retryAt: time,
   }),
   z.strictObject({ kind: z.literal('offline'), cause, message: z.string(), retryAt: time }),
-  z.strictObject({
-    kind: z.literal('failed'),
-    cause: cause.optional(),
-    message: z.string(),
-    retryAt: time,
-  }),
+  z.strictObject({ kind: z.literal('failed'), message: z.string(), retryAt: time }),
 ]);
 export type Problem = z.output<typeof problem>;
 
@@ -216,6 +210,9 @@ export type StoreFound = z.output<typeof storeFound>;
  * - `saved`: whether that's what main kept from an earlier read, and GitHub hasn't said since;
  * - `checkedAt`: when GitHub last said what the ref holds, or null if it hasn't since Lo started;
  * - `problem`: why the last read failed, or the overview's read they go with, until one succeeds;
+ * - `readable`: whether the tab's account may read them, as GitHub last answered it: from a read of
+ *   its own that went through until one is refused, not while one is, and null until either. GitHub
+ *   giving no answer, an error of its own or its rate limit says nothing of it;
  * - `push`: whether the tab's account may change them, which takes push access to the repository:
  *   null until main has asked GitHub, which it does as it reads a commit of them, and without an
  *   account.
@@ -232,6 +229,7 @@ export const storeState = z.strictObject({
   saved: z.boolean(),
   checkedAt: time.nullable(),
   problem: problem.nullable(),
+  readable: z.boolean().nullable(),
   push: z.boolean().nullable(),
 });
 export type StoreState = z.output<typeof storeState>;

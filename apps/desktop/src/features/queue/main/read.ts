@@ -258,24 +258,38 @@ export function countOf(view: QueueView): number | null {
   return view.queue.total;
 }
 
+/** The branches of a repository that have a merge queue, and its default branch. */
+export interface Queued {
+  readonly branches: readonly string[];
+  readonly defaultBranch: string | undefined;
+}
+
+/**
+ * The bases of the repository's open pull requests, `list`, that a ruleset of `rules` gives a merge
+ * queue, as far as the rulesets Lo has read say: nothing until both are read.
+ */
+export function queuedIn(
+  list: OpenPullRequestList | undefined,
+  rules: TrunkRuleList | undefined,
+): Queued | undefined {
+  if (list === undefined || rules === undefined) return undefined;
+  const { defaultBranch } = list;
+  const bases = list.pullRequests.map((pull) => pull.baseRefName);
+  return { branches: queueBranches(rules, bases, defaultBranch).queued, defaultBranch };
+}
+
 /**
  * The branches a merge queue's tab can switch between, in order: the repository's default branch
  * first, then by name. They're the branch it shows, those it showed before (the one `gq` opened it
- * at among them, a pull request's base), and the bases of the repository's open pull requests that
- * a ruleset gives a merge queue, as far as the rulesets Lo has read say.
+ * at among them, a pull request's base), and those `queued`, once they're known.
  */
 export function switchBranches(
   shown: string,
   before: readonly string[],
-  list: OpenPullRequestList | undefined,
-  rules: TrunkRuleList | undefined,
+  queued: Queued | undefined,
 ): string[] {
-  const found = new Set([shown, ...before]);
-  if (list !== undefined && rules !== undefined) {
-    const bases = list.pullRequests.map((pull) => pull.baseRefName);
-    for (const branch of queueBranches(rules, bases, list.defaultBranch).queued) found.add(branch);
-  }
-  const first = list?.defaultBranch;
+  const found = new Set([shown, ...before, ...(queued?.branches ?? [])]);
+  const first = queued?.defaultBranch;
   return [...found].toSorted((a, b) => {
     if (a === first || b === first) return a === first ? (b === first ? 0 : -1) : 1;
     return a < b ? -1 : a > b ? 1 : 0;

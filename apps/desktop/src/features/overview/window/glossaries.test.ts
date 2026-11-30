@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { readTerms } from '../background/index.ts';
+import type { Problem } from '../contract.ts';
 import {
   cursorIn,
   failureOf,
@@ -102,57 +103,46 @@ describe('what a glossary’s tab lists', () => {
 });
 
 describe('a copy kept from before', () => {
-  it('is listed offline, and not where the last read failed for what the account can read, which says why', () => {
-    const read = {
-      kind: 'read',
-      repository: { owner: 'rozed-dev', name: 'e2e' },
-      terms: terms(),
-      saved: true,
-      checkedAt: 1,
-      problem: null,
-    } as const;
+  const read = {
+    kind: 'read',
+    repository: { owner: 'rozed-dev', name: 'e2e' },
+    terms: terms(),
+    saved: true,
+    checkedAt: null,
+    readable: null,
+    problem: null,
+  } as const;
+  const offline: Problem = {
+    kind: 'offline',
+    cause: { kind: 'offline' },
+    message: 'down',
+    retryAt: 5,
+  };
+  const passing: readonly Problem[] = [
+    { kind: 'failed', message: 'HTTP 502', retryAt: 5 },
+    { kind: 'rateLimited', secondary: false, retryAt: 5 },
+  ];
+
+  it('is listed until it’s checked, and offline, and not where the check failed for anything else, which says why', () => {
     expect(listable(read)).toBe(read.terms);
     expect(failureOf(read)).toBeUndefined();
-    const offline = {
-      ...read,
-      problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },
-    } as const;
-    expect(listable(offline)).toBe(read.terms);
-    expect(failureOf(offline)).toBeUndefined();
-    const problem = {
-      kind: 'failed',
-      cause: { kind: 'hidden', login: 'rozed-bot' },
-      message: 'Not Found',
-      retryAt: 5,
-    } as const;
-    const failed = { ...read, problem };
-    expect(listable(failed)).toBeUndefined();
-    expect(failureOf(failed)).toEqual({ kind: 'problem', problem });
-    const signedOut = {
-      ...read,
-      problem: { kind: 'signedOut', login: 'rozed-bot', retryAt: 5 },
-    } as const;
-    expect(listable(signedOut)).toBeUndefined();
+    expect(listable({ ...read, problem: offline })).toBe(read.terms);
+    expect(failureOf({ ...read, problem: offline })).toBeUndefined();
+    for (const problem of passing) {
+      // Not heard to be the account's: it may be another's.
+      expect(listable({ ...read, problem })).toBeUndefined();
+      expect(failureOf({ ...read, problem })).toEqual({ kind: 'problem', problem });
+    }
   });
 
-  it('is listed through an error of GitHub’s own and the rate limit, once GitHub has listed it to the account', () => {
-    const read = {
-      kind: 'read',
-      repository: { owner: 'rozed-dev', name: 'e2e' },
-      terms: terms(),
-      saved: false,
-      checkedAt: 1,
-    } as const;
-    for (const problem of [
-      { kind: 'failed', cause: { kind: 'github' }, message: 'HTTP 502', retryAt: 5 },
-      { kind: 'rateLimited', secondary: false, retryAt: 5 },
-    ] as const) {
-      expect(listable({ ...read, problem })).toBe(read.terms);
-      expect(failureOf({ ...read, problem })).toBeUndefined();
-      // Kept from before Lo started, it may be another account's.
-      const kept = { ...read, problem, saved: true, checkedAt: null };
-      expect(listable(kept)).toBeUndefined();
-      expect(failureOf(kept)).toEqual({ kind: 'problem', problem });
+  it('is listed through a failed check once GitHub gives it to the account, and not once it refuses, whatever failed since', () => {
+    for (const problem of [offline, ...passing]) {
+      const given = { ...read, saved: false, checkedAt: 1, readable: true, problem };
+      expect(listable(given)).toBe(read.terms);
+      expect(failureOf(given)).toBeUndefined();
+      const refused = { ...given, readable: false };
+      expect(listable(refused)).toBeUndefined();
+      expect(failureOf(refused)).toEqual({ kind: 'problem', problem });
     }
   });
 });

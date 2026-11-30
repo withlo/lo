@@ -73,17 +73,22 @@ export function problemOf(
         wait,
       };
     }
-    const login = acting.kind === 'account' ? acting.login : undefined;
-    const cause = githubCause(causeOf(error, { login, owner }));
-    const message = github.said();
     if (detail.kind === 'network' || detail.kind === 'tokenUnavailable') {
-      return { problem: { kind: 'offline', cause, message, retryAt }, wait };
+      const login = acting.kind === 'account' ? acting.login : undefined;
+      const cause = githubCause(causeOf(error, { login, owner }));
+      return { problem: { kind: 'offline', cause, message: github.said(), retryAt }, wait };
     }
-    // Anything else GitHub refuses, as a repository it has taken down, may be what the account can
-    // no longer read, so it isn't an error of GitHub's own.
-    const refused = detail.kind === 'api' && detail.status < 500;
-    const failed = { kind: 'failed', message, retryAt } as const;
-    return { problem: refused ? failed : { ...failed, cause }, wait };
   }
   return { problem: { kind: 'failed', message: saidBy(error), retryAt }, wait };
+}
+
+/**
+ * Whether `problem`, as {@link problemOf} sorted `error`, says nothing of what the account may read:
+ * GitHub gave no answer, its rate limit, or an error of its own. Anything else may: a refusal, what
+ * GitHub says isn't there, or an answer that isn't what was asked for.
+ */
+export function saysNothing(problem: Problem, error?: unknown): boolean {
+  if (problem.kind === 'offline' || problem.kind === 'rateLimited') return true;
+  const detail = githubErrorIn(error)?.detail;
+  return problem.kind === 'failed' && detail?.kind === 'api' && detail.status >= 500;
 }

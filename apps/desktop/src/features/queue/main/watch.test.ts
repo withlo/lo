@@ -60,8 +60,16 @@ function waitingOf(branch: string): QueueWaiting {
 }
 
 /** A source that answers at once, counting what it's asked, and fails while `failing` is set. */
-function fakeSource(options: { list?: OpenPullRequestList; rules?: TrunkRuleList } = {}) {
+function fakeSource(
+  options: { list?: OpenPullRequestList; rules?: TrunkRuleList; coming?: boolean } = {},
+) {
   const asked: string[] = [];
+  let repository: ReturnType<QueueSource['repository']> = {
+    list: options.list,
+    rules: options.rules,
+    coming: options.coming ?? false,
+  };
+  let heard: (() => void) | undefined;
   const state = {
     failing: false,
     error: new Error('GitHub couldn’t be reached.'),
@@ -82,9 +90,18 @@ function fakeSource(options: { list?: OpenPullRequestList; rules?: TrunkRuleList
       return waitingOf(branch);
     },
     removal: (number) => Promise.reject(new Error(`#${number} never left the queue.`)),
-    repository: () => ({ list: options.list, rules: options.rules }),
+    repository: () => ({ ...repository }),
+    follow(listener) {
+      heard = listener;
+      return () => (heard = undefined);
+    },
   };
-  return { source, asked, state };
+  /** The account's poller has `now` of the repository, and says so. */
+  const has = (now: typeof repository) => {
+    repository = now;
+    heard?.();
+  };
+  return { source, asked, state, has, followed: () => heard !== undefined };
 }
 
 /** A repository whose open pull request into release/2.8 has a merge queue, as main does. */
@@ -104,6 +121,11 @@ const WITH_RELEASE = {
     leftOut: false,
   },
 } satisfies { list: OpenPullRequestList; rules: TrunkRuleList };
+
+/** The branches `state` offers, and whether they're all known. */
+function offered(state: QueueState | undefined) {
+  return { names: state?.branches.map(({ name }) => name), known: state?.branchesKnown };
+}
 
 function watchOf(source: QueueSource, branch = 'main') {
   const published: QueueState[] = [];
@@ -292,6 +314,36 @@ describe('a merge queue’s tab', () => {
     ]);
   });
 
+  it('says its branches are known once the poller has them, at once, and keeps them as it no longer does', async () => {
+    const { source, has, followed } = fakeSource({ coming: true });
+    const { watch, published } = watchOf(source);
+    expect(offered(watch.state())).toEqual({ names: ['main'], known: false });
+    watch.show();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = published.length;
+    has({ list: undefined, rules: WITH_RELEASE.rules, coming: true });
+    has({ ...WITH_RELEASE, coming: true });
+    // Told with no read of its own, once for what changed.
+    expect(published.slice(before).map(offered)).toEqual([
+      { names: ['main', 'release/2.8'], known: true },
+    ]);
+    // The account was removed, or the pull request's tab they were read for closed.
+    has({ list: undefined, rules: undefined, coming: false });
+    watch.hold('tess-okafor is signed out.');
+    expect(offered(published.at(-1))).toEqual({ names: ['main', 'release/2.8'], known: true });
+    watch.stop();
+    expect(followed()).toBe(false);
+  });
+
+  it('knows all the branches it will where nothing reads them', () => {
+    const { source, has } = fakeSource();
+    const { watch, published } = watchOf(source);
+    expect(watch.state().branchesKnown).toBe(true);
+    // As a pull request's tab of the repository opens.
+    has({ list: undefined, rules: undefined, coming: true });
+    expect(published.at(-1)?.branchesKnown).toBe(false);
+  });
+
   it('counts the other branches’ queues every 2 minutes', async () => {
     const { source, asked } = fakeSource(WITH_RELEASE);
     const { watch } = watchOf(source);
@@ -470,7 +522,8 @@ function leavingSource(
       asked.push(`removal ${number}`);
       return removals(number);
     },
-    repository: () => ({ list: undefined, rules: undefined }),
+    repository: () => ({ list: undefined, rules: undefined, coming: false }),
+    follow: () => () => {},
   };
   return { source, asked };
 }
