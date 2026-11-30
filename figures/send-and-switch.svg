@@ -1,0 +1,76 @@
+<svg viewBox="0 0 860 262" xmlns="http://www.w3.org/2000/svg">
+  <text x="2" y="16" fill="var(--fig-ink)" font-size="13" font-weight="600">A send</text>
+  <g>
+    <rect x="1" y="26" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="12" y="50" fill="var(--fig-ink)" font-size="13">Window names</text>
+    <text x="12" y="69" fill="var(--fig-ink)" font-size="13">the account</text>
+  </g>
+  <g id="tab-sends">
+    <rect x="147" y="26" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="158" y="50" fill="var(--fig-ink)" font-size="13">Tab acts as it?</text>
+    <text x="158" y="69" fill="var(--fig-blue)" font-size="11" font-family="monospace">TabSends.begin</text>
+  </g>
+  <g id="began">
+    <rect x="293" y="26" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="304" y="50" fill="var(--fig-ink)" font-size="13">Under way</text>
+    <text x="304" y="69" fill="var(--fig-blue)" font-size="11" font-family="monospace">Sends.begin</text>
+  </g>
+  <g>
+    <rect x="439" y="26" width="128" height="56" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="450" y="50" fill="var(--fig-ink)" font-size="13">Waits its turn</text>
+    <text x="450" y="69" fill="var(--fig-muted)" font-size="12">account’s queue</text>
+  </g>
+  <g id="check">
+    <rect x="585" y="26" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="596" y="50" fill="var(--fig-ink)" font-size="13">Asked again</text>
+    <text x="596" y="69" fill="var(--fig-blue)" font-size="11" font-family="monospace">Sends.check</text>
+  </g>
+  <g>
+    <rect x="731" y="26" width="128" height="56" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="742" y="50" fill="var(--fig-ink)" font-size="13">GitHub</text>
+    <text x="742" y="69" fill="var(--fig-muted)" font-size="12">gets the write</text>
+  </g>
+  <path d="M131 54h10M277 54h10M423 54h10M569 54h10M715 54h10" stroke="var(--fig-muted)" stroke-width="1.5" fill="none"/>
+  <path d="M146 54l-6-4v8zM292 54l-6-4v8zM438 54l-6-4v8zM584 54l-6-4v8zM730 54l-6-4v8z" fill="var(--fig-muted)"/>
+
+  <path d="M312 84L222 176" stroke="var(--fig-red)" stroke-width="1.5" fill="none"/>
+  <path d="M217 181l2.500-10 6.500 6z" fill="var(--fig-red)"/>
+  <text x="148" y="126" fill="var(--fig-red)" font-size="12">refuses a switch</text>
+
+  <path d="M372 182V92" stroke="var(--fig-red)" stroke-width="1.5" fill="none"/>
+  <path d="M372 84l-4.500 9h9z" fill="var(--fig-red)"/>
+  <text x="382" y="137" fill="var(--fig-red)" font-size="12">refuses new sends</text>
+
+  <g id="repo-as">
+    <rect x="1" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="12" y="208" fill="var(--fig-ink)" font-size="13">GitHub is asked</text>
+    <text x="12" y="227" fill="var(--fig-blue)" font-size="11" font-family="monospace">repoAs</text>
+  </g>
+  <g id="under-way">
+    <rect x="147" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="158" y="208" fill="var(--fig-ink)" font-size="13">Any under way?</text>
+    <text x="158" y="227" fill="var(--fig-blue)" font-size="11" font-family="monospace">Sends.underWay</text>
+  </g>
+  <g id="pause">
+    <rect x="293" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="304" y="208" fill="var(--fig-ink)" font-size="13">Pause</text>
+    <text x="304" y="227" fill="var(--fig-blue)" font-size="11" font-family="monospace">Sends.pause</text>
+  </g>
+  <g>
+    <rect x="439" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="450" y="208" fill="var(--fig-ink)" font-size="13">Remembered</text>
+    <text x="450" y="227" fill="var(--fig-blue)" font-size="12">for the repo</text>
+  </g>
+  <g id="act-as">
+    <rect x="585" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="596" y="208" fill="var(--fig-ink)" font-size="13">Every tab changes</text>
+    <text x="596" y="227" fill="var(--fig-blue)" font-size="11" font-family="monospace">actAs</text>
+  </g>
+  <g>
+    <rect x="731" y="184" width="128" height="56" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="742" y="208" fill="var(--fig-ink)" font-size="13">Pause ends</text>
+  </g>
+  <path d="M131 212h10M277 212h10M423 212h10M569 212h10M715 212h10" stroke="var(--fig-muted)" stroke-width="1.5" fill="none"/>
+  <path d="M146 212l-6-4v8zM292 212l-6-4v8zM438 212l-6-4v8zM584 212l-6-4v8zM730 212l-6-4v8z" fill="var(--fig-muted)"/>
+  <text x="2" y="258" fill="var(--fig-ink)" font-size="13" font-weight="600">A switch</text>
+</svg>
