@@ -97,25 +97,32 @@ export function withDefinition(store: Store, key: string, next: StoreDefinition)
 }
 
 /**
- * `store` with `suggestion` first among the suggestions of the term `key`, of which it keeps the
- * newest {@link STORE_LIMITS.suggestions}. Throws when there's no such term.
+ * `store` with `suggestion` first among the suggestions of the term `key`. Past the
+ * {@link STORE_LIMITS.suggestions} it holds, the oldest an agent wrote goes, never one a person did.
+ * Undefined, for it to wait, when there's no room so, or when the term has one from the same pull
+ * request and time, which name a suggestion. Throws when there's no such term.
  */
-export function withSuggestion(store: Store, key: string, suggestion: Suggestion): Store {
+export function withSuggestion(
+  store: Store,
+  key: string,
+  { definition, written, by, from, at }: Suggestion,
+): Store | undefined {
   const current = termOf(store, key);
+  if (current.suggestions.some((each) => each.from === from && each.at === at)) return undefined;
+  let suggestions = [{ definition, written, by, from, at }, ...current.suggestions];
+  if (suggestions.length > STORE_LIMITS.suggestions) {
+    const oldest = suggestions.findLastIndex((each) => each.written === 'agent');
+    // Itself, or none.
+    if (oldest <= 0) return undefined;
+    suggestions = suggestions.toSpliced(oldest, 1);
+  }
+  return withSuggestions(store, key, suggestions);
+}
+
+/** `store` with `suggestions` as those of the term `key`. */
+function withSuggestions(store: Store, key: string, suggestions: Suggestion[]): Store {
   const terms = new Map(store.terms);
-  terms.set(key, {
-    ...current,
-    suggestions: [
-      {
-        definition: suggestion.definition,
-        written: suggestion.written,
-        by: suggestion.by,
-        from: suggestion.from,
-        at: suggestion.at,
-      },
-      ...current.suggestions,
-    ].slice(0, STORE_LIMITS.suggestions),
-  });
+  terms.set(key, { ...termOf(store, key), suggestions });
   return { ...store, terms };
 }
 
@@ -155,10 +162,11 @@ export type Added = {
   | {
       /**
        * The store has it, by `of`, its term's name, with another definition, so its own is
-       * suggested.
+       * suggested, in place of what the pull request's overview suggested when it `replaces` that.
        */
       kind: 'suggested';
       of: string;
+      replaces: boolean;
     }
   | {
       /** The store has it, by `of`, with this definition: nothing changes. */
@@ -167,22 +175,25 @@ export type Added = {
     }
   | {
       /**
-       * The store has it, by `of`, with another definition, and the pull request suggests one for
-       * it already, another waiting term's, so this one is dropped.
+       * The store has it, by `of`, with another definition, and that term can't take its own as a
+       * suggestion until some of those it has are settled, so it waits on.
        */
-      kind: 'dropped';
+      kind: 'waits';
       of: string;
     }
 );
 
 /**
- * `store` with the terms waiting for pull request `pr` added to its own, and none of them waiting
- * any more, as its merge leaves them, and what each came to. A term the store has by then, by its
- * name or as another's other form, with another definition becomes a suggestion for that term.
+ * `store` with the terms waiting for pull request `pr` added to its own, and waiting no more, as its
+ * merge leaves them, and what each came to. A term the store has by then, by its name or as
+ * another's other form, with another definition becomes a suggestion for that term, in place of one
+ * from the pull request's overview: a person's comes first. Nothing a person wrote is lost: what
+ * can't be suggested yet waits on. The store itself when nothing in it changes.
  */
 export function addWaiting(store: Store, pr: number): { store: Store; added: Added[] } {
   let next = withoutWaiting(store, pr);
   const added: Added[] = [];
+  const left = new Map<string, WaitingTerm>();
   for (const waiting of store.waiting.get(pr)?.values() ?? []) {
     const { key, term: name, definition, written, by, at } = waiting;
     const given = { definition, written, by, from: pr, at };
@@ -198,13 +209,23 @@ export function addWaiting(store: Store, pr: number): { store: Store; added: Add
     const of = current.term;
     if (sameDefinition(current.definition, definition)) {
       added.push({ name, kind: 'same', of });
-    } else if (current.suggestions.some(({ from }) => from === pr)) {
-      added.push({ name, kind: 'dropped', of });
     } else {
-      next = withSuggestion(next, owner, given);
-      added.push({ name, kind: 'suggested', of });
+      const others = current.suggestions.filter(
+        (each) => each.from !== pr || each.written !== 'agent',
+      );
+      const replaces = others.length < current.suggestions.length;
+      const suggesting = withSuggestion(withSuggestions(next, owner, others), owner, given);
+      if (suggesting) {
+        next = suggesting;
+        added.push({ name, kind: 'suggested', of, replaces });
+      } else {
+        left.set(key, waiting);
+        added.push({ name, kind: 'waits', of });
+      }
     }
   }
+  if (left.size === added.length) return { store, added };
+  if (left.size > 0) next = { ...next, waiting: new Map(next.waiting).set(pr, left) };
   return { store: next, added };
 }
 

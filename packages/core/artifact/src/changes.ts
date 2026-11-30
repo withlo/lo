@@ -6,7 +6,10 @@
 import { sameDefinition, termOf, withDefinition } from './edits.ts';
 import type { Account, Store, StoreTerm } from './store.ts';
 
-/** A suggestion, named by the pull request that offered it, which offers one at most, and when. */
+/**
+ * A suggestion, named by the pull request that offered it, and when. A pull request offers one from
+ * its overview at most, and one for each term people added to wait for it, never two at one time.
+ */
 export interface SuggestionName {
   readonly from: number;
   readonly at: string;

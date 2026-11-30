@@ -50,6 +50,17 @@ describe('the workflow', () => {
     );
   });
 
+  test('leaves a fork no way to take the time the definitions need', () => {
+    const [job] = /^ {4}timeout-minutes: (\d+)$/m.exec(SOURCE)!.slice(1).map(Number);
+    const [keep, fold] = SOURCE.split(/^ {6}- name: /m).slice(1);
+    const [step] = /^ {8}timeout-minutes: (\d+)$/m.exec(keep!)!.slice(1).map(Number);
+    expect(keep).toContain(' keep --pr ');
+    expect(job! - step!).toBeGreaterThanOrEqual(5);
+    // A step past its time fails, and the job isn't cancelled, so the next one runs.
+    expect(fold).toContain(' fold --pr ');
+    expect(fold).toContain('if:\n          ${{ !cancelled() && (');
+  });
+
   test('gives its token only what it needs: refs, and reading pull requests', () => {
     expect(SOURCE).toMatch(/^permissions:\n {2}contents: write\n {2}pull-requests: read\n\n/m);
     expect(SOURCE.match(/permissions:/g)).toHaveLength(1);

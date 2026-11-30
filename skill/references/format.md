@@ -435,8 +435,8 @@ case, with each run of white space as one space. Each term holds:
   it, or `"lo"`, saved in Lo.
 - **`at`:** when, in UTC, to the second or finer: `"2026-11-27T10:30:00Z"`.
 - **`suggestions`:** the changes merged pull requests suggested, newest first, each with its
-  `definition`, `written`, `by`, `from` (a pull request, which suggests one at most) and `at`.
-  Optional. One that leaves out `written`, as earlier versions did, is an agent's.
+  `definition`, `written`, `by`, `from` (a pull request) and `at`. Its `from` and `at` together name
+  it. Optional. One that leaves out `written`, as earlier versions did, is an agent's.
 - **`changes`:** its earlier definitions, newest first, each with its `definition`, `written`, `by`,
   `from` and `at`. Optional. Older ones are in the ref's history.
 
@@ -477,10 +477,11 @@ from the pull request, with the time they were added, and wait no more:
 
 - **A term the definitions don't have** is added, without any of its aliases that names another.
 - **A term they have by then,** under its name or an alias, with another definition, becomes a
-  suggestion on that term. When two that waited name one term, the second is dropped.
+  suggestion on that term. Only its definition does: its aliases aren't kept. Each of several that
+  name one term becomes one, in place of any the pull request's overview made.
 - **A definition they hold already,** but for runs of spaces, changes nothing.
 
-When it **closed without merging,** the terms that wait for it are dropped.
+When it **closed without merging,** and still is, the terms that wait for it are dropped.
 
 Then, when it merged, the workflow reads its overview from the base repository's
 `refs/lo/pr/<number>`, else its fork's, else the base repository's copy of the fork's, and checks it
@@ -492,11 +493,16 @@ request: otherwise the suggestion is by the git name.
 
 - **A term the definitions don't have,** and **a definition they hold already,** but for runs of
   spaces, suggest nothing.
-- **A pull request suggests one change at most** to each term. One that waited for it comes first.
+- **An overview suggests one change at most** to each term, and none where a term that waited for
+  its pull request did.
 - **A pull request's overview is folded once.** When one of the last 1,000 commits of
   `refs/lo/terms` is the one that folded it, "Definitions from pull request #<number>", nothing is
   suggested again, even a suggestion dismissed since. Past those, a term the pull request changed or
   suggested a change to already is left as it is.
+
+A term past its most suggestions loses the oldest an agent wrote, never one a person did. When there
+is none, or the term has a suggestion with the same `from` and `at`, what waited waits on, until
+some are accepted or dismissed and the workflow runs again, and an overview's isn't suggested.
 
 Nothing else an overview holds changes the definitions. A fork may change its overview up to when
 it's read, and can still only suggest. A stack's overview isn't read.

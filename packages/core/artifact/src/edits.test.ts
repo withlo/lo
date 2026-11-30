@@ -48,6 +48,43 @@ function read(text: string): Store {
   return got.store;
 }
 
+/** `store` with `given` suggested for the term `key`, which takes it. */
+function suggested(store: Store, key: string, given: Suggestion): Store {
+  const next = withSuggestion(store, key, given);
+  if (!next) throw new Error(`${key} takes no suggestion.`);
+  return next;
+}
+
+/** `store` with as many suggestions on the term `key` as it may hold, each a person's. */
+function people(store: Store, key: string): Store {
+  let next = store;
+  for (let n = 1; n <= STORE_LIMITS.suggestions; n++) {
+    next = suggested(next, key, { ...suggestion(`${n}.`, 100 + n), written: 'human' });
+  }
+  return next;
+}
+
+/** What's suggested for the term `key`, newest first. */
+function offers(store: Store, key: string): string[] {
+  return store.terms.get(key)!.suggestions.map((each) => each.definition);
+}
+
+/** Two terms that wait, lease and rental. */
+const TWO: ReadonlyMap<string, WaitingTerm> = new Map(
+  ['lease', 'rental'].map((key, at) => [
+    key,
+    {
+      key,
+      term: key,
+      definition: `${key[0]!.toUpperCase()}.`,
+      aliases: [],
+      written: 'human',
+      by: { login: 'mona' },
+      at: `2026-11-28T10:00:0${at}Z`,
+    },
+  ]),
+);
+
 /**
  * A store of Bucket, with the alias "buckets", locked, with a suggestion and a change, and of Token,
  * and of Lease, waiting for #7.
@@ -285,7 +322,7 @@ describe('changing the store', () => {
 
     let offering = read(FULL);
     for (let n = 1; n <= STORE_LIMITS.suggestions + 5; n++) {
-      offering = withSuggestion(offering, 'bucket', suggestion(`${n}.`, n));
+      offering = suggested(offering, 'bucket', suggestion(`${n}.`, n));
     }
     const { suggestions } = offering.terms.get('bucket')!;
     expect(suggestions).toHaveLength(STORE_LIMITS.suggestions);
@@ -320,8 +357,28 @@ describe('changing the store', () => {
     expect(removeTerm(store, 'bucket', fewer)).toEqual({ kind: 'changed', term: bucket });
   });
 
+  test('drops an agent’s suggestions past the most, oldest first, and never a person’s', () => {
+    const full = people(withTerm(emptyStore(), 'bucket', definition('B.')), 'bucket');
+    expect(withSuggestion(full, 'bucket', suggestion('An agent’s.', 6))).toBeUndefined();
+    const { suggestions } = full.terms.get('bucket')!;
+    const agents = suggestions.map((each, at) =>
+      at === 10 || at === 20 ? { ...each, written: 'agent' as const } : each,
+    );
+    const term = { ...full.terms.get('bucket')!, suggestions: agents };
+    const room = { ...full, terms: new Map([['bucket', term]]) };
+    const next = suggested(room, 'bucket', { ...suggestion('New.', 6), written: 'human' });
+    expect(offers(next, 'bucket')).toEqual(['New.', ...offers(room, 'bucket').toSpliced(20, 1)]);
+  });
+
+  test('refuses a suggestion of the same pull request and time as another', () => {
+    const store = suggested(read(FULL), 'token', suggestion('S.', 6));
+    expect(withSuggestion(store, 'token', suggestion('Another.', 6))).toBeUndefined();
+    const later = { ...suggestion('Another.', 6), at: LATER };
+    expect(offers(suggested(store, 'token', later), 'token')).toEqual(['Another.', 'S.']);
+  });
+
   test('suggests a change to any term, and refuses one the store doesn’t have', () => {
-    const store = withSuggestion(read(FULL), 'token', suggestion('S.', 6));
+    const store = suggested(read(FULL), 'token', suggestion('S.', 6));
     expect(store.terms.get('token')).toMatchObject({
       definition: 'What a request spends.',
       suggestions: [{ definition: 'S.', from: 6 }],
@@ -372,7 +429,7 @@ describe('terms waiting for a pull request', () => {
     for (const next of [
       withTerm(store, 'Tenant', definition('T.')),
       withDefinition(store, 'token', definition('New.', 5)),
-      withSuggestion(store, 'token', suggestion('S.', 6)),
+      suggested(store, 'token', suggestion('S.', 6)),
       withoutLocks(store),
     ]) {
       expect(next.waiting).toEqual(store.waiting);
@@ -382,7 +439,7 @@ describe('terms waiting for a pull request', () => {
   test('become suggestions where the store has them by then with another definition, under any name', () => {
     const has = withTerm(read(FULL), 'lease', definition('Something else.'));
     const { store, added } = addWaiting(has, 7);
-    expect(added).toEqual([{ name: 'Lease', kind: 'suggested', of: 'lease' }]);
+    expect(added).toEqual([{ name: 'Lease', kind: 'suggested', of: 'lease', replaces: false }]);
     expect(store.terms.get('lease')).toMatchObject({
       definition: 'Something else.',
       aliases: [],
@@ -401,7 +458,9 @@ describe('terms waiting for a pull request', () => {
 
     const named = withTerm(read(FULL), 'hold', definition('A hold.'), ['lease']);
     const other = addWaiting(named, 7);
-    expect(other.added).toEqual([{ name: 'Lease', kind: 'suggested', of: 'hold' }]);
+    expect(other.added).toEqual([
+      { name: 'Lease', kind: 'suggested', of: 'hold', replaces: false },
+    ]);
     expect(other.store.terms.get('hold')!.suggestions).toHaveLength(1);
   });
 
@@ -422,19 +481,60 @@ describe('terms waiting for a pull request', () => {
     expect(read(storeText(store))).toEqual(store);
   });
 
-  test('suggest one definition at most of each term', () => {
-    const has = withTerm(read(FULL), 'hold', definition('A hold.'), ['lease', 'rental']);
-    const lease = has.waiting.get(7)!.get('lease')!;
-    const held = new Map([
-      ['lease', lease],
-      ['rental', { ...lease, key: 'rental', term: 'rental', definition: 'R.', aliases: [] }],
-    ]);
-    const { store, added } = addWaiting({ ...has, waiting: new Map([[7, held]]) }, 7);
+  test('are each suggested where two name one term, in place of the overview’s', () => {
+    const has = suggested(
+      suggested(
+        withTerm(read(FULL), 'hold', definition('A hold.'), ['lease', 'rental']),
+        'hold',
+        suggestion('Another’s.', 6),
+      ),
+      'hold',
+      suggestion('The overview’s.', 7),
+    );
+    const { store, added } = addWaiting({ ...has, waiting: new Map([[7, TWO]]) }, 7);
     expect(added).toEqual([
-      { name: 'Lease', kind: 'suggested', of: 'hold' },
-      { name: 'rental', kind: 'dropped', of: 'hold' },
+      { name: 'lease', kind: 'suggested', of: 'hold', replaces: true },
+      { name: 'rental', kind: 'suggested', of: 'hold', replaces: false },
     ]);
-    expect(store.terms.get('hold')!.suggestions).toHaveLength(1);
+    expect(offers(store, 'hold')).toEqual(['R.', 'L.', 'Another’s.']);
+    expect(store.waiting.size).toBe(0);
+    expect(read(storeText(store))).toEqual(store);
+  });
+
+  test('wait on where a suggestion has their pull request and time, until it’s settled', () => {
+    const has = withTerm(read(FULL), 'hold', definition('A hold.'), ['lease', 'rental']);
+    const held = new Map([...TWO].map(([key, each]) => [key, { ...each, at: AT }]));
+    const first = addWaiting({ ...has, waiting: new Map([[7, held]]) }, 7);
+    expect(first.added.map(({ kind }) => kind)).toEqual(['suggested', 'waits']);
+    expect(offers(first.store, 'hold')).toEqual(['L.']);
+    expect([...first.store.waiting.get(7)!.keys()]).toEqual(['rental']);
+    // Nothing changes while it's there.
+    expect(addWaiting(first.store, 7).store).toBe(first.store);
+
+    const name = { from: 7, at: AT };
+    const settled = changeTerm(
+      first.store,
+      'hold',
+      { kind: 'dismiss', suggestion: name },
+      { login: 'mona' },
+      LATER,
+    );
+    const second = addWaiting(changed(settled), 7);
+    expect(offers(second.store, 'hold')).toEqual(['R.']);
+    expect(second.store.waiting.size).toBe(0);
+  });
+
+  test('wait on where people wrote every suggestion a term may hold', () => {
+    const most = { ...read(FULL), waiting: new Map([[7, TWO]]) };
+    const full = people(withTerm(most, 'lease', definition('A hold.')), 'lease');
+    const { store, added } = addWaiting(full, 7);
+    expect(added).toEqual([
+      { name: 'lease', kind: 'waits', of: 'lease' },
+      { name: 'rental', kind: 'added', without: [] },
+    ]);
+    expect([...store.waiting.get(7)!.keys()]).toEqual(['lease']);
+    expect(store.terms.get('lease')).toEqual(full.terms.get('lease'));
+    expect(read(storeText(store))).toEqual(store);
   });
 
   test('keep a person from adding more terms than the store holds', () => {
@@ -751,7 +851,7 @@ describe('changing a term in Lo', () => {
     const theirs: Suggestion = { ...offered(10, AT), written: 'human' };
     const accepted = changed(
       changeTerm(
-        withSuggestion(store, 'bucket', theirs),
+        suggested(store, 'bucket', theirs),
         'bucket',
         { kind: 'accept', suggestion: { from: 10, at: AT }, base: 'Tokens.' },
         ELLE,

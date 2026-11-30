@@ -56,6 +56,8 @@ jobs:
         if:
           github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name
           != github.repository
+        # A slow fork never takes the time the next step needs: what that adds first isn't the fork's.
+        timeout-minutes: 3
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash

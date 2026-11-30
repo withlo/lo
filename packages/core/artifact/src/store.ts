@@ -126,8 +126,9 @@ export type WaitingTerm = Pick<
 >;
 
 /**
- * A change a merged pull request suggested to a term: its overview's, or a person's definition that
- * waited for it. A pull request suggests one at most to each term.
+ * A change a merged pull request suggested to a term: its overview's, one at most, or a person's
+ * definition that waited for it. Where a person's did, the overview's isn't suggested. No two from
+ * one pull request are from the same time.
  */
 export interface Suggestion {
   definition: string;

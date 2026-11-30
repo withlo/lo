@@ -3,9 +3,10 @@
  * store at `refs/lo/terms`.
  *
  * When it merges, the terms people added that wait for it are added to the store. One the store has
- * by then, with another definition, becomes a suggestion for that term. When it closes without
- * merging, they're dropped. They're in the store, which only those with push access write, under
- * the pull request's number, so nothing it, or its fork, holds can add a term.
+ * by then, with another definition, becomes a suggestion for that term, and waits on where the term
+ * can't take one. When it closes without merging, they're dropped. They're in the store, which only
+ * those with push access write, under the pull request's number, so nothing it, or its fork, holds
+ * can add a term.
  *
  * Then a merged pull request's overview is read from the base repository's `refs/lo/pr/<n>`, else
  * its fork's, else the base repository's copy of the fork's, and checked as Lo checks one. Each term
@@ -107,14 +108,22 @@ export async function fold(options: FoldOptions): Promise<void> {
 async function dropWaiting(options: FoldOptions): Promise<void> {
   const { pr } = options;
   await change(options, `Drop the terms waiting for pull request #${pr}`, async (store) => {
-    const dropped = [...(store.waiting.get(pr)?.values() ?? [])].map(({ term }) =>
+    const waiting = store.waiting.get(pr);
+    if (!waiting) {
+      const text = `#${pr} closed without merging, and no term waits for it.`;
+      return { next: store, lines: [info(text)] };
+    }
+    // Read again, after each store is: one that's open once more keeps what waits for it, what
+    // someone added since with it.
+    const { state } = await pullOf(options);
+    if (state !== 'closed') {
+      const text = `#${pr} is ${state} now, so the terms waiting for it stay.`;
+      return { next: store, lines: [info(text)] };
+    }
+    const lines = [...waiting.values()].map(({ term }) =>
       info(`Dropped ${named(term)}, which waited for #${pr}: it closed without merging.`),
     );
-    return {
-      next: withoutWaiting(store, pr),
-      lines:
-        dropped.length > 0 ? dropped : [info(`#${pr} closed without merging, and no term waited.`)],
-    };
+    return { next: withoutWaiting(store, pr), lines };
   });
 }
 
@@ -400,6 +409,11 @@ export function suggestInto(
       continue;
     }
     const changed = withSuggestion(next, current.key, { definition, ...given });
+    if (!changed) {
+      const why = `people wrote the ${STORE_LIMITS.suggestions} suggestions it has, the most it holds.`;
+      suggested.push({ kind: 'refused', name, why });
+      continue;
+    }
     const why = termRefusal(changed.terms.get(current.key)!);
     if (why !== undefined) {
       suggested.push({ kind: 'refused', name, why });
@@ -422,18 +436,20 @@ function saidOfAdded(added: Added, pr: number): Line {
           : `, without ${added.without.map(named).join(', ')}, which another term goes by`;
       return info(`Added ${name}, which waited for #${pr}${without}.`);
     }
-    case 'suggested':
+    case 'suggested': {
+      const replaces = added.replaces ? ", in place of its overview's" : '';
       return info(
-        `The definitions have ${as(added)} by now, with another definition, so the one that waited for #${pr} is a suggestion.`,
+        `The definitions have ${as(added)} by now, with another definition, so the one that waited for #${pr} is a suggestion${replaces}.`,
       );
+    }
     case 'same':
       return info(
         `The definitions have ${as(added)} already, with the definition that waited for #${pr}.`,
       );
-    case 'dropped':
+    case 'waits':
       return {
         kind: 'warning',
-        text: `The definitions have ${as(added)}, with a suggestion from #${pr} already, so the definition that waited for #${pr} is dropped. It's in ${STORE_REF}'s history.`,
+        text: `The definitions have ${as(added)}, with suggestions to settle before the definition that waited for #${pr} can be one, so it waits on. Accept or dismiss some in Lo, then run the workflow again for #${pr}.`,
       };
     default:
       added satisfies never;

@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { parseStore, type Store, type Suggestion } from '@lo/artifact';
+import { parseStore, STORE_LIMITS, type Store, type Suggestion } from '@lo/artifact';
 import { git } from '@lo/testing/git';
 
 import { ATTEMPTS, fold, gitName, type FoldOptions } from '../src/fold.ts';
@@ -231,6 +231,24 @@ describe('the terms that waited for a pull request', () => {
     );
   });
 
+  test('stay when it opens again as they’re dropped, with one added since', async () => {
+    const { base, run, store, setStore } = setUp();
+    const first = setStore(storeJson(STORED_TOKEN, { lease: LEASE }));
+    const pulls = [closed()];
+    const quota = waits('quota', 'How much a tenant may take.');
+    let added: string | undefined;
+    const lines = await run(pulls, {
+      beforePush: async () => {
+        if (added !== undefined) return;
+        pulls[0] = fromFork(PR);
+        added = setStore(storeJson(STORED_TOKEN, { lease: LEASE, quota }), [first]);
+      },
+    });
+    expect(lines.at(-1)).toBe('info: #7 is open now, so the terms waiting for it stay.');
+    expect(repos.ref(base, 'refs/lo/terms')).toBe(added);
+    expect([...store().waiting.get(PR)!.keys()]).toEqual(['lease', 'quota']);
+  });
+
   test('wait on while it’s open, and while another merges or closes', async () => {
     const { base, run, setStore } = setUp();
     const held = setStore(storeJson(STORED_TOKEN, { lease: LEASE }));
@@ -240,7 +258,7 @@ describe('the terms that waited for a pull request', () => {
     const other = { pr: 8 };
     await run([fromFork(8, { state: 'merged', mergedAt: MERGED })], other);
     expect((await run([fromFork(8, { state: 'closed' })], other)).at(-1)).toBe(
-      'info: #8 closed without merging, and no term waited.',
+      'info: #8 closed without merging, and no term waits for it.',
     );
     expect(repos.ref(base, 'refs/lo/terms')).toBe(held);
   });
@@ -277,6 +295,69 @@ describe('the terms that waited for a pull request', () => {
     gone.overview(TOKEN);
     await expect(gone.run([merged()], { github })).rejects.toThrow('can’t be reached');
     expect(gone.store().terms.has('lease')).toBe(true);
+  });
+
+  test('take the place of what its overview suggested, when they’re added after it did', async () => {
+    const { base, overview, run, store, setStore } = setUp();
+    setStore(storeJson(STORED_TOKEN));
+    overview(TOKEN);
+    await run();
+    expect(suggestions(store())).toEqual({ token: ['What a request spends to go through.'] });
+    git(repos.maker, 'fetch', '-q', base, 'refs/lo/terms');
+    const held = JSON.parse(git(base, 'cat-file', 'blob', 'refs/lo/terms:terms.json'));
+    const waiting = { '#7': { token: waits('token', 'One request’s worth.') } };
+    setStore(JSON.stringify({ ...held, waiting }), [repos.ref(base, 'refs/lo/terms')!]);
+    expect(await run()).toContain(
+      'info: The definitions have "token" by now, with another definition, so the one that waited for #7 is a suggestion, in place of its overview\'s.',
+    );
+    expect(store().terms.get('token')!.suggestions).toMatchObject([
+      { definition: 'One request’s worth.', written: 'human', by: { login: 'mona' }, from: PR },
+    ]);
+    expect(store().waiting.size).toBe(0);
+  });
+
+  test('are each suggested when two name one term', async () => {
+    const { run, store, setStore } = setUp();
+    const aliases = ['tokens'];
+    setStore(
+      storeJson(
+        { token: entry('token', 'What a request spends.', { aliases }) },
+        {
+          token: waits('token', 'One request’s worth.'),
+          tokens: waits('tokens', 'What requests spend.', { at: '2026-11-26T10:00:01Z' }),
+        },
+      ),
+    );
+    await run();
+    expect(suggestions(store())).toEqual({
+      token: ['What requests spend.', 'One request’s worth.'],
+    });
+    expect(store().waiting.size).toBe(0);
+  });
+
+  test('wait on where its term can’t take them, which it says, until the workflow runs again', async () => {
+    const { base, run, store, setStore } = setUp();
+    const given = {
+      definition: 'One of many.',
+      written: 'human',
+      by: { login: 'mona' },
+      at: '2026-11-26T10:00:00Z',
+    };
+    const most = Array.from({ length: STORE_LIMITS.suggestions }, (_, n) => ({
+      ...given,
+      from: `#${n + 100}`,
+    }));
+    const token = entry('token', 'What a request spends.', { suggestions: most });
+    const full = setStore(storeJson({ token }, { token: waits('token', 'One request’s worth.') }));
+    expect((await run())[0]).toMatch(/^warning: .*"token".* so it waits on\. /);
+    expect(repos.ref(base, 'refs/lo/terms')).toBe(full);
+    const settled = entry('token', 'What a request spends.', { suggestions: most.slice(1) });
+    setStore(storeJson({ token: settled }, { token: waits('token', 'One request’s worth.') }), [
+      full,
+    ]);
+    await run();
+    expect(suggestions(store())['token']![0]).toBe('One request’s worth.');
+    expect(store().waiting.size).toBe(0);
   });
 
   test('leave a person’s definition as the suggestion, over the overview’s of the same term', async () => {
