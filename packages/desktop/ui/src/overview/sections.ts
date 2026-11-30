@@ -34,30 +34,40 @@ export function headingName(heading: OverviewBlock): string {
 
 const known = new WeakMap<readonly OverviewBlock[], readonly OverviewSection[]>();
 
+/** The number of the footnotes among `blocks`, an overview's, if it has any. */
+export function footnotesOf(blocks: readonly OverviewBlock[]): number | undefined {
+  const at = blocks.findLastIndex((block) => block.kind === 'footnotes');
+  return at === -1 ? undefined : at;
+}
+
 /**
  * The sections of `blocks`, an overview's, in the order they're written: one for each of its own
- * second-level headings. What comes before the first isn't in one, nor are the footnotes, which
- * the overview gathers at its end, outside every section, so a section collapsing never takes
- * them. The same list for the same blocks.
+ * second-level headings. What comes before the first isn't in one, nor are the footnotes, which are
+ * drawn at its end, outside every section, so a section collapsing never takes them. A section added
+ * to the overview comes after them, so the blocks it had keep their numbers. The same list for the
+ * same blocks.
  */
 export function sectionsOf(blocks: readonly OverviewBlock[]): readonly OverviewSection[] {
   const kept = known.get(blocks);
   if (kept) return kept;
-  const end = blocks.at(-1)?.kind === 'footnotes' ? blocks.length - 1 : blocks.length;
+  const notes = footnotesOf(blocks);
   const headings: { at: number; anchor: string; node: OverviewBlock }[] = [];
   for (const [at, block] of blocks.entries()) {
     if (block.kind === 'heading' && block.level === 2) {
       headings.push({ at, anchor: block.anchor, node: block });
     }
   }
-  const sections = headings.map(({ at, anchor, node }, index): OverviewSection => ({
-    heading: at,
-    name: headingName(node),
-    anchor,
-    from: at + 1,
-    to: headings[index + 1]?.at ?? end,
-    folds: anchor !== TLDR_ANCHOR,
-  }));
+  const sections = headings.map(({ at, anchor, node }, index): OverviewSection => {
+    const next = headings[index + 1]?.at ?? blocks.length;
+    return {
+      heading: at,
+      name: headingName(node),
+      anchor,
+      from: at + 1,
+      to: notes !== undefined && notes > at ? Math.min(notes, next) : next,
+      folds: anchor !== TLDR_ANCHOR,
+    };
+  });
   known.set(blocks, sections);
   return sections;
 }

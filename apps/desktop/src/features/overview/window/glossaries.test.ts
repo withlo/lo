@@ -39,7 +39,7 @@ const SUGGESTION = {
   at: '2026-11-20T09:30:00Z',
 };
 
-/** `terms.json` of four terms, two locked, one with two suggestions and one with one, read. */
+/** `terms.json` of four terms, one with two suggestions and one with one, read. */
 function terms(): Terms {
   const read = readTerms(
     new TextEncoder().encode(
@@ -49,11 +49,9 @@ function terms(): Terms {
           tenant: agents('tenant', 'Who pays.'),
           bucket: agents('bucket', 'The tokens a `tenant` has.', {
             aliases: ['buckets', 'token bucket'],
-            locked: { by: { login: 'rozed-bot' }, at: '2026-11-12T09:30:00Z' },
             suggestions: [SUGGESTION, { ...SUGGESTION, from: '#91' }],
           }),
           quota: agents('Quota', 'How much a tenant may use.', {
-            locked: { by: { login: 'rozed-bot' }, at: '2026-11-12T09:30:00Z' },
             suggestions: [SUGGESTION],
           }),
           lease: agents('lease', 'A hold on a bucket for a while.'),
@@ -66,17 +64,18 @@ function terms(): Terms {
     format: read.format,
     terms: new Map(read.terms.map((term) => [term.key, term])),
     names: new Map(read.names),
+    waiting: new Map(read.waiting),
   };
 }
 
 const NONE: ReadonlySet<string> = new Set();
 
 describe('what a glossary’s tab lists', () => {
-  it('every term by name, with how many there are, how many are locked and their suggestions', () => {
+  it('every term by name, with how many there are and how many suggestions they have', () => {
     const list = listOf(terms(), NONE, '');
     expect(list.listed.map((term) => term.name)).toEqual(['bucket', 'lease', 'Quota', 'tenant']);
     expect(list.ignored).toEqual([]);
-    expect(list).toMatchObject({ count: 4, locked: 2, suggestions: 3 });
+    expect(list).toMatchObject({ count: 4, suggestions: 3 });
   });
 
   it('those ignored, by any name they go by, in their group, their suggestions not counted', () => {

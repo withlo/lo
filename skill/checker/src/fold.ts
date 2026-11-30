@@ -38,7 +38,6 @@ import {
   STORE_LIMITS,
   STORE_REF,
   termRefusal,
-  withoutLocks,
   withoutWaiting,
   withSuggestion,
   type Account,
@@ -222,7 +221,7 @@ async function change(
       say(lines);
       return;
     }
-    const text = fittedStoreText(withoutLocks(next));
+    const text = fittedStoreText(next);
     if (text === undefined) {
       throw new WorkflowError(
         `With #${pr}'s change, ${STORE_FILE} would be larger than ${STORE_LIMITS.size / 1024 / 1024} MiB, the most the store may be, so it isn't made.`,

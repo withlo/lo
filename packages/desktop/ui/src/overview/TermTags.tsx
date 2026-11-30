@@ -1,25 +1,26 @@
 // A term's tags, wherever it's drawn: its card's head and its row in a glossary. Each is a word,
-// and a status tone only where it says one: what this pull request does to the term, whether it's
-// locked, and the suggestions waiting on it.
+// and a status tone only where it says one: what this pull request does to the term, and the
+// suggestions merged ones left on it.
 
 import type { ReactNode } from 'react';
 
 import { Icon } from '../Icon.tsx';
 import { Tag } from '../Tag.tsx';
 
-/** What a pull request does to a term: defines it for the first time, or changes its definition. */
-export type TermMark = 'new' | 'changed';
+/**
+ * What a pull request does to a term: suggests another definition of it, or adds it to the glossary
+ * as it merges.
+ */
+export type TermMark = 'suggestion' | 'waiting';
 
 /** What a term's tags say. */
 export interface TermMarks {
   /**
-   * New or Changed, on an open or draft pull request as the store is now, and on a merged or closed
-   * one, or with no store, as the writer marked it. Nothing for a term this pull request leaves.
+   * "Suggestion", on a term the glossary has that the overview defines another way, or "Joins at
+   * merge", on one added from the pull request. Nothing for a term this pull request leaves.
    */
   mark?: TermMark | undefined;
-  /** Merged pull requests can't change it: they add suggestions instead. */
-  locked?: boolean | undefined;
-  /** How many suggestions merged pull requests left on it, a locked term: "2 suggestions". */
+  /** How many suggestions merged pull requests left on it: "2 suggestions". */
   suggestions?: number | undefined;
 }
 
@@ -28,16 +29,15 @@ export function suggestionsCount(count: number): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? 'suggestion' : 'suggestions'}`;
 }
 
-/** A term's tags, in one order: New or Changed, then Locked, then its suggestions. */
-export function TermTags({ mark, locked = false, suggestions = 0 }: TermMarks) {
+/** A term's tags, in one order: what the pull request does to it, then its suggestions. */
+export function TermTags({ mark, suggestions = 0 }: TermMarks) {
   return (
     <>
-      {mark === 'new' && <Tag tone="ok">New</Tag>}
-      {mark === 'changed' && <Tag tone="warning">Changed</Tag>}
-      {locked && (
+      {mark === 'suggestion' && <Tag tone="info">Suggestion</Tag>}
+      {mark === 'waiting' && (
         <Tag>
-          <Icon name="lock" size={12} />
-          Locked
+          <Icon name="git-merge" size={12} />
+          Joins at merge
         </Tag>
       )}
       {suggestions > 0 && <Tag tone="info">{suggestionsCount(suggestions)}</Tag>}
@@ -46,13 +46,14 @@ export function TermTags({ mark, locked = false, suggestions = 0 }: TermMarks) {
 }
 
 /**
- * The definition a Changed term's replaces, under its own: the "Before" tag, then its words in
- * `lo-fg-muted`, running on from the tag as one paragraph, `lo-sp-6` under what's above it.
+ * The glossary's definition of a term the overview suggests another of, under the overview's: the
+ * "In the glossary" tag, then its words in `lo-fg-muted`, running on from the tag as one paragraph,
+ * `lo-sp-6` under what's above it.
  */
-export function TermBefore({ children }: { children: ReactNode }) {
+export function TermStored({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-6 text-fg-muted" data-lo-before="">
-      <Tag>Before</Tag> {children}
+    <div className="mt-6 text-fg-muted" data-lo-stored="">
+      <Tag>In the glossary</Tag> {children}
     </div>
   );
 }

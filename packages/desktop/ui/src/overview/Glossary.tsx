@@ -1,11 +1,11 @@
-// An overview's Glossary section: a row (`TermRow`) for each term it defines, the terms the pull
-// request adds or changes first, by name, then a hairline and the rest, by name. With the repo's
-// definitions, each row shows what the overview shows for its term: the repo's definition or the
-// overview's own, its tags, and the definition a Changed term replaces; and under the section's
-// heading, why the repo's definitions can't be used, where they can't. A row of a term they hold
-// expands, by its chevron: who its definition is by, its lock, its other names, its suggestions and
-// its earlier definitions. The terms the reader ignores leave the list for the Ignored group at its
-// end, a fold that's closed whenever it's drawn.
+// An overview's Glossary section: a row (`TermRow`) for each term it defines and each that waits
+// for the pull request to merge, those tagged so and those it suggests another definition of first,
+// by name, then a hairline and the rest, by name. With the repo's definitions, each row shows what
+// the overview shows for its term: the repo's definition or the overview's own, its tags, and the
+// glossary's definition where it suggests another; and under the section's heading, why the repo's
+// definitions can't be used, where they can't. A row expands, by its chevron: who its definition is
+// by, its other names, its suggestions and its earlier definitions. The terms the reader ignores
+// leave the list for the Ignored group at its end, a fold that's closed whenever it's drawn.
 
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -30,7 +30,7 @@ import {
 /** What marks the Glossary section's own box, which holds its rows. */
 const GLOSSARY_ATTRIBUTE = 'data-lo-glossary';
 
-/** What marks the row of a term the pull request adds or changes. */
+/** What marks the row of a term the pull request adds, or suggests another definition of. */
 const MARKED_ATTRIBUTE = 'data-lo-marked';
 
 /** What marks the Ignored group, which holds the rows of the terms the reader ignores. */
@@ -74,8 +74,7 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
     const shown = terms?.of(own.key);
     const isMarked = shown?.marks.mark !== undefined;
     const reached = own.key === target && place === 'list';
-    // A term the repo's definitions hold expands, in the list: in the Ignored group, "Stop
-    // ignoring" takes its chevron's place.
+    // A term expands in the list: in the Ignored group, "Stop ignoring" takes its chevron's place.
     const expands = place === 'list' && commands !== undefined && shown?.details !== undefined;
     return (
       <TermRow
@@ -91,7 +90,7 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
             <MarkdownBlocks<Overview> blocks={shown?.blocks ?? own.children} />
           </Swap>
         }
-        before={shown?.before && <Opening blocks={shown.before} />}
+        stored={shown?.stored && <Opening blocks={shown.stored} />}
         menu={terms?.menu !== undefined}
         expand={expands ? { command: commands.expand, target: rowTarget(own.key) } : undefined}
         expanded={expands && terms?.expanded?.(own.key) === true}
@@ -123,13 +122,15 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
 
   const note = terms?.note;
   const noted = note !== undefined && note !== null;
+  const last = terms?.waitingNote;
+  const ends = last !== undefined && last !== null;
   return (
     <div className="lo-glossary" {...{ [GLOSSARY_ATTRIBUTE]: '' }}>
       {/* It comes and goes as the repo's definitions can't be used, or can again. */}
       <Collapse open={noted}>{noted && <div className="lo-glossary__note">{note}</div>}</Collapse>
       {marked.length > 0 && <div>{marked.map(listed)}</div>}
       {rest.length > 0 && (
-        // A hairline between the terms the pull request adds or changes and the rest.
+        // A hairline between the terms the pull request is about and the rest.
         <div className={shownOf(marked) > 0 && shownOf(rest) > 0 ? 'lo-glossary__rest' : undefined}>
           {rest.map(listed)}
         </div>
@@ -148,6 +149,7 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
           </IgnoredGroup>
         )}
       </Collapse>
+      <Collapse open={ends}>{ends && <div className="lo-glossary__last">{last}</div>}</Collapse>
     </div>
   );
 }
@@ -210,9 +212,9 @@ function rowTarget(key: string): TermTarget {
 }
 
 /**
- * What the row of `key`, a term the repo's definitions hold, shows expanded: who its definition is
- * by, its lock, its other names, its suggestions, each with Accept and Dismiss as `commands` name
- * them, and its earlier definitions, each with who it's by.
+ * What the row of the term `key` shows expanded: who its definition is by, its other names, its
+ * suggestions, each with Accept and Dismiss as `commands` name them, and its earlier definitions,
+ * each with who it's by.
  */
 export function termDetails(
   key: string,
@@ -220,29 +222,28 @@ export function termDetails(
   details: TermShownDetails,
   commands: TermCommands,
 ): TermDetails {
-  /** A suggestion's own Accept or Dismiss, on it, by the pull request that offered it. */
-  const on = (command: string | undefined, from: number | undefined) =>
-    command === undefined || from === undefined
+  /** A suggestion's own Accept or Dismiss, on it, by its name. */
+  const on = (command: string | undefined, suggestion: TermTarget['suggestion']) =>
+    command === undefined || suggestion === undefined
       ? undefined
-      : { command, target: { ...rowTarget(key), suggestion: from } };
+      : { command, target: { ...rowTarget(key), suggestion } };
   return {
+    note: details.note,
     byline: shown.byline && <TermByline {...shown.byline} />,
-    locked: details.locked,
     aliases: details.aliases,
     suggestions: details.suggestions.map((suggestion) => ({
       key: suggestion.key,
       definition: <Opening blocks={suggestion.blocks} />,
       byline: <TermByline {...suggestion.byline} />,
-      accept: on(commands.accept, suggestion.from),
-      dismiss: on(commands.dismiss, suggestion.from),
+      accept: on(commands.accept, suggestion.name),
+      dismiss: on(commands.dismiss, suggestion.name),
       busy: suggestion.busy,
       keyed: suggestion.keyed,
     })),
-    earlier: details.earlier.map((earlier) => ({
+    earlier: details.earlier?.map((earlier) => ({
       key: earlier.key,
       definition: <Opening blocks={earlier.blocks} />,
       byline: <TermByline {...earlier.byline} />,
-      now: earlier.now,
     })),
     capped: details.capped,
   };
@@ -261,8 +262,9 @@ export interface GlossaryParts {
   /** Its heading: the last of the article's second-level headings before its box. */
   readonly heading: HTMLElement | undefined;
   /**
-   * Its first row: the first term the pull request adds or changes, else its first term, of those
-   * the reader doesn't ignore; with none, the Ignored group's row, which holds them.
+   * Its first row: the first term the pull request adds or suggests another definition of, else its
+   * first term, of those the reader doesn't ignore; with none, the Ignored group's row, which holds
+   * them.
    */
   readonly first: HTMLElement | undefined;
   /** That row's term, or the Ignored group's row, which a jump to the row focuses. */

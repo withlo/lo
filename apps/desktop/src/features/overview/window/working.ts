@@ -1,15 +1,17 @@
 // What's at work on each term of a tab's repository's definitions, besides an edit Edit term is
-// saving: a lock, an unlock, or a suggestion accepted or dismissed, as main writes it, until the
-// definitions the tab shows hold it. Every change to the term is refused meanwhile with its verb,
-// "Locking…", and its control says it.
+// saving: a suggestion accepted or dismissed, as main writes it, until the definitions the tab
+// shows hold it. Every change to the term is refused meanwhile with its verb, "Accepting…", and its
+// control says it.
 
 import { createStore } from 'zustand/vanilla';
 
-/** A change at work on a term: which, its verb, and for a suggestion, the pull request it's from. */
+import type { SuggestionName } from '../contract.ts';
+
+/** A change at work on a term: which, its verb, and the suggestion it's to. */
 export interface Working {
-  readonly kind: 'lock' | 'unlock' | 'accept' | 'dismiss';
+  readonly kind: 'accept' | 'dismiss';
   readonly verb: string;
-  readonly from?: number | undefined;
+  readonly suggestion: SuggestionName;
 }
 
 /** The changes at work, by the tab and the term's key ({@link workKey}). */

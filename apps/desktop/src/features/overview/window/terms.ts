@@ -8,7 +8,7 @@ import type { StoreProblem } from '@lo/artifact';
 import { IpcError } from '../../../ipc/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import type { Problem, StoreState } from '../contract.ts';
-import type { StoredTerm, TermsRead } from '../jobs.ts';
+import type { StoredTerm, TermsRead, WaitingTerm } from '../jobs.ts';
 import { main, overviewJobs } from './main.ts';
 
 /** A repository's definitions, read. */
@@ -19,6 +19,13 @@ export interface Terms {
   readonly terms: ReadonlyMap<string, StoredTerm>;
   /** Each name a term goes by, its own and its aliases', as keys, to its term's key. */
   readonly names: ReadonlyMap<string, string>;
+  /** The terms that wait for each pull request to merge, by its number, as people added them. */
+  readonly waiting: ReadonlyMap<number, readonly WaitingTerm[]>;
+}
+
+/** The key `name` goes by, as `@lo/artifact`'s `termKey` makes it, which the window doesn't load. */
+export function nameKey(name: string): string {
+  return name.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 /** The term `key`, a term's key or an alias's, names in `terms`, if any. */
@@ -91,6 +98,22 @@ export function given({ problem, readable }: Pick<StoreState, 'problem' | 'reada
 /** The definitions a glossary's tab lists, of what's known of them: none until they're read. */
 export function listable(known: RepoTerms): Terms | undefined {
   return known.kind === 'read' && given(known) ? known.terms : undefined;
+}
+
+/** Whether main's last read of the definitions failed as Lo can't reach GitHub. */
+export function isOffline(known: RepoTerms): boolean {
+  switch (known.kind) {
+    case 'reading':
+      return false;
+    case 'none':
+    case 'read':
+      return known.problem?.kind === 'offline';
+    case 'unreadable':
+      return known.why.kind === 'problem' && known.why.problem.kind === 'offline';
+    default:
+      known satisfies never;
+      return false;
+  }
 }
 
 /** Each tab's repository's definitions. */
@@ -292,6 +315,7 @@ async function readNow(tab: string, file: string): Promise<FileRead> {
       format: read.format,
       terms: new Map(read.terms.map((term) => [term.key, term])),
       names: new Map(read.names),
+      waiting: new Map(read.waiting),
     },
   };
 }

@@ -17,14 +17,15 @@ import type { StoreState } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import { on } from '../settings.ts';
 import { byName, storedShown, type ShownTerm } from './definitions.ts';
+import { expandedRows } from './expanded.ts';
 import { termHere, termsTab } from './here.ts';
 import { ignoredKeys, ignoring } from './ignored.ts';
 import { main } from './main.ts';
-import { GLOSSARY_READING, NO_GLOSSARY } from './says.ts';
+import { GLOSSARY_READING, NO_GLOSSARY, OFFLINE } from './says.ts';
 import { repoOf } from './sections.ts';
-import { expandedRows } from './termRows.ts';
 import {
   given,
+  isOffline,
   listable,
   storeStates,
   terms,
@@ -52,8 +53,6 @@ export const groupsOpen = tabState<boolean>(() => false);
 export interface GlossaryList {
   /** Every term the definitions hold. */
   readonly count: number;
-  /** How many of them are locked. */
-  readonly locked: number;
   /** How many suggestions the terms in the list have, those ignored left out. */
   readonly suggestions: number;
   /** The terms the filter matches, by name, but those ignored. */
@@ -85,7 +84,6 @@ export function listOf(known: Terms, ignored: ReadonlySet<string>, filter: strin
   const shown = all.filter((term) => term.stored && matches(term.stored, filter)).toSorted(byName);
   return {
     count: all.length,
-    locked: all.filter((term) => term.stored?.locked !== undefined).length,
     suggestions: all
       .filter((term) => !term.ignored)
       .reduce((sum, term) => sum + (term.stored?.suggestions.length ?? 0), 0),
@@ -461,7 +459,7 @@ export async function showGlossary(): Promise<void> {
 /**
  * Whether Show in glossary can act on the term `target` names, in the overview on screen, or why
  * not: the repo's glossary has to hold it, and the tab act as an account, as the glossary's tab
- * does.
+ * does. One it doesn't hold has nothing to show there, or to say.
  */
 export function inGlossaryReady(target: TermTarget): true | string {
   const tab = termsTab();
@@ -477,25 +475,25 @@ export function inGlossaryReady(target: TermTarget): true | string {
     case 'none':
       return 'This repo has no glossary';
     case 'unreadable':
-      return here.terms.why.kind === 'problem' && here.terms.why.problem.kind === 'offline'
-        ? 'Offline'
-        : 'The glossary can’t be read';
+      return isOffline(here.terms) ? OFFLINE : 'The glossary can’t be read';
     case 'read':
       break;
     default:
       here.terms satisfies never;
       return 'Reading glossary…';
   }
-  if (here.term.stored !== undefined) return true;
-  const open = tab.state === undefined || tab.state === 'open' || tab.state === 'draft';
-  return open
-    ? `Joins the glossary when #${tab.layer ?? tab.number} merges`
-    : 'Not in the glossary';
+  // A term the glossary doesn't hold isn't in it to show.
+  return here.term.stored === undefined ? '' : true;
 }
 
-/** Whether a term's menu lists Show in glossary: anywhere but in the glossary's tab. */
-export function inGlossaryListed(): boolean {
-  return termsTab()?.kind === 'pull';
+/**
+ * Whether a term's menu lists Show in glossary: anywhere but in the glossary's tab, on one the
+ * repo's glossary may hold.
+ */
+export function inGlossaryListed(target: TermTarget): boolean {
+  if (termsTab()?.kind !== 'pull') return false;
+  const here = termHere(target.term);
+  return here !== undefined && (here.term.stored !== undefined || here.terms.kind !== 'read');
 }
 
 /**

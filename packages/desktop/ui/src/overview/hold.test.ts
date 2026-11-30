@@ -197,6 +197,22 @@ describe('an overview’s place on the page', () => {
     expect(page.scroller.scrollTop).toBe(260);
   });
 
+  it('keeps a glossary’s first row that starts on screen where it is as one under it expands', () => {
+    const page = articleOf([200, 300, 600]);
+    // Three rows of the second block, a glossary whose top is off screen, with the notes after it.
+    const rows = glossaryRows(page, 1, [100, 100, 100]);
+    holdPlace(page.scroller);
+    page.scroll(250);
+    expect(rows.top(1)).toBe(50);
+    rows.expand(1, 180);
+    expect(rows.top(1)).toBe(50);
+    expect(page.scroller.scrollTop).toBe(250);
+    // The one it goes on from above the screen's top keeps those under it where they are.
+    rows.expand(0, 140);
+    expect(rows.top(1)).toBe(50);
+    expect(page.scroller.scrollTop).toBe(290);
+  });
+
   it('keeps the block being read where it is as what’s above it gets shorter near the end, the scroll never pulled back to it', () => {
     const page = articleOf([300, 100, 400]);
     holdPlace(page.scroller);
@@ -398,6 +414,7 @@ function articleOf(heights: number[]) {
     held,
     inner,
     top,
+    block: (index: number) => blocks[index]!,
     pulls: () => pulls,
     /** The reader scrolls to `to`. */
     scroll(to: number) {
@@ -421,6 +438,34 @@ function articleOf(heights: number[]) {
     change(index: number, to: number) {
       heights[index] = to;
       resize(article);
+    },
+  };
+}
+
+/** Rows of a glossary, `heights` tall, in block `index` of `page`, as tall as they are together. */
+function glossaryRows(page: ReturnType<typeof articleOf>, index: number, heights: number[]) {
+  const glossary = document.createElement('div');
+  glossary.className = 'lo-glossary';
+  const top = (row: number) =>
+    page.top(index) + heights.slice(0, row).reduce((sum, height) => sum + height, 0);
+  heights.forEach((_, row) => {
+    const element = document.createElement('div');
+    element.setAttribute('data-lo-term-row', '');
+    Object.defineProperty(element, 'getBoundingClientRect', {
+      value: () => new DOMRect(0, top(row), 600, heights[row]),
+    });
+    glossary.append(element);
+  });
+  page.block(index).append(glossary);
+  return {
+    top,
+    /** Row `row` becomes `to` tall, and the glossary with it. */
+    expand(row: number, to: number) {
+      heights[row] = to;
+      page.change(
+        index,
+        heights.reduce((sum, height) => sum + height, 0),
+      );
     },
   };
 }

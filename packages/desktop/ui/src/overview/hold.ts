@@ -3,8 +3,9 @@
 // article does, which a box moving back down takes away again. As what's above the place the
 // reader reads from changes size, as a code block's does when its code comes, or text's as its
 // face loads, the scroll takes the change: that place is the first of the article's blocks that
-// starts on screen, a section's own among them. The window's own scroll anchoring is off, so the
-// change is taken once.
+// starts on screen, a section's own among them, and a glossary's rows, so one the reader expands
+// grows down the page wherever the glossary starts. The window's own scroll anchoring is off, so
+// the change is taken once.
 //
 // Until the reader first scrolls, or jumps somewhere in it, the place they read from is the
 // document's top, banners included: nothing scrolls it out of sight. A box moving down takes the
@@ -51,6 +52,23 @@ const INPUT_RUNS = 1000;
 const ROUNDING = 1;
 
 /**
+ * The places in `article` a reader may read from, in order: its blocks, and the rows of a glossary
+ * that starts above the top of the screen, `screen`, and goes on past it.
+ */
+function* placesIn(article: Element, screen: number): Generator<Element> {
+  for (const block of articleBlocks(article)) {
+    yield block;
+    const { top, bottom } = block.getBoundingClientRect();
+    if (top < screen && bottom > screen && block.querySelector('.lo-glossary')) {
+      for (const row of block.querySelectorAll('[data-lo-term-row]')) {
+        // One that's leaving, as its group closes, starts nowhere.
+        if (row.getBoundingClientRect().height > 0) yield row;
+      }
+    }
+  }
+}
+
+/**
  * Holds what's on screen in `scroller` where it is on the page as the box moves, and as what's
  * above the place being read changes size, until the returned function stops it. Its place is
  * where the content is in the next frame, the first it's seen in: start it as the content is shown.
@@ -93,7 +111,7 @@ export function holdPlace(scroller: HTMLElement): () => void {
     const was = reading;
     reading = undefined;
     const article = scroller.querySelector(':scope > article');
-    for (const block of article ? articleBlocks(article) : []) {
+    for (const block of article ? placesIn(article, screen) : []) {
       const { top } = block.getBoundingClientRect();
       if (top >= screen - 0.5) {
         const same = kept && was?.block === block && Math.abs(top - was.top) < 1;

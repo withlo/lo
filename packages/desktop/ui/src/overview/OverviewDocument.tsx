@@ -50,9 +50,12 @@ import { holdPlace } from './hold.ts';
 import { Glossary } from './Glossary.tsx';
 import { SECTION_BODY_CLASS, SECTION_CLASS } from './moving.ts';
 import { SectionHead } from './SectionHead.tsx';
-import { sectionAt, sectionsOf, type OverviewSection } from './sections.ts';
+import { footnotesOf, sectionAt, sectionsOf, type OverviewSection } from './sections.ts';
+import { mentionsIn, NO_MENTIONS } from './mentions.ts';
+import { OverviewText } from './OverviewText.tsx';
 import {
   GlossaryContext,
+  MentionsContext,
   ReachedContext,
   readGlossary,
   type GlossaryState,
@@ -278,6 +281,16 @@ export function OverviewDocument({
     [anchors, glossary, sections, places, goInto],
   );
 
+  // The terms Lo finds in the text, before it's drawn, so no later frame adds one.
+  const names = shownTerms?.names;
+  const mentions = useMemo(
+    () => (names ? mentionsIn(tree.blocks, names) : NO_MENTIONS),
+    [tree.blocks, names],
+  );
+  // A term the reader ignores is its words: nothing for the block keys to stop at.
+  const mentioned = (index: number) =>
+    [...(mentions.keys.get(index) ?? [])].some((key) => shownTerms?.of(key)?.ignored !== true);
+
   const extension = useMemo(() => overviewExtension(views), [views]);
   const rendering = useMemo<Rendering<Overview>>(
     () => ({ anchors, follow, extension, interactive: true }),
@@ -327,6 +340,7 @@ export function OverviewDocument({
         block={block}
         number={index}
         lead={index === lead}
+        mentions={mentioned(index)}
         focused={focused === index}
         hints={focused === index ? offered : NO_HINTS}
         own={own?.get(block)}
@@ -336,95 +350,98 @@ export function OverviewDocument({
   return (
     <MarkdownProvider rendering={rendering}>
       <GlossaryContext value={terms}>
-        <ReachedContext value={reached}>
-          <div
-            ref={scroller}
-            className={[
-              'lo-ov',
-              outline ? undefined : 'grid-cols-1',
-              drawing ? 'is-drawing' : undefined,
-            ]
-              .filter(Boolean)
-              .join(' ')}
-          >
-            {outline && (
-              <nav className="lo-ov__toc" aria-label="Sections">
-                <div className="lo-toc__label">{label}</div>
-                {sections.map((section) => {
-                  const collapsed = section.folds && folds?.collapsed.has(section.heading);
-                  return (
-                    <button
-                      key={section.heading}
-                      type="button"
-                      className="lo-toc__item text-start"
-                      aria-current={section.heading === shown}
-                      data-collapsed={collapsed ? '' : undefined}
-                      onClick={() => {
-                        goInto(section.heading);
-                        reveal(root.current, anchors.id(section.anchor));
-                        setCurrent(section.heading);
-                      }}
-                    >
-                      {collapsed && (
-                        // In its ball's place, the heading's chevron, in the ball's room, so the
-                        // row's words stay where the others' are.
-                        <span className="lo-toc__fold flex w-6 flex-none justify-center">
-                          <Icon name="chevron-right" size={12} />
-                        </span>
-                      )}
-                      {section.name}
-                    </button>
-                  );
-                })}
-                {outlineFoot !== undefined && <div className="lo-toc__foot">{outlineFoot}</div>}
-              </nav>
-            )}
-            <article className="lo-ov__article lo-prose">
-              {byline}
-              {banner}
-              {folds === undefined
-                ? tree.blocks.map((_block, index) => drawBlock(index))
-                : sectioned(tree.blocks, sections).map((part) => {
-                    if (part.kind === 'block') return drawBlock(part.block);
-                    const { section } = part;
-                    const { heading } = section;
-                    const node = tree.blocks[heading];
-                    if (node?.kind !== 'heading') return null;
-                    const open = !section.folds || !folds.collapsed.has(heading);
-                    const body = anchors.own(`section${heading}`);
+        <MentionsContext value={mentions}>
+          <ReachedContext value={reached}>
+            <div
+              ref={scroller}
+              className={[
+                'lo-ov',
+                outline ? undefined : 'grid-cols-1',
+                drawing ? 'is-drawing' : undefined,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {outline && (
+                <nav className="lo-ov__toc" aria-label="Sections">
+                  <div className="lo-toc__label">{label}</div>
+                  {sections.map((section) => {
+                    const collapsed = section.folds && folds?.collapsed.has(section.heading);
                     return (
-                      <Fragment key={`${generation}:${heading}`}>
-                        <SectionHeading
-                          node={node}
-                          section={section}
-                          id={anchors.id(section.anchor)}
-                          open={open}
-                          fold={section.folds ? folds.fold : undefined}
-                          controls={body}
-                          focused={focused === heading}
-                          hints={focused === heading ? offered : NO_HINTS}
-                        />
-                        {section.folds ? (
-                          <Collapse
-                            // Opened at once, as something went into it: drawn open from the start.
-                            key={folds.opened.get(heading) ?? 0}
-                            open={open}
-                            className={SECTION_CLASS}
-                          >
-                            <div id={body} className={`lo-prose ${SECTION_BODY_CLASS}`}>
-                              {range(section.from, section.to).map(drawBlock)}
-                            </div>
-                          </Collapse>
-                        ) : (
-                          range(section.from, section.to).map(drawBlock)
+                      <button
+                        key={section.heading}
+                        type="button"
+                        className="lo-toc__item text-start"
+                        aria-current={section.heading === shown}
+                        data-collapsed={collapsed ? '' : undefined}
+                        onClick={() => {
+                          goInto(section.heading);
+                          reveal(root.current, anchors.id(section.anchor));
+                          setCurrent(section.heading);
+                        }}
+                      >
+                        {collapsed && (
+                          // In its ball's place, the heading's chevron, in the ball's room, so the
+                          // row's words stay where the others' are.
+                          <span className="lo-toc__fold flex w-6 flex-none justify-center">
+                            <Icon name="chevron-right" size={12} />
+                          </span>
                         )}
-                      </Fragment>
+                        {section.name}
+                      </button>
                     );
                   })}
-              <MarkdownNotes notes={tree.notes} />
-            </article>
-          </div>
-        </ReachedContext>
+                  {outlineFoot !== undefined && <div className="lo-toc__foot">{outlineFoot}</div>}
+                </nav>
+              )}
+              <article className="lo-ov__article lo-prose">
+                {byline}
+                {banner}
+                {folds === undefined
+                  ? unsectioned(tree.blocks).map(drawBlock)
+                  : sectioned(tree.blocks, sections).map((part) => {
+                      if (part.kind === 'block') return drawBlock(part.block);
+                      const { section } = part;
+                      const { heading } = section;
+                      const node = tree.blocks[heading];
+                      if (node?.kind !== 'heading') return null;
+                      const open = !section.folds || !folds.collapsed.has(heading);
+                      const body = anchors.own(`section${heading}`);
+                      return (
+                        <Fragment key={`${generation}:${heading}`}>
+                          <SectionHeading
+                            node={node}
+                            section={section}
+                            id={anchors.id(section.anchor)}
+                            open={open}
+                            fold={section.folds ? folds.fold : undefined}
+                            controls={body}
+                            focused={focused === heading}
+                            hints={focused === heading ? offered : NO_HINTS}
+                          />
+                          {section.folds ? (
+                            <Collapse
+                              // Opened at once, as something went into it: drawn open from the
+                              // start.
+                              key={folds.opened.get(heading) ?? 0}
+                              open={open}
+                              className={SECTION_CLASS}
+                            >
+                              <div id={body} className={`lo-prose ${SECTION_BODY_CLASS}`}>
+                                {range(section.from, section.to).map(drawBlock)}
+                              </div>
+                            </Collapse>
+                          ) : (
+                            range(section.from, section.to).map(drawBlock)
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                <MarkdownNotes notes={tree.notes} />
+              </article>
+            </div>
+          </ReachedContext>
+        </MentionsContext>
       </GlossaryContext>
     </MarkdownProvider>
   );
@@ -435,6 +452,8 @@ interface ArticleBlockProps {
   number: number;
   /** Whether it's the tl;dr's first paragraph, set larger. */
   lead: boolean;
+  /** Whether Lo found a term in its text, to act on as on the writer's links. */
+  mentions: boolean;
   focused: boolean;
   /** What its chip offers, while it's focused. */
   hints: readonly BlockHint[];
@@ -447,12 +466,14 @@ interface ArticleBlockProps {
  * and, focused, a ring and their keys: a frame of their own for code, figures, walkthroughs and
  * tabs; for a fold, the fold itself; and around prose, `.lo-block--prose`, which keeps the spacing
  * prose has. Each is drawn again only when what it's given changes, so moving between sections,
- * focus or a term's entry leaves the rest of the article as it is.
+ * focus or a term's entry leaves the rest of the article as it is. Prose has its box whether the
+ * block keys stop at it or not, so as a term is found in it, its words stay the same elements.
  */
 const ArticleBlock = memo(function ArticleBlock({
   block,
   number,
   lead,
+  mentions,
   focused,
   hints,
   own,
@@ -477,7 +498,11 @@ const ArticleBlock = memo(function ArticleBlock({
     ) : (
       <MarkdownBlock<Overview> node={block} />
     );
-  if (!isStop(block)) return drawn;
+  const prose = PROSE.has(block.kind);
+  // One that has focus stays a stop until it goes, as its last term is ignored.
+  if (!isStop(block) && !(prose && (mentions || focused))) {
+    return prose ? <div className="lo-block--prose">{drawn}</div> : drawn;
+  }
   const chip = focused ? <Hints hints={hints} fold={block.kind === 'details'} /> : null;
   if (block.kind === 'details') {
     return (
@@ -490,7 +515,7 @@ const ArticleBlock = memo(function ArticleBlock({
       />
     );
   }
-  const frame = FRAMED.has(block.kind) ? 'lo-block' : 'lo-block lo-block--prose';
+  const frame = prose ? 'lo-block lo-block--prose' : 'lo-block';
   return (
     <div
       className={focused ? [frame, 'is-focused'].join(' ') : frame}
@@ -554,12 +579,15 @@ const SectionHeading = memo(function SectionHeading({
   );
 });
 
-/** The blocks drawn in a frame of their own, which the block's ring goes around. */
-const FRAMED: ReadonlySet<OverviewBlock['kind']> = new Set([
-  'excerpt',
-  'figure',
-  'walkthrough',
-  'tabs',
+/** The kinds of prose the block keys stop at where they hold something to act on. */
+const PROSE: ReadonlySet<OverviewBlock['kind']> = new Set([
+  'paragraph',
+  'list',
+  'table',
+  'quote',
+  'alert',
+  'footnotes',
+  'glossary',
 ]);
 
 /** A chip that offers nothing, as every block but the focused one has. */
@@ -640,6 +668,7 @@ function overviewExtension(views: OverviewViews | undefined): MarkdownExtension<
           throw new Error(`A kind of overview block Lo doesn’t know: ${JSON.stringify(node)}.`);
       }
     },
+    text: (node) => <OverviewText node={node} />,
     link: (target, children) => {
       switch (target.kind) {
         case 'code':
@@ -661,22 +690,29 @@ function overviewExtension(views: OverviewViews | undefined): MarkdownExtension<
 type Part = { kind: 'block'; block: number } | { kind: 'section'; section: OverviewSection };
 
 /**
- * The article's parts, in order: the blocks before the first section, then each section, its
- * heading with the blocks under it, then what's after the last, its footnotes.
+ * The article's parts, as it's drawn: the blocks before the first section, then each section, its
+ * heading with the blocks under it, then its footnotes.
  */
 function sectioned(blocks: readonly OverviewBlock[], sections: readonly OverviewSection[]): Part[] {
-  const first = sections[0]?.heading ?? blocks.length;
-  const last = sections.at(-1)?.to ?? blocks.length;
+  const notes = footnotesOf(blocks);
+  const first = Math.min(sections[0]?.heading ?? blocks.length, notes ?? blocks.length);
   return [
     ...range(0, first).map(blockPart),
     ...sections.map((section): Part => ({ kind: 'section', section })),
-    ...range(last, blocks.length).map(blockPart),
+    ...(notes === undefined ? [] : [blockPart(notes)]),
   ];
 }
 
 /** Block `block` as a part of the article of its own. */
 function blockPart(block: number): Part {
   return { kind: 'block', block };
+}
+
+/** The numbers of `blocks`, an overview's, as they're drawn with no sections: its footnotes last. */
+function unsectioned(blocks: readonly OverviewBlock[]): number[] {
+  const notes = footnotesOf(blocks);
+  const all = range(0, blocks.length);
+  return notes === undefined ? all : [...all.filter((at) => at !== notes), notes];
 }
 
 /** The numbers from `from` up to, not including, `to`. */
