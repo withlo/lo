@@ -1,5 +1,8 @@
 {
   "description": "GET /user as rozed-bot, with the scopes of Lo's OAuth token",
   "recorded_at": "2026-11-06T09:31:56Z",
-  "repo": "rozed-dev/playground"
+  "repo": "rozed-dev/playground",
+  "added": {
+    "GET https://avatars.githubusercontent.com/rozed-bot?s=56": "2026-11-30T07:17:22Z"
+  }
 }

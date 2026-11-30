@@ -24,6 +24,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { loginImage } from '../../../window/images.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { ActPlan } from '../contract.ts';
 import {
@@ -89,7 +90,10 @@ function factsOf(
   named: Pick<Sketch, 'login' | 'branch' | 'number' | 'title' | 'position'>,
 ): FactItem[] {
   return [
-    { label: 'As', value: <FactPerson login={named.login} /> },
+    {
+      label: 'As',
+      value: <FactPerson login={named.login} image={loginImage(named.login, 'sm')} />,
+    },
     { label: 'Queue', value: <Branch name={withoutBidi(named.branch)} base /> },
     {
       label: 'Pull request',

@@ -349,8 +349,8 @@ function openKeymapKeys(commands: readonly Command[]): string {
 }
 
 /** An example keymap file, which every command it names must have, and every line apply. */
-const example = `# Open the command palette with ⌘K as well, as many apps do.
-bind cmd+k keys.palette
+const example = `# Open the command palette with F1 as well, as some editors do.
+bind f1 keys.palette
 # Esc no longer goes back to the middle view.
 unbind esc keys.escape
 # Y yanks to the end of the line.
@@ -381,7 +381,7 @@ function keymapSection(commands: readonly Command[]): string[] {
     example,
     '```',
     '',
-    "A line that can't be read or applied is reported with its number, and the others still apply. A `bind` doesn't apply when it names one of Vim's own keys or one of the comment box's (see Comment box), repeats a key the command already has, or would keep another command's key from running: one of the two being the start of the other where both apply. A `bind` that would take the comment box's keys there is refused too, and an `unbind` with no command leaves them as they are. A `vim` line can't take them either: the box's editor runs its own keys before Vim's.",
+    "A line that can't be read or applied is reported with its number, and the others still apply. A `bind` doesn't apply when it names one of Vim's own keys or one of the comment box's (see Comment box), repeats an earlier `bind`, or would keep another command's key from running: one of the two being the start of the other where both apply. One that repeats one of Lo's own keys for the command applies. A `bind` that would take the comment box's keys there is refused too, and an `unbind` with no command leaves them as they are. A `vim` line can't take them either: the box's editor runs its own keys before Vim's.",
     '',
     `Lo watches the file, so a saved change applies within a second, with no restart, and Keyboard shortcuts (\`?\`) shows the new keys and the lines Lo can't use. To open the file, use the button in Keyboard shortcuts, the command palette or ${code(form(openKeymapKeys(commands), 'mac'))}: Lo opens it as text in your system's text editor, writing it first, with a header of comments, if there isn't one. Opening never runs anything, so Lo doesn't open a file that is executable, isn't a plain file (a folder, or an app a link leads to) or is over the limit below: Keyboard shortcuts says why, and has no button. The editor is the app for text whatever the file's name or contents, even through a link to a file named like a launcher or a web page: on Linux, the app \`xdg-mime query default text/plain\` names, started with \`gio launch\`. Without one of those, Lo says so and opens nothing. A link to a file in a dotfiles folder is followed. Lo reads a file of up to ${KEYMAP_SIZE_LIMIT / 1024 ** 2} MB and lines of up to ${KEYMAP_LINE_LIMIT.toLocaleString('en')} characters; a longer line is reported and skipped, and a longer file isn't read. Nothing in the file is ever run.`,
     '',

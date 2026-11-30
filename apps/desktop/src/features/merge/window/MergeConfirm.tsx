@@ -36,6 +36,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject }
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { loginImage } from '../../../window/images.ts';
 import { pullOf, usePull, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { JobView, MergePlan, MoveStatus, Progress, Refusal, Together } from '../contract.ts';
@@ -168,7 +169,9 @@ function sendsText(plan: Pick<Sketch, 'kind' | 'method'>): boolean {
  * before main has planned anything, so they're the same rows from the check to done.
  */
 function factsOf(plan: Sketch): FactItem[] {
-  const items: FactItem[] = [{ label: 'As', value: <FactPerson login={plan.login} /> }];
+  const items: FactItem[] = [
+    { label: 'As', value: <FactPerson login={plan.login} image={loginImage(plan.login, 'sm')} /> },
+  ];
   const { stack } = plan;
   // A queue's settings choose its method.
   if (plan.kind !== 'enqueue' && plan.kind !== 'whenReady' && plan.method !== null) {

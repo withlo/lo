@@ -60,7 +60,7 @@ function images(): { made: HTMLImageElement[]; loaded: Set<HTMLImageElement> } {
 
 describe('Avatar', () => {
   it('draws only the initials without a picture', () => {
-    const host = render(<Avatar login="mira-chen" />);
+    const host = render(<Avatar login="mira-chen" image={undefined} />);
     expect(host.textContent).toBe('MC');
     expect(picture(host)).toBeNull();
   });

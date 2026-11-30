@@ -55,7 +55,12 @@ describe('what a term shows', () => {
       source: 'store',
       name: 'Bucket',
       marks: { mark: undefined, locked: false, suggestions: 0 },
-      byline: { by: { login: 'ravi-k' }, written: 'agent', pull: { number: 264 }, when: '3 d ago' },
+      byline: {
+        by: { login: 'ravi-k', image: 'lo-image://avatar/ravi-k?s=40' },
+        written: 'agent',
+        pull: { number: 264 },
+        when: '3 d ago',
+      },
     });
     expect(shown.byline).toHaveProperty('pull.onOpen', expect.any(Function));
   });

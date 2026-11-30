@@ -13,9 +13,10 @@
 // - `#` starts a comment line. Keys are in Lo's notation, a sequence's keys separated by spaces.
 //
 // A line that can't be read or applied is reported with its number, and the others still apply.
-// A `bind` doesn't apply when it names one of Vim's own keys, repeats a binding already in effect,
-// or would keep another binding from running: one of the two being the start of the other where
-// both apply. A line over `KEYMAP_LINE_LIMIT` characters isn't read at all.
+// A `bind` doesn't apply when it names one of Vim's own keys, repeats an earlier `bind`, or would
+// keep another binding from running: one of the two being the start of the other where both apply.
+// One that repeats a default makes it the file's, so a file that bound a key before Lo did keeps it
+// as it was. A line over `KEYMAP_LINE_LIMIT` characters isn't read at all.
 //
 // The file is the user's own, but it is text from outside: nothing in it is ever run, and a line is
 // only matched against the words above.
@@ -220,8 +221,16 @@ export function applyKeymap(
       continue;
     }
     const same = alive(byKeys, keys);
-    if (same.some((entry) => entry.binding.command === command)) {
-      fail(`\`${written}\` already runs \`${command.id}\``);
+    const repeated = same.find((entry) => entry.binding.command === command);
+    if (repeated !== undefined) {
+      if (repeated.line > 0) {
+        fail(`\`${written}\` already runs \`${command.id}\``);
+        continue;
+      }
+      // Lo's own key, which is the file's from this line on. It was in effect already, so it keeps
+      // no other from running.
+      repeated.alive = false;
+      add({ command, strokes }, line.line);
       continue;
     }
     // Another command on the same keys takes them in its scope, but not from an editor's own.

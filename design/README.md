@@ -632,7 +632,8 @@ that floats.
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
   key, and one given `onClick` is that key's control too. Its field shows no key: the key that
-  opened it is in the menu bar and Keyboard shortcuts.
+  opened it is in the menu bar and Keyboard shortcuts. With nothing under its field, the box is the
+  field alone, with no line and no room under it.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under
@@ -910,14 +911,15 @@ tokens. Their code is the source for how each one looks.
 Build new screens from these. If something new is needed, make it from the same tokens and keep it
 to one job.
 
-An `Avatar` with its picture's address is an empty disc on `lo-bg-raised` until the picture has
-loaded, which then fades in over it in one Swap. Its initials show only with no address, or once the
-picture can't be loaded, so a picture on its way never shows as someone's letters. One whose picture
-the window already holds shows it from the first frame, and one the window has drawn before, as on a
-card drawn again, comes back without the Swap. Each avatar drawn with a picture new to the window
-fades in, however many share its address. A picture that changes behind its address, as a bot's does
-when its app's moves, is drawn again at a new address (`redrawPictures`), since the window keeps
-each picture it has drawn by its address: the empty disc, then the Swap, once.
+Every `Avatar` of an account is given its picture's address, in the confirmations and lists too.
+With it, it's an empty disc on `lo-bg-raised` until the picture has loaded, which then fades in over
+it in one Swap. Its initials show only with no address, or once the picture can't be loaded, so a
+picture on its way never shows as someone's letters. One whose picture the window already holds
+shows it from the first frame, and one the window has drawn before, as on a card drawn again, comes
+back without the Swap. Each avatar drawn with a picture new to the window fades in, however many
+share its address. A picture that changes behind its address, as a bot's does when its app's moves,
+is drawn again at a new address (`redrawPictures`), since the window keeps each picture it has drawn
+by its address: the empty disc, then the Swap, once.
 
 ## Code and diffs
 

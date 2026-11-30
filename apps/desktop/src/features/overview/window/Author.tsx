@@ -6,11 +6,14 @@
 import { Avatar, CommitName, Icon } from '@lo/ui';
 import type { ReactNode } from 'react';
 
+import { loginImage } from '../../../window/images.ts';
 import type { Author } from './says.ts';
 
-/** The byline's picture of who wrote it: their avatar for a login, else a plain figure. */
+/** The byline's picture of who wrote it: their picture for a login, else a plain figure. */
 export function AuthorPicture({ author }: { author: Author }) {
-  if (author.kind === 'login') return <Avatar login={author.login} size="sm" />;
+  if (author.kind === 'login') {
+    return <Avatar login={author.login} image={loginImage(author.login, 'sm')} size="sm" />;
+  }
   return <Icon name="user-round" size={16} className="lo-ov-byline__figure" />;
 }
 

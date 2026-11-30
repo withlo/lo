@@ -29,6 +29,7 @@ import {
 import { useMemo, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
+import { loginImage } from '../../../window/images.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
@@ -374,7 +375,7 @@ function bylineFacts(byline: TermByline, now: number, repository: RepoName | und
 
 /** Who wrote or locked a definition, as a byline draws them: a login, or a commit's name. */
 function writerOf(by: Account): TermWriter {
-  return 'login' in by ? { login: by.login } : { name: by.name };
+  return 'login' in by ? { login: by.login, image: loginImage(by.login, 'xs') } : { name: by.name };
 }
 
 /** Opens pull request `number` of the repo the definitions are in, in its tab. */

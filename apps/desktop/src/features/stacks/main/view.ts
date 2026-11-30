@@ -4,6 +4,7 @@
 // Nothing here calls Electron or GitHub.
 
 import {
+  actor,
   layerThreads,
   MAX_OPEN_PULL_REQUESTS,
   openPullRequest,
@@ -142,6 +143,7 @@ function drawn(
   const rows: ShownRow[] = stack.layers.map((number) => {
     const layer = layerOf(forest, number);
     const pr = openPullRequest(list, number);
+    const author = actor(pr?.author);
     const parent = layer?.parent.kind === 'pr' ? layer.parent.number : undefined;
     return {
       id: pr?.id ?? '',
@@ -149,7 +151,8 @@ function drawn(
       row: {
         number,
         title: pr?.title ?? '',
-        author: pr?.author?.login ?? null,
+        author: author?.login ?? null,
+        authorType: author?.type ?? null,
         head: pr?.headRefName ?? '',
         state: pr?.isDraft ? 'draft' : 'open',
         current: number === input.number,
