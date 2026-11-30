@@ -26,6 +26,7 @@ import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { oid, tabId } from '../tab/contract.ts';
 
 /** A count of something. */
@@ -938,11 +939,12 @@ export const contract = defineContract('merge', {
       reply: reply<Confirmed>(),
     },
     /**
-     * Turns off auto-merge for view `id`'s pull request at once, asking nothing, since that merges
-     * nothing: sent, as `jobs` then says, or refused.
+     * Turns off auto-merge for view `id`'s pull request at once, as its account, `as`, asking
+     * nothing, since that merges nothing: sent, as `jobs` then says, or refused, as once the view
+     * acts as another account.
      */
     autoMergeOff: {
-      input: z.strictObject({ id: tabId }),
+      input: z.strictObject({ id: tabId, as: account }),
       reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
     },
     /** Forgets the plan named `key`, unless it was confirmed. */

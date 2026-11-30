@@ -2,7 +2,8 @@
 // with what goes beside its description, and kept current from then on, as the poller reads them
 // again after the pull request changes. While its tab is on screen, the first reads go ahead of
 // polls, and a long timeline's newest page is drawn while its older pages are read: the push
-// history its rows split pushes by goes right after that page, ahead of the older ones. A tab that
+// history its rows split pushes by goes right after that page, ahead of the older ones. Switched to
+// another account, a tab keeps the timeline it has until that account's is read. A tab that
 // acts as nobody, or a run of a stack's layers, reads neither. Nothing here calls Electron.
 
 import {
@@ -97,6 +98,21 @@ interface Failure extends Problem {
   readonly stalled: boolean;
 }
 
+/**
+ * `timeline` without what was the account's own that read it: its pending review, and what it
+ * could do to its comments.
+ */
+function withoutYours(timeline: PullRequestTimeline): PullRequestTimeline {
+  const items = timeline.items.flatMap((entry) => {
+    const { item } = entry;
+    if (item.kind === 'review' && item.review.state === 'PENDING') return [];
+    if (item.kind !== 'comment') return [entry];
+    const comment = { ...item.comment, viewerCanUpdate: false, viewerCanDelete: false };
+    return [{ ...entry, item: { ...item, comment } }];
+  });
+  return { ...timeline, items };
+}
+
 export class TimelineTab {
   readonly id: string;
   readonly #options: TimelineTabOptions;
@@ -114,6 +130,8 @@ export class TimelineTab {
    */
   #newest: PullRequestTimeline | undefined;
   #sidebar: PullRequestSidebar | undefined;
+  /** What another account read, which the tab acted as before, until this one's reads answer. */
+  #carried: { timeline?: PullRequestTimeline; sidebar?: PullRequestSidebar } = {};
   #problem: Problem | undefined;
   /** What waits for the timeline's next read to answer, as Try again does. */
   #waiting: (() => void)[] = [];
@@ -135,7 +153,11 @@ export class TimelineTab {
     return {
       id: this.id,
       status,
-      timeline: this.#timeline ?? (status === 'loading' ? this.#newest : undefined) ?? null,
+      timeline:
+        this.#timeline ??
+        this.#carried.timeline ??
+        (status === 'loading' ? this.#newest : undefined) ??
+        null,
       cause: failure?.cause ?? null,
       details: failure?.details ?? null,
       retryAt: failure?.retryAt ?? null,
@@ -150,7 +172,12 @@ export class TimelineTab {
    * neither: it's `stalled`, with no time.
    */
   #failure(): Failure | undefined {
-    if (this.#timeline || this.#info?.run || this.#info?.acting?.kind === 'anonymous') {
+    if (
+      this.#timeline ||
+      this.#carried.timeline ||
+      this.#info?.run ||
+      this.#info?.acting?.kind === 'anonymous'
+    ) {
       return undefined;
     }
     const poller = this.#poller;
@@ -173,10 +200,13 @@ export class TimelineTab {
 
   /** What goes beside the description, as main has it now. */
   sidebar(): SidebarView {
-    return { id: this.id, sidebar: this.#sidebar ?? null };
+    return { id: this.id, sidebar: this.#sidebar ?? this.#carried.sidebar ?? null };
   }
 
-  /** Follows the tab as it is now: another pull request or account reads anew, once shown. */
+  /**
+   * Follows the tab as it is now: another pull request or account reads anew, once shown, keeping
+   * what it has when the tab is switched to another account.
+   */
   update(info: PullTabInfo): void {
     if (this.#closed) return;
     const before = this.#info;
@@ -186,7 +216,11 @@ export class TimelineTab {
     const moved =
       this.#pull?.key !== pull.key || this.#login?.toLowerCase() !== login?.toLowerCase();
     if (moved) {
+      const same = this.#pull?.key === pull.key;
+      const switched = same && this.#login !== undefined && login !== undefined;
+      const carried = switched ? this.#carries() : {};
       this.#reset();
+      this.#carried = carried;
       this.#pull = pull;
       this.#login = login;
       if (this.#shown && login !== undefined) void this.#watch(pull, login);
@@ -279,7 +313,7 @@ export class TimelineTab {
     const info = this.#info;
     if (info?.run) return 'run';
     if (info?.acting?.kind === 'anonymous') return 'signIn';
-    if (this.#timeline) return 'ready';
+    if (this.#timeline || this.#carried.timeline) return 'ready';
     return failure === undefined ? 'loading' : 'failed';
   }
 
@@ -290,9 +324,20 @@ export class TimelineTab {
     this.#timeline = undefined;
     this.#newest = undefined;
     this.#sidebar = undefined;
+    this.#carried = {};
     this.#problem = undefined;
     this.#landed = false;
     this.#answered();
+  }
+
+  /** What a tab switched to another account keeps until that account's reads answer. */
+  #carries(): { timeline?: PullRequestTimeline; sidebar?: PullRequestSidebar } {
+    const timeline = this.#timeline ?? this.#carried.timeline;
+    const sidebar = this.#sidebar ?? this.#carried.sidebar;
+    return {
+      ...(timeline && { timeline: withoutYours(timeline) }),
+      ...(sidebar && { sidebar }),
+    };
   }
 
   async #watch(pull: PullRef, login: string): Promise<void> {

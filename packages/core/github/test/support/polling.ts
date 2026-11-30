@@ -28,6 +28,7 @@ import {
   type LookUpMerged,
   type PollEvent,
   type PollStatus,
+  type WriteGuard,
 } from '../../src/poll/poller.ts';
 import type { PollConfig } from '../../src/poll/governor.ts';
 import { pullRequest, type PullRequest } from '../../src/queries.ts';
@@ -189,6 +190,8 @@ export interface PollingOptions {
   lookUpMerged?: LookUpMerged | undefined;
   /** What the poller's clocks and intervals are, where a test needs them other than the default. */
   config?: Partial<PollConfig> | undefined;
+  /** Decides whether each write and upload may go. */
+  guard?: WriteGuard | undefined;
 }
 
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */
@@ -265,6 +268,7 @@ export class Polling {
       config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
       log: (message) => this.logs.push(message),
       lookUpMerged: this.#options.lookUpMerged,
+      guard: this.#options.guard,
       seen: (_login, pull, heads, when) => {
         const seen = this.heads.get(pull.key) ?? [];
         for (const head of heads) {

@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import type { Cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { branchName, pullNumber, tabId } from '../tab/contract.ts';
 
 /**
@@ -334,10 +335,10 @@ export const contract = defineContract('queue', {
     look: { input: z.strictObject({ id: tabId }), reply: reply<Looked>() },
     /**
      * Turns off auto-merge for pull request `number`, waiting to join merge queue tab `id`'s queue,
-     * at once, asking nothing, since that merges nothing.
+     * at once, as the tab's account, `as`, asking nothing, since that merges nothing.
      */
     autoMergeOff: {
-      input: z.strictObject({ id: tabId, number: pullNumber }),
+      input: z.strictObject({ id: tabId, as: account, number: pullNumber }),
       reply: reply<Acted>(),
     },
   },

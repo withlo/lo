@@ -122,7 +122,7 @@ export const editStore = createStore<{ open: EditOpen | undefined }>()(() => ({
 
 /** What Edit term asks of main and the background process. */
 export interface EditCalls {
-  edit(input: { id: string; edit: TermEdit }): Promise<EditOutcome>;
+  edit(input: { id: string; as: string; edit: TermEdit }): Promise<EditOutcome>;
   check(input: { id: string; commit: string }): Promise<EditOutcome>;
   draft(input: { term: string; definition: string; aliases: string[] }): Promise<DraftRead>;
 }
@@ -142,7 +142,7 @@ export function editWith(using: EditCalls): () => void {
   };
 }
 
-/** Each term's draft, by its repository and key, until the window closes. */
+/** Each term's draft, by its account, repository and key, until the window closes. */
 const drafts = new Map<string, EditDraft>();
 
 /** How many times the dialog has opened, which names each opening. */
@@ -151,8 +151,9 @@ let sessions = 0;
 /** A save waiting for the edit as written to be read, which another press doesn't start again. */
 let waiting = false;
 
-function draftKey(repository: RepoName, key: string): string {
-  return `${repository.owner}/${repository.name}`.toLowerCase() + `\n${key}`;
+function draftKey(asked: Pick<EditOpen, 'login' | 'repository' | 'key'>): string {
+  const { login, repository, key } = asked;
+  return `${login ?? ''}\n${repository.owner}/${repository.name}`.toLowerCase() + `\n${key}`;
 }
 
 function openNow(): EditOpen | undefined {
@@ -203,6 +204,12 @@ export function charactersIn(text: string): number {
 /** The account tab `tab` acts as, if it acts as one: a glossary's tab's own, a pull request's tab's. */
 export function accountOf(tab: TermsTab): string | undefined {
   return tab.kind === 'glossary' ? tab.login : pullAccount(tab.id);
+}
+
+/** The account what's asked is asked as, `login`: nothing is asked as nobody. */
+export function editor(login: string | undefined): string {
+  if (login === undefined) throw new Error('Sign in to edit terms');
+  return login;
 }
 
 /** The account pull request's tab `tab` acts as, if it acts as one. */
@@ -293,7 +300,7 @@ export function openEdit(
   const stored = known && storedTerm(known.terms, name);
   if (!known || !stored) return false;
   const { key } = stored;
-  const draft = drafts.get(draftKey(known.repository, key));
+  const draft = drafts.get(draftKey({ login, repository: known.repository, key }));
   sessions += 1;
   editStore.setState({
     open: {
@@ -393,7 +400,7 @@ export function changeAliases(text: string): void {
 export function discardDraft(): void {
   const open = openNow();
   if (!open || editHeld(open)) return;
-  drafts.delete(draftKey(open.repository, open.key));
+  drafts.delete(draftKey(open));
   const stored = readTerms(open.tab)?.terms.terms.get(open.key);
   const base = stored ? { definition: stored.definition, aliases: [...stored.aliases] } : open.base;
   editStore.setState({
@@ -442,7 +449,7 @@ function unchanged(open: EditOpen): boolean {
 export function closeEdit(now = Date.now()): void {
   const open = openNow();
   if (!open || open.step.kind === 'working') return;
-  const key = draftKey(open.repository, open.key);
+  const key = draftKey(open);
   if (unchanged(open)) drafts.delete(key);
   else {
     const kept = drafts.get(key);
@@ -615,7 +622,7 @@ export async function saveEdit(): Promise<void> {
   setOpen((now) => ({ ...now, step: { kind: 'working' } }));
   let outcome: EditOutcome;
   try {
-    outcome = await calls.edit({ id: open.tab, edit });
+    outcome = await calls.edit({ id: open.tab, as: editor(open.login), edit });
   } catch (error) {
     console.error('Lo couldn’t save the term:', error);
     outcome = {
@@ -653,7 +660,7 @@ export async function checkEdit(): Promise<void> {
 function settle(asked: EditOpen, outcome: EditOutcome): void {
   const open = openNow();
   if (open?.session !== asked.session) {
-    const key = draftKey(asked.repository, asked.key);
+    const key = draftKey(asked);
     const kept = drafts.get(key);
     if (outcome.kind === 'saved' && kept && writtenOf(kept) === writtenOf(asked)) {
       drafts.delete(key);
@@ -664,7 +671,7 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
     editStore.setState({ open: { ...open, step: { kind: 'failed', reason, details } } });
   switch (outcome.kind) {
     case 'saved':
-      drafts.delete(draftKey(open.repository, open.key));
+      drafts.delete(draftKey(open));
       editStore.setState({ open: undefined });
       landOnceShown(open.tab, open.key, asked.definition.trim());
       return;

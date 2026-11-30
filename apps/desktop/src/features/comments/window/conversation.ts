@@ -94,10 +94,12 @@ function may(tab: PullTab, comment: PullComment, change: 'edit' | 'delete'): boo
  */
 export async function editOnPull(tab: PullTab, comment: PullComment): Promise<void> {
   if (!may(tab, comment, 'edit')) return;
+  const as = loginOf(tab.id);
+  if (as === undefined) return;
   unfailed(tab.id, comment.id);
   const place: EditPlaceRow = { kind: 'edit', thread: null, comment: comment.id };
   try {
-    const outcome = await main().editing({ id: tab.id, place, base: comment.body });
+    const outcome = await main().editing({ id: tab.id, as, place, base: comment.body });
     if (outcome.kind === 'refused') {
       refuse(actText(outcome.refusal, 'edit', loginOf(tab.id)));
       return;
@@ -122,8 +124,11 @@ export function removeOnPull(tab: PullTab, comment: PullComment): void {
     refuse(away);
     return;
   }
+  const as = loginOf(tab.id);
+  if (as === undefined) return;
   setAsking({
     tab,
+    as,
     thread: null,
     comment: comment.id,
     body: comment.body,

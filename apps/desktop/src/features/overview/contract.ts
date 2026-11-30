@@ -706,24 +706,26 @@ export const contract = defineContract('overview', {
      */
     retryStore: { input: byId, reply: reply<void>() },
     /**
-     * Edits a term of the tab's repository's definitions, as the tab's account: one commit of
+     * Edits a term of the tab's repository's definitions, as the tab's account, `as`: one commit of
      * `terms.json` on the one `refs/lo/terms` holds, through GitHub's API, and the ref moved to it,
      * only from that commit and only forward. One edit of a repository's definitions is written at
      * a time: another waits. Where the ref moved meanwhile, they're read again and the edit made
-     * again on them, three times at most. Refused as `refused` without an account.
+     * again on them, three times at most. Refused as `refused` without an account, and as `account`
+     * once the tab acts as another.
      */
     editTerm: {
-      input: z.strictObject({ id: tabId, edit: termEdit }),
+      input: z.strictObject({ id: tabId, as: login, edit: termEdit }),
       reply: reply<EditOutcome>(),
     },
     /**
      * Makes `change` to the term `key`, written `term`, of the tab's repository's definitions, as
-     * the tab's account, as `editTerm` writes an edit, in turn with the edits. A term deleted
+     * the tab's account, `as`, as `editTerm` writes an edit, in turn with the edits. A term deleted
      * meanwhile, or a suggestion it accepts that's gone, comes back as `changed`.
      */
     changeTerm: {
       input: z.strictObject({
         id: tabId,
+        as: login,
         key: z.string().min(1).max(TERM_TEXT),
         term: z.string().min(1).max(TERM_TEXT),
         change: termChange,
@@ -741,14 +743,15 @@ export const contract = defineContract('overview', {
     },
     /**
      * Deletes the term `key`, written `term`, from the tab's repository's definitions, with its
-     * other names, its suggestions and its earlier definitions, as the tab's account, where it's as
-     * `base` says it was as the delete started: written as an edit is, `saved` where it's gone
-     * already, `changed` with what it is now where it isn't. Refused as `refused` without an
-     * account.
+     * other names, its suggestions and its earlier definitions, as the tab's account, `as`, where
+     * it's as `base` says it was as the delete started: written as an edit is, `saved` where it's
+     * gone already, `changed` with what it is now where it isn't. Refused as an edit is without an
+     * account, or once the tab acts as another.
      */
     deleteTerm: {
       input: z.strictObject({
         id: tabId,
+        as: login,
         key: z.string().min(1).max(TERM_TEXT),
         term: z.string().min(1).max(TERM_TEXT),
         base: editBase,

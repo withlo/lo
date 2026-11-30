@@ -43,6 +43,7 @@ const on = vi.hoisted(() => ({ tab: undefined as unknown }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
+  pullOf: () => ({ acting: { kind: 'account', login: 'rozed-bot' } }),
 }));
 
 // The views whose stack the stacks offer to convert to a GitHub stack, standing in for the stacks

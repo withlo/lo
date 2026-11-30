@@ -393,6 +393,8 @@ export class Box {
   key: string;
   /** Its id, which ties its foot's buttons to the notes that say why they're off. */
   readonly id: string;
+  /** The account it's written as: who its view acted as when it was made. */
+  readonly login: string | undefined;
   /** The box the diff draws, while it does. */
   composer: Composer | undefined;
   /** Whether it shows once its view's diff draws its line: it's open, or comes back open. */
@@ -457,6 +459,7 @@ export class Box {
   constructor(view: string, place: DraftPlaceRow, primary: Send, text: string) {
     this.view = view;
     this.key = placeKey(place);
+    this.login = loginOf(view);
     this.id = `lo-box-${++made}`;
     this.lastHow = primary;
     this.#state = {
@@ -528,7 +531,7 @@ export class Box {
     if (this.#save === undefined) return;
     clearTimeout(this.#save);
     this.#save = undefined;
-    save(this.view, this.state.place, this.state.text, homeRow(this.home));
+    save(this, this.state.place, this.state.text, homeRow(this.home));
   }
 
   /** Whether its text is waiting to be saved. */
@@ -618,9 +621,12 @@ function boxesOf(view: string): Map<string, Box> {
   return own;
 }
 
-function save(view: string, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
+/** Has main keep `text` as `box`'s draft at `place`, of the account it's written as. */
+function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
+  const { view, login } = box;
+  if (login === undefined) return;
   main()
-    .draft({ id: view, place, text, home })
+    .draft({ id: view, as: login, place, text, home })
     .catch((error: unknown) => console.error("Lo couldn't save a comment's draft:", error));
 }
 
@@ -785,7 +791,7 @@ function eventsOf(box: Box): ComposerEvents {
       boxesOf(box.view).delete(box.key);
       holdDropped(box);
       if (box.state.place.kind === 'edit') discard(box);
-      else save(box.view, box.state.place, '', null);
+      else save(box, box.state.place, '', null);
     },
     mode(mode) {
       box.set({ mode });
@@ -1445,7 +1451,7 @@ export function openAt(
     box.composer = undefined;
     composer?.dismiss();
     box.home = home;
-    if (box.state.text.trim() !== '') save(view, place, box.state.text, homeRow(home));
+    if (box.state.text.trim() !== '') save(box, place, box.state.text, homeRow(home));
   }
   box.set({ where });
   box.open = true;
@@ -1488,7 +1494,7 @@ export function openInBlock(
     own.delete(key);
     holdDropped(box);
     if (place.kind === 'edit') discard(box);
-    else save(view, place, '', null);
+    else save(box, place, '', null);
   }
   replyingChanged(view);
   return false;
@@ -2058,7 +2064,7 @@ function placeLater(relining: BlockRelining, at: BlockSpan): void {
         box.drawnIn === 'block' ? blockDrawn(view, keyOfBlock(settled), box.drawnBlock) : undefined;
       if (drawn) box.composer?.move(blockAt(drawn, settled));
       const text = box.composer?.text ?? box.state.text;
-      if (text.trim() !== '') save(view, box.state.place, text, settled);
+      if (text.trim() !== '') save(box, box.state.place, text, settled);
       markDrafts(view);
       if (why) refuse(why);
     })
@@ -2113,9 +2119,9 @@ function landOnBlock(box: Box, { place, home }: BlockGoes): void {
   box.dropSave();
   dropped.get(view)?.delete(key);
   const text = composer?.text ?? box.state.text;
-  if (old === key || text.trim() !== '') save(view, place, text, home);
+  if (old === key || text.trim() !== '') save(box, place, text, home);
   if (old !== key) {
-    save(view, was, '', null);
+    save(box, was, '', null);
     holdDroppedAt(view, old);
   }
   markDrafts(view);
@@ -2220,8 +2226,8 @@ function moveTo(relining: Relining, lines: Lines): void {
   // Its draft is saved at its new place, then leaves its old one, which main may still name until
   // it hears.
   dropped.get(view)?.delete(key);
-  if (composer.text.trim() !== '') save(view, place, composer.text, homeRow(box.home));
-  save(view, was, '', null);
+  if (composer.text.trim() !== '') save(box, place, composer.text, homeRow(box.home));
+  save(box, was, '', null);
   holdDroppedAt(view, old);
   markDrafts(view);
   replyingChanged(view);
@@ -2400,6 +2406,8 @@ export async function send(box: Box, how: Send): Promise<void> {
     }
   }
   const { place, text } = box.state;
+  const as = box.login;
+  if (as === undefined) return;
   box.dropSave();
   box.lastHow = how;
   box.before = beforeOf(view, place);
@@ -2415,8 +2423,8 @@ export async function send(box: Box, how: Send): Promise<void> {
   try {
     const outcome: SendOutcome | ActOutcome =
       place.kind === 'edit'
-        ? await main().edit({ id: view, place, text })
-        : await main().send({ id: view, place, text, how });
+        ? await main().edit({ id: view, as, place, text })
+        : await main().send({ id: view, as, place, text, how });
     answeredYet = true;
     // What main's drafts said of it on its way, still to come, changes nothing at its place.
     answer.answered(asked, saidFirst(outcome));
@@ -2993,8 +3001,14 @@ export const undiscarding: Handler = {
 
 /** Has main discard `box`'s draft. */
 function discard(box: Box): void {
+  discardAt(box.view, box.login, box.state.place);
+}
+
+/** Has main discard the draft at `place` in view `view` of `login`, which wrote it. */
+function discardAt(view: string, login: string | undefined, place: DraftPlaceRow): void {
+  if (login === undefined) return;
   main()
-    .discard({ id: box.view, place: box.state.place })
+    .discard({ id: view, as: login, place })
     .catch((error: unknown) => console.error("Lo couldn't discard a draft:", error));
 }
 
@@ -3057,9 +3071,7 @@ export function dropStartedEdit(view: string, place: DraftPlaceRow): void {
     own.delete(key);
   }
   holdDroppedAt(view, key);
-  main()
-    .discard({ id: view, place })
-    .catch((error: unknown) => console.error("Lo couldn't discard a draft:", error));
+  discardAt(view, box?.login ?? loginOf(view), place);
   replyingChanged(view);
 }
 
@@ -3205,7 +3217,7 @@ export function bringToTimeline(view: string): boolean {
   box.set({ where: undefined });
   box.open = true;
   box.focusOnOpen = true;
-  if (box.state.text.trim() !== '') save(view, box.state.place, box.state.text, null);
+  if (box.state.text.trim() !== '') save(box, box.state.place, box.state.text, null);
   replyingChanged(view);
   return true;
 }

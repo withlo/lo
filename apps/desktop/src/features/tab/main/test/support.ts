@@ -80,6 +80,8 @@ export interface ReplayGithubOptions {
   readonly cache?: MemoryPollCache;
   /** The `fetch` every request goes through: the cassette's replay unless said otherwise. */
   readonly fetch?: typeof globalThis.fetch;
+  /** An account's own `fetch`, by login, where it isn't {@link fetch}. */
+  readonly fetches?: Readonly<Record<string, typeof globalThis.fetch>>;
 }
 
 /**
@@ -96,7 +98,11 @@ export function replayGithub(cassette: string, options: ReplayGithubOptions = {}
   const clients = new Map(
     logins.map((login) => [
       login,
-      new GithubClient({ fetch, urls: URLS, token: new Token(TOKEN) }),
+      new GithubClient({
+        fetch: options.fetches?.[login] ?? fetch,
+        urls: URLS,
+        token: new Token(TOKEN),
+      }),
     ]),
   );
   const client = (login: string): GithubClient => {

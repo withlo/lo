@@ -26,6 +26,11 @@ export interface PullTabInfo {
   /** Who it acts as on GitHub, once that's worked out. */
   readonly acting: Acting | undefined;
   /**
+   * The accounts it acted as before it was switched to this one, while it's been open: what was
+   * typed as one of them may still come to be kept.
+   */
+  readonly acted?: readonly string[] | undefined;
+  /**
    * Where the pull request's head is, once GitHub has said: `fork` names the fork it's in, or is
    * `null` when it's in the pull request's own repository, or in a fork GitHub no longer has;
    * `forked` says whether it's in a fork, one GitHub no longer has included.
@@ -148,6 +153,15 @@ export interface TabService {
    * as a newer push instead, so the diff never moves under the reader.
    */
   drawn(id: string, head: string): void;
+  /**
+   * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
+   * way until the function returned is called, and the tab's repository's account can't be switched
+   * meanwhile. Throws, and nothing may be sent, unless the tab acts as `login` now: what's asked to
+   * be sent names the account the window showed as it was asked.
+   */
+  begin(id: string, login: string): () => void;
+  /** Runs `send`, which sends as `login` from tab `id`, or view `id`, as {@link TabService.begin} does. */
+  sending<T>(id: string, login: string, send: () => T | Promise<T>): Promise<T>;
   /**
    * Calls `refresher` each time the reader asks to read what a tab shows from GitHub again, with
    * the tab's id, or a pull request's tab's view on screen's, and the middle views on screen, until

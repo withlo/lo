@@ -1,3 +1,4 @@
+import { RepoRef } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import { openDatabase, type Database } from '../../../main/database.ts';
@@ -822,5 +823,78 @@ describe('a run of layers in a pull request’s tab', () => {
     tabs.close('t1:2213-2214');
     expect(names(tabs.list())).toEqual(['*bat#7', 'lo#1']);
     expect(tabs.openRun('t1', { layers: [2212, 2213], start })).toBeUndefined();
+  });
+});
+
+describe('a repository’s account', () => {
+  it('is every open tab’s of it, by any name, written at once, and no other repository’s', () => {
+    const on = database();
+    const { tabs, heard } = tabsOn(on);
+    const first = tabs.open(fd, { login: 'tess' });
+    const second = tabs.open({ ...fd, owner: 'SharkDP', number: 9 }, { login: 'Ravi' });
+    const other = tabs.open(bat, { login: 'tess' });
+    const queues = tabs.open(queue('main'));
+    const terms = tabs.open(glossary());
+    heard.length = 0;
+
+    const known = tabs.names(first);
+    expect(known.map(String)).toEqual(['sharkdp/fd']);
+    tabs.actAs('ravi', known);
+
+    expect(tabs.kept(first).login).toBe('ravi');
+    expect(tabs.kept(second).login).toBe('Ravi');
+    expect(tabs.kept(other).login).toBe('tess');
+    expect(heard).toHaveLength(1);
+    const now = tabs.list();
+    expect(now.tabs.map(nameOf)).toEqual([
+      'fd#2212',
+      'fd#9',
+      'bat#7',
+      'fd queue main as ravi',
+      'fd glossary as ravi',
+    ]);
+    expect(now.tabs.map(({ id }) => id)).toEqual([first, second, other, queues, terms]);
+    expect(now.active).toBe(terms);
+    // As it was after a restart.
+    const again = tabsOn(on).tabs;
+    expect(again.kept(first).login).toBe('ravi');
+    expect(again.list().tabs.map(nameOf)).toEqual(now.tabs.map(nameOf));
+
+    // Nothing more to change: nobody hears.
+    tabs.actAs('RAVI', known);
+    expect(heard).toHaveLength(1);
+  });
+
+  it('is known by each name a tab gives it, those of a view included, and by none of Settings', () => {
+    const { tabs } = tabsOn(database());
+    const old = tabs.open({ ...fd, repo: 'find' });
+    tabs.remember(old, { repository: 'sharkdp/fd' });
+    const above = tabs.layer(old, 2213);
+    const queues = tabs.open(queue('main'));
+    const settings = tabs.open({ kind: 'settings' });
+    const known = (id: string, also?: RepoRef[]) => tabs.names(id, also).map(String).toSorted();
+    expect(known(above ?? '')).toEqual(['sharkdp/fd', 'sharkdp/find']);
+    expect(known(queues)).toEqual(['sharkdp/fd', 'sharkdp/find']);
+    expect(known(queues, [new RepoRef('sharkdp', 'fd-find')])).toEqual([
+      'sharkdp/fd',
+      'sharkdp/fd-find',
+      'sharkdp/find',
+    ]);
+    expect(known(settings, [new RepoRef('sharkdp', 'fd')])).toEqual([]);
+    expect(known('gone')).toEqual([]);
+  });
+
+  it('makes one tab of two that turn out the same: the one on screen, else the first', () => {
+    const { tabs } = tabsOn(database());
+    const first = tabs.open(queue('main'));
+    tabs.open(queue('next', 'ravi'));
+    const tessTerms = tabs.open(glossary());
+    const raviTerms = tabs.open(glossary('ravi'));
+    tabs.actAs('ravi', tabs.names(first));
+    expect(tabs.list().tabs.map(nameOf)).toEqual(['fd queue main as ravi', 'fd glossary as ravi']);
+    // Its own was on screen, not the first.
+    expect(tabs.list().tabs.map(({ id }) => id)).toEqual([first, raviTerms]);
+    expect(tabs.list().active).toBe(raviTerms);
+    expect(tabs.list().tabs.some(({ id }) => id === tessTerms)).toBe(false);
   });
 });

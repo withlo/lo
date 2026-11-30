@@ -36,7 +36,7 @@ const LAYERS = [2, 3, 4, 6, 5, 7, 8, 11, 19];
 
 /** A poller that holds what a test gives it, and notes what it's asked to read. */
 class FakePoller implements FinderPoller {
-  readonly login = LOGIN;
+  readonly login: string;
   readonly lists = new Map<string, Cached<OpenPullRequestList>>();
   readonly rules = new Map<string, Cached<TrunkRuleList>>();
   readonly reads = new Map<string, Cached<StackLayerList>>();
@@ -62,6 +62,10 @@ class FakePoller implements FinderPoller {
   readonly #listeners = new Set<() => void>();
   /** When each read was fetched, by a clock that moves on with each. */
   #clock = 0;
+
+  constructor(login = LOGIN) {
+    this.login = login;
+  }
 
   openPullRequests(repo: RepoRef): Cached<OpenPullRequestList> | undefined {
     return this.lists.get(repo.key);
@@ -493,6 +497,51 @@ describe('the stacks tabs show', () => {
       [6, 'open'],
       [5, 'open'],
     ]);
+  });
+
+  it('stay as their tab is switched to another account, without what was the first one’s, until they’re read as it', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const pollers = new Map(
+      [LOGIN, 'elle-kzn'].map((login) => [login, new FakePoller(login)] as const),
+    );
+    const [first, second] = [...pollers.values()];
+    const { layers } = found;
+    if (!layers) throw new Error('no layers');
+    first?.set(E2E, { list: found.list, rules: found.rules });
+    first?.read(PullRef.of(E2E, 4), layers);
+    const sent: StackState[] = [];
+    const finder = new StackFinder({
+      poller: (login) => Promise.resolve(pollers.get(login) ?? new FakePoller()),
+      publish: (state) => sent.push(stackSchema.parse(state)),
+      compareFrom: () => undefined,
+      log: () => undefined,
+    });
+    const others = () => {
+      const stack = finder.state('t4')?.stack;
+      if (stack?.kind !== 'stack') throw new Error('no stack');
+      return stack.rows
+        .filter((row) => !row.current)
+        .map(({ viewed, checks }) => ({ viewed, checks }));
+    };
+    finder.follow([tab(4, { onScreen: true })]);
+    await settle();
+    const before = others();
+    expect(before[0]).toMatchObject({ viewed: { source: 'layers' } });
+    finder.follow([tab(4, { onScreen: true, login: 'elle-kzn' })]);
+    await settle();
+    const kept = before.map(({ checks }) => ({ viewed: null, checks }));
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+    expect(others()).toEqual(kept);
+    // Its list, and then its layers' state, read as that account.
+    second?.set(E2E, { list: found.list, rules: found.rules });
+    await settle();
+    expect(others()).toEqual(kept);
+    expect(second?.asked).toHaveLength(1);
+    second?.read(PullRef.of(E2E, 4), layers);
+    await settle();
+    expect(others()).toEqual(before);
+    expect(sent.map((state) => state.stack.kind)).not.toContain('none');
+    expect(sent.filter((state) => state.stack.kind === 'unknown')).toHaveLength(1);
   });
 
   it("forget an account's stacks once it's removed", async () => {

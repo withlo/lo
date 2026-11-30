@@ -111,7 +111,7 @@ export default defineFeature(contract, {
     plan: ({ id, method, title, message, asked }) =>
       merges().plan(id, { method, title, message, asked }),
     confirm: ({ key, typed }) => merges().confirm(key, typed),
-    autoMergeOff: ({ id }) => merges().autoMergeOff(id),
+    autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     cancel({ key }) {
       merging?.cancel(key);
       shipping?.cancel(key);
@@ -172,6 +172,9 @@ export default defineFeature(contract, {
       forest: (repo, login) => stacks.forest(repo, login),
       converting: (repo) => stacks.converting(repo),
       turns,
+      begin: (login, repo) => use(github).sends.begin(login, repo),
+      // Off again as the account that turned it on, whoever the tabs act as since.
+      undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
       jobs: following,
       publish: (job) => publish('jobs', job),
       log,
@@ -194,6 +197,7 @@ export default defineFeature(contract, {
       method: (repo) => methods.get(repo),
       converting: (repo) => stacks.converting(repo),
       turns,
+      begin: (login, repo) => use(github).sends.begin(login, repo),
       merging: made,
       summary: (id) => reviewing.summary(id),
       approve: (id, head, lost) => reviewing.approve(id, head, lost),

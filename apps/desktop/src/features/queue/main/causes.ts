@@ -66,6 +66,8 @@ export function causeOf(error: unknown, login: string, owner?: string): ActWhy {
       const org = detail.org ?? owner;
       return { why: org === undefined ? '' : `${org} hasn’t approved Lo.`, details };
     }
+    case 'notSent':
+      return { why: detail.message, details: undefined };
     case 'refusedUrl':
       return { why: '', details };
     case 'rateLimited':

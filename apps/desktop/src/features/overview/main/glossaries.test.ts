@@ -129,6 +129,18 @@ describe('a glossary’s tab', () => {
     expect(ticking()).toBe(false);
   });
 
+  it('reads them at once as the account it’s switched to, while it’s on screen', async () => {
+    const { glossaries, reads } = harness();
+    glossaries.follow(tabsOf('g1', PULL, GLOSSARY), true, true);
+    await settle();
+    reads.length = 0;
+    glossaries.follow(tabsOf('g1', PULL, { ...GLOSSARY, login: 'elle-kzn' }), true, true);
+    await settle();
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(({ as }) => as.kind === 'account' && as.login === 'elle-kzn')).toBe(true);
+    expect(glossaries.tab('g1')?.login).toBe('elle-kzn');
+  });
+
   it('reads nothing in the background, follows none while overviews are off, and forgets one closed', async () => {
     const { glossaries, reads } = harness();
     glossaries.follow(tabsOf('p1', PULL, GLOSSARY), true, true);

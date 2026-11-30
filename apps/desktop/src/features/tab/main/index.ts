@@ -9,6 +9,7 @@
 
 import { existsSync } from 'node:fs';
 
+import { RepoRef } from '@lo/github';
 import { app, clipboard, screen, shell, type BrowserWindow } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -38,6 +39,8 @@ import { before, open as openOn } from '../settings.ts';
 import { carryOver } from './carry.ts';
 import { folderToShow } from './local.ts';
 import { Refreshes } from './refreshes.ts';
+import { TabSends, type TabSubject } from './sends.ts';
+import { Switcher } from './switch.ts';
 import { createTabs, type TabList } from './tabs.ts';
 import { Watcher } from './watcher.ts';
 import { createPlaces, createWindowStore, type WindowStore } from './window.ts';
@@ -47,6 +50,10 @@ const runLayers = runSchema.shape.layers;
 
 let kept: TabList | undefined;
 let watcher: Watcher | undefined;
+let sends: TabSends | undefined;
+let switcher: Switcher | undefined;
+/** Stops telling the accounts feature who the tabs act as. */
+let stopSends: (() => void) | undefined;
 /** Other features following pull requests' tabs, which may start listening before the watcher. */
 const following = new Set<(id: string) => void>();
 /**
@@ -112,6 +119,46 @@ function pullTab(id: string): Watcher {
   return running;
 }
 
+/** What tab `id`, or view `id`, is of now: who it acts as, and in which repository. */
+function subjectOf(id: string): TabSubject | undefined {
+  const pull = watcher?.info(id);
+  if (pull) {
+    const { owner, name } = pull.repository;
+    const { acting } = pull;
+    return {
+      login: acting?.kind === 'account' ? acting.login : undefined,
+      repo: new RepoRef(owner, name),
+    };
+  }
+  const tab = kept?.list().tabs.find((each) => each.id === id);
+  return tab?.kind === 'queue' || tab?.kind === 'glossary'
+    ? { login: tab.login, repo: new RepoRef(tab.owner, tab.repo) }
+    : undefined;
+}
+
+/** The accounts the tabs open on `repo` act as: its pull requests', its merge queues' and its glossary's. */
+function actingIn(repo: RepoRef): string[] {
+  const others = (kept?.list().tabs ?? []).flatMap((tab) =>
+    (tab.kind === 'queue' || tab.kind === 'glossary') &&
+    new RepoRef(tab.owner, tab.repo).equals(repo)
+      ? [tab.login]
+      : [],
+  );
+  return [...(watcher?.acting(repo) ?? []), ...others];
+}
+
+/** What switches a repository's account, which starts with the feature. */
+function switching(): Switcher {
+  if (!switcher) throw new IpcError('unavailable', 'Tabs aren’t ready yet.');
+  return switcher;
+}
+
+/** Who each tab sends as, which starts with the feature. */
+function sending(): TabSends {
+  if (!sends) throw new IpcError('unavailable', 'Tabs aren’t ready yet.');
+  return sends;
+}
+
 export default defineFeature(contract, {
   uses: [github, settings],
   provide: (context) => [
@@ -154,6 +201,8 @@ export default defineFeature(contract, {
         watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit)),
       clone: (id) => watcher?.clone(id),
       drawn: (id, head) => watcher?.drawn(id, head),
+      begin: (id, login) => sending().begin(id, login),
+      sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
     }),
   ],
@@ -192,6 +241,8 @@ export default defineFeature(contract, {
     async choose({ id, login }) {
       await pullTab(id).choose(id, login);
     },
+    accountsFor: ({ id }) => switching().accounts(id),
+    switchAccount: ({ id, login }) => switching().switch(id, login),
     async copy({ text }) {
       await clipboard.writeText(text);
     },
@@ -251,6 +302,26 @@ export default defineFeature(contract, {
       for (const listener of following) listener(id);
     });
     const reading = watcher;
+    const accounts = context.use(github);
+    sends = new TabSends({ sends: accounts.sends, subject: subjectOf });
+    stopSends = accounts.sends.follow(actingIn);
+    const changing = new Switcher({
+      github: accounts,
+      tabs: {
+        subject: subjectOf,
+        names: (id, also) => list.names(id, also),
+        // The tabs first, all in one write: one that can't be made changes none of them.
+        actAs(poller, names) {
+          list.actAs(poller.login, names);
+          reading.actAs(poller, names);
+        },
+      },
+      publish: (value) => context.publish('accounts', value),
+      log,
+    });
+    switcher = changing;
+    watcher.onChange(() => changing.changed());
+    watchingTabs.add(() => changing.changed());
     // A pull request's tab reads its pull request, what the diff and the timeline show first while
     // they're on screen, and the open pull requests its stack's tree is drawn from, if it has one.
     refreshes.listen(
@@ -278,6 +349,9 @@ export default defineFeature(contract, {
     following.clear();
     watchingTabs.clear();
     refreshes.clear();
+    stopSends?.();
+    stopSends = undefined;
+    switcher?.stop();
     watcher?.stop();
   },
 });

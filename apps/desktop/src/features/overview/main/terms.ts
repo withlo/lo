@@ -40,7 +40,7 @@ import {
   type StoreState,
 } from '../contract.ts';
 import { isBlob } from './blobs.ts';
-import { Unexpected } from './fetch.ts';
+import { askerOf, Unexpected } from './fetch.ts';
 import { problemOf } from './problems.ts';
 
 /** How often a repository's definitions are read while a tab of it is on screen. */
@@ -268,12 +268,6 @@ class RepoStore {
   changed(): void {
     for (const listener of this.listeners) listener();
   }
-}
-
-/** Who reads, for a key: an account, whatever its case, nobody, or not known yet. */
-function askerOf(acting: Acting | undefined): string {
-  if (acting === undefined) return '?';
-  return acting.kind === 'account' ? `@${acting.login.toLowerCase()}` : 'nobody';
 }
 
 /**

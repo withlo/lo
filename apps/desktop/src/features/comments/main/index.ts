@@ -103,15 +103,18 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, place, text, home }) {
-      started(writer).save(id, place, text, home);
+    draft({ id, as, place, text, home }) {
+      started(writer).save(id, as, place, text, home);
     },
-    discard({ id, place }) {
-      started(writer).discard(id, place);
+    discard({ id, as, place }) {
+      started(writer).discard(id, as, place);
     },
     commentable: ({ id, commit, path, previous }) =>
       started(commentable).read(id, commit, path, previous),
-    send: ({ id, place, text, how }) => started(writer).send(id, place, text, how),
+    send: ({ id, as, place, text, how }, { use }) =>
+      started(writer).keeping(id, as, place, text, () =>
+        use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
+      ),
     check({ id, place }) {
       started(writer).check(id, place);
     },
@@ -119,14 +122,21 @@ export default defineFeature(contract, {
       started(writer).checkAct(id, node);
     },
     attachable: ({ id }) => started(uploads).check(id),
-    upload: ({ id, upload, name, bytes }) => started(uploads).upload(id, upload, name, bytes),
+    upload: ({ id, as, upload, name, bytes }, { use }) =>
+      use(tabs).sending(id, as, () => started(uploads).upload(id, upload, name, bytes)),
     cancelUpload({ id, upload }) {
       started(uploads).cancel(id, upload);
     },
-    editing: ({ id, place, base }) => started(writer).editing(id, place, base),
-    edit: ({ id, place, text }) => started(writer).edit(id, place, text),
-    resolve: ({ id, thread, resolved }) => started(writer).resolve(id, thread, resolved),
-    remove: ({ id, thread, comment, asked }) => started(writer).remove(id, thread, comment, asked),
+    editing: ({ id, as, place, base }, { use }) =>
+      use(tabs).sending(id, as, () => started(writer).editing(id, place, base)),
+    edit: ({ id, as, place, text }, { use }) =>
+      started(writer).keeping(id, as, place, text, () =>
+        use(tabs).sending(id, as, () => started(writer).edit(id, place, text)),
+      ),
+    resolve: ({ id, as, thread, resolved }, { use }) =>
+      use(tabs).sending(id, as, () => started(writer).resolve(id, thread, resolved)),
+    remove: ({ id, as, thread, comment, asked }, { use }) =>
+      use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked)),
   },
   start({ use, publish, database }) {
     use(settings).declare(vim);

@@ -106,7 +106,8 @@ export default defineFeature(contract, {
     compare({ id, from, to }) {
       tabOf(id).compare(from, to);
     },
-    markViewed: ({ id, path, viewed, at }) => tabOf(id).markViewed(path, viewed, at),
+    markViewed: ({ id, as, path, viewed, at }, context) =>
+      context.use(tabs).sending(id, as, () => tabOf(id).markViewed(path, viewed, at)),
   },
   start(context) {
     holdLimit = compareWait({ packaged: app.isPackaged, env: process.env });

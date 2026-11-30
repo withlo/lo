@@ -252,7 +252,7 @@ describe('commenting on the pull request', () => {
   test('posts at once, however it was sent, joining no review, naming its copy, and the draft goes', async () => {
     const fake = poller(['IC_2']);
     const { made, last } = writer(fake);
-    made.save('t1', ON_PULL, 'Ship it.');
+    made.save('t1', 'rozed-bot', ON_PULL, 'Ship it.');
     expect(last()).toMatchObject([{ place: ON_PULL, text: 'Ship it.' }]);
     expect(await made.send('t1', ON_PULL, 'Ship it.', 'review')).toEqual({
       kind: 'sent',
@@ -281,7 +281,7 @@ describe('when a comment was sent, by GitHub’s clock', () => {
       const fake = poller([lost()]);
       fake.clock.ahead = ahead;
       const { made, last } = writer(fake);
-      made.save('t1', ON_PULL, 'Ship it.');
+      made.save('t1', 'rozed-bot', ON_PULL, 'Ship it.');
       expect(await made.send('t1', ON_PULL, 'Ship it.', 'review')).toEqual({ kind: 'lost' });
       await vi.advanceTimersByTimeAsync(0);
       expect(last()).toMatchObject([{ sent: 'Ship it.', sentAt: NOW + ahead }]);
@@ -299,7 +299,7 @@ describe('when a comment was sent, by GitHub’s clock', () => {
       fake.clock.ahead = ahead;
       const { made } = writer(fake);
       await made.editing('t1', EDIT, 'Looks right.');
-      made.save('t1', EDIT, 'Mine.');
+      made.save('t1', 'rozed-bot', EDIT, 'Mine.');
       fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
       expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({ kind: 'done', editedAt: NOW + ahead });
     },
@@ -308,7 +308,7 @@ describe('when a comment was sent, by GitHub’s clock', () => {
   test('the first comment since Lo started names its copy, though Lo doesn’t know GitHub’s clock yet', async () => {
     const fake = poller(['IC_2']);
     const { made } = writer(fake);
-    made.save('t1', ON_PULL, 'Ship it.');
+    made.save('t1', 'rozed-bot', ON_PULL, 'Ship it.');
     expect(await made.send('t1', ON_PULL, 'Ship it.', 'review')).toMatchObject({
       kind: 'sent',
       comment: 'IC_2',
@@ -319,7 +319,7 @@ describe('when a comment was sent, by GitHub’s clock', () => {
     vi.useFakeTimers({ now: NOW });
     const fake = poller([lost()]);
     const { made, last } = writer(fake);
-    made.save('t1', ON_PULL, 'Ship it.');
+    made.save('t1', 'rozed-bot', ON_PULL, 'Ship it.');
     expect(await made.send('t1', ON_PULL, 'Ship it.', 'review')).toEqual({ kind: 'lost' });
     await vi.advanceTimersByTimeAsync(0);
     expect(last()).toMatchObject([{ sent: 'Ship it.', sentAt: null }]);
@@ -335,7 +335,7 @@ describe('editing your comment on the pull request', () => {
     const fake = poller([undefined]);
     const { made, last } = writer(fake);
     expect(await made.editing('t1', EDIT, 'Looks right.')).toEqual({ kind: 'done' });
-    made.save('t1', EDIT, 'Looks right to me.');
+    made.save('t1', 'rozed-bot', EDIT, 'Looks right to me.');
     fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
     expect(await made.edit('t1', EDIT, 'Looks right to me.')).toEqual({ kind: 'done' });
     expect(fake.sent).toEqual([
@@ -353,7 +353,7 @@ describe('editing your comment on the pull request', () => {
       refusal: { kind: 'theirs', author: 'ravi-k' },
     });
     await made.editing('t1', EDIT, 'Looks right.');
-    made.save('t1', EDIT, 'Mine.');
+    made.save('t1', 'rozed-bot', EDIT, 'Mine.');
     fake.timeline.now = [{ id: MINE, body: 'Edited elsewhere.' }];
     expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({
       kind: 'refused',

@@ -1381,6 +1381,22 @@ test('only not found means an account cant see a repo', async () => {
   expect(found.choice).toEqual({ kind: 'unavailable', login: 'work' });
 });
 
+test('a repo is read as the account asked for, whoever is remembered for it', async () => {
+  const github = new GitHub();
+  github.sees = ['gho_WORK'];
+  const { accounts } = await setup(github);
+  await add(accounts, 'home', 'gho_HOME');
+  await add(accounts, 'work', 'gho_WORK');
+  await accounts.rememberAccountForOwner('acme', 'home');
+  expect((await accounts.repoAs('WORK', ACME_APP)).key).toBe(ACME_APP.key);
+  await expect(accounts.repoAs('home', ACME_APP)).rejects.toMatchObject({
+    detail: { kind: 'notFound' },
+  });
+  await expect(accounts.repoAs('gone', ACME_APP)).rejects.toMatchObject({
+    detail: { kind: 'unauthorized', missing: 'gone' },
+  });
+});
+
 test('a remembered account thats signed out or unreadable is unavailable', async () => {
   const github = new GitHub();
   github.sees = ['gho_WORK', 'gho_HOME'];

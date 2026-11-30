@@ -34,6 +34,7 @@ import {
 import { findStacks, type PullRequest } from '@lo/stacks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import {
@@ -131,6 +132,8 @@ interface Setup {
   followFor?: number;
   /** How often a chain's merge reads its bottom layer while it waits for it to merge: 1 ms. */
   chainEvery?: number;
+  /** Whether its repository's account is being switched: no run of writes begins. */
+  switching?: boolean;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -165,6 +168,15 @@ function setup(options: Setup = {}) {
   const auto: [string, string, AutoMergeRequest | undefined][] = [];
   const reads: string[] = [];
   const published: JobView[] = [];
+  /** The runs of writes under way, by what each began as, and whose. */
+  const under = new Set<{ as: 'run' | 'undo'; login: string }>();
+  let switching = options.switching ?? false;
+  const begin = (as: 'run' | 'undo') => (login: string) => {
+    if (switching) throw new Error('switching');
+    const each = { as, login };
+    under.add(each);
+    return () => under.delete(each);
+  };
   const remembered: [string, Method][] = [];
   let status: PollStatus = { rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false };
   let held: number | undefined;
@@ -351,6 +363,8 @@ function setup(options: Setup = {}) {
           : forestNow,
     converting: () => (converting.length > 0 ? { kind: 'running', prs: converting } : undefined),
     turns,
+    begin: begin('run'),
+    undo: begin('undo'),
     jobs,
     publish: (job) => published.push(job),
     log: () => undefined,
@@ -366,6 +380,7 @@ function setup(options: Setup = {}) {
     turns,
     sent,
     auto,
+    under: () => [...under],
     moves,
     onto,
     reads,
@@ -422,6 +437,10 @@ function setup(options: Setup = {}) {
       },
       acting: (acting: PullTabInfo['acting']) => {
         view = { ...view, acting };
+      },
+      /** Its repository's account was switched: no run of writes begins as the one before. */
+      switched: () => {
+        switching = true;
       },
       offline: () => {
         status = {
@@ -719,6 +738,7 @@ describe('at the press', () => {
     const changes: [string, (run: Run) => void][] = [
       ['closed', (run) => run.set.closed()],
       ['account', (run) => run.set.acting({ kind: 'anonymous' })],
+      ['account', (run) => run.set.acting({ kind: 'account', login: 'elle-kzn' })],
       ['offline', (run) => run.set.offline()],
       ['signedOut', (run) => run.set.signedOut()],
       ['paused', (run) => run.set.paused(NOW + 60_000)],
@@ -1097,10 +1117,41 @@ describe('auto-merge', () => {
 
   it('turns off at once, asking nothing, in the pull request’s turn', async () => {
     const run = setup({ facts: factsOf(AUTO_ON) });
-    expect(await run.merging.autoMergeOff(ID)).toEqual({ kind: 'sent' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toEqual({ kind: 'sent' });
     expect(run.auto).toEqual([['off', 'PR_138', undefined]]);
     expect(await run.ended('autoMergeOff')).toMatchObject({ number: 138 });
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('turns off only as the account its tab showed', async () => {
+    const run = setup({ facts: factsOf(AUTO_ON) });
+    run.set.acting({ kind: 'account', login: 'elle-kzn' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    expect(run.auto).toEqual([]);
+  });
+
+  it('turns off what the watch undoes as the account that turned it on, whoever the tab acts as', async () => {
+    let off: ((state: AutoMergeState) => void) | undefined;
+    const run = setup({
+      facts: factsOf(AUTO_ON),
+      autoOff: () => new Promise((resolve) => (off = resolve)),
+    });
+    run.set.acting({ kind: 'account', login: 'elle-kzn' });
+    expect(run.merging.turnOffWatched(PULL, 'rozed-bot', run.poller, () => undefined)).toEqual({
+      kind: 'sent',
+    });
+    expect(run.under()).toEqual([{ as: 'undo', login: 'rozed-bot' }]);
+    off?.(autoState(undefined));
+    await run.ended('autoMergeOff');
+    expect(run.under()).toEqual([]);
+
+    const switching = setup({ facts: factsOf(AUTO_ON), switching: true });
+    expect(
+      switching.merging.turnOffWatched(PULL, 'rozed-bot', switching.poller, () => undefined),
+    ).toMatchObject({ refusal: { kind: 'busy' } });
+    expect(switching.auto).toEqual([]);
   });
 
   it('turned off after it joined the queue says it merges once the queue’s checks pass', async () => {
@@ -1108,7 +1159,7 @@ describe('auto-merge', () => {
       facts: factsOf(AUTO_ON),
       autoOff: () => Promise.resolve(autoState(undefined, true)),
     });
-    await run.merging.autoMergeOff(ID);
+    await run.merging.autoMergeOff(ID, 'rozed-bot');
     expect((await run.ended('refused')).state).toMatchObject({
       refusal: {
         kind: 'queued',
@@ -1119,9 +1170,11 @@ describe('auto-merge', () => {
 
   it('waits for a merge under way, and a merge waits for it', async () => {
     const run = setup({ facts: factsOf(AUTO_ON), autoOff: () => new Promise(() => undefined) });
-    expect(await run.merging.autoMergeOff(ID)).toEqual({ kind: 'sent' });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toEqual({ kind: 'sent' });
     expect(run.turns.take(PULL.repo, [138])).toEqual({ busy: 138 });
-    expect(await run.merging.autoMergeOff(ID)).toMatchObject({ refusal: { kind: 'busy' } });
+    expect(await run.merging.autoMergeOff(ID, 'rozed-bot')).toMatchObject({
+      refusal: { kind: 'busy' },
+    });
     expect(run.auto).toHaveLength(1);
   });
 
@@ -1847,6 +1900,52 @@ describe('a chain’s merge that waits', () => {
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);
+  });
+
+  it('keeps its account from being switched while it sends, and not while it waits to merge', async () => {
+    let merged: ((answer: Submitted) => void) | undefined;
+    const run = queuedChain({ submitted: () => new Promise((resolve) => (merged = resolve)) });
+    let moved: ((done: StepDone) => void) | undefined;
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    expect(run.under()).toEqual([{ as: 'run', login: 'rozed-bot' }]);
+    merged?.({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
+    await phase(run, 'waiting');
+    expect(run.under()).toEqual([]);
+    run.poller.runConversionStep = () => new Promise((resolve) => (moved = resolve));
+    run.merged();
+    await phase(run, 'moving');
+    expect(run.under()).toEqual([{ as: 'run', login: 'rozed-bot' }]);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
+    moved?.({ kind: 'retargeted', pull: {} as unknown as PullSummary });
+    await phase(run, 'done');
+    expect(run.under()).toEqual([]);
+  });
+
+  it('moves nothing once it merged, if its account was switched while it waited, and says so', async () => {
+    const run = queuedChain();
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await phase(run, 'waiting');
+    run.set.switched();
+    run.merged();
+    await phase(run, 'stopped');
+    expect(run.moves).toEqual([]);
+    expect(run.published.at(-1)?.together).toMatchObject({
+      text: ACCOUNT_CHANGED,
+      moves: [{ status: 'failed' }],
+    });
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('sends nothing while its account is being switched, and gives every turn back', async () => {
+    const run = chained({ switching: true });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    expect(await run.merging.confirm(plan.key)).toMatchObject({
+      refusal: { kind: 'account', text: ACCOUNT_CHANGED },
+    });
+    expect([...run.sent, ...run.moves]).toEqual([]);
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
   });
 
   it('after a lost answer, moves nothing while a read shows it open', async () => {

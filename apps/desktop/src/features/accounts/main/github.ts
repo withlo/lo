@@ -13,6 +13,7 @@ import {
   Poller,
   readPullFiles,
   refreshGrant,
+  Sends,
   SharedPullFiles,
   Token,
   type AccountRows,
@@ -35,7 +36,12 @@ import {
 import { lookUpMerged } from '@lo/stacks';
 
 import type { Database } from '../../../main/database.ts';
-import type { AccountState, GithubAccess, GithubEvent } from '../service.ts';
+import {
+  ACCOUNT_CHANGED,
+  type AccountState,
+  type GithubAccess,
+  type GithubEvent,
+} from '../service.ts';
 import { AnswerCache } from './cache.ts';
 import { NoKeychain } from './grants.ts';
 import { AccountTable } from './rows.ts';
@@ -71,6 +77,7 @@ export interface GithubOptions {
 export class Github implements GithubAccess {
   readonly urls: GitHubUrls;
   readonly anonymous: GithubClient;
+  readonly sends = new Sends(ACCOUNT_CHANGED);
   /** Pull requests' files read as nobody, once for everyone who asks. */
   readonly #anonymousFiles: SharedPullFiles;
   readonly #cache: AnswerCache;
@@ -158,6 +165,12 @@ export class Github implements GithubAccess {
     return accounts.accountForRepo(repo, (login) =>
       this.#pollers.get(login.toLowerCase())?.queue.gate(),
     );
+  }
+
+  async repoAs(login: string, repo: RepoRef): Promise<RepoRef> {
+    const accounts = await this.#loaded;
+    const queue = this.#pollers.get(login.toLowerCase())?.queue;
+    return accounts.repoAs(login, repo, queue?.gate('foreground'));
   }
 
   async ghToken(login: string): Promise<Token | undefined> {
@@ -344,6 +357,7 @@ export class Github implements GithubAccess {
         config: this.#poll,
         // So a repository's list carries the merged pull requests its stacks link through.
         lookUpMerged,
+        guard: this.sends,
         seen: (seenBy, pull, heads, at) => {
           // A poll that ends after its account was removed sees nothing anyone keeps.
           if (accounts.account(seenBy))

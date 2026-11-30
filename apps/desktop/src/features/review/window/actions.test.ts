@@ -106,7 +106,7 @@ test('while GitHub asks Lo to hold off, `⌘⏎` sends nothing, and once it’s 
   expect(sent()).toEqual([]);
   vi.setSystemTime(5_000);
   await submit();
-  expect(sent()).toEqual([{ id: 'v0', event: 'APPROVE', body: 'Ship it.' }]);
+  expect(sent()).toEqual([{ id: 'v0', as: 'rozed-bot', event: 'APPROVE', body: 'Ship it.' }]);
   // Approved, the dialog stays to show it's done.
   expect(stepNow()).toMatchObject({ state: 'done', result: 'Approved #94' });
   said('APPROVE');

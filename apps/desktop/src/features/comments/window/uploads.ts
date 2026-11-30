@@ -44,8 +44,10 @@ export const UPLOADING = 'A file is still uploading';
 export interface Attachable {
   /** Its own name, which ties its foot to its notes. */
   readonly id: string;
-  /** The view it's in, whose account and pull request it writes as and on. */
+  /** The view it's in, whose pull request it writes on. */
   readonly view: string;
+  /** The account it's written as. */
+  readonly login: string | undefined;
   /** The editor the diff draws, while it does. */
   readonly composer: Composer | undefined;
   readonly state: { readonly text: string };
@@ -689,11 +691,13 @@ async function attachOne(attaching: Attaching, file: File, attachment: Attachmen
   attachment.stage = 'uploading';
   attaching.changed();
   underway.set(attachment.key, { attaching, file: attachment });
-  const login = loginOf(box.view);
+  const { login } = box;
   let outcome: UploadOutcome;
   try {
+    if (login === undefined) throw new Error('Nobody is signed in.');
     outcome = await main().upload({
       id: box.view,
+      as: login,
       upload: attachment.key,
       name: prepared.name,
       bytes: prepared.bytes,

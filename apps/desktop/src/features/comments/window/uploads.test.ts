@@ -123,6 +123,7 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
   return {
     id: `box-${made}`,
     view,
+    login: 'rozed-bot',
     composer,
     state: { text: current },
     rewrite: () => {
@@ -363,6 +364,7 @@ describe('attaching', () => {
     const closed: Attachable = {
       id: 'closed',
       view: 'v1',
+      login: 'rozed-bot',
       get composer() {
         return kept.length === 0 ? box.composer : undefined;
       },

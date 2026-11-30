@@ -145,6 +145,21 @@ interface Followed {
   offered: { readonly offer: Offer; readonly start: LayerStart | undefined } | undefined;
   /** Which offer its stack's tree makes, or will once its layers are read, dismissed or not. */
   callout: CalloutKind | undefined;
+  /**
+   * The stack it showed as another account, which its tab acted as before, until this one's is
+   * read: without that account's viewed counts, and offering nothing.
+   */
+  carried: StackView | undefined;
+}
+
+/** `view` without what was the account's own that read it, and offering nothing. */
+function withoutYours(view: StackView): StackView {
+  if (view.kind !== 'stack') return view;
+  const rows = view.rows.map((row) => ({
+    ...row,
+    viewed: row.viewed?.source === 'layers' ? null : row.viewed,
+  }));
+  return { ...view, rows, offered: false, callout: null };
 }
 
 /** The layers a tab asked a poller to read the state of. */
@@ -223,8 +238,17 @@ export class StackFinder {
           start: undefined,
           offered: undefined,
           callout: undefined,
+          carried: undefined,
         });
         continue;
+      }
+      if (!sameLogin(followed.tab.login ?? '', tab.login)) {
+        const before = followed.tab;
+        const switched = before.login !== undefined && tab.login !== undefined;
+        followed.carried =
+          switched && before.pull.equals(tab.pull) && followed.state
+            ? withoutYours(followed.state.stack)
+            : undefined;
       }
       // Another account reads it now.
       if (followed.asked && !sameLogin(followed.asked.poller.login, tab.login)) {
@@ -513,7 +537,11 @@ export class StackFinder {
           : out.view;
       followed.callout = out.callout;
       const offered = this.#offered(tab, view, out.callout, plan?.offer ?? null);
-      const state: StackState = { id: tab.id, stack: offered.view, offer: offered.offer };
+      // Switched to another account, its stack stays until that account's is read, state and all.
+      if (forest && (layers || out.ids.length === 0)) followed.carried = undefined;
+      const state: StackState = followed.carried
+        ? { id: tab.id, stack: followed.carried, offer: null }
+        : { id: tab.id, stack: offered.view, offer: offered.offer };
       const sent = JSON.stringify(state);
       followed.state = state;
       if (sent !== followed.sent) {

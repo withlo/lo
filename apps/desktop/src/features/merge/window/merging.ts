@@ -260,10 +260,15 @@ export async function turnOffAutoMerge(tab: {
     panelTrouble(id, tab.number, { title: 'Couldn’t turn off auto-merge', reason, details });
     return false;
   };
+  const acting = pullOf(id)?.acting;
+  if (acting?.kind !== 'account') {
+    sent.stop();
+    return failed('Sign in to merge', undefined);
+  }
   asking(true);
   panels.update(id, (panel) => ({ ...panel, trouble: undefined }));
   try {
-    const done = await main().autoMergeOff({ id });
+    const done = await main().autoMergeOff({ id, as: acting.login });
     if (done.kind !== 'refused') {
       await sent.heard;
       return true;

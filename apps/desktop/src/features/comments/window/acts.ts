@@ -53,7 +53,7 @@ import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
-import { actText, noReply, type Doing } from './writing.ts';
+import { actText, noReply, SIGN_IN, type Doing } from './writing.ts';
 
 /** Why a thread can't be acted on in the diff on screen. */
 const NOT_HERE = 'This thread isn’t in this diff';
@@ -775,12 +775,17 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
     refuse(away);
     return;
   }
+  const as = loginOf(view);
+  if (as === undefined) {
+    refuse(SIGN_IN);
+    return;
+  }
   unfailed(view, row.id);
   const release = writingDiff(view)?.claimThread(row.id) ?? (() => {});
   const ask = answersOf(view).ask(row.id);
   let answeredYet = false;
   try {
-    const outcome = await main().resolve({ id: view, thread: row.id, resolved });
+    const outcome = await main().resolve({ id: view, as, thread: row.id, resolved });
     answeredYet = true;
     answered(view, ask, outcome, false);
     if (outcome.kind === 'refused') {
@@ -881,6 +886,11 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
     refuse(asked);
     return;
   }
+  const as = loginOf(view);
+  if (as === undefined) {
+    refuse(SIGN_IN);
+    return;
+  }
   const place = { kind: 'edit' as const, thread: row.id, comment: chosen.id };
   unfailed(view, row.id);
   // A draft of the edit kept from before stays, whatever comes; one main starts now goes if no box
@@ -888,7 +898,7 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
   const started = !hasBox(view, place);
   const inputs = inputsSoFar();
   try {
-    const outcome = await main().editing({ id: view, place, base: chosen.body });
+    const outcome = await main().editing({ id: view, as, place, base: chosen.body });
     if (outcome.kind === 'refused') {
       refused(view, outcome.refusal, 'edit');
       return;
@@ -912,6 +922,8 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
 /** What the dialog that asks before a comment is deleted shows, while it's open. */
 export interface DeleteAsking {
   readonly tab: PullTab;
+  /** The account it's asked as. */
+  readonly as: string;
   /** Its thread: none for a comment on the pull request itself. */
   readonly thread: string | null;
   readonly comment: string;
@@ -959,9 +971,12 @@ export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string):
     refuse(away);
     return;
   }
+  const as = loginOf(tab.id);
+  if (as === undefined) return;
   const facts = deleteFacts(threadOf(row), chosen, undefined);
   setAsking({
     tab,
+    as,
     thread: row.id,
     comment: chosen.id,
     body: chosen.body,
@@ -984,7 +999,7 @@ export async function confirmDelete(): Promise<void> {
   const asked = asking;
   if (!asked) return;
   setAsking(undefined);
-  const { tab, thread, comment, body, pending, onlyComment } = asked;
+  const { tab, as, thread, comment, body, pending, onlyComment } = asked;
   // One at a time: a change asked of it since the question opened is still at work.
   const busy = atWork(tab.id, thread ?? comment);
   if (busy !== undefined) {
@@ -1005,6 +1020,7 @@ export async function confirmDelete(): Promise<void> {
   try {
     const outcome = await main().remove({
       id: tab.id,
+      as,
       thread,
       comment,
       asked: { body, pending, onlyComment },
@@ -1025,7 +1041,7 @@ export async function confirmDelete(): Promise<void> {
     // Asked again, it asks first again.
     failed(tab.id, thread ?? comment, NOT_DONE.delete, error, () => {
       if (thread !== null) remove(tab, { kind: 'thread', thread }, comment);
-      else setAsking({ ...asked, tab });
+      else setAsking({ ...asked, tab, as: loginOf(tab.id) ?? as });
     });
   }
 }

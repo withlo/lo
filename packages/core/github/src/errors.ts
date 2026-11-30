@@ -100,6 +100,11 @@ export type GithubErrorDetail =
    * signed in; trying again later may work.
    */
   | { kind: 'tokenUnavailable'; message: string }
+  /**
+   * A write Lo didn't send: its repository's account was switched, or was being switched, so it
+   * would have gone as an account other than the one on screen.
+   */
+  | { kind: 'notSent'; message: string }
   /** The answer wasn't what Lo expected. */
   | { kind: 'decode'; message: string };
 
@@ -375,6 +380,7 @@ function describe(detail: GithubErrorDetail): string {
     case 'ssoRequired':
     case 'oauthAppRestricted':
     case 'notFound':
+    case 'notSent':
       return detail.message;
     default:
       throw new Error(`a GitHub error Lo doesn't know: ${JSON.stringify(detail satisfies never)}`);
@@ -401,6 +407,7 @@ function saidOf(detail: GithubErrorDetail): string {
     case 'notFound':
     case 'network':
     case 'tokenUnavailable':
+    case 'notSent':
       return detail.message === '' ? describe(detail) : detail.message;
     case 'inconsistent':
     case 'refusedUrl':
@@ -527,6 +534,7 @@ export function causeOf(error: unknown, context: CauseContext = {}): GithubCause
     case 'decode':
       return { kind: 'github' };
     case 'refusedUrl':
+    case 'notSent':
       return { kind: 'unknown' };
     default:
       // GitHub may fail in a way Lo doesn't know yet: its words say it, behind Details.

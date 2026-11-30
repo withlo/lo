@@ -119,7 +119,10 @@ describe('e on a file', () => {
     expect(viewedMarksOf(TAB).count).toEqual({ viewed: 2, total: 2 });
     await answered();
     expect(bridge.calls).toEqual([
-      ['revisions.markViewed', { id: TAB, path: 'src/a.ts', viewed: true, at: HEAD }],
+      [
+        'revisions.markViewed',
+        { id: TAB, as: 'rozed-bot', path: 'src/a.ts', viewed: true, at: HEAD },
+      ],
     ]);
     expect(mark('src/a.ts')).toBe('viewed');
   });
@@ -129,7 +132,10 @@ describe('e on a file', () => {
     expect(mark('src/b.ts')).toBe('unviewed');
     await answered();
     expect(bridge.calls).toEqual([
-      ['revisions.markViewed', { id: TAB, path: 'src/b.ts', viewed: false, at: HEAD }],
+      [
+        'revisions.markViewed',
+        { id: TAB, as: 'rozed-bot', path: 'src/b.ts', viewed: false, at: HEAD },
+      ],
     ]);
   });
 

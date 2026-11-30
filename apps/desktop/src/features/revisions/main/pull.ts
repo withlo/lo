@@ -274,7 +274,10 @@ export class RevisionsTab {
     const pull = new PullRef(info.repository.owner, info.repository.name, info.number);
     const login = info.acting?.kind === 'account' ? info.acting.login : undefined;
     if (this.#pull?.key !== pull.key || this.#login?.toLowerCase() !== login?.toLowerCase()) {
-      this.#reset();
+      const built = this.#pull?.key === pull.key && this.#revisions !== undefined;
+      if (built && !this.#holding && this.#login !== undefined && login !== undefined) {
+        this.#switchTo(pull, login);
+      } else this.#reset();
       this.#pull = pull;
       this.#login = login;
     }
@@ -459,6 +462,44 @@ export class RevisionsTab {
     return (this.#options.now ?? Date.now)();
   }
 
+  /**
+   * Switched to another account, `login`, with the revisions read: what's compared stays on screen,
+   * and only what was the old account's own goes: "last seen here", its last review, what they
+   * offered, and where files are shown from. The new one's are read, and nothing is put on screen
+   * for them.
+   */
+  #switchTo(pull: PullRef, login: string): void {
+    this.left();
+    this.#unsubscribe?.();
+    this.#unsubscribe = undefined;
+    this.#poller = undefined;
+    this.#candidate = undefined;
+    this.#history = this.#history && { ...this.#history, viewerLastReview: undefined };
+    this.#defaulted = true;
+    this.#offered = undefined;
+    this.#nothingNewSince = undefined;
+    this.#records = undefined;
+    this.#sinceFor = undefined;
+    this.#sinceFiles.clear();
+    this.#sinceComparing.clear();
+    this.#since = undefined;
+    this.#sinceSaid = undefined;
+    this.#login = login;
+    this.#lastSeen = this.#leftOff(pull, login);
+    this.#options.changed();
+    void this.#watch(pull, login);
+  }
+
+  /** "Last seen here" for `login` on `pull`, if it's known. */
+  #leftOff(pull: PullRef, login: string): string | undefined {
+    try {
+      return this.#options.marks.lastSeen(login, pull);
+    } catch (error) {
+      this.#options.log(`reading where the reader left off: ${describe(error)}`);
+      return undefined;
+    }
+  }
+
   /** Forgets everything, for another pull request or account. */
   #reset(): void {
     const hadComparison = this.#ready !== undefined || this.#holding;
@@ -512,11 +553,7 @@ export class RevisionsTab {
    */
   #start(pull: PullRef, login: string, shown: string): void {
     this.#started = true;
-    try {
-      this.#lastSeen = this.#options.marks.lastSeen(login, pull);
-    } catch (error) {
-      this.#options.log(`reading where the reader left off: ${describe(error)}`);
-    }
+    this.#lastSeen = this.#leftOff(pull, login);
     if (
       this.#lastSeen !== undefined &&
       this.#lastSeen !== shown &&
@@ -610,8 +647,17 @@ export class RevisionsTab {
     }
   }
 
-  /** Reading the revisions failed, with nothing read before: the whole pull request shows. */
+  /**
+   * Reading the revisions failed, with nothing read before: the whole pull request shows. Those read
+   * as the account the tab acted as before stay.
+   */
   #fail(error: unknown): void {
+    if (this.#history) {
+      this.#options.log(
+        `Can’t read the revisions as ${this.#login ?? 'nobody'}: ${describe(error)}`,
+      );
+      return;
+    }
     this.#status = 'failed';
     // Why, by GitHub's cause, with what GitHub or the system said behind Details.
     const cause = githubCause(

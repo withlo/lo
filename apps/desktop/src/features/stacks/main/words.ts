@@ -165,6 +165,8 @@ export function causeOf(error: unknown, login: string): Cause {
       };
     case 'notFound':
       return { reason: `It doesn’t exist, or ${login} can’t see it.`, details };
+    case 'notSent':
+      return { reason: detail.message, details: null };
     case 'api':
     case 'graphql':
       return { reason: 'GitHub returned an error.', details };

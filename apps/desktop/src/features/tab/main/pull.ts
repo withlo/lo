@@ -220,6 +220,17 @@ export class PullTab {
   #closed = false;
   /** The open under way: deciding the account, then reading the pull request. */
   #opening: Promise<void> | undefined;
+  /**
+   * Counts the accounts the tab was given or lost ({@link actAs}, {@link #forgetAccount}): what was
+   * begun at another count takes nothing in, however late it comes.
+   */
+  #turn = 0;
+  /** The accounts it acted as before it was given another ({@link actAs}). */
+  #acted: readonly string[] = [];
+  /** Whether it shows what it read as another account, until it's read as the one it acts as now. */
+  #reading = false;
+  /** Whether it was given its account while it wasn't on screen: read as it's next shown. */
+  #unread = false;
   #readFailures = 0;
   #readTimer: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -252,7 +263,7 @@ export class PullTab {
     const acting = this.#acting;
     if (acting?.kind !== 'account') return;
     try {
-      await this.#attach(acting.login);
+      await this.#attach(acting.login, this.#turn);
     } catch (error) {
       this.#options.log(`watching ${this.pull.toString()}: ${describe(error)}`);
     }
@@ -262,8 +273,9 @@ export class PullTab {
   show(): void {
     if (this.#closed) return;
     this.#active = true;
-    if (!this.#started) {
+    if (!this.#started || this.#unread) {
       this.#started = true;
+      this.#unread = false;
       void this.#open();
     } else if (this.#poller) {
       void this.#setOpen(this.#poller);
@@ -330,7 +342,7 @@ export class PullTab {
     }
     const poller = this.#poller;
     if (this.#acting.kind === 'anonymous' || !poller) {
-      await this.#read();
+      await this.#read(this.#turn);
     } else {
       if (this.#active && !poller.open?.equals(this.pull)) await this.#setOpen(poller);
       await poller.refresh(this.pull, { first: front.flatMap((view) => FRONT_READS[view]), list });
@@ -387,7 +399,10 @@ export class PullTab {
     if (!asked) {
       throw new IpcError('refused', `This tab isn’t asking which account to open it with.`);
     }
+    const turn = this.#turn;
     await this.#options.github.rememberAccountForOwner(this.pull.repo.owner, login);
+    // Its repository's account was switched meanwhile, which answered it.
+    if (this.#closed || turn !== this.#turn) return;
     this.#acting = { kind: 'account', login };
     this.#options.keep({ login });
     this.#problem = undefined;
@@ -395,8 +410,75 @@ export class PullTab {
     await this.#open();
   }
 
+  /**
+   * Acts as `poller`'s account from now on, which the reader switched its repository to: whatever was
+   * begun as another takes nothing in. What isn't the account's stays as it is, the header, the head
+   * on screen and the local copy; its viewed marks go, until they're read. It's read as the account
+   * at once on screen, and as it's next shown elsewhere.
+   */
+  actAs(poller: Poller): void {
+    if (this.#closed) return;
+    const { login } = poller;
+    if (this.#acting?.kind === 'account' && sameLogin(this.#acting.login, login)) return;
+    this.#turn += 1;
+    this.#opening = undefined;
+    if (this.#acting?.kind === 'account') this.#keepActed(this.#acting.login);
+    this.#detach();
+    clearTimeout(this.#readTimer);
+    this.#readTimer = undefined;
+    this.#readFailures = 0;
+    this.#waitingForSignIn = undefined;
+    this.#problem = undefined;
+    this.#outOfReach = undefined;
+    this.#found = undefined;
+    this.#signedOut = undefined;
+    this.#signedIn = true;
+    this.#answered();
+    this.#acting = { kind: 'account', login };
+    this.#options.keep({ login });
+    this.#reading = this.#header !== undefined;
+    this.#follow(poller);
+    this.#publish();
+    this.#forgetViewed();
+    const { kind } = this.#local?.state ?? { kind: 'waiting' };
+    // What it couldn't be fetched as may be just what the account was switched for.
+    if (kind === 'failed' || kind === 'retrying') this.#local?.retry();
+    if (this.#active) {
+      void this.#open();
+    } else {
+      this.#unread = this.#started;
+      const turn = this.#turn;
+      this.#watch(poller, turn).catch((error: unknown) => {
+        this.#options.log(`watching ${this.pull.toString()}: ${describe(error)}`);
+      });
+    }
+  }
+
+  #keepActed(login: string): void {
+    this.#acted = [...this.#acted.filter((each) => !sameLogin(each, login)), login];
+  }
+
+  /** Says no file is marked viewed, until GitHub says which the account marked. */
+  #forgetViewed(): void {
+    const files = this.#files;
+    if (!files) return;
+    this.#sayFiles({
+      ...files,
+      files: files.files.map(({ path }) => ({ path, viewed: 'unviewed' })),
+    });
+  }
+
+  #sayFiles(files: Files): void {
+    this.#files = files;
+    const said = JSON.stringify(files);
+    if (said === this.#saidFiles) return;
+    this.#saidFiles = said;
+    this.#options.publish.files(files);
+  }
+
   /** An account was removed: a tab acting as it works out its account again. */
   accountGone(login: string): void {
+    this.#acted = this.#acted.filter((each) => !sameLogin(each, login));
     const acting = this.#acting;
     if (acting?.kind !== 'account' || acting.login.toLowerCase() !== login.toLowerCase()) return;
     this.#forgetAccount();
@@ -454,6 +536,10 @@ export class PullTab {
 
   /** The tab acts as no one it chose: what it watched with the account, and its local copy, go. */
   #forgetAccount(): void {
+    this.#turn += 1;
+    this.#opening = undefined;
+    this.#reading = false;
+    this.#unread = false;
     this.#detach();
     this.#acting = undefined;
     this.#options.keep({ login: null });
@@ -482,6 +568,12 @@ export class PullTab {
     return !this.#closed && this.#poller === poller && this.pull.equals(pull);
   }
 
+  /** Whether its repository is one of those named by `keys`, as it was opened or as GitHub names it. */
+  namedIn(keys: ReadonlySet<string>): boolean {
+    const named = this.#repository;
+    return keys.has(this.pull.repo.key) || (named !== undefined && keys.has(named.key));
+  }
+
   /** What other features in main follow of the tab. */
   info(): PullTabInfo {
     const repository = this.#repository ?? this.pull.repo;
@@ -490,6 +582,7 @@ export class PullTab {
       repository: { owner: repository.owner, name: repository.name },
       number: this.pull.number,
       acting: this.#acting,
+      ...(this.#acted.length === 0 ? {} : { acted: this.#acted }),
       head: this.#fork === undefined ? undefined : { fork: this.#forkName(), forked: this.#forked },
       state: this.#header?.state,
       shown: this.#started ? this.#shown : undefined,
@@ -545,25 +638,28 @@ export class PullTab {
   }
 
   #open(): Promise<void> {
-    this.#opening ??= this.#openNow().finally(() => {
-      this.#opening = undefined;
+    if (this.#opening) return this.#opening;
+    const opening = this.#openNow(this.#turn).finally(() => {
+      // Unless the tab's account changed meanwhile, which opens it again.
+      if (this.#opening === opening) this.#opening = undefined;
       this.#publish();
     });
-    return this.#opening;
+    this.#opening = opening;
+    return opening;
   }
 
-  async #openNow(): Promise<void> {
+  async #openNow(turn: number): Promise<void> {
     this.#publish();
-    if (this.#acting === undefined && !(await this.#decide())) return;
+    if (this.#acting === undefined && !(await this.#decide(turn))) return;
     const acting = this.#acting;
-    if (this.#closed || acting === undefined) return;
+    if (this.#stale(turn) || acting === undefined) return;
     if (acting.kind === 'account') {
       try {
         // Whether the tab is on screen is decided once the poller's had: the tab may be hidden
         // meanwhile.
-        const poller = await this.#attach(acting.login, false);
+        const poller = await this.#attach(acting.login, turn, false);
         if (!this.#active) {
-          await this.#watch(poller);
+          await this.#watch(poller, turn);
         } else {
           // The tab's read of the pull request is its first poll's too: the poll waits for it, and
           // asks GitHub only for the rest. The read goes at once, and what it says is taken after
@@ -571,7 +667,7 @@ export class PullTab {
           const reading = Promise.withResolvers<PullSummary | undefined>();
           const opened = this.#setOpen(poller, reading.promise);
           try {
-            reading.resolve(await this.#read(opened));
+            reading.resolve(await this.#read(turn, opened));
           } finally {
             reading.resolve(undefined);
           }
@@ -579,14 +675,20 @@ export class PullTab {
           return;
         }
       } catch (error) {
+        if (this.#stale(turn)) return;
         // The account is gone: work it out again.
         this.#options.log(`opening ${this.pull.toString()} as ${acting.login}: ${describe(error)}`);
         this.#acting = undefined;
         this.#options.keep({ login: null });
-        if (!(await this.#decide())) return;
+        if (!(await this.#decide(turn))) return;
       }
     }
-    await this.#read();
+    await this.#read(turn);
+  }
+
+  /** Whether what was begun at `turn` takes nothing in any more: the tab closed, or its account changed. */
+  #stale(turn: number): boolean {
+    return this.#closed || turn !== this.#turn;
   }
 
   /**
@@ -594,15 +696,16 @@ export class PullTab {
    * repository, else the one remembered for it, else nobody for a public repository, else asks.
    * Says why, and returns false, when it can't.
    */
-  async #decide(): Promise<boolean> {
+  async #decide(turn: number): Promise<boolean> {
     const { github } = this.#options;
     try {
       const accounts = await github.accounts();
+      if (this.#stale(turn)) return false;
       this.#signedIn = accounts.length > 0;
       const found = accounts.length === 0 ? undefined : await github.accountForRepo(this.pull.repo);
       // As the check left them: a token GitHub refused there has signed its account out.
       const after = found === undefined ? accounts : await github.accounts();
-      if (this.#closed) return false;
+      if (this.#stale(turn)) return false;
       this.#found = found;
       this.#signedOut = signedOutOf(after, found);
       const decision = decideAccount(found);
@@ -636,7 +739,7 @@ export class PullTab {
           throw new Error(`A decision Lo doesn’t know: ${JSON.stringify(decision)}.`);
       }
     } catch (error) {
-      if (this.#closed) return false;
+      if (this.#stale(turn)) return false;
       // GitHub didn't answer, so which account can see the repository isn't known yet.
       this.#readFailures += 1;
       const retryAt = this.#scheduleRead();
@@ -658,12 +761,20 @@ export class PullTab {
    * opening on screen makes it the poller's open one itself, which watches it too, rather than have
    * it polled as a watched one first.
    */
-  async #attach(login: string, watch = true): Promise<Poller> {
+  async #attach(login: string, turn: number, watch = true): Promise<Poller> {
     const current = this.#poller;
     if (current && current.login.toLowerCase() === login.toLowerCase()) return current;
     this.#detach();
     const poller = await this.#options.github.poller(login);
     if (this.#closed) throw new Error('the tab closed');
+    if (turn !== this.#turn) throw new Error('the tab acts as another account');
+    this.#follow(poller);
+    if (watch) await this.#watch(poller, turn);
+    return poller;
+  }
+
+  /** Follows what `poller` says of the pull request. */
+  #follow(poller: Poller): void {
     this.#poller = poller;
     this.#unsubscribe.push(
       poller.onEvent((event) => this.#heard(event)),
@@ -672,14 +783,12 @@ export class PullTab {
         this.#publish();
       }),
     );
-    if (watch) await this.#watch(poller);
-    return poller;
   }
 
   /** Watches the pull request with `poller`, and takes what its cache had. */
-  async #watch(poller: Poller): Promise<void> {
+  async #watch(poller: Poller, turn: number): Promise<void> {
     await poller.watch(this.pull);
-    if (this.#closed || poller !== this.#poller) return;
+    if (this.#stale(turn) || poller !== this.#poller) return;
     this.#takeSaved(poller);
   }
 
@@ -716,8 +825,9 @@ export class PullTab {
    * the tab's read of it, the poll waits for that and takes its summary.
    */
   async #setOpen(poller: Poller, reading?: Promise<PullSummary | undefined>): Promise<void> {
+    const turn = this.#turn;
     const cached = await poller.setOpen(this.pull, reading);
-    if (this.#closed || poller !== this.#poller) return;
+    if (this.#stale(turn) || poller !== this.#poller) return;
     this.#takeSaved(poller);
     if (cached && this.#savedAt === undefined) {
       this.#takeDetails(cached.details, cached.fetchedAt, { live: false });
@@ -730,9 +840,9 @@ export class PullTab {
    * screen, someone waits on it. What it read is taken once `after` has settled. Resolves with the
    * summary it read, if it did.
    */
-  async #read(after?: Promise<unknown>): Promise<PullSummary | undefined> {
+  async #read(turn: number, after?: Promise<unknown>): Promise<PullSummary | undefined> {
     const acting = this.#acting;
-    if (acting === undefined || this.#closed) return undefined;
+    if (acting === undefined || this.#stale(turn)) return undefined;
     const { github } = this.#options;
     try {
       let opened: Opened;
@@ -754,8 +864,9 @@ export class PullTab {
         opened = await readPull(github.anonymous, this.pull);
       }
       await settled(after);
-      if (this.#closed) return undefined;
+      if (this.#stale(turn)) return undefined;
       this.#readFailures = 0;
+      this.#reading = false;
       this.#problem = undefined;
       this.#outOfReach = undefined;
       this.#anonymousConnection = { kind: 'live' };
@@ -771,7 +882,7 @@ export class PullTab {
       return summary;
     } catch (error) {
       await settled(after);
-      if (this.#closed) return undefined;
+      if (this.#stale(turn)) return undefined;
       this.#readFailures += 1;
       const now = Date.now();
       const until = rateLimitedUntil(error, now);
@@ -882,6 +993,7 @@ export class PullTab {
       case 'summary':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#reading = false;
         this.#takeSummary(event.summary);
         // The poller read it with the account's token, so the token works again.
         this.#signedInAgain();
@@ -889,6 +1001,7 @@ export class PullTab {
       case 'details':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#reading = false;
         this.#takeDetails(event.details, Date.now(), { live: true });
         this.#signedInAgain();
         break;
@@ -961,14 +1074,7 @@ export class PullTab {
     }
     // A run of layers has no viewed marks: the top layer's files, with its marks, aren't the run's.
     const files = this.#options.run ? undefined : filesFromDetails(this.id, details);
-    if (files) {
-      this.#files = files;
-      const said = JSON.stringify(files);
-      if (said !== this.#saidFiles) {
-        this.#saidFiles = said;
-        this.#options.publish.files(files);
-      }
-    }
+    if (files) this.#sayFiles(files);
     this.#startLocal();
   }
 
@@ -1037,17 +1143,18 @@ export class PullTab {
     }
     if (!this.#local) {
       const { github, git, log } = this.#options;
-      const login = acting.kind === 'account' ? acting.login : undefined;
       this.#local = new LocalCopy({
         git,
         repository: { owner: repository.owner, name: repository.name },
         number: this.pull.number,
         from: this.#compareFrom,
-        // Read as each fetch starts, so a renewed token is the one git signs in with.
-        token:
-          login === undefined
-            ? undefined
-            : async () => (await github.client(login)).token?.expose(),
+        // Read as each fetch starts, so it's the account's the tab acts as then, and a renewed token
+        // is the one git signs in with.
+        token: async () => {
+          const now = this.#acting;
+          if (now?.kind !== 'account') return undefined;
+          return (await github.client(now.login)).token?.expose();
+        },
         changed: () => this.#publishLocal(),
         log,
       });
@@ -1131,6 +1238,7 @@ export class PullTab {
       loading:
         (this.#opening !== undefined || blip) && this.#header === undefined && problem === null,
       acting: this.#acting ?? null,
+      ...(this.#reading ? { reading: true as const } : {}),
       header: this.#header ?? null,
       connection,
       problem,

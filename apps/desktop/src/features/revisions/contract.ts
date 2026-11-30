@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { cause, details } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
+import { login as account } from '../accounts/contract.ts';
 import { oid, tabId } from '../tab/contract.ts';
 import { PATH_LIMIT, pathBytes } from '../tree/contract.ts';
 
@@ -191,14 +192,20 @@ export const contract = defineContract('revisions', {
       reply: reply<void>(),
     },
     /**
-     * Marks a changed file viewed on GitHub (`viewed`), or clears its mark, as the tab's account, in
-     * the account's turn: `at` is the head of what the diff shows. Marking refuses as `moved` when
+     * Marks a changed file viewed on GitHub (`viewed`), or clears its mark, as the tab's account,
+     * `as`, in the account's turn: `at` is the head of what the diff shows. Marking refuses as `moved` when
      * that isn't GitHub's newest head, and both refuse as `paused` while GitHub has asked Lo to hold
      * off, and say why as `failed` when GitHub didn't take it. Fails as `refused` for a tab that acts
-     * as nobody. A file marked is noted at `at`, and its note forgotten as its mark is cleared.
+     * as nobody, and as `account` for one that acts as another account by now. A file marked is noted at `at`, and its note forgotten as its mark is cleared.
      */
     markViewed: {
-      input: z.strictObject({ id: tabId, path: githubPath, viewed: z.boolean(), at: oid }),
+      input: z.strictObject({
+        id: tabId,
+        as: account,
+        path: githubPath,
+        viewed: z.boolean(),
+        at: oid,
+      }),
       reply: reply<Marked>(),
     },
   },

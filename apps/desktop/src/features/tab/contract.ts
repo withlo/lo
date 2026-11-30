@@ -484,6 +484,8 @@ export const pull = z.strictObject({
   id: tabId,
   loading: z.boolean(),
   acting: acting.nullable(),
+  /** While it shows what was read as the account its repository had before it was switched. */
+  reading: z.literal(true).optional(),
   header: header.nullable(),
   connection,
   problem: problem.nullable(),
@@ -497,6 +499,51 @@ export const pull = z.strictObject({
   checked: time.optional(),
 });
 export type PullView = z.output<typeof pull>;
+
+/**
+ * How an account stands with a tab's repository, as its menu says it: it can be switched to
+ * (`can`), or whether it can isn't known yet (`checking`); it can't, with why and GitHub's link to
+ * fix it, if it has one (`cant`); or not while something is on its way as `login` (`sending`).
+ */
+export const accountStanding = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('can') }),
+  z.strictObject({ kind: z.literal('checking') }),
+  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({ kind: z.literal('cant'), cause, link: helpLink.nullable() }),
+]);
+export type AccountStanding = z.output<typeof accountStanding>;
+
+/**
+ * The accounts tab `id`, or the tab of view `id`, may act as: each account Lo has, in their order,
+ * and how it stands with the tab's repository; and `using`, the one the tab acts as, if any. Of two,
+ * the one with the higher `order` is the newer.
+ */
+export const tabAccounts = z.strictObject({
+  id: tabId,
+  owner: pullRequest.owner,
+  repo: pullRequest.repo,
+  using: login.nullable(),
+  order: z.number().int().nonnegative(),
+  accounts: z.array(z.strictObject({ login, standing: accountStanding })),
+});
+export type TabAccounts = z.output<typeof tabAccounts>;
+
+/**
+ * What came of switching a tab's repository's account: its tabs act as `login` now; or they don't,
+ * since something is on its way as `login` (`sending`), or for `cause`, with GitHub's link to fix it
+ * and what it said, for Details (`refused`).
+ */
+export const switched = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('switched'), login }),
+  z.strictObject({ kind: z.literal('sending'), login }),
+  z.strictObject({
+    kind: z.literal('refused'),
+    cause,
+    link: helpLink.nullable(),
+    details: details.optional(),
+  }),
+]);
+export type Switched = z.output<typeof switched>;
 
 /** Whether the account marked a changed file viewed, as GitHub says. */
 export const viewed = z.enum(['viewed', 'unviewed', 'dismissed']);
@@ -703,6 +750,18 @@ export const contract = defineContract('tab', {
      * remembers it for the repository's owner.
      */
     choose: { input: z.strictObject({ id: tabId, login }), reply: reply<void>() },
+    /**
+     * Which accounts a pull request's tab, or a repository's merge queues' or glossary's, may act
+     * as, which `accounts` then keeps up to date: nothing for a tab that acts as none. Which can see
+     * the repository is asked of GitHub, unless it was in the last minute.
+     */
+    accountsFor: { input: byId, reply: reply<TabAccounts | undefined>() },
+    /**
+     * Has every open tab of a tab's repository act as `login`, and remembers it for the repository,
+     * over its owner's: once GitHub has said again that the account can see it, and unless something
+     * is on its way there.
+     */
+    switchAccount: { input: z.strictObject({ id: tabId, login }), reply: reply<Switched>() },
     /** Puts text on the clipboard: 1 MiB at most. */
     copy: {
       input: z.strictObject({ text: z.string().refine(fitsCopy, 'Too much to copy.') }),
@@ -728,6 +787,8 @@ export const contract = defineContract('tab', {
     tabs,
     /** A view of a pull request's tab, each time what it shows changes. */
     pull,
+    /** The accounts a tab may act as, each time they change, for the tab last asked about. */
+    accounts: tabAccounts,
     /** The files a view's pull request changes, each time the list changes. */
     files,
     /** A view's local copy, each time it changes. */

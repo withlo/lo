@@ -558,6 +558,20 @@ export class Accounts {
   }
 
   /**
+   * `repo` as GitHub names it now, read as the account, at its gate when `gate` is given: it throws
+   * GitHub's error for an account that can't see it or was refused, `tokenUnavailable` for one whose
+   * token can't be read, and `unauthorized` for one that's signed out or that Lo doesn't have.
+   */
+  async repoAs(login: string, repo: RepoRef, gate?: RequestGate): Promise<RepoRef> {
+    if (!isRepoName(repo.owner, repo.name)) {
+      throw new Error(`${repo.toString()} isn't a GitHub repository`);
+    }
+    const client = await this.client(login);
+    const asked = gate ? client.gated(gate) : client;
+    return (await asked.get(`/repos/${repo.owner}/${repo.name}`, readFullName)) ?? repo;
+  }
+
+  /**
    * The accounts remembered for `repo`: its own and its owner's. An account that's since been
    * removed isn't remembered any more.
    */
@@ -583,8 +597,8 @@ export class Accounts {
   }
 
   /**
-   * Remembers the account to use for one repository, whose owner's account can't see it. The
-   * owner's choice stays for its other repositories.
+   * Remembers the account to use for one repository, over its owner's, whose choice stays for its
+   * other repositories.
    */
   rememberAccountForRepo(repo: RepoRef, login: string): Promise<void> {
     return this.#rows.setRepoAccount(repo.owner, repo.name, login);

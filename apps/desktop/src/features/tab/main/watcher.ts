@@ -5,7 +5,7 @@
 // Nothing here calls Electron.
 
 import type { Repo } from '@lo/git';
-import type { Poller, PullRef } from '@lo/github';
+import type { Poller, PullRef, RepoRef } from '@lo/github';
 
 import type { LocalGit } from '../../../main/git.ts';
 import type { GithubEvent } from '../../accounts/service.ts';
@@ -217,6 +217,24 @@ export class Watcher {
   /** Reads view `id`'s pull request again now, as the reader asks: settles once it's all in. */
   async refresh(id: string, options?: PullRefresh): Promise<void> {
     await this.#tabs.get(id)?.refresh(options);
+  }
+
+  /** Has each view of a pull request in the repository known by `names` act as `poller`'s account. */
+  actAs(poller: Poller, names: readonly RepoRef[]): void {
+    const keys = new Set(names.map(({ key }) => key));
+    for (const tab of this.#tabs.values()) if (tab.namedIn(keys)) tab.actAs(poller);
+  }
+
+  /** The accounts the views of pull requests in `repo` act as, each once. */
+  acting(repo: RepoRef): string[] {
+    const keys = new Set([repo.key]);
+    const logins = new Map<string, string>();
+    for (const tab of this.#tabs.values()) {
+      const { acting } = tab.info();
+      if (acting?.kind !== 'account' || !tab.namedIn(keys)) continue;
+      logins.set(acting.login.toLowerCase(), acting.login);
+    }
+    return [...logins.values()];
   }
 
   async choose(id: string, login: string): Promise<void> {

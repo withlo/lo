@@ -14,7 +14,7 @@ import { PullRef } from '@lo/github';
 import { IpcError } from '../../../ipc/contract.ts';
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
-import { github } from '../../accounts/service.ts';
+import { ACCOUNT_CHANGED, github } from '../../accounts/service.ts';
 import { overviews } from '../../overview/service.ts';
 import { settings } from '../../settings/service.ts';
 import { tabs, type TabService } from '../../tab/service.ts';
@@ -185,6 +185,15 @@ export default defineFeature(contract, {
       found: (id) => found.found(id),
       publish: (view) => context.publish('conversion', view),
       held: (repo, prs) => holds.held(repo, prs),
+      begin(tab, login, repo) {
+        if (service.pull(tab)) return service.begin(tab, login);
+        // Its tab closed: put back as no account the tabs still open on the repository don't act as.
+        try {
+          return access.sends.begin(login, repo);
+        } catch {
+          throw new IpcError('account', ACCOUNT_CHANGED);
+        }
+      },
       log,
     });
     finder = found;

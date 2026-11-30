@@ -146,6 +146,7 @@ describe('Delete term', () => {
     expect(asked).toEqual([
       {
         id: 'g1',
+        as: 'tess-okafor',
         key: 'bucket',
         term: 'bucket',
         base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
