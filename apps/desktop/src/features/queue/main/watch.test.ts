@@ -3,13 +3,14 @@
 // branches' counts every 2 minutes backing off to every 10, nothing of a branch it no longer shows,
 // and why each entry Lo saw leave left, read once.
 
-import type {
-  OpenPullRequestList,
-  QueueEntryFacts,
-  QueueRemoval,
-  QueueView,
-  QueueWaiting,
-  TrunkRuleList,
+import {
+  GithubError,
+  type OpenPullRequestList,
+  type QueueEntryFacts,
+  type QueueRemoval,
+  type QueueView,
+  type QueueWaiting,
+  type TrunkRuleList,
 } from '@lo/github';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,26 +60,48 @@ function waitingOf(branch: string): QueueWaiting {
 }
 
 /** A source that answers at once, counting what it's asked, and fails while `failing` is set. */
-function fakeSource(options: { list?: OpenPullRequestList; rules?: TrunkRuleList } = {}) {
+function fakeSource(
+  options: { list?: OpenPullRequestList; rules?: TrunkRuleList; coming?: boolean } = {},
+) {
   const asked: string[] = [];
-  const state = { failing: false, total: 3, delay: 0 };
+  let repository: ReturnType<QueueSource['repository']> = {
+    list: options.list,
+    rules: options.rules,
+    coming: options.coming ?? false,
+  };
+  let heard: (() => void) | undefined;
+  const state = {
+    failing: false,
+    error: new Error('GitHub couldn’t be reached.'),
+    total: 3,
+    delay: 0,
+  };
   const source: QueueSource = {
     async view(branch) {
       asked.push(`view ${branch}`);
       if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
-      if (state.failing) throw new Error('GitHub couldn’t be reached.');
+      if (state.failing) throw state.error;
       return viewOf(branch, branch === 'main' ? state.total : 1);
     },
     async waiting(branch) {
       asked.push(`waiting ${branch}`);
       if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
-      if (state.failing) throw new Error('GitHub couldn’t be reached.');
+      if (state.failing) throw state.error;
       return waitingOf(branch);
     },
     removal: (number) => Promise.reject(new Error(`#${number} never left the queue.`)),
-    repository: () => ({ list: options.list, rules: options.rules }),
+    repository: () => ({ ...repository }),
+    follow(listener) {
+      heard = listener;
+      return () => (heard = undefined);
+    },
   };
-  return { source, asked, state };
+  /** The account's poller has `now` of the repository, and says so. */
+  const has = (now: typeof repository) => {
+    repository = now;
+    heard?.();
+  };
+  return { source, asked, state, has, followed: () => heard !== undefined };
 }
 
 /** A repository whose open pull request into release/2.8 has a merge queue, as main does. */
@@ -98,6 +121,11 @@ const WITH_RELEASE = {
     leftOut: false,
   },
 } satisfies { list: OpenPullRequestList; rules: TrunkRuleList };
+
+/** The branches `state` offers, and whether they're all known. */
+function offered(state: QueueState | undefined) {
+  return { names: state?.branches.map(({ name }) => name), known: state?.branchesKnown };
+}
 
 function watchOf(source: QueueSource, branch = 'main') {
   const published: QueueState[] = [];
@@ -189,6 +217,26 @@ describe('a merge queue’s tab', () => {
     }
     expect(waits).toEqual([QUEUE_EVERY, 2 * QUEUE_EVERY, 4 * QUEUE_EVERY, QUEUE_MOST, QUEUE_MOST]);
 
+    // GitHub gave no answer, which the window words by its cause; an error of its own is one.
+    const cause = () => watch.state().failure?.cause;
+    expect(cause()).toBeUndefined();
+    state.error = new GithubError({
+      kind: 'network',
+      message: 'getaddrinfo ENOTFOUND',
+      failure: 'offline',
+    });
+    await vi.advanceTimersByTimeAsync(QUEUE_MOST);
+    expect(cause()).toEqual({ kind: 'offline' });
+    state.error = new GithubError({
+      kind: 'api',
+      status: 502,
+      message: 'Server Error',
+      errors: [],
+    });
+    await vi.advanceTimersByTimeAsync(QUEUE_MOST);
+    expect(watch.state().failure).not.toBeNull();
+    expect(cause()).toBeUndefined();
+
     // Once a read succeeds, it's every 20 s again, and the failure goes.
     state.failing = false;
     await vi.advanceTimersByTimeAsync(QUEUE_MOST);
@@ -264,6 +312,36 @@ describe('a merge queue’s tab', () => {
       { name: 'main', count: 3 },
       { name: 'release/2.8', count: 1 },
     ]);
+  });
+
+  it('says its branches are known once the poller has them, at once, and keeps them as it no longer does', async () => {
+    const { source, has, followed } = fakeSource({ coming: true });
+    const { watch, published } = watchOf(source);
+    expect(offered(watch.state())).toEqual({ names: ['main'], known: false });
+    watch.show();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = published.length;
+    has({ list: undefined, rules: WITH_RELEASE.rules, coming: true });
+    has({ ...WITH_RELEASE, coming: true });
+    // Told with no read of its own, once for what changed.
+    expect(published.slice(before).map(offered)).toEqual([
+      { names: ['main', 'release/2.8'], known: true },
+    ]);
+    // The account was removed, or the pull request's tab they were read for closed.
+    has({ list: undefined, rules: undefined, coming: false });
+    watch.hold('tess-okafor is signed out.');
+    expect(offered(published.at(-1))).toEqual({ names: ['main', 'release/2.8'], known: true });
+    watch.stop();
+    expect(followed()).toBe(false);
+  });
+
+  it('knows all the branches it will where nothing reads them', () => {
+    const { source, has } = fakeSource();
+    const { watch, published } = watchOf(source);
+    expect(watch.state().branchesKnown).toBe(true);
+    // As a pull request's tab of the repository opens.
+    has({ list: undefined, rules: undefined, coming: true });
+    expect(published.at(-1)?.branchesKnown).toBe(false);
   });
 
   it('counts the other branches’ queues every 2 minutes', async () => {
@@ -445,7 +523,8 @@ function leavingSource(
       asked.push(`removal ${number}`);
       return removals(number);
     },
-    repository: () => ({ list: undefined, rules: undefined }),
+    repository: () => ({ list: undefined, rules: undefined, coming: false }),
+    follow: () => () => {},
   };
   return { source, asked };
 }

@@ -2,9 +2,9 @@ import { cva } from 'class-variance-authority';
 import type { ComponentProps } from 'react';
 
 // Read-only, it holds what it was given in the quieter colour, with no hover and no ring: it isn't
-// a field to type in any more.
+// a field to type in any more. Disabled, it can't be typed in yet: dimmed, with no hover.
 const input = cva(
-  'h-control-h w-full min-w-0 rounded-sm border bg-bg-well px-8 text-fg placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong read-only:hover:border-border focus-visible:shadow-ring read-only:focus-visible:shadow-none',
+  'h-control-h w-full min-w-0 rounded-sm border bg-bg-well px-8 text-fg placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong read-only:hover:border-border focus-visible:shadow-ring read-only:focus-visible:shadow-none disabled:text-fg-disabled disabled:placeholder:text-fg-disabled disabled:hover:border-border',
   {
     variants: {
       mono: { true: 'code-text', false: 'text-ui' },

@@ -58,7 +58,10 @@ export {
   type HeaderConnection,
   type PRHeaderProps,
 } from './PRHeader.tsx';
+export { ConnectionDetails, type ConnectionDetailsProps } from './ConnectionDetails.tsx';
+export { Page, PageStatus, type PageFailure, type PageProps } from './Page.tsx';
 export { Branch, type BranchProps } from './Branch.tsx';
+export { branchShown } from './middle.ts';
 export { LinkButton } from './LinkButton.tsx';
 export {
   Checklist,
@@ -86,6 +89,7 @@ export {
 } from './MergePanel.tsx';
 export {
   QueueTable,
+  QueueTableSkeleton,
   type LeftEntry,
   type LeftReason,
   type QueueEntry,

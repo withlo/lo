@@ -117,7 +117,7 @@ export default defineCommands(
     /** Expands the next term after the keyboard's that has a suggestion, round the end, and lands it. */
     nextSuggestion: {
       label: 'Next suggestion',
-      control: 'the count of suggestions in the glossary’s header',
+      control: 'the count of suggestions at the top of the glossary',
       group: 'Review',
       keys: [],
       when: glossary,

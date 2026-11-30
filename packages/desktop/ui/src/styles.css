@@ -855,6 +855,21 @@
   scrollbar-gutter: stable;
 }
 
+/* A row whose end scrolls into reach sideways where it's too narrow for it, with no scrollbar to
+   take the row's height. */
+@utility scroll-quiet {
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+/* A page's room either side of its column, on its head and on the body that scrolls under it, each
+   with room kept for a scrollbar at its end (`gutter-stable`): --lo-sp-24, of which that room, the
+   scrollbar's 12 px (design/css/base.css), is half the end's, so the column is as far from the
+   window's end as from its start. */
+@utility page-inset {
+  padding-inline: var(--lo-sp-24) calc(var(--lo-sp-24) - var(--lo-sp-12));
+}
+
 /* A scrolling box whose column sits in its middle, as the welcome's steps do: the same room on both
    sides for a scrollbar that takes room, so the column stays in the middle, in line with what's
    under the box, whether the scrollbar shows or not. */

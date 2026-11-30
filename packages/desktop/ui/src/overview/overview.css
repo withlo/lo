@@ -172,11 +172,6 @@
   border-bottom: 1px solid var(--lo-border-subtle);
 }
 
-/* A glossary's tab's rows, and what one says failed, come into view under its pinned field, never
-   behind it. */
-.lo-glossary-tab :is(.lo-term-row, .lo-term-row__lead, .lo-term-row__said) {
-  scroll-margin-top: calc(var(--lo-sp-16) + var(--lo-control-h) + var(--lo-sp-12));
-}
 .lo-glossary-tab .lo-term-row {
   /* A row off screen is neither laid out nor painted, in a list of as many as the store's 5,000
      terms: it keeps the height it last had, a collapsed row's till then. */
