@@ -17,6 +17,7 @@ import { Collapse } from './Collapse.tsx';
 import { handOffFocus } from './focus.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
+import { branchShown } from './middle.ts';
 import { STATE_ICONS, type PullRequestState } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
 import { Tooltip } from './Tooltip.tsx';
@@ -149,23 +150,6 @@ export interface StackTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'ch
 
 /** The rails of a layer with none worked out, which every layer has. */
 const NO_RAIL: RailShape = { branch: false, sprout: false, trunk: false, last: true };
-
-/** The longest a branch's name shows before its middle gives way to an ellipsis. */
-const BRANCH_SHOWN = 30;
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-/**
- * `text`, with its middle cut out for an ellipsis when it's longer than `length` characters, and no
- * character cut in two. The end is the part of a branch name that tells it from the others, so it
- * keeps more.
- */
-function middleOut(text: string, length: number): string {
-  const letters = Array.from(GRAPHEMES.segment(text), (each) => each.segment);
-  if (letters.length <= length) return text;
-  const start = Math.ceil((length - 1) / 3);
-  return `${letters.slice(0, start).join('')}…${letters.slice(letters.length - (length - 1 - start)).join('')}`;
-}
 
 const ORDINALS = new Intl.PluralRules('en', { type: 'ordinal' });
 const SUFFIXES: Record<Intl.LDMLPluralRule, string> = {
@@ -650,9 +634,9 @@ export function StackTree({
           <span className="flex w-16 flex-none justify-center text-fg-muted">
             <Icon name="git-branch" size={12} />
           </span>
-          <Tooltip label={root} cut={middleOut(root, BRANCH_SHOWN) === root}>
+          <Tooltip label={root} cut={branchShown(root) === root}>
             <span aria-hidden="true" className="min-w-0 truncate text-fg-muted code-small">
-              {middleOut(root, BRANCH_SHOWN)}
+              {branchShown(root)}
             </span>
           </Tooltip>
         </div>

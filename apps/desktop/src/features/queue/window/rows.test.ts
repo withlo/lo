@@ -9,13 +9,11 @@ import {
   inQueue,
   itemsOf,
   leftOf,
-  retryIn,
   rowsOf,
   settingsOf,
   stepRow,
   tableState,
   toMerge,
-  updated,
   waitingOf,
   waitsFor,
 } from './rows.ts';
@@ -294,20 +292,5 @@ describe('the rows the keyboard moves through', () => {
     expect(stepRow(rows, 'left-4', 1)?.key).toBe('left-4');
     expect(stepRow(rows, 'queued-1', -1)?.key).toBe('queued-1');
     expect(stepRow([], undefined, 1)).toBeUndefined();
-  });
-});
-
-describe('when the queue was read', () => {
-  it('is said in the status bar, and when it’s read again after a failure, counting down', () => {
-    expect([
-      updated(NOW - 2_000, NOW),
-      updated(NOW - 10_000, NOW),
-      updated(NOW - 3 * 60_000, NOW),
-    ]).toEqual(['Checked just now', 'Checked just now', 'Checked 3 min ago']);
-    expect([retryIn(NOW + 39_500, NOW), retryIn(NOW + 120_000, NOW), retryIn(null, NOW)]).toEqual([
-      'Retrying in 40 s.',
-      'Retrying in 2 min.',
-      undefined,
-    ]);
   });
 });

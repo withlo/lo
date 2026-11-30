@@ -19,7 +19,15 @@ import type { DraftRead, StoredTerm } from '../jobs.ts';
 import type { TermsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import { storeReason } from './says.ts';
-import { failureOf, storedTerm, storeStates, terms, type RepoName, type Terms } from './terms.ts';
+import {
+  failureOf,
+  listable,
+  storedTerm,
+  storeStates,
+  terms,
+  type RepoName,
+  type Terms,
+} from './terms.ts';
 import { workingOn } from './working.ts';
 
 /** The most characters a definition is written in: a sentence or two. */
@@ -246,9 +254,9 @@ export function changeable(
       known satisfies never;
       return 'Reading glossary…';
   }
-  // A glossary's tab shows no copy its last read failed after, but offline: nothing to change.
-  if (tab.kind === 'glossary' && known.problem !== null && known.problem.kind !== 'offline') {
-    return 'The glossary can’t be read';
+  // A glossary's tab that lists nothing, its last read having failed, has nothing to change.
+  if (tab.kind === 'glossary' && !listable(known)) {
+    return known.problem === null ? 'Reading glossary…' : 'The glossary can’t be read';
   }
   const stored = storedTerm(known.terms, name);
   if (!stored) {

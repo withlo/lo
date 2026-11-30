@@ -187,6 +187,8 @@ export class Queues {
       } else if (followed) {
         if (followed.watch.branch !== tab.branch) this.#options.moved?.(tab.id);
         followed.watch.setBranch(tab.branch);
+        // A pull request's tab that opened has its branches read.
+        followed.watch.repositoryChanged();
         continue;
       }
       const source = this.#options.sourceFor(tab);

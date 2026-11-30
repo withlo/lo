@@ -60,7 +60,8 @@ export type StoreFailure =
  * - `read`: read, as kept from an earlier read (`saved`) or as GitHub last said, at `checkedAt`;
  * - `unreadable`: they can't be used, and why: each overview shows its own definitions.
  *
- * `problem`, beside what's known, says why main's last read failed, as when Lo is offline.
+ * `problem`, beside what's known, says why main's last read failed, as when Lo is offline, and
+ * `readable`, whether the account may read them, as GitHub last answered it (`StoreState`).
  */
 export type RepoTerms =
   | { kind: 'reading' }
@@ -72,8 +73,23 @@ export type RepoTerms =
       saved: boolean;
       checkedAt: number | null;
       problem: Problem | null;
+      readable: boolean | null;
     }
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
+
+/**
+ * The definitions a glossary's tab lists, of what's known of them: none until they're read. They're
+ * listed while GitHub has given them to the account since it last refused it (`readable`); kept
+ * from before, not refused, until a read fails, and offline; and never while refused, a read that
+ * may yet say otherwise under way or not.
+ */
+export function listable(known: RepoTerms): Terms | undefined {
+  if (known.kind !== 'read') return undefined;
+  const { problem, readable } = known;
+  const kept = readable === null && (problem === null || problem.kind === 'offline');
+  const listed = readable === true || kept;
+  return listed ? known.terms : undefined;
+}
 
 /** Each tab's repository's definitions. */
 export const terms = tabState<RepoTerms>(() => ({ kind: 'reading' }));
@@ -137,17 +153,23 @@ export function takeStore(state: StoreState): void {
  */
 export async function readTermsAgain(tab: string): Promise<void> {
   const state = storeStates.get(tab);
+  if (!state) return;
   const now = terms.get(tab);
-  if (!state || now.kind !== 'unreadable') return;
-  if (now.why.kind === 'problem') {
-    await main().retryStore({ id: tab });
-    return;
-  }
-  if (now.why.kind === 'failed' && state.found.kind === 'file') {
+  if (now.kind === 'unreadable' && now.why.kind === 'failed' && state.found.kind === 'file') {
     reads.delete(state.found.id);
     settle(state);
     await reads.get(state.found.id)?.promise;
+    return;
   }
+  if (state.problem) await checkTermsAgain(tab);
+}
+
+/**
+ * Has main read tab `tab`'s repository's definitions from GitHub again now, after its last read of
+ * them failed. Settles once that's done.
+ */
+export async function checkTermsAgain(tab: string): Promise<void> {
+  await main().retryStore({ id: tab });
 }
 
 /** Tab `state.id`'s definitions, from what main said of them. */
@@ -191,6 +213,7 @@ function settle(state: StoreState): void {
             saved: state.saved,
             checkedAt: state.checkedAt,
             problem,
+            readable: state.readable,
           }
         : { kind: 'unreadable', repository, why: read.why },
     );

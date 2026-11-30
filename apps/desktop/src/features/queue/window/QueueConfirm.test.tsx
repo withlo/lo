@@ -145,6 +145,7 @@ function stateOf(entries: Entry[], extra: Partial<QueueState> = {}, leftOut = fa
     id: 'q',
     branch: 'e4/queued',
     branches: [{ name: 'e4/queued', count: entries.length }],
+    branchesKnown: true,
     read: {
       kind: 'queue',
       url: null,
