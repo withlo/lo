@@ -2,7 +2,7 @@
 format: 1
 pr: 400
 stack: 395
-commit: 9d0a079a43c62da8cf2325759089798108de976a
+commit: fdf40c143aa5b4126c94205c4f8bc969831f817b
 ---
 
 ## tl;dr
@@ -93,7 +93,9 @@ The draft stays under the account, the repo and the name the dialog opened on, u
 
 A repo with no `refs/lo/terms` can now take a term, so Lo
 [asks for push access there too](code:apps/desktop/src/features/overview/main/terms.ts#L568-L583).
-Three recorded fixtures gained GitHub's answer to that query.
+Four recorded fixtures gained GitHub's answer to that query. The one in
+[`app_merge_stack`](code:testing/fixtures/github/app_merge_stack/136-POST-graphql-TermsAccess.json) is a
+copy of `app_stack`'s, which is for the same repository.
 
 Two people's first terms are two commits with no commit in common, and GitHub answers 404 to
 comparing them. [`holds()`](code:packages/core/github/src/terms.ts#L244-L273) now reads that as the
@@ -161,9 +163,9 @@ Edit term does this now too.
   no test covers that one. The merge adds it as it is, since
   [`addWaiting()`](code:packages/core/artifact/src/edits.ts#L211-L248) doesn't look. The author's agent
   says that's meant: past Lo, only someone with push access writes one, by hand.
-- **This repo's workflow runs the checker at 0.1.15.** The pull request leaves
-  [its version](code:.github/workflows/lo-overview.yml#L80) as it is. Until that moves to 0.1.17, a
-  definition marked `(changed)` that holds such text still becomes a suggestion here, which Lo then
+- **This repo's workflow runs the checker at 0.1.15.** Merging publishes 0.1.17, and the pull request
+  leaves [the workflow's version](code:.github/workflows/lo-overview.yml#L80) as it is. Until that moves
+  to 0.1.17, a definition marked `(changed)` that holds such text still becomes a suggestion here, which Lo then
   refuses to accept.
 - **`holds()` goes by GitHub's words.** [`isUnrelated()`](code:packages/core/github/src/terms.ts#L266-L273)
   takes a 404 that starts "No common ancestor" as the answer. With other words, a lost first write
@@ -210,28 +212,35 @@ Edit term does this now too.
 
 ## How it was checked
 
-- **The pull request's checks on this commit:** `app (2)`, `cask-style`, `changes`, `commitlint`,
-  `format`, `license/cla`, `oldest-git`, one `overview` job, `pr-title`, `shellcheck`, `swift` and
-  `symlinks` passed, and a second `overview` job was skipped. `check`, `app (1)`, `app (3)` and
-  `app (4)` hadn't finished when this was written.
+- **The pull request's checks on this commit:** `cask-style`, `changes`, `commitlint`, `format`,
+  `license/cla`, `oldest-git`, one `overview` job, `pr-title`, `shellcheck`, `swift` and `symlinks`
+  passed, and a second `overview` job was skipped. `check` and the four `app` jobs hadn't finished
+  when this was written.
+- **The checks on `9d0a079a`, the commit before:** all passed but `app (4)`, and with it `ci-ok`. The
+  author's agent's reading of the log shows one test that failed, then failed again on its retry:
+  [the one of a stack whose layers all merged](code:apps/desktop/e2e/stacked.spec.ts#L282-L305). It
+  replays `app_merge_stack`, which had no answer to whether the account may write terms. This commit
+  adds that answer, and changes nothing else but the number of one derived file.
+- **The author's agent's runs with that answer added:** `stacked.spec.ts` on macOS, 3 passed. The
+  tests of `testing`, `github` and `stacks` passed, and so did `check:generated`.
 - **The author's agent's run of every affected project:** `pnpm nx affected -t lint typecheck test
-  build` against `main` passed on the commit before this one. An earlier run failed, in the lint of
-  `github` alone, which was then fixed. This commit changes only `edits.test.ts`. Its 39 tests and
-  `desktop`'s lint and typecheck passed after.
+  build` against `main` passed on `e43e3320`. After it, `9d0a079a` changed only `edits.test.ts`, whose
+  39 tests passed, as did `desktop`'s lint and typecheck.
 - **The other checks,** `nx sync:check`, `format:check`, `check:generated` and `check:symlinks`,
-  passed on the commit before this one. `check:boundaries` failed there, on an import in
-  `edits.test.ts`, and passed once this commit removed it.
-- **That test now begins a send as `TabSends` does, without `TabSends` itself.** What refuses a write
-  that names another account is tested by
+  passed on `e43e3320`. `check:boundaries` failed there, on an import in `edits.test.ts`, and passed
+  once `9d0a079a` removed it.
+- **That test begins a send as `TabSends` does, without `TabSends` itself.** What refuses a write that
+  names another account is tested by
   [a step of `account.spec.ts`](code:apps/desktop/e2e/account.spec.ts#L372-L395), which asks main for
   each of the three writes from a Glossary tab.
-- **`reading.spec.ts` and `account.spec.ts` on macOS,** run together by the author's agent on this
-  code: 29 tests passed and one failed, in that new step, which read the Glossary tab while another
-  tab was on screen. With the step fixed, its test passed, run alone.
-- **`ui`'s `terms.spec.ts` and `overview.spec.ts`:** 9 passed, on the commit before this one.
+- **`reading.spec.ts` and `account.spec.ts` on macOS,** run together by the author's agent on the
+  app's code as it is here: 29 tests passed and one failed, in that new step, which read the Glossary
+  tab while another tab was on screen. With the step fixed, its test passed, run alone.
+- **`ui`'s `terms.spec.ts` and `overview.spec.ts`:** 9 passed, run by the author's agent on
+  `e43e3320`.
 - **A throwaway spec** of 14 tests, which drove the dialogs over recorded fixtures in both themes,
   passed at `38e81431`. The spec isn't in the pull request. Three of its tests, of the Glossary tab and
-  its empty state, passed again on this code.
+  its empty state, passed again on the app's code as it is here.
 - **Against GitHub itself:** the author's agent says no write was tried. Whether a pull request is
   open is read from a recorded answer in the tests, `terms_pulls_e2e`.
 
