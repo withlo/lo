@@ -1,7 +1,7 @@
 ---
 format: 1
 pr: 395
-commit: 6e874a95a165ecf96ea1626e631c0353f6084f82
+commit: e9b462135159b3d51d38c772daf4ee5f2ad8985c
 ---
 
 ## tl;dr
@@ -44,15 +44,24 @@ While the glossary is still being read, a marked term shows as a suggestion, so 
 needn't change once it's read.
 
 [`definitionsLine()`](code:apps/desktop/src/features/overview/window/says.ts#L209-L233) writes the
-line at the overview's top from the same counts: "Suggests 1 definition · 1 term joins at merge".
+line at the overview's top from the same counts: "Suggests 1 definition · 1 term joins at merge". Its
+"Go to glossary" goes to the overview's Glossary section, or where there's none, to the
+[glossary's tab](code:apps/desktop/src/features/overview/window/Glossary.tsx#L462-L469).
 
 ### Terms that wait
 
 [`readTerms()`](code:apps/desktop/src/features/overview/background/index.ts#L249-L264) now also reads
 what waits, in the background process, and draws its definitions as it draws the glossary's.
-[`withWaiting()`](code:apps/desktop/src/features/overview/window/waiting.ts#L33-L52) adds a row for
-each to the overview's Glossary section, or adds the section. The new tree keeps every other block
-as the same object. Nothing in the app adds a waiting term yet.
+[`withWaiting()`](code:apps/desktop/src/features/overview/window/waiting.ts#L32-L51) adds a row for
+each to the overview's Glossary section, or adds the section. Nothing in the app adds a waiting term
+yet.
+
+The new tree keeps every other block as the same object, with the same number. An added section goes
+[after every block](code:apps/desktop/src/features/overview/window/waiting.ts#L53-L68), the footnotes
+too, and the page still draws the footnotes last. So a term that comes while the overview is on
+screen doesn't draw them again, and a link in them keeps focus. The author's agent says it rejected
+putting the section ahead of the footnotes and keying them by their kind. Every other place that uses
+a block's number would need the same exception.
 
 ### Underlines
 
@@ -64,17 +73,21 @@ only where the writer linked it.
 :::step apps/desktop/src/features/overview/window/mentions.ts#L54-L67
 The names are made once for each `terms.json` read, or once for each list of terms that wait.
 :::
-:::step packages/desktop/ui/src/overview/mentions.ts#L96-L114
+:::step packages/desktop/ui/src/overview/mentions.ts#L97-L116
 Each name is cut into words and put in a [trie](term:trie). The author's agent says it rejected one
 regular expression of every name, for 5,000 terms and their other forms.
 :::
-:::step packages/desktop/ui/src/overview/mentions.ts#L137-L158
+:::step packages/desktop/ui/src/overview/mentions.ts#L139-L160
 Each section starts with the terms the writer linked in it. Then each of its blocks is searched, and
 only the first mention of a term is kept.
 :::
-:::step packages/desktop/ui/src/overview/mentions.ts#L265-L302
+:::step packages/desktop/ui/src/overview/mentions.ts#L266-L304
 At each word, the search follows the trie as far as the text goes, and keeps the longest name that
 is whole words. Nothing shorter is found inside it.
+:::
+:::step packages/desktop/ui/src/overview/mentions.ts#L306-L328
+A name isn't whole where letters go on with it, after an apostrophe or not: "don’t" holds no "don" or
+"t". A final "’s" is allowed, so "bucket’s" has a mention of "bucket".
 :::
 :::step packages/desktop/ui/src/overview/OverviewText.tsx#L13-L25
 What's found is kept by the text it's in, beside the blocks. A term in it draws as a `Term`, as the
@@ -111,9 +124,22 @@ write, by Lo or the workflow.
 - A failed change's action in a term's row is
   [dimmed offline](code:apps/desktop/src/features/overview/window/Glossary.tsx#L243-L265), as Edit
   term is.
+- [`freeAnchor()`](code:apps/desktop/src/features/overview/window/waiting.ts#L20-L26) avoids the
+  anchor of every heading and footnote, however deep. The Layers section Lo adds to a stack's overview
+  uses it too.
 
 ## Where to look
 
+- **An added Glossary section isn't numbered in the order it's drawn.** Its blocks have higher numbers
+  than the footnotes, and are drawn above them.
+  [`footnotesOf()`](code:packages/desktop/ui/src/overview/sections.ts#L37-L41) tells
+  [`sectionsOf()`](code:packages/desktop/ui/src/overview/sections.ts#L50-L73),
+  [`sectioned()` and `unsectioned()`](code:packages/desktop/ui/src/overview/OverviewDocument.tsx#L692-L716)
+  and `mentionsIn()` where they are. A
+  [new test](code:packages/desktop/ui/src/overview/sections.test.tsx#L141-L194) covers the sections
+  and both ways of drawing.
+  [`proseAround()`](code:apps/desktop/src/features/overview/window/explained.ts#L189-L198) also steps
+  by number. It stops at a heading, so it never reaches the added section.
 - **A waiting term whose other form names another glossary term.** The window files a waiting term
   under [each of its aliases](code:apps/desktop/src/features/overview/window/definitions.ts#L176-L188).
   If the glossary holds a term by such an alias, `shownFor()` tags that term "Suggestion" and
@@ -122,55 +148,57 @@ write, by Lo or the workflow.
   the waiting term's own key alone and drops that alias, so nothing is suggested for the other term.
   No test in `definitions.test.ts` covers the two names colliding.
 - **The first mention can be hidden.** A section's first mention is in reading order, and
-  [folds and tabs are searched too](code:packages/desktop/ui/src/overview/mentions.ts#L180-L203). One
+  [folds and tabs are searched too](code:packages/desktop/ui/src/overview/mentions.ts#L182-L205). One
   in a closed fold, or a tab that isn't showing, takes the section's only underline. The
-  [test named for walkthroughs and folds](code:packages/desktop/ui/src/overview/mentions.test.ts#L130-L164)
+  [test named for walkthroughs and folds](code:packages/desktop/ui/src/overview/mentions.test.ts#L152-L186)
   has neither in its text.
-- **What isn't a whole word.** [`whole()`](code:packages/desktop/ui/src/overview/mentions.ts#L304-L323)
-  refuses a name that joins another by one of
-  [`.`, `:`, `/`, `\`, `@` or `#`](code:packages/desktop/ui/src/overview/mentions.ts#L74-L77), so file
+- **What isn't a whole word.** `whole()` refuses a name that joins another by one of
+  [`.`, `:`, `/`, `\`, `@` or `#`](code:packages/desktop/ui/src/overview/mentions.ts#L74-L79), so file
   names and addresses aren't underlined. A hyphen isn't one of them: "per-bucket" has a mention of
-  "bucket", which [a test pins](code:packages/desktop/ui/src/overview/mentions.test.ts#L41).
+  "bucket", which [a test pins](code:packages/desktop/ui/src/overview/mentions.test.ts#L41). An
+  apostrophe before a name counts as joining it, so "d’lease"
+  [has no mention](code:packages/desktop/ui/src/overview/mentions.test.ts#L47-L67), and neither does
+  French "l’overview". The final "’s" of a contraction is allowed too, so "it’s" has a mention of a term
+  named "it".
 - **Every prose block now has a box.**
   [`ArticleBlock`](code:packages/desktop/ui/src/overview/OverviewDocument.tsx#L501-L505) wraps prose in
   `lo-block--prose` in every overview, and
   [`overview.css`](code:packages/desktop/ui/src/overview/overview.css#L306-L309) gains a rule for a
-  paragraph after a framed block. Before it committed, the author's agent ran a check that unwrapped
-  142 of these boxes in one overview: none of the 487 elements it measured moved. That check isn't in
-  the pull request. The only screenshot test in the repository is of
+  paragraph after a framed block. Before the first commit, the author's agent ran a check that
+  unwrapped 142 of these boxes in one overview: none of the 487 elements it measured moved. That check
+  isn't in the pull request. The only screenshot test in the repository is of
   [an empty tab strip](code:apps/desktop/e2e/window.spec.ts#L114).
-- **A merged pull request's count has no rows behind it.** While `terms.json` still holds terms that
-  wait for it, as it does until the workflow has run,
+- **A merged pull request's counts can have no rows behind them.** While `terms.json` still holds
+  terms that wait for it, as it does until the workflow has run,
   [the count](code:apps/desktop/src/features/overview/window/definitions.ts#L252-L255) says "1 term
   hasn’t joined yet". The overview shows no row for them, since `waitingFor()` gives none once the
-  pull request isn't open.
-  ["Go to glossary"](code:apps/desktop/src/features/overview/window/index.ts#L409-L414) is off where
-  the overview has no Glossary section.
+  pull request isn't open. With no Glossary section, the line's "Go to glossary" goes to the
+  glossary's tab, which doesn't list waiting terms. In the command palette, Go to glossary
+  [stays off](code:apps/desktop/src/features/overview/window/index.ts#L409-L414) there.
 - **The cost of drawing.** The author's agent measured the first frame with a 238 KB overview's text
   at 179 ms, with a glossary of 5,000 terms and 1,368 underlines, against 80 ms with none. The
-  description says the difference is all drawing. The agent leaves open whether a lighter underline
-  is worth it.
+  description says the difference is all drawing.
 - **Merging publishes the checker.** Its version is
   [0.1.16](code:skill/checker/package.json#L3), since its bundle has the store's code. The installed
   skill and the workflow stay at 0.1.15.
 
 ## How it was checked
 
-- **The pull request's checks on this commit:** `app (1)` to `app (4)` passed, which run the
-  end-to-end tests on Linux
-  ([`ci.yml`](code:.github/workflows/ci.yml#L223-L226)). So did `cask-style`, `changes`,
-  `commitlint`, `format`, `license/cla`, `oldest-git`, `overview`, `pr-title`, `shellcheck`, `swift`
-  and `symlinks`. `check` hadn't finished when this was written.
-- **The author's agent's project-wide run:** `pnpm nx affected -t lint typecheck test build` failed
-  in the lint of `artifact`, `ui` and `desktop`, and in nothing else. Once the lint was fixed, lint
-  and typecheck of the three passed. So did the tests of `artifact` (891), of `ui`'s overview (190)
-  and of `desktop`'s overview feature (626). `nx sync:check`, `format:check`, `check:boundaries` and
-  `check:generated` passed.
+- **The pull request's checks on this commit:** `cask-style`, `changes`, `commitlint`, `format`,
+  `license/cla`, `oldest-git`, `overview`, `pr-title`, `shellcheck`, `swift` and `symlinks` passed.
+  `check`, and `app (1)` to `app (4)`, which run the end-to-end tests on Linux
+  ([`ci.yml`](code:.github/workflows/ci.yml#L223-L226)), hadn't finished when this was written.
+- **The author's agent's run on this commit's files:** `pnpm nx run-many -t lint typecheck test build
+  -p ui,desktop` passed, with 2,079 tests in one project and 4,762 in the other. `nx sync:check`,
+  `format:check`, `check:boundaries`, `check:generated` and `check:symlinks` passed. With five of
+  the newest commit's source files put back as they were, four of its new and changed tests failed.
+- **Its earlier run of every affected project,** before the first commit: `pnpm nx affected -t lint
+  typecheck test build` failed in the lint of `artifact`, `ui` and `desktop`, and in nothing else.
+  Once the lint was fixed, lint and typecheck of the three passed, and `artifact`'s 891 tests.
 - **Its end-to-end runs, on macOS:** `reading.spec.ts` (26), and `ui`'s `overview.spec.ts` (4) and
-  `terms.spec.ts` (5), passed. They ran before the commit that keeps a stack's overview from
-  suggesting. With that change, the tests in the overview feature's `window` folder (428) passed, then
-  lint and typecheck of `desktop` and `ui`. The agent didn't run the end-to-end tests again.
-- **Its times at 5,000 terms and 10,000 other forms,** taken before it committed: making the trie
+  `terms.spec.ts` (5), passed. They ran before the pull request's last two commits, and the transcript
+  shows no later run of them on this branch.
+- **Its times at 5,000 terms and 10,000 other forms,** taken before the first commit: making the trie
   took 8 to 17 ms. Finding the mentions took 1 to 3 ms in a 37 KB overview and 4 to 7 ms in a 238 KB
   one. In the app, the page's height was the same before and after the underlines came.
 
