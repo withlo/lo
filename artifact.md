@@ -1,7 +1,8 @@
 ---
 format: 1
 pr: 395
-commit: e9b462135159b3d51d38c772daf4ee5f2ad8985c
+stack: 395
+commit: 4eec216cccb9c19afc6e3f653c6c2691118727a2
 ---
 
 ## tl;dr
@@ -107,18 +108,21 @@ With no row in the overview's Glossary section, `⏎` on a term goes to the
 
 A suggestion is named by its pull request and its time, in
 [`TermTarget`](code:packages/desktop/ui/src/commands/targets.ts#L139-L143), in
-[`suggestionOf()`](code:apps/desktop/src/features/overview/window/changes.ts#L141-L149) and where a
+[`suggestionOf()`](code:apps/desktop/src/features/overview/window/changes.ts#L143-L151) and where a
 row shows it at work. Before, the window looked one up by pull request alone, so with two from one
 pull request it acted on the newer. Main and [`changeTerm()`](code:packages/core/artifact/src/changes.ts#L44-L59)
 already took both.
 
-Lock and unlock are gone, with their commands, dialog and tags. A `locked` field in `terms.json` is
+Lock and unlock are gone, with their commands, dialog and tags. On `main`,
+[`leaveChanges()`](code:apps/desktop/src/features/overview/window/changes.ts#L198-L206) also closed
+the Unlock term question as a repo's account was switched. It now only takes away what failed in the
+tab's rows. A `locked` field in `terms.json` is
 [read and dropped](code:packages/core/artifact/src/store.ts#L460-L470), so it goes at the file's next
 write, by Lo or the workflow.
 
 ### Also changed
 
-- [`hold.ts`](code:packages/desktop/ui/src/overview/hold.ts#L51-L66) now counts a glossary's rows as
+- [`hold.ts`](code:packages/desktop/ui/src/overview/hold.ts#L54-L69) now counts a glossary's rows as
   places the reader reads from, so expanding a row with the Glossary's top off screen doesn't push it
   up.
 - A failed change's action in a term's row is
@@ -174,10 +178,18 @@ write, by Lo or the workflow.
   hasn’t joined yet". The overview shows no row for them, since `waitingFor()` gives none once the
   pull request isn't open. With no Glossary section, the line's "Go to glossary" goes to the
   glossary's tab, which doesn't list waiting terms. In the command palette, Go to glossary
-  [stays off](code:apps/desktop/src/features/overview/window/index.ts#L409-L414) there.
+  [stays off](code:apps/desktop/src/features/overview/window/index.ts#L426-L431) there.
 - **The cost of drawing.** The author's agent measured the first frame with a 238 KB overview's text
   at 179 ms, with a glossary of 5,000 terms and 1,368 underlines, against 80 ms with none. The
   description says the difference is all drawing.
+- **The merge of `main`.** It brought in switching a repo's account (#396 to #398) and conflicted in
+  `changes.ts`, `edit.ts`, `glossaries.ts`, `changes.test.ts` and `edit.test.ts`. `main`'s code for
+  what a switch does is kept:
+  [`send()`](code:apps/desktop/src/features/overview/window/changes.ts#L208-L226) names the account
+  the window drew, and [`show()`](code:apps/desktop/src/features/overview/window/changes.ts#L417-L437)
+  puts a failure in a row only while the tab acts as that account. A
+  [new test](code:apps/desktop/src/features/overview/window/changes.test.ts#L450-L473) covers a Dismiss
+  on its way as the account switches.
 - **Merging publishes the checker.** Its version is
   [0.1.16](code:skill/checker/package.json#L3), since its bundle has the store's code. The installed
   skill and the workflow stay at 0.1.15.
@@ -188,16 +200,14 @@ write, by Lo or the workflow.
   `license/cla`, `oldest-git`, `overview`, `pr-title`, `shellcheck`, `swift` and `symlinks` passed.
   `check`, and `app (1)` to `app (4)`, which run the end-to-end tests on Linux
   ([`ci.yml`](code:.github/workflows/ci.yml#L223-L226)), hadn't finished when this was written.
-- **The author's agent's run on this commit's files:** `pnpm nx run-many -t lint typecheck test build
-  -p ui,desktop` passed, with 2,079 tests in one project and 4,762 in the other. `nx sync:check`,
-  `format:check`, `check:boundaries`, `check:generated` and `check:symlinks` passed. With five of
-  the newest commit's source files put back as they were, four of its new and changed tests failed.
-- **Its earlier run of every affected project,** before the first commit: `pnpm nx affected -t lint
-  typecheck test build` failed in the lint of `artifact`, `ui` and `desktop`, and in nothing else.
-  Once the lint was fixed, lint and typecheck of the three passed, and `artifact`'s 891 tests.
-- **Its end-to-end runs, on macOS:** `reading.spec.ts` (26), and `ui`'s `overview.spec.ts` (4) and
-  `terms.spec.ts` (5), passed. They ran before the pull request's last two commits, and the transcript
-  shows no later run of them on this branch.
+- **The author's agent's run on this commit:** `pnpm nx affected -t lint typecheck test build` exited
+  0, and so did `nx sync:check`, `format:check`, `check:boundaries`, `check:generated` and
+  `check:symlinks`.
+- **Its end-to-end runs on this commit, on macOS:** `reading.spec.ts` (26), and `ui`'s `overview.spec.ts`
+  (4) and `terms.spec.ts` (5), passed. The description's end-to-end line is older: it says they ran
+  before the commit that keeps a stack's overview from suggesting.
+- **On the commit before the merge of `main`,** the author's agent put five of its source files back as
+  they were. Four of that commit's new and changed tests failed.
 - **Its times at 5,000 terms and 10,000 other forms,** taken before the first commit: making the trie
   took 8 to 17 ms. Finding the mentions took 1 to 3 ms in a 37 KB overview and 4 to 7 ms in a 238 KB
   one. In the app, the page's height was the same before and after the underlines came.
