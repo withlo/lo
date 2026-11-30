@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { LOADING_DELAY_MS } from '@lo/ui';
+import { NO_TARGET } from '@lo/ui/commands';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../contract.ts';
@@ -16,6 +17,8 @@ import {
   onClosed,
   openedOn,
   pullOf,
+  setViewsShown,
+  showingMiddle,
   showInstead,
   showMiddle,
   showTabOf,
@@ -270,6 +273,34 @@ describe('the middle views', () => {
     expect(middleShown('bat')).toBe('timeline.view');
     middleIds.ids = ['overview.view', 'diff.view', 'timeline.view'];
     expect(middleShown('bat')).toBe('overview.view');
+  });
+
+  it('say one is on screen only once a tab that opened on it has chosen to stay there, as it does when the reader asks for it', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    const { ids, choosing } = middleIds;
+    let chosen = false;
+    middleIds.ids = ['overview.view', 'diff.view', 'timeline.view'];
+    middleIds.choosing = [
+      { now: () => !chosen, subscribe: () => () => {}, stay: () => (chosen = true) },
+      undefined,
+      undefined,
+    ];
+    onTestFinished(() => {
+      Object.assign(middleIds, { ids, choosing });
+    });
+    panels.set('fd', { middle: 'overview.view', opened: 'overview.view' });
+    setViewsShown('fd', ['overview.view']);
+    const handler = showingMiddle('overview.view');
+    expect(handler.checked?.(NO_TARGET)).toBe(false);
+    expect(showMiddle('fd', 'overview.view')).toBe(true);
+    expect(chosen).toBe(true);
+    expect(handler.checked?.(NO_TARGET)).toBe(true);
+    // A tab that opened on another view has chosen: it's on the overview as it's shown there.
+    chosen = false;
+    panels.set('fd', { middle: 'overview.view', opened: 'diff.view' });
+    expect(handler.checked?.(NO_TARGET)).toBe(true);
+    expect(showMiddle('fd', 'overview.view')).toBe(true);
+    expect(chosen).toBe(false);
   });
 
   it('have the view switch go to the timeline at once where the tab goes there by itself before its wait shows', () => {

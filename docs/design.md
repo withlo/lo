@@ -669,8 +669,11 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 
 The overview is a third view in the middle of the tab, beside the diff and the timeline. When a PR
 has one, it opens first. Without one, the PR opens on its timeline, where its description is first.
-A setting makes the timeline or the diff open first instead, and another turns overviews off: then
-there's no Overview view, no overview anywhere else in Lo, and Lo reads none.
+Until Lo knows which, for a second at most, the tab waits as any tab does while it opens: it shows
+nothing of an overview, and no view is chosen in the header unless you choose one. With the code
+beside, the diff is chosen once it's there, and what's waiting beside it isn't. A setting makes the
+timeline or the diff open first instead, and another turns overviews off: then there's no Overview
+view, no overview anywhere else in Lo, and Lo reads none.
 
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so
