@@ -12,6 +12,6 @@ failing, and a [tenant](term:tenant) gets one bucket.
 
 ## Glossary
 
-- **Bucket** (new): the [tokens](term:token) a tenant has to spend.
-- **Token** (changed): what a request spends to go through, one each.
-- **Tenant**: an account the quota is counted for.
+- **bucket** (new): the [tokens](term:token) a tenant has to spend.
+- **token** (changed): what a request spends to go through, one each.
+- **tenant**: an account the quota is counted for.

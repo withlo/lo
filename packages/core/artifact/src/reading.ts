@@ -86,7 +86,8 @@ export interface GlossaryEntry {
   /**
    * Why the repository's definitions can't hold its definition, such as "holds bold text"; left out
    * when they can. They hold one paragraph of text, inline code and links to code and terms, in at
-   * most {@link STORE_LIMITS.definition} bytes, which is what a marked term's definition must be.
+   * most {@link STORE_LIMITS.definition} bytes, which is what a marked term's definition must be,
+   * since it's suggested for them.
    */
   unstorable?: string;
 }
@@ -1042,12 +1043,13 @@ function singleLink(
 const SHAPE = 'Write each glossary item as **Term**: definition.';
 
 /**
- * The marks a glossary entry may carry, as written between its term and its colon: New, a term the
- * repository's definitions don't have, and Changed, one whose definition the pull request changes.
+ * What a glossary entry may carry between its term and its colon, as written: Changed, for a term
+ * whose definition the pull request suggests changing; and New, which earlier versions wrote for a
+ * term the repository's definitions don't have, and which reads as no mark.
  */
-const MARKS: readonly (readonly [written: string, mark: Mark])[] = [
-  [' (new):', 'new'],
+const MARKS: readonly (readonly [written: string, mark: Mark | undefined])[] = [
   [' (changed):', 'changed'],
+  [' (new):', undefined],
 ];
 
 /**
@@ -1059,7 +1061,9 @@ function markOf(
 ): { ok: true; mark?: Mark; length: number } | { ok: false; code: FindingCode; message: string } {
   if (text.startsWith(':')) return { ok: true, length: 1 };
   for (const [written, mark] of MARKS) {
-    if (text.startsWith(written)) return { ok: true, mark, length: written.length };
+    if (text.startsWith(written)) {
+      return { ok: true, ...(mark === undefined ? {} : { mark }), length: written.length };
+    }
   }
   // Something in parentheses before the colon is a mark written another way.
   const other = /^\s*\(([^()]*)\)\s*:/.exec(text);
@@ -1068,8 +1072,8 @@ function markOf(
       ok: false,
       code: 'glossary-mark',
       message: MARKS.some(([, mark]) => mark === other[1]!.trim())
-        ? `"(${quote(other[1]!)})" is spaced wrongly. A mark goes one space after the term, right before its colon: **Bucket** (new): definition.`
-        : `"(${quote(other[1]!)})" isn't a mark. A term is marked (new) or (changed), in lower case, between it and its colon: **Bucket** (new): definition.`,
+        ? `"(${quote(other[1]!)})" is spaced wrongly. A mark goes one space after the term, right before its colon: **bucket** (changed): definition.`
+        : `"(${quote(other[1]!)})" isn't a mark. A term is marked (changed), in lower case, between it and its colon: **bucket** (changed): definition.`,
     };
   }
   return { ok: false, code: 'glossary-item', message: SHAPE };

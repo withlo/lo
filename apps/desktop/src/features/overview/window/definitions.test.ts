@@ -94,21 +94,22 @@ describe('which definition shows', () => {
     expect(definitions.of('bucket')?.stored?.by).toEqual({ login: 'ravi-k' });
   });
 
-  it("is the overview's own for a term it marks new or changed, merged", () => {
+  it("is the overview's own for a term it marks, merged, and for one they don't hold", () => {
     const parsed = overviewOf(
       '- **Bucket** (changed): The tokens a tenant holds.',
+      // Read as unmarked, as an earlier version marked it.
       '- **Quota** (new): How much a tenant may take.',
     );
     const definitions = shown(parsed, read(stored('Bucket', 'The tokens a tenant has.')), MERGED);
     expect(definitions.of('bucket')).toMatchObject({ source: 'overview', tag: 'changed' });
     expect(textOf(definitions, 'bucket')).toContain('holds.');
-    expect(definitions.of('quota')).toMatchObject({ source: 'overview', tag: 'new' });
-    expect(definitions.added).toBe(1);
+    expect(definitions.of('quota')).toMatchObject({ source: 'overview', tag: undefined });
+    expect(definitions.added).toBe(0);
     expect(definitions.changed).toBe(1);
   });
 
   it("is the overview's own for every term while the repository has none, or Lo can't read them", () => {
-    const parsed = overviewOf('- **Bucket** (new): The tokens.', '- **Tenant**: Whoever pays.');
+    const parsed = overviewOf('- **Bucket** (changed): The tokens.', '- **Tenant**: Whoever pays.');
     const none: RepoTerms[] = [
       { kind: 'reading' },
       { kind: 'none', repository: REPO, problem: null },
@@ -118,7 +119,7 @@ describe('which definition shows', () => {
       const definitions = shown(parsed, terms);
       expect(definitions.of('bucket')).toMatchObject({
         source: 'overview',
-        tag: 'new',
+        tag: 'changed',
         stored: undefined,
       });
       expect(definitions.of('tenant')).toMatchObject({ source: 'overview', tag: undefined });
@@ -160,7 +161,7 @@ describe('which definition shows', () => {
     const parsed = overviewOf(
       '- **Bucket** (changed): The tokens a tenant holds.',
       '- **Buckets** (changed): The tokens a tenant holds.',
-      '- **Lease** (new): How long.',
+      '- **Lease** (changed): How long.',
     );
     const definitions = shown(
       parsed,
@@ -178,12 +179,12 @@ describe('tags', () => {
       '- **Quota**: How much a tenant may take.',
       // Unmarked, and in them with another definition, as after an edit in Lo: theirs, untagged.
       '- **Tenant**: Whoever   pays.\n  Monthly.',
-      // Marked, and not in them, or in them otherwise: its own, as marked.
-      '- **Limit** (new): The most a tenant may take.',
+      // Marked, and not in them, or in them otherwise: its own.
+      '- **Limit** (changed): The most a tenant may take.',
       '- **Bucket** (changed): The tokens a tenant holds.',
     );
     const terms = read(stored('Tenant', 'Whoever pays.'), stored('Bucket', 'The tokens.'));
-    for (const subject of [OPEN, MERGED, { kind: 'stack' } as const]) {
+    for (const subject of [OPEN, { kind: 'stack' } as const]) {
       const definitions = shown(parsed, terms, subject);
       expect(definitions.of('quota')).toMatchObject({ tag: undefined, source: 'overview' });
       expect(definitions.of('tenant')).toMatchObject({ tag: undefined, source: 'store' });
@@ -197,9 +198,9 @@ describe('tags', () => {
 
   it('on an open pull request, drop a mark the repository has made moot', () => {
     const parsed = overviewOf(
-      // Marked new, and in them since with this definition: theirs.
-      '- **Bucket** (new): The tokens a tenant has.',
-      // Marked changed, the same but for its spaces: theirs.
+      // In them since with this definition: theirs.
+      '- **Bucket** (changed): The tokens a tenant has.',
+      // The same but for its spaces: theirs.
       '- **Token** (changed): One   request.',
     );
     const terms = read(
@@ -215,16 +216,16 @@ describe('tags', () => {
     }
     // Merged, the merge is what took them: the marks stay.
     const merged = shown(parsed, terms, MERGED);
-    expect(merged.of('bucket')).toMatchObject({ tag: 'new', source: 'overview' });
+    expect(merged.of('bucket')).toMatchObject({ tag: 'changed', source: 'overview' });
     expect(merged.of('token')).toMatchObject({ tag: 'changed', source: 'overview' });
   });
 
   it('on an open pull request, follow the repository as it is now: new where it lacks the term, changed where it differs', () => {
     const parsed = overviewOf(
-      // Marked changed, and not in them: new.
+      // Not in them: new.
       '- **Limit** (changed): The most a tenant may take.',
-      // Marked new, and in them since with another definition: changed, replacing theirs.
-      '- **Bucket** (new): The tokens a tenant holds.',
+      // In them with another definition: changed, replacing theirs.
+      '- **Bucket** (changed): The tokens a tenant holds.',
     );
     const terms = read(stored('Bucket', 'The tokens a tenant has.'));
     for (const subject of [OPEN, { kind: 'stack' } as const]) {
@@ -236,30 +237,30 @@ describe('tags', () => {
     }
     // Until they're read, as marked.
     const reading = shown(parsed, { kind: 'reading' });
-    expect([reading.of('limit')?.tag, reading.of('bucket')?.tag]).toEqual(['changed', 'new']);
+    expect([reading.of('limit')?.tag, reading.of('bucket')?.tag]).toEqual(['changed', 'changed']);
     // Merged, as marked.
     const merged = shown(parsed, terms, MERGED);
-    expect([merged.of('limit')?.tag, merged.of('bucket')?.tag]).toEqual(['changed', 'new']);
+    expect([merged.of('limit')?.tag, merged.of('bucket')?.tag]).toEqual(['changed', 'changed']);
   });
 
   it('merged, closed or without them, are as the overview marks them', () => {
-    const parsed = overviewOf('- **Bucket** (new): The tokens.', '- **Quota**: How much.');
+    const parsed = overviewOf('- **Bucket** (changed): The tokens.', '- **Quota**: How much.');
     const terms = read(stored('Bucket', 'The tokens.'));
     for (const subject of [MERGED, { kind: 'pull', number: 264, state: 'closed' } as const]) {
       const definitions = shown(parsed, terms, subject);
-      expect(definitions.of('bucket')?.tag).toBe('new');
+      expect(definitions.of('bucket')?.tag).toBe('changed');
       expect(definitions.of('quota')?.tag).toBeUndefined();
     }
   });
 
   it('list marked terms first, each group by name', () => {
     const parsed = overviewOf(
-      '- **zeta** (new): Z.',
+      '- **zeta** (changed): Z.',
       '- **Alpha**: A.',
       '- **beta** (changed): B.',
       '- **Gamma**: G.',
-      '- **item10** (new): Ten.',
-      '- **item9** (new): Nine.',
+      '- **item10** (changed): Ten.',
+      '- **item9** (changed): Nine.',
     );
     const definitions = shown(parsed, { kind: 'none', repository: REPO, problem: null });
     expect(definitions.marked.map(({ name }) => name)).toEqual(['beta', 'item9', 'item10', 'zeta']);
@@ -350,9 +351,6 @@ describe('who a definition is by', () => {
       before: { definition: 'The tokens a tenant has.' },
       byline,
     });
-    // A term it marks new that they hold shows its own, and so names no one.
-    const added = overviewOf('- **Bucket** (new): The tokens a tenant holds.');
-    expect(shown(added, terms, closed).of('bucket')?.byline).toBeUndefined();
   });
 
   it("merged, is the merge's own entry's while nothing has changed it since", () => {
@@ -383,7 +381,7 @@ describe('the terms the reader ignores', () => {
   });
 
   it('are matched by any of those names, and still listed and counted, plain', () => {
-    const parsed = overviewOf('- **Buckets** (new): Old words.', '- **Lease**: How long.');
+    const parsed = overviewOf('- **Buckets** (changed): Old words.', '- **Lease**: How long.');
     const terms = read(stored('Bucket', 'The tokens.', { aliases: ['buckets', 'token bucket'] }));
     for (const entry of ['bucket', 'BUCKETS', 'token  bucket']) {
       const definitions = definitionsOf(

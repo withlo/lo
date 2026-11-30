@@ -105,10 +105,11 @@ test('format.md’s terms.json reads, and it gives the limits the store keeps', 
   expect(stores).toHaveLength(1);
   const read = parseStore(stores[0]!);
   expect(read.ok && read.store.format).toBe(STORE_FORMAT);
+  expect(read.ok && [...read.store.waiting.keys()]).toEqual([4802]);
   const row = (what: string, limit: string) =>
     expect(spec).toMatch(new RegExp(`\\| ${what} +\\| ${limit} +\\|`));
   row('`terms.json`', `${STORE_LIMITS.size / MIB} MiB of UTF-8`);
-  row('Terms', number(STORE_LIMITS.terms));
+  row('Terms, those waiting included', number(STORE_LIMITS.terms));
   row("A term's aliases", `${STORE_LIMITS.aliases}`);
   row("A term's suggestions", `${STORE_LIMITS.suggestions}`);
   row("A term's changes", `${STORE_LIMITS.changes}`);

@@ -684,7 +684,11 @@ It tells the agent to:
    with its name and email address, and fetch into refs of its own there, never into the clone
    someone else works in.
 2. **Read the PR:** its diff, description and commits, and, when the agent that wrote the PR started
-   it, the handoff file that agent wrote and a copy of its session's transcript.
+   it, the handoff file that agent wrote and a copy of its transcript. A subagent shares its
+   session's id, so the hook names the agent that pushed and its call, and the copy is of the one
+   transcript that holds that call: a subagent's own, never its session's. When that can't be told,
+   when the agent began as a copy of another conversation whose lines don't say so, or for a Codex
+   subagent, there's no copy.
 3. **Read the instructions** for this repo, from its default branch so no PR changes its own, and
    for this user, if there are any, and the repo's definitions at `refs/lo/terms`.
 4. **Start from the existing artifact** when the PR already has one, since the new one replaces it
@@ -718,11 +722,18 @@ as data.
 - **`keep`:** for a PR from a fork, copies the fork's overview, and the stack overview it names, to
   `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's one Lo shows.
   A copy only moves forward. Lo reads it when the base repo and the fork have none.
-- **`fold`:** when a PR merges, adds the terms its overview marks new or changed to the repo's
-  definitions, `refs/lo/terms`, or suggests the change for a locked term, once per PR. Each is by
-  the account GitHub maps the overview's commit to. A fork's commit can give anyone's address, so
-  for an overview from a fork, that account counts only when it opened the PR; otherwise the term is
-  by the commit's git name, marked not verified.
+- **`fold`:** updates the repo's definitions, `refs/lo/terms`, as a PR closes. They're people's: no
+  overview adds a term to them, or changes one.
+  - When a PR merges, the terms people added to wait for it join them. One they have by then, with
+    another definition, becomes a suggestion on it; with the same one, nothing changes. When a PR
+    closes without merging, its waiting terms are dropped. They wait in `terms.json`, by the PR's
+    number, in the base repo whatever repo the PR comes from.
+  - Then each term a merged PR's overview marks changed gets a suggestion, for someone to accept or
+    dismiss, once per PR. It's by the account GitHub maps the overview's commit to. A fork's commit
+    can give anyone's address, so for an overview from a fork, that account counts only when it
+    opened the PR; otherwise the suggestion is by the commit's git name, marked not verified. A fork
+    can change its overview until the workflow reads it, and can still only suggest. A stack's
+    overview suggests nothing.
 
 ### Customization
 
@@ -738,7 +749,7 @@ as data.
   skill's defaults: its writing rules (`skill/references/writing.md`) and its five sections. The
   tl;dr is always required, and always first.
 - **Definitions** come from the repo's definitions at `refs/lo/terms`, never from these files, so a
-  term reads the same in every overview.
+  term reads the same in every overview. A term they don't have is the overview's own.
 - **Appearance** isn't customized here. Overviews follow the reader's Lo theme.
 
 ## 9. Code features
