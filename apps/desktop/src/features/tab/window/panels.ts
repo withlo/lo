@@ -90,6 +90,21 @@ export function useTabPanels(tab: string): Panels {
 /** Which of two views side by side a middle view is: one to read, or code. */
 export type ViewKind = 'reading' | 'code';
 
+/**
+ * How a middle view that a tab may open on and not stay on says so, as the overview does until it
+ * knows there's one to show. While a tab that opened on it is still choosing, nothing on screen is
+ * the view's: it draws the tab's own wait, and neither the header's switch nor its command has it
+ * chosen.
+ */
+export interface Choosing {
+  /** Whether tab `tab`, which opened on the view, hasn't chosen whether to stay on it yet. */
+  readonly now: (tab: string) => boolean;
+  /** Calls `listener` when `now` may say otherwise for a tab. Returns a function that stops it. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Stays on the view in tab `tab`, as the reader asked for it meanwhile. */
+  readonly stay: (tab: string) => void;
+}
+
 /** The middle views there are, in their order, and what the tab knows of each. */
 export interface MiddleList {
   readonly ids: readonly string[];
@@ -110,7 +125,14 @@ export const middleIds: {
   labeled: readonly boolean[];
   kinds: readonly (ViewKind | undefined)[];
   empty: readonly (((tab: string) => boolean) | undefined)[];
-} = { ids: [], labeled: [], kinds: [], empty: [] };
+  /** How each says a tab that opened on it is still choosing whether to stay, where one ever is. */
+  choosing: readonly (Choosing | undefined)[];
+} = { ids: [], labeled: [], kinds: [], empty: [], choosing: [] };
+
+/** How middle view `id` says a tab that opened on it is still choosing, where one ever is. */
+export function choosingOf(id: string): Choosing | undefined {
+  return middleIds.choosing[middleIds.ids.indexOf(id)];
+}
 
 /** Which kind of view `id` is among `views`, if it's either. */
 export function kindOf(
