@@ -2,7 +2,7 @@
 format: 1
 pr: 400
 stack: 395
-commit: fdf40c143aa5b4126c94205c4f8bc969831f817b
+commit: 5ba7a5cb82a502014e9c4e591594c4495d56390b
 ---
 
 ## tl;dr
@@ -104,11 +104,18 @@ checked again.
 
 ### Text that shows nothing
 
-[`hidesText()`](code:packages/core/artifact/src/findings.ts#L182-L204) finds the control and
-formatting characters that were refused before, and now any character Unicode says to leave undrawn
-by default, such as a [variation selector](<term:variation selector>). An emoji's own U+FE0F
-is allowed. [`hidesDefinition()`](code:packages/core/artifact/src/definitions.ts#L104-L111) also
-reads a definition as Markdown, because an entity such as `&#xE0041;` hides one too.
+[`hidesText()`](code:packages/core/artifact/src/findings.ts#L189-L211) finds the control and
+formatting characters that were refused before, and now two more kinds:
+
+- **`IGNORABLE`** is any character Unicode says to leave undrawn by default, such as a
+  [variation selector](<term:variation selector>). An emoji's own U+FE0F is allowed.
+- **`BLANK`** lists six characters that are drawn as nothing, though they're neither that nor white
+  space: U+2800, the braille blank, U+FFFC, the object replacement character, and four from Egyptian
+  hieroglyphs, the Khitan small script and musical notation. Without the list, a term named "lease"
+  with U+2800 after it could be added beside "lease".
+
+[`hidesDefinition()`](code:packages/core/artifact/src/definitions.ts#L104-L111) also reads a
+definition as Markdown, because an entity such as `&#xE0041;` hides one too.
 
 | Where                                                                                                                  | What's refused                                          |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -157,8 +164,12 @@ Edit term does this now too.
   [variation selectors](<term:variation selector>) Mongolian is written with, and those that pick a
   form of a Chinese or Japanese character. A name or a definition that holds one can't be saved. The
   tests allow only an emoji's U+FE0F and a keycap's.
+- **`BLANK` is a list.** [It names six characters](code:packages/core/artifact/src/findings.ts#L197-L202),
+  and nothing checks how a font draws any other. The author's agent says that in Chromium
+  on macOS, U+2800 and U+FFFC drew no pixels, and the other four drew as a missing glyph, since no
+  font there had them. Script joiners such as U+2D7F and U+1107F drew pixels there, and stay allowed.
 - **Terms that hold such text already.** An edit of only the other forms of one
-  [is refused](code:packages/core/artifact/src/edits.test.ts#L766-L776) until its definition is
+  [is refused](code:packages/core/artifact/src/edits.test.ts#L774-L785) until its definition is
   rewritten. A waiting term whose name holds it can't join now, and the dialog can't rename a term;
   no test covers that one. The merge adds it as it is, since
   [`addWaiting()`](code:packages/core/artifact/src/edits.ts#L211-L248) doesn't look. The author's agent
@@ -180,7 +191,7 @@ Edit term does this now too.
   the glossary first. [`waitingRefusal()`](code:packages/core/artifact/src/edits.ts#L513-L529) looks
   among the terms that wait first. So where a glossary term has taken a form of a waiting term since,
   the dialog dims Save on any edit of it at merge, until that form is removed. The store takes that
-  edit, and [its test](code:packages/core/artifact/src/edits.test.ts#L919-L921) says so.
+  edit, and [its test](code:packages/core/artifact/src/edits.test.ts#L928-L930) says so.
   `edit.test.ts` has no such case.
 - **A definition that links to another of the overview's own terms.** Add to glossary… starts from the
   overview's definition. A link in it to a term that's neither in the glossary nor waiting
@@ -216,31 +227,30 @@ Edit term does this now too.
   `license/cla`, `oldest-git`, one `overview` job, `pr-title`, `shellcheck`, `swift` and `symlinks`
   passed, and a second `overview` job was skipped. `check` and the four `app` jobs hadn't finished
   when this was written.
-- **The checks on `9d0a079a`, the commit before:** all passed but `app (4)`, and with it `ci-ok`. The
-  author's agent's reading of the log shows one test that failed, then failed again on its retry:
-  [the one of a stack whose layers all merged](code:apps/desktop/e2e/stacked.spec.ts#L282-L305). It
-  replays `app_merge_stack`, which had no answer to whether the account may write terms. This commit
-  adds that answer, and changes nothing else but the number of one derived file.
-- **The author's agent's runs with that answer added:** `stacked.spec.ts` on macOS, 3 passed. The
-  tests of `testing`, `github` and `stacks` passed, and so did `check:generated`.
+- **The checks on `fdf40c14`,** which the previous version of this overview described: all passed,
+  after the author's agent ran `check` again. Its first run failed on an uncaught `write EPIPE` in
+  `testing:test`, whose 119 tests passed. The agent says the error is in `testing/src/git/http.ts`,
+  which the pull request leaves alone. Since then, the branch gained `BLANK`, its tests and its example
+  in `format.md`, and took in `main` (#401 and #402).
 - **The author's agent's run of every affected project:** `pnpm nx affected -t lint typecheck test
-  build` against `main` passed on `e43e3320`. After it, `9d0a079a` changed only `edits.test.ts`, whose
-  39 tests passed, as did `desktop`'s lint and typecheck.
-- **The other checks,** `nx sync:check`, `format:check`, `check:generated` and `check:symlinks`,
-  passed on `e43e3320`. `check:boundaries` failed there, on an import in `edits.test.ts`, and passed
-  once `9d0a079a` removed it.
-- **That test begins a send as `TabSends` does, without `TabSends` itself.** What refuses a write that
-  names another account is tested by
-  [a step of `account.spec.ts`](code:apps/desktop/e2e/account.spec.ts#L372-L395), which asks main for
-  each of the three writes from a Glossary tab.
-- **`reading.spec.ts` and `account.spec.ts` on macOS,** run together by the author's agent on the
-  app's code as it is here: 29 tests passed and one failed, in that new step, which read the Glossary
-  tab while another tab was on screen. With the step fixed, its test passed, run alone.
-- **`ui`'s `terms.spec.ts` and `overview.spec.ts`:** 9 passed, run by the author's agent on
-  `e43e3320`.
+  build` against `main` failed once, on `artifact:lint`, over the order of the characters in `BLANK`.
+  With the order as it is here, the agent says it exited 0, and its search of the log shows no failed
+  task.
+- **The tests of `BLANK`:** the author's agent took the list out of `hidesText()` and ran
+  `packages/core/artifact` and the overview's tests in the app. Five tests failed, in
+  `edits.test.ts`, `glossary.test.ts`, `background/index.test.ts` and `window/edit.test.ts`.
+- **The other checks,** `nx sync:check`, `format:check`, `check:boundaries`, `check:generated` and
+  `check:symlinks`, exited 0, run by the author's agent on the code as it is here.
+- **`reading.spec.ts`, `account.spec.ts` and `stacked.spec.ts` on macOS:** 33 passed, run by the
+  author's agent on the code as it is here. So did the 9 of `ui`'s `terms.spec.ts` and
+  `overview.spec.ts`.
+- **A write that names another account:** the unit test in `main/edits.test.ts` begins a send as
+  `TabSends` does, without `TabSends` itself.
+  [A step of `account.spec.ts`](code:apps/desktop/e2e/account.spec.ts#L372-L395) asks main for each of
+  the three writes from a Glossary tab.
 - **A throwaway spec** of 14 tests, which drove the dialogs over recorded fixtures in both themes,
   passed at `38e81431`. The spec isn't in the pull request. Three of its tests, of the Glossary tab and
-  its empty state, passed again on the app's code as it is here.
+  its empty state, passed again on the app's code at `fdf40c14`.
 - **Against GitHub itself:** the author's agent says no write was tried. Whether a pull request is
   open is read from a recorded answer in the tests, `terms_pulls_e2e`.
 
