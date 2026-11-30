@@ -1,0 +1,40 @@
+<svg viewBox="0 0 860 200" xmlns="http://www.w3.org/2000/svg">
+  <path d="M100 70V30H770V62" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M765 62h10l-5 8z" fill="var(--fig-blue)"/>
+  <text x="435" y="22" text-anchor="middle" fill="var(--fig-blue)" font-size="12">Add, now</text>
+
+  <path d="M200 102H332" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M332 97v10l8-5z" fill="var(--fig-blue)"/>
+  <text x="268" y="94" text-anchor="middle" fill="var(--fig-blue)" font-size="12">Add, at merge</text>
+
+  <path d="M530 88H672" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M672 83v10l8-5z" fill="var(--fig-blue)"/>
+  <text x="603" y="80" text-anchor="middle" fill="var(--fig-blue)" font-size="12">Edit, now</text>
+
+  <path d="M530 116H672" fill="none" stroke="var(--fig-muted)" stroke-width="1.5"/>
+  <path d="M672 111v10l8-5z" fill="var(--fig-muted)"/>
+  <text x="603" y="134" text-anchor="middle" fill="var(--fig-muted)" font-size="12">pull request merges</text>
+
+  <path d="M400 134V172" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M395 172h10l-5 8z" fill="var(--fig-blue)"/>
+  <text x="390" y="160" text-anchor="end" fill="var(--fig-blue)" font-size="12">Delete term</text>
+  <path d="M470 134V172" fill="none" stroke="var(--fig-muted)" stroke-width="1.5"/>
+  <path d="M465 172h10l-5 8z" fill="var(--fig-muted)"/>
+  <text x="480" y="160" fill="var(--fig-muted)" font-size="12">pull request closes</text>
+
+  <g id="new">
+    <rect x="0" y="70" width="200" height="64" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="14" y="97" fill="var(--fig-ink)" font-size="14" font-weight="600">Not in the glossary</text>
+    <text x="14" y="117" fill="var(--fig-muted)" font-size="12">an overview’s term, or a name</text>
+  </g>
+  <g id="waiting">
+    <rect x="340" y="70" width="190" height="64" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="354" y="97" fill="var(--fig-ink)" font-size="14" font-weight="600">Waiting term</text>
+    <text x="354" y="117" fill="var(--fig-blue)" font-size="12">shown on its pull request</text>
+  </g>
+  <g id="held">
+    <rect x="680" y="70" width="180" height="64" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="694" y="97" fill="var(--fig-ink)" font-size="14" font-weight="600">Glossary</text>
+    <text x="694" y="117" fill="var(--fig-muted)" font-size="12">shown in every overview</text>
+  </g>
+</svg>
