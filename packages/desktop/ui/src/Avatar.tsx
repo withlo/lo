@@ -57,9 +57,10 @@ export interface AvatarProps {
   size?: AvatarSize | undefined;
   /**
    * The address of their picture. An empty disc shows until it has loaded, and their initials if it
-   * can't be. Without one, only the initials show.
+   * can't be. Only an account with no picture on GitHub, such as a team, has none, and shows its
+   * initials alone.
    */
-  image?: string | undefined;
+  image: string | undefined;
 }
 
 /**

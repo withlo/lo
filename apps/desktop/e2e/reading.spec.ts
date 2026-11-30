@@ -92,6 +92,9 @@ const NONE = '0'.repeat(40);
 /** The timeline's reads, which the cassettes here don't hold. */
 const TIMELINE = /\bquery (Timeline|PullRequestSidebar)\b/;
 
+/** The pictures of the people the tests make up, whom the cassettes here don't hold. */
+const PICTURES = /^\/images\/avatars\.githubusercontent\.com\/(?!rozed-bot$)/;
+
 /** A file of an overview made here: its text, its bytes, or a size Lo never reads past. */
 type Made = string | Uint8Array | { size: number };
 
@@ -427,6 +430,7 @@ async function frontOf(
       if (path === '/graphql' && TIMELINE.test(body.toString())) {
         return json(outgoing, 502, { message: 'Server Error' });
       }
+      if (PICTURES.test(path)) return json(outgoing, 404, { message: 'Not Found' });
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (typeof value === 'string' && name !== 'host') headers.set(name, value);

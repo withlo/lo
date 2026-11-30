@@ -25,6 +25,7 @@ import {
 import type { GraphQLError } from './graphql.ts';
 import { fieldPath, present, type CheckFacts } from './merge.ts';
 import type { PullRef, RepoRef } from './refs.ts';
+import { actor, type ActorType } from './timeline.ts';
 
 /**
  * The path, from the repository, of the queue's settings, which GitHub shows only to those who can
@@ -135,6 +136,8 @@ export interface QueuedPullRequest {
   head: string;
   /** `author.login`, or nothing for a deleted account. */
   author: string | undefined;
+  /** `author.__typename`: the type of account `author` is. */
+  authorType: ActorType | undefined;
   /** `viewerDidAuthor`. */
   viewerDidAuthor: boolean;
 }
@@ -197,6 +200,7 @@ type EntryData = NonNullable<NonNullable<NonNullable<QueueData['entries']>['node
 
 function entryFacts(entry: EntryData): QueueEntryFacts {
   const pull = entry.pullRequest;
+  const author = actor(pull?.author);
   return {
     id: entry.id,
     position: entry.position,
@@ -216,7 +220,8 @@ function entryFacts(entry: EntryData): QueueEntryFacts {
           title: pull.title,
           url: pull.url,
           head: pull.headRefOid,
-          author: pull.author?.login,
+          author: author?.login,
+          authorType: author?.type,
           viewerDidAuthor: pull.viewerDidAuthor,
         }
       : undefined,
@@ -406,6 +411,8 @@ export interface WaitingPullRequest {
   inQueue: boolean;
   /** `author.login`, or nothing for a deleted account. */
   author: string | undefined;
+  /** `author.__typename`: the type of account `author` is. */
+  authorType: ActorType | undefined;
   /** `viewerDidAuthor`. */
   viewerDidAuthor: boolean;
   /** `reviewDecision`: nothing when the branch's rules don't require reviews. */
@@ -435,6 +442,7 @@ type WaitingData = NonNullable<
 
 function waitingFacts(pull: WaitingData): WaitingPullRequest {
   const request = pull.autoMergeRequest;
+  const author = actor(pull.author);
   return {
     id: pull.id,
     number: pull.number,
@@ -442,7 +450,8 @@ function waitingFacts(pull: WaitingData): WaitingPullRequest {
     url: pull.url,
     head: pull.headRefOid,
     inQueue: pull.isInMergeQueue,
-    author: pull.author?.login,
+    author: author?.login,
+    authorType: author?.type,
     viewerDidAuthor: pull.viewerDidAuthor,
     reviewDecision: pull.reviewDecision ?? undefined,
     checks: pull.statusCheckRollup?.state,

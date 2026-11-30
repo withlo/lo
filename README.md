@@ -200,8 +200,8 @@ in the Help menu and the command palette opens the welcome again.
 
 ### Keys and settings
 
-- **`?`** shows every key, wherever you are, and **`⌘⇧P`** opens the command palette, which runs any
-  command by name. [`docs/keys.md`](docs/keys.md) lists every key.
+- **`?`** shows every key, wherever you are, and **`⌘⇧P`** (or `⌘K`) opens the command palette,
+  which runs any command by name. [`docs/keys.md`](docs/keys.md) lists every key.
 - **The keymap file,** `~/.config/lo/keymap`, changes keys. `g ,` opens it, and Lo applies a saved
   change within a second. "The keymap file" in [`docs/keys.md`](docs/keys.md#the-keymap-file)
   describes it.

@@ -16,7 +16,7 @@ export default defineCommands('keys', {
   palette: {
     label: 'Command palette',
     group: 'View',
-    keys: ['cmd+shift+p'],
+    keys: ['cmd+shift+p', 'cmd+k'],
     bar: { menu: 'View', section: 'palette', order: 10 },
   },
   /** In the palette, shows the highlighted command in keyboard shortcuts. */

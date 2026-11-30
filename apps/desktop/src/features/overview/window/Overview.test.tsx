@@ -372,6 +372,10 @@ describe('as the tab opens', () => {
     expect(openings.get(tab.id)).toMatchObject({ on: 'overview', seen: true });
     expect(showInstead).not.toHaveBeenCalled();
     expect(view.querySelector('.lo-ov-byline')?.textContent).toContain('ravi-k · 2 d ago');
+    // With their picture on GitHub, not their initials.
+    expect(view.querySelector('.lo-ov-byline img')?.getAttribute('src')).toBe(
+      'lo-image://avatar/ravi-k?s=40',
+    );
     expect(view.querySelector('.lo-ovmark--pending')).toBeNull();
     expect(view.querySelector('.lo-ovmark[role="img"]')).not.toBeNull();
   });
