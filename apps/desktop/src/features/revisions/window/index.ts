@@ -10,7 +10,7 @@ import { client } from '../../../window/ipc.ts';
 import { defineView } from '../../../window/slots.tsx';
 import { contract as app } from '../../app/contract.ts';
 import { notes } from '../../diff/window/shared.ts';
-import { header, onChangedFiles } from '../../tab/window/shared.ts';
+import { header, onChangedFiles, onSwitch } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   canPick,
@@ -28,7 +28,7 @@ import { main } from './main.ts';
 import { Note } from './Note.tsx';
 import { Revisions } from './Revisions.tsx';
 import { showView } from './store.ts';
-import { takeFiles } from './viewed.ts';
+import { leaveMarks, takeFiles } from './viewed.ts';
 
 export default {
   commands: handlers(keys, {
@@ -58,6 +58,7 @@ export default {
   start() {
     main().subscribe('comparison', showView);
     onChangedFiles(takeFiles);
+    onSwitch({ leave: leaveMarks });
     // A test may have asked for another bound on what a tab holds back as it opens.
     client(app)
       .info()

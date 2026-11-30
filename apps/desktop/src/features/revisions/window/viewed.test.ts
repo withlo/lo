@@ -16,7 +16,7 @@ import {
   viewedMarksOf,
 } from './shared.ts';
 import { showView } from './store.ts';
-import { takeFiles } from './viewed.ts';
+import { leaveMarks, takeFiles } from './viewed.ts';
 
 /** A tab of its own for each test, so no write of one is still in another's marks. */
 let TAB = 't0';
@@ -185,6 +185,21 @@ describe('e on a file', () => {
     expect(failure()).toBeUndefined();
     await answered();
     expect(failure()).toBeUndefined();
+  });
+
+  it('a failure goes as the repo is switched to another account, and one that comes later shows nowhere', async () => {
+    const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: 'src/a.ts' });
+    answers['revisions.markViewed'] = () => ({ kind: 'failed', reason: null, details: 'x' });
+    toggleViewed(TAB, file('src/a.ts'));
+    await answered();
+    expect(failure()).toBeDefined();
+    leaveMarks(TAB);
+    expect(failure()).toBeUndefined();
+    toggleViewed(TAB, file('src/a.ts'));
+    leaveMarks(TAB);
+    await answered();
+    expect(failure()).toBeUndefined();
+    expect(mark('src/a.ts')).toBe('unviewed');
   });
 
   it('main’s refusals in a pause or after a push show GitHub’s mark again', async () => {

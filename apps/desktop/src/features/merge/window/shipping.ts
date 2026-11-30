@@ -11,7 +11,7 @@ import { announce, notify } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as reviewContract, type Submitting } from '../../review/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
 import type { JobView, Refusal, ShipView, Watched } from '../contract.ts';
 import { canOpen, closePanel, openPanel, panelTrouble } from './actions.ts';
 import { main } from './main.ts';
@@ -42,6 +42,8 @@ export function canShip(): true | string {
   if (tab?.kind !== 'pull') return 'Open a pull request first';
   const can = canOpen();
   if (can !== true) return can;
+  const off = sendsOff(pullOf(tab.id));
+  if (off !== undefined) return off;
   if (shipping.getState().dialog !== undefined || merging.getState().dialog !== undefined) {
     return true;
   }
@@ -269,6 +271,19 @@ export function leaveShip(): void {
     default:
       dialog satisfies never;
   }
+}
+
+/**
+ * View `view`'s repo is switched to another account: its dialog closes, a plan not confirmed
+ * forgotten, since it would have approved and merged as the other account.
+ */
+export function leaveShipping(view: string): void {
+  const { dialog } = shipping.getState();
+  if (!dialog) return;
+  const id = dialog.kind === 'planning' || dialog.kind === 'refused' ? dialog.id : dialog.plan.id;
+  if (id !== view) return;
+  setDialog(undefined);
+  if (dialog.kind === 'confirm') void main().cancel({ key: dialog.plan.key });
 }
 
 /** "Merge panel", from a stop after approving: the dialog closes, and the panel opens. */

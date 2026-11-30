@@ -537,8 +537,15 @@ export const actRow = z.strictObject({
 });
 export type ActRow = z.output<typeof actRow>;
 
-/** How the changes asked of a view's pull request stand, sent each time they change. */
-export const actsView = z.strictObject({ id: tabId, acts: z.array(actRow) });
+/**
+ * How the changes a view's account asked of its pull request stand, sent each time they change:
+ * `login`, none (`null`) where it acts as nobody.
+ */
+export const actsView = z.strictObject({
+  id: tabId,
+  login: account.nullable(),
+  acts: z.array(actRow),
+});
 export type ActsView = z.output<typeof actsView>;
 
 /**

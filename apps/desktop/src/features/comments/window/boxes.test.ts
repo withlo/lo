@@ -70,6 +70,7 @@ import {
   discardable,
   discarding,
   draftsIn,
+  dropStartedEdit,
   lastDiscarded,
   leaveBoxes,
   undiscard,
@@ -775,6 +776,43 @@ describe('a switch of the repo’s account', () => {
       drafts: [row(onLines(4, 6), 'Mine', { restored: true })],
     });
     expect(drawn).toHaveLength(1);
+  });
+
+  test('leaves a comment whose answer was lost with the account that sent it, which has it once as it’s back', () => {
+    const place = { kind: 'conversation' } as const;
+    const lost = row(place, 'Ship it?', { sending: 'checking', sent: 'Ship it?' });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    const box = timelineBox(VIEW, place)!;
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // It stays with the account that wrote it, as any draft does.
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('');
+    // What its box says late brings nothing back.
+    box.set({ sending: 'sending' });
+    expect(onPull.get(VIEW)).toEqual([]);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // Found not to be on GitHub, its box has its text again.
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [{ ...lost, sending: 'notPosted' }] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('Ship it?');
+    expect(saved()).toEqual([]);
+  });
+
+  test('lets go of the draft of an edit as the account that started it, with no box of the other’s', () => {
+    const edit = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [row(edit, 'Hers', { base: 'Mine' })] });
+    dropStartedEdit(VIEW, edit, 'rozed-bot');
+    expect(
+      bridge.calls.filter(([channel]) => channel === 'comments.discard').map(([, input]) => input),
+    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit }]);
+    expect(draftsIn(VIEW)).toBe(1);
   });
 
   test('leaves nothing to undo, nor a question to delete a comment', async () => {
@@ -3705,9 +3743,9 @@ describe('acting on a thread', () => {
       const going = { thread: 'T2', comment: null, change: 'resolve', stands: 'sending' } as const;
       withThreads(threadRow('T2', 2));
       heard.length = 0;
-      acts.takeActs({ id: VIEW, acts: [going] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [going] });
       // Main is done as GitHub answers; the threads still say unresolved.
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       expect(acts.acting.get(VIEW).get('T2')).toEqual(going);
       // Their next read shows it: the card is its threads' again.
       threadsCome(threadRow('T2', 2, { resolved: true }));
@@ -3718,8 +3756,8 @@ describe('acting on a thread', () => {
       // its card still shows what was asked, never what the threads said before.
       const back = { ...going, change: 'unresolve' } as const;
       const resolved = threadRow('T2', 2, { resolved: true });
-      acts.takeActs({ id: VIEW, acts: [back] });
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [back] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       acts.settleActs(VIEW);
       expect(acts.acting.get(VIEW).get('T2')).toEqual(back);
       expect(acts.atWork(VIEW, 'T2')).toBe('Unresolving…');
@@ -3741,12 +3779,12 @@ describe('acting on a thread', () => {
   test('a note closed stays closed while main says the same, and comes back when it changes', () => {
     withThreads(threadRow('T2', 2));
     const lost = { thread: 'T2', comment: null, change: 'resolve', stands: 'unknown' } as const;
-    acts.takeActs({ id: VIEW, acts: [lost] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [lost] });
     acts.closeAct(VIEW, lost);
     // Main says it again, as it does with every change of another thread's.
-    acts.takeActs({ id: VIEW, acts: [{ ...lost }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost }] });
     expect(acts.closedActs.get(VIEW).has(acts.noteKey(lost))).toBe(true);
-    acts.takeActs({ id: VIEW, acts: [{ ...lost, stands: 'notDone' }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost, stands: 'notDone' }] });
     expect(acts.closedActs.get(VIEW).size).toBe(0);
   });
 
@@ -3788,6 +3826,7 @@ describe('acting on a thread', () => {
     withThreads(thread);
     acts.takeActs({
       id: VIEW,
+      login: 'rozed-bot',
       acts: [{ thread: 'T2', comment: null, change: 'resolve', stands: 'sending' }],
     });
     // Its card shows it resolved, and its commands say what's at work.

@@ -53,6 +53,7 @@ import {
   edit,
   followFailures,
   keepActsOf,
+  leaveActs,
   leaveAsking,
   markFailures,
   remove,
@@ -61,6 +62,7 @@ import {
   resolvedNow,
   settleActs,
   takeActs,
+  takeEarlyActs,
   threadFor,
   type ThreadKeyTarget,
   whyNotOn,
@@ -437,9 +439,11 @@ export default {
       }),
       leave(view) {
         leaveAsking(view);
+        leaveActs(view);
         leaveBoxes(view);
       },
       came(view) {
+        takeEarlyActs(view);
         takeEarlyDrafts(view);
         void checkUploads(view);
       },

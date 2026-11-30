@@ -7,7 +7,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { announce, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabs } from '../../tab/contract.ts';
-import { withoutBidi } from '../../tab/window/shared.ts';
+import { pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
 import type { ConversionView } from '../contract.ts';
 import { main } from './main.ts';
 import { stacksStore, type Dialog, type Failure } from './store.ts';
@@ -55,7 +55,25 @@ function failureOf(error: unknown): Failure {
  */
 export function makeStack(tab: string, number: number): void {
   if (dialogNow() !== undefined) return;
+  // A layer just shown may still be read as the account its repo was switched to.
+  const off = sendsOff(pullOf(tab));
+  if (off !== undefined) {
+    refuse(off);
+    return;
+  }
   planAgain(tab, number, false);
+}
+
+/**
+ * View `view`'s repo is switched to another account: a plan to convert as the one before is
+ * forgotten, its dialog closed. A conversion that ran stays, to say how far it went.
+ */
+export function leaveConversion(view: string): void {
+  const now = dialogNow();
+  if (now?.tab !== view || now.kind === 'conversion') return;
+  asked += 1;
+  setDialog(undefined);
+  if (now.kind === 'confirm') main().stop({ key: now.plan.key }).catch(log);
 }
 
 /**

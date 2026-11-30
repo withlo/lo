@@ -659,11 +659,11 @@ export class Writer {
   /** How the changes asked of view `id`'s pull request stand now. */
   actsOf(id: string): ActsView {
     const target = this.#targetOf(id);
-    if (!target) return { id, acts: [] };
+    if (!target) return { id, login: null, acts: [] };
     const acts = [...this.#acts.values()]
       .filter(({ target: of }) => sameLogin(of.login, target.login) && of.pull.equals(target.pull))
       .map(({ row }) => row);
-    return { id, acts };
+    return { id, login: target.login, acts };
   }
 
   /**

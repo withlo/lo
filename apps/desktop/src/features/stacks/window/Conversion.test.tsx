@@ -10,6 +10,7 @@ import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import type { ConversionView, Plan } from '../contract.ts';
+import { leaveConversion, makeStack } from './actions.ts';
 import { ConversionDialog } from './Conversion.tsx';
 import feature from './index.ts';
 import { stacksStore } from './store.ts';
@@ -211,6 +212,46 @@ it('never confirms the plan "Try again" brought up with the same press or a doub
   click(button('Convert to GitHub stack'), 1);
   await settle();
   expect(bridge.calls.at(-1)).toEqual(['stacks.convert', { key: AGAIN }]);
+});
+
+it('forgets the plan as its view’s repo is switched to another account, and keeps what a conversion did', async () => {
+  render();
+  const planned = Promise.withResolvers<Plan>();
+  answers = { 'stacks.plan': () => planned.promise };
+  makeStack('t1', 83);
+  act(() => leaveConversion('another'));
+  expect(stacksStore.getState().dialog?.kind).toBe('planning');
+  act(() => leaveConversion('t1'));
+  expect(stacksStore.getState().dialog).toBeUndefined();
+  planned.resolve(plan(KEY));
+  await settle();
+  expect(stacksStore.getState().dialog).toBeUndefined();
+  expect(bridge.calls.at(-1)).toEqual(['stacks.stop', { key: KEY }]);
+
+  answers = { 'stacks.plan': () => plan(AGAIN) };
+  makeStack('t1', 83);
+  await settle();
+  expect(dialog()?.textContent).toContain('e2e · 3 layers');
+  act(() => leaveConversion('t1'));
+  expect(stacksStore.getState().dialog).toBeUndefined();
+  expect(bridge.calls.at(-1)).toEqual(['stacks.stop', { key: AGAIN }]);
+  expect(asked()).not.toContain('stacks.convert');
+
+  act(() =>
+    stacksStore.setState({
+      dialog: {
+        kind: 'conversion',
+        tab: 't1',
+        number: 83,
+        key: KEY,
+        plan: plan(KEY),
+        asking: false,
+        problem: undefined,
+      },
+    }),
+  );
+  act(() => leaveConversion('t1'));
+  expect(stacksStore.getState().dialog?.kind).toBe('conversion');
 });
 
 it('asks main to undo the changes once, however many presses', async () => {

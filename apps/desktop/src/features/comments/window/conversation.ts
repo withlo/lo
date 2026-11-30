@@ -10,10 +10,12 @@ import { changeRefusal } from '@lo/review';
 import { refuse } from '../../../window/commands/notices.tsx';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { EditPlaceRow } from '../contract.ts';
-import { COULDNT_EDIT, failed, setAsking, unfailed } from './acts.ts';
+import { actsAsAnother, COULDNT_EDIT, failed, failedBefore, setAsking, unfailed } from './acts.ts';
 import {
   bringToTimeline,
   canWrite,
+  dropStartedEdit,
+  hasBox,
   inputsSoFar,
   knowPull,
   loginOf,
@@ -98,14 +100,21 @@ export async function editOnPull(tab: PullTab, comment: PullComment): Promise<vo
   if (as === undefined) return;
   unfailed(tab.id, comment.id);
   const place: EditPlaceRow = { kind: 'edit', thread: null, comment: comment.id };
+  // A draft of the edit kept from before stays; one main starts now goes if no box opens for it.
+  const started = !hasBox(tab.id, place);
   try {
     const outcome = await main().editing({ id: tab.id, as, place, base: comment.body });
     if (outcome.kind === 'refused') {
-      refuse(actText(outcome.refusal, 'edit', loginOf(tab.id)));
+      refuse(actText(outcome.refusal, 'edit', as));
       return;
     }
   } catch (error) {
-    failed(tab.id, comment.id, COULDNT_EDIT, error, () => void editOnPull(tab, comment));
+    if (actsAsAnother(tab.id, as)) failedBefore(COULDNT_EDIT, error);
+    else failed(tab.id, comment.id, COULDNT_EDIT, error, () => void editOnPull(tab, comment));
+    return;
+  }
+  if (actsAsAnother(tab.id, as)) {
+    if (started) dropStartedEdit(tab.id, place, as);
     return;
   }
   knowPull(tab);

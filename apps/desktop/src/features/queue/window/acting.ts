@@ -393,16 +393,11 @@ function rowAt(target: RowTarget):
   | string {
   const tab = queueOnScreen();
   if (typeof tab === 'string') return tab;
+  const read = queueOf(tab.id)?.read;
+  if (read === undefined || read.kind === 'reading') return `Reading as ${tab.login}…`;
   const row = rowsIn(tab.id).find((each) => each.key === target.row);
   if (!row) return `#${numberOf(target.row)} left the queue`;
-  return {
-    id: tab.id,
-    tab,
-    branch: tab.branch,
-    login: tab.login,
-    row,
-    read: queueOf(tab.id)?.read,
-  };
+  return { id: tab.id, tab, branch: tab.branch, login: tab.login, row, read };
 }
 
 /** Why `x` or `J`, as `asked`, can't act on `row` of a queue Lo read as `read`, or `true`. */
@@ -911,7 +906,10 @@ function dropProblems(state: QueueState): void {
   }
 }
 
-/** Drops the dialog's question, and the problems under rows, when their tab closes. */
+/**
+ * Drops the dialog's question, and the problems under rows, when their tab closes, or its repo is
+ * switched to another account.
+ */
 export function closedQueue(id: string): void {
   for (const problem of acting.getState().problems.values()) {
     if (problem.id === id) clearProblem(id, problem.number);

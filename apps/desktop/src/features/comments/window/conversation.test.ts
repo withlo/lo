@@ -457,6 +457,23 @@ describe('changing your comment on the pull request', () => {
     expect(box?.focusOnOpen).toBe(true);
   });
 
+  test('an edit asked before the repo was switched to another account opens no box, and its draft goes', async () => {
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    answers['comments.discard'] = () => undefined;
+    const asked = editOnPull(tab(), comment());
+    said.pull = pull({ acting: { kind: 'account', login: 'elle-kzn' } });
+    await asked;
+    expect(timelineBoxes.get(VIEW).edits.size).toBe(0);
+    expect(bridge.calls.at(-1)).toEqual([
+      'comments.discard',
+      {
+        id: VIEW,
+        as: 'rozed-bot',
+        place: { kind: 'edit', thread: null, comment: 'IC_1' },
+      },
+    ]);
+  });
+
   test('a delete asks first, and nothing is asked offline or of someone else’s comment', () => {
     removeOnPull(tab(), comment({ author: 'ravi-k' }));
     expect(deleteAsking()).toBeUndefined();

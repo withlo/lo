@@ -112,7 +112,7 @@ import { screenOf } from './placing.ts';
 import type { PostPull } from './Post.tsx';
 import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
-import { beforeOnPull, noteOnPull, type SentBefore } from './onpull.ts';
+import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
 import { drawWritten } from './store.ts';
 import { held, shownAt } from './threads.ts';
 import {
@@ -3076,12 +3076,18 @@ export function hasBox(view: string, place: DraftPlaceRow): boolean {
 }
 
 /**
- * Lets go of the draft of the edit at `place` in view `view` that `i` started, as it gave up before
- * its box opened: it goes as an untouched edit's does as its box closes, with the box main's drafts
+ * Lets go of the draft of the edit at `place` in view `view` that `i` started as account `as`, as it
+ * gave up before its box opened: it goes as an untouched edit's does as its box closes, with the box main's drafts
  * brought for it meanwhile, so no dot says it's there, and it isn't kept through a restart. One the
  * reader opened meanwhile stays.
  */
-export function dropStartedEdit(view: string, place: DraftPlaceRow): void {
+export function dropStartedEdit(view: string, place: DraftPlaceRow, as: string): void {
+  const now = loginOf(view);
+  // Switched to another account meanwhile, the view's boxes are that one's.
+  if (now !== undefined && !sameLogin(now, as)) {
+    discardAt(view, as, place);
+    return;
+  }
   const own = boxesOf(view);
   const key = placeKey(place);
   const box = own.get(key);
@@ -3094,7 +3100,7 @@ export function dropStartedEdit(view: string, place: DraftPlaceRow): void {
     own.delete(key);
   }
   holdDroppedAt(view, key);
-  discardAt(view, box?.login ?? loginOf(view), place);
+  discardAt(view, box?.login ?? as, place);
   replyingChanged(view);
 }
 
@@ -3127,17 +3133,18 @@ export function saveAll(): void {
   for (const own of views.values()) for (const box of own.values()) box.saveNow();
 }
 
-/** How many drafts view `view` holds, in boxes or not, but those on their way. */
+/** How many drafts view `view` holds, in boxes or not, but those GitHub took. */
 export function draftsIn(view: string): number {
   return [...(views.get(view)?.values() ?? [])].filter(
-    (box) => box.state.text.trim() !== '' && !sendingNow(box.state),
+    ({ state }) => state.text.trim() !== '' && !state.landing,
   ).length;
 }
 
 /**
  * View `view`'s repo is switched to another account: its boxes close, each with its text kept as a
- * draft of the account that wrote it, which brings it back as the view acts as it again. A draft
- * that account discarded doesn't come back as the other's.
+ * draft of the account that wrote it, which brings it back as the view acts as it again, with what
+ * was sent on the pull request itself that its timeline doesn't show yet. A draft that account
+ * discarded doesn't come back as the other's.
  */
 export function leaveBoxes(view: string): void {
   const own = views.get(view);
@@ -3151,6 +3158,7 @@ export function leaveBoxes(view: string): void {
     takeAway(box, 'dismiss');
   }
   own?.clear();
+  settleOnPull(view, new Set(onPull.get(view).map(({ key }) => key)));
   dropped.delete(view);
   answers.delete(view);
   heard.delete(view);
