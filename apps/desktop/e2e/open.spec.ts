@@ -109,6 +109,11 @@ test('says what a link it doesn’t open is, and sends a web link to the browser
     await page.keyboard.press('Enter');
     await expect(box(page)).toBeVisible();
 
+    // With nothing under its field, the box is as tall as the field.
+    await input(page).fill('');
+    const field = await input(page).evaluate((element) => element.clientHeight);
+    await expect.poll(() => box(page).evaluate((element) => element.clientHeight)).toBe(field);
+
     await input(page).fill('https://github.com/rozed-dev/gone/pull/1');
     await expect(box(page)).toContainText('Can’t open rozed-dev/gone#1');
     await expect(box(page)).toContainText('It doesn’t exist, or none of your accounts can see it.');

@@ -60,7 +60,8 @@ export type ThreadCount = z.output<typeof threadCount>;
  * branch finished before the next.
  *
  * - `title`, `author`, `head` (its head branch): as GitHub gives them, from whoever opened it: text,
- *   never markup. `author` is `null` for an account GitHub deleted;
+ *   never markup. `author` is `null` for an account GitHub deleted, and `authorType` is the type of
+ *   account it is, as GitHub names it, which says where its picture is;
  * - `state`: `open` or `draft`, or, for the layer on screen once it merged or closed, `merged` or
  *   `closed`, its row kept where it was;
  * - `current`: whether it's the layer on screen;
@@ -84,6 +85,7 @@ export const row = z.strictObject({
   number,
   title: z.string(),
   author: z.string().nullable(),
+  authorType: z.string().max(64).nullable(),
   head: z.string(),
   state: pullState,
   current: z.boolean(),

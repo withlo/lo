@@ -734,6 +734,8 @@ onGithub(
       .filter(
         ({ url }) => !/^https:\/\/(api\.|uploads\.)?github\.com\/(?!user-attachments\/)/.test(url),
       )
+      // But for the picture of who wrote the overview, which the window may not have drawn yet.
+      .filter(({ url }) => url !== 'https://avatars.githubusercontent.com/rozed-bot?s=40')
       .map(({ url, headers }) => `${new URL(url).host} ${headers.get('authorization') ?? 'nobody'}`)
       .toSorted();
     expect(images).toEqual([

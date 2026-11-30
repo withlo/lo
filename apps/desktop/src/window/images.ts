@@ -2,7 +2,7 @@
 // main, on the image scheme, never from its host. Main fetches each from GitHub's image hosts and
 // serves it once it has checked it's an image.
 
-import { redrawPictures } from '@lo/ui';
+import { redrawPictures, type AvatarSize } from '@lo/ui';
 
 import {
   avatarImageAddress,
@@ -30,13 +30,19 @@ export interface Account {
 }
 
 /**
- * Where to load an account's avatar from, drawn `size` pixels a side: twice that, for screens with
- * two pixels to one. A person's or an organization's login names its avatar on GitHub; a bot's is
- * its app's picture, which main finds through GitHub. For a team or anything else, it's nothing, and
- * the avatar stays its initials, without asking.
+ * How many pixels a side an avatar is at each of `Avatar`'s sizes. One inside a line of small text
+ * takes the picture of one beside it, so what draws both has one picture to load.
  */
-export function avatarImage(account: Account, size: number): string | undefined {
-  const pixels = Math.ceil(size * 2);
+const SIDES: Readonly<Record<AvatarSize, number>> = { xl: 32, lg: 28, sm: 20, xs: 20 };
+
+/**
+ * Where to load an account's avatar from, drawn at `size`: twice that, for screens with two pixels
+ * to one. A person's or an organization's login names its avatar on GitHub; a bot's is its app's
+ * picture, which main finds through GitHub. For a team or anything else, it's nothing, and the
+ * avatar stays its initials, without asking.
+ */
+export function avatarImage(account: Account, size: AvatarSize): string | undefined {
+  const pixels = SIDES[size] * 2;
   if (account.type === 'User' || account.type === 'Organization') {
     return avatarImageAddress(account.login, pixels);
   }
@@ -45,6 +51,15 @@ export function avatarImage(account: Account, size: number): string | undefined 
     return botImageAddress(account.login, pixels, botChanges.get(slug));
   }
   return undefined;
+}
+
+/**
+ * Where to load the avatar of the account with login `login` from, drawn at `size`, where only its
+ * login is known: an account signed in to, or one as a commit or a glossary names it. There, an
+ * app's bot's login ends in `[bot]`.
+ */
+export function loginImage(login: string, size: AvatarSize): string | undefined {
+  return avatarImage({ login, type: login.endsWith('[bot]') ? 'Bot' : 'User' }, size);
 }
 
 /**

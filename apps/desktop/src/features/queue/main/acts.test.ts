@@ -67,6 +67,7 @@ function entry(position: number, number: number, head = HEAD): QueueEntryFacts {
       url: `https://github.com/rozed-dev/e2e/pull/${number}`,
       head,
       author: 'rozed-bot',
+      authorType: 'User',
       viewerDidAuthor: true,
     },
   };
@@ -103,6 +104,7 @@ function waitingOf(
       head: HEAD,
       inQueue,
       author: 'rozed-bot',
+      authorType: 'User',
       viewerDidAuthor: true,
       reviewDecision: undefined,
       checks: 'PENDING',

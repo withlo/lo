@@ -29,6 +29,7 @@ import {
   TimelineReview,
   TimelineSkeleton,
   useReadyPicture,
+  type AvatarSize,
   type ProblemAction,
   type TimelineHidden,
 } from '@lo/ui';
@@ -47,7 +48,7 @@ import {
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { explain, REMEDY_LABELS, remedyOf } from '../../../window/explain.ts';
-import { avatarImage } from '../../../window/images.ts';
+import { avatarImage, loginImage } from '../../../window/images.ts';
 import { signInAgain, signInAsk, useSignedIn } from '../../accounts/window/shared.ts';
 import {
   Post,
@@ -494,7 +495,7 @@ function Rows({
   useTabState(shownHidden, tab.id);
   const login = useLogin(tab.id);
   // The marker by the box at its end, which a comment it sends is drawn with from its first frame.
-  const marker = login === undefined ? undefined : avatarImage({ login, type: 'User' }, MARKER);
+  const marker = login === undefined ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
   useHolding(tab.id, shown, root, rows);
@@ -643,12 +644,8 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
   );
 }
 
-/** How many pixels a side the avatar that marks a row is, and one beside a line of small text. */
-const MARKER = 32;
-const SMALL = 20;
-
-/** Where to load `person`'s avatar from, `size` pixels a side: nothing keeps their initials. */
-function imageOf(person: Person | undefined, size: number): string | undefined {
+/** Where to load `person`'s avatar from, drawn at `size`: nothing keeps their initials. */
+function imageOf(person: Person | undefined, size: AvatarSize): string | undefined {
   return person && avatarImage(person, size);
 }
 
@@ -723,7 +720,7 @@ function RowOf({
         <TimelineDescription
           {...attributes}
           author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, MARKER)}
+          image={imageOf(row.author, 'xl')}
           when={when(row.at, now)}
           draft={row.draft}
           body={
@@ -734,7 +731,7 @@ function RowOf({
           labels={row.labels.map(labelOf)}
           reviewers={row.reviewers.map(({ person, state }) => ({
             login: withoutBidi(person.login),
-            image: imageOf(person, SMALL),
+            image: imageOf(person, 'sm'),
             state,
           }))}
           menu
@@ -766,7 +763,7 @@ function RowOf({
         <TimelineComment
           {...attributes}
           author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, MARKER)}
+          image={imageOf(row.author, 'xl')}
           when={when(row.at, now)}
           byAuthor={row.byAuthor}
           hidden={hidden()}
@@ -793,7 +790,7 @@ function RowOf({
         <TimelineReview
           {...attributes}
           author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, SMALL)}
+          image={imageOf(row.author, 'sm')}
           when={when(row.at, now)}
           verdict={row.verdict}
           revision={revisionOf(row.revision)}
@@ -878,7 +875,7 @@ function RowOf({
           {...attributes}
           data-sent=""
           author={withoutBidi(row.author.login)}
-          image={imageOf(row.author, MARKER)}
+          image={imageOf(row.author, 'xl')}
           when={row.at === undefined ? '' : when(row.at, now)}
           mine
           byAuthor={row.byAuthor}

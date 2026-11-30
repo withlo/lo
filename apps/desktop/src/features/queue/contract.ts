@@ -53,6 +53,8 @@ export const entry = z.strictObject({
   url: z.string(),
   /** Its author's login, or null for an account GitHub deleted. */
   author: z.string().nullable(),
+  /** The type of account its author is, as GitHub names it, which says where its picture is. */
+  authorType: z.string().max(64).nullable(),
   state: entryState,
   /** When it joined the queue, or null when GitHub's time can't be read. */
   enqueuedAt: time.nullable(),
@@ -82,6 +84,7 @@ export const waitingEntry = z.strictObject({
   title: z.string(),
   url: z.string(),
   author: z.string().nullable(),
+  authorType: z.string().max(64).nullable(),
   yours: z.boolean(),
   /** Its head. */
   head: z.string().max(64),

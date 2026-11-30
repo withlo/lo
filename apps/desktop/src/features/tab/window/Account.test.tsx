@@ -18,7 +18,7 @@ import {
 } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
-import { avatarImage } from '../../../window/images.ts';
+import { loginImage } from '../../../window/images.ts';
 import type { AccountStanding, PullView, Switched, TabAccounts } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { accountsOf, askedFor, menus, refusals, switchesStore, switchTo } from './accounts.ts';
@@ -147,11 +147,6 @@ function pictures(within: Element | undefined): (string | null)[] {
   return [...(within?.querySelectorAll('img') ?? [])].map((each) => each.getAttribute('src'));
 }
 
-/** Where `login`'s picture loads from. */
-function pictureOf(login: string): string | undefined {
-  return avatarImage({ login, type: 'User' }, 20);
-}
-
 describe('the account in a header', () => {
   it('opens the menu of the repo’s accounts under the button, which switches to the one chosen', async () => {
     says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
@@ -162,8 +157,8 @@ describe('the account in a header', () => {
     );
     expect(button().getAttribute('aria-expanded')).toBe('true');
     // Each with its picture, as the button has its own once its name gives way to it.
-    expect(pictures(row('elle-kzn'))).toEqual([pictureOf('elle-kzn')]);
-    expect(pictures(button())).toEqual([pictureOf('rozed-bot')]);
+    expect(pictures(row('elle-kzn'))).toEqual([loginImage('elle-kzn', 'xs')]);
+    expect(pictures(button())).toEqual([loginImage('rozed-bot', 'xs')]);
     expect(
       rows().map((each) => [each.getAttribute('role'), each.getAttribute('aria-checked')]),
     ).toEqual([

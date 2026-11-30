@@ -83,7 +83,7 @@
   vertical-align: -3px;
 }
 .lo-i--sm { width: 14px; height: 14px; stroke-width: 2.142857; vertical-align: -2px; }
-.lo-i--xs { width: 12px; height: 12px; stroke-width: 2.5; vertical-align: -1px; }
+.lo-i--xs { width: 12px; height: 12px; stroke-width: 2.5; vertical-align: -2px; }
 .lo-i--lg { width: 24px; height: 24px; stroke-width: 1.5; vertical-align: -6px; }
 
 /* Hide visually, keep for screen readers */
