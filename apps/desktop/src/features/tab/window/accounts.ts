@@ -155,8 +155,17 @@ export function runChosen(chosen: Exclude<AccountChosen, { kind: 'account' }>): 
   else fixAccount(chosen.fix);
 }
 
-/** What each repository's old account left behind, there and in its tabs, as their switches come. */
-const leaving = new Map<string, { from: string; left: readonly Left[] }>();
+/** What an account left behind in a repository, there and in its tabs. */
+interface Leaving {
+  readonly from: string;
+  readonly left: readonly Left[];
+}
+
+/**
+ * What each repository's old accounts left behind, by their logins in lower case, as their switches
+ * come: one, but where its tabs acted as several, as once one of them was removed.
+ */
+const leaving = new Map<string, Map<string, Leaving>>();
 
 /**
  * Counts what `from` leaves behind in a tab of `repo`, `left`, and once a switch, in the repository,
@@ -171,9 +180,11 @@ function count(
   const key = repoKey(repo);
   const asked = switchesStore.getState().get(key);
   if (asked === undefined || !sameLogin(asked, to)) return;
-  const before = leaving.get(key)?.left ?? leftInRepo(repo, from);
+  const accounts = leaving.get(key) ?? new Map<string, Leaving>();
+  leaving.set(key, accounts);
+  const before = accounts.get(from.toLowerCase())?.left ?? leftInRepo(repo, from);
   const all = [...before, ...left()];
-  leaving.set(key, { from, left: all });
+  accounts.set(from.toLowerCase(), { from, left: all });
   // Whether or not it comes to be said, as it doesn't where main answers that nothing was switched.
   for (const one of all) Promise.resolve(one).catch(() => undefined);
 }
@@ -288,11 +299,16 @@ export async function switchTo(
       return;
     }
     await heardOf(key, login);
-    const gone = leaving.get(key);
-    const words = gone && staysWords(await allOf(gone.left), gone.from);
-    if (gone && words !== undefined) {
-      const { from } = gone;
-      remark(words, { label: 'Switch back', onClick: () => switchBack(repo, from) });
+    for (const { from, left } of leaving.get(key)?.values() ?? []) {
+      const words = staysWords(await allOf(left), from);
+      if (words === undefined) continue;
+      const known = accountsOf.get(id)?.accounts;
+      // There's no way back to one that was removed.
+      const back = known?.some((each) => sameLogin(each.login, from)) ?? true;
+      remark(
+        words,
+        back ? { label: 'Switch back', onClick: () => switchBack(repo, from) } : undefined,
+      );
     }
   } catch (error) {
     sayRefused(id, repo, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));
