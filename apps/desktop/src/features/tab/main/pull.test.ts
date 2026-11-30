@@ -869,6 +869,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     expect(kept).toContainEqual({ login: null });
     expect(poller?.watches(tab.pull)).toBe(false);
+    // What was typed as it went with it.
+    expect(tab.info().acted).toBeUndefined();
     // It opens again: with no account left, without signing in, as a public repository.
     await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'anonymous' });
     await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
@@ -1044,6 +1046,23 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         .toMatchObject({ kind: 'notFound', cause: { kind: 'hidden', login: 'elle-kzn' } });
       // Nothing it shows is the account's own.
       expect(sent.pull?.reading).toBe(true);
+      tab.close();
+    });
+
+    it('still names the account it acted as, whose text may yet be kept, once it works out another', async () => {
+      const { github } = replayGithub('app_e2e', {
+        logins: LOGINS,
+        fetches: { 'elle-kzn': hidden },
+      });
+      const git = await testGit();
+      const { tab, sent } = tabFor({ github, git, login: 'elle-kzn' });
+      tab.show();
+      await expect.poll(() => sent.pull?.problem?.kind).toBe('notFound');
+      expect(tab.info().acted).toBeUndefined();
+      // An account was added, and elle-kzn can't see it: it acts as the one that can.
+      tab.accountAdded();
+      await expect.poll(() => tab.info().acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+      expect(tab.info().acted).toEqual(['elle-kzn']);
       tab.close();
     });
   });

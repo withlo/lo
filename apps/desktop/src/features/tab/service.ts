@@ -26,8 +26,8 @@ export interface PullTabInfo {
   /** Who it acts as on GitHub, once that's worked out. */
   readonly acting: Acting | undefined;
   /**
-   * The accounts it acted as before it was switched to this one, while it's been open: what was
-   * typed as one of them may still come to be kept.
+   * The accounts it acted as before this one, while it's been open, as before it was switched to it:
+   * what was typed as one of them may still come to be kept.
    */
   readonly acted?: readonly string[] | undefined;
   /**
@@ -100,9 +100,9 @@ export interface TabService {
    * Opens a tab and shows it, and returns the id of the view that shows what was opened. A pull
    * request already open, by any name it's known by, shows the tab it opened in, at its layer; else
    * one a tab's stack holds ({@link TabService.setLayers}) shows the first such tab, at that layer.
-   * Settings when it's open shows its tab. A new pull request's tab acts as `as.login` when given,
-   * an account that can see its repository, and otherwise works out its account itself. A
-   * repository's merge queues open in one tab for each repository and account, which shows the
+   * Settings when it's open shows its tab. A new pull request's tab acts as the account the tabs open
+   * on its repository act as, where any does; else as `as.login` when given, an account that can see
+   * its repository; and otherwise works out its account itself. A repository's merge queues open in one tab for each repository and account, which shows the
    * branch asked for: the tab open for them shows it, else a new one does. A repository's glossary
    * opens the same way, one tab for each repository and account.
    */
