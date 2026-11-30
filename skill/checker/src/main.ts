@@ -37,7 +37,7 @@ import { keep, WorkflowError, type WorkflowOptions } from './keep.ts';
 import { tokenHeader, Workspace } from './remote.ts';
 import { installRepo, RepoError, type RepoInstalled } from './repo.ts';
 import { PERSONAL_SKILL, REPO_SKILL } from './skill.ts';
-import { copyTranscript, TranscriptError, type Copied } from './transcript.ts';
+import { copyTranscript, TranscriptError, type Copied, type Which } from './transcript.ts';
 import { WORKFLOW_PATH } from './workflow.ts';
 import { done, start, WritingError } from './writing.ts';
 
@@ -49,7 +49,7 @@ Usage:
   lo-overview install --repo [<folder>] [--no-workflow] [--json]
   lo-overview check [<dir>] [--pr <number> | --stack <number>] [--repo <folder>] [--json]
   lo-overview commit <dir> (--pr <number> | --stack <number>) [--repo <folder>] [--json]
-  lo-overview transcript --out <folder> [--from <file>] [--json]
+  lo-overview transcript --out <folder> (--caller <agent> | --from <file>) [--json]
   lo-overview start <pull request's link> [--repo <folder>] [--json]
   lo-overview done <pull request's link> [--repo <folder>] [--json]
   lo-overview keep --pr <number>
@@ -74,9 +74,10 @@ Commands:
             ref is there. Prints the commit's id and how to push it. No ref, index or working tree
             changes.
   transcript
-            Copy the transcript of the coding agent's session as text, to <folder>/transcript.txt:
-            its messages, and the commands it ran with their exit codes. The session is the one
-            --from names, or the one Claude Code or Codex says is running.
+            Copy a coding agent's transcript as text, to <folder>/transcript.txt: its messages, and
+            the commands it ran with their exit codes. It's the one of the agent --caller names, in
+            the session Claude Code or Codex says is running, or none when that can't be told; or
+            the one --from names.
   start     Mark the overview of the pull request as being written, in the repository's git
             folder or /tmp, so that the skill's hook starts no other writer for it meanwhile.
   done      Say the overview is written. When a push came in meanwhile, it says to write it again.
@@ -107,6 +108,9 @@ Options:
                   For install, the clone to install the skill in; for start and done, the clone
                   whose lock it is, by its path or its file: link.
   --out <folder>  The folder to write transcript.txt in.
+  --caller <agent>
+                  The agent whose transcript to copy, and the call it pushed with, as the skill's
+                  hook names them: main:<call>, or a subagent's id in place of main.
   --from <file>   The transcript to copy: a Claude Code or Codex session's .jsonl or .jsonl.zst.
   --json          Print what was found, or done, as JSON.
   --help          Print this.
@@ -123,7 +127,7 @@ type Command =
   | { kind: 'installRepo'; repo: string; workflow: boolean; json: boolean }
   | { kind: 'check'; dir: string; on: OnRef; repo: string | undefined; json: boolean }
   | { kind: 'commit'; dir: string; owner: Owner; repo: string | undefined; json: boolean }
-  | { kind: 'transcript'; out: string; from: string | undefined; json: boolean }
+  | { kind: 'transcript'; out: string; which: Which; json: boolean }
   | { kind: 'start' | 'done'; link: string; repo: string; json: boolean }
   | { kind: 'keep' | 'fold'; pr: number };
 
@@ -172,7 +176,7 @@ export async function main(
           );
         case 'transcript':
           return copied(
-            await copyTranscript(command.out, command.from, process.env),
+            await copyTranscript(command.out, command.which, process.env),
             command.json,
             streams,
           );
@@ -236,6 +240,7 @@ function parse(args: readonly string[]): Command {
   let withWorkflow = true;
   let out: string | undefined;
   let from: string | undefined;
+  let caller: string | undefined;
   // A value an option takes: the word after it, or what follows its `=`.
   const valueOf = (arg: string, name: string, at: number): [string | undefined, number] =>
     arg === name ? [args[at + 1], at + 1] : [arg.slice(name.length + 1), at];
@@ -274,6 +279,9 @@ function parse(args: readonly string[]): Command {
     } else if (arg === '--from' || arg.startsWith('--from=')) {
       [from, at] = valueOf(arg, '--from', at);
       if (!from) throw new Error('--from takes the transcript to copy.');
+    } else if (arg === '--caller' || arg.startsWith('--caller=')) {
+      [caller, at] = valueOf(arg, '--caller', at);
+      if (!caller) throw new Error('--caller takes the agent whose transcript to copy.');
     } else if (arg.startsWith('-')) throw new Error(`${JSON.stringify(arg)} isn't an option.`);
     else positional.push(arg);
   }
@@ -285,8 +293,8 @@ function parse(args: readonly string[]): Command {
   if (!withWorkflow && (name !== 'install' || !repoNamed)) {
     throw new Error('--no-workflow is for install --repo.');
   }
-  if (name !== 'transcript' && (out !== undefined || from !== undefined)) {
-    throw new Error('--out and --from are for transcript.');
+  if (name !== 'transcript' && [out, from, caller].some((each) => each !== undefined)) {
+    throw new Error('--out, --caller and --from are for transcript.');
   }
   if (name !== 'install' && repoNamed && repo === undefined) {
     throw new Error("--repo takes the pull request's repository.");
@@ -314,10 +322,16 @@ function parse(args: readonly string[]): Command {
     }
     case 'transcript': {
       if (rest.length > 0 || pr !== undefined || stack !== undefined || repoNamed) {
-        throw new Error('transcript takes only --out <folder> and --from <file>.');
+        throw new Error('transcript takes only --out <folder>, and --caller or --from.');
       }
       if (out === undefined) throw new Error('transcript needs --out, the folder to write it in.');
-      return { kind: 'transcript', out, from, json };
+      if (caller !== undefined && from === undefined) {
+        return { kind: 'transcript', out, which: { caller }, json };
+      }
+      if (from !== undefined && caller === undefined) {
+        return { kind: 'transcript', out, which: { from }, json };
+      }
+      throw new Error('transcript needs either --caller, or --from, to say which to copy.');
     }
     case 'start':
     case 'done': {

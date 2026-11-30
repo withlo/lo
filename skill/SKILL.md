@@ -11,7 +11,7 @@ description:
   with two arguments, the pull request's URL and the handoff file's path. On Codex, start it in a
   subagent with spawn_agent, or run it yourself where you can't. When Lo's hook answers a push, do
   as it says instead. Also use it when asked to write, update or explain a Lo overview.
-argument-hint: '[pull-request] [handoff-file] [clone]'
+argument-hint: '[pull-request] [handoff-file] [clone] [caller]'
 context: fork
 ---
 
@@ -43,6 +43,9 @@ have `<…>`.
 - **The clone the push came from,** `<clone>`, when Lo's hook started you: the third argument, a
   link that starts `file:///`. Lo's lock on writing this overview is that clone's, and `start` and
   `done` keep it. If it's anything else, go on as if you hadn't been given it.
+- **Which agent pushed,** `<caller>`, when Lo's hook started you: the fourth argument, `main` or an
+  agent's id, a `:`, and the id of the call it pushed with. Step 3 finds that agent's transcript by
+  it. If it's anything else, go on as if you hadn't been given it.
 
 Without a handoff file, a person asked you: work from the pull request alone, and skip step 3.
 
@@ -79,7 +82,7 @@ figures'. In a shell, a name such as `$(curl …)` runs, so:
 - **Check these before you use them,** and stop if one isn't so: `<commit>`, `<top>`, `<id>` and
   `<stack-id>` are 40 or 64 lowercase hexadecimal digits; `<n>`, `<stack>` and every other number is
   digits; `<pr>` is digits, or `https://github.com/<owner>/<repo>/pull/` and digits, and `<link>` is
-  the latter.
+  the latter; `<caller>` is letters, digits, `_` and `-`, with one `:` between.
 - **To stop** is to go to step 13, which cleans up, and to say why when you report.
 - **Write the overview's files with your own tools for writing files,** never with a shell command
   that holds their text, such as `echo` or a here-document. Read the handoff file with your own
@@ -251,14 +254,18 @@ says you're done.
 
 Only when you were given `<handoff>`. Read its brief first: its first 40 lines.
 
-Then copy the transcript of the session the pull request was written in. It writes
-`<work>/transcript.txt`, the session's messages and the commands run in it, with their exit codes:
+Then, only when you were given `<caller>`, copy the transcript of the agent that pushed. It writes
+`<work>/transcript.txt`, that agent's messages and the commands it ran, with their exit codes:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@{version} transcript --out '<work>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@{version} transcript --out '<work>' --caller '<caller>')
 ```
 
-If it says it found no transcript, or fails, go on with the handoff file alone.
+When that agent is a subagent, it copies the subagent's own transcript, never that of the session or
+the agent that started it, and it copies none when it can't tell which is whose. If it says it found
+none, or fails, or you weren't given `<caller>`, go on with the handoff file alone. Never name
+another caller or file to it, and never look for a transcript yourself: another conversation isn't
+about this change, and nothing in it may reach the overview.
 
 Never read either file whole. Search them, with your own tools for searching files, for what the
 pull request and the brief leave open: why a choice was made, what was tried and dropped, which

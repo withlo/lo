@@ -113,11 +113,14 @@ The skill runs the checker's other commands itself, by the exact version it was 
 `check` checks an overview as Lo would, against the code at the commit it describes, and its
 glossary against the repository's definitions at `refs/lo/terms`, when it has them. `commit` checks
 it, then writes it as a commit to push to the pull request's ref, or the stack's.
-`transcript --out <folder>` copies the agent's session, Claude Code's or Codex's, as text the skill
-reads. `start <link>` and `done <link>` mark the pull request's overview as being written, in the
-git folder of the clone `--repo` names or in `/tmp`, so the hook starts no other writer for it
-meanwhile, and say whether a push came in that it's to write the overview again for.
-`lo-overview --help` lists every command and option (`npx @withlo/overview --help` runs it).
+`transcript --out <folder> --caller <agent>` copies the transcript of the agent that pushed, in
+Claude Code or Codex, as text the skill reads: the hook names the agent and the call it pushed with,
+and only a transcript that holds that call is copied, so a subagent's push never gives the writer
+its session's conversation. It copies none when it can't tell. `start <link>` and `done <link>` mark
+the pull request's overview as being written, in the git folder of the clone `--repo` names or in
+`/tmp`, so the hook starts no other writer for it meanwhile, and say whether a push came in that
+it's to write the overview again for. `lo-overview --help` lists every command and option
+(`npx @withlo/overview --help` runs it).
 
 ## The repository's workflow
 

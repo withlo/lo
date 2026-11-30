@@ -1,16 +1,17 @@
 /**
- * `transcript --out <folder>`: the session's transcript, found as Claude Code and Codex keep them,
- * compressed or not, copied as plain text the overview's writer reads, with each command's exit
- * code and the start and end of what it printed.
+ * `transcript --out <folder>`: the transcript of the agent that pushed, found as Claude Code and
+ * Codex keep them, compressed or not, and no other agent's, copied as plain text the overview's
+ * writer reads, with each command's exit code and the start and end of what it printed.
  */
 
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -192,24 +193,215 @@ describe('transcript, from the file --from names', () => {
 
   test('needs --out, and takes nothing else', () => {
     expect(transcript([]).stderr).toContain('transcript needs --out, the folder to write it in.');
-    expect(transcript(['--out', fresh(), 'more']).status).toBe(2);
-    expect(transcript(['--out', fresh(), '--pr', '4']).status).toBe(2);
+    expect(transcript(['--out', fresh(), '--from', CLAUDE, 'more']).status).toBe(2);
+    expect(transcript(['--out', fresh(), '--from', CLAUDE, '--pr', '4']).status).toBe(2);
+    expect(transcript(['--out', fresh(), '--from', CLAUDE, '--caller', 'main:x']).status).toBe(2);
   });
 });
 
-describe('transcript, of the session it runs in', () => {
-  test('finds a Claude Code session by its id, in CLAUDE_CONFIG_DIR', () => {
+/** When each line of the transcripts the tests write was. */
+const at = '2026-11-28T10:00:00.000Z';
+
+/** The call the Claude Code transcript's agent made last, and one of the Codex rollout's. */
+const CLAUDE_CALL = 'toolu_01PZuFr35g4sUQREwmFpzDR4';
+const CODEX_CALL = 'call_01';
+
+/** A subagent's id, as Claude Code makes one, and the call it pushed with. */
+const AGENT_ID = 'a0123456789abcdef';
+const PUSH = 'toolu_01subagentpush';
+
+/** A subagent's call, as its transcript holds one, with `more` of its line. */
+function pushed(more: object = {}): object {
+  return {
+    type: 'assistant',
+    isSidechain: true,
+    agentId: AGENT_ID,
+    timestamp: at,
+    message: {
+      content: [{ type: 'tool_use', id: PUSH, name: 'Bash', input: { command: 'git push' } }],
+    },
+    ...more,
+  };
+}
+
+/** A subagent's prompt, as its transcript starts. */
+const PROMPT = {
+  type: 'user',
+  isSidechain: true,
+  agentId: AGENT_ID,
+  timestamp: at,
+  message: { content: 'Build it.' },
+};
+
+/**
+ * A session in `config`, which holds what its lead said, with a subagent of `lines`, which `meta`,
+ * its `meta.json`, describes.
+ */
+function withSubagent(config: string, lines: readonly object[], meta?: object | string): string {
+  claudeSession(config, CLAUDE_ID, [
+    { type: 'user', timestamp: at, message: { content: 'What the lead was told.' } },
+  ]);
+  const folder = join(config, 'projects', '-Users-me-src-demo', CLAUDE_ID, 'subagents');
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, `agent-${AGENT_ID}.jsonl`);
+  writeFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  if (meta !== undefined) {
+    writeFileSync(
+      join(folder, `agent-${AGENT_ID}.meta.json`),
+      typeof meta === 'string' ? meta : JSON.stringify(meta),
+    );
+  }
+  return path;
+}
+
+/** What copying `caller`'s transcript does, in the Claude Code session in `config`. */
+function copied(config: string, caller: string): { ran: Ran; copy: string | undefined } {
+  const out = fresh();
+  const ran = transcript(['--out', out, '--caller', caller], {
+    CLAUDE_CODE_SESSION_ID: CLAUDE_ID,
+    CLAUDE_CONFIG_DIR: config,
+  });
+  const path = join(out, 'transcript.txt');
+  return { ran, copy: existsSync(path) ? readFileSync(path, 'utf8') : undefined };
+}
+
+/** What `transcript` says when it copies none. */
+const NONE =
+  'Lo found no transcript that it can tell is the one of the agent that pushed, so it copied none. Go on without it.\n';
+
+describe('transcript, of the agent that pushed', () => {
+  test('finds a Claude Code session’s own, by its id and the call, in CLAUDE_CONFIG_DIR', () => {
     const config = fresh('config');
     claudeSession(config, CLAUDE_ID, readFileSync(CLAUDE, 'utf8'));
-    const out = fresh();
-    const ran = transcript(['--out', out], {
-      CLAUDE_CODE_SESSION_ID: CLAUDE_ID,
-      CLAUDE_CONFIG_DIR: config,
-    });
+    const { ran, copy } = copied(config, `main:${CLAUDE_CALL}`);
     expect(ran.stderr).toBe('');
-    expect(readFileSync(join(out, 'transcript.txt'), 'utf8')).toBe(
-      header('a Claude Code session', `${CLAUDE_ID}.jsonl`) + CLAUDE_COPY,
+    expect(copy).toBe(header('a Claude Code session', `${CLAUDE_ID}.jsonl`) + CLAUDE_COPY);
+  });
+
+  test('finds a subagent’s, and copies its own lines alone', () => {
+    const config = fresh('config');
+    const lead = { ...PROMPT, agentId: undefined, isSidechain: false };
+    const other = { ...PROMPT, agentId: 'afedcba9876543210' };
+    const lines = [PROMPT, lead, other, pushed()];
+    withSubagent(config, lines, { agentType: 'general-purpose' });
+    const { ran, copy } = copied(config, `${AGENT_ID}:${PUSH}`);
+    expect(ran.stderr).toBe('');
+    expect(copy).toBe(
+      `${header('a Claude Code subagent', `agent-${AGENT_ID}.jsonl`)}@@ User · ${at}\n  Build it.\n\n@@ Command · no result · ${at}\n  $ git push\n\n`,
     );
+  });
+
+  test('takes none, never its session’s, for a subagent whose own it can’t tell', () => {
+    const meta = { agentType: 'general-purpose' };
+    const cases: [string, readonly object[], (object | string)?][] = [
+      ['the call isn’t there', [PROMPT], meta],
+      ['another agent’s call', [PROMPT, pushed({ agentId: 'afedcba9876543210' })], meta],
+      ['no meta.json', [PROMPT, pushed()]],
+      ['a fork, by its kind', [PROMPT, pushed()], { agentType: 'fork' }],
+      ['a fork, under another', [PROMPT, pushed()], { ...meta, isFork: true }],
+      ['a meta.json that says nothing', [PROMPT, pushed()], '{}'],
+      ['one that isn’t JSON', [PROMPT, pushed()], 'fork'],
+    ];
+    for (const [name, lines, given] of cases) {
+      const config = fresh('config');
+      withSubagent(config, lines, given);
+      const { ran, copy } = copied(config, `${AGENT_ID}:${PUSH}`);
+      expect([name, ran.status, ran.stderr, copy]).toEqual([name, 2, NONE, undefined]);
+    }
+    // The file is gone, and the session's is there.
+    const config = fresh('config');
+    claudeSession(config, CLAUDE_ID, readFileSync(CLAUDE, 'utf8'));
+    expect(copied(config, `${AGENT_ID}:${CLAUDE_CALL}`)).toMatchObject({
+      ran: { status: 2, stderr: NONE },
+      copy: undefined,
+    });
+  });
+
+  test('takes none for a subagent’s push that’s given as the session’s, as a version that doesn’t tell gives it', () => {
+    const config = fresh('config');
+    const path = withSubagent(config, [PROMPT, pushed()], { agentType: 'general-purpose' });
+    const main = `main:${PUSH}`;
+    expect(copied(config, main)).toMatchObject({ ran: { status: 2, stderr: NONE } });
+    // Nor where the session's holds the subagent's own lines, or something that names the call.
+    const said = { type: 'user', timestamp: at, message: { content: `It ran ${PUSH}.` } };
+    claudeSession(config, CLAUDE_ID, [said, pushed()]);
+    expect(copied(config, main)).toMatchObject({
+      ran: { status: 2, stderr: NONE },
+      copy: undefined,
+    });
+    expect(copied(config, `${AGENT_ID}:${PUSH}`).ran.status).toBe(0);
+    expect(statSync(path).isFile()).toBe(true);
+  });
+
+  test('reads nothing through a link, out of Claude Code’s folder or in it', () => {
+    const meta = { agentType: 'general-purpose' };
+    const elsewhere = fresh('config');
+    const real = withSubagent(elsewhere, [PROMPT, pushed()], meta);
+    const caller = `${AGENT_ID}:${PUSH}`;
+
+    const file = fresh('config');
+    const path = withSubagent(file, [], meta);
+    rmSync(path);
+    symlinkSync(real, path);
+    expect(copied(file, caller).ran.stderr).toBe(NONE);
+
+    const folder = fresh('config');
+    withSubagent(folder, [], meta);
+    const project = join(folder, 'projects', '-Users-me-src-demo');
+    rmSync(join(project, CLAUDE_ID), { recursive: true });
+    symlinkSync(join(real, '..', '..'), join(project, CLAUDE_ID));
+    expect(copied(folder, caller).ran.stderr).toBe(NONE);
+
+    const own = fresh('config');
+    claudeSession(own, CLAUDE_ID, '');
+    rmSync(join(own, 'projects', '-Users-me-src-demo', `${CLAUDE_ID}.jsonl`));
+    symlinkSync(CLAUDE, join(own, 'projects', '-Users-me-src-demo', `${CLAUDE_ID}.jsonl`));
+    expect(copied(own, `main:${CLAUDE_CALL}`).ran.stderr).toBe(NONE);
+
+    // Claude Code's own folder may be one.
+    const linked = join(fresh('home'), 'claude');
+    symlinkSync(elsewhere, linked);
+    expect(copied(linked, caller).ran.status).toBe(0);
+  });
+
+  test('refuses a caller that names no agent and call in the shape it expects', () => {
+    const config = fresh('config');
+    withSubagent(config, [PROMPT, pushed()], { agentType: 'general-purpose' });
+    for (const caller of [
+      PUSH,
+      `:${PUSH}`,
+      'main:',
+      `main:${PUSH}:x`,
+      `${AGENT_ID}:../${PUSH}`,
+      `../${AGENT_ID}:${PUSH}`,
+      `x/../${AGENT_ID}:${PUSH}`,
+      `${CODEX_ID}:${PUSH}`,
+      `lead:${PUSH}`,
+      `main:${'x'.repeat(129)}`,
+    ]) {
+      const { ran, copy } = copied(config, caller);
+      expect([caller, ran.status, copy]).toEqual([caller, 2, undefined]);
+      expect(ran.stderr).toContain("names no agent and call, as Lo's hook does.");
+    }
+  });
+
+  test('never takes a session’s id that would lead out of the agent’s folder, or the environment’s word alone', () => {
+    const config = fresh('config');
+    claudeSession(config, 'x', readFileSync(CLAUDE, 'utf8'));
+    const sets: Record<string, string>[] = [
+      {},
+      { CLAUDE_CODE_SESSION_ID: '../projects/-Users-me-src-demo/x', CLAUDE_CONFIG_DIR: config },
+    ];
+    for (const set of sets) {
+      const ran = transcript(['--out', fresh(), '--caller', `main:${CLAUDE_CALL}`], set);
+      expect(ran).toMatchObject({ status: 2, stdout: '', stderr: NONE });
+    }
+    claudeSession(config, CLAUDE_ID, readFileSync(CLAUDE, 'utf8'));
+    const named = { CLAUDE_CODE_SESSION_ID: CLAUDE_ID, CLAUDE_CONFIG_DIR: config };
+    expect(transcript(['--out', fresh()], named)).toMatchObject({
+      status: 2,
+      stderr: expect.stringContaining('transcript needs either --caller, or --from'),
+    });
   });
 
   test('finds a Codex session’s rollout by its thread’s id, compressed with zstd or not', () => {
@@ -224,7 +416,7 @@ describe('transcript, of the session it runs in', () => {
       '',
     );
     const out = fresh();
-    const ran = transcript(['--out', out, '--json'], {
+    const ran = transcript(['--out', out, '--caller', `main:${CODEX_CALL}`, '--json'], {
       CODEX_HOME: codexHome,
       CODEX_THREAD_ID: CODEX_ID,
     });
@@ -238,60 +430,62 @@ describe('transcript, of the session it runs in', () => {
       header('a Codex session', name) + CODEX_COPY,
     );
 
-    // Archived, and not compressed.
+    // Archived, and not compressed, by the call's id as it's done.
     const archived = join(fresh('codex'), 'archived_sessions');
     mkdirSync(archived, { recursive: true });
     writeFileSync(
       join(archived, `rollout-2026-11-28T08-00-00-${CODEX_ID}.jsonl`),
       readFileSync(CODEX),
     );
-    const again = transcript(['--out', fresh()], {
+    const again = transcript(['--out', fresh(), '--caller', 'main:exec-02'], {
       CODEX_HOME: join(archived, '..'),
       CODEX_SESSION_ID: CODEX_ID,
     });
     expect(again).toMatchObject({ status: 0, stderr: '' });
   });
 
-  test('takes the one written to last, when both agents name one', () => {
+  test('takes none of Codex’s for a call it doesn’t hold, or a rollout that’s a subagent’s', () => {
+    const codexHome = fresh('codex');
+    mkdirSync(join(codexHome, 'sessions'), { recursive: true });
+    const rollout = join(codexHome, 'sessions', `rollout-2026-11-28T08-00-00-${CODEX_ID}.jsonl`);
+    const text = readFileSync(CODEX, 'utf8');
+    const run = (caller: string): Ran =>
+      transcript(['--out', fresh(), '--caller', caller], {
+        CODEX_HOME: codexHome,
+        CODEX_SESSION_ID: CODEX_ID,
+      });
+    writeFileSync(rollout, text);
+    expect(run(`main:${CODEX_CALL}`).status).toBe(0);
+    expect(run('main:call_09').stderr).toBe(NONE);
+    // What it printed isn't a call it made.
+    expect(run('main:call_0').stderr).toBe(NONE);
+    expect(run(`${AGENT_ID}:${CODEX_CALL}`).stderr).toBe(NONE);
+    const subagents = text.replace('"source":"exec"', '"source":{"subagent":"review"}');
+    expect(subagents).not.toBe(text);
+    writeFileSync(rollout, subagents);
+    expect(run(`main:${CODEX_CALL}`).stderr).toBe(NONE);
+  });
+
+  test('takes the one that holds the call, when both agents name a session', () => {
     const config = fresh('config');
-    const claude = claudeSession(config, CLAUDE_ID, readFileSync(CLAUDE, 'utf8'));
+    claudeSession(config, CLAUDE_ID, readFileSync(CLAUDE, 'utf8'));
     const codexHome = fresh('codex');
     mkdirSync(join(codexHome, 'sessions'), { recursive: true });
     const codex = join(codexHome, 'sessions', `rollout-2026-11-28T08-00-00-${CODEX_ID}.jsonl`);
     writeFileSync(codex, readFileSync(CODEX));
-    const set = {
-      CLAUDE_CODE_SESSION_ID: CLAUDE_ID,
-      CLAUDE_CONFIG_DIR: config,
-      CODEX_HOME: codexHome,
-      CODEX_THREAD_ID: CODEX_ID,
-    };
-    utimesSync(claude, new Date('2026-01-01'), new Date('2026-01-01'));
-    expect(JSON.parse(transcript(['--out', fresh(), '--json'], set).stdout).host).toBe('codex');
-    utimesSync(codex, new Date('2025-01-01'), new Date('2025-01-01'));
-    expect(JSON.parse(transcript(['--out', fresh(), '--json'], set).stdout).host).toBe('claude');
-  });
-
-  test('says when there’s none, and never takes an id that would lead out of the agent’s folder', () => {
-    const config = fresh('config');
-    claudeSession(config, 'x', readFileSync(CLAUDE, 'utf8'));
-    const sets: Record<string, string>[] = [
-      {},
-      { CLAUDE_CODE_SESSION_ID: '../projects/-Users-me-src-demo/x', CLAUDE_CONFIG_DIR: config },
-    ];
-    for (const set of sets) {
-      const out = fresh();
-      expect(transcript(['--out', out], set)).toMatchObject({
-        status: 2,
-        stdout: '',
-        stderr:
-          'Lo found no transcript of this session: neither CLAUDE_CODE_SESSION_ID nor CODEX_SESSION_ID or CODEX_THREAD_ID names one it can find. Name one with --from <file>, or go on without it.\n',
-      });
-    }
+    const hostOf = (call: string): unknown =>
+      JSON.parse(
+        transcript(['--out', fresh(), '--caller', `main:${call}`, '--json'], {
+          CLAUDE_CODE_SESSION_ID: CLAUDE_ID,
+          CLAUDE_CONFIG_DIR: config,
+          CODEX_HOME: codexHome,
+          CODEX_THREAD_ID: CODEX_ID,
+        }).stdout,
+      ).host;
+    expect(hostOf(CODEX_CALL)).toBe('codex');
+    expect(hostOf(CLAUDE_CALL)).toBe('claude');
   });
 });
-
-/** When each line of the transcripts the tests write was. */
-const at = '2026-11-28T10:00:00.000Z';
 
 /** The copy of a Claude Code transcript of `lines`, after its header. */
 function copyOf(lines: readonly object[]): string {

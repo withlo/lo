@@ -22,6 +22,10 @@
  * clone in its answer, for the writer to give the lock back for. When a writer holds it, the hook
  * records one follow-up, which `done` hands the writer, so it runs once more.
  *
+ * It names which agent made the call too, the session's own or one of its subagents, with the call's
+ * id (`callerOf`), so that the writer copies that agent's transcript, or none: a subagent's commands
+ * have its session's id in their environment, so nothing else tells the two apart.
+ *
  * What it reads is the agent's command and what the command printed, so it's never run, and only
  * a pull request's link that reads back the same goes into what it answers. Whatever goes wrong,
  * it exits 0, saying nothing: a hook that failed would only get in the agent's way.
@@ -1681,20 +1685,70 @@ function commandText(input) {
   return undefined;
 }
 
+// --- The caller -----------------------------------------------------------------------------------
+
+/** A subagent's id, as Claude Code makes one. Codex's, a thread's, has another shape. */
+const AGENT_ID = /^a(?:[\w-]{1,63}-)?[0-9a-f]{16}$/;
+
+/** A call's id, as Claude Code and Codex make them. */
+const CALL_ID = /^[\w-]{1,128}$/;
+
+/** What names the session's own agent, which has no id, among callers. */
+const MAIN = 'main';
+
+/**
+ * The agent a caller names, the one whose id it is or, when `undefined`, the session's own, and the
+ * id of the call it made.
+ *
+ * @typedef {{ agent: string | undefined, call: string }} Caller
+ */
+
+/**
+ * Which agent made the call `input`, the hook's, is of, with the call's id, as the skill's fourth
+ * argument: `main:<call>` or `<agent>:<call>`. Claude Code and Codex give an agent's id only for a
+ * subagent's call. `undefined` where either id is of another shape: a subagent is never taken for
+ * the session's own agent.
+ *
+ * @param {unknown} input
+ * @returns {string | undefined}
+ */
+export function callerOf(input) {
+  const agent = field(input, 'agent_id');
+  const call = field(input, 'tool_use_id');
+  if (typeof call !== 'string' || !CALL_ID.test(call)) return undefined;
+  if (agent === undefined) return `${MAIN}:${call}`;
+  return typeof agent === 'string' && AGENT_ID.test(agent) ? `${agent}:${call}` : undefined;
+}
+
+/**
+ * What `caller`, as `callerOf` writes one, names, or `undefined` when it's anything else.
+ *
+ * @param {string} caller
+ * @returns {Caller | undefined}
+ */
+export function readCaller(caller) {
+  const [agent = '', call = '', ...more] = caller.split(':');
+  if (more.length > 0 || !CALL_ID.test(call)) return undefined;
+  if (agent === MAIN) return { agent: undefined, call };
+  return AGENT_ID.test(agent) ? { agent, call } : undefined;
+}
+
 // --- The answer -----------------------------------------------------------------------------------
 
 /**
  * What the hook adds to the agent's context: for each pull request it took the lock on, how to
- * start the skill, naming the clone `top` the push came from, whose lock the writer keeps; for each
- * another writer has, that it will run again.
+ * start the skill, naming the clone `top` the push came from, whose lock the writer keeps, and who
+ * made the call, `caller`, when that's known; for each another writer has, that it will run again.
  *
  * @param {{ pull: Pull, top: string, lock: 'taken' | 'same' | 'held' | 'unlocked' }[]} each
  * @param {'claude' | 'codex'} host
+ * @param {string | undefined} caller
  */
-export function answerFor(each, host) {
+export function answerFor(each, host, caller) {
+  const by = caller === undefined ? '' : ` ${caller}`;
   const start = each
     .filter(({ lock }) => lock === 'taken' || lock === 'unlocked')
-    .map(({ pull, top }) => `${pull.url} <folder>/handoff.md ${cloneLink(top)}`);
+    .map(({ pull, top }) => `${pull.url} <folder>/handoff.md ${cloneLink(top)}${by}`);
   const running = each.filter(({ lock }) => lock === 'held').map(({ pull }) => pull.url);
   /** @type {string[]} */
   const lines = [];
@@ -1757,7 +1811,7 @@ export function hook(input, { env = process.env, find, ask, now = Date.now() } =
     lock: takeLock(pull, { dir: top, env, now, call, host }),
   }));
   if (each.every(({ lock }) => lock === 'same')) return undefined;
-  const additionalContext = answerFor(each, host);
+  const additionalContext = answerFor(each, host, callerOf(input));
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext },
   });

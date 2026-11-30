@@ -248,6 +248,8 @@ describe('SKILL.md', () => {
       "'<link>'": 'https://github.com/acme/demo/pull/4797',
       // The clone the hook named, whose lock the writer keeps.
       "'<lock-clone>'": cloneLink(repo),
+      // Who pushed, as the hook names them.
+      "'<caller>'": 'main:toolu_01',
     };
     const said = npx.map((line) => {
       const [, spec, rest] = shape.exec(line) ?? [];
@@ -257,7 +259,7 @@ describe('SKILL.md', () => {
     const link = 'https://github.com/acme/demo/pull/4797';
     expect(said.map(({ spec, args }) => `${spec} ${args.join(' ')}`)).toEqual([
       `${manifest.name}@{version} start ${link} --repo ${cloneLink(repo)}`,
-      `${manifest.name}@{version} transcript --out ${work}`,
+      `${manifest.name}@{version} transcript --out ${work} --caller main:toolu_01`,
       `${manifest.name}@{version} check ${dir} --pr 4797 --repo ${repo}`,
       `${manifest.name}@{version} commit ${dir} --pr 4797 --repo ${repo}`,
       `${manifest.name}@{version} check ${stack} --stack 4790 --repo ${repo}`,

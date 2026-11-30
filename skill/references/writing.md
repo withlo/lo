@@ -45,9 +45,9 @@ Name what's there. Link the code, and give the number or the case.
 ### 4. Whose claim it is
 
 Say whose each claim is that you didn't see for yourself: the description's, a reviewer's or the
-author's agent's. A command the transcript copy shows the agent ran is its run. What only the
-handoff file says is the agent's word. Say "passed" only for a run that you, or the transcript, saw
-end that way.
+author's agent's. A command the transcript copy shows the agent ran is its run. The copy is of the
+agent that pushed, alone, and there may be none. What only the handoff file says is the agent's
+word. Say "passed" only for a run that you, or the transcript, saw end that way.
 
 - Before: All tests pass, and the change was load tested.
 - After: The checks on this commit pass. The author's agent ran `pnpm test`, which passed. It says
