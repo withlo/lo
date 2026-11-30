@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest';
 
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Acting } from '../../tab/contract.ts';
-import { TabSends } from '../../tab/main/sends.ts';
 import { makeChange, makeEdit, makeRemoval } from '../background/index.ts';
 import type { StoreState, TermChange, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
@@ -935,38 +934,31 @@ function tabbed(github: FakeGithub) {
   const guard = new Sends(ACCOUNT_CHANGED);
   guard.follow(() => [acting.login]);
   const { edits } = editsWith(github, { guard });
-  const tab = new TabSends({
-    sends: guard,
-    subject: () => ({ login: acting.login, repo: E2E }),
-  });
+  /** Sends `send` as `login`, as the tab features' `sending` does: until it's over, nothing switches. */
+  const sending = async <T>(login: string, send: () => Promise<T>): Promise<T> => {
+    const over = guard.begin(login, E2E);
+    try {
+      return await send();
+    } finally {
+      over();
+    }
+  };
   /** The account a switch would be refused for, as one of its sends is on its way. */
   const underWay = () => guard.underWay([E2E]);
-  return { acting, guard, edits, tab, underWay };
+  return { acting, guard, edits, sending, underWay };
 }
 
 describe('a repository switched to another account', () => {
-  it('is sent nothing as the account it was drawn with, once switched as the dialog is open', async () => {
+  it('is sent nothing as the account it had, once switched', async () => {
     const { github, first } = githubWithFirst();
-    const { acting, edits, tab, underWay } = tabbed(github);
-    // Drawn as rozed-bot, and switched before Save.
+    const { acting, edits, sending, underWay } = tabbed(github);
     acting.login = 'elle-kzn';
-    const changed = { code: 'account', message: ACCOUNT_CHANGED };
-    await expect(
-      tab.sending('t1', 'rozed-bot', () =>
-        edits.edit(acting.login, E2E, leaseEdit('How long a bucket is held.')),
-      ),
-    ).rejects.toMatchObject(changed);
-    await expect(
-      tab.sending('t1', 'rozed-bot', () =>
-        edits.remove(acting.login, E2E, {
-          key: 'tenant',
-          term: 'tenant',
-          base: { definition: 'Who pays.', aliases: [] },
-          waits: null,
-        }),
-      ),
-    ).rejects.toMatchObject(changed);
-    expect(github.written).toEqual([]);
+    const lease = () => edits.edit('rozed-bot', E2E, leaseEdit('How long a bucket is held.'));
+    await expect(sending('rozed-bot', lease)).rejects.toThrow(ACCOUNT_CHANGED);
+    // Nor however it's asked for: each write asks again.
+    expect(await lease()).toMatchObject({ kind: 'failed' });
+    const tenant = removal('tenant', 'Who pays.');
+    expect(await edits.remove('rozed-bot', E2E, tenant)).toMatchObject({ kind: 'failed' });
     expect(github.paths()).toEqual([]);
     expect(github.held('rozed-dev/e2e', TERMS)).toBe(first);
     expect(underWay()).toBeUndefined();
@@ -974,7 +966,7 @@ describe('a repository switched to another account', () => {
 
   it('isn’t while one is on its way, waiting for another, or made again: it goes whole, as the account it was drawn with', async () => {
     const { github } = githubWithFirst();
-    const { edits, tab, guard, underWay } = tabbed(github);
+    const { edits, guard, sending, underWay } = tabbed(github);
     const seen: (string | undefined)[] = [];
     let moved = 0;
     github.before.set('graphql MoveTerms', async () => {
@@ -988,12 +980,9 @@ describe('a repository switched to another account', () => {
         });
       }
     });
-    const both = [
-      tab.sending('t1', 'rozed-bot', () =>
-        edits.edit('rozed-bot', E2E, leaseEdit('How long a bucket is held.')),
-      ),
-      tab.sending('t1', 'rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Mine.'))),
-    ];
+    const both = [leaseEdit('How long a bucket is held.'), bucketEdit('Mine.')].map((edit) =>
+      sending('rozed-bot', () => edits.edit('rozed-bot', E2E, edit)),
+    );
     expect(underWay()).toBe('rozed-bot');
     expect(await Promise.all(both)).toEqual([{ kind: 'saved' }, { kind: 'saved' }]);
     expect(seen).toEqual(['rozed-bot', 'rozed-bot', 'rozed-bot']);
@@ -1004,8 +993,8 @@ describe('a repository switched to another account', () => {
     // While a switch is written, nothing begins.
     const resume = guard.pause([E2E]);
     await expect(
-      tab.sending('t1', 'rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Again.'))),
-    ).rejects.toMatchObject({ code: 'account' });
+      sending('rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Again.'))),
+    ).rejects.toThrow(ACCOUNT_CHANGED);
     resume();
   });
 });
