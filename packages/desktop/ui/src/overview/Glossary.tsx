@@ -1,11 +1,12 @@
 // An overview's Glossary section: a row (`TermRow`) for each term it defines and each that waits
-// for the pull request to merge, those tagged so and those it suggests another definition of first,
-// by name, then a hairline and the rest, by name. With the repo's definitions, each row shows what
-// the overview shows for its term: the repo's definition or the overview's own, its tags, and the
-// glossary's definition where it suggests another; and under the section's heading, why the repo's
-// definitions can't be used, where they can't. A row expands, by its chevron: who its definition is
-// by, its other names, its suggestions and its earlier definitions. The terms the reader ignores
-// leave the list for the Ignored group at its end, a fold that's closed whenever it's drawn.
+// for the pull request to merge, or didn't join as it did, those tagged so and those it suggests
+// another definition of first, by name, then a hairline and the rest, by name. With the repo's
+// definitions, each row shows what the overview shows for its term: the repo's definition or the
+// overview's own, its tags, and the glossary's definition where it suggests another; and under the
+// section's heading, why the repo's definitions can't be used, where they can't. A row expands, by
+// its chevron: who its definition is by, its other names, its suggestions and its earlier
+// definitions. The terms the reader ignores leave the list for the Ignored group at its end, a fold
+// that's closed whenever it's drawn.
 
 import {
   useContext,
@@ -138,8 +139,6 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
 
   const note = terms?.note;
   const noted = note !== undefined && note !== null;
-  const last = terms?.waitingNote;
-  const ends = last !== undefined && last !== null;
   return (
     <div className="lo-glossary" {...{ [GLOSSARY_ATTRIBUTE]: '' }}>
       {/* It comes and goes as the repo's definitions can't be used, or can again. */}
@@ -160,7 +159,6 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
           </IgnoredGroup>
         )}
       </Collapse>
-      <Collapse open={ends}>{ends && <div className="lo-glossary__last">{last}</div>}</Collapse>
     </div>
   );
 }

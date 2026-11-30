@@ -42,6 +42,7 @@ import keys from '../keys.ts';
 import type { TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import {
+  addsTerm,
   isOpen,
   namesOf,
   type Definitions,
@@ -53,13 +54,14 @@ import { stopIgnoringTerm } from './ignoring.ts';
 import { namesIn } from './mentions.ts';
 import {
   definitionsLine,
+  didntJoin,
   joinsGlossary,
   OFFLINE,
   OWN_DEFINITIONS,
   problemReason,
   STORE_TITLE,
   storeReason,
-  WAITING_TITLE,
+  WAITING_HIDDEN,
 } from './says.ts';
 import { changeFailures, dropFailure, sameSuggestion, type ChangeFailure } from './changes.ts';
 import { Changed } from './EditTerm.tsx';
@@ -103,14 +105,12 @@ export function useOverviewTerms(
   const work = useStore(working, (state) => state.at);
   const failures = useStore(changeFailures, (state) => state.at);
   const { terms, subject } = definitions ?? {};
-  const note = useMemo(
-    () => (terms?.kind === 'unreadable' ? <StoreNote tab={tab} why={terms.why} /> : undefined),
-    [tab, terms],
-  );
   const open = subject?.state !== undefined && isOpen(subject.state);
-  const waitingNote = useMemo(
+  const note = useMemo(
     () =>
-      terms?.kind === 'unreadable' && open ? <WaitingNote tab={tab} why={terms.why} /> : undefined,
+      terms?.kind === 'unreadable' ? (
+        <StoreNote tab={tab} why={terms.why} waits={open} />
+      ) : undefined,
     [tab, terms, open],
   );
   const names = useMemo(() => definitions && namesIn(definitions), [definitions]);
@@ -129,10 +129,9 @@ export function useOverviewTerms(
               drop: (key) => dropFailure(tab, key),
             }),
             names,
-            waitingNote,
             foot,
           },
-    [tab, definitions, repo, now, note, names, waitingNote, expanded, work, failures, foot],
+    [tab, definitions, repo, now, note, names, expanded, work, failures, foot],
   );
 }
 
@@ -193,16 +192,19 @@ function shownWith(
     },
     note,
     menu: termMenu,
-    // Each shown while its command can run: Edit term, or Add to glossary on a term only the
-    // overview defines, with push access, History on a term the glossary holds.
-    hints: (key) => [
-      {
-        command: EDIT,
-        target: { kind: 'term', term: key },
-        label: definitions.of(key)?.kind === 'own' ? 'Add to glossary…' : 'Edit…',
-      },
-      { command: COMMANDS.history, target: { kind: 'term', term: key }, label: 'History' },
-    ],
+    // Each shown while its command can run: Edit term, or Add to glossary on a term the glossary
+    // doesn't have, with push access, History on a term it does.
+    hints: (key) => {
+      const term = definitions.of(key);
+      return [
+        {
+          command: EDIT,
+          target: { kind: 'term', term: key },
+          label: term && addsTerm(term) ? 'Add to glossary…' : 'Edit…',
+        },
+        { command: COMMANDS.history, target: { kind: 'term', term: key }, label: 'History' },
+      ];
+    },
     stopIgnoring(key) {
       const term = definitions.of(key);
       if (term) stopIgnoringTerm(repo, namesOf(term), key);
@@ -319,7 +321,7 @@ function AcceptConflict({
 /**
  * What the document shows for `term`: its definition, its tags, the glossary's where it suggests
  * another, and who it's by, or, while the repo's definitions are still being read, a wait in its
- * byline's place. `pull` is the pull request whose merge a term that waits waits for.
+ * byline's place. `pull` is the pull request a term that waits waits for, merged or not.
  */
 export function shownOf(
   term: ShownTerm,
@@ -335,7 +337,7 @@ export function shownOf(
     name: term.name,
     blocks: term.blocks,
     marks: { mark: markOf(term), suggestions: stored?.suggestions.length ?? 0 },
-    stored: term.kind === 'suggestion' ? stored?.blocks : undefined,
+    stored: term.kind === 'glossary' ? undefined : stored?.blocks,
     byline: reading ? { reading: true } : shownByline(term, now, repository),
     ignored: term.ignored,
     details: reading ? undefined : detailsOf(term, pull, now, repository, work),
@@ -344,7 +346,7 @@ export function shownOf(
 
 /** The tag of `term` for what the pull request does to it, if it does anything. */
 function markOf({ kind }: ShownTerm): TermMark | undefined {
-  return kind === 'waiting' || kind === 'suggestion' ? kind : undefined;
+  return kind === 'waiting' || kind === 'late' || kind === 'suggestion' ? kind : undefined;
 }
 
 /** Whose definition of `term` shows, as the document draws it. */
@@ -359,7 +361,8 @@ function shownByline(
   now: number,
   repository: RepoName | undefined,
 ): TermBylineShown {
-  if (term.byline) return bylineFacts(term.byline, now, repository);
+  // One that didn't join says who its own definition is by, whoever the repository's is.
+  if (term.byline && term.kind !== 'late') return bylineFacts(term.byline, now, repository);
   // Only a person adds one, in Lo: who, and when.
   if (term.waiting) {
     const { by, at } = term.waiting;
@@ -370,9 +373,10 @@ function shownByline(
 
 /**
  * What the row of `term` shows expanded, besides who it's by: for one that waits, when it joins the
- * glossary, as `pull` merges, and its other names; for one only the overview defines, that it can
- * be added to the glossary; and for one the repo's definitions hold, its other names, its
- * suggestions, oldest first, and its earlier definitions, newest first, each with who it's by.
+ * glossary, as `pull` merges, or that it didn't, and its other names; for one the glossary doesn't
+ * have, nor will by itself, that it can be added; and for one the repo's definitions hold, its other
+ * names, its suggestions, oldest first, and its earlier definitions, newest first, each with who
+ * it's by.
  */
 function detailsOf(
   term: ShownTerm,
@@ -382,10 +386,11 @@ function detailsOf(
   work: Working | undefined,
 ): TermShownDetails {
   const { stored, waiting } = term;
+  const adds = addsTerm(term);
   if (!stored) {
     return {
-      note: waiting && pull !== undefined ? joinsGlossary(pull) : undefined,
-      adds: term.kind === 'own',
+      note: noteOf(term, pull),
+      adds,
       aliases: waiting?.aliases ?? [],
       suggestions: [],
       capped: false,
@@ -399,6 +404,8 @@ function detailsOf(
     byline: bylineFacts(change, now, repository),
   }));
   return {
+    note: noteOf(term, pull),
+    adds,
     aliases,
     // The repo's definitions keep the newest first.
     suggestions: suggestions.toReversed().map((suggestion, at) => ({
@@ -415,6 +422,13 @@ function detailsOf(
     earlier,
     capped: changes.length >= STORE_LIMITS.changes,
   };
+}
+
+/** What the row of `term` says first, expanded: when it joins the glossary, or that it didn't. */
+function noteOf({ kind }: ShownTerm, pull: number | undefined): string | undefined {
+  if (pull === undefined) return undefined;
+  if (kind === 'waiting') return joinsGlossary(pull);
+  return kind === 'late' ? didntJoin(pull) : undefined;
 }
 
 /** Who wrote a definition, as its byline says it: "ravi-k · agent-written · #264 · 3 d ago". */
@@ -448,7 +462,8 @@ function openPull(repository: RepoName, number: number): void {
  * terms that wait for it: what it suggests and what waits, what it suggested and what joined once
  * merged, and "Go to glossary": the overview's Glossary section (`section`), or with none, as once
  * its terms that waited have joined, the glossary's tab. It comes and goes as the repo's definitions
- * change. A stack's overview follows them as they are now, as an open pull request's does.
+ * change. A stack's overview, which no merge is the whole of, follows them as an open pull request's
+ * does, but for what didn't join as the layer on screen merged.
  */
 export function DefinitionsLine({
   definitions,
@@ -459,7 +474,8 @@ export function DefinitionsLine({
 }) {
   // Until GitHub has said what state the pull request is in, it's taken as open.
   const { subject } = definitions ?? {};
-  const state = subject?.kind === 'stack' ? 'open' : (subject?.state ?? 'open');
+  const known = subject?.state ?? 'open';
+  const state = subject?.kind === 'stack' && known !== 'merged' ? 'open' : known;
   const fact = definitions && definitionsLine(definitions, state);
   return (
     <Collapse open={fact !== undefined}>
@@ -498,10 +514,11 @@ function useReadAgain(tab: string): ProblemAction {
 }
 
 /**
- * Why the repo's definitions can't be used, under the Glossary heading: the cause, and that each
- * definition shown is the overview's own. Try again reads them again where that could help.
+ * Why the repo's definitions can't be used, under the Glossary heading: the cause, that each
+ * definition shown is the overview's own, and, where terms may wait for the pull request, `waits`,
+ * that those aren't shown. Try again reads them again where that could help.
  */
-function StoreNote({ tab, why }: { tab: string; why: StoreFailure }) {
+function StoreNote({ tab, why, waits }: { tab: string; why: StoreFailure; waits: boolean }) {
   const tryAgain = useReadAgain(tab);
   if (why.kind === 'problem') {
     const { problem } = why;
@@ -514,7 +531,7 @@ function StoreNote({ tab, why }: { tab: string; why: StoreFailure }) {
         layout="inline"
         tone="warn"
         title={STORE_TITLE}
-        reason={<Reason cause={problemReason(problem).cause} />}
+        reason={<Reason cause={problemReason(problem).cause} waits={waits} />}
         action={storeAction(why, tryAgain)}
         details={details === '' ? undefined : details}
       />
@@ -526,21 +543,11 @@ function StoreNote({ tab, why }: { tab: string; why: StoreFailure }) {
       layout="inline"
       tone="warn"
       title={STORE_TITLE}
-      reason={<Reason cause={cause} />}
+      reason={<Reason cause={cause} waits={waits} />}
       action={storeAction(why, tryAgain)}
       details={details === undefined ? undefined : withoutBidi(details)}
     />
   );
-}
-
-/**
- * What the Glossary section of an open pull request's overview says last while the repo's
- * definitions can't be used, which hold what waits for its merge: that it isn't shown, and what to
- * do about it. Why is said at the section's top.
- */
-function WaitingNote({ tab, why }: { tab: string; why: StoreFailure }) {
-  const action = storeAction(why, useReadAgain(tab));
-  return <Problem layout="inline" tone="warn" title={WAITING_TITLE} action={action} />;
 }
 
 /** What to do about the repo's definitions not being read, `why`: none where `tryAgain` can't help. */
@@ -549,8 +556,11 @@ function storeAction(why: StoreFailure, tryAgain: ProblemAction): ProblemAction 
   return storeReason(why).again ? tryAgain : undefined;
 }
 
-/** The cause, a file's name in it as code, then that each definition is the overview's own. */
-function Reason({ cause }: { cause: string }) {
+/**
+ * The cause, a file's name in it as code, then that each definition is the overview's own, and with
+ * `waits`, that the terms that join at merge aren't shown.
+ */
+function Reason({ cause, waits }: { cause: string; waits: boolean }) {
   return (
     <>
       {cause !== '' && (
@@ -559,6 +569,7 @@ function Reason({ cause }: { cause: string }) {
         </>
       )}
       {OWN_DEFINITIONS}
+      {waits && ` ${WAITING_HIDDEN}`}
     </>
   );
 }

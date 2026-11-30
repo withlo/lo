@@ -1013,7 +1013,7 @@
    queued, when it should merge, and its end. The state takes a list's column of people, the times a
    list's column of times, and the end its `⋯`, or what's at work in its place, "Turning off…"
    beside its spinner at the widest, so a row never wraps or clips and nothing moves as it comes
-   and goes. Under 45rem, as in a window 720px wide, the state and the times keep to what they say,
+   and goes. Under 48rem, as in a window 720px wide, the state and the times keep to what they say,
    and the pull request has the rest. The table is the container (`@container`). */
 @utility queue-columns {
   display: grid;
@@ -1022,7 +1022,7 @@
     var(--lo-list-when-w) var(--lo-list-when-w) calc(var(--lo-sp-64) + var(--lo-sp-32));
   align-items: center;
   gap: var(--lo-sp-12);
-  @container (width < 45rem) {
+  @container (width < 48rem) {
     grid-template-columns:
       calc(var(--lo-sp-40) + var(--lo-sp-4)) minmax(0, 1fr) calc(var(--lo-sp-64) + var(--lo-sp-48))
       var(--lo-sp-64) calc(var(--lo-sp-64) + var(--lo-sp-24))

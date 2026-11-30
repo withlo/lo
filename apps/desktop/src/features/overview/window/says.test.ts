@@ -9,6 +9,7 @@ import {
   authorOf,
   copyLabel,
   definitionsLine,
+  didntJoin,
   findingPlace,
   GLOSSARY_READING,
   invalidSummary,
@@ -17,11 +18,13 @@ import {
   NEWER_REASON,
   NO_GLOSSARY,
   NOTHING_ON_TERM,
+  OWN_DEFINITIONS,
   problemReason,
   shortId,
   sizeRows,
   storeReason,
   tooLargeWords,
+  WAITING_HIDDEN,
   writtenText,
   type LineCounts,
 } from './says.ts';
@@ -259,6 +262,11 @@ describe('repo definitions that can’t be used', () => {
     });
   });
 
+  it('says whose the definitions are then, and that those that join at merge aren’t shown', () => {
+    expect(OWN_DEFINITIONS).toBe('These definitions are this overview’s own.');
+    expect(WAITING_HIDDEN).toBe('Terms that join at merge aren’t shown.');
+  });
+
   it('says one a newer Lo wrote needs a newer version, as an overview does', () => {
     expect(
       storeReason({
@@ -282,11 +290,12 @@ describe('repo definitions that can’t be used', () => {
 });
 
 describe('why a term can’t offer what the repo’s glossary holds', () => {
-  it('says the glossary is being read or missing, and when one that waits joins it', () => {
+  it('says the glossary is being read or missing, and when one that waits joins it, or that it didn’t', () => {
     expect(GLOSSARY_READING).toBe('Reading glossary…');
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
     expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
     expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
+    expect(didntJoin(264)).toBe('Didn’t join the glossary when #264 merged');
     expect(alreadyIn('bucket')).toBe('“bucket” is already in the glossary.');
   });
 });

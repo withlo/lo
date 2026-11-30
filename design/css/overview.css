@@ -385,12 +385,11 @@
 /* --------------------------------------------------------------------------
    Glossary
    -------------------------------------------------------------------------- */
-/* Its rows are `TermRow`s, at reading measure: the terms that wait for the pull request and those it
-   suggests another definition of, then a hairline, then the rest. Why the repo's definitions can't be
-   used sits over them, and that what waits can't be shown, under them. */
+/* Its rows are `TermRow`s, at reading measure: the terms that wait for the pull request, those it
+   suggests another definition of and those that didn't join as it merged, then a hairline, then the
+   rest. Why the repo's definitions can't be used sits over them. */
 .lo-glossary { max-width: var(--lo-read-measure); }
 .lo-glossary__note { padding-bottom: 12px; }
-.lo-glossary__last { padding-top: 12px; }
 /* The first of the rest. Its hairline takes the place of the last marked row's own, a step stronger
    than the rows', so the two groups read apart in both themes. */
 .lo-glossary__rest { margin-top: -1px; border-top: 1px solid var(--lo-border-strong); }

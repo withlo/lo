@@ -1,18 +1,20 @@
 // Which definition an overview shows for each term and what it is there: the repository's for every
 // term they hold, the overview's own for one they don't and one it suggests another definition of,
-// what waits for the pull request over both, and the overview's own for everything while there are
-// none or Lo can't read them; and what the line at its top counts.
+// what waits for the pull request, or didn't join as it merged, over both, and the overview's own
+// for everything while there are none or Lo can't read them; and what the line at its top counts.
 
 import { definitionBlocks, parseArtifact, type ParsedArtifact } from '@lo/artifact';
 import { describe, expect, it } from 'vitest';
 
 import type { StoredTerm, WaitingTerm } from '../jobs.ts';
 import {
+  addsTerm,
   definitionsOf,
   glossaryOf,
   ignoredBy,
   namesOf,
   sameDefinition,
+  waitingFor,
   type Subject,
 } from './definitions.ts';
 import type { RepoTerms, Terms } from './terms.ts';
@@ -326,14 +328,54 @@ describe('what waits for the pull request', () => {
     }
   });
 
-  it('waits for nothing on one merged, closed or not known yet, which counts what’s still left, merged', () => {
+  it('waits for nothing on one closed or not known yet', () => {
     const terms = readWith({ 264: [bucket] });
-    for (const subject of [MERGED, CLOSED, { ...OPEN, state: undefined }]) {
+    const closed: Subject = { ...STACK, state: 'closed' };
+    for (const subject of [CLOSED, closed, { ...OPEN, state: undefined }]) {
       const definitions = shown(parsed, terms, subject);
       expect(definitions.of('bucket')?.kind).toBe('own');
       expect(definitions.waiting).toEqual([]);
-      expect(definitions.waits).toBe(subject === MERGED ? 1 : 0);
+      expect(definitions.waits).toBe(0);
     }
+  });
+
+  it('shows what didn’t join as it merged, first in the list, by any of its names, and counts it', () => {
+    const list = overviewOf('- **Bucket**: The tokens a tenant holds.', '- **Alpha**: A.');
+    const terms = readWith({ 264: [bucket], 265: [waits('Lease', 'How long.')] });
+    for (const subject of [MERGED, { ...STACK, state: 'merged' as const }]) {
+      const definitions = shown(list, terms, subject);
+      expect(definitions.of('token pool')).toMatchObject({
+        kind: 'late',
+        waiting: { by: { login: 'elle-kzn' } },
+        stored: undefined,
+      });
+      expect(textOf(definitions, 'bucket')).toContain('A pool of tokens.');
+      expect(definitions.marked.map(({ name }) => name)).toEqual(['Bucket']);
+      expect(addsTerm(definitions.of('bucket')!)).toBe(true);
+      expect(definitions.of('lease')).toBeUndefined();
+      expect([definitions.waits, definitions.waiting]).toEqual([1, [bucket]]);
+    }
+  });
+
+  it('shows one that didn’t join over the definition they have by then, and nothing of the same one', () => {
+    const own = overviewOf('- **Bucket** (changed): The tokens a tenant holds.');
+    const lease = waits('Lease', 'How long.');
+    const held = [stored('Bucket', 'The tokens.'), stored('Lease', 'How  long.')];
+    const terms = readWith({ 264: [bucket, lease] }, ...held);
+    const definitions = shown(own, terms, MERGED);
+    expect(definitions.of('bucket')).toMatchObject({
+      kind: 'late',
+      stored: { definition: 'The tokens.' },
+    });
+    expect(textOf(definitions, 'bucket')).toContain('A pool of tokens.');
+    // The glossary has it: there's nothing to add.
+    expect(addsTerm(definitions.of('bucket')!)).toBe(false);
+    expect(definitions.of('lease')?.kind).toBe('glossary');
+    expect([definitions.waits, definitions.suggests]).toEqual([1, 0]);
+    // The same list for the same definitions, and theirs where it's all of it.
+    expect(waitingFor(terms, MERGED)).toBe(definitions.waiting);
+    const alone = readWith({ 264: [bucket] });
+    expect(waitingFor(alone, MERGED)).toBe(waitingFor(alone, OPEN));
   });
 
   it('is a suggestion where they hold another definition by then, and nothing where it’s the same', () => {

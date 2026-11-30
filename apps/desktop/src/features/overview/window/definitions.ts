@@ -1,12 +1,13 @@
 // Which definition an overview shows for each term: the repository's, from its definitions, for
 // every term they hold; the one that waits for the pull request to merge, which people added from
-// it; the overview's own for a term neither holds, and for one it suggests another definition of,
-// which shows over the repository's; and the overview's own for every term while the repository has
-// none, or Lo can't read them. While the pull request is open, what it suggests follows the
-// repository's definitions as they are now; once it has merged, the suggestions they still hold. A
-// term the reader ignores, by its name or an alias, is still listed, and still counts, but is drawn
-// as plain text. A plain function of the overview, the definitions, the pull request and the terms
-// ignored, tested alone; the views draw what it says.
+// it, or that still does once it has merged, as it didn't join them; the overview's own for a term
+// neither holds, and for one it suggests another definition of, which shows over the repository's;
+// and the overview's own for every term while the repository has none, or Lo can't read them. While
+// the pull request is open, what it suggests follows the repository's definitions as they are now;
+// once it has merged, the suggestions they still hold. A term the reader ignores, by its name or an
+// alias, is still listed, and still counts, but is drawn as plain text. A plain function of the
+// overview, the definitions, the pull request and the terms ignored, tested alone; the views draw
+// what it says.
 
 import {
   STORE_LIMITS,
@@ -37,11 +38,13 @@ export interface TermByline {
  * - `glossary`: the repository's definitions hold it;
  * - `own`: only the overview defines it;
  * - `waiting`: people added it from the pull request, for when it merges;
+ * - `late`: people added it from the pull request, which merged without it joining the repository's
+ *   definitions as they wrote it: they don't hold it, or hold another definition of it;
  * - `suggestion`: the repository's definitions hold it, and the overview, or who added it from the
  *   pull request, defines it another way, which becomes a suggestion as the pull request merges;
  *   and one the overview marks so, while they're still being read.
  */
-export type TermKind = 'glossary' | 'own' | 'waiting' | 'suggestion';
+export type TermKind = 'glossary' | 'own' | 'waiting' | 'late' | 'suggestion';
 
 /**
  * What an overview shows for a term:
@@ -51,8 +54,9 @@ export type TermKind = 'glossary' | 'own' | 'waiting' | 'suggestion';
  * - `kind`: what it is there;
  * - `blocks`: the definition that shows, to draw;
  * - `stored`: the repository's entry for it, when they hold it, under its name or an alias: who
- *   wrote it, its suggestions and earlier definitions. A suggestion shows its definition too;
- * - `waiting`: the entry that waits for the pull request, whose definition shows;
+ *   wrote it, its suggestions and earlier definitions. A suggestion shows its definition too, and
+ *   so does one that's `late`;
+ * - `waiting`: the entry that waits for the pull request, merged or not, whose definition shows;
  * - `byline`: who wrote the repository's definition of it, where that shows;
  * - `own`: the overview's own entry, when its glossary defines it;
  * - `ignored`: the reader ignores it, by any name it goes by (`namesOf`): it's plain text.
@@ -107,12 +111,13 @@ export function ignoredBy(keys: ReadonlySet<string>, names: TermNames): boolean 
  *
  * - `of`: what it shows for the term `key` names, a term in its text or its glossary, or nothing
  *   when neither the overview nor the repository's definitions define it, so it's plain text;
- * - `marked`: the terms of its glossary it suggests another definition of, and those that wait, by
- *   name, and `rest`, the others, by name, as its Glossary section lists them;
+ * - `marked`: the terms of its glossary it suggests another definition of, and those that wait, or
+ *   didn't join, by name, and `rest`, the others, by name, as its Glossary section lists them;
  * - `suggests`: how many definitions it suggests;
- * - `waits`: how many terms wait for the pull request: once it has merged, those that still do;
+ * - `waits`: how many terms wait for the pull request: once it has merged, those that didn't join;
  * - `joined`: how many that waited joined the repository's definitions as it merged;
- * - `waiting`: the terms that wait for the pull request while it's open;
+ * - `waiting`: the terms that wait for the pull request, or didn't join as it merged
+ *   ({@link waitingFor});
  * - `terms`: the repository's definitions, as far as the window knows: when they aren't `read`,
  *   every definition shown is the overview's own, and this says why;
  * - `subject`: what the overview is of;
@@ -148,22 +153,43 @@ const NONE: ReadonlySet<string> = new Set();
 /** Nothing that waits, the same list each time. */
 const NOTHING_WAITS: readonly WaitingTerm[] = [];
 
+/** Of each list of the terms that wait for a pull request, those that didn't join as it merged. */
+const late = new WeakMap<readonly WaitingTerm[], readonly WaitingTerm[]>();
+
+/** Of `waiting`, the terms that wait in `terms`, those they don't hold as they're written. */
+function notJoined(terms: Terms, waiting: readonly WaitingTerm[]): readonly WaitingTerm[] {
+  const kept = late.get(waiting);
+  if (kept) return kept;
+  const left = waiting.filter((each) => {
+    const held = storedTerm(terms, each.key);
+    return !held || !sameDefinition(each.definition, held.definition);
+  });
+  const list = left.length === waiting.length ? waiting : left;
+  late.set(waiting, list);
+  return list;
+}
+
 /**
- * The terms that wait for the pull request `subject` is of, of `terms`: none but while it's open.
- * The same list for as long as the definitions are the same.
+ * The terms that wait for the pull request `subject` is of, of `terms`: while it's open, and once
+ * it has merged, those that didn't join them as it did. None on one closed, or not known yet. The
+ * same list for as long as the definitions are the same.
  */
-export function waitingFor(terms: RepoTerms, subject: Subject): readonly WaitingTerm[] {
-  if (terms.kind !== 'read' || subject.state === undefined || !isOpen(subject.state)) {
-    return NOTHING_WAITS;
-  }
-  return terms.terms.waiting.get(subject.number) ?? NOTHING_WAITS;
+export function waitingFor(
+  terms: RepoTerms,
+  subject: Pick<Subject, 'number' | 'state'>,
+): readonly WaitingTerm[] {
+  const { number, state } = subject;
+  if (terms.kind !== 'read' || state === undefined || state === 'closed') return NOTHING_WAITS;
+  const waiting = terms.terms.waiting.get(number) ?? NOTHING_WAITS;
+  return state === 'merged' ? notJoined(terms.terms, waiting) : waiting;
 }
 
 /**
  * The definitions an overview shows: its glossary's items, `glossary`, as its tree holds them, with
  * `entries`, the same as written, which the repository's definitions are compared with; the
- * repository's definitions, `terms`; what the overview is of, `subject`; and the terms the reader
- * ignores, `ignored`, by the keys (`entryKey`) of the entries of the list that applies in its repo.
+ * repository's definitions, `terms`; what the overview is of, `subject`; the terms the reader
+ * ignores, `ignored`, by the keys (`entryKey`) of the entries of the list that applies in its repo;
+ * and those that wait for the pull request, `waits`, as the overview shows them.
  */
 export function definitionsOf(
   glossary: readonly Definition[],
@@ -171,11 +197,12 @@ export function definitionsOf(
   terms: RepoTerms,
   subject: Subject,
   ignored: ReadonlySet<string> = NONE,
+  waits: readonly WaitingTerm[] = waitingFor(terms, subject),
 ): Definitions {
   const store = terms.kind === 'read' ? terms.terms : undefined;
+  const merged = subject.state === 'merged';
   const written = new Map<string, GlossaryEntry>();
   for (const entry of entries) if (!written.has(entry.key)) written.set(entry.key, entry);
-  const waits = waitingFor(terms, subject);
   const waitingBy = new Map<string, WaitingTerm>();
   for (const each of waits) {
     // By the name of the term the definitions hold it as by now, too, where they do.
@@ -207,11 +234,11 @@ export function definitionsOf(
       ignored: ignoredBy(ignored, namesOf({ key, name, stored, waiting: held })),
     });
     // What people added from the pull request wins over the overview's own definition of it.
-    if (waiting && !stored) return of('waiting', waiting.blocks, waiting);
+    if (waiting && !stored) return of(merged ? 'late' : 'waiting', waiting.blocks, waiting);
     if (stored) {
       // Added elsewhere meanwhile: as the pull request merges, it's only suggested, or nothing.
       if (waiting && !sameDefinition(waiting.definition, stored.definition)) {
-        return of('suggestion', waiting.blocks, waiting);
+        return of(merged ? 'late' : 'suggestion', waiting.blocks, waiting);
       }
       return own && suggests(own, written.get(key), stored, subject)
         ? of('suggestion', own.children)
@@ -252,10 +279,9 @@ export function definitionsOf(
     marked,
     rest,
     suggests: counted(marked, 'suggestion'),
-    waits:
-      subject.kind === 'pull' && subject.state === 'merged'
-        ? (store?.waiting.get(subject.number)?.length ?? 0)
-        : waits.filter((each) => store && !storedTerm(store, each.key)).length,
+    waits: merged
+      ? waits.length
+      : waits.filter((each) => store && !storedTerm(store, each.key)).length,
     joined: store && subject.kind === 'pull' ? joinedBy(store, subject) : 0,
     waiting: waits,
     terms,
@@ -265,7 +291,26 @@ export function definitionsOf(
 
 /** Whether a term's row goes first in the overview's Glossary section, tagged. */
 export function isMarked(term: Pick<ShownTerm, 'kind'>): boolean {
-  return term.kind === 'waiting' || term.kind === 'suggestion';
+  switch (term.kind) {
+    case 'waiting':
+    case 'late':
+    case 'suggestion':
+      return true;
+    case 'glossary':
+    case 'own':
+      return false;
+    default:
+      term.kind satisfies never;
+      return false;
+  }
+}
+
+/**
+ * Whether `term` is one the repository's definitions don't hold, nor will by themselves: one only
+ * the overview defines, or that didn't join as the pull request merged.
+ */
+export function addsTerm(term: Pick<ShownTerm, 'kind' | 'stored'>): boolean {
+  return term.kind === 'own' || (term.kind === 'late' && term.stored === undefined);
 }
 
 /**

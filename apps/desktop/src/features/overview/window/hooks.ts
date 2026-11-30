@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { layerOf, type PullState } from '../../tab/contract.ts';
 import { pullOf, usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
+import type { WaitingTerm } from '../jobs.ts';
 import {
   definitionsOf,
   glossaryOf,
@@ -12,13 +13,18 @@ import {
   type Subject,
 } from './definitions.ts';
 import { standingOf, type Standing } from './facts.ts';
+import { seenIn } from './follow.ts';
 import { ignoredKeys, ignoring, useIgnoredKeys } from './ignored.ts';
+import { useLate } from './late.ts';
 import { repoOf } from './sections.ts';
 import { stackChecked, stackStates, subjects, withLayersShown, type Showing } from './stack.ts';
 import { standingNow } from './standing.ts';
 import { checked, states } from './store.ts';
 import { isOffline, terms, type RepoTerms } from './terms.ts';
 import { withWaitingShown } from './waiting.ts';
+
+/** No terms that wait, the same list each time. */
+const NONE: readonly WaitingTerm[] = [];
 
 /** What tab `tab`'s overview is now, from what main said and what the check found. */
 export function useStanding(tab: string): Standing {
@@ -56,7 +62,8 @@ export function useOffline(tab: string): boolean {
 
 /**
  * What the overview tab `tab`'s Overview shows is now, its own or its stack's, with the terms that
- * wait for the pull request on screen in its Glossary section.
+ * wait for the pull request on screen, or didn't join as it merged, in its Glossary section: those
+ * that come once it's seen, as `useLate` says.
  */
 export function useShownStanding(tab: PullTab, showing: Showing): Standing {
   const own = useStanding(tab.id);
@@ -65,10 +72,14 @@ export function useShownStanding(tab: PullTab, showing: Showing): Standing {
   const read = useTerms(tab.id);
   const state = usePull(tab.id)?.header?.state;
   const number = layerOf(tab);
-  return useMemo(
-    () => withWaitingShown(standing, waitingFor(read, { kind: 'pull', number, state })),
-    [standing, read, number, state],
+  const { id } = tab;
+  const waiting = useLate(
+    `${id} ${number}`,
+    waitingFor(read, { number, state }),
+    state === 'merged',
+    () => seenIn(id),
   );
+  return useMemo(() => withWaitingShown(standing, waiting), [standing, waiting]);
 }
 
 /**
@@ -84,12 +95,13 @@ export function useDefinitions(tab: PullTab, standing: Standing): Definitions | 
   const blocks = shown?.parsed.tree.blocks;
   const entries = shown?.parsed.glossary;
   const pr = shown?.header.pr;
+  const waiting = shown?.waiting;
   const layer = layerOf(tab);
   return useMemo(() => {
     if (!blocks || !entries) return undefined;
     const subject = subjectOf(pr, layer, state);
-    return definitionsOf(glossaryOf(blocks), entries, read, subject, ignored);
-  }, [blocks, entries, pr, layer, state, read, ignored]);
+    return definitionsOf(glossaryOf(blocks), entries, read, subject, ignored, waiting ?? NONE);
+  }, [blocks, entries, pr, layer, state, read, ignored, waiting]);
 }
 
 /**
@@ -100,13 +112,14 @@ export function definitionsNow(tab: PullTab): Definitions | undefined {
   const standing = standingNow(tab);
   if (standing.kind !== 'shown') return undefined;
   const ignored = ignoredKeys(ignoring.shownNow(), repoOf(tab));
-  const { parsed, header } = standing;
+  const { parsed, header, waiting } = standing;
   return definitionsOf(
     glossaryOf(parsed.tree.blocks),
     parsed.glossary,
     terms.get(tab.id),
     subjectOf(header.pr, layerOf(tab), pullOf(tab.id)?.header?.state),
     ignored,
+    waiting ?? NONE,
   );
 }
 

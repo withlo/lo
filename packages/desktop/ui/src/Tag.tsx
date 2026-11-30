@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 import type { ReactNode } from 'react';
 
 const tag = cva(
-  'inline-flex flex-none items-center gap-2 rounded-xs border px-6 whitespace-nowrap text-micro',
+  'inline-flex flex-none items-center gap-4 rounded-xs border px-6 whitespace-nowrap text-micro',
   {
     variants: {
       tone: {

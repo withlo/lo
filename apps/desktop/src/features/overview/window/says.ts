@@ -238,8 +238,8 @@ export const STORE_TITLE = 'Can’t read the repo’s glossary';
 /** What the note says last: each definition shown is the overview's own. */
 export const OWN_DEFINITIONS = 'These definitions are this overview’s own.';
 
-/** The title of the Glossary section's last note, when the terms that wait can't be read. */
-export const WAITING_TITLE = 'Can’t show terms that join at merge';
+/** What it says after that on an open pull request, whose terms that wait can't be read either. */
+export const WAITING_HIDDEN = 'Terms that join at merge aren’t shown.';
 
 /**
  * Why what a term offers from the repo's glossary can't be had for it: they're still being read, or
@@ -255,6 +255,11 @@ export const NOTHING_ON_TERM = 'Nothing to open on a term';
 /** What a term that waits for pull request `number` says of it. */
 export function joinsGlossary(number: number): string {
   return `Joins the glossary when #${number} merges`;
+}
+
+/** What a term that still waits for pull request `number` says of it, once that has merged. */
+export function didntJoin(number: number): string {
+  return `Didn’t join the glossary when #${number} merged`;
 }
 
 /** The note on a new term's name, `name`, that the glossary has. */

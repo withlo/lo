@@ -644,17 +644,21 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 - **Whose definition.** The repo's, for every term its definitions hold, by any of the names they
   give it. Else the overview's own, and while Lo has none or can't read them, that for every term.
 - **What's underlined.** The terms the overview links to, and those Lo finds in its text as it's
-  drawn: the repo's, and those that wait for the PR. Lo looks for whole words, in any case, by a
-  term or its other forms, the longest first, and underlines the first mention in each section, but
-  not where the overview links the term. It doesn't look in code, links, headings, figures or a
-  table's head. Both look the same, and `⏎` goes to the term's row in the overview's glossary, or
-  with none there, in the repo's. Nothing Lo finds is stored.
+  drawn: the repo's, those that wait for the PR, and those that didn't join as it merged. Lo looks
+  for whole words, in any case, by a term or its other forms, the longest first, and underlines the
+  first mention in each section, but not where the overview links the term. It doesn't look in code,
+  links, headings, figures or a table's head. Both look the same, and `⏎` goes to the term's row in
+  the overview's glossary, or with none there, in the repo's. Nothing Lo finds is stored.
 - **Terms that wait for a PR.** Someone can add a term from a PR, to join the repo's definitions as
   it merges. Until then everyone who reads the PR in Lo sees it: underlined, and with the glossary's
   terms, under the tag "Joins at merge". It wins over the overview's own definition of the term. In
-  a stack, the layer on screen's show. A closed PR shows none, and nothing waits on a merged one.
-  Where the workflow didn't move them as the PR merged, the line at the overview's top counts those
-  that haven't joined yet.
+  a stack, the layer on screen's show. A closed PR shows none.
+- **Terms that didn't join.** Where the workflow didn't move them as the PR merged, a merged PR
+  still shows those that waited, under the tag "Not joined yet", and the line at the overview's top
+  counts them. Whoever can push adds one now ("Add to glossary…"), as it is or edited. Where the
+  repo has the term by then, with another definition, that shows under it, and it's edited; with the
+  same one, there's nothing left to join. Those that come while the overview is on screen wait for
+  the reader's next key, click or scroll, so nothing on it moves by itself.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or

@@ -129,11 +129,15 @@ const READ: RepoTerms = {
 };
 
 /** The names Lo finds in the text of an overview of #264 in `state`, with {@link READ}. */
-const namesOf = (state: 'open' | 'merged') =>
+const namesOf = (state: 'open' | 'merged' | 'closed') =>
   namesIn(definitionsOf([], [], READ, { kind: 'pull', number: 264, state }));
 
 /** The keys of the terms found in an overview whose body is `body`, with `terms`. */
-const found = (body: string, terms: RepoTerms = READ, state: 'open' | 'merged' = 'open') => {
+const found = (
+  body: string,
+  terms: RepoTerms = READ,
+  state: 'open' | 'merged' | 'closed' = 'open',
+) => {
   const { tree, glossary } = overviewOf(body);
   const subject = { kind: 'pull', number: 264, state } as const;
   const names = namesIn(definitionsOf(glossaryOf(tree.blocks), glossary, terms, subject));
@@ -142,16 +146,20 @@ const found = (body: string, terms: RepoTerms = READ, state: 'open' | 'merged' =
 };
 
 describe('the names Lo finds in the text', () => {
-  it('are the repo’s terms’ and those that wait for this pull request, by each of their names', () => {
+  it('are the repo’s terms’ and those that wait for this pull request, or didn’t join, by each of their names', () => {
     expect(found('## One\n\nTwo leases of a token bucket.')).toEqual(['lease', 'bucket']);
-    expect(found('## One\n\nTwo leases of a token bucket.', READ, 'merged')).toEqual(['bucket']);
+    const merged = found('## One\n\nTwo leases of a token bucket.', READ, 'merged');
+    expect(merged).toEqual(['lease', 'bucket']);
+    expect(found('## One\n\nTwo leases of a token bucket.', READ, 'closed')).toEqual(['bucket']);
     expect(found('## One\n\nA bucket.', { kind: 'reading' })).toBeUndefined();
   });
 
   it('are made once for the definitions, and for what waits in them', () => {
     expect(namesOf('open')).toBe(namesOf('open'));
-    expect(namesOf('merged')).toBe(namesOf('merged'));
-    expect(namesOf('open')).not.toBe(namesOf('merged'));
+    // As it merges, what waited is the same.
+    expect(namesOf('merged')).toBe(namesOf('open'));
+    expect(namesOf('closed')).toBe(namesOf('closed'));
+    expect(namesOf('open')).not.toBe(namesOf('closed'));
   });
 
   it('name the row the overview’s glossary has for the term by another of its names', () => {

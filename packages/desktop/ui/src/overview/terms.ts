@@ -63,17 +63,17 @@ const COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 export interface TermShown {
   /**
    * Whose definition shows: the repo's (`store`) or the one that waits for the pull request to
-   * merge (`waiting`), which its card shows whole, or the overview's own (`overview`), which its
-   * card shows the first paragraph of.
+   * merge, or still does, merged (`waiting`), which its card shows whole, or the overview's own
+   * (`overview`), which its card shows the first paragraph of.
    */
   readonly source: 'store' | 'overview' | 'waiting';
   /** Its name: as the overview's glossary writes it, else as the repo's definitions do. */
   readonly name: string;
   /** The definition that shows. */
   readonly blocks: readonly OverviewBlock[];
-  /** Its tags: Suggestion or Joins at merge, and the suggestions waiting on it. */
+  /** Its tags: Suggestion, Joins at merge or Not joined yet, and the suggestions waiting on it. */
   readonly marks: TermMarks;
-  /** On a Suggestion, the glossary's own definition. */
+  /** On a Suggestion, or one not joined, the glossary's own definition. */
   readonly stored?: readonly OverviewBlock[] | undefined;
   /** Who the definition is by, or that the repo's definitions are still being read. */
   readonly byline?: TermBylineShown | undefined;
@@ -104,9 +104,9 @@ export interface TermShownDefinition {
 
 /** What a term's row holds expanded, as `TermRow`'s `details` draws. */
 export interface TermShownDetails {
-  /** What's said first, of a term that waits: when it joins the glossary. */
+  /** What's said first, of a term that waits: when it joins the glossary, or that it didn't. */
   readonly note?: string | undefined;
-  /** Only the overview defines it, so its row offers to add it to the glossary. */
+  /** The glossary doesn't have it, nor will by itself, so its row offers to add it. */
   readonly adds?: boolean | undefined;
   /** The other names it goes by. */
   readonly aliases: readonly string[];
@@ -133,8 +133,8 @@ export interface TermCommands {
    */
   readonly inGlossary?: string | undefined;
   /**
-   * Edit term, which adds a term only the overview defines to the glossary: "Add to glossary…" in
-   * its row, expanded.
+   * Edit term, which adds a term the glossary doesn't have to it: "Add to glossary…" in its row,
+   * expanded.
    */
   readonly edit?: string | undefined;
   /** Accept suggestion and Dismiss suggestion: a suggestion's own buttons, in its term's row. */
@@ -171,8 +171,8 @@ export interface OverviewTerms {
   of(key: string): TermShown | undefined;
   /**
    * The names Lo finds in the overview's text, each drawn as a term, as the writer's links are: the
-   * repo's definitions', and those that wait for the pull request. The same object for as long as
-   * they are.
+   * repo's definitions', and those that wait for the pull request, or didn't join as it merged. The
+   * same object for as long as they are.
    */
   readonly names?: TermNames | undefined;
   /**
@@ -180,8 +180,6 @@ export interface OverviewTerms {
    * definitions can't be used, so each definition is the overview's own.
    */
   readonly note?: ReactNode;
-  /** What it says after them: that those that wait for the pull request can't be shown. */
-  readonly waitingNote?: ReactNode;
   /** The terms' menu. Without it, a term has none, and its card and row no `⋯`. */
   readonly menu?: TermMenu | undefined;
   /**

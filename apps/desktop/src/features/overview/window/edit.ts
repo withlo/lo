@@ -1,12 +1,12 @@
 // Edit term in the window, and Add to glossary, which is the same dialog for a term the glossary
-// doesn't have: its state, one at a time, for a term of the definitions of a pull request's tab's
-// repository, or a glossary's tab's; whether a new term, or one that waits, joins as the pull request
-// merges or now; the draft of each term, kept until the window closes; what the edit being written
-// reads as, from the background process; the notes that dim Save, and why it's dimmed without one;
-// and saving, as main writes it, with what came of it: saved, which closes the dialog; the term
-// changed since it opened, or added by someone else, which goes back to asking with theirs, for
-// "Save mine"; failed, with why; or not known, which "Check again" settles by reading the store,
-// sending nothing.
+// doesn't have, a new one or one that didn't join as its pull request merged: its state, one at a
+// time, for a term of the definitions of a pull request's tab's repository, or a glossary's tab's;
+// whether a new term, or one that waits, joins as the pull request merges or now; the draft of each
+// term, kept until the window closes; what the edit being written reads as, from the background
+// process; the notes that dim Save, and why it's dimmed without one; and saving, as main writes it,
+// with what came of it: saved, which closes the dialog; the term changed since it opened, or added
+// by someone else, which goes back to asking with theirs, for "Save mine"; failed, with why; or not
+// known, which "Check again" settles by reading the store, sending nothing.
 
 import { LIMITS, STORE_LIMITS } from '@lo/artifact';
 import { ago, land, type DialogState } from '@lo/ui';
@@ -15,8 +15,8 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
-import { layerOf } from '../../tab/contract.ts';
-import { pullOf, sendsOff, type PullTab } from '../../tab/window/shared.ts';
+import { layerOf, type PullState } from '../../tab/contract.ts';
+import { pullOf, sendsOff, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
 import type { DraftRead, StoredTerm, WaitingTerm } from '../jobs.ts';
 import { isOpen, waitingFor } from './definitions.ts';
@@ -49,7 +49,7 @@ import { workingOn } from './working.ts';
 /** The most characters a definition is written in: a sentence or two. */
 export const DEFINITION_LIMIT = 400;
 
-/** What the dialog says of itself, for a term the glossary has, or that waits, and for a new one. */
+/** What the dialog says of itself, for a term the glossary has, or that waits, and for one it adds. */
 interface DialogWords {
   readonly title: string;
   /** The main button, and what it says at work. */
@@ -76,9 +76,17 @@ const ADD_WORDS: DialogWords = {
   unconfirmed: 'Add not confirmed',
 };
 
+/**
+ * Whether the dialog, open as it is, adds its term to the glossary: a new one, or one that didn't
+ * join as its pull request merged.
+ */
+function isAdding({ held }: Pick<EditOpen, 'held'>): boolean {
+  return held === 'none' || held === 'late';
+}
+
 /** What the dialog says of itself, open as it is. */
 export function wordsOf(open: Pick<EditOpen, 'held'>): DialogWords {
-  return open.held === 'none' ? ADD_WORDS : EDIT_WORDS;
+  return isAdding(open) ? ADD_WORDS : EDIT_WORDS;
 }
 
 /**
@@ -147,9 +155,10 @@ export interface EditOpen {
   readonly draft: string;
   /**
    * Where the term was as the dialog opened, or as a conflict found it: the glossary holds it; it
-   * waits for pull request `pull`; or neither, when this adds it.
+   * waits for pull request `pull`, which is open, or that merged without it joining (`late`), when
+   * this adds it; or neither, when this adds it too.
    */
-  readonly held: 'glossary' | 'waiting' | 'none';
+  readonly held: 'glossary' | 'waiting' | 'late' | 'none';
   /** The term as written: only a new one's can be. */
   readonly term: string;
   /** The term as the edit started from it, or theirs after a conflict; none for one deleted. */
@@ -162,8 +171,8 @@ export interface EditOpen {
   /** The field focused as it opens: a new term's name, while it has none, else the definition. */
   readonly start: 'term' | 'definition';
   /**
-   * The pull request the term can wait for, the open one on screen as the dialog opened: none
-   * elsewhere, and what's added joins now.
+   * The pull request the term can wait for, the open one on screen as the dialog opened, or the
+   * merged one that it's `late` for: none elsewhere. What's added joins now but on an open one.
    */
   readonly pull: number | undefined;
   readonly when: JoinsWhen;
@@ -192,7 +201,7 @@ function writtenOf(open: TermText): string {
  * glossary: a new term's, or one that waits.
  */
 export function offeredPull(open: Pick<EditOpen, 'held' | 'pull'>): number | undefined {
-  return open.held === 'glossary' ? undefined : open.pull;
+  return open.held === 'glossary' || open.held === 'late' ? undefined : open.pull;
 }
 
 /** The key the term saves as: a new one's, as it's written. */
@@ -438,9 +447,9 @@ interface Editable extends Pick<EditOpen, 'repository' | 'held' | 'key' | 'base'
   readonly text: TermText;
 }
 
-/** A term held by the glossary, or one that waits, as Edit term opens on it. */
+/** A term held by the glossary, or one that waits, as Edit term opens on it, or adds it, `late`. */
 function heldAs(
-  held: 'glossary' | 'waiting',
+  held: 'glossary' | 'waiting' | 'late',
   term: Pick<StoredTerm | WaitingTerm, 'key' | 'term' | 'definition' | 'aliases'>,
   repository: RepoName,
 ): Editable {
@@ -455,11 +464,15 @@ function heldAs(
   };
 }
 
-/** The terms that wait for the pull request tab `tab` shows, while it's open. */
+/** The state of the pull request tab `tab` shows, if it shows one and knows it. */
+function stateIn(tab: TermsTab): PullState | undefined {
+  return tab.kind === 'pull' ? pullOf(tab.id)?.header?.state : undefined;
+}
+
+/** The terms that wait for the pull request tab `tab` shows, or that didn't join as it merged. */
 function waitingIn(tab: TermsTab): readonly WaitingTerm[] {
   if (tab.kind !== 'pull') return [];
-  const state = pullOf(tab.id)?.header?.state;
-  return waitingFor(terms.get(tab.id), { kind: 'pull', number: layerOf(tab), state });
+  return waitingFor(terms.get(tab.id), { number: layerOf(tab), state: stateIn(tab) });
 }
 
 /** The term of `list`, terms that wait, that goes by `key`, if one does. */
@@ -467,7 +480,10 @@ function waitingBy(list: readonly WaitingTerm[], key: string): WaitingTerm | und
   return list.find((each) => [each.key, ...each.aliases.map(nameKey)].includes(key));
 }
 
-/** Term `name` of tab `tab`, where the glossary holds it, or it waits for the pull request it shows. */
+/**
+ * Term `name` of tab `tab`, where the glossary holds it, or it waits for the pull request it shows,
+ * merged or not.
+ */
 function heldIn(tab: TermsTab, name: string): Editable | undefined {
   const known = terms.get(tab.id);
   if (known.kind !== 'read') return undefined;
@@ -475,13 +491,14 @@ function heldIn(tab: TermsTab, name: string): Editable | undefined {
   const stored = storedTerm(known.terms, key);
   if (stored) return heldAs('glossary', stored, known.repository);
   const waits = waitingBy(waitingIn(tab), key);
-  return waits && heldAs('waiting', waits, known.repository);
+  return waits && heldAs(stateIn(tab) === 'merged' ? 'late' : 'waiting', waits, known.repository);
 }
 
 /**
  * The term that waits for the pull request tab `tab` shows, that its overview shows as `name`, where
  * it can be changed now, and whether it's only suggested as that merges, as the glossary has it by
- * now; else why not, as {@link changeable} says. Nothing to say of a term that doesn't wait.
+ * now; else why not, as {@link changeable} says. Nothing to say of a term that doesn't wait, or whose
+ * pull request has merged.
  */
 export function waitingChangeable(
   tab: PullTab,
@@ -489,7 +506,7 @@ export function waitingChangeable(
 ): { held: WaitingTerm; waits: number; suggests: boolean; repository: RepoName } | string {
   const shown = definitionsNow(tab)?.of(nameKey(name));
   const repository = repositoryOf(tab);
-  if (!shown?.waiting || !repository) return '';
+  if (!shown?.waiting || shown.kind === 'late' || !repository) return '';
   return (
     readRefusal(tab) ??
     writeRefusal(tab) ?? {
@@ -501,9 +518,10 @@ export function waitingChangeable(
   );
 }
 
-/** Whether the term tab `tab`'s overview shows as `name` waits for the pull request it shows. */
+/** Whether the term tab `tab`'s overview shows as `name` waits for the pull request to merge. */
 export function waitsIn(tab: PullTab, name: string): boolean {
-  return definitionsNow(tab)?.of(nameKey(name))?.waiting !== undefined;
+  const shown = definitionsNow(tab)?.of(nameKey(name));
+  return shown?.waiting !== undefined && shown.kind !== 'late';
 }
 
 /** Tab `tab`'s repository, whose definitions are read, or which has none. */
@@ -514,9 +532,9 @@ function repositoryOf(tab: TermsTab): RepoName | undefined {
 
 /**
  * Term `name`, by any name it goes by, as Edit term opens on it in tab `tab`, a pull request's or a
- * glossary's: the glossary's; one that waits for the pull request; or, in its overview, one only
- * that defines, which Add to glossary… adds. Else why not, as a term's commands that write refuse.
- * Nothing to say of one that's none of these.
+ * glossary's: the glossary's; one that waits for the pull request, or didn't join as it merged,
+ * which Add to glossary… adds; or, in its overview, one only that defines, which it adds too. Else
+ * why not, as a term's commands that write refuse. Nothing to say of one that's none of these.
  */
 function editable(tab: TermsTab, name: string): Editable | string {
   const refused = readRefusal(tab);
@@ -545,7 +563,7 @@ function newTerm(repository: RepoName, term: string, definition = ''): Editable 
 
 /**
  * Why term `name`, by any name it goes by, can't be edited in tab `tab`, a pull request's or a
- * glossary's, or one only its overview defines added to the glossary, as `terms.edit` refuses: as
+ * glossary's, or one the glossary doesn't have added to it, as `terms.edit` refuses: as
  * {@link changeable} says, and while an edit of it is saving. True where it can.
  */
 export function editRefusal(tab: TermsTab, name: string): true | string {
@@ -554,9 +572,13 @@ export function editRefusal(tab: TermsTab, name: string): true | string {
   return savingNow(tab, found.key) ?? true;
 }
 
-/** Whether `i` adds term `name` to the glossary in tab `tab`, as only its overview defines it. */
+/**
+ * Whether `i` adds term `name` to the glossary in tab `tab`: only its overview defines it, or it
+ * didn't join as the pull request merged.
+ */
 export function adds(tab: TermsTab, name: string): boolean {
-  return heldIn(tab, name) === undefined && ownOf(tab, name) !== undefined;
+  const held = heldIn(tab, name);
+  return held ? isAdding(held) : ownOf(tab, name) !== undefined;
 }
 
 /**
@@ -614,7 +636,8 @@ function openOn(tab: TermsTab, found: Editable, now: number): void {
         aliases: draft.aliases,
       }
     : text;
-  const state = tab.kind === 'pull' ? pullOf(tab.id)?.header?.state : undefined;
+  const state = stateIn(tab);
+  const offers = held === 'late' || state === undefined || isOpen(state);
   sessions += 1;
   editStore.setState({
     open: {
@@ -629,8 +652,7 @@ function openOn(tab: TermsTab, found: Editable, now: number): void {
       base: draft && held !== 'none' ? draft.base : base,
       initial: text,
       start: held === 'none' && written.term === '' ? 'term' : 'definition',
-      pull:
-        tab.kind === 'pull' && (state === undefined || isOpen(state)) ? layerOf(tab) : undefined,
+      pull: tab.kind === 'pull' && offers ? layerOf(tab) : undefined,
       when: draft?.when ?? 'merge',
       tried: false,
       draftAt: draft && Math.min(draft.at, now),
@@ -744,6 +766,7 @@ function heldNow(open: EditOpen): StoredTerm | WaitingTerm | undefined {
     case 'glossary':
       return known?.terms.get(open.key);
     case 'waiting':
+    case 'late':
       return known?.waiting.get(open.pull ?? 0)?.find(({ key }) => key === open.key);
     case 'none':
       return undefined;
@@ -800,8 +823,8 @@ export function formsDiffer(term: Pick<TermNow, 'aliases'>, written: string): bo
 }
 
 /**
- * Whether the edit as written is the term as it started, nothing to save, or a new one as it opened,
- * with nothing typed.
+ * Whether the edit as written is the term as it started, nothing to save but where this adds it, or a
+ * new one as it opened, with nothing typed.
  */
 function unchanged(open: EditOpen): boolean {
   if (open.held === 'none') return writtenOf(open) === writtenOf(open.initial);
@@ -969,9 +992,9 @@ export function editNotes(
       }
     }
   }
-  if (read.aliases.some(({ plain }) => !plain)) {
-    add('aliases', 'Another form has an invisible character');
-  }
+  // Named as it's seen, so it can be found among them.
+  const hidden = read.aliases.filter(({ plain }) => !plain).map(({ name }) => withoutBidi(name));
+  for (const name of new Set(hidden)) add('aliases', `“${name}” has an invisible character`);
   for (const alias of read.aliases) {
     const owner = ownerOf(alias.key);
     if (owner !== undefined && owner !== own) add('aliases', `“${alias.name}” is another term`);
@@ -998,32 +1021,45 @@ interface Wrong {
   readonly reason: string;
 }
 
+/** The notes of the fields with nothing written where something must be. */
+function lackedIn(open: TermText): EditNote[] {
+  const notes: EditNote[] = [];
+  if (asName(open.term) === '') notes.push({ about: 'term', text: 'Enter a term' });
+  if (open.definition.trim() === '') {
+    notes.push({ about: 'definition', text: 'Enter a definition' });
+  }
+  return notes;
+}
+
+/** The order of the notes, by what they're about: the fields', then the dialog's own. */
+const NOTES_ORDER: readonly EditNote['about'][] = ['term', 'definition', 'aliases', 'reading'];
+
 /** What dims Save, in the fields' order: nothing written where something must be, and the notes. */
 function wrongIn(open: EditOpen, notes: readonly EditNote[]): Wrong[] {
-  const of = (about: EditNote['about']): Wrong[] =>
-    notes
+  const all = [...lackedIn(open), ...notes];
+  return NOTES_ORDER.flatMap((about) =>
+    all
       .filter((note) => note.about === about)
       .map(({ text, reason }) => ({
         field: about === 'reading' ? undefined : about,
         reason: reason ?? text,
-      }));
-  return [
-    ...(asName(open.term) === '' ? [{ field: 'term' as const, reason: 'Enter a term' }] : []),
-    ...of('term'),
-    ...(open.definition.trim() === ''
-      ? [{ field: 'definition' as const, reason: 'Enter a definition' }]
-      : []),
-    ...of('definition'),
-    ...of('aliases'),
-    ...of('reading'),
-  ];
+      })),
+  );
+}
+
+/**
+ * The notes as the dialog shows them, each under its field: `notes`, and once saving has been tried,
+ * what a field with nothing written needs, until it holds something.
+ */
+export function shownNotes(open: EditOpen, notes: readonly EditNote[]): readonly EditNote[] {
+  return open.tried ? [...lackedIn(open), ...notes] : notes;
 }
 
 /** Why Save is dimmed, if it is: what a field holds, or lacks, or nothing changed. */
 export function saveOff(open: EditOpen, notes: readonly EditNote[]): string | undefined {
   const wrong = wrongIn(open, notes)[0];
   if (wrong) return wrong.reason;
-  return open.held !== 'none' && unchanged(open) ? 'Nothing changed' : undefined;
+  return !isAdding(open) && unchanged(open) ? 'Nothing changed' : undefined;
 }
 
 /** The fields marked as what dims Save: none before saving has been tried. */
@@ -1073,23 +1109,29 @@ export function draftLine(at: number, now: number): string {
 
 /**
  * The edit as written, as main's asked for it: of the glossary's term; of one that waits, or one to
- * add, to join as its pull request merges or now.
+ * add, to join as its pull request merges or now; or of one whose pull request has merged, to join
+ * now.
  */
 function editOf(open: EditOpen): TermEdit {
-  const pull = offeredPull(open);
-  // A new one that joins now is added as it would be anywhere else.
-  const waits =
-    pull === undefined || (open.held === 'none' && open.when === 'now')
-      ? null
-      : { pull, join: open.when };
   return {
     key: keyOf(open),
     term: asName(open.term),
     base: open.base,
     definition: open.definition.trim(),
     aliases: aliasesIn(open.aliases),
-    waits,
+    waits: waitsOf(open),
   };
+}
+
+/** Which pull request the term waits for, or did, and when it joins: none for the glossary's own. */
+function waitsOf(open: EditOpen): TermEdit['waits'] {
+  if (open.held === 'late') {
+    return open.pull === undefined ? null : { pull: open.pull, join: 'now' };
+  }
+  const pull = offeredPull(open);
+  // A new one that joins now is added as it would be anywhere else.
+  if (pull === undefined || (open.held === 'none' && open.when === 'now')) return null;
+  return { pull, join: open.when };
 }
 
 /**
@@ -1181,7 +1223,7 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
       editStore.setState({
         open: {
           ...open,
-          ...(outcome.term && nowHeld(outcome.term)),
+          ...(outcome.term && nowHeld(outcome.term, open.held)),
           base: outcome.term && {
             definition: outcome.term.definition,
             aliases: [...outcome.term.aliases],
@@ -1219,10 +1261,14 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
   }
 }
 
-/** Where `term`, as a conflict found it, is, and by which name: what the dialog is an edit of now. */
-function nowHeld(term: TermNow): Pick<EditOpen, 'held' | 'key' | 'term'> {
+/**
+ * Where `term`, as a conflict found it, is, and by which name: what the dialog, whose term was
+ * `held`, is an edit of now.
+ */
+function nowHeld(term: TermNow, held: EditOpen['held']): Pick<EditOpen, 'held' | 'key' | 'term'> {
+  const waits = held === 'late' ? 'late' : 'waiting';
   return {
-    held: term.waits === true ? 'waiting' : 'glossary',
+    held: term.waits === true ? waits : 'glossary',
     key: nameKey(term.term),
     term: term.term,
   };
