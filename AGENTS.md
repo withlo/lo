@@ -12,8 +12,8 @@
 
 - Build what [`docs/design.md`](docs/design.md) says. When a change alters what Lo does, update it
   in the same pull request.
-- Lo is read-only. It never edits files or pushes to a branch, and it writes to GitHub only to
-  review, to merge and to form stacks.
+- Lo is read-only. It never edits a repo's files or pushes to a branch, and it writes to GitHub only
+  to review, to merge and to form stacks.
 - The one ref Lo writes is a repo's definition store: through GitHub's API, as the signed-in
   account, fast-forward only.
 - No AI inside Lo: it calls no model and runs no agent.
@@ -71,8 +71,8 @@
   test helpers.
 - To share code across a boundary, move it to the right side. Never loosen a check, or turn one off
   in place, to get past it.
-- Keep no list of features in the app. Each one registers what it adds, and shares only through the
-  files made for that.
+- Keep no list of features in the app. Each one registers what it adds, and others import only its
+  shared files.
 - Main says what happened as a kind and its data, and the window writes the words.
 - What main pushes to the window isn't in order with its replies. Never let a late value undo what a
   newer reply said.
@@ -89,13 +89,15 @@
 - Read [`brand/README.md`](brand/README.md) before you use the mark or the brand's colors.
 - What comes by itself never moves what's on screen, takes focus, or takes keys typed for something
   else.
+- Only a fresh press confirms what sends, deletes or trusts: never a held or repeated key.
 - Make screenshot baselines on Linux only.
 
 ## Tests
 
 - Test the behavior you change: in a unit test where you can, through the app only for what needs
   it. Keep logic out of modules that call Electron.
-- Tests never use the network, the system's keychain, browser or editor, or a real language server.
+- Tests never reach another machine, the system's keychain, browser or editor, or a real language
+  server.
 - Pin a sentence once, in the test of the module that words it. Elsewhere, take it from that module,
   or match the kind of message and one key word.
 - A git test's time goes to starting git. Build what a file's tests share once for the file.
