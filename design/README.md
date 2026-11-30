@@ -1,6 +1,6 @@
-**Lo's design language.** These are the rules every screen in Lo follows. Read this file before you
-change anything in the interface. Values live in `tokens.json`; the stylesheets that use them live
-in `css/`.
+**Lo's design language.** These are the rules every screen in Lo follows. Find and read the part for
+what you're changing before you change it. Values live in `tokens.json`; the stylesheets that use
+them live in `css/`.
 
 Lo is a desktop app for reviewing GitHub pull requests, for people who read far more code than they
 write. It should look like its own product: a quiet reading room built around one accent, not the
