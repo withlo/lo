@@ -219,6 +219,17 @@ it('a click on a term goes to that term, and focus on one stays on it, as anothe
   expect(focusedRow()).toBe('Bucket');
 });
 
+it('a longer term found where one was never takes its focus', async () => {
+  const host = await overviewWith('- **Bucket**: tokens.');
+  const term = mentioned(host, 'bucket');
+  act(() => term?.focus());
+  act(() => terms.set('t1', read({ ...lease, key: 'bucket each time', term: 'bucket each time' })));
+  const longer = mentioned(host, 'bucket each time');
+  expect(longer).toBeDefined();
+  expect(longer).not.toBe(term);
+  expect(document.activeElement).not.toBe(longer);
+});
+
 it('focus in a row stays there as that row turns late, and as another moves over it', async () => {
   const items = ['- **Alpha**: a.', '- **Bucket**: tokens.', '- **Lease**: held.'];
   for (const name of ['Alpha', 'Lease']) {

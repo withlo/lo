@@ -43,7 +43,7 @@ import {
 import type { Inline } from '@lo/markdown';
 
 import { defineRunner } from '../../../background/runners.ts';
-import type { TermNow } from '../contract.ts';
+import type { TermNow, WaitingSeen } from '../contract.ts';
 import {
   codeFiles,
   contract,
@@ -200,13 +200,24 @@ function editIn(store: Store, input: EditInput, edit: TermEdit): EditResult<Held
     case 'merge':
       return editWaiting(store, waits.pull, key, base, edit);
     case 'now': {
-      const made = joinNow(store, waits.pull, key, base, edit);
-      const over = made.kind === 'changed' || made.kind === 'same';
-      return (over ? overOwn(store, waits.pull, input, edit) : undefined) ?? made;
+      const { pull, seen } = waits;
+      const waiting = store.waiting.get(pull)?.get(key);
+      // Changed since the reader saw it: theirs to see, neither joined nor dropped.
+      if (seen && waiting && shownOf(waiting) !== shownOf(seen)) {
+        return { kind: 'changed', term: { in: 'waiting', pr: pull, term: waiting } };
+      }
+      const made = joinNow(store, pull, key, base, edit);
+      const over = seen !== undefined && (made.kind === 'changed' || made.kind === 'same');
+      return (over ? overOwn(store, pull, input, edit) : undefined) ?? made;
     }
     default:
       throw new Error(`A term can’t join ${String(waits.join satisfies never)}.`);
   }
+}
+
+/** All of a term that waits that a reader sees, to tell one from another. */
+function shownOf({ definition, aliases, by, at }: WaitingSeen | WaitingTerm): string {
+  return JSON.stringify([definition, aliases, 'login' in by ? [by.login] : by.name, at]);
 }
 
 /**

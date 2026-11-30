@@ -51,25 +51,22 @@ import { problemOf, saysNothing } from './problems.ts';
 export const STORE_EVERY = 5 * 60_000;
 
 /**
- * How long after Lo finds a pull request merged the workflow has to move the terms that waited for
- * it: a read of the definitions then says which didn't join.
+ * How long after a pull request merged, by GitHub's clock, the workflow has to move the terms that
+ * waited for it: a read of the definitions then says which didn't join.
  */
 export const JOINS_WITHIN = 5 * 60_000;
 
-/** How long after it they're read for those the workflow moved at once. */
+/** How long after Lo finds one merged they're read for those the workflow moved at once. */
 export const JOINS_SOON = 60_000;
-
-/**
- * How long ago GitHub says a pull request merged for the workflow to have had its time already, with
- * room for a clock that's off.
- */
-export const MERGED_LONG = 60 * 60_000;
 
 /** A pull request that merged, and when, as GitHub says, once it has. */
 export interface Merged {
   readonly number: number;
   readonly at: number | undefined;
 }
+
+/** How far off what GitHub says the time is may be: it says whole seconds, as an answer sets out. */
+const WHOLE_SECONDS = 5_000;
 
 /** The least time between reads as a tab is shown, or Lo comes back on screen. */
 export const STORE_SHOWN = 30_000;
@@ -340,6 +337,9 @@ class RepoStore {
   reading: Promise<void> | undefined;
   /** When it was last read through. */
   readAt: number | undefined;
+  /** How far GitHub's clock was ahead of this computer's then, and what it said the time was. */
+  ahead: number | undefined;
+  toldAt: number | undefined;
   /** The least time between reads GitHub's `x-poll-interval` asked for, in milliseconds. */
   floor = 0;
   /** Whether it's been read without an account, which is done once. */
@@ -397,6 +397,18 @@ export class Stores {
   /** The time now, as reads are timed by. */
   now(): number {
     return this.#now();
+  }
+
+  /**
+   * When `acting` last read `repository`'s definitions from GitHub, by GitHub's clock, and how far
+   * that was ahead of this computer's then: unknown until a read says.
+   */
+  told(
+    acting: Acting | undefined,
+    repository: RepoRef,
+  ): { at: number | undefined; ahead: number | undefined } {
+    const { toldAt, ahead } = this.#entry(acting, repository);
+    return { at: toldAt, ahead };
   }
 
   /** What `acting` has of `repository`'s definitions now. */
@@ -537,6 +549,7 @@ export class Stores {
       entry.saved = false;
       entry.heard = undefined;
       entry.readAt = undefined;
+      entry.toldAt = undefined;
       entry.changed();
     }
   }
@@ -610,6 +623,8 @@ export class Stores {
   async #turn(entry: RepoStore, client: GithubClient, force: boolean): Promise<void> {
     const since = this.#writes;
     const ref = await this.#ask(entry, client);
+    const asked = this.#now();
+    entry.ahead = client.githubAhead();
     const read = await this.#read(entry, client, ref);
     if (read && !(await this.#older(entry, client, ref, since))) {
       this.#take(entry, read.found, read.bytes);
@@ -617,6 +632,7 @@ export class Stores {
     if (ref.kind !== 'other' && entry.acting?.kind === 'account') {
       if (force || entry.push === undefined) await this.#access(entry, client);
     }
+    entry.toldAt = entry.ahead === undefined ? undefined : asked + entry.ahead;
   }
 
   /**
@@ -848,20 +864,33 @@ export class TabStore {
       return now === 'background' ? 'background' : 'next';
     };
     const now = this.#stores.now();
-    const since = this.#wanted().findLast((each) => each <= now);
+    const past = this.#wanted().filter((each) => each <= now);
+    const since = past.length === 0 ? undefined : Math.max(...past);
     void this.#stores.read(acting, repository, { priority: soon, shown, since });
   }
 
   /**
-   * When the definitions are wanted read for the pull request that merged, if one did, in order: a
-   * read since the last says which of its terms didn't join. Without more, for one merged long ago.
+   * Whether the definitions were read since the workflow had its time to move the terms that waited
+   * for the pull request that merged: by GitHub's clock alone, which says both when.
+   */
+  #isSettled(): boolean {
+    const at = this.#merged?.at;
+    const told = this.#repository && this.#stores.told(this.#acting, this.#repository);
+    return at !== undefined && told?.at !== undefined && told.at >= at + JOINS_WITHIN;
+  }
+
+  /**
+   * When the definitions are wanted read for the pull request that merged, by this computer's clock:
+   * as it's found merged, soon after, and once the workflow has had its time.
    */
   #wanted(): readonly number[] {
     const found = this.#merged && this.#found.get(this.#merged.number);
-    if (!this.#merged || found === undefined) return [];
-    const { at } = this.#merged;
-    if (at !== undefined && found - at >= MERGED_LONG) return [at + MERGED_LONG];
-    return [found, found + JOINS_SOON, found + JOINS_WITHIN];
+    if (!this.#repository || found === undefined || this.#isSettled()) return [];
+    const at = this.#merged?.at;
+    const { ahead } = this.#stores.told(this.#acting, this.#repository);
+    const settles =
+      at === undefined || ahead === undefined ? [] : [at + JOINS_WITHIN - ahead + WHOLE_SECONDS];
+    return [found, found + JOINS_SOON, ...settles];
   }
 
   /**
@@ -893,8 +922,7 @@ export class TabStore {
     const repository = this.#repository;
     if (!repository) return undefined;
     const read = this.#stores.state(this.#acting, repository);
-    const last = this.#wanted().at(-1);
-    const says = last !== undefined && !read.saved && (read.checkedAt ?? 0) >= last;
+    const says = !read.saved && this.#isSettled();
     return {
       id: this.id,
       repository: { owner: repository.owner, name: repository.name },

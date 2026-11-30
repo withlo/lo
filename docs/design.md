@@ -658,11 +658,13 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   still shows those that waited, under the tag "Not joined yet", and the line at the overview's top
   counts them. Whoever can push adds one now ("Add to glossary…"), as it is or edited. Where the
   repo has the term by then, with another definition, that shows under it, and it's edited there;
-  with the same one, there's nothing left to join. Either way, the edit that settles it drops what
-  waited. Lo says one didn't join only from a read of the definitions with time for the workflow
-  since the merge: it reads them as it finds the PR merged, a minute later and 5 minutes later, or
-  once for one that merged over an hour before. Until then they read as they did as it merged, and
-  can't be changed; kept from before, as offline, they don't show.
+  with the same one, there's nothing left to join. The edit that settles it drops what waited, while
+  that's as the reader saw it, and otherwise asks about it again. Where another term has the name as
+  one of its other forms, the term it edits is that one: with the form removed there, it's added. Lo
+  says one didn't join only from a read of the definitions 5 minutes after the merge, both by
+  GitHub's clock, time for the workflow to run: it reads them as it finds the PR merged, a minute
+  later and at those 5 minutes, and for one merged before that, as usual. Until then they read as
+  they did as it merged, and can't be changed; kept from before, as offline, they don't show.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or

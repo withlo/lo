@@ -17,7 +17,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
 import { layerOf, type PullState } from '../../tab/contract.ts';
 import { pullOf, sendsOff, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
-import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
+import type { EditBase, EditOutcome, TermEdit, TermNow, WaitingSeen } from '../contract.ts';
 import type { DraftRead, StoredTerm, WaitingTerm } from '../jobs.ts';
 import { isLate, isOpen, waitingFor } from './definitions.ts';
 import type { TermsTab } from './here.ts';
@@ -177,9 +177,10 @@ export interface EditOpen {
   readonly pull: number | undefined;
   /**
    * The merged pull request on screen as the dialog opened, where the term waited for it and didn't
-   * join, whether the glossary has it or not: saved, it waits for it no more.
+   * join, whether the glossary has it or not, and the term as it waits, as it was seen then, or a
+   * conflict found it: saved, it waits for it no more.
    */
-  readonly late: number | undefined;
+  readonly late: { readonly pull: number; readonly seen: WaitingSeen } | undefined;
   readonly when: JoinsWhen;
   /** Whether saving has been tried: what dims it marks its field from then on. */
   readonly tried: boolean;
@@ -634,6 +635,11 @@ function isTerm(tab: TermsTab, name: string): boolean {
   return name !== '' && (heldIn(tab, name) ?? ownOf(tab, name)) !== undefined;
 }
 
+/** A term that waits, as main is told it was seen. */
+function seenOf({ definition, aliases, by, at }: WaitingTerm | TermNow): WaitingSeen {
+  return { definition, aliases: [...aliases], by, at };
+}
+
 /** Opens the dialog in tab `tab` on `found`, with its draft if one was kept. */
 function openOn(tab: TermsTab, found: Editable, now: number): void {
   const { repository, held, key, base, text } = found;
@@ -648,7 +654,7 @@ function openOn(tab: TermsTab, found: Editable, now: number): void {
       }
     : text;
   const state = stateIn(tab);
-  const waited = state === 'merged' && waitingIn(tab).some((each) => each.key === key);
+  const waited = state === 'merged' ? waitingIn(tab).find((each) => each.key === key) : undefined;
   sessions += 1;
   editStore.setState({
     open: {
@@ -665,7 +671,8 @@ function openOn(tab: TermsTab, found: Editable, now: number): void {
       start: held === 'none' && written.term === '' ? 'term' : 'definition',
       pull:
         tab.kind === 'pull' && (state === undefined || isOpen(state)) ? layerOf(tab) : undefined,
-      late: tab.kind === 'pull' && waited ? layerOf(tab) : undefined,
+      late:
+        tab.kind === 'pull' && waited ? { pull: layerOf(tab), seen: seenOf(waited) } : undefined,
       when: draft?.when ?? 'merge',
       tried: false,
       draftAt: draft && Math.min(draft.at, now),
@@ -780,7 +787,9 @@ function heldNow(open: EditOpen): StoredTerm | WaitingTerm | undefined {
       return known?.terms.get(open.key);
     case 'waiting':
     case 'late':
-      return known?.waiting.get(open.late ?? open.pull ?? 0)?.find(({ key }) => key === open.key);
+      return known?.waiting
+        .get(open.late?.pull ?? open.pull ?? 0)
+        ?.find(({ key }) => key === open.key);
     case 'none':
       return undefined;
     default:
@@ -1141,7 +1150,7 @@ function editOf(open: EditOpen): TermEdit {
 
 /** Which pull request the term waits for, or did, and when it joins: none for the glossary's own. */
 function waitsOf(open: EditOpen): TermEdit['waits'] {
-  if (open.late !== undefined) return { pull: open.late, join: 'now' };
+  if (open.late) return { ...open.late, join: 'now' };
   const pull = offeredPull(open);
   // A new one that joins now is added as it would be anywhere else.
   if (pull === undefined || (open.held === 'none' && open.when === 'now')) return null;
@@ -1282,10 +1291,11 @@ function settle(asked: EditOpen, outcome: EditOutcome): void {
 function nowHeld(
   term: TermNow,
   { late }: Pick<EditOpen, 'late'>,
-): Pick<EditOpen, 'held' | 'key' | 'term'> {
-  const waits = late === undefined ? 'waiting' : 'late';
+): Pick<EditOpen, 'held' | 'key' | 'term' | 'late'> {
+  const waits = late ? 'late' : 'waiting';
   return {
     held: term.waits === true ? waits : 'glossary',
+    late: late && term.waits === true ? { ...late, seen: seenOf(term) } : late,
     key: nameKey(term.term),
     term: term.term,
   };

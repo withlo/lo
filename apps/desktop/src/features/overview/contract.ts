@@ -260,6 +260,16 @@ export const editBase = z.strictObject({
 });
 export type EditBase = z.output<typeof editBase>;
 
+/** A term that waits, as the reader saw it: its text, who added it or last changed it, and when. */
+export const waitingSeen = editBase.extend({
+  by: z.union([
+    z.strictObject({ login: z.string().max(TERM_TEXT) }),
+    z.strictObject({ name: z.string().max(TERM_TEXT) }),
+  ]),
+  at: z.string().max(TERM_TEXT),
+});
+export type WaitingSeen = z.output<typeof waitingSeen>;
+
 /**
  * An edit of a term of the repository's definitions: the term's key and the term as written; the
  * term as the edit started from it, null where the definitions didn't hold it, which adds it; and
@@ -267,8 +277,8 @@ export type EditBase = z.output<typeof editBase>;
  *
  * `waits` is for a term that waits for pull request `pull`, or is to: edited or added to wait for it
  * to `merge`; or one that waited as the edit started, to join the definitions `now`, where they have
- * it by then, as `base` says, in place of theirs. Null for one of the definitions' own, and one to
- * add to them now.
+ * it by then, as `base` says, in place of theirs; with `seen`, how the reader saw it wait, only where
+ * it still waits just so. Null for one of the definitions' own, and one to add to them now.
  */
 export const termEdit = z.strictObject({
   key: z.string().min(1).max(TERM_TEXT),
@@ -276,7 +286,13 @@ export const termEdit = z.strictObject({
   base: editBase.nullable(),
   definition: z.string().max(DEFINITION_TEXT),
   aliases: z.array(z.string().max(TERM_TEXT)).max(ALIASES_LIMIT),
-  waits: z.strictObject({ pull: pullNumber, join: z.enum(['merge', 'now']) }).nullable(),
+  waits: z
+    .strictObject({
+      pull: pullNumber,
+      join: z.enum(['merge', 'now']),
+      seen: waitingSeen.optional(),
+    })
+    .nullable(),
 });
 export type TermEdit = z.output<typeof termEdit>;
 

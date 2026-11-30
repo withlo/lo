@@ -212,6 +212,9 @@ async function sending(): Promise<void> {
   expect(open().step).toEqual({ kind: 'working' });
 }
 
+/** Who added lease, which waits for #80, and when. */
+const WAITS = { by: { login: 'elle-kzn' }, at: '2026-11-12T09:30:00Z' };
+
 /** Bucket as elle-kzn changed it meanwhile, with no other forms. */
 const THEIRS: TermNow = {
   term: 'bucket',
@@ -864,7 +867,8 @@ describe('Add to glossary', () => {
     changeDefinition('How long it’s held.');
     await saveEdit();
     const lease = { key: 'lease', term: 'lease', base, aliases: ['leases'] };
-    const waits = { pull: 80, join: 'now' };
+    // Dropped only as it was seen.
+    const waits = { pull: 80, join: 'now', seen: { ...base, ...WAITS } };
     expect(sent).toEqual([
       { ...lease, definition: base.definition, waits },
       { ...lease, definition: 'How long it’s held.', waits },
@@ -887,21 +891,24 @@ describe('Add to glossary', () => {
     await saveEdit();
     // Over the glossary's by then, it's still in the one write, so it doesn't wait for ever.
     const waits = { pull: 80, join: 'now' };
-    expect(sent.map((edit) => edit.waits)).toEqual([waits, waits, waits]);
+    const { definition, aliases, by, at } = THEIRS;
+    const now = { ...waits, seen: { definition, aliases, by, at } };
+    const before = { definition: 'How long a bucket is held.', aliases: ['leases'], ...WAITS };
+    expect(sent.map((edit) => edit.waits)).toEqual([{ ...waits, seen: before }, now, now]);
     expect(sent.at(-1)?.base).toEqual({ definition: THEIRS.definition, aliases: THEIRS.aliases });
   });
 
   it('edits the glossary’s term that one didn’t join as, which then waits no more', async () => {
     late('bucket');
     openEdit(TAB, 'bucket');
-    expect(open()).toMatchObject({ held: 'glossary', late: 80 });
+    expect(open()).toMatchObject({ held: 'glossary', late: { pull: 80 } });
     expect(wordsOf(open()).title).toBe('Edit term');
     expect(saveOff(open(), notes())).toBe('Nothing changed');
     changeDefinition('Mine.');
     await settle();
     await saveEdit();
-    expect(sent.map(({ key, waits }) => ({ key, waits }))).toEqual([
-      { key: 'bucket', waits: { pull: 80, join: 'now' } },
+    expect(sent).toMatchObject([
+      { key: 'bucket', waits: { pull: 80, join: 'now', seen: { ...WAITS } } },
     ]);
   });
 
