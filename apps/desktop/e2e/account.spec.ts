@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { COMMENTS_PULL, writeCommentsRemote } from '@lo/testing/git';
 import { serveReplay } from '@lo/testing/server';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import {
   appFolder,
@@ -159,6 +159,13 @@ const button = (page: Page) => page.locator('header').first().locator('[data-squ
 const menu = (page: Page) => page.getByRole('menu', { name: 'Accounts' });
 const row = (page: Page, login: string) => menu(page).getByRole('menuitemradio', { name: login });
 
+/** How far down the window the middle of `drawn` is, in pixels. */
+async function middle(drawn: Locator): Promise<number> {
+  const box = await drawn.boundingBox();
+  if (!box) throw new Error('It isn’t drawn.');
+  return box.y + box.height / 2;
+}
+
 /** The comment boxes in the diff. */
 const boxes = (page: Page) => page.locator('[data-lo-diff] .lo-diffcomposer');
 
@@ -197,16 +204,8 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
       .toBeGreaterThan(0);
     // Beside its name in a row of one line, as in one of two.
     for (const login of ACCOUNTS) {
-      const beside = await row(page, login).evaluate((each, name) => {
-        const label = [...each.querySelectorAll('span')].findLast(
-          (one) => one.textContent === name,
-        );
-        const middle = (box: DOMRect | undefined) => (box ? box.top + box.height / 2 : Number.NaN);
-        return (
-          middle(each.querySelector('img')?.getBoundingClientRect()) -
-          middle(label?.getBoundingClientRect())
-        );
-      }, login);
+      const named = row(page, login).getByText(login, { exact: true });
+      const beside = (await middle(row(page, login).locator('img'))) - (await middle(named));
       expect(Math.abs(beside)).toBeLessThanOrEqual(1);
     }
     await page.keyboard.press('Escape');
