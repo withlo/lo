@@ -420,7 +420,7 @@ it('names who pushed which revision after the approval it watched, in one line a
     why: null,
     cause: null,
   };
-  expect(watchedWords(watched, revisions, label)).toEqual({
+  expect(watchedWords(watched, undefined, revisions, label)).toEqual({
     tone: 'warn',
     title: 'mira-chen pushed r3 after your approval · Auto-merge is off',
     detail: undefined,
@@ -428,14 +428,19 @@ it('names who pushed which revision after the approval it watched, in one line a
   });
   // GitHub's own reason isn't in the words.
   expect(
-    watchedWords({ ...watched, kind: 'notTurnedOff', why: 'Not allowed.' }, revisions, label),
+    watchedWords(
+      { ...watched, kind: 'notTurnedOff', why: 'Not allowed.' },
+      undefined,
+      revisions,
+      label,
+    ),
   ).toEqual({
     tone: 'danger',
     title: 'Couldn’t turn off auto-merge',
     detail: 'mira-chen pushed r3 after your approval.',
     action: 'turnOff',
   });
-  expect(watchedWords({ ...watched, kind: 'cantTell' }, undefined, label)).toEqual({
+  expect(watchedWords({ ...watched, kind: 'cantTell' }, undefined, undefined, label)).toEqual({
     tone: 'warn',
     title: 'Someone pushed r3 after your approval · Auto-merge is on',
     detail: undefined,
@@ -443,14 +448,39 @@ it('names who pushed which revision after the approval it watched, in one line a
   });
   const hidden = { kind: 'hidden', login: 'tess-okafor' } as const;
   expect(
-    watchedWords({ ...watched, kind: 'cantWatch', head: HEAD, cause: hidden }, undefined, label),
+    watchedWords(
+      { ...watched, kind: 'cantWatch', head: HEAD, cause: hidden },
+      undefined,
+      undefined,
+      label,
+    ),
   ).toEqual({
     tone: 'warn',
     title: 'Can’t watch auto-merge',
     detail: explain(hidden),
     action: 'panel',
   });
-  expect(watchedWords({ ...watched, kind: 'cantWatch' }, undefined, label).detail).toBeUndefined();
+  expect(
+    watchedWords({ ...watched, kind: 'cantWatch' }, undefined, undefined, label).detail,
+  ).toBeUndefined();
+  // In the past, with nothing left to turn off, once it merged or closed.
+  expect(
+    (['turnedOff', 'notTurnedOff', 'cantTell'] as const).map((kind) => {
+      const said = watchedWords({ ...watched, kind }, 'merged', revisions, label);
+      return [said.title, said.detail, said.action];
+    }),
+  ).toEqual([
+    ['mira-chen pushed r3 after your approval · Auto-merge was off', undefined, 'show'],
+    [
+      'Couldn’t turn off auto-merge before it merged',
+      'mira-chen pushed r3 after your approval.',
+      'show',
+    ],
+    ['mira-chen pushed r3 after your approval · Auto-merge was on', undefined, 'show'],
+  ]);
+  expect(watchedWords({ ...watched, kind: 'notTurnedOff' }, 'closed', revisions, label).title).toBe(
+    'Couldn’t turn off auto-merge before it closed',
+  );
   expect(pushedWords(revisions, NEWER, label, NOW)).toBe('mira-chen pushed r3 2 min ago');
   // A revision Lo has no label for is its commit's short ID.
   expect(pushedWords(undefined, 'c'.repeat(40), label, NOW)).toBe('Someone pushed ccccccc');

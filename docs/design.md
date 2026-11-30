@@ -1222,8 +1222,10 @@ and shows why. Your approval stays.
   branch wants a new approval after a push, so a push can't merge with yours. It also ends, and Lo
   says so, once GitHub refuses the PR to the account that turned it on at two of those reads in a
   row. Lo tries again after a restart, and once you dismissed the banner, says the same again only
-  after it could watch in between. The banner also goes once another watch of the PR starts, and
-  when the PR merges or closes.
+  after it could watch in between. That banner also goes when the PR merges or closes; one about a
+  push stays, put in the past, since it may be the only word of a push that merged with your
+  approval. Any of them goes once another watch of the PR starts, and once auto-merge reads as off
+  with the PR open and not in the queue.
 
 ### Stacks
 

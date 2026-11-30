@@ -612,6 +612,25 @@ describe('the stacks tabs show', () => {
     expect(sent.filter((state) => state.stack.kind === 'unknown')).toHaveLength(1);
   });
 
+  it('aren’t held back by what their tab hadn’t found as another account', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const second = new FakePoller('elle-kzn');
+    second.set(E2E, { list: found.list, rules: found.rules });
+    const finder = new StackFinder({
+      poller: (login) => Promise.resolve(login === LOGIN ? new FakePoller() : second),
+      publish: (state) => stackSchema.parse(state),
+      compareFrom: () => undefined,
+      log: () => undefined,
+    });
+    finder.follow([tab(4, { onScreen: true })]);
+    await settle();
+    expect(rows(finder, 't4')).toBe('unknown');
+    // Which can't read its layers' state now, as one that's rate limited.
+    finder.follow([tab(4, { onScreen: true, login: 'elle-kzn' })]);
+    await settle();
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+  });
+
   it("forget an account's stacks once it's removed", async () => {
     const found = await recorded('stacks_e2e', E2E, LAYERS);
     const poller = new FakePoller();

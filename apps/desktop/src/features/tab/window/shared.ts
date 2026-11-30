@@ -601,6 +601,16 @@ export function pullOf(tab: string): PullView | undefined {
 }
 
 /**
+ * Calls `listener` each time main says view `tab` of a pull request's tab anew. Returns a function
+ * that stops it.
+ */
+export function onPullView(tab: string, listener: () => void): () => void {
+  return pullsStore.subscribe((next, previous) => {
+    if (next.views.get(tab) !== previous.views.get(tab)) listener();
+  });
+}
+
+/**
  * Why nothing is sent from a view now, as main last said of it, in a dimmed control's few words:
  * "Offline", or "Reading as elle-kzn…" until it's read as the account its repository was switched
  * to. Nothing while it's as usual.
