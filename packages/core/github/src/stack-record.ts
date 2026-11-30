@@ -14,6 +14,7 @@ import {
 } from './generated/graphql.ts';
 import { notFound, PAGE_SIZE } from './pager.ts';
 import type { RepoRef } from './refs.ts';
+import { actor } from './timeline.ts';
 
 /** How many head branches one `StackRecordBelow` request looks up: its aliases. */
 export const BELOW_A_REQUEST = 5;
@@ -43,6 +44,8 @@ export interface RecordedPull {
   readonly title: string;
   /** Who opened it: none for an account GitHub deleted. */
   readonly author: string | null;
+  /** The type of account they are, as GitHub names it, which says where its picture is. */
+  readonly authorType: string | null;
   readonly createdAt: number;
   /** When it merged or closed: none while it's open. */
   readonly endedAt: number | null;
@@ -126,13 +129,15 @@ export function recordedPull(pr: RecordedPullRequestFragment): RecordedPull {
   }
   const merge = pr.mergeCommit;
   const native = pr.stackEntry;
+  const author = actor(pr.author);
   const stack = native?.stack?.number;
   return {
     number: pr.number,
     id: pr.id,
     state,
     title: pr.title,
-    author: pr.author?.login ?? null,
+    author: author?.login ?? null,
+    authorType: author?.type ?? null,
     createdAt: time(pr.createdAt) ?? 0,
     endedAt:
       state === 'merged' || state === 'closed' ? (time(pr.mergedAt) ?? time(pr.closedAt)) : null,

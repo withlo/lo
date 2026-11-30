@@ -152,6 +152,7 @@ test('the queue view lists the entries in order, each with the commits github te
       id: pr.id,
       head: pr.head,
       author: 'rozed-bot',
+      authorType: 'User',
       viewerDidAuthor: true,
     });
   }
@@ -323,6 +324,7 @@ test('the open pull requests into a queue branch say whether auto-merge is on', 
     id: pulls['queued-slow-2'].id,
     head: pulls['queued-slow-2'].head,
     author: 'rozed-bot',
+    authorType: 'User',
     viewerDidAuthor: true,
     reviewDecision: undefined,
     checks: 'PENDING',

@@ -111,6 +111,7 @@ describe("a tab's stack", () => {
       number: 2,
       title: 'E2: layer a',
       author: 'rozed-bot',
+      authorType: 'User',
       head: 'e2/a',
       state: 'open',
       endedAt: null,

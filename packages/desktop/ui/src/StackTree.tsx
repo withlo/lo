@@ -49,8 +49,8 @@ export interface StackTreeLayer {
   number: number;
   title: string;
   state: PullRequestState;
-  /** Who opened it, by login. A deleted account has none. */
-  author?: string | undefined;
+  /** Who opened it, by login, with the address of their picture. A deleted account has none. */
+  author?: { login: string; image: string | undefined } | undefined;
   /** Shown for an open layer; any other says its state in its place ("Draft", "Merged"). */
   review?: StackReview | undefined;
   checks?: StackChecks | undefined;
@@ -455,9 +455,9 @@ function Meta({ layer }: { layer: StackTreeLayer }) {
       <span className="lo-num">#{layer.number}</span>
       {layer.author !== undefined && (
         <Item width={over ? 'stack-author-short' : 'max-w-full'}>
-          <Avatar login={layer.author} size="sm" />
-          <Tooltip label={layer.author} cut>
-            <span className="min-w-0 truncate">{layer.author}</span>
+          <Avatar login={layer.author.login} image={layer.author.image} size="sm" />
+          <Tooltip label={layer.author.login} cut>
+            <span className="min-w-0 truncate">{layer.author.login}</span>
           </Tooltip>
         </Item>
       )}

@@ -4,6 +4,7 @@
 // and the offer to make the chain a GitHub stack. Nothing here calls Electron or GitHub.
 
 import {
+  actor,
   layerThreads,
   MAX_OPEN_PULL_REQUESTS,
   openPullRequest,
@@ -247,6 +248,7 @@ function landedRow(
       number,
       title: pull?.title ?? kept?.row.title ?? '',
       author: pull ? pull.author : (kept?.row.author ?? null),
+      authorType: pull ? pull.authorType : (kept?.row.authorType ?? null),
       head: pull?.head ?? kept?.row.head ?? '',
       state,
       endedAt: over === undefined ? null : (pull?.endedAt ?? null),
@@ -298,6 +300,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
       return [{ ...landed, parent, row: { ...landed.row, ...place } }];
     }
     if (pr) stated.push(pr.id);
+    const author = actor(pr?.author);
     return [
       {
         id: pr?.id ?? '',
@@ -306,7 +309,8 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
         row: {
           number,
           title: pr?.title ?? '',
-          author: pr?.author?.login ?? null,
+          author: author?.login ?? null,
+          authorType: author?.type ?? null,
           head: pr?.headRefName ?? '',
           state: pr?.isDraft ? 'draft' : 'open',
           endedAt: null,

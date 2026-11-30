@@ -221,7 +221,7 @@ mode. In the box's preview, or on its frame, `Esc` closes it at once, from any m
 | Hide unchanged lines       | `z c`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.closeRun`           |
 | Show all unchanged lines   | `z R`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openFile`           |
 | Collapse file              | `z a`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.toggleFile`         |
-| Command palette            | `⌘⇧P`                                                          | Anywhere                                                                                            | `keys.palette`            |
+| Command palette            | `⌘⇧P`, `⌘K`                                                    | Anywhere                                                                                            | `keys.palette`            |
 | Overview                   | None: its control, the app menu or the command palette         | Anywhere                                                                                            | `overview.show`           |
 | Show latest overview       | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.loadNewer`      |
 | Try again                  | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.retry`          |
@@ -555,8 +555,8 @@ one change on each line:
 - `#` starts a comment.
 
 ```
-# Open the command palette with ⌘K as well, as many apps do.
-bind cmd+k keys.palette
+# Open the command palette with F1 as well, as some editors do.
+bind f1 keys.palette
 # Esc no longer goes back to the middle view.
 unbind esc keys.escape
 # Y yanks to the end of the line.
@@ -565,10 +565,11 @@ vim normal Y y$
 
 A line that can't be read or applied is reported with its number, and the others still apply. A
 `bind` doesn't apply when it names one of Vim's own keys or one of the comment box's (see Comment
-box), repeats a key the command already has, or would keep another command's key from running: one
-of the two being the start of the other where both apply. A `bind` that would take the comment box's
-keys there is refused too, and an `unbind` with no command leaves them as they are. A `vim` line
-can't take them either: the box's editor runs its own keys before Vim's.
+box), repeats an earlier `bind`, or would keep another command's key from running: one of the two
+being the start of the other where both apply. One that repeats one of Lo's own keys for the command
+applies. A `bind` that would take the comment box's keys there is refused too, and an `unbind` with
+no command leaves them as they are. A `vim` line can't take them either: the box's editor runs its
+own keys before Vim's.
 
 Lo watches the file, so a saved change applies within a second, with no restart, and Keyboard
 shortcuts (`?`) shows the new keys and the lines Lo can't use. To open the file, use the button in

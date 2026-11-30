@@ -58,7 +58,7 @@ describe('Facts', () => {
     const host = render(
       <Facts
         items={[
-          { label: 'As', value: <FactPerson login="tess-okafor" /> },
+          { label: 'As', value: <FactPerson login="tess-okafor" image={undefined} /> },
           { label: 'Method', value: 'Squash, one commit per layer' },
           { label: 'Into', value: <Branch name="main" base /> },
           { label: 'Revision', value: 'r5 of #4821, the one you reviewed' },
@@ -81,9 +81,24 @@ describe('Facts', () => {
     expect(values[3]?.textContent).toBe('r5 of #4821, the one you reviewed');
   });
 
+  it('draws a person’s picture, where it has its address', () => {
+    const address = 'lo-image://avatar/tess-okafor?s=40';
+    const host = render(
+      <Facts
+        items={[{ label: 'As', value: <FactPerson login="tess-okafor" image={address} /> }]}
+      />,
+    );
+    expect(host.querySelector('dd img')?.getAttribute('src')).toBe(address);
+    expect(host.querySelector('dd')?.textContent).toBe('tess-okafor');
+  });
+
   it('draws a login without the characters that turn text around', () => {
     const host = render(
-      <Facts items={[{ label: 'As', value: <FactPerson login={'tess\u202E-okafor'} /> }]} />,
+      <Facts
+        items={[
+          { label: 'As', value: <FactPerson login={'tess\u202E-okafor'} image={undefined} /> },
+        ]}
+      />,
     );
     expect(host.innerHTML).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
     expect(host.textContent).toContain('tess-okafor');
@@ -315,7 +330,7 @@ function Override({ onMerge }: { onMerge: () => void }) {
       </Callout>
       <Facts
         items={[
-          { label: 'As', value: <FactPerson login="tess-okafor" /> },
+          { label: 'As', value: <FactPerson login="tess-okafor" image={undefined} /> },
           {
             label: 'Method',
             value: (
@@ -353,7 +368,7 @@ describe('the merge confirmations', () => {
       >
         <Facts
           items={[
-            { label: 'As', value: <FactPerson login="tess-okafor" /> },
+            { label: 'As', value: <FactPerson login="tess-okafor" image={undefined} /> },
             { label: 'Method', value: 'Squash, one commit per layer' },
             { label: 'Into', value: <Branch name="main" base /> },
             { label: 'Revision', value: 'r5 of #4821, the one on screen' },
@@ -407,7 +422,9 @@ describe('the merge confirmations', () => {
   it("only uses utilities that Lo's stylesheet has", async () => {
     const host = render(
       <>
-        <Facts items={[{ label: 'As', value: <FactPerson login="tess-okafor" /> }]} />
+        <Facts
+          items={[{ label: 'As', value: <FactPerson login="tess-okafor" image={undefined} /> }]}
+        />
         <LayerList
           label="Layers"
           layers={[

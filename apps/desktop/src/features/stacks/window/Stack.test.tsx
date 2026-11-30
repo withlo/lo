@@ -12,6 +12,7 @@ const ROW: Row = {
   number: 83,
   title: 'Stack B: rate limit GraphQL queries by cost',
   author: 'rozed-bot',
+  authorType: 'User',
   head: 'stack/b',
   state: 'open',
   endedAt: null,
@@ -42,7 +43,7 @@ describe('a row', () => {
       number: 83,
       title: 'Stack B: rate limit GraphQL queries by cost',
       state: 'open',
-      author: 'rozed-bot',
+      author: { login: 'rozed-bot', image: 'lo-image://avatar/rozed-bot?s=40' },
       review: 'changes',
       checks: 'failing',
       queue: 2,
@@ -118,7 +119,22 @@ describe('a row', () => {
       ON_SCREEN,
       NOW,
     );
-    expect(drawn).toMatchObject({ title: 'Fix gnp.exe', author: 'mira-chen', sitsOn: 82 });
+    expect(drawn).toMatchObject({
+      title: 'Fix gnp.exe',
+      author: { login: 'mira-chen', image: undefined },
+      sitsOn: 82,
+    });
+  });
+
+  it('has the picture of who opened it, a bot’s by its app, and no one for a deleted account', () => {
+    expect(layerOf(ROW, ON_SCREEN).author).toEqual({
+      login: 'rozed-bot',
+      image: 'lo-image://avatar/rozed-bot?s=40',
+    });
+    const bot = { ...ROW, author: 'renovate', authorType: 'Bot' };
+    expect(layerOf(bot, ON_SCREEN).author?.image).toBe('lo-image://bot/renovate?s=40');
+    const gone = { ...ROW, author: null, authorType: null };
+    expect(layerOf(gone, ON_SCREEN).author).toBeUndefined();
   });
 });
 

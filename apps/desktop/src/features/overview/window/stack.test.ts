@@ -94,6 +94,7 @@ function row(number: number, overview: boolean | null): Row {
     number,
     title: `Layer ${number}`,
     author: 'rozed-bot',
+    authorType: 'User',
     head: `stack/${number}`,
     state: 'open',
     endedAt: null,

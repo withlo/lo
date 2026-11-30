@@ -63,7 +63,8 @@ export type ThreadCount = z.output<typeof threadCount>;
  * branch finished before the next.
  *
  * - `title`, `author`, `head` (its head branch): as GitHub gives them, from whoever opened it: text,
- *   never markup. `author` is `null` for an account GitHub deleted;
+ *   never markup. `author` is `null` for an account GitHub deleted, and `authorType` is the type of
+ *   account it is, as GitHub names it, which says where its picture is;
  * - `state`: `open`, `draft`, `merged` or `closed`, and `endedAt`, when it merged or closed, once
  *   that's known. One that did has no review, checks, place in the queue, viewed count or threads,
  *   and needs no rebase;
@@ -88,6 +89,7 @@ export const row = z.strictObject({
   number,
   title: z.string(),
   author: z.string().nullable(),
+  authorType: z.string().max(64).nullable(),
   head: z.string(),
   state: pullState,
   endedAt: time.nullable(),

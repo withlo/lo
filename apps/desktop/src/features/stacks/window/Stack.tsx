@@ -34,6 +34,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 
 import { currentMenu, openMenu, useNoticeTarget } from '../../../window/commands/menus.tsx';
 import { useKeys } from '../../../window/commands/registry.ts';
+import { avatarImage } from '../../../window/images.ts';
 import {
   useOverviewMark,
   useStackOverviewRow,
@@ -259,7 +260,13 @@ export function layerOf(row: Row, onScreen: OnScreen, now: number): StackTreeLay
     number: row.number,
     title: withoutBidi(row.title),
     state: row.state,
-    author: row.author === null ? undefined : withoutBidi(row.author),
+    author:
+      row.author === null
+        ? undefined
+        : {
+            login: withoutBidi(row.author),
+            image: avatarImage({ login: row.author, type: row.authorType ?? '' }, 'sm'),
+          },
     review: row.review === null ? undefined : REVIEWS[row.review],
     checks: row.checks === null ? undefined : CHECKS[row.checks],
     queue: row.queue ?? undefined,

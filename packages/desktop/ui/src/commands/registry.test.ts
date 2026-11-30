@@ -538,7 +538,6 @@ describe('the keymap file', () => {
     const errors = registry.setKeymap(
       [
         'bind x vim.down',
-        'bind e diff.markViewed',
         'bind y diff.comment',
         'bind g i x diff.comment',
         'bind q diff.comment',
@@ -550,14 +549,28 @@ describe('the keymap file', () => {
     );
     expect(errors).toEqual([
       { line: 1, message: '`vim.down` is a Vim key: use a `vim` line' },
-      { line: 2, message: '`e` already runs `diff.markViewed`' },
-      { line: 3, message: '`y` would block `diff.copyLine`' },
-      { line: 4, message: '`g i x` is blocked by `diff.inline`' },
-      { line: 6, message: '`q` already runs `diff.comment`' },
+      { line: 2, message: '`y` would block `diff.copyLine`' },
+      { line: 3, message: '`g i x` is blocked by `diff.inline`' },
+      { line: 5, message: '`q` already runs `diff.comment`' },
     ]);
     // Once `y y` and `y l` are gone, `y` is free.
     press(['q', 'y'], scope('diff', new FakeView()));
     expect(ran.map(([id]) => id)).toEqual(['diff.comment', 'diff.comment']);
+  });
+
+  test('a bind that repeats a command’s own key makes it the file’s, with nothing to report', () => {
+    const { registry, ran, press } = setup();
+    // As a file that bound the key before Lo did.
+    expect(registry.setKeymap('bind e diff.markViewed')).toEqual([]);
+    expect(registry.keysOf('diff.markViewed')).toHaveLength(1);
+    press(['e'], scope('diff', new FakeView()));
+    expect(ran.map(([id]) => id)).toEqual(['diff.markViewed']);
+    // Said twice in the file, it's reported, and unbinding it takes it.
+    expect(registry.setKeymap('bind e diff.markViewed\nbind e diff.markViewed')).toEqual([
+      { line: 2, message: '`e` already runs `diff.markViewed`' },
+    ]);
+    expect(registry.setKeymap('bind e diff.markViewed\nunbind e')).toEqual([]);
+    expect(registry.keysOf('diff.markViewed')).toEqual([]);
   });
 
   test('applies a long keymap in time linear in its lines', () => {

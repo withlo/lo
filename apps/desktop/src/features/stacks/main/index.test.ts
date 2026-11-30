@@ -78,6 +78,7 @@ function row(number: number): Row {
     number,
     title: `#${String(number)}`,
     author: 'rozed-bot',
+    authorType: 'User',
     head: `stack/${String(number)}`,
     state: 'open',
     endedAt: null,

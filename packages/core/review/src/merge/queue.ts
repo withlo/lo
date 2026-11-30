@@ -8,6 +8,7 @@
 import {
   queueLeftOut,
   queueWaitingCutShort,
+  type ActorType,
   type CheckFacts,
   type QueueEntryFacts,
   type QueueRemoval,
@@ -77,6 +78,8 @@ export interface QueueRow {
   readonly head: string;
   /** Its author's login, or nothing for a deleted account. */
   readonly author: string | undefined;
+  /** The type of account its author is, as GitHub names it. */
+  readonly authorType: ActorType | undefined;
   /** Where the entry stands. A state newer than Lo reads as `QUEUED`, waiting. */
   readonly state: QueueEntryState;
   /** When it joined the queue, as GitHub gives it: the view shows how long it's been in. */
@@ -114,6 +117,8 @@ export interface WaitingRow {
   readonly head: string;
   /** Its author's login, or nothing for a deleted account. */
   readonly author: string | undefined;
+  /** The type of account its author is, as GitHub names it. */
+  readonly authorType: ActorType | undefined;
   /** Whether you opened it. */
   readonly yours: boolean;
   /** Who turned auto-merge on. */
@@ -188,6 +193,7 @@ function waitingRow(pull: WaitingPullRequest, login: string): WaitingRow[] {
       pullRequestId: pull.id,
       head: pull.head,
       author: pull.author,
+      authorType: pull.authorType,
       yours: isYou(pull.author, login),
       enabledBy: autoMerge.enabledBy,
       enabledAt: autoMerge.enabledAt,
@@ -229,6 +235,7 @@ export function queueRows(view: QueueView, waiting: QueueWaiting, login: string)
         pullRequestId: pull.id,
         head: pull.head,
         author: pull.author,
+        authorType: pull.authorType,
         state: knownGithubValue(MERGE_QUEUE_ENTRY_STATES, entry.state) ?? 'QUEUED',
         enqueuedAt: entry.enqueuedAt,
         timeToMerge: entry.estimate,

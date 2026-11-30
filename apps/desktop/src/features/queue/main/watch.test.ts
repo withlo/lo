@@ -381,6 +381,7 @@ function entryOf(number: number, position: number): QueueEntryFacts {
       url: `https://github.com/o/r/pull/${number}`,
       head: 'a'.repeat(40),
       author: 'mira-chen',
+      authorType: 'User',
       viewerDidAuthor: false,
     },
   };

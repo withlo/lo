@@ -31,7 +31,7 @@ export interface QueueEntry {
   number: number;
   author: string;
   /** The address of the author's picture, if they have one. */
-  authorImage?: string | undefined;
+  authorImage: string | undefined;
   state: QueueState;
   /** How long it's been in the queue: "14 min". */
   inQueue: string;
@@ -65,7 +65,7 @@ export interface WaitingEntry {
   title: string;
   number: number;
   author: string;
-  authorImage?: string | undefined;
+  authorImage: string | undefined;
   yours?: boolean | undefined;
   /** What it waits on: "needs approval", "checks running". Nothing when it waits on nothing more. */
   until: string;
@@ -288,7 +288,7 @@ function Byline({
 }: {
   number: number;
   author: string;
-  image?: string | undefined;
+  image: string | undefined;
   yours?: boolean | undefined;
   notes?: readonly string[];
 }) {

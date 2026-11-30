@@ -16,6 +16,7 @@ import { NO_TARGET } from '@lo/ui/commands';
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { loginImage } from '../../../window/images.ts';
 import { defineRow, type RowWords } from '../../settings/window/shared.ts';
 import type { AccountSummary } from '../contract.ts';
 import { openImport, openSignOut } from './dialogs.ts';
@@ -47,7 +48,7 @@ function Account({ account }: { account: AccountSummary }) {
   const again = account.signedOut !== null;
   return (
     <SettingsListItem
-      lead={<Avatar login={account.login} />}
+      lead={<Avatar login={account.login} image={loginImage(account.login, 'lg')} />}
       label={
         <>
           <span className="truncate text-ui-strong">{account.login}</span>

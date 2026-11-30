@@ -64,7 +64,7 @@ export function rowOf(
     image:
       author === null
         ? undefined
-        : avatarImage({ login: author, type: first?.authorType ?? '' }, 20),
+        : avatarImage({ login: author, type: first?.authorType ?? '' }, 'sm'),
     where: whereOf(row, label),
     replies: Math.max(0, row.comments.length - 1),
     resolved: row.resolved,

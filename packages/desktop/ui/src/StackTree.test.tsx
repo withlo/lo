@@ -33,7 +33,7 @@ const LAYERS: StackTreeLayer[] = [
     number: 4818,
     title: 'Move the token bucket into packages/ratelimit',
     state: 'open',
-    author: 'ravi-k',
+    author: { login: 'ravi-k', image: undefined },
     review: 'approved',
     checks: 'passing',
     overview: 'current',
@@ -44,7 +44,7 @@ const LAYERS: StackTreeLayer[] = [
     number: 4819,
     title: 'Load per-plan limits from config/limits.yaml',
     state: 'open',
-    author: 'ravi-k',
+    author: { login: 'ravi-k', image: undefined },
     review: 'approved',
     checks: 'passing',
     overview: 'current',
@@ -55,7 +55,7 @@ const LAYERS: StackTreeLayer[] = [
     number: 4821,
     title: 'Rate limit GraphQL queries by cost',
     state: 'open',
-    author: 'ravi-k',
+    author: { login: 'ravi-k', image: undefined },
     review: 'required',
     checks: 'running',
     overview: 'stale',
@@ -66,7 +66,7 @@ const LAYERS: StackTreeLayer[] = [
     number: 4824,
     title: 'Return RateLimit headers to clients',
     state: 'draft',
-    author: 'ravi-k',
+    author: { login: 'ravi-k', image: undefined },
     review: 'approved',
     overview: 'none',
     viewed: { viewed: 0, total: 18 },
@@ -77,7 +77,7 @@ const LAYERS: StackTreeLayer[] = [
     number: 4830,
     title: 'Per-key overrides for internal tools',
     state: 'open',
-    author: 'mira-chen',
+    author: { login: 'mira-chen', image: undefined },
     review: 'changes',
     checks: 'failing',
     overview: 'error',
@@ -315,12 +315,21 @@ describe('StackTree', () => {
       );
       expect(said(first)).toContain('#4818');
       expect(said(first)).toContain('ravi-k');
-      // The picture is only initials, which the login beside it explains.
+      // With no picture, it's only initials, which the login beside it explains.
       const avatar = [...first.querySelectorAll('[aria-hidden="true"]')].find(
         (each) => each.textContent === 'RK',
       );
       expect(avatar).toBeTruthy();
       expect(said(row(host, 'e'))).toContain('MC');
+    });
+
+    it('shows the picture of who opened it, where it has its address', () => {
+      const [first] = LAYERS;
+      if (!first) throw new Error('No layers.');
+      const author = { login: 'ravi-k', image: 'lo-image://avatar/ravi-k?s=40' };
+      const host = render(<StackTree {...props({ layers: [{ ...first, author }] })} />);
+      expect(row(host, 'a').querySelector('img')?.getAttribute('src')).toBe(author.image);
+      expect(said(row(host, 'a'))).not.toContain('RK');
     });
 
     it('leaves out who opened it for a deleted account', () => {
@@ -356,7 +365,9 @@ describe('StackTree', () => {
       const [first] = LAYERS;
       if (!first) throw new Error('No layers.');
       const login = 'a'.repeat(39);
-      const host = render(<StackTree {...props({ layers: [{ ...first, author: login }] })} />);
+      const host = render(
+        <StackTree {...props({ layers: [{ ...first, author: { login, image: undefined } }] })} />,
+      );
       const name = [...row(host, 'a').querySelectorAll('span')].find(
         (each) => each.textContent === login,
       );
@@ -789,7 +800,7 @@ describe('StackTree', () => {
         number: 2266,
         title: 'Shared form primitives',
         state: 'open',
-        author: 'dee-adeyemi',
+        author: { login: 'dee-adeyemi', image: undefined },
       },
       closed,
     ];
@@ -975,7 +986,13 @@ describe('StackTree', () => {
       const host = render(
         <StackTree
           {...props({
-            layers: [{ ...first, title: hostile, author: '<script>x</script>' }],
+            layers: [
+              {
+                ...first,
+                title: hostile,
+                author: { login: '<script>x</script>', image: undefined },
+              },
+            ],
             root: hostile,
           })}
         />,

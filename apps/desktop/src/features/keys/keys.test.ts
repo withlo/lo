@@ -112,9 +112,24 @@ describe('key help and the palette', () => {
     expect(runs('?', { scope: 'window', text: true })).toBeUndefined();
   });
 
-  it('⌘⇧P opens the palette, even from a field', () => {
-    expect(runs('cmd+shift+p', { scope: 'window', text: true })).toBe('keys.palette');
-    expect(runs('cmd+shift+p', view('box', 'insert'), 'linux')).toBe('keys.palette');
+  it('⌘⇧P and ⌘K open the palette, even from a field', () => {
+    for (const key of ['cmd+shift+p', 'cmd+k']) {
+      for (const system of ['mac', 'linux'] as const) {
+        const places = [
+          runs(key, { scope: 'window', text: true }, system),
+          runs(key, view('box', 'insert'), system),
+          // In the palette too, which it closes.
+          runs(key, { scope: 'palette', text: true }, system),
+        ];
+        expect({ key, places }).toEqual({ key, places: Array(3).fill('keys.palette') });
+      }
+    }
+    // macOS's own ⌃K, which cuts to a field's line's end, stays the field's.
+    expect(runs('ctrl+k', { scope: 'window', text: true, editable: true })).toBeUndefined();
+  });
+
+  it('shows ⌘⇧P for the palette, its first key', () => {
+    expect(commands.find(({ id }) => id === 'keys.palette')?.keys[0]).toBe('cmd+shift+p');
   });
 
   it('⌥⏎ shows the highlighted action’s key, in the palette only', () => {

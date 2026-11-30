@@ -17,10 +17,12 @@ export function Branch({ name, base = false }: BranchProps) {
   const shown = withoutBidi(name);
   return (
     <Tooltip label={shown} cut>
+      {/* A flex box, so the name is centred in it, and it sits on the line of a sentence it's in: a
+          box that cut the name itself would stand on that line by its bottom edge. */}
       <span
-        className={`lo-selectable inline-block h-20 max-w-tab-w min-w-0 truncate rounded-xs bg-hover px-6 code-small ${base ? 'text-fg-muted' : 'text-fg'}`}
+        className={`lo-selectable inline-flex h-20 max-w-tab-w min-w-0 items-center rounded-xs bg-hover px-6 code-small ${base ? 'text-fg-muted' : 'text-fg'}`}
       >
-        {shown}
+        <span className="min-w-0 truncate">{shown}</span>
       </span>
     </Tooltip>
   );

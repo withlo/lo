@@ -939,11 +939,15 @@
   letter-spacing: 0.14em;
 }
 
-/* Facts in a dialog: a label, then what it says, in two columns. */
+/* Facts in a dialog: a label, then what it says, in two columns. Their lines are as tall as a picture
+   or a branch, 20 px, so one by either is on its label's line. */
 @utility facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--lo-sp-6) var(--lo-sp-12);
+  & > * {
+    line-height: var(--lo-sp-20);
+  }
 }
 
 /* A merge panel's verdict dot, a little larger than the header's: 10 px. */

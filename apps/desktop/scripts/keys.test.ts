@@ -201,8 +201,8 @@ describe('docs/keys.md', () => {
 
   it('describes the keymap file, with an example that applies', () => {
     // The example's comments start with #, so the section is read as a whole.
-    expect(doc).toContain('```\n# Open the command palette with ⌘K as well');
-    expect(doc).toContain('\nbind cmd+k keys.palette\n');
+    expect(doc).toContain('```\n# Open the command palette with F1 as well');
+    expect(doc).toContain('\nbind f1 keys.palette\n');
     expect(section('### Writing keys').join('\n')).toContain('`f1` to `f20`');
     // How it is opened, and what Lo reads of it.
     expect(doc).toContain('the command palette or `g ,`: Lo opens it as text');
