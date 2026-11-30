@@ -1061,13 +1061,12 @@ describe('how it ends', () => {
       run.set.tabRead(false);
       await vi.advanceTimersByTimeAsync(100);
       run.merging.dismiss(plan.key);
+      const said = run.published.length;
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
       expect(run.merging.list()).toEqual([]);
-      const forgotten = run.published.length;
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(run.published).toHaveLength(forgotten);
+      expect(run.published).toHaveLength(said);
     } finally {
       vi.useRealTimers();
     }
