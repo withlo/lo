@@ -217,9 +217,13 @@
   background-color: var(--lo-current);
 }
 
-/* Two lines of text tall at least, in the text's own line height, so what fills it moves nothing. */
+/* Two lines of text tall at least, or three, in the text's own line height, so what fills it moves
+   nothing. */
 @utility min-h-2lh {
   min-height: 2lh;
+}
+@utility min-h-3lh {
+  min-height: 3lh;
 }
 
 /*
@@ -1590,10 +1594,8 @@
   }
 }
 @utility stack-layers-state {
-  margin-inline-start: var(--lo-sp-8);
   @container (width < 420px) {
     display: block;
-    margin-inline-start: 0;
   }
 }
 

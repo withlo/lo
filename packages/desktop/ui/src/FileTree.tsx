@@ -523,14 +523,17 @@ export function FileTreePanel({
     <section aria-label="Files" className="flex min-h-0 flex-1 flex-col bg-bg-chrome">
       <div className="flex flex-none items-center gap-6 ps-16 pe-8 pt-12 pb-8">
         <h2 className="label-caps text-fg-muted text-label">Files</h2>
-        {viewed && (
-          <span className="ms-auto text-fg-muted text-small">
-            <span className="lo-num">
-              {viewed.viewed} / {viewed.total}
-            </span>{' '}
-            viewed
-          </span>
-        )}
+        {/* Its line is the head's height, so it's there before the count is. */}
+        <span className="ms-auto min-h-1lh text-fg-muted text-small">
+          {viewed && (
+            <>
+              <span className="lo-num">
+                {viewed.viewed} / {viewed.total}
+              </span>{' '}
+              viewed
+            </>
+          )}
+        </span>
       </div>
       {/* It never wraps or clips: narrow, "Changed files only" gives up its words for its icon,
           its key in its tooltip. The row is the container. */}

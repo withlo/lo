@@ -421,10 +421,11 @@ When the stack has an overview, its row comes first in the tree, above the base 
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
 stack, puts the stack's overview in the Overview view in place of the layer's own, as a place in the
 tab's history; the header, the diff and the timeline stay the layer's. After its tl;dr, Lo adds
-**Layers**: each layer as the tree draws it, with its overview's tl;dr, else its description's first
-line. Its code blocks show the whole stack's change, and go to all its layers as one diff. Showing a
-layer shows its own overview again. All of it works once the layers have merged, from the commits
-they merged at.
+**Layers**: each layer as the tree draws it, with its overview's tl;dr, else the first line of its
+description that isn't a heading. While the layers or their overviews are read, their place is held,
+so nothing under them moves. Signed out, Layers says to sign in to see the stack. Its code blocks
+show the whole stack's change, and go to all its layers as one diff. Showing a layer shows its own
+overview again. All of it works once the layers have merged, from the commits they merged at.
 
 ### Turning chains into GitHub stacks
 
@@ -737,10 +738,10 @@ reads none.
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so
 nothing you're reading moves: the rest is cut off above "Show whole block", between two lines, never
-through one. It shows whole when you press that, when your cursor goes into the part cut off, and
-when a thread or a comment box opens on a line there, first, so it opens under its line. A comment
-box you open, type in or close anywhere in a block changes its height as in the diff: the lines
-under it move, and none is cut off. Every block and link can be reached and opened from the
+through one. It shows whole when you press that, when your cursor or focus goes into the part cut
+off, and when a thread or a comment box opens on a line there, first, so it opens under its line. A
+comment box you open, type in or close anywhere in a block changes its height as in the diff: the
+lines under it move, and none is cut off. Every block and link can be reached and opened from the
 keyboard.
 
 ### When the PR moves on

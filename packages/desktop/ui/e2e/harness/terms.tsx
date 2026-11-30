@@ -215,7 +215,7 @@ const LAYERS: StackLayer[] = [
     state: 'open',
     review: 'required',
     sitsOn: 82,
-    summary: { kind: 'reading' },
+    summary: { kind: 'reading', of: 'overview' },
   },
   {
     key: '85',

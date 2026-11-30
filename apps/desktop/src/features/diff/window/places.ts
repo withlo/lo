@@ -209,12 +209,12 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  * with the cursor on it, when the comparison on screen has the file there; otherwise the file
  * whole, with lines `marked` picked out. On the head's side (`new`) that's the file at the head on
  * screen; on the base's (`old`), a file the comparison leaves alone is the same there as at the
- * head, so it opens at the head. Without a line, the file's top. Where the tab was is recorded in
- * its history first, as a jump's place, and focus goes to the code. Until the diff's files are
- * known, which has the file isn't: a note says it waits for them, for up to `holdLimit()`. Past
- * that it's dropped; once the reader does anything else, it's dropped and the note goes with it. A
- * later place asked for in the tab takes its place. To `follow` records nothing and leaves focus
- * where it is; it waits for no files, and for a key that repeats to come up.
+ * head, so it opens at the head. Without a line, the file's top, at the top of the screen in the
+ * diff. Where the tab was is recorded in its history first, as a jump's place, and focus goes to the
+ * code. Until the diff's files are known, which has the file isn't: a note says it waits for them,
+ * for up to `holdLimit()`. Past that it's dropped; once the reader does anything else, it's dropped
+ * and the note goes with it. A later place asked for in the tab takes its place. To `follow` records
+ * nothing and leaves focus where it is; it waits for no files, and for a key that repeats to come up.
  */
 export function showPlace(
   tab: string,
@@ -282,12 +282,15 @@ function place(
         : { kind: 'line', at: { file, side, line } };
     const drawn = drawnFor(tab);
     if (drawn) {
-      drawn.view.reveal(target);
+      // The file's lines are under its header: brought on screen by the least scroll, it'd be at the
+      // foot of it.
+      if (target.kind === 'file') drawn.toTop(file);
+      else drawn.view.reveal(target);
       if (besideNow()) drawn.view.land(target);
       if (focus) drawn.view.focus();
       return;
     }
-    revealWhenDrawn(tab, { target, focus });
+    revealWhenDrawn(tab, { target, focus, top: target.kind === 'file' });
     showMiddle(tab, DIFF_VIEW);
     return;
   }
