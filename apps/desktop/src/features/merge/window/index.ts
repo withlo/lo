@@ -10,7 +10,14 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { activeTab, banners, dialogs, headerStatus, onClosed } from '../../tab/window/shared.ts';
+import {
+  activeTab,
+  banners,
+  dialogs,
+  headerStatus,
+  onClosed,
+  onSwitch,
+} from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   canEdit,
@@ -42,6 +49,7 @@ import {
   canOverride,
   catchUpJobs,
   heardJob,
+  leaveMerging,
   mergeFromPanel,
   overrideFromPanel,
 } from './merging.ts';
@@ -54,6 +62,7 @@ import {
   followShipJobs,
   heardShip,
   heardWatched,
+  leaveShipping,
   shipFromTab,
   watchedOver,
 } from './shipping.ts';
@@ -148,6 +157,12 @@ export default {
     followShipJobs();
     onClosed(forgetStatus);
     onClosed(forgetQueued);
+    onSwitch({
+      leave(view) {
+        leaveMerging(view);
+        leaveShipping(view);
+      },
+    });
     catchUpJobs();
   },
 } satisfies WindowFeature;

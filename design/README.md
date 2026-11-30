@@ -266,17 +266,19 @@ where the action's target is.
   (`overflow-hidden`) for when nothing is left to give up, as a thread's head's words do. What's cut
   only at a step of its own is marked `data-cuts`, and drawn whole until the row gives up `cut`. The
   PR header's first row gives up "Submit review…"'s key chip, then the merge status's detail, then
-  cuts its title, then gives up the status's words, which leave its ball with the verdict and the
-  reasons as its tooltip, so nothing overlaps it. The diff bar is the revisions note, then Compare
-  revisions and the view's own controls, 16 px apart, one `HintRow`: narrow, it drops the hint's
-  chips, then the hint, then the note's facts after its first `·`, last first, so "base → r2" never
-  cuts and no two groups touch. A diff's file header gives up what follows its name (the counts,
-  where a rename was, the tags), then cuts its folders, then drops them, leaving the name with the
-  whole path as its tooltip, and only then cuts the name at its end; its end, from the threads to
-  the `⋯`, is never cut. A thread's head is one line on its card and in a popover: as soon as its
-  tags, lines and count don't fit, lines or none, the card's gives up its count, then Resolve's
-  words for its icon, and the popover's Resolve's words, then its count, before either cuts its
-  lines. With nothing left to give up, it cuts its words at their end: never under its buttons.
+  the account's "as", then cuts its title, then gives up the status's words, which leave its ball
+  with the verdict and the reasons as its tooltip, then the account's name, which leaves its picture
+  with the name as its tooltip, so nothing overlaps them. The diff bar is the revisions note, then
+  Compare revisions and the view's own controls, 16 px apart, one `HintRow`: narrow, it drops the
+  hint's chips, then the hint, then the note's facts after its first `·`, last first, so "base → r2"
+  never cuts and no two groups touch. A diff's file header gives up what follows its name (the
+  counts, where a rename was, the tags), then cuts its folders, then drops them, leaving the name
+  with the whole path as its tooltip, and only then cuts the name at its end; its end, from the
+  threads to the `⋯`, is never cut. A thread's head is one line on its card and in a popover: as
+  soon as its tags, lines and count don't fit, lines or none, the card's gives up its count, then
+  Resolve's words for its icon, and the popover's Resolve's words, then its count, before either
+  cuts its lines. With nothing left to give up, it cuts its words at their end: never under its
+  buttons.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -631,7 +633,14 @@ that floats.
   control that opens and closes what it's beside (`aria-expanded`), as the Glossary's Ignored row,
   "Next tab" for `→` on tabs. A menu that can list more than the window holds, such as the tabs that
   don't fit, takes `long`: it grows to a palette's list at most, and scrolls. A switch of Lo's in a
-  menu shows a check: "Ignore in this repo".
+  menu shows a check: "Ignore in this repo". One of several to choose from (`chosen`) shows it too,
+  under the menu's `caption`, which says what they're for: "Account for rozed-dev/e2e". A row whose
+  reason may change while its menu is open holds a line for it, and the width of the widest it may
+  say (`room`), so nothing moves as it does; a row that's about the one over it starts where that
+  one's label does (`under`). A menu keeps the rows it opened with.
+- **`AccountButton`** is the one place a tab says who it acts as, "as rozed-bot", and opens the menu
+  that changes it, `align="end"` under it. While it's being changed it says so in its chevron's
+  place, at the width it had, and why it wasn't is in a `Popover` under it.
 - **Keyboard shortcuts** lists a run of commands that differ only by number, such as Tab 1 to Tab 8,
   as one row, "Tab 1–8" with `⌘1`–`⌘8`: each declares the same `series`. The palette still lists
   each.
@@ -910,7 +919,7 @@ tokens. Their code is the source for how each one looks.
 
 | Group            | Components                                                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Window           | PullRequestTab, TabBar, PRHeader, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                                    |
+| Window           | PullRequestTab, TabBar, PRHeader, AccountButton, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                     |
 | Panels           | StackTree, FileTree                                                                                                                 |
 | Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input                                     |
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |

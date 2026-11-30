@@ -9,6 +9,7 @@ export {
   type Tab,
   type TabBarProps,
 } from './TabBar.tsx';
+export { AccountButton, type AccountButtonProps } from './AccountButton.tsx';
 export {
   ContextMenu,
   type ContextMenuAnchor,

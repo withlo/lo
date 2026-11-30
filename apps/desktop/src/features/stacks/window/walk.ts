@@ -34,6 +34,7 @@ import {
   onActiveTab,
   pullOf,
   runViewOf,
+  sendsOff,
   withoutBidi,
   type PullTab,
 } from '../../tab/window/shared.ts';
@@ -567,9 +568,13 @@ export async function convertTarget(target: Target): Promise<void> {
   if (view !== undefined) makeStack(view, layer);
 }
 
-/** Whether `gS` can act on `target` now, or why not: it needs a pull request on screen. */
+/**
+ * Whether `gS` can act on `target` now, or why not: it needs a pull request on screen, read as the
+ * account its repo was switched to, if it was.
+ */
 export function convertible(target: Target): true | string {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
-  return target.kind === 'layer' ? onLayer(target) : true;
+  const on = target.kind === 'layer' ? onLayer(target) : true;
+  return on === true ? (sendsOff(pullOf(tab.id)) ?? true) : on;
 }

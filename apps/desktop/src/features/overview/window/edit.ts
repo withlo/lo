@@ -13,7 +13,7 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
-import { pullOf } from '../../tab/window/shared.ts';
+import { pullOf, sendsOff } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
 import type { DraftRead, StoredTerm } from '../jobs.ts';
 import type { TermsTab } from './here.ts';
@@ -153,6 +153,22 @@ export function editWith(using: EditCalls): () => void {
 /** Each term's draft, by its account, repository and key, until the window closes. */
 const drafts = new Map<string, EditDraft>();
 
+/**
+ * How many terms of `repository`'s `login` changed and didn't save, the one the dialog is open on as
+ * it would be left.
+ */
+export function termDraftsIn(repository: RepoName, login: string): number {
+  const of = draftKey({ login, repository, key: '' });
+  const keys = new Set([...drafts.keys()].filter((key) => key.startsWith(of)));
+  const open = openNow();
+  const key = open && draftKey(open);
+  if (open && key?.startsWith(of)) {
+    if (unchanged(open)) keys.delete(key);
+    else keys.add(key);
+  }
+  return keys.size;
+}
+
 /** How many times the dialog has opened, which names each opening. */
 let sessions = 0;
 
@@ -268,6 +284,10 @@ export function changeable(
       ? `Joins the glossary when #${tab.layer ?? tab.number} merges`
       : 'Not in the glossary';
   }
+  // What the account may do there isn't read yet.
+  const pull = tab.kind === 'pull' ? pullOf(tab.id) : undefined;
+  const reading = pull?.reading === true ? sendsOff(pull) : undefined;
+  if (reading !== undefined) return reading;
   const state = storeStates.get(tab.id);
   if (state?.push === false) {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
@@ -475,6 +495,11 @@ export function closeEdit(now = Date.now()): void {
     });
   }
   editStore.setState({ open: undefined });
+}
+
+/** Closes the dialog on a term of tab `tab`, whose repo is switched to another account, keeping its draft. */
+export function leaveEdit(tab: string): void {
+  if (openNow()?.tab === tab) closeEdit();
 }
 
 /** A grapheme's bytes of UTF-8. */

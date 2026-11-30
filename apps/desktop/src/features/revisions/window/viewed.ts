@@ -11,6 +11,7 @@ import {
   changedFiles,
   pullOf,
   runOf,
+  sendsOff,
   tabState,
   type Files,
   type PullView,
@@ -109,6 +110,16 @@ function show(tab: string, model: Model): void {
   });
 }
 
+/** `tab`'s repo is switched to another account: what GitHub didn't take of the one before goes. */
+export function leaveMarks(tab: string): void {
+  const model = models.get(tab);
+  if (!model) return;
+  // One whose answer comes later fails on the model before, which shows nowhere.
+  const next: Model = { ...model, failed: new Map() };
+  models.set(tab, next);
+  show(tab, next);
+}
+
 /** Main said `tab`'s changed files anew. */
 export function takeFiles(tab: string, files: Files): void {
   const model = models.get(tab);
@@ -188,7 +199,7 @@ function connectionRefusal(pull: PullView): string | undefined {
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
     case 'limitLow':
-      return undefined;
+      return sendsOff(pull);
     default:
       connection satisfies never;
       return undefined;
@@ -274,9 +285,9 @@ function writable(
 }
 
 /**
- * Sends a toggle to main as `as`, the account it was made as, and takes its answer: if GitHub didn't take it, GitHub's mark again, and
- * the failure, `title`, why and what was said, kept on the file for its header to show until the
- * next toggle.
+ * Sends a toggle to main as `as`, the account it was made as, and takes its answer: if GitHub didn't
+ * take it, GitHub's mark again, and the failure, `title`, why and what was said, kept on the file
+ * for its header to show until the next toggle.
  */
 async function write(
   tab: string,
@@ -323,7 +334,8 @@ async function write(
   if (failure === undefined) model.failed.delete(made.path);
   else model.failed.set(made.path, failure);
   // Unless the tab closed meanwhile.
-  if (models.get(tab) === model) show(tab, model);
+  const now = models.get(tab);
+  if (now?.marks === model.marks) show(tab, now);
 }
 
 /**

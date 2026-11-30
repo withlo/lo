@@ -21,6 +21,8 @@ export type EmptyAction =
       readonly target?: Target | undefined;
       /** Its words, where the command's label isn't what the view says. */
       readonly label?: ReactNode;
+      /** It leaves the command's key out, where the key does something else: "Open as rozed-bot". */
+      readonly keyless?: boolean | undefined;
       /**
        * Whether what it started is still under way, as the view knows: it then says `working` at
        * the width it had, and pressing it does nothing until it's done, as a busy `Button` does.
@@ -76,7 +78,7 @@ export interface EmptyStateProps {
 type ButtonFace = 'primary' | 'secondary' | 'small';
 
 function EmptyButton({ action, face }: { action: EmptyAction; face: ButtonFace }) {
-  const { command, target, label, busy, working, copied } =
+  const { command, target, label, keyless, busy, working, copied } =
     typeof action === 'string' ? { command: action } : action;
   const why = useId();
   const control = useControl(command, target);
@@ -85,12 +87,9 @@ function EmptyButton({ action, face }: { action: EmptyAction; face: ButtonFace }
   const words = label ?? control.label;
   const primary = face === 'primary';
   const size = face === 'small' ? 'sm' : 'md';
-  const chip = control.keys && (
-    <Key
-      keys={control.keys}
-      decorative
-      className={primary && !off ? 'text-on-accent' : undefined}
-    />
+  const keys = keyless === true ? undefined : control.keys;
+  const chip = keys && (
+    <Key keys={keys} decorative className={primary && !off ? 'text-on-accent' : undefined} />
   );
   return (
     <>
@@ -102,7 +101,7 @@ function EmptyButton({ action, face }: { action: EmptyAction; face: ButtonFace }
         hint={control.off ?? null}
         busy={busy}
         working={working}
-        {...keyAria(control.keys, control.shortcut)}
+        {...keyAria(keys, keyless === true ? undefined : control.shortcut)}
         onClick={() => {
           if (!off) runControl(command, target);
         }}

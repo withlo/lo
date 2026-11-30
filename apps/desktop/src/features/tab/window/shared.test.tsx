@@ -16,6 +16,7 @@ import {
   middleShown,
   onClosed,
   onPullView,
+  onTabSwitch,
   openedOn,
   pullOf,
   setViewsShown,
@@ -164,6 +165,25 @@ describe('a stack’s tab on screen', () => {
     expect(closed).toEqual(['fd:2213']);
     showTabs({ tabs: [bat], active: 'bat' });
     expect(closed).toEqual(['fd:2213', 'fd']);
+  });
+});
+
+describe('a merge queue’s tab, or a glossary’s', () => {
+  it('says its repo was switched to another account, whatever case its name comes in', () => {
+    const repo = { owner: 'rozed-dev', repo: 'e2e' };
+    const tabs = (queue: string, glossary: string): Tab[] => [
+      bat,
+      { id: 'q', kind: 'queue', ...repo, branch: 'main', login: queue },
+      { id: 'g', kind: 'glossary', ...repo, login: glossary },
+    ];
+    const switched: string[] = [];
+    onTestFinished(onTabSwitch((id) => switched.push(id)));
+    showTabs({ tabs: tabs('rozed-bot', 'rozed-bot'), active: 'q' });
+    showTabs({ tabs: tabs('Rozed-Bot', 'rozed-bot'), active: 'g' });
+    expect(switched).toEqual([]);
+    showTabs({ tabs: tabs('elle-kzn', 'elle-kzn'), active: 'g' });
+    expect(switched).toEqual(['q', 'g']);
+    showTabs({ tabs: [bat], active: 'bat' });
   });
 });
 

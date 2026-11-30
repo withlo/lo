@@ -5,7 +5,8 @@
 // here, alone. Something asked for that finished, such as a GitHub stack made, says so here too,
 // in a line.
 //
-// A note is one line: the result (`announce`), or the reason (`refuse`). A failure is said where it
+// A note is one line: the result (`announce`), what came with it (`remark`), or the reason (`refuse`).
+// A failure is said where it
 // happened, in a `Problem` or on the control that was pressed. Only one with nothing in view to
 // host it is a note, at danger tone, with what main said behind Details where it said something:
 // `fail` for what failed alone, as for a key pressed with no control for it on screen, and `notify`
@@ -155,6 +156,14 @@ export function refuse(reason: string, action?: ToastAction): void {
  */
 export function announce(title: string, body = '', action?: ToastAction): void {
   show({ title, body, done: true, action });
+}
+
+/**
+ * Says what something asked for leaves the reader to know, in a line, such as "3 drafts stay with
+ * rozed-bot". `action` is its one button, where there's a way back from it: "Switch back".
+ */
+export function remark(line: string, action?: ToastAction): void {
+  show({ title: line, body: '', action });
 }
 
 /** What a failure's note may carry besides its words. */

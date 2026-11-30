@@ -19,8 +19,7 @@ import { ATTACHMENT_KINDS, type AttachmentRefusal, type Metadata } from '@lo/git
 import { bytes, clock } from '@lo/ui';
 import type { Composer } from '@lo/ui/code';
 
-import { offlineLabel } from '../../../window/explain.ts';
-import { pullOf, runOf } from '../../tab/window/shared.ts';
+import { pullOf, runOf, sendsOff } from '../../tab/window/shared.ts';
 import {
   ATTACHMENT_LIMIT,
   type UploadOutcome,
@@ -387,8 +386,7 @@ export function whyNoAttach(view: string): string | undefined {
   if (runOf(view)) return IN_A_LAYER;
   const off = uploadsOff(view);
   if (off !== undefined) return offNote(off, pull.acting.login).text;
-  if (pull.connection.kind === 'offline') return offlineLabel(pull.connection.cause);
-  return undefined;
+  return sendsOff(pull);
 }
 
 /**

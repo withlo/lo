@@ -3,7 +3,7 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { dialogs, kinds, onClosed } from '../../tab/window/shared.ts';
+import { dialogs, kinds, onClosed, onTabSwitch } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   act,
@@ -86,6 +86,7 @@ export default {
     main().subscribe('sent', sentPlan);
     onClosed(forgetQueue);
     onClosed(closedQueue);
+    onTabSwitch(closedQueue);
     followQueues();
   },
 } satisfies WindowFeature;

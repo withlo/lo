@@ -23,7 +23,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { JobView, MergePlan, Named, Progress, Refusal, Together } from '../contract.ts';
 import feature from './index.ts';
 import { MergeConfirm } from './MergeConfirm.tsx';
-import { heardJob, newerFrom, typeNumber } from './merging.ts';
+import { heardJob, leaveMerging, newerFrom, typeNumber } from './merging.ts';
 import { merging, statuses, type MergeDialog } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -421,6 +421,22 @@ it('says why main refused it as a problem, and offers the newer push once Lo has
   act(() => merging.setState({ dialog: refusedOf(plan, newerPush('b'.repeat(40))) }));
   expect(foot()).toEqual(['Close', 'Show latest']);
   expect(primary().hasAttribute('aria-busy')).toBe(false);
+});
+
+it('closes as its view’s repo is switched to another account, the plan forgotten', async () => {
+  const plan = planOf();
+  draw(<MergeConfirm />);
+  const confirm = { kind: 'confirm', plan, note: undefined, sending: false } as const;
+  act(() => merging.setState({ dialog: confirm }));
+  await until(() => dialog() !== null);
+  act(() => leaveMerging('another'));
+  expect(merging.getState().dialog).toBe(confirm);
+  act(() => leaveMerging(plan.id));
+  expect(merging.getState().dialog).toBeUndefined();
+  expect(bridge.calls.find(([channel]) => channel === 'merge.cancel')?.[1]).toEqual({
+    key: plan.key,
+  });
+  expect(confirms()).toBe(0);
 });
 
 it('forgets the plan on `Esc` before it’s confirmed', async () => {

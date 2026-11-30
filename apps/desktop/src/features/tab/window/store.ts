@@ -13,6 +13,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
+import { forgetClosed, switching } from './switched.ts';
 
 export interface TabsState {
   /** The tabs in the strip's order: none only until main first says. */
@@ -67,8 +68,10 @@ export const pullsStore = createStore<PullsState>()(() => ({
 /** Keeps what main said of a view of a pull request's tab, while the tab is open. */
 export function showPull(view: PullView): void {
   if (!isOpen(view.id)) return;
-  const { views } = pullsStore.getState();
-  pullsStore.setState({ views: new Map(views).set(view.id, view) });
+  switching(view, () => {
+    const { views } = pullsStore.getState();
+    pullsStore.setState({ views: new Map(views).set(view.id, view) });
+  });
 }
 
 export function showFiles(files: Files): void {
@@ -94,6 +97,7 @@ function isOpen(id: string): boolean {
 // A closed tab's views go with it.
 tabsStore.subscribe((next) => {
   const open = new Set(viewIds(next.tabs));
+  forgetClosed(open);
   const { views, files, locals } = pullsStore.getState();
   const keep = <T>(map: ReadonlyMap<string, T>) => new Map([...map].filter(([id]) => open.has(id)));
   if ([...views.keys(), ...files.keys(), ...locals.keys()].every((id) => open.has(id))) return;

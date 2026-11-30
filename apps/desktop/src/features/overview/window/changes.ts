@@ -268,6 +268,11 @@ export function confirmUnlock(): void {
   void send(asked, { kind: 'unlock', dismissing: [...dismissing] });
 }
 
+/** Closes the question on a term of tab `tab`, whose repo is switched to another account. */
+export function leaveUnlock(tab: string): void {
+  if (unlockAsking.getState().asking?.tab === tab) cancelUnlock();
+}
+
 /** Leaves the term locked, and the question. */
 export function cancelUnlock(): void {
   unlockAsking.setState({ asking: undefined });

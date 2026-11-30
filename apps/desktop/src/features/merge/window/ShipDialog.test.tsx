@@ -19,11 +19,11 @@ import {
   revisionsOf,
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
-import type { JobView, MergeState, ShipPlan, ShipView } from '../contract.ts';
+import type { JobView, MergeState, Refusal, ShipPlan, ShipView } from '../contract.ts';
 import feature from './index.ts';
 import { heardJob } from './merging.ts';
 import { ShipDialog } from './ShipDialog.tsx';
-import { followShipJobs, heardShip } from './shipping.ts';
+import { followShipJobs, heardShip, leaveShipping } from './shipping.ts';
 import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -453,6 +453,29 @@ it('a run that ends while the dialog shows it stays there, says what it did besi
   });
   expect(shipping.getState().dialog).toBeUndefined();
   expect(toastsOf(264)).toEqual([]);
+});
+
+it('closes as its view’s repo is switched to another account, the plan forgotten', async () => {
+  const plan = planOf();
+  draw(<ShipDialog />);
+  const confirm = { kind: 'confirm', plan, note: undefined, sending: false } as const;
+  act(() => shipping.setState({ dialog: confirm }));
+  await until(() => dialog() !== null);
+  act(() => leaveShipping('another'));
+  expect(shipping.getState().dialog).toBe(confirm);
+  act(() => leaveShipping(plan.id));
+  expect(shipping.getState().dialog).toBeUndefined();
+  expect(bridge.calls.findLast(([channel]) => channel === 'merge.cancel')?.[1]).toEqual({
+    key: plan.key,
+  });
+  expect(confirms()).toBe(0);
+  // One that says a run stopped was of the other account's too.
+  const refusal: Refusal = { kind: 'failed', text: '', rules: [], until: null, newer: null };
+  act(() =>
+    shipping.setState({ dialog: { kind: 'refused', id: plan.id, number: 138, plan, refusal } }),
+  );
+  act(() => leaveShipping(plan.id));
+  expect(shipping.getState().dialog).toBeUndefined();
 });
 
 it('a run whose dialog was closed before it ended says how it ended in a toast', async () => {

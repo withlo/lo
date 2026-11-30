@@ -10,8 +10,9 @@ import { defineCommands, type When } from '@lo/ui/commands';
 const outside: When = { except: ['dialog', 'palette'] };
 
 /**
- * Where the keys that size what has focus work: in a pull request's tab, but not in a menu, a dialog,
- * a palette or a comment box, and in code views in normal mode, over Vim's own, as `` ` `` does.
+ * Where the keys that size what has focus work, and the one that chooses an account: in a pull
+ * request's tab, but not in a menu, a dialog, a palette or a comment box, and in code views in
+ * normal mode, over Vim's own, as `` ` `` does.
  */
 const sizing: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' };
 
@@ -269,18 +270,20 @@ export default defineCommands('tab', {
     keys: [],
   },
   /**
-   * Opens the pull request on screen as an account that can see it, where more than one can and
-   * none was chosen for its repo's owner, which Lo then remembers: the account the target names, a
-   * row of the tab's choice by its login, or, with none or another list's row, as from the palette
-   * or the File menu, the menu of them. It's done once for an owner, so it has no key.
+   * Opens the menu of the accounts the tab on screen may act as, which acts as the one chosen in
+   * every open tab of its repo, as Lo then remembers; or, where a pull request's tab asks which
+   * account it opens with, opens it as the account the target names, a row of its choice by its
+   * login, or, with none or another list's row, the same menu.
    */
   chooseAccount: {
     label: 'Choose account…',
-    control: 'Open as and Choose account… where a pull request’s tab needs an account chosen',
+    description: 'For every open tab of the repo.',
+    control:
+      'The account at the end of a pull request’s header, or Open as and Choose account… where its tab needs one chosen',
     group: 'Tabs',
-    keys: [],
+    keys: ['g a'],
     targets: ['row', 'none'],
-    when: outside,
+    when: sizing,
     bar: { menu: 'File', section: 'open', order: 20 },
   },
   /**

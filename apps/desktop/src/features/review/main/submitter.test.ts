@@ -632,6 +632,17 @@ describe('a view switched to another account', () => {
     expect(sent).toEqual([]);
     expect(() => made.draft('t1', 'tess-okafor', 'x')).toThrow('tess-okafor');
   });
+
+  test('says whether a summary is kept of the account it had, which a run has none of', () => {
+    const acting = { kind: 'account', login: 'elle-kzn' } as const;
+    const { made } = setup({ view: info({ acting, acted: ['rozed-bot'] }) });
+    made.draft('t1', 'rozed-bot', 'As rozed-bot.');
+    expect(made.kept('t1', 'rozed-bot')).toBe(true);
+    expect(made.kept('t1', 'elle-kzn')).toBe(false);
+    made.draft('t1', 'rozed-bot', ' ');
+    expect(made.kept('t1', 'rozed-bot')).toBe(false);
+    expect(() => made.kept('t1', 'tess-okafor')).toThrow('tess-okafor');
+  });
 });
 
 describe('approving, as approve and ship does', () => {

@@ -3,6 +3,7 @@
 // it'll be before it's on screen.
 
 import type { Composer } from '@lo/ui/code';
+import { flushSync } from 'react-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -18,6 +19,7 @@ vi.mock('../../../window/commands/registry.ts', () => ({
 /** What the window knows as the frame is drawn: who's signed in, and whether a review is pending. */
 const said = vi.hoisted(() => ({
   accounts: 1,
+  login: 'tess-okafor',
   pending: false,
   threads: 'between' as 'beside' | 'between',
 }));
@@ -27,10 +29,8 @@ vi.mock('../../accounts/window/shared.ts', () => ({
 vi.mock('./mode.ts', () => ({ threadsMode: () => said.threads }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
-  usePull: () => ({
-    acting: { kind: 'account', login: 'tess-okafor' },
-    connection: { kind: 'online' },
-  }),
+  pullOf: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
+  usePull: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
   useRun: () => undefined,
   useTabState: () => said.pending,
 }));
@@ -73,8 +73,31 @@ test('the frame is drawn as the box is made, not after', () => {
 
 afterEach(() => {
   said.accounts = 1;
+  said.login = 'tess-okafor';
   said.pending = false;
   said.threads = 'between';
+});
+
+test('a box is from the account it’s written as, as it leaves with its view switched to another', () => {
+  said.accounts = 2;
+  const box = new Box('v11', ON_LINE, 'review', 'Kept');
+  const parts = {
+    head: part(),
+    note: part(),
+    preview: part(),
+    sent: part(),
+    dropzone: part(),
+    uploads: part(),
+    foot: part(),
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
+  const frame = frameOf(box)(parts, {} as Composer);
+  expect(parts.head.textContent).toContain('as tess-okafor');
+  said.login = 'elle-kzn';
+  flushSync(() => box.set({ where: { head: 'Line 6' } }));
+  expect(parts.head.textContent).toContain('Line 6');
+  expect(parts.head.textContent).toContain('as tess-okafor');
+  frame.destroy();
 });
 
 test('a box sending its comment notes its text, so the comment’s card shows it until GitHub’s rendering is in', async () => {

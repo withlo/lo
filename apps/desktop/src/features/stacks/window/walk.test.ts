@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { notice } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -26,6 +27,8 @@ import {
   cancel,
   choosable,
   choose,
+  convertible,
+  convertTarget,
   goDown,
   goUp,
   moveFocus,
@@ -41,11 +44,12 @@ import {
   walking,
 } from './walk.ts';
 
-// The tab on screen, as the tab feature names it; the tab feature isn't loaded.
-const on = vi.hoisted(() => ({ tab: undefined as unknown }));
+// The tab on screen, as the tab feature names it, and its view; the tab feature isn't loaded.
+const on = vi.hoisted(() => ({ tab: undefined as unknown, view: undefined as unknown }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
+  pullOf: () => on.view,
   runViewOf: (_id: string, layers: readonly number[]) =>
     `t:${layers[0] ?? ''}-${layers.at(-1) ?? ''}`,
 }));
@@ -170,6 +174,25 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+});
+
+describe('gS', () => {
+  it('converts nothing until the tab is read as the account its repo was switched to', async () => {
+    onTestFinished(() => {
+      on.view = undefined;
+    });
+    const tab = showing(83, STACK);
+    const acting = { kind: 'account', login: 'elle-kzn' };
+    on.view = { acting, connection: { kind: 'live' } };
+    expect(convertible({ kind: 'none' })).toBe(true);
+    on.view = { acting, connection: { kind: 'live' }, reading: true };
+    expect(convertible({ kind: 'none' })).toBe('Reading as elle-kzn…');
+    // Nor another layer, which shows first, and whose view may be read later than the tab's.
+    await convertTarget({ kind: 'layer', layer: 84 });
+    expect(bridge.calls.map(([channel]) => channel)).toEqual(['tab.layer']);
+    expect(notice()?.title).toBe('Reading as elle-kzn…');
+    expect(focused.get(tab.id)).toBe(84);
+  });
 });
 
 describe('- in the file tree', () => {

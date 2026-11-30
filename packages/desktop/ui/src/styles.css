@@ -812,6 +812,9 @@
   &[data-gave-up~='detail'] [data-gives='detail']:not([data-heard]),
   &[data-gave-up~='actions'] [data-gives='actions'],
   &[data-gave-up~='fill'] [data-gives='fill'],
+  &[data-gave-up~='as'] [data-gives='as'],
+  &[data-gave-up~='account'] [data-gives='account'],
+  &:not([data-gave-up~='account']) [data-takes='account'],
   &:not([data-gave-up~='labels']) [data-takes='labels'],
   &:not([data-gave-up~='actions']) [data-takes='actions'],
   &:not([data-gave-up~='fill']) [data-takes='fill'] {
@@ -844,6 +847,11 @@
   &[data-gave-up~='actions'] [data-squares='actions'],
   &[data-gave-up~='fill'] [data-squares='fill'] {
     width: var(--lo-control-h-sm);
+    padding-inline: 0;
+  }
+  /* The account's is a control of the header's own height. */
+  &[data-gave-up~='account'] [data-squares='account'] {
+    width: var(--lo-control-h);
     padding-inline: 0;
   }
 }

@@ -69,7 +69,10 @@ import {
   openDraftsBetween,
   discardable,
   discarding,
+  draftsIn,
+  dropStartedEdit,
   lastDiscarded,
+  leaveBoxes,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -84,6 +87,7 @@ import {
   showKeptDrafts,
   reopenAll,
   takeDrafts,
+  takeEarlyDrafts,
   takeJoined,
   takenDown,
   drawnInTimeline,
@@ -694,6 +698,158 @@ describe('opening a box', () => {
     said.pull = pull();
     said.run = { layers: [1, 2] };
     expect(canWrite(VIEW)).toBe('Show a single layer to comment');
+  });
+});
+
+/** What main was asked to keep of drafts: as whom, and the text. */
+function saved(): unknown[] {
+  return bridge.calls
+    .filter(([channel]) => channel === 'comments.draft')
+    .map(([, input]) => Object.entries(input ?? {}))
+    .map((entries) => ['as', 'text'].map((name) => entries.find(([key]) => key === name)?.[1]));
+}
+
+describe('a switch of the repo’s account', () => {
+  const ELLE = { acting: { kind: 'account', login: 'elle-kzn' } } as const;
+
+  /** The view's repo is switched to elle-kzn, as main says it. */
+  function switched(): void {
+    leaveBoxes(VIEW);
+    said.pull = pull(ELLE);
+    takeEarlyDrafts(VIEW);
+  }
+
+  test('closes its boxes, each with its text kept as the draft of the account that wrote it', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Mine');
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    expect(drawn[0]!.composer.closed).toBe('dismiss');
+    expect(saved()).toEqual([['rozed-bot', 'Mine']]);
+    expect(draftsIn(VIEW)).toBe(0);
+    // Nothing of it goes as the other: the box is gone, and sends nothing.
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    // A box opened there since is the other's, with a draft of its own.
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    expect(drawn[1]!.composer.text).toBe('');
+    expect(boxIn(drawn[1]!).login).toBe('elle-kzn');
+    drawn[1]!.on.change('Hers');
+    boxIn(drawn[1]!).saveNow();
+    expect(saved().at(-1)).toEqual(['elle-kzn', 'Hers']);
+  });
+
+  test('brings each draft back where it was as the account that wrote it is switched back to', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.on.change('Mine');
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(drawn).toHaveLength(1);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Mine')] });
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1]).toMatchObject({
+      at: { file: 'f0', side: 'new', line: 5 },
+      options: { focus: false },
+    });
+    expect(drawn[1]!.composer.text).toBe('Mine');
+    expect(boxIn(drawn[1]!).login).toBe('rozed-bot');
+  });
+
+  test('takes the new account’s drafts main said before the switch, and never the old one’s after it', () => {
+    const { drawn } = fakeDiff();
+    takeDrafts({
+      id: VIEW,
+      login: 'elle-kzn',
+      drafts: [row(onLines(null, 5), 'Hers', { restored: true })],
+    });
+    expect(drawn).toEqual([]);
+    switched();
+    expect(drawn.map((each) => each.composer.text)).toEqual(['Hers']);
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(4, 6), 'Mine', { restored: true })],
+    });
+    expect(drawn).toHaveLength(1);
+  });
+
+  test('leaves a comment whose answer was lost with the account that sent it, which has it once as it’s back', () => {
+    const place = { kind: 'conversation' } as const;
+    const lost = row(place, 'Ship it?', { sending: 'checking', sent: 'Ship it?' });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    const box = timelineBox(VIEW, place)!;
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // It stays with the account that wrote it, as any draft does.
+    expect(draftsIn(VIEW)).toBe(1);
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('');
+    // What its box says late brings nothing back.
+    box.set({ sending: 'sending' });
+    expect(onPull.get(VIEW)).toEqual([]);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    // Found not to be on GitHub, its box has its text again.
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [{ ...lost, sending: 'notPosted' }] });
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBox(VIEW, place)!.state.text).toBe('Ship it?');
+    expect(saved()).toEqual([]);
+  });
+
+  test('lets go of the draft of an edit as the account that started it, with no box of the other’s', () => {
+    const edit = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [row(edit, 'Hers', { base: 'Mine' })] });
+    dropStartedEdit(VIEW, edit, 'rozed-bot');
+    expect(
+      bridge.calls.filter(([channel]) => channel === 'comments.discard').map(([, input]) => input),
+    ).toEqual([{ id: VIEW, as: 'rozed-bot', place: edit }]);
+    expect(draftsIn(VIEW)).toBe(1);
+  });
+
+  test('leaves nothing to undo, nor a question to delete a comment', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn[0]!.composer.replace(0, 0, 'Mine');
+    act(boxIn(drawn[0]!), 'discard');
+    expect(lastDiscarded()).toBeDefined();
+    acts.setAsking({
+      tab: tab(),
+      as: 'rozed-bot',
+      thread: null,
+      comment: 'C1',
+      body: 'Mine',
+      pending: false,
+      onlyComment: false,
+    });
+    acts.leaveAsking('another');
+    expect(acts.deleteAsking()).toBeDefined();
+    acts.leaveAsking(VIEW);
+    switched();
+    expect(lastDiscarded()).toBeUndefined();
+    expect(acts.deleteAsking()).toBeUndefined();
+  });
+
+  test('sends nothing until its tab is read as the account', async () => {
+    const { drawn } = fakeDiff();
+    said.pull = pull({ ...ELLE, reading: true });
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    drawn[0]!.on.change('Hers');
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toEqual([]);
+    said.pull = pull(ELLE);
+    answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'signIn' } });
+    await send(box, 'now');
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.send')).toHaveLength(1);
   });
 });
 
@@ -3587,9 +3743,9 @@ describe('acting on a thread', () => {
       const going = { thread: 'T2', comment: null, change: 'resolve', stands: 'sending' } as const;
       withThreads(threadRow('T2', 2));
       heard.length = 0;
-      acts.takeActs({ id: VIEW, acts: [going] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [going] });
       // Main is done as GitHub answers; the threads still say unresolved.
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       expect(acts.acting.get(VIEW).get('T2')).toEqual(going);
       // Their next read shows it: the card is its threads' again.
       threadsCome(threadRow('T2', 2, { resolved: true }));
@@ -3600,8 +3756,8 @@ describe('acting on a thread', () => {
       // its card still shows what was asked, never what the threads said before.
       const back = { ...going, change: 'unresolve' } as const;
       const resolved = threadRow('T2', 2, { resolved: true });
-      acts.takeActs({ id: VIEW, acts: [back] });
-      acts.takeActs({ id: VIEW, acts: [] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [back] });
+      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
       acts.settleActs(VIEW);
       expect(acts.acting.get(VIEW).get('T2')).toEqual(back);
       expect(acts.atWork(VIEW, 'T2')).toBe('Unresolving…');
@@ -3623,12 +3779,12 @@ describe('acting on a thread', () => {
   test('a note closed stays closed while main says the same, and comes back when it changes', () => {
     withThreads(threadRow('T2', 2));
     const lost = { thread: 'T2', comment: null, change: 'resolve', stands: 'unknown' } as const;
-    acts.takeActs({ id: VIEW, acts: [lost] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [lost] });
     acts.closeAct(VIEW, lost);
     // Main says it again, as it does with every change of another thread's.
-    acts.takeActs({ id: VIEW, acts: [{ ...lost }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost }] });
     expect(acts.closedActs.get(VIEW).has(acts.noteKey(lost))).toBe(true);
-    acts.takeActs({ id: VIEW, acts: [{ ...lost, stands: 'notDone' }] });
+    acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [{ ...lost, stands: 'notDone' }] });
     expect(acts.closedActs.get(VIEW).size).toBe(0);
   });
 
@@ -3670,6 +3826,7 @@ describe('acting on a thread', () => {
     withThreads(thread);
     acts.takeActs({
       id: VIEW,
+      login: 'rozed-bot',
       acts: [{ thread: 'T2', comment: null, change: 'resolve', stands: 'sending' }],
     });
     // Its card shows it resolved, and its commands say what's at work.

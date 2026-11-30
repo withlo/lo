@@ -618,6 +618,20 @@ function actsOnWay(acts: readonly ActsView[]): boolean[] {
   );
 }
 
+test('acts say whose changes they are, and none of another account’s', async () => {
+  const fake = poller([new Promise<undefined>(() => {})]);
+  const view = info();
+  const { made, acts } = writer(fake, view);
+  void made.resolve('t1', THREAD, true);
+  expect(acts.at(-1)).toMatchObject({ id: 't1', login: 'rozed-bot', acts: [{ thread: THREAD }] });
+  Object.assign(view, { acting: { kind: 'account', login: 'elle-kzn' } });
+  made.follow('t1');
+  expect(acts.at(-1)).toEqual({ id: 't1', login: 'elle-kzn', acts: [] });
+  Object.assign(view, { acting: { kind: 'anonymous' } });
+  made.follow('t1');
+  expect(acts.at(-1)).toEqual({ id: 't1', login: null, acts: [] });
+});
+
 /** Whether each of `published` says an edit is on its way. */
 function editOnWay(published: readonly DraftsView[]): boolean[] {
   return published.map((each) =>

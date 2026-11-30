@@ -15,7 +15,10 @@ import { merging, pullKey } from './store.ts';
 
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
-  pullOf: () => ({ acting: { kind: 'account', login: 'rozed-bot' } }),
+  pullOf: () => ({
+    acting: { kind: 'account', login: 'rozed-bot' },
+    connection: { kind: 'live' },
+  }),
 }));
 
 const HEAD = 'a'.repeat(40);

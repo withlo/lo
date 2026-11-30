@@ -7,6 +7,7 @@
 import { clock as timeOfDay } from '@lo/ui';
 
 import {
+  chipLabel,
   explain,
   gitWords,
   offlineLabel,
@@ -22,6 +23,8 @@ export type BannerDo =
   /** Clears Lo's cache of local copies, then tries again. */
   | { kind: 'clearCache' }
   | { kind: 'choose'; login: string }
+  /** Opens the menu of the accounts the tab's repository may act as. */
+  | { kind: 'accounts' }
   /**
    * Signs in with GitHub: for a pull request none can see, adding an account to those listed, or
    * `again`, for an account GitHub signed out.
@@ -91,13 +94,15 @@ function signInOf(remedy: 'signIn' | 'addAccount' | 'signInAgain'): BannerDo {
  * can: GitHub has no such pull request or won't show it, an organization blocks the account, or
  * reading it failed. `own` is the pull request the tab opened on, when the view on screen is
  * another layer of its stack, which a layer that can't be opened, such as one deleted since the tab
- * showed it, offers to go back to. Several accounts that could see it are a choice, not a failure:
- * see {@link accountChoice}.
+ * showed it, offers to go back to. `others`, another account may see what the one it acts as can't:
+ * it offers to choose one, where it would add one. Several accounts that could see it are a choice,
+ * not a failure: see {@link accountChoice}.
  */
 export function failureOf(
   view: PullView | undefined,
   shown: Shown,
   own?: number,
+  others = false,
 ): BannerSpec | undefined {
   const repository = `${shown.owner}/${shown.repo}`;
   const title = `Can’t open #${shown.number}`;
@@ -108,9 +113,11 @@ export function failureOf(
       // which; or the tab can go.
       const remedy = remedyOf(problem.cause);
       const signIn =
-        remedy === 'signIn' || remedy === 'addAccount' || remedy === 'signInAgain'
-          ? [{ label: REMEDY_LABELS[remedy], do: signInOf(remedy) }]
-          : [];
+        others && hiddenFrom(view) !== undefined
+          ? [{ label: 'Choose account…', do: { kind: 'accounts' } as const }]
+          : remedy === 'signIn' || remedy === 'addAccount' || remedy === 'signInAgain'
+            ? [{ label: REMEDY_LABELS[remedy], do: signInOf(remedy) }]
+            : [];
       const page = `https://github.com/${repository}/pull/${shown.number}`;
       return {
         id: 'notFound',
@@ -174,6 +181,14 @@ export function failureOf(
   }
 }
 
+/** The account a tab acts as, where it can't show its pull request since GitHub hides it from it. */
+export function hiddenFrom(view: PullView | undefined): string | undefined {
+  const problem = view?.problem;
+  return problem?.kind === 'notFound' && problem.cause.kind === 'hidden'
+    ? problem.cause.login
+    : undefined;
+}
+
 /**
  * Whether a tab can't show its pull request now, so why, or the account to open it as, takes its
  * view's place, and what's around the view has nothing to act on.
@@ -191,6 +206,9 @@ export interface AccountChoice {
   readonly line: string;
   readonly logins: readonly string[];
 }
+
+/** What the header's chip calls a read that failed, where its cause has no name of its own. */
+export const GITHUB_ERROR = 'GitHub error';
 
 /** The choice of account a tab waits on, which takes the place of its view, or nothing. */
 export function accountChoice(view: PullView | undefined, shown: Shown): AccountChoice | undefined {
@@ -273,6 +291,21 @@ export function connectionNote(
       connection satisfies never;
       return undefined;
   }
+}
+
+/**
+ * Why nothing is sent from a view now, in a few words, as a dimmed control's reason, or nothing
+ * while it's as usual: GitHub gives it no answer, as the header's chip calls why ("Offline", "No
+ * response"); or it isn't read yet as the account its repository was switched to: "Reading as
+ * elle-kzn…", or, once that read failed, as the chip calls why.
+ */
+export function sendsOff(view: PullView | undefined): string | undefined {
+  if (view?.connection.kind === 'offline') return offlineLabel(view.connection.cause);
+  if (view?.reading !== true || view.acting?.kind !== 'account') return undefined;
+  const { problem } = view;
+  if (problem?.kind === 'failed') return chipLabel(problem.cause, GITHUB_ERROR);
+  const note = connectionNote(view.connection, systemClock(0));
+  return note?.label ?? `Reading as ${view.acting.login}…`;
 }
 
 /** The local copy, as its status bar item says it: its ball, its label and its details. */

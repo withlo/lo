@@ -4,6 +4,7 @@
 // shown; what's shared names it by its view on screen, so what follows the tab on screen follows
 // the layer on screen.
 
+import { sameLogin } from '@lo/github';
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
 import {
@@ -26,7 +27,7 @@ import {
   type Run,
   type Tab,
 } from '../contract.ts';
-import { blocked } from './banners.ts';
+import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { holdAbove, holdRows, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
@@ -59,6 +60,7 @@ import {
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
 import { activeOf, pullsStore, tabsStore, type TabsState } from './store.ts';
+import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
   Acting,
@@ -75,6 +77,7 @@ export type {
 export type { ViewEdge } from './layout.ts';
 export type { Choosing, RightKept, ViewKind } from './panels.ts';
 export type { TabsState } from './store.ts';
+export type { OnSwitch } from './switched.ts';
 
 /**
  * A pull request's tab, as what's shared names it: by its view on screen, that view's id and its
@@ -600,6 +603,23 @@ export function onPullView(tab: string, listener: () => void): () => void {
   });
 }
 
+/**
+ * Why nothing is sent from a view now, as main last said of it, in a dimmed control's few words:
+ * "Offline", or "Reading as elle-kzn…" until it's read as the account its repository was switched
+ * to. Nothing while it's as usual.
+ */
+export function sendsOff(view: PullView | undefined): string | undefined {
+  return sendsOffIn(view);
+}
+
+/**
+ * Hears each view whose repository is switched to another account, until the function it returns is
+ * called: what a feature keeps there for the account it had goes, and comes back with that account.
+ */
+export function onSwitch(listener: OnSwitch): () => void {
+  return hearSwitches(listener);
+}
+
 /** A pull request's tab's local copy, as main last said, read once. */
 export function localCopyOf(tab: string): LocalState | undefined {
   return pullsStore.getState().locals.get(tab);
@@ -758,6 +778,21 @@ export function onClosed(listener: (id: string) => void): () => void {
   return tabsStore.subscribe((next, previous) => {
     const open = new Set(viewIds(next.tabs));
     for (const id of viewIds(previous.tabs)) if (!open.has(id)) listener(id);
+  });
+}
+
+/**
+ * Calls `listener` with the id of each merge queue's tab, and each glossary's, as its repository is
+ * switched to another account; {@link onSwitch} says it of a pull request's views. Returns a function
+ * that stops it.
+ */
+export function onTabSwitch(listener: (id: string) => void): () => void {
+  return tabsStore.subscribe((next, previous) => {
+    for (const tab of next.tabs) {
+      if (tab.kind !== 'queue' && tab.kind !== 'glossary') continue;
+      const was = previous.tabs.find(({ id }) => id === tab.id);
+      if (was?.kind === tab.kind && !sameLogin(was.login, tab.login)) listener(tab.id);
+    }
   });
 }
 

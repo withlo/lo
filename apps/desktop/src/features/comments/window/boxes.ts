@@ -21,6 +21,7 @@
 // while one is on its way in, nor while its text holds a placeholder whose upload isn't, and its
 // uploads are given up as its draft goes.
 
+import { sameLogin } from '@lo/github';
 import {
   type CommentableLines,
   Line,
@@ -86,6 +87,7 @@ import {
   activeTab,
   pullOf,
   runOf,
+  sendsOff,
   showTabOf,
   tabState,
   type PullTab,
@@ -110,7 +112,7 @@ import { screenOf } from './placing.ts';
 import type { PostPull } from './Post.tsx';
 import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
-import { beforeOnPull, noteOnPull, type SentBefore } from './onpull.ts';
+import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
 import { drawWritten } from './store.ts';
 import { held, shownAt } from './threads.ts';
 import {
@@ -617,8 +619,11 @@ function onItsWay(row: DraftRow): boolean {
   return row.sent !== null || sending === 'waiting' || sending === 'sending';
 }
 
-/** The views whose drafts the window has heard of since it was loaded. */
+/** The views whose drafts the window has heard of since it was loaded, as the account they act as. */
 const heard = new Set<string>();
+
+/** The drafts main sent for each view of the account it was switched to, before the switch came. */
+const early = new Map<string, DraftsView>();
 
 function boxesOf(view: string): Map<string, Box> {
   let own = views.get(view);
@@ -671,12 +676,11 @@ export function loginOf(view: string): string | undefined {
 }
 
 /**
- * Why nothing sends for view `view` while GitHub gives it no answer, as the header's chip calls
- * why ("Offline", "No response"), or nothing while GitHub answers.
+ * Why nothing sends for view `view` while GitHub gives it no answer, or it isn't read yet as the
+ * account its repo was switched to, as {@link sendsOff} says it.
  */
 export function offline(view: string): string | undefined {
-  const connection = pullOf(view)?.connection;
-  return connection?.kind === 'offline' ? offlineLabel(connection.cause) : undefined;
+  return sendsOff(pullOf(view));
 }
 
 /** The screen a view's diff shows, as its threads are placed on it, for a file of it. */
@@ -1301,6 +1305,14 @@ export function takeJoined({ id: view, place }: JoinedView): void {
  */
 export function takeDrafts(given: DraftsView): void {
   const { id: view } = given;
+  // Drafts of an account the view doesn't act as: the one it's being switched to, which they wait
+  // for, or the one it was switched from, whose drafts come as it's switched back.
+  const me = loginOf(view);
+  if (given.login !== null && me !== undefined && !sameLogin(given.login, me)) {
+    early.set(view, given);
+    return;
+  }
+  early.delete(view);
   const own = boxesOf(view);
   // The first the window hears of a view's drafts, as after it's loaded again, each draft's box
   // comes back, as after a restart.
@@ -2351,14 +2363,17 @@ function letGo(box: Box): void {
 /**
  * Why nothing sends for view `view` now, as a send main refused would say it: its account is
  * signed out, it's in a layer of a stack, or GitHub gives it no answer, in the reason the guide
- * gives that cause ("Offline.", "GitHub didn’t respond."), or the chip's words where it has none.
- * Nothing for any other reason, which the box says itself.
+ * gives that cause ("Offline.", "GitHub didn’t respond."), or the chip's words where it has none;
+ * or it isn't read yet as its account. Nothing for any other reason, which the box says itself.
  */
 function unsent(view: string): Refusal | undefined {
   if (pullOf(view)?.acting?.kind !== 'account') return { kind: 'signIn' };
   if (runOf(view)) return { kind: 'run' };
   const connection = pullOf(view)?.connection;
-  if (connection?.kind !== 'offline') return undefined;
+  if (connection?.kind !== 'offline') {
+    const why = offline(view);
+    return why === undefined ? undefined : { kind: 'github', message: why };
+  }
   const { cause } = connection;
   return { kind: 'github', message: explain(cause) ?? `${offlineLabel(cause)}.` };
 }
@@ -3061,12 +3076,18 @@ export function hasBox(view: string, place: DraftPlaceRow): boolean {
 }
 
 /**
- * Lets go of the draft of the edit at `place` in view `view` that `i` started, as it gave up before
- * its box opened: it goes as an untouched edit's does as its box closes, with the box main's drafts
+ * Lets go of the draft of the edit at `place` in view `view` that `i` started as account `as`, as it
+ * gave up before its box opened: it goes as an untouched edit's does as its box closes, with the box main's drafts
  * brought for it meanwhile, so no dot says it's there, and it isn't kept through a restart. One the
  * reader opened meanwhile stays.
  */
-export function dropStartedEdit(view: string, place: DraftPlaceRow): void {
+export function dropStartedEdit(view: string, place: DraftPlaceRow, as: string): void {
+  const now = loginOf(view);
+  // Switched to another account meanwhile, the view's boxes are that one's.
+  if (now !== undefined && !sameLogin(now, as)) {
+    discardAt(view, as, place);
+    return;
+  }
   const own = boxesOf(view);
   const key = placeKey(place);
   const box = own.get(key);
@@ -3079,7 +3100,7 @@ export function dropStartedEdit(view: string, place: DraftPlaceRow): void {
     own.delete(key);
   }
   holdDroppedAt(view, key);
-  discardAt(view, box?.login ?? loginOf(view), place);
+  discardAt(view, box?.login ?? as, place);
   replyingChanged(view);
 }
 
@@ -3112,6 +3133,46 @@ export function saveAll(): void {
   for (const own of views.values()) for (const box of own.values()) box.saveNow();
 }
 
+/** How many drafts view `view` holds, in boxes or not, but those GitHub took. */
+export function draftsIn(view: string): number {
+  return [...(views.get(view)?.values() ?? [])].filter(
+    ({ state }) => state.text.trim() !== '' && !state.landing,
+  ).length;
+}
+
+/**
+ * View `view`'s repo is switched to another account: its boxes close, each with its text kept as a
+ * draft of the account that wrote it, which brings it back as the view acts as it again, with what
+ * was sent on the pull request itself that its timeline doesn't show yet. A draft that account
+ * discarded doesn't come back as the other's.
+ */
+export function leaveBoxes(view: string): void {
+  const own = views.get(view);
+  for (const box of own?.values() ?? []) {
+    box.saveNow();
+    const waiting = landings.get(box);
+    if (waiting) clearTimeout(waiting.timer);
+    landings.delete(box);
+    box.open = false;
+    unsay(box);
+    takeAway(box, 'dismiss');
+  }
+  own?.clear();
+  settleOnPull(view, new Set(onPull.get(view).map(({ key }) => key)));
+  dropped.delete(view);
+  answers.delete(view);
+  heard.delete(view);
+  caught.delete(view);
+  if (discarded?.view === view) setDiscarded(undefined);
+  replyingChanged(view);
+}
+
+/** View `view` was switched to another account: what main sent of its drafts already comes. */
+export function takeEarlyDrafts(view: string): void {
+  const given = early.get(view);
+  if (given) takeDrafts(given);
+}
+
 /** Forgets the boxes of every view but those in `kept`, as their tabs close. */
 export function keepBoxesOf(kept: ReadonlySet<string>): void {
   for (const [view, own] of views) {
@@ -3128,6 +3189,7 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
     answers.delete(view);
     if (discarded?.view === view) setDiscarded(undefined);
     caught.delete(view);
+    early.delete(view);
     clearTimeout(retrying.get(view));
     retrying.delete(view);
   }

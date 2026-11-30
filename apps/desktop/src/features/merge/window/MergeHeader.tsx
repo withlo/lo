@@ -45,7 +45,13 @@ import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import stacks from '../../stacks/keys.ts';
 import { useConvertOffer } from '../../stacks/window/shared.ts';
-import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import {
+  sendsOff,
+  usePull,
+  useTabState,
+  withoutBidi,
+  type PullTab,
+} from '../../tab/window/shared.ts';
 import type { InQueue, MergeState, MergeView, Placement } from '../contract.ts';
 import {
   closePanel,
@@ -490,6 +496,7 @@ function autoOf(tab: PullTab, state: MergeState): MergeFootProps['auto'] {
  * The panel's foot: what merging would do, named for the pull request, with the queue it would
  * join, and the auto-merge button; while it's queued, only the queue. The main button reads the
  * same whatever is in the way, dimmed, with why as its tooltip, but when the reasons above say it.
+ * `off` is why nothing sends for the pull request now, whatever its status says.
  */
 function footOf(
   tab: PullTab,
@@ -497,13 +504,14 @@ function footOf(
   panel: Panel,
   placement: Placement | undefined,
   who: Who,
+  off: string | undefined,
 ): ReactNode {
   const { action } = state;
   if (state.verdict === 'queued') return <SeeQueue id={tab.id} />;
   const method = shownMethod(state, panel.method);
   const keys = controlOf('merge.merge')?.keys;
   const blocked = action.kind === 'notPossible' && action.reason === 'blocked';
-  const why = cantMerge(state, tab.number, who) ?? placedWhy(placement);
+  const why = cantMerge(state, tab.number, who) ?? off ?? placedWhy(placement);
   // Until Lo knows where it sits, it can't say what merges with it: a GitHub stack's layers below.
   const busy = placeUnknown(panel.place) || (placement?.kind === 'refused' && placement.again);
   const auto = autoOf(tab, state);
@@ -734,6 +742,7 @@ function PanelUnder({
   const head = queueHead(panelHead(state, who), state, queue, ahead);
   const rows = panelRows(state, queue, now, who);
   const reasonMenu = useMenuTarget(reasonAt);
+  const off = sendsOff(usePull(tab.id));
   return (
     <MergePanel
       open={panel.open}
@@ -760,7 +769,7 @@ function PanelUnder({
       }
       closeKeys={keyOf('merge.close')}
       focusRef={rows.length > 0 ? listRef : undefined}
-      foot={footOf(tab, state, panel, placementOf(tab.id), who)}
+      foot={footOf(tab, state, panel, placementOf(tab.id), who, off)}
     >
       {bodyOf(tab, state, panel, rows, { id: list, ref: listRef }, reasonMenu)}
     </MergePanel>

@@ -17,16 +17,20 @@ import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Acted, Entry, QueueRead, QueueState } from '../contract.ts';
-import { acting } from './acting.ts';
+import { acting, canAct, canAutoMerge, problemKey } from './acting.ts';
 import feature from './index.ts';
 import { dropTurns, QueueTabView } from './QueueTabView.tsx';
 import { focusedRows, forgetQueue, showQueue } from './store.ts';
 
 // The tab on screen, as the tab feature names it: the queue's, unless a test says.
-const on = vi.hoisted(() => ({ tab: undefined as unknown }));
+const on = vi.hoisted(() => ({
+  tab: undefined as unknown,
+  switched: [] as ((id: string) => void)[],
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => on.tab,
+  onTabSwitch: (listener: (id: string) => void) => on.switched.push(listener),
 }));
 
 const TAB: QueueTab = {
@@ -60,6 +64,7 @@ beforeAll(() => {
     'queue.autoMergeOff': () => turningOff(),
     'tab.openExternal': () => undefined,
   });
+  feature.start?.();
 });
 
 beforeEach(() => {
@@ -725,5 +730,58 @@ describe('a row’s right-click menu', () => {
     expect(listed('queued-150')).toEqual([]);
     render();
     expect(listed('comment-150')).toEqual([]);
+  });
+});
+
+describe('a queue whose repo is switched to another account', () => {
+  const problem = {
+    id: TAB.id,
+    number: 152,
+    asked: 'remove',
+    title: 'Couldn’t remove #152 from merge queue',
+    why: '',
+  } as const;
+
+  it('changes nothing until it’s read as that one, each saying so', () => {
+    act(() => showQueue(stateOf(QUEUE)));
+    const row = { kind: 'row', row: 'queued-152' } as const;
+    const waiting = { kind: 'row', row: 'waiting-153' } as const;
+    const can = () => [canAct('remove', row), canAct('jump', row), canAutoMerge(waiting)];
+    expect(can()).toEqual([true, true, true]);
+    on.tab = { ...TAB, login: 'elle-kzn' };
+    act(() => showQueue(stateOf({ kind: 'reading' })));
+    const off = 'Reading as elle-kzn…';
+    expect(can()).toEqual([off, off, off]);
+  });
+
+  it('forgets what was asked as the one before, and what went wrong with it', () => {
+    act(() => {
+      showQueue(stateOf(QUEUE));
+      acting.setState({
+        dialog: {
+          sketch: {
+            id: TAB.id,
+            branch: TAB.branch,
+            login: TAB.login,
+            kind: 'remove',
+            number: 151,
+            title: 'Fixture M4: 151',
+            position: 2,
+            enqueuedAt: 1,
+          },
+          step: { kind: 'planning', again: undefined, note: undefined },
+        },
+        problems: new Map([[problemKey(TAB.id, 152), problem]]),
+      });
+    });
+    act(() => {
+      for (const listener of on.switched) listener('another');
+    });
+    expect(acting.getState().dialog).toBeDefined();
+    act(() => {
+      for (const listener of on.switched) listener(TAB.id);
+    });
+    expect(acting.getState().dialog).toBeUndefined();
+    expect(acting.getState().problems.size).toBe(0);
   });
 });
