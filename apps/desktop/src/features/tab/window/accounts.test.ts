@@ -19,7 +19,7 @@ import {
   switchTo,
   takeAccounts,
 } from './accounts.ts';
-import type { LeftBehind } from './accountWords.ts';
+import { unlistedWords, type LeftBehind } from './accountWords.ts';
 import { showPull, showTabs } from './store.ts';
 import { onSwitch } from './switched.ts';
 
@@ -28,6 +28,8 @@ const asked = vi.hoisted(() => ({
   answer: undefined as ((came: Switched) => void) | undefined,
   fail: undefined as ((error: Error) => void) | undefined,
   accounts: undefined as TabAccounts | undefined,
+  /** Why main can't say a tab's accounts. */
+  unlisted: undefined as Error | undefined,
 }));
 
 vi.mock('./main.ts', () => ({
@@ -40,7 +42,9 @@ vi.mock('./main.ts', () => ({
       });
     },
     accountsFor: ({ id }: { id: string }) =>
-      Promise.resolve(asked.accounts && { ...asked.accounts, id }),
+      asked.unlisted
+        ? Promise.reject(asked.unlisted)
+        : Promise.resolve(asked.accounts && { ...asked.accounts, id }),
   }),
 }));
 
@@ -397,6 +401,34 @@ describe('the menu', () => {
     await gone;
     expect(menus.get('a')).toBeUndefined();
     second.remove();
+  });
+
+  it('says under the button why it couldn’t open, where main can’t say the accounts and never has', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    asked.unlisted = new Error('The database is locked.');
+    accountsOf.set('a', undefined);
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    await openAccounts('a', opener, true);
+    expect(menus.get('a')).toBeUndefined();
+    expect(refusals.get('a')).toEqual(unlistedWords('The database is locked.'));
+    refusals.set('a', undefined);
+    // Not where another was asked for since, or the button has gone.
+    const older = openAccounts('a', opener, true);
+    opener.remove();
+    await openAccounts('a', opener, true);
+    await older;
+    expect(refusals.get('a')).toBeUndefined();
+    // What main said before is listed still.
+    document.body.append(opener);
+    takeAccounts(accounts(6, 'elle-kzn'));
+    await openAccounts('a', opener, true);
+    expect(refusals.get('a')).toBeUndefined();
+    expect(menus.get('a')).toBeDefined();
+    menus.set('a', undefined);
+    opener.remove();
+    asked.unlisted = undefined;
+    logged.mockRestore();
   });
 
   it('opens by the pointer for a command its press runs, though microtasks run first', async () => {

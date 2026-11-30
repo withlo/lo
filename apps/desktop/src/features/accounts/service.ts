@@ -106,8 +106,11 @@ export interface GithubAccess {
   rememberedForRepo(repo: RepoRef): Promise<string | undefined>;
   /** Remembers the account to open an owner's repositories with. */
   rememberAccountForOwner(owner: string, login: string): Promise<void>;
-  /** Remembers the account to open one repository with, over its owner's. */
-  rememberAccountForRepo(repo: RepoRef, login: string): Promise<void>;
+  /**
+   * Remembers the account to open one repository with, over its owner's, or, for `undefined`,
+   * forgets the one remembered.
+   */
+  rememberAccountForRepo(repo: RepoRef, login: string | undefined): Promise<void>;
   /** The pull requests opened most recently, newest first, `limit` at most. */
   recent(limit?: number): RecentPull[];
   /** Forgets a pull request opened under a name its repository no longer has. */

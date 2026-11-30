@@ -1,6 +1,6 @@
 // Who a tab acts as, at the end of its header's first row, or of its page's title: the button that
-// says so and opens the menu of its repository's accounts, the menu, and under the button, why a
-// switch came to nothing.
+// says so and opens the menu of its repository's accounts, the menu, and under the button, why it
+// couldn't open, or a switch came to nothing.
 
 import { AccountButton, Avatar, ContextMenu, Popover, Problem, useControl } from '@lo/ui';
 import { findScope, takeKeys } from '@lo/ui/commands';
@@ -14,6 +14,8 @@ import {
   closeAccounts,
   fixAccount,
   menus,
+  notePress,
+  openAgain,
   pressAccounts,
   refusals,
   repoKey,
@@ -72,7 +74,10 @@ export function Account({ id, owner, repo, account, asked }: AccountProps) {
       <Refused
         id={id}
         refused={refused}
-        again={(login) => void switchTo(id, { owner, repo }, login)}
+        again={(login) => {
+          if (login === undefined) openAgain(id);
+          else void switchTo(id, { owner, repo }, login);
+        }}
       />
     </>
   );
@@ -133,7 +138,10 @@ function AccountsMenu({ id, owner, repo, asked }: Omit<AccountProps, 'account'>)
 /** The scopes `Esc` closes something of its own in. */
 const OWN_ESCAPE: ReadonlySet<string> = new Set(['menu', 'dialog', 'palette', 'box']);
 
-/** Why the last switch came to nothing, under the button, which keeps the account it had. */
+/**
+ * Why the last switch came to nothing, or the menu didn't open, under the button, which keeps the
+ * account it had.
+ */
 function Refused({
   id,
   refused,
@@ -141,7 +149,7 @@ function Refused({
 }: {
   id: string;
   refused: SwitchRefused | undefined;
-  again: (login: string) => void;
+  again: (login: string | undefined) => void;
 }) {
   const open = refused !== undefined;
   // Found once it's drawn, which may be in the same frame.
@@ -172,23 +180,25 @@ function Refused({
       className="flex status-details flex-col gap-8 p-12"
     >
       {refused && (
-        <Problem
-          layout="details"
-          tone="danger"
-          title={refused.title}
-          reason={refused.reason}
-          details={refused.details}
-          action={
-            action && {
-              label: action.label,
-              onClick: () => {
-                refusals.set(id, undefined);
-                if (action.kind === 'again') again(refused.login);
-                else fixAccount(action);
-              },
+        <div className="contents" onClickCapture={notePress}>
+          <Problem
+            layout="details"
+            tone="danger"
+            title={refused.title}
+            reason={refused.reason}
+            details={refused.details}
+            action={
+              action && {
+                label: action.label,
+                onClick: () => {
+                  refusals.set(id, undefined);
+                  if (action.kind === 'again') again(refused.login);
+                  else fixAccount(action);
+                },
+              }
             }
-          }
-        />
+          />
+        </div>
       )}
     </Popover>
   );

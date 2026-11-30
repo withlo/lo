@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AccountStanding, TabAccounts } from '../contract.ts';
-import { chosenOf, menuOf, othersMay, refusedWords, rowsOf, staysWords } from './accountWords.ts';
+import {
+  chosenOf,
+  menuOf,
+  othersMay,
+  refusedWords,
+  rowsOf,
+  staysWords,
+  unlistedWords,
+} from './accountWords.ts';
 
 const SSO = {
   label: 'Authorize on GitHub',
@@ -220,6 +228,15 @@ describe('a switch that came to nothing', () => {
     expect(refusedWords('elle-kzn', { kind: 'unasked', said: 'The tab closed.' }).details).toBe(
       'The tab closed.',
     );
+  });
+});
+
+it('says the menu couldn’t open, with what main said behind Details', () => {
+  expect(unlistedWords('The database is locked.')).toMatchObject({
+    title: 'Couldn’t list your accounts',
+    reason: undefined,
+    details: 'The database is locked.',
+    action: { kind: 'again', label: 'Try again' },
   });
 });
 

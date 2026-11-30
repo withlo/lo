@@ -1473,6 +1473,10 @@ test('a repositorys own account is used where its owners cant see it', async () 
   found = await accounts.accountForRepo(secret);
   expect(found.choice).toEqual({ kind: 'unavailable', login: 'personal' });
   expect(problems(found)).toEqual([['personal', 'unauthorized']]);
+
+  // Forgotten, its owner's counts again.
+  await accounts.rememberAccountForRepo(secret, undefined);
+  expect(await accounts.remembered(secret)).toEqual({ repo: undefined, owner: 'work' });
 });
 
 test('only when no account gets an answer is github out of reach', async () => {

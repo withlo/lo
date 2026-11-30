@@ -80,7 +80,8 @@ export interface AccountRows {
   setOwnerAccount(owner: string, login: string): Promise<void>;
   /** The login chosen for one repository, if any, which wins over its owner's. */
   repoAccount(owner: string, name: string): Promise<string | undefined>;
-  setRepoAccount(owner: string, name: string, login: string): Promise<void>;
+  /** Chooses `login` for one repository, or, for `undefined`, forgets the one chosen. */
+  setRepoAccount(owner: string, name: string, login: string | undefined): Promise<void>;
 }
 
 export interface AccountsOptions {
@@ -598,9 +599,9 @@ export class Accounts {
 
   /**
    * Remembers the account to use for one repository, over its owner's, whose choice stays for its
-   * other repositories.
+   * other repositories; or, for `undefined`, forgets the one remembered, so its owner's counts.
    */
-  rememberAccountForRepo(repo: RepoRef, login: string): Promise<void> {
+  rememberAccountForRepo(repo: RepoRef, login: string | undefined): Promise<void> {
     return this.#rows.setRepoAccount(repo.owner, repo.name, login);
   }
 

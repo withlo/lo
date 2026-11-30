@@ -22,12 +22,15 @@ import { loginImage } from '../../../window/images.ts';
 import type { AccountStanding, PullView, Switched, Tab, TabAccounts } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { accountsOf, askedFor, menus, refusals, switchesStore, switchTo } from './accounts.ts';
+import { unlistedWords } from './accountWords.ts';
 import feature from './index.ts';
 import { PageAccount } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
 
 const main = vi.hoisted(() => ({
   accounts: undefined as TabAccounts | undefined,
+  /** Main can't say the accounts. */
+  unlisted: false,
   switches: [] as unknown[],
   answer: { kind: 'sending', login: 'rozed-bot' } as Switched,
   opened: [] as string[],
@@ -35,7 +38,10 @@ const main = vi.hoisted(() => ({
 
 vi.mock('./main.ts', () => ({
   main: () => ({
-    accountsFor: () => Promise.resolve(main.accounts),
+    accountsFor: () =>
+      main.unlisted
+        ? Promise.reject(new Error('The database is locked.'))
+        : Promise.resolve(main.accounts),
     switchAccount: (input: unknown) => {
       main.switches.push(input);
       return Promise.resolve(main.answer);
@@ -80,6 +86,7 @@ afterEach(() => {
     refusals.set('a', undefined);
     accountsOf.set('a', undefined);
   });
+  main.unlisted = false;
   main.switches = [];
   main.opened = [];
   main.answer = { kind: 'sending', login: 'rozed-bot' };
@@ -121,6 +128,10 @@ const header = (asked?: { logins: string[]; choose: (login: string) => void }) =
 const button = () => document.querySelector<HTMLElement>('button[aria-haspopup="menu"]')!;
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 const row = (label: string) => rows().find((each) => each.textContent?.includes(label));
+
+/** The "Try again" under the button. */
+const again = () =>
+  [...document.querySelectorAll('button')].find((each) => each.textContent === 'Try again');
 
 const highlighted = () => rows().find((each) => each.hasAttribute('data-highlighted'));
 
@@ -317,10 +328,7 @@ describe('the account in a header', () => {
     expect(button().getAttribute('aria-label')).toBe('as rozed-bot');
     // It takes no focus.
     expect(document.activeElement).toBe(focused);
-    const again = [...document.querySelectorAll('button')].find(
-      (each) => each.textContent === 'Try again',
-    );
-    await click(again);
+    await click(again());
     expect(main.switches).toHaveLength(2);
     const refused = refusals.get('a');
     expect(refused).toBeDefined();
@@ -363,6 +371,33 @@ describe('the account in a header', () => {
     await click(buttons?.[0]);
     expect(main.opened).toEqual([SSO.link.url]);
     expect(refusals.get('a')).toBeUndefined();
+  });
+
+  it('says under the button why its menu didn’t open, and opens it once it can', async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    main.unlisted = true;
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    header();
+    button().focus();
+    await click(button());
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      unlistedWords(undefined).title,
+    );
+    expect(rows()).toEqual([]);
+    await click(again());
+    expect(refusals.get('a')).toBeDefined();
+    expect(rows()).toEqual([]);
+    main.unlisted = false;
+    again()?.focus();
+    await click(again());
+    expect(refusals.get('a')).toBeUndefined();
+    expect(row('elle-kzn')).toBeDefined();
+    // By the pointer, with focus to go back where it was before "Try again" had it.
+    const menu = menus.get('a');
+    expect(menu?.keyed).toBe(false);
+    expect(menu?.opener === button()).toBe(true);
+    expect(menu?.from === button()).toBe(true);
+    expect(main.switches).toEqual([]);
   });
 
   it('has the command open it by its key', async () => {
