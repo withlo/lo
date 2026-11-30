@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTerm, WaitingTerm } from '../jobs.ts';
 import type { ShownTerm } from './definitions.ts';
 import { shownOf } from './Glossary.tsx';
-import { didntJoin, joinsGlossary } from './says.ts';
+import { didntJoin, joinsGlossary, mayHaveJoined } from './says.ts';
 
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 const DAY = 24 * 60 * 60_000;
@@ -116,6 +116,14 @@ describe('what a term shows', () => {
     expect(shown.byline).not.toHaveProperty('written');
     // It has no history: the glossary doesn't hold it.
     expect(shown.details?.earlier).toBeUndefined();
+    // Merged, until it's known whether it joined.
+    const merged = { ...held, kind: 'unsettled' as const };
+    expect(shownOf(merged, false, Date.parse(AT) + DAY, REPO, undefined, 264)).toMatchObject({
+      source: 'waiting',
+      marks: { mark: 'unsettled', suggestions: 0 },
+      byline: { by: { login: 'elle-kzn' }, when: '1 d ago' },
+      details: { note: mayHaveJoined(264), adds: false, aliases: ['token pool'] },
+    });
   });
 
   it('tags one that didn’t join, says so over who added it, and offers to add what the glossary doesn’t have', () => {

@@ -5,6 +5,7 @@
 // it reads `artifact.md` again, rather than take a parse, and answers its readers only from what
 // main read. And for an edit of a term: the definition being written, read as the store would hold
 // it, for the window; and the edit made in `terms.json`, for main, which writes what comes back.
+// For main, too, which pull requests terms wait for.
 // Nothing here calls Node or Electron, or loads `@lo/artifact`, which the window doesn't bundle.
 
 import type {
@@ -279,6 +280,14 @@ export const contract = defineJobs('overview', {
   store: {
     input: z.strictObject({ bytes: byteArray(STORE_BYTES) }),
     reply: reply<TermsRead>(),
+  },
+  /**
+   * Which pull requests terms wait for in `terms.json`, as main read it, by their numbers, for main:
+   * none where it can't be read.
+   */
+  waits: {
+    input: z.strictObject({ bytes: byteArray(STORE_BYTES) }),
+    reply: reply<number[]>(),
   },
   /** Reads a term's edit being written, as the store would hold it, for Edit term to show it. */
   draft: {

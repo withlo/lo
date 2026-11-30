@@ -265,21 +265,25 @@ and the whole-file view.
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
   never one larger than the store may be. It reads them for a tab with an overview to show, in a
   turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
-  weren't read in the last 30 s, and every 5 minutes while it's on screen, and as it's found merged
-  (section 8). A glossary's tab, which shows nothing else, reads its repo's as its account in a turn
-  of their own, ahead of reads in the background: as it's shown, if they weren't read in the last 30
-  s, then every 5 minutes, checked every 30 s, while it's in front and Lo is. While a check fails
-  because GitHub gave no answer, returned an error of its own or reached its rate limit, the tab
-  keeps the terms GitHub gave the account. Refused, as signed out or unable to see the repo, it says
-  why in their place until a check goes through, whatever the next failure is, after a restart too.
-  Terms kept from before Lo started, or before the repo's account was switched, are listed only
-  where GitHub gave them to the account itself and hasn't refused it since: until its first check,
-  and offline. What another account read, or changed, is never listed to one GitHub hasn't given it
-  to. One read serves every tab of the repo that acts as the same account, and a read that began
-  before a change Lo wrote never puts back what that change replaced. What's read is kept for 30
-  days after its last read, up to 16 MiB of files in all. With them, or where the repo has none yet,
-  Lo asks once whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or
-  `ADMIN`), which a change to a term needs.
+  weren't read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub
+  asks of polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for
+  it as they were last read, it reads them by themselves, three times at most, behind the account's
+  other requests (section 8): those follow the merge, not an interval, so that wait doesn't hold
+  them, and the next poll counts from them. Where none waits, the poll is all there is. A glossary's
+  tab, which shows nothing else, reads its repo's as its account in a turn of their own, ahead of
+  reads in the background: as it's shown, if they weren't read in the last 30 s, then every 5
+  minutes, checked every 30 s, while it's in front and Lo is. While a check fails because GitHub
+  gave no answer, returned an error of its own or reached its rate limit, the tab keeps the terms
+  GitHub gave the account. Refused, as signed out or unable to see the repo, it says why in their
+  place until a check goes through, whatever the next failure is, after a restart too. Terms kept
+  from before Lo started, or before the repo's account was switched, are listed only where GitHub
+  gave them to the account itself and hasn't refused it since: until its first check, and offline.
+  What another account read, or changed, is never listed to one GitHub hasn't given it to. One read
+  serves every tab of the repo that acts as the same account, and a read that began before a change
+  Lo wrote never puts back what that change replaced. What's read is kept for 30 days after its last
+  read, up to 16 MiB of files in all. With them, or where the repo has none yet, Lo asks once
+  whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a
+  change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the
@@ -662,9 +666,12 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   that's as the reader saw it, and otherwise asks about it again. Where another term has the name as
   one of its other forms, the term it edits is that one: with the form removed there, it's added. Lo
   says one didn't join only from a read of the definitions 5 minutes after the merge, both by
-  GitHub's clock, time for the workflow to run: it reads them as it finds the PR merged, a minute
-  later and at those 5 minutes, and for one merged before that, as usual. Until then they read as
-  they did as it merged, and can't be changed; kept from before, as offline, they don't show.
+  GitHub's clock, time for the workflow to run: while the tab is on screen and, as last read, a term
+  waits for the PR, it reads them as it finds the PR merged, a minute later and at those 5 minutes;
+  as it's shown again, where it missed one; and for one merged before that, or that no term waits
+  for, as usual. Until then, those that still wait as last read are under the tag "May have joined",
+  the line at the overview's top says as much, and they can't be changed, as Lo doesn't know yet
+  whether they joined. Kept from before, as offline, they don't show.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or
@@ -1479,8 +1486,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 
 - **Offline.** Cached PRs open with "Offline" in the header, whose details say when the data was
   last checked. You can still write comments: they're kept on this computer as drafts, and you post
-  them yourself once you're back online. Nothing posts by itself. Reviewing and merging are off
-  until then.
+  them yourself once you're back online. Nothing posts by itself. Reviewing, merging and changing
+  the repo's terms are off until then.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't

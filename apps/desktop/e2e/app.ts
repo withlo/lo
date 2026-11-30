@@ -60,8 +60,10 @@ function binary(path: unknown): string {
 
 /**
  * Chromium's stand-ins for the system's keychain, so tests never touch a real one: the Mac's
- * stand-in keychain, and Linux's fallback store. Lo takes either only in a test run. Playwright
- * adds both to every Electron it starts as well, and a live run takes them off (`live`).
+ * stand-in keychain, and Linux's fallback store. Lo takes either only in a test run. Every test
+ * starts Lo with its system's own. Playwright's preload adds both as well, but only to an Electron
+ * it finds itself, never to one a launch names (`executablePath`) or the test starts without it,
+ * and a live run takes them off (`live`).
  */
 export const KEYCHAIN =
   process.platform === 'darwin' ? ['--use-mock-keychain'] : ['--password-store=basic'];
@@ -288,15 +290,16 @@ function settingsFor(settings: string | undefined, motion: Motion): string | und
 
 /**
  * Starts a copy of Lo on data folder `data`, as `start` says: with the stand-ins for the text
- * editor and the browser, the keymap and settings files the test gives, and its options in Lo's
- * environment, `start.launch`'s own last. A live run (`live`) keeps to its own folder.
+ * editor, the browser and, unless `start.launch` has arguments of its own, the keychain, the keymap
+ * and settings files the test gives, and its options in Lo's environment, `start.launch`'s own
+ * last. A live run (`live`) keeps to its own folder, and has the system's keychain.
  */
 export async function startLo(
   start: Start,
   data: string,
   live = false,
 ): Promise<ElectronApplication> {
-  const { env, args = [appFolder], ...options } = start.launch;
+  const { env, args, ...options } = start.launch;
   writeEditor(data);
   writeBrowser(data);
   if (start.keymap !== undefined) {
@@ -309,7 +312,7 @@ export async function startLo(
     writeFileSync(settingsPath(data), settings);
   }
   return electron.launch({
-    args: live ? liveArgs(args) : args,
+    args: live ? liveArgs(args ?? [appFolder]) : (args ?? [appFolder, ...KEYCHAIN]),
     env: {
       ...appEnvironment(data),
       LO_HOLD_LIMIT_MS: String(start.holdLimit),

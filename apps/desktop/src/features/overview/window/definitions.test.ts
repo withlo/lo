@@ -344,12 +344,18 @@ describe('what waits for the pull request', () => {
     }
   });
 
-  it('waits as it did once it merges, until a read since says which didn’t join, and for nothing kept from before', () => {
+  it('may have joined once it merges, until a read since says what didn’t, and for nothing kept from before', () => {
     const terms = readWith({ 264: [bucket] });
     const other: RepoTerms = terms.kind === 'read' ? { ...terms, merged: 265 } : terms;
     for (const known of [terms, other]) {
       const definitions = shown(parsed, known, MERGED);
-      expect(definitions.of('token pool')?.kind).toBe('waiting');
+      expect(definitions.of('token pool')).toMatchObject({
+        kind: 'unsettled',
+        waiting: { by: { login: 'elle-kzn' } },
+      });
+      // In its place, and nothing to add.
+      expect(definitions.marked.map(({ name }) => name)).toEqual(['Bucket']);
+      expect(addsTerm(definitions.of('bucket')!)).toBe(false);
       expect([definitions.waits, definitions.late]).toEqual([1, 0]);
       expect(definitions.waiting).toBe(waitingFor(known, OPEN));
     }

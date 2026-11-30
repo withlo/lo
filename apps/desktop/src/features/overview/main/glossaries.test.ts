@@ -56,6 +56,7 @@ function harness() {
       return request(github.client);
     },
     kept: new KeptStores(database()),
+    waits: () => Promise.resolve([]),
     log: () => undefined,
   });
   const sent: StoreState[] = [];

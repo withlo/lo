@@ -9,16 +9,18 @@ import { Tag } from '../Tag.tsx';
 
 /**
  * What a pull request does to a term: suggests another definition of it, or adds it to the glossary
- * as it merges (`waiting`); or that it was to add it, and merged without it joining (`late`).
+ * as it merges (`waiting`); or that it was to add it, and merged, without it joining (`late`), or
+ * with it not known yet whether it did (`unsettled`).
  */
-export type TermMark = 'suggestion' | 'waiting' | 'late';
+export type TermMark = 'suggestion' | 'waiting' | 'unsettled' | 'late';
 
 /** What a term's tags say. */
 export interface TermMarks {
   /**
    * "Suggestion", on a term the glossary has that the overview defines another way; "Joins at
-   * merge", on one added from the pull request; or "Not joined yet", on one added from it that
-   * didn't join as it merged. Nothing for a term this pull request leaves.
+   * merge", on one added from the pull request; or, once that has merged, "May have joined" until
+   * it's known whether it did, and "Not joined yet" where it didn't. Nothing for a term this pull
+   * request leaves.
    */
   mark?: TermMark | undefined;
   /** How many suggestions merged pull requests left on it: "2 suggestions". */
@@ -35,10 +37,10 @@ export function TermTags({ mark, suggestions = 0 }: TermMarks) {
   return (
     <>
       {mark === 'suggestion' && <Tag tone="info">Suggestion</Tag>}
-      {mark === 'waiting' && (
+      {(mark === 'waiting' || mark === 'unsettled') && (
         <Tag>
           <Icon name="git-merge" size={12} />
-          Joins at merge
+          {mark === 'waiting' ? 'Joins at merge' : 'May have joined'}
         </Tag>
       )}
       {mark === 'late' && <Tag>Not joined yet</Tag>}

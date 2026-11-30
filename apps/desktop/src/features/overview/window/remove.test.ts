@@ -26,6 +26,7 @@ import {
   type DeleteCalls,
   type DeleteOpen,
 } from './remove.ts';
+import { JOINED_UNKNOWN } from './says.ts';
 import { storeStates, terms } from './terms.ts';
 
 const TAB: GlossaryTab = {
@@ -49,7 +50,11 @@ const said = vi.hoisted(
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
-  pullOf: () => ({ acting: { kind: 'account', login: said.login }, header: { state: said.state } }),
+  pullOf: () => ({
+    acting: { kind: 'account', login: said.login },
+    header: { state: said.state },
+    connection: { kind: 'live' },
+  }),
 }));
 /** What the overview on screen shows: the definitions' own alone. */
 vi.mock('./hooks.ts', () => ({
@@ -238,14 +243,19 @@ describe('Delete term', () => {
     expect(deleteReady(row)).toBe('Needs push access to rozed-dev/e2e');
   });
 
-  it('isn’t offered for one that didn’t join as its pull request merged', () => {
+  it('isn’t offered once its pull request merged: why, until it’s known whether it joined, and then nothing', () => {
     said.tab = PULL;
     said.state = 'merged';
     given();
     const row = { kind: 'term', term: 'leases', row: true } as const;
-    expect(deleteListed(row)).toBe(false);
-    openDelete(row);
-    expect(deleteStore.getState().open).toBeUndefined();
+    for (const why of [JOINED_UNKNOWN, '']) {
+      expect(deleteListed(row)).toBe(false);
+      expect(deleteReady(row)).toBe(why);
+      openDelete(row);
+      expect(deleteStore.getState().open).toBeUndefined();
+      const known = terms.get(PULL.id);
+      if (known.kind === 'read') terms.set(PULL.id, { ...known, merged: 80 });
+    }
   });
 
   it('says why it can’t, in the refusals’ words', () => {

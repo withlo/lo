@@ -71,7 +71,10 @@ export interface TermShown {
   readonly name: string;
   /** The definition that shows. */
   readonly blocks: readonly OverviewBlock[];
-  /** Its tags: Suggestion, Joins at merge or Not joined yet, and the suggestions waiting on it. */
+  /**
+   * Its tags: Suggestion, Joins at merge, May have joined or Not joined yet, and the suggestions
+   * waiting on it.
+   */
   readonly marks: TermMarks;
   /** On a Suggestion, or one not joined, the glossary's own definition. */
   readonly stored?: readonly OverviewBlock[] | undefined;
@@ -104,7 +107,7 @@ export interface TermShownDefinition {
 
 /** What a term's row holds expanded, as `TermRow`'s `details` draws. */
 export interface TermShownDetails {
-  /** What's said first, of a term that waits: when it joins the glossary, or that it didn't. */
+  /** What's said first, of a term that waits: when it joins the glossary, or may have, or didn't. */
   readonly note?: string | undefined;
   /** The glossary doesn't have it, nor will by itself, so its row offers to add it. */
   readonly adds?: boolean | undefined;

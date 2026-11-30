@@ -608,7 +608,7 @@ test('shows a spinner and a placeholder on a tab still opening, until GitHub ans
   const address = silent.address();
   if (address === null || typeof address === 'string') throw new Error('the server has no port');
   const app = await electron.launch({
-    args: [appFolder],
+    args: [appFolder, ...KEYCHAIN],
     env: { ...appEnvironment(dataFolder()), LO_GITHUB: `http://127.0.0.1:${address.port}` },
     chromiumSandbox: true,
   });

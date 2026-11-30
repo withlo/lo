@@ -22,6 +22,7 @@ import {
   dataFolder,
   drawnWindow,
   expect,
+  KEYCHAIN,
   settingsPath,
   test,
 } from './app.ts';
@@ -86,7 +87,7 @@ async function openSettings(page: Page): Promise<void> {
 /** Starts Lo on the test's data folder, and waits for its window. */
 async function launch() {
   const app = await electron.launch({
-    args: [appFolder],
+    args: [appFolder, ...KEYCHAIN],
     env: appEnvironment(dataFolder()),
     chromiumSandbox: true,
   });
@@ -414,7 +415,7 @@ function pinnedVersion(id: string): string {
 test('Settings lists the toolchains, and deletes one that’s downloaded', async () => {
   const go = installGo(2048);
   const app = await electron.launch({
-    args: [appFolder],
+    args: [appFolder, ...KEYCHAIN],
     env: { ...appEnvironment(dataFolder()), LO_GIT: gitProgram() },
     chromiumSandbox: true,
   });

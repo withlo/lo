@@ -3,7 +3,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { appEnvironment, appFolder, dataFolder, electronBinary, expect, test } from './app.ts';
+import {
+  appEnvironment,
+  appFolder,
+  dataFolder,
+  electronBinary,
+  expect,
+  KEYCHAIN,
+  test,
+} from './app.ts';
 
 test('the window opens on a fresh data folder, on Recent pull requests alone, in both of its fonts, with the strip’s row clear of the window’s controls and as designed, and a second launch hands over to it', async ({
   app,
@@ -169,7 +177,7 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
     }));
 
     // It exits cleanly, without opening a window; execFile rejects on any other exit.
-    await promisify(execFile)(electronBinary, [appFolder], {
+    await promisify(execFile)(electronBinary, [appFolder, ...KEYCHAIN], {
       env: appEnvironment(dataFolder()),
       timeout: 20_000,
     });

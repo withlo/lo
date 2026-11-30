@@ -43,6 +43,7 @@ import runner, {
   parseOverview,
   readDraft,
   readTerms,
+  waitedFor,
 } from './index.ts';
 
 const COMMIT = 'a'.repeat(40);
@@ -473,6 +474,26 @@ describe('overview.store', () => {
       by: { login: 'elle-kzn' },
       at: AT,
     });
+  });
+});
+
+describe('overview.waits', () => {
+  it('gives the pull requests terms wait for, and none of a file that isn’t the store', () => {
+    const lease = {
+      term: 'lease',
+      definition: 'How long a bucket is held.',
+      written: 'human',
+      by: { login: 'elle-kzn' },
+      at: '2026-11-28T12:00:00Z',
+    };
+    const { terms } = JSON.parse(new TextDecoder().decode(store('The tokens a tenant has.')));
+    const json = (more: object) => encoder.encode(JSON.stringify({ format: 1, terms, ...more }));
+    expect(
+      waitedFor(json({ waiting: { '#264': { lease }, '#9': {}, '#270': { lease } } })),
+    ).toEqual([264, 270]);
+    expect(waitedFor(json({}))).toEqual([]);
+    expect(waitedFor(json({ waiting: { lease } }))).toEqual([]);
+    expect(waitedFor(encoder.encode('not JSON'))).toEqual([]);
   });
 });
 

@@ -27,6 +27,7 @@ import { main, overviewJobs } from './main.ts';
 import {
   alreadyIn,
   GLOSSARY_READING,
+  JOINED_UNKNOWN,
   joinsGlossary,
   NO_GLOSSARY,
   OFFLINE,
@@ -387,13 +388,13 @@ function readRefusal(tab: TermsTab): string | undefined {
 }
 
 /**
- * Why nothing can be written to tab `tab`'s repository's definitions now: what the account may do
- * there isn't read yet, no push access, offline.
+ * Why nothing can be written to tab `tab`'s repository's definitions now: GitHub gives a pull
+ * request's tab no answer, as its header's chip says, whenever its definitions were last read; what
+ * the account may do there isn't read yet; no push access; offline.
  */
 function writeRefusal(tab: TermsTab): string | undefined {
-  const pull = tab.kind === 'pull' ? pullOf(tab.id) : undefined;
-  const reading = pull?.reading === true ? sendsOff(pull) : undefined;
-  if (reading !== undefined) return reading;
+  const off = tab.kind === 'pull' ? sendsOff(pullOf(tab.id)) : undefined;
+  if (off !== undefined) return off;
   const state = storeStates.get(tab.id);
   const known = terms.get(tab.id);
   const said = known.kind === 'read' ? known : state;
@@ -509,8 +510,8 @@ function heldIn(tab: TermsTab, name: string): Editable | undefined {
 /**
  * The term that waits for the pull request tab `tab` shows, that its overview shows as `name`, where
  * it can be changed now, and whether it's only suggested as that merges, as the glossary has it by
- * now; else why not, as {@link changeable} says. Nothing to say of a term that doesn't wait, or whose
- * pull request has merged.
+ * now; else why not, as {@link changeable} says, and until it's known whether it joined as that
+ * merged. Nothing to say of a term that doesn't wait, or didn't join.
  */
 export function waitingChangeable(
   tab: PullTab,
@@ -518,6 +519,9 @@ export function waitingChangeable(
 ): { held: WaitingTerm; waits: number; suggests: boolean; repository: RepoName } | string {
   const shown = definitionsNow(tab)?.of(nameKey(name));
   const repository = repositoryOf(tab);
+  if (shown?.kind === 'unsettled') {
+    return readRefusal(tab) ?? writeRefusal(tab) ?? JOINED_UNKNOWN;
+  }
   if (!shown?.waiting || stateIn(tab) === 'merged' || !repository) return '';
   return (
     readRefusal(tab) ??
@@ -546,14 +550,23 @@ function repositoryOf(tab: TermsTab): RepoName | undefined {
  * Term `name`, by any name it goes by, as Edit term opens on it in tab `tab`, a pull request's or a
  * glossary's: the glossary's; one that waits for the pull request, or didn't join as it merged,
  * which Add to glossary… adds; or, in its overview, one only that defines, which it adds too. Else
- * why not, as a term's commands that write refuse. Nothing to say of one that's none of these.
+ * why not, as a term's commands that write refuse, and for one that may have joined, until that's
+ * known. Nothing to say of one that's none of these.
  */
 function editable(tab: TermsTab, name: string): Editable | string {
   const refused = readRefusal(tab);
   if (refused !== undefined) return refused;
   const found = heldIn(tab, name) ?? ownOf(tab, name);
-  if (!found) return '';
-  return writeRefusal(tab) ?? workingOn(tab.id, found.key)?.verb ?? found;
+  if (found) return writeRefusal(tab) ?? workingOn(tab.id, found.key)?.verb ?? found;
+  return isUnsettled(tab, name) ? (writeRefusal(tab) ?? JOINED_UNKNOWN) : '';
+}
+
+/**
+ * Whether term `name`, in the overview tab `tab` shows, waited for its pull request, which merged,
+ * and it isn't known yet whether it joined the glossary.
+ */
+function isUnsettled(tab: TermsTab, name: string): boolean {
+  return tab.kind === 'pull' && definitionsNow(tab)?.of(nameKey(name))?.kind === 'unsettled';
 }
 
 /** Term `name`, where the overview tab `tab` shows defines it and the glossary doesn't hold it. */
@@ -632,7 +645,8 @@ export function openAdd(tab: TermsTab, name: string, now = Date.now()): boolean 
 
 /** Whether `name` is a term in tab `tab` already, by any name it goes by. */
 function isTerm(tab: TermsTab, name: string): boolean {
-  return name !== '' && (heldIn(tab, name) ?? ownOf(tab, name)) !== undefined;
+  if (name === '') return false;
+  return (heldIn(tab, name) ?? ownOf(tab, name)) !== undefined || isUnsettled(tab, name);
 }
 
 /** A term that waits, as main is told it was seen. */

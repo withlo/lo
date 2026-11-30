@@ -56,7 +56,7 @@ import {
   definitionsLine,
   didntJoin,
   joinsGlossary,
-  OFFLINE,
+  mayHaveJoined,
   OWN_DEFINITIONS,
   problemReason,
   STORE_TITLE,
@@ -104,6 +104,8 @@ export function useOverviewTerms(
   const expanded = useTabState(expandedRows, tab);
   const work = useStore(working, (state) => state.at);
   const failures = useStore(changeFailures, (state) => state.at);
+  // A row's controls that write dim with it.
+  const off = useOffline(tab);
   const { terms, subject } = definitions ?? {};
   const open = subject?.state !== undefined && isOpen(subject.state);
   const note = useMemo(
@@ -131,7 +133,7 @@ export function useOverviewTerms(
             names,
             foot,
           },
-    [tab, definitions, repo, now, note, names, expanded, work, failures, foot],
+    [tab, definitions, repo, now, note, names, expanded, work, failures, foot, off],
   );
 }
 
@@ -249,7 +251,7 @@ export function ChangeProblem({
 }) {
   const { conflict, action } = failure;
   // As the term's other commands that write refuse.
-  const refused = useOffline(tab) ? OFFLINE : null;
+  const refused = useOffline(tab) ?? null;
   if (conflict) {
     return (
       <AcceptConflict
@@ -346,7 +348,7 @@ export function shownOf(
 
 /** The tag of `term` for what the pull request does to it, if it does anything. */
 function markOf({ kind }: ShownTerm): TermMark | undefined {
-  return kind === 'waiting' || kind === 'late' || kind === 'suggestion' ? kind : undefined;
+  return kind === 'glossary' || kind === 'own' ? undefined : kind;
 }
 
 /** Whose definition of `term` shows, as the document draws it. */
@@ -373,10 +375,10 @@ function shownByline(
 
 /**
  * What the row of `term` shows expanded, besides who it's by: for one that waits, when it joins the
- * glossary, as `pull` merges, or that it didn't, and its other names; for one the glossary doesn't
- * have, nor will by itself, that it can be added; and for one the repo's definitions hold, its other
- * names, its suggestions, oldest first, and its earlier definitions, newest first, each with who
- * it's by.
+ * glossary, as `pull` merges, or that it may have, or didn't, and its other names; for one the
+ * glossary doesn't have, nor will by itself, that it can be added; and for one the repo's definitions
+ * hold, its other names, its suggestions, oldest first, and its earlier definitions, newest first,
+ * each with who it's by.
  */
 function detailsOf(
   term: ShownTerm,
@@ -424,11 +426,27 @@ function detailsOf(
   };
 }
 
-/** What the row of `term` says first, expanded: when it joins the glossary, or that it didn't. */
+/**
+ * What the row of `term` says first, expanded: when it joins the glossary, or that it may have, or
+ * didn't.
+ */
 function noteOf({ kind }: ShownTerm, pull: number | undefined): string | undefined {
   if (pull === undefined) return undefined;
-  if (kind === 'waiting') return joinsGlossary(pull);
-  return kind === 'late' ? didntJoin(pull) : undefined;
+  switch (kind) {
+    case 'waiting':
+      return joinsGlossary(pull);
+    case 'unsettled':
+      return mayHaveJoined(pull);
+    case 'late':
+      return didntJoin(pull);
+    case 'glossary':
+    case 'own':
+    case 'suggestion':
+      return undefined;
+    default:
+      kind satisfies never;
+      throw new Error(`A kind of term Lo doesn’t know: ${JSON.stringify(kind)}.`);
+  }
 }
 
 /** Who wrote a definition, as its byline says it: "ravi-k · agent-written · #264 · 3 d ago". */

@@ -9,7 +9,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { classifyNetworkError, GithubError } from '@lo/github';
 import { _electron as electron, type ElectronApplication } from '@playwright/test';
 
-import { appEnvironment, appFolder, expect, test } from './app.ts';
+import { appEnvironment, appFolder, expect, KEYCHAIN, test } from './app.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -20,7 +20,7 @@ let sessions = 0;
 
 test.beforeAll(async () => {
   app = await electron.launch({
-    args: [appFolder],
+    args: [appFolder, ...KEYCHAIN],
     env: appEnvironment(test.info().outputPath('data')),
     chromiumSandbox: true,
   });
