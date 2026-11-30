@@ -111,7 +111,7 @@ import type {
 } from '../contract.ts';
 import type { MergeTurn, MergeWrites } from '../service.ts';
 import { aboveStackBottom, aloneOrBottom, autoActionOf, overrideActionOf } from './auto.ts';
-import { clock, explained, rawOf, type Asker } from './causes.ts';
+import { clock, explained, rawOf, REFUSALS, refusesAccess, type Asker } from './causes.ts';
 import { ChainRun, type Looked } from './chains.ts';
 import { namedOf } from './status.ts';
 import {
@@ -267,6 +267,8 @@ interface Sent {
   shows: 'merged' | 'enqueued' | 'open' | 'autoMergeOn' | 'autoMergeOff' | undefined;
   /** Stops listening for the reads that settle it. */
   unwatch: (() => void) | undefined;
+  /** Why GitHub refused the reads that would settle it, once Lo gave up on them. */
+  unread: GithubError | undefined;
   /** When it ended, by {@link MergingOptions.now}: what Lo acts on next is read after then. */
   endedAt: number | undefined;
   /** The reader dismissed it while Lo couldn't tell yet: forgotten once a read settles it. */
@@ -1614,6 +1616,7 @@ export class Merging {
       own: undefined,
       shows: undefined,
       unwatch: undefined,
+      unread: undefined,
       endedAt: undefined,
       dismissed: false,
       stack:
@@ -1715,6 +1718,7 @@ export class Merging {
       own: { kind: 'sending' },
       shows: undefined,
       unwatch: undefined,
+      unread: undefined,
       endedAt: undefined,
       dismissed: false,
       stack: undefined,
@@ -1995,20 +1999,36 @@ export class Merging {
    * queue, ends it so; still open, it says so, and stays unknown. It's read as the account that sent
    * it, whether or not that account's tabs still show it, as they don't once their repository's
    * account is switched: until a read settles it, no other merge write to it may go. A read that
-   * fails is tried again after a wait.
+   * fails is tried again after a wait, unless that account was signed out, or GitHub doesn't show it
+   * the pull request any more. Then no read of its can settle it, so Lo asks no more, says why it
+   * can't tell, and lets other merge writes to it go, as the accounts that can see it.
    */
   #settle(sent: Sent): void {
     const { poller, pull } = sent;
     sent.unwatch?.();
     const given = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const take = (facts: MergeFacts) => {
+    const over = () => {
       given.abort();
       clearTimeout(timer);
-      // A read made after the merge ended settles it: the pull request may be merged again.
       sent.lacking = [];
       sent.turn?.give();
       sent.turn = undefined;
+    };
+    const giveUp = (error: GithubError) => {
+      over();
+      if (sent.dismissed) {
+        this.#forget(sent);
+        return;
+      }
+      sent.unread = error;
+      this.#publish(sent);
+    };
+    const take = (facts: MergeFacts) => {
+      // A read made after the merge ended settles it: the pull request may be merged again.
+      over();
+      const unread = sent.unread !== undefined;
+      sent.unread = undefined;
       const shown = facts.pullRequest;
       // What GitHub has of auto-merge settles a write to it, whichever way it went.
       const still = sent.own ? (shown.autoMerge ? 'autoMergeOn' : 'autoMergeOff') : 'open';
@@ -2017,7 +2037,7 @@ export class Merging {
         this.#forget(sent);
         return;
       }
-      if (shows === sent.shows) return;
+      if (shows === sent.shows && !unread) return;
       sent.shows = shows;
       if (shows !== 'open') {
         sent.unwatch?.();
@@ -2042,6 +2062,7 @@ export class Merging {
       if (event.kind !== 'read' && event.kind !== 'confirmed') return;
       if (event.pull.equals(pull) && event.name === MERGE_FACTS.name) look();
     });
+    let refusals = 0;
     const ask = async (tries: number) => {
       const held = readsHeldUntil(poller);
       if (held === undefined) {
@@ -2052,9 +2073,17 @@ export class Merging {
             take(facts);
             return;
           }
+          refusals = 0;
         } catch (error) {
           if (given.signal.aborted) return;
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
+          const refuses =
+            error instanceof GithubError && (error.isUnauthorized() || refusesAccess(error));
+          refusals = refuses ? refusals + 1 : 0;
+          if (refuses && refusals >= REFUSALS) {
+            giveUp(error);
+            return;
+          }
         }
       }
       const wait = Math.max(backoff(tries + 1), held === undefined ? 0 : held - this.#now());
@@ -2091,6 +2120,10 @@ export class Merging {
     const was = sent.own ?? (job && stateOf(job, askerOf(plan)));
     if (!was) return undefined;
     let state: JobState = was;
+    if (state.kind === 'unknown' && sent.unread) {
+      // Why it can't be read any more says more than that its answer didn't come.
+      state = { ...state, text: explained(sent.unread, askerOf(plan)) || state.text };
+    }
     if (state.kind === 'unknown' && sent.own && sent.shows !== undefined && sent.shows !== 'open') {
       state = settledOwn(plan, sent.shows);
     } else if (state.kind === 'unknown' && sent.shows !== undefined) {

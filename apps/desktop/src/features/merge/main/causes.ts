@@ -90,6 +90,40 @@ export function causeOf(error: unknown, asker: Asker): string {
 }
 
 /**
+ * Whether GitHub refused a read since the account that asked can't see what it read, or isn't let:
+ * asking again as it is no use until someone gives it access.
+ */
+export function refusesAccess(error: unknown): boolean {
+  if (!(error instanceof GithubError)) return false;
+  const { detail } = error;
+  switch (detail.kind) {
+    case 'notFound':
+    case 'ssoRequired':
+    case 'oauthAppRestricted':
+      return true;
+    case 'api':
+      return detail.status === 403;
+    case 'graphql':
+      return detail.errors.some(({ type }) => type === 'FORBIDDEN');
+    case 'unauthorized':
+    case 'tokenUnavailable':
+    case 'rateLimited':
+    case 'network':
+    case 'inconsistent':
+    case 'decode':
+    case 'refusedUrl':
+    case 'notSent':
+      return false;
+    default:
+      detail satisfies never;
+      return false;
+  }
+}
+
+/** How many reads in a row GitHub refuses an account before Lo gives up on it: one may be a slip. */
+export const REFUSALS = 2;
+
+/**
  * Why `error` happened, for the reader: its cause's reason, or nothing where the cause isn't known.
  * GitHub's own text never joins it: that's {@link rawOf}'s, which only Details shows.
  */

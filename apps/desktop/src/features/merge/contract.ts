@@ -870,8 +870,9 @@ export type ShipView = z.output<typeof ship>;
 /**
  * What the auto-merge watch did about a push, `head`, after you approved `approved`, on a pull
  * request whose auto-merge approve and ship turned on: turned auto-merge off; couldn't
- * (`notTurnedOff`, for `why`); or couldn't tell whether the push would merge with your approval
- * (`cantTell`), so it reads again.
+ * (`notTurnedOff`, for `why`); couldn't tell whether the push would merge with your approval
+ * (`cantTell`), so it reads again; or watches no more, since GitHub doesn't show the pull request to
+ * the account that turned it on (`cantWatch`, for `cause`), whether or not anything was pushed.
  */
 export const watched = z.strictObject({
   key: planKey,
@@ -879,10 +880,11 @@ export const watched = z.strictObject({
   repo: text,
   number,
   login: text,
-  kind: z.enum(['turnedOff', 'notTurnedOff', 'cantTell']),
+  kind: z.enum(['turnedOff', 'notTurnedOff', 'cantTell', 'cantWatch']),
   approved: oid,
   head: oid,
   why: words.nullable(),
+  cause: cause.nullable(),
 });
 export type Watched = z.output<typeof watched>;
 
