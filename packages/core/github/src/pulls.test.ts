@@ -8,6 +8,7 @@ import {
   fetchPublicPull,
   fetchPullAs,
   pullBody,
+  pullNodeId,
   readPullBody,
   readPullToOpen,
   type PullToOpen,
@@ -130,6 +131,16 @@ test('reads the base branch head and clone url', async () => {
   );
   expect(await fetchAnonymously(renamed)).toEqual(pull);
   expect(renamed.seen.map((seen) => seen.url)).toEqual([PULL_URL, moved]);
+});
+
+test('reads the node ID a mutation names it by', async () => {
+  const fetch = canned(200, '{"number":2212,"node_id":"PR_kwDOB1a2b3"}');
+  expect(await pullNodeId(new GithubClient({ fetch }), PULL)).toBe('PR_kwDOB1a2b3');
+  const [request] = fetch.seen;
+  expect(request?.url).toBe(PULL_URL);
+  await githubFailure(
+    pullNodeId(new GithubClient({ fetch: canned(200, '{"number":2212}') }), PULL),
+  );
 });
 
 test('signed in it reads with the accounts client', async () => {

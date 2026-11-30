@@ -45,6 +45,7 @@ import {
   isFullSha,
   isRefusal,
   MERGE_FACTS,
+  mergeFactsComplete,
   openPullRequest,
   openPullsFromHead,
   pullRequestCheck,
@@ -150,6 +151,7 @@ export interface MergingPoller
       | 'readAfresh'
       | 'readSince'
       | 'readMergeFactsAgain'
+      | 'mergeFactsOnce'
       | 'onEvent'
       | 'status'
       | 'writesHeldUntil'
@@ -307,6 +309,14 @@ export type AutoAnswer = AutoMergeState | { readonly refused: MergeRefusal | und
 interface OwnOptions {
   readonly heard?: ((answer: AutoAnswer) => void) | undefined;
   readonly watch?: boolean;
+  /** The pull request's node ID, where the poller may not have it: it has that of one in a tab. */
+  readonly pullRequestId?: string;
+}
+
+/** What the auto-merge watch decided to turn auto-merge off on: what it read, and whose node ID. */
+export interface WatchRead {
+  readonly facts: MergeFacts;
+  readonly pullRequestId: string;
 }
 
 /**
@@ -374,6 +384,17 @@ function sameLogin(a: string, b: string): boolean {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** How long to wait before asking again what failed `tries` times in a row: 10 s, doubling, to 5 min. */
+export function backoff(tries: number): number {
+  return Math.min(10_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
+}
+
+/** Until when GitHub's rate limit holds every read of `poller`'s, if it does. */
+export function readsHeldUntil(poller: Pick<Poller, 'status'>): number | undefined {
+  const { rateLimit } = poller.status();
+  return rateLimit.kind === 'paused' ? rateLimit.until : undefined;
 }
 
 /** Who asks GitHub for `plan`, as the causes of a failure name them. */
@@ -865,19 +886,20 @@ export class Merging {
    * came after your approval that would merge with it. It goes as `a` turns it off, in the pull
    * request's turn, asking nothing, once the account is signed in, GitHub can be reached and isn't
    * holding writes, and no other merge write to the pull request is under way or unsettled; `heard`
-   * hears GitHub's answer, or nothing once it's lost, and `jobs` says how it went.
+   * hears GitHub's answer, or nothing once it's lost, and `jobs` says how it went. What the watch
+   * read, `read`, is all it needs of the pull request: no tab of `login`'s may show it.
    */
   turnOffWatched(
     pull: PullRef,
     login: string,
     poller: MergingPoller,
     heard: (answer: AutoAnswer) => void,
+    { facts, pullRequestId }: WatchRead,
   ): Exclude<Confirmed, { kind: 'again' }> {
     if (this.#stopped) return refused(own('stopped', ''));
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, login));
-    const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
-    if (!facts || !isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
+    if (!isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
     const before = this.#sent.get(pull.key);
     if (before?.turn && this.#ended(before)) return refused(own('unsettled', unsure(before.plan)));
     const plan: SentPlan = {
@@ -907,8 +929,8 @@ export class Merging {
       plan,
       pull,
       poller,
-      (pullRequestId) => poller.disableAutoMerge(pull, pullRequestId).finally(() => over?.()),
-      { heard, watch: true },
+      (id) => poller.disableAutoMerge(pull, id).finally(() => over?.()),
+      { heard, watch: true, pullRequestId },
     );
     if (sent.kind === 'refused') over?.();
     return sent;
@@ -1672,7 +1694,7 @@ export class Merging {
     options: OwnOptions = {},
   ): Exclude<Confirmed, { kind: 'again' }> {
     // The control is busy until it's read, and while a merge write to it runs.
-    const pullRequestId = poller.pullRequest(pull)?.details.id;
+    const pullRequestId = options.pullRequestId ?? poller.pullRequest(pull)?.details.id;
     if (pullRequestId === undefined) return refused(own('unread', ''));
     const running = this.#options.jobs.job(pull);
     if (running && running.state.kind !== 'done') return refused(own('busy', ''));
@@ -1970,27 +1992,24 @@ export class Merging {
 
   /**
    * Settles a merge Lo can't tell the end of by reading the pull request again: merged, or in the
-   * queue, ends it so; still open, it says so, and stays unknown.
+   * queue, ends it so; still open, it says so, and stays unknown. It's read as the account that sent
+   * it, whether or not that account's tabs still show it, as they don't once their repository's
+   * account is switched: until a read settles it, no other merge write to it may go. A read that
+   * fails is tried again after a wait.
    */
   #settle(sent: Sent): void {
     const { poller, pull } = sent;
     sent.unwatch?.();
-    let mark = poller.readAfresh(pull, MERGE_FACTS);
-    const look = () => {
-      if (this.#sent.get(pull.key) !== sent) return;
-      const since = mark && poller.readSince(pull, MERGE_FACTS, mark);
-      if (!since || since.kind === 'stale') {
-        // Not kept, or let go, as when its tab closed: the read kept now, as when the tab opens
-        // again, runs again from here, and that settles it.
-        mark = poller.readAfresh(pull, MERGE_FACTS);
-        return;
-      }
-      if (since.kind !== 'read') return;
+    const given = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const take = (facts: MergeFacts) => {
+      given.abort();
+      clearTimeout(timer);
       // A read made after the merge ended settles it: the pull request may be merged again.
       sent.lacking = [];
       sent.turn?.give();
       sent.turn = undefined;
-      const shown = since.read.value.pullRequest;
+      const shown = facts.pullRequest;
       // What GitHub has of auto-merge settles a write to it, whichever way it went.
       const still = sent.own ? (shown.autoMerge ? 'autoMergeOn' : 'autoMergeOff') : 'open';
       const shows = shown.state === 'MERGED' ? 'merged' : shown.inQueue ? 'enqueued' : still;
@@ -2006,20 +2025,47 @@ export class Merging {
       }
       this.#publish(sent);
     };
+    // The read a tab keeps says so too, and, of one still open, whatever becomes of it later.
+    let mark = poller.readAfresh(pull, MERGE_FACTS);
+    const look = () => {
+      if (this.#sent.get(pull.key) !== sent) return;
+      const since = mark && poller.readSince(pull, MERGE_FACTS, mark);
+      if (!since || since.kind === 'stale') {
+        // Not kept, or let go, as when its tab closed: the read kept now, as when the tab opens
+        // again, runs again from here.
+        mark = poller.readAfresh(pull, MERGE_FACTS);
+        return;
+      }
+      if (since.kind === 'read') take(since.read.value);
+    };
     const stop = poller.onEvent((event: PollEvent) => {
       if (event.kind !== 'read' && event.kind !== 'confirmed') return;
       if (event.pull.equals(pull) && event.name === MERGE_FACTS.name) look();
     });
-    sent.unwatch = stop;
-    if (!mark) {
-      // Not kept, as for a pull request no view shows: kept from now, and read.
-      poller
-        .mergeFacts(pull)
-        .then(() => {
-          mark ??= poller.readAfresh(pull, MERGE_FACTS);
-        })
-        .catch((error: unknown) => this.#options.log(`${pull.toString()}: ${describe(error)}`));
-    }
+    const ask = async (tries: number) => {
+      const held = readsHeldUntil(poller);
+      if (held === undefined) {
+        try {
+          const facts = await poller.mergeFactsOnce(pull, undefined, given.signal);
+          if (given.signal.aborted) return;
+          if (mergeFactsComplete(facts)) {
+            take(facts);
+            return;
+          }
+        } catch (error) {
+          if (given.signal.aborted) return;
+          this.#options.log(`${pull.toString()}: ${describe(error)}`);
+        }
+      }
+      const wait = Math.max(backoff(tries + 1), held === undefined ? 0 : held - this.#now());
+      timer = setTimeout(() => void ask(tries + 1), wait);
+    };
+    sent.unwatch = () => {
+      given.abort();
+      clearTimeout(timer);
+      stop();
+    };
+    void ask(0);
   }
 
   #byKey(key: string): Sent | undefined {

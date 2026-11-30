@@ -1444,6 +1444,16 @@ export class Poller {
   }
 
   /**
+   * What decides `pull`'s merge, read once, in the account's queue, whether or not the poller watches
+   * `pull`: it keeps its reads only for pull requests in tabs, and runs them only for the one on
+   * screen, so what must hear of any other, such as a write's lost answer, asks here. `known`, read
+   * before, makes rules that didn't change free.
+   */
+  mergeFactsOnce(pull: PullRef, known?: MergeFacts, signal?: AbortSignal): Promise<MergeFacts> {
+    return this.readOnce((client) => readMergeFacts(client, pull, this.#login, known), signal);
+  }
+
+  /**
    * Reads what decides `pull`'s merge again at its next turn, as when the merge panel won't act on
    * a read GitHub left part of, or one that's old. A read that keeps failing still waits as long as
    * its failures say: asking again doesn't make GitHub answer sooner.

@@ -27,7 +27,7 @@ import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergeStatusView, MergeView, Method, Off } from '../contract.ts';
 import { explained, type Asker } from './causes.ts';
-import { offOf } from './merging.ts';
+import { backoff, offOf } from './merging.ts';
 import { pagesOf, stateOf } from './status.ts';
 
 /** What the merge status uses of an account's poller. */
@@ -61,11 +61,6 @@ export interface MergeReadsOptions {
   readonly log: (line: string) => void;
   /** The time now, in milliseconds since the Unix epoch; `Date.now` unless a test says. */
   readonly now?: () => number;
-}
-
-/** How long to wait before asking again what failed `tries` times in a row: 10 s, doubling, to 5 min. */
-export function backoff(tries: number): number {
-  return Math.min(10_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
 }
 
 /** What the local copy said of whether a head holds the base's tip, for `<tip>:<head>`. */
