@@ -22,6 +22,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject }
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { loginImage } from '../../../window/images.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { Change, ChangeRow, ChangeStatus, ConversionView } from '../contract.ts';
 import {
@@ -356,7 +357,14 @@ function Body({ shown }: { shown: Shown }) {
   return (
     <>
       {shown.login !== undefined && (
-        <Facts items={[{ label: 'As', value: <FactPerson login={shown.login} /> }]} />
+        <Facts
+          items={[
+            {
+              label: 'As',
+              value: <FactPerson login={shown.login} image={loginImage(shown.login, 'sm')} />,
+            },
+          ]}
+        />
       )}
       {shown.steps.length > 0 && <Steps label="Steps" steps={shown.steps} />}
       {shown.undo.length > 0 && (

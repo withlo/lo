@@ -29,6 +29,7 @@ function entry(position: number, number: number, extra: Partial<Entry> = {}): En
     title: `Pull request ${number}`,
     url: `https://github.com/o/r/pull/${number}`,
     author: 'mira-chen',
+    authorType: 'User',
     state: 'AWAITING_CHECKS',
     enqueuedAt: NOW - 14 * 60_000,
     timeToMerge: 120,
@@ -47,6 +48,7 @@ function waiting(number: number, extra: Partial<WaitingEntry> = {}): WaitingEntr
     title: `Waiting ${number}`,
     url: `https://github.com/o/r/pull/${number}`,
     author: 'ravi-k',
+    authorType: 'User',
     yours: false,
     head: 'b'.repeat(40),
     review: null,
@@ -71,6 +73,13 @@ function queue(extra: Partial<Extract<QueueRead, { kind: 'queue' }>> = {}): Queu
     left: [],
     ...extra,
   };
+}
+
+/** The picture an entry with `extra` is drawn with, of who opened it. */
+function imageOf(extra: Partial<Entry>): string | undefined {
+  const [item] = itemsOf([entry(1, 7, extra)], NOW);
+  if (item?.kind !== 'entry') throw new Error('No entry.');
+  return item.entry.authorImage;
 }
 
 describe('the queue’s entries', () => {
@@ -115,6 +124,13 @@ describe('the queue’s entries', () => {
   it('name an author GitHub deleted, rather than leave a blank', () => {
     const [item] = itemsOf([entry(1, 7, { author: null })], NOW);
     expect(item?.kind === 'entry' && item.entry.author).toBe('Deleted account');
+  });
+
+  it('have the picture of who opened each, a bot’s by its app, and none for a deleted account', () => {
+    expect(imageOf({})).toBe('lo-image://avatar/mira-chen?s=40');
+    expect(imageOf({ author: 'renovate', authorType: 'Bot' })).toBe('lo-image://bot/renovate?s=40');
+    expect(imageOf({ author: null, authorType: null })).toBeUndefined();
+    expect(waitingOf([waiting(8)])[0]?.authorImage).toBe('lo-image://avatar/ravi-k?s=40');
   });
 
   it('say how each stands: checks running, waiting, or about to be removed', () => {
@@ -166,6 +182,7 @@ describe('those waiting to join', () => {
         title: 'Waiting 4826',
         number: 4826,
         author: 'ravi-k',
+        authorImage: 'lo-image://avatar/ravi-k?s=40',
         yours: true,
         until: 'checks running',
       },

@@ -12,6 +12,7 @@ function row(number: number, below: number[]): Row {
     number,
     title: `#${number}`,
     author: 'rozed-bot',
+    authorType: 'User',
     head: `stack/${number}`,
     state: 'open',
     current: false,

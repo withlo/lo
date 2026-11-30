@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { cassette as recorded, Replay } from '@lo/testing';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
@@ -234,9 +235,22 @@ esac
 }
 
 test.describe('importing from gh', () => {
-  // GitHub says whichever token it's given is rozed-bot's.
-  test.use({ cassette: 'user' });
   test.use({
+    // GitHub says whichever token it's given is rozed-bot's, and has no picture of the other.
+    // Playwright reads a fixture's dependencies from its first parameter, which must be a pattern.
+    // oxlint-disable-next-line no-empty-pattern
+    github: async ({}, use) => {
+      const answers = recorded('user').interactions.map(({ interaction }) => interaction);
+      const picture = 'https://avatars.githubusercontent.com/someone-else?s=56';
+      const server = await serveReplay(
+        new Replay('user, and no picture', [
+          ...answers,
+          { request: { method: 'GET', url: picture }, response: { status: 404, headers: {} } },
+        ]),
+      );
+      await use(server);
+      await server.close();
+    },
     launch: async ({ github }, use) => {
       // In a folder only this user can change, as Lo runs no other gh.
       const folder = realpathSync(mkdtempSync(join(tmpdir(), 'lo-gh-')));
@@ -282,8 +296,12 @@ test.describe('importing from gh', () => {
     const listed = page.getByRole('list', { name: 'Accounts' }).getByRole('listitem');
     await expect(listed).toHaveCount(1);
     await expect(listed).toContainText('from GitHub CLI');
-    // Each token went to GitHub's API only.
-    expect(github.replay.seen.map(({ url }) => new URL(url).pathname)).toEqual(['/user', '/user']);
+    // Each token went to GitHub's API only, and the accounts' pictures were asked for without one.
+    expect(
+      github.replay.seen
+        .filter(({ headers }) => headers.has('authorization'))
+        .map(({ url }) => url),
+    ).toEqual(['https://api.github.com/user', 'https://api.github.com/user']);
     expect(await page.content()).not.toContain(FROM_GH);
     nowhereInTheClear(FROM_GH);
     expect(rows('SELECT login, source FROM accounts_accounts')).toEqual([

@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
-import { avatarImage } from '../../../window/images.ts';
+import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import type { DialogView, ReviewEventRow } from '../contract.ts';
@@ -44,9 +44,6 @@ function labels(keys: string): string[] {
 function shortcut(keys: string): string | undefined {
   return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
 }
-
-/** How tall the account's avatar is drawn in the summary's head, in pixels: `Avatar`'s small. */
-const AVATAR = 20;
 
 /** The comments of your pending review that go with it, each with where it is and its opening. */
 function Pending({ read }: { read: DialogView }) {
@@ -136,7 +133,7 @@ export function SubmitDialog() {
   const account =
     login === undefined || (accounts?.length ?? 0) < 2
       ? undefined
-      : { login, image: avatarImage({ login, type: 'User' }, AVATAR) };
+      : { login, image: loginImage(login, 'sm') };
   const show = read && showFor(read);
   const off = step?.primary.off;
 

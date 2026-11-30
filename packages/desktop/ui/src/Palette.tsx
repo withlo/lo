@@ -112,6 +112,8 @@ export function Palette<T>(props: PaletteProps<T>) {
     [takeFocus],
   );
   const rows = groups.some((group) => group.items.length > 0);
+  // A line parts the input from what's under it, but for the foot, which has its own.
+  const under = rows || message !== undefined || (empty !== null && empty !== undefined);
   return (
     <Dialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <Dialog.Portal container={container}>
@@ -138,7 +140,9 @@ export function Palette<T>(props: PaletteProps<T>) {
               onValueChange={(value) => onQueryChange(value)}
               onItemHighlighted={(item: T | undefined) => onHighlight?.(item)}
             >
-              <div className="flex h-palette-input-h flex-none items-center gap-12 border-b border-border-subtle ps-16 pe-12">
+              <div
+                className={`flex h-palette-input-h flex-none items-center gap-12 ps-16 pe-12 ${under ? 'border-b border-border-subtle' : ''}`}
+              >
                 <Icon name={icon} size={16} className="text-fg-muted" />
                 <Autocomplete.Input
                   ref={input}
@@ -165,7 +169,8 @@ export function Palette<T>(props: PaletteProps<T>) {
               )}
               <Autocomplete.List
                 aria-label={`${label} results`}
-                className="max-h-palette-list-h min-h-0 overflow-auto p-6"
+                // With no rows it takes no room, so what's above it is the last thing in the box.
+                className={`max-h-palette-list-h min-h-0 overflow-auto ${rows ? 'p-6' : ''}`}
               >
                 {(group: PaletteGroup<T>) => (
                   <Autocomplete.Group

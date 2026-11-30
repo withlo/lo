@@ -12,6 +12,7 @@ function row(number: number, below: number[], head = `stack/${number}`): Row {
     number,
     title: `Layer ${number}`,
     author: 'rozed-bot',
+    authorType: 'User',
     head,
     state: 'open',
     current: false,

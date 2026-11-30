@@ -36,8 +36,8 @@ function blockers(open = vi.fn<(name: string) => void>()): CheckItem[] {
       ),
       end: (
         <>
-          <Avatar login="tess-okafor" size="sm" />
-          <Avatar login="jun-park" size="sm" />
+          <Avatar login="tess-okafor" image={undefined} size="sm" />
+          <Avatar login="jun-park" image={undefined} size="sm" />
         </>
       ),
     },

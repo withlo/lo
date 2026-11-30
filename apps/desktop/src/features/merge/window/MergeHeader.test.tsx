@@ -735,6 +735,7 @@ function chainOf(layers: readonly number[]): StackView {
       number,
       title: `Layer ${number}`,
       author: 'rozed-bot',
+      authorType: 'User',
       head: `chain/${number}`,
       state: 'open',
       current: number === 138,

@@ -29,6 +29,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { registry } from '../../../window/commands/registry.ts';
 import { client } from '../../../window/ipc.ts';
 import { distrustReason, explain, remedyOf } from '../../../window/explain.ts';
+import { loginImage } from '../../../window/images.ts';
 import { contract as app } from '../../app/contract.ts';
 import type { GhAccount, GhListing, ImportFailure, Imported } from '../contract.ts';
 import { closeDialog, openSignIn } from './dialogs.ts';
@@ -451,7 +452,7 @@ function view(step: Step, doing: Doing): Shown {
                   : 'flex items-center gap-12 border-t border-border-subtle py-8'
               }
             >
-              <Avatar login={account.login} />
+              <Avatar login={account.login} image={loginImage(account.login, 'lg')} />
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-ui-strong">{account.login}</span>
                 <span className="text-fg-muted text-small">github.com · {notes(account)}</span>
