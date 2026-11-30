@@ -170,6 +170,8 @@ export {
   targetKinds,
   together,
   type BlockTarget,
+  type Selected,
+  type SelectionTarget,
   type TermTarget,
   type DraftTarget,
   type NoteTarget,

@@ -1,10 +1,10 @@
 // What a term's switches act on, in the overview on screen or the repo's glossary's tab: the term a
-// target names, by any name it goes by, in the repo it's read in; whether each switch is on for it; and turning one, with focus
-// handed on from the term it was on, where that term goes: a use of it in the text turns to plain
-// words, so its block takes focus, or the overview itself where the pointer put focus on the term;
-// and its row leaves the list for the Ignored group, or comes back, so focus follows it to the
-// list, else goes to a row beside it. "Stop ignoring" on a row in the group hands focus on the same
-// way.
+// target names, by any name it goes by, in the repo it's read in; whether each switch is on for it;
+// and turning one, with focus handed on from the term it was on, where that term goes: a use of it
+// in the text turns to plain words, so its block takes focus, or the overview itself where the
+// pointer put focus on the term; and its row leaves the list for the Ignored group, or comes back,
+// so focus follows it to the list, else goes to a row beside it. "Stop ignoring" on a row in the
+// group hands focus on the same way.
 
 import { handOffFocus } from '@lo/ui';
 import type { TermTarget } from '@lo/ui/commands';
@@ -120,21 +120,34 @@ function rowTerm(box: Element, key: string | undefined, group: boolean): HTMLEle
  * row after it where it was, or before it; else the group's own row; else the section's block.
  */
 function handOnFrom(found: TermAt): void {
-  const box = found.element.closest('[data-lo-glossary]');
-  if (!box) return;
-  const group = inGroup(found.element);
+  handOffFocus([found.element], fromRow(found.element, found.key));
+}
+
+/**
+ * Where focus on the row `element` of the term `key` goes once the row has left where it is now, by
+ * what's beside it now: says so then.
+ */
+export function fromRow(
+  element: HTMLElement,
+  key: string | undefined,
+): () => readonly (HTMLElement | null | undefined)[] {
+  const box = element.closest('[data-lo-glossary]');
+  if (!box) return () => [];
+  const group = inGroup(element);
   const beside = [...box.querySelectorAll<HTMLElement>('[data-lo-term-row]')].filter(
     (row) => inGroup(row) === group && row.closest('[data-closed]') === null,
   );
-  const at = beside.indexOf(found.element);
+  const at = beside.indexOf(element);
   const after = beside[at + 1]?.dataset['loTerm'];
   const before = at > 0 ? beside[at - 1]?.dataset['loTerm'] : undefined;
-  const block = box.closest<HTMLElement>('[data-lo-block]');
-  handOffFocus([found.element], () => [
-    rowTerm(box, found.key, false),
-    rowTerm(box, after, group),
-    rowTerm(box, before, group),
-    box.querySelector<HTMLElement>('[data-lo-ignored-fold]'),
-    block && focusTargetOf(block),
-  ]);
+  return () => {
+    const block = box.closest<HTMLElement>('[data-lo-block]');
+    return [
+      rowTerm(box, key, false),
+      rowTerm(box, after, group),
+      rowTerm(box, before, group),
+      box.querySelector<HTMLElement>('[data-lo-ignored-fold]'),
+      block && focusTargetOf(block),
+    ];
+  };
 }

@@ -1,14 +1,15 @@
 // A repo's glossary's tab, a `Page`: its head, with the repo, how many terms its definitions hold,
 // how many suggestions there are, which goes to the next term with one, whether GitHub can't be
-// reached, the account, and the field, which filters the terms as it's typed; under it, a row for
-// each term by name, which expands as an overview's Glossary section's do, and those the reader
-// ignores in the Ignored group at the end; and a status bar of its own, with when the definitions
-// were last checked, why the last check failed where it did, and a hint for each of the list's
-// keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard is on is
-// its active descendant, ringed, with its key chips. While the definitions are first read,
+// reached, the account, the field, which filters the terms as it's typed, and "New term…"; under
+// it, a row for each term by name, which expands as an overview's Glossary section's do, and those
+// the reader ignores in the Ignored group at the end; and a status bar of its own, with when the
+// definitions were last checked, why the last check failed where it did, and a hint for each of the
+// list's keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard is
+// on is its active descendant, ringed, with its key chips. While the definitions are first read,
 // skeletons of the facts and the rows; with none, an empty state; where they can't be used, why.
 
 import {
+  CommandButton,
   ConnectionDetails,
   EmptyState,
   HintButton,
@@ -236,6 +237,12 @@ function Filter({
   );
 }
 
+/** New term…: the head's button, the status bar's last hint, and with no terms, what to do. */
+const NEW_TERM = 'glossary.new';
+
+/** What a glossary with no terms says to do. */
+const FIRST_TERM = 'Add a term here, or from a pull request’s overview.';
+
 /** As many terms' rows as fill the page's body in a window 1000 px tall. */
 const SKELETON_ROWS = 20;
 
@@ -419,7 +426,13 @@ function Rows({
   };
   if (list.listed.length === 0 && list.ignored.length === 0) {
     return list.count === 0 ? (
-      <EmptyState fit="list" icon="book-a" title="No terms yet" />
+      <EmptyState
+        fit="list"
+        icon="book-a"
+        title="No terms yet"
+        line={FIRST_TERM}
+        actions={[NEW_TERM]}
+      />
     ) : (
       <EmptyState
         fit="list"
@@ -471,6 +484,7 @@ function Hints({ tab, cursor }: { tab: GlossaryTab; cursor: string | undefined }
     },
     { command: 'terms.edit', label: 'Edit…', onRow: true },
     { command: 'glossary.filter', label: 'Filter…', onRow: false },
+    { command: NEW_TERM, label: 'New term…', onRow: false },
   ];
   return (
     <HintRow className="min-w-0 flex-auto items-center justify-end gap-2">
@@ -617,6 +631,8 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       ref={root}
       tabIndex={-1}
       data-lo-glossary-tab={tab.id}
+      // With no list for its keys to be in, New term…'s is the tab's.
+      data-lo-scope={shown && known.kind === 'none' ? 'glossary' : undefined}
       className="flex h-full min-h-0 flex-col focus-visible:shadow-none"
     >
       <Page
@@ -630,7 +646,10 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
         facts={<GlossaryFacts tab={tab} list={listed} />}
         tools={
           empty ? undefined : (
-            <Filter tab={tab} field={field} list={list} disabled={listed === undefined} />
+            <>
+              <Filter tab={tab} field={field} list={list} disabled={listed === undefined} />
+              <CommandButton command={NEW_TERM} />
+            </>
           )
         }
         shows={
@@ -657,7 +676,8 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
           <EmptyState
             icon="book-a"
             title="No glossary yet"
-            line="Terms added from pull requests join it as they merge."
+            line={FIRST_TERM}
+            actions={[NEW_TERM]}
           />
         ) : failure ? (
           <Unreadable tab={tab} why={failure} />

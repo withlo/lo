@@ -2,6 +2,9 @@
 // definition, one paragraph written in a field that grows from three lines to eight, with what it
 // may hold and how long it is under it; the definition as it will read; its other forms; the notes
 // that dim Save, each under the field it's about; and a draft kept from before with "Discard draft".
+// For a term the glossary doesn't have, it's Add to glossary, with a field for the term; and for a
+// new term, or one that waits, on an open pull request, it says when it joins: as that merges, or
+// now. Save pressed while it's dimmed marks the fields in its way, and focuses the first.
 // "Save" (`⌘⏎`) says "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes
 // and focus goes back where it was. A term changed since it opened comes back over the field, theirs
 // as it reads, with its other forms where they aren't those written, and "Save mine"; a failure says
@@ -16,6 +19,7 @@ import {
   handOffFocus,
   Input,
   plainName,
+  SegmentedControl,
   Ticks,
   type DialogAction,
   type ProblemProps,
@@ -43,6 +47,8 @@ import {
   changeAliases,
   changeDefinition,
   changedAgo,
+  changeName,
+  changeWhen,
   charactersIn,
   checkDraftAgain,
   checkEdit,
@@ -51,19 +57,22 @@ import {
   dialogStateOf,
   discardDraft,
   draftLine,
-  EDIT_TITLE,
   editHeld,
   editNotes,
   editStore,
   formsDiffer,
-  SAVE_FAILED,
-  SAVE_UNCONFIRMED,
+  markedFields,
+  namesFor,
+  offeredPull,
   saveEdit,
   saveLabel,
   saveOff,
+  saveTried,
   tooLongBy,
   UNCHECKED,
+  wordsOf,
   type EditConflict,
+  type EditField,
   type EditNote,
   type EditOpen,
 } from './edit.ts';
@@ -206,20 +215,91 @@ function Notes({ id, notes }: { id: string; notes: readonly EditNote[] }) {
 }
 
 /**
- * The dialog's body: everything but its foot. `field` is the definition's field, which the dialog
- * focuses as it opens, and `save` its main button.
+ * A new term's name: an `Input` of its own, labelled "Term". `field` is the field the dialog focuses
+ * as it opens, where that's this one.
+ */
+function TermField({
+  open,
+  notes,
+  marked,
+  field,
+}: {
+  open: EditOpen;
+  notes: readonly EditNote[];
+  marked: boolean;
+  field: RefObject<HTMLInputElement | null>;
+}) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-6">
+      <label htmlFor={`${id}-term`} className="text-fg text-ui-strong">
+        Term
+      </label>
+      <Input
+        id={`${id}-term`}
+        ref={field}
+        value={open.term}
+        readOnly={editHeld(open)}
+        invalid={marked}
+        aria-describedby={notes.length > 0 ? `${id}-term-notes` : undefined}
+        onChange={(event) => changeName(event.currentTarget.value)}
+      />
+      <Notes id={`${id}-term-notes`} notes={notes} />
+    </div>
+  );
+}
+
+/** When a term that can wait for pull request `pull` joins the glossary: as that merges, or now. */
+function Joins({ open, pull }: { open: EditOpen; pull: number }) {
+  const { owner, name } = open.repository;
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-12 text-small">
+        <span className="font-semibold text-fg">Joins the glossary</span>
+        <SegmentedControl
+          label="Joins the glossary"
+          kind="choice"
+          size="sm"
+          items={[
+            { value: 'merge', label: `When #${pull} merges` },
+            { value: 'now', label: 'Now' },
+          ]}
+          value={open.when}
+          disabled={editHeld(open)}
+          onChange={changeWhen}
+        />
+      </div>
+      <p role="status" className="m-0 text-fg-muted text-small">
+        {open.when === 'merge'
+          ? `Readers of #${pull} see it now. It joins the glossary when #${pull} merges.`
+          : `Everyone reading ${owner}/${name} sees it at once.`}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The dialog's body: everything but its foot. `term` is a new term's field and `field` the
+ * definition's, of which the dialog focuses one as it opens, and `aliases` the other forms';
+ * `marked`, the fields in Save's way once it has been tried; and `save`, its main button.
  */
 function Body({
   open,
   notes,
+  marked,
   now,
+  term,
   field,
+  aliases,
   save,
 }: {
   open: EditOpen;
   notes: readonly EditNote[];
+  marked: ReadonlySet<EditField>;
   now: number;
+  term: RefObject<HTMLInputElement | null>;
   field: RefObject<HTMLTextAreaElement | null>;
+  aliases: RefObject<HTMLInputElement | null>;
   save: RefObject<HTMLButtonElement | null>;
 }) {
   const id = useId();
@@ -227,7 +307,9 @@ function Body({
   const over = tooLongBy(open.definition) > 0;
   const read = open.read?.value?.definition;
   const held = editHeld(open);
+  const ofTerm = notes.filter(({ about }) => about === 'term');
   const ofDefinition = notes.filter(({ about }) => about === 'definition');
+  const pull = offeredPull(open);
   const ofAliases = notes.filter(({ about }) => about === 'aliases');
   const unchecked = notes.some(({ about }) => about === 'reading');
   // Called as the field comes and goes, never again as the dialog draws: the caret goes to the end
@@ -245,14 +327,24 @@ function Body({
   return (
     <>
       {open.conflict && <Conflict conflict={open.conflict} written={open.aliases} now={now} />}
+      {open.held === 'none' && (
+        <TermField open={open} notes={ofTerm} marked={marked.has('term')} field={term} />
+      )}
       <div className="flex flex-col gap-6">
-        <h3 id={`${id}-term`} className="lo-selectable m-0 text-fg read-h3">
-          {open.term}
-        </h3>
+        {open.held === 'none' ? (
+          <label htmlFor={`${id}-definition`} className="text-fg text-ui-strong">
+            Definition
+          </label>
+        ) : (
+          <h3 id={`${id}-term`} className="lo-selectable m-0 text-fg read-h3">
+            {open.term}
+          </h3>
+        )}
         <textarea
           id={`${id}-definition`}
           ref={placed}
           aria-label="Definition"
+          aria-invalid={marked.has('definition') ? true : undefined}
           aria-describedby={
             ofDefinition.length > 0 ? `${id}-holds ${id}-definition-notes` : `${id}-holds`
           }
@@ -265,7 +357,9 @@ function Body({
               event.preventDefault();
             }
           }}
-          className="grow-3-8 w-full min-w-0 resize-none rounded-sm border border-border bg-bg-well px-8 py-6 text-fg read-comment placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong focus-visible:shadow-ring"
+          className={`grow-3-8 w-full min-w-0 resize-none rounded-sm border bg-bg-well px-8 py-6 text-fg read-comment placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong focus-visible:shadow-ring ${
+            marked.has('definition') ? 'border-danger-border' : 'border-border'
+          }`}
         />
         <div className="flex items-baseline gap-12 text-fg-subtle text-small">
           <span id={`${id}-holds`} className="min-w-0 flex-1">
@@ -292,14 +386,17 @@ function Body({
         </label>
         <Input
           id={`${id}-aliases`}
+          ref={aliases}
           value={open.aliases}
           placeholder="buckets, token bucket"
+          invalid={marked.has('aliases')}
           aria-describedby={ofAliases.length > 0 ? `${id}-aliases-notes` : undefined}
           readOnly={held}
           onChange={(event) => changeAliases(event.currentTarget.value)}
         />
         <Notes id={`${id}-aliases-notes`} notes={ofAliases} />
       </div>
+      {pull !== undefined && <Joins open={open} pull={pull} />}
       {unchecked && (
         // Save is dimmed by it, and Try again is what's to be done about it.
         <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
@@ -323,13 +420,17 @@ function problemOf(open: EditOpen): Omit<ProblemProps, 'layout' | 'action'> | un
   const { step } = open;
   if (step.kind === 'failed') {
     return {
-      title: SAVE_FAILED,
+      title: wordsOf(open).failed,
       reason: step.reason === undefined ? undefined : <Ticks text={step.reason} />,
       details: step.details,
     };
   }
   if (step.kind === 'unconfirmed') {
-    return { title: SAVE_UNCONFIRMED, reason: 'GitHub didn’t respond.', details: step.details };
+    return {
+      title: wordsOf(open).unconfirmed,
+      reason: 'GitHub didn’t respond.',
+      details: step.details,
+    };
   }
   return undefined;
 }
@@ -338,13 +439,13 @@ function problemOf(open: EditOpen): Omit<ProblemProps, 'layout' | 'action'> | un
 export function EditTermDialog(): ReactNode {
   const open = useStore(editStore, (state) => state.open);
   const accounts = useAccounts();
-  // The store's names, which the notes check links and other forms against.
-  const names = useTabState(terms, open?.tab ?? '', (known) =>
-    known.kind === 'read' ? known.terms.names : undefined,
-  );
+  // The definitions, whose names the notes check what's written against.
+  const known = useTabState(terms, open?.tab ?? '');
   const now = useNow(open !== undefined, 30_000);
   const primary = useRef<HTMLButtonElement>(null);
+  const term = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const aliases = useRef<HTMLInputElement>(null);
   const isOpen = open !== undefined;
 
   // A held key that would save does nothing more: a held `⌘⏎` never saves twice.
@@ -360,15 +461,23 @@ export function EditTermDialog(): ReactNode {
     return () => document.removeEventListener('keydown', held, true);
   }, [isOpen]);
 
-  const notes = open ? editNotes(open, names) : [];
+  const notes = open ? editNotes(open, namesFor(open, known)) : [];
   const unconfirmed = open?.step.kind === 'unconfirmed';
   const action: DialogAction | undefined = open && {
     label: saveLabel(open),
-    working: 'Saving…',
+    working: wordsOf(open).saving,
     onRun: () => void (unconfirmed ? checkEdit() : saveEdit()),
     keys: labels('cmd+enter'),
     shortcut: shortcut('cmd+enter'),
     disabled: unconfirmed ? undefined : saveOff(open, notes),
+    onRefused: () => {
+      saveTried();
+      const fields = { term, definition: field, aliases };
+      const first = markedFields({ ...open, tried: true }, notes)
+        .values()
+        .next().value;
+      if (first !== undefined) fields[first].current?.focus();
+    },
     again: unconfirmed ? 'Check again' : undefined,
     unconfirmed,
     busy: open.step.kind === 'unconfirmed' && open.step.checking,
@@ -384,7 +493,7 @@ export function EditTermDialog(): ReactNode {
       onOpenChange={(next) => {
         if (!next) closeEdit();
       }}
-      title={EDIT_TITLE}
+      title={open && wordsOf(open).title}
       description={as}
       size="md"
       state={open && dialogStateOf(open.step)}
@@ -392,7 +501,7 @@ export function EditTermDialog(): ReactNode {
       problem={open && problemOf(open)}
       leaveKeys={labels('esc')}
       mainRef={primary}
-      initialFocus={field}
+      initialFocus={open?.start === 'term' ? term : field}
       onKeyDown={(event) => {
         if (!isSave(event) || event.repeat) return;
         event.preventDefault();
@@ -403,7 +512,17 @@ export function EditTermDialog(): ReactNode {
     >
       {open && (
         // Each opening draws its own field, which takes the caret to its end once.
-        <Body key={open.session} open={open} notes={notes} now={now} field={field} save={primary} />
+        <Body
+          key={open.session}
+          open={open}
+          notes={notes}
+          marked={markedFields(open, notes)}
+          now={now}
+          term={term}
+          field={field}
+          aliases={aliases}
+          save={primary}
+        />
       )}
     </Dialog>
   );

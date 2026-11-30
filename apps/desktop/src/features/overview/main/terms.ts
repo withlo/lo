@@ -500,7 +500,8 @@ export class Stores {
 
   /**
    * Reads the ref, and for a commit not read yet, its `terms.json`, in a turn held; and with a
-   * commit, whether the account may change them, if that's not known, or `force` asks again.
+   * commit, or no ref, which the first term makes, whether the account may change them, if that's
+   * not known, or `force` asks again.
    */
   async #turn(entry: RepoStore, client: GithubClient, force: boolean): Promise<void> {
     const since = this.#writes;
@@ -509,7 +510,7 @@ export class Stores {
     if (read && !(await this.#older(entry, client, ref, since))) {
       this.#take(entry, read.found, read.bytes);
     }
-    if (ref.kind === 'commit' && entry.acting?.kind === 'account') {
+    if (ref.kind !== 'other' && entry.acting?.kind === 'account') {
       if (force || entry.push === undefined) await this.#access(entry, client);
     }
   }

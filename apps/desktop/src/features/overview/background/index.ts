@@ -12,21 +12,31 @@ import {
   checkArtifact,
   definitionBlocks,
   editTerm,
+  editWaiting,
   emptyStore,
   fittedStoreText,
+  joinNow,
   LIMITS,
   notDefinitionText,
   parseArtifact,
   parseStore,
+  readTerm,
   removeTerm,
+  removeWaiting,
   SIZE_ONLY,
   termKey,
   type CheckedArtifact,
   type CodeReader,
+  type EditResult,
   type FileAnswer,
+  type HeldTerm,
   type Overview,
   type OverviewFiles,
+  type RemoveResult,
+  type Store,
   type StoreTerm,
+  type TermEdit,
+  type WaitingTerm,
 } from '@lo/artifact';
 import type { Inline } from '@lo/markdown';
 
@@ -97,9 +107,9 @@ export default defineRunner(contract, {
 });
 
 /**
- * A term's edit being written, read as the store would hold it: its definition, as the blocks it
- * draws as and the terms it links to, or what it holds that a definition can't; and its other
- * forms, with their keys.
+ * A term's edit being written, read as the store would hold it: whether its name is one a term may
+ * have; its definition, as the blocks it draws as and the terms it links to, or what it holds that
+ * a definition can't; and its other forms, with their keys.
  */
 export function readDraft(draft: {
   term: string;
@@ -110,7 +120,18 @@ export function readDraft(draft: {
     name,
     key: termKey(name),
   }));
-  return { definition: draftDefinition(draft.definition), aliases };
+  return {
+    term: draftTerm(draft.term),
+    definition: draftDefinition(draft.definition),
+    aliases,
+  };
+}
+
+/** Whether `term`, the name of a term being written, is one the store may hold. */
+function draftTerm(term: string): DraftRead['term'] {
+  if (new TextEncoder().encode(term).length > LIMITS.argument) return 'long';
+  // With nothing written yet, nothing's wrong with it.
+  return termKey(term) === '' || readTerm(term).ok ? 'plain' : 'odd';
 }
 
 /** A definition being written, `text`, as the store would hold it. */
@@ -144,19 +165,13 @@ export function makeEdit(input: EditInput): EditMade {
     store = read.store;
   }
   const { term, definition, aliases, login, at } = input.edit;
-  const made = editTerm(store, input.key, input.base, {
-    term,
-    definition,
-    aliases,
-    by: { login },
-    at,
-  });
+  const made = editIn(store, input, { term, definition, aliases, by: { login }, at });
   switch (made.kind) {
     case 'same':
     case 'refused':
       return made;
     case 'changed':
-      return { kind: 'changed', term: made.term === undefined ? null : termNow(made.term) };
+      return { kind: 'changed', term: made.term === undefined ? null : heldNow(made.term) };
     case 'edited': {
       const text = fittedStoreText(made.store);
       if (text === undefined) return { kind: 'tooLarge' };
@@ -165,6 +180,24 @@ export function makeEdit(input: EditInput): EditMade {
     default:
       made satisfies never;
       throw new Error('An edit came to nothing known.');
+  }
+}
+
+/** `edit` made in `store` where `input` says: among the store's own terms, or those that wait. */
+function editIn(store: Store, input: EditInput, edit: TermEdit): EditResult<HeldTerm> {
+  const { key, base, waits } = input;
+  if (waits === null) {
+    const made = editTerm(store, key, base, edit);
+    if (made.kind !== 'changed') return made;
+    return { kind: 'changed', term: made.term && { in: 'store', term: made.term } };
+  }
+  switch (waits.join) {
+    case 'merge':
+      return editWaiting(store, waits.pull, key, base, edit);
+    case 'now':
+      return joinNow(store, waits.pull, key, base, edit);
+    default:
+      throw new Error(`A term can’t join ${String(waits.join satisfies never)}.`);
   }
 }
 
@@ -203,12 +236,15 @@ export function makeChange(input: ChangeInput): EditMade {
 export function makeRemoval(input: RemoveInput): Removed {
   const read = parseStore(input.bytes);
   if (!read.ok) return { kind: 'unreadable', problem: read.problem };
-  const made = removeTerm(read.store, input.key, input.base);
+  const { key, base, waits } = input;
+  const made =
+    waits === null
+      ? nowOf(removeTerm(read.store, key, base), termNow)
+      : nowOf(removeWaiting(read.store, waits, key, base), (term) => waitingNow(term, waits));
   switch (made.kind) {
     case 'same':
-      return made;
     case 'changed':
-      return { kind: 'changed', term: termNow(made.term) };
+      return made;
     case 'deleted': {
       const text = fittedStoreText(made.store);
       return text === undefined ? { kind: 'tooLarge' } : written(text);
@@ -217,6 +253,30 @@ export function makeRemoval(input: RemoveInput): Removed {
       made satisfies never;
       throw new Error('A delete came to nothing known.');
   }
+}
+
+/** `result`, with what the term is now as `now` tells main of it. */
+function nowOf<T>(result: RemoveResult<T>, now: (term: T) => TermNow): RemoveResult<TermNow> {
+  return result.kind === 'changed' ? { kind: 'changed', term: now(result.term) } : result;
+}
+
+/** A term as an edit found it, as main is told of it. */
+function heldNow(held: HeldTerm): TermNow {
+  return held.in === 'store' ? termNow(held.term) : waitingNow(held.term, held.pr);
+}
+
+/** A term that waits for pull request `pr`, as main is told of it. */
+function waitingNow(term: WaitingTerm, pr: number): TermNow {
+  return {
+    term: term.term,
+    definition: term.definition,
+    aliases: [...term.aliases],
+    written: term.written,
+    by: term.by,
+    from: pr,
+    at: term.at,
+    waits: true,
+  };
 }
 
 /** A term as the store holds it now, as main is told of it. */

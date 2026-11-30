@@ -179,7 +179,7 @@ describe("a repository's definitions", () => {
     tab.read('foreground', true);
     await settle();
     expect(last()?.found).toEqual({ kind: 'none' });
-    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms']);
+    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms graphql TermsAccess']);
     tab.close();
   });
 
@@ -427,24 +427,26 @@ describe("a repository's definitions", () => {
     tab.close();
   });
 
-  it('asks nothing of the account where there are none, or without one', async () => {
+  it('says so where there are none too, which the first term makes, and asks nothing without an account', async () => {
     const github = new FakeGithub();
     const { stores, turns } = storesWith(github);
     const { tab, last } = tabOf(stores);
     tab.read('foreground', true);
     await settle();
-    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms']);
-    expect(last()).toMatchObject({ found: { kind: 'none' }, push: null });
+    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms graphql TermsAccess']);
+    expect(last()).toMatchObject({ found: { kind: 'none' }, push: true });
     tab.close();
 
-    github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('Bucket') }));
-    const anonymous = storesWith(github);
-    const nobody = tabOf(anonymous.stores, 't2', { kind: 'anonymous' });
-    nobody.tab.read('foreground', true);
-    await settle();
-    expect(anonymous.turns.at(-1)).not.toMatch(/graphql/);
-    expect(nobody.last()).toMatchObject({ found: { kind: 'file' }, push: null });
-    nobody.tab.close();
+    for (const found of ['none', 'file']) {
+      const anonymous = storesWith(github);
+      const nobody = tabOf(anonymous.stores, 't2', { kind: 'anonymous' });
+      nobody.tab.read('foreground', true);
+      await settle();
+      expect(anonymous.turns.at(-1)).not.toMatch(/graphql/);
+      expect(nobody.last()).toMatchObject({ found: { kind: found }, push: null });
+      nobody.tab.close();
+      github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('Bucket') }));
+    }
   });
 
   it('takes what an edit wrote as read, for every account, and asks each afresh next time', async () => {
@@ -685,7 +687,7 @@ describe("a repository's definitions", () => {
     expect(turns).toEqual([]);
     tab.read('background', false);
     await settle();
-    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms']);
+    expect(turns).toEqual(['rozed-dev/e2e/git/matching-refs/lo/terms graphql TermsAccess']);
     expect(last()).toMatchObject({ found: { kind: 'none' }, problem: null });
     tab.close();
   });

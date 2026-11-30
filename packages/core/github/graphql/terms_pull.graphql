@@ -1,0 +1,8 @@
+# Whether a pull request is still open, which a term that waits for it to merge is written for.
+query TermsPull($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+    }
+  }
+}

@@ -132,3 +132,27 @@ test('a term’s row is on a row for a key with focus on its term, but gives no 
   expect(plainTarget(more as Target)).toEqual(offered);
   expect(plainTarget(used)).toEqual(used);
 });
+
+test('text selected is what takes it, and else gives what it’s over does', () => {
+  const on = { kind: 'term', term: 'bucket', block: 'b1', row: true, onTerm: true } as const;
+  const selected = { kind: 'text', text: 'token bucket' } as const;
+  const over: Target = { kind: 'selection', selected, on };
+  const alone: Target = { kind: 'selection', selected };
+  expect(fit(['selection', 'none'], over)).toBe(over);
+  expect(fit(['term'], over)).toBe(on);
+  expect(fit(['block'], over)).toEqual({ kind: 'block', block: 'b1' });
+  expect(fit(['block'], alone)).toBeUndefined();
+  expect(fit(['block', 'none'], alone)).toEqual({ kind: 'none' });
+  expect(fit(['selection'], on)).toBeUndefined();
+  expect(isOn(over, 'selection')).toBe(true);
+  expect(isOn(over, 'row')).toBe(true);
+  expect(isOn(alone, 'row')).toBe(false);
+  expect(plainTarget({ ...over, selected: { ...selected, node: 1 }, extra: 1 } as Target)).toEqual(
+    over,
+  );
+  expect(plainTarget(alone)).toEqual(alone);
+  expect(plainTarget({ kind: 'selection', selected: { kind: 'apart' } })).toEqual({
+    kind: 'selection',
+    selected: { kind: 'apart' },
+  });
+});

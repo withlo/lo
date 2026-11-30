@@ -1,8 +1,9 @@
 // Delete term in the window: its dialog's state, one at a time, for a term of a glossary's tab's
-// repository's definitions; whether it can open on a term, or why not; and deleting, as main writes
-// it, with what came of it: deleted, which closes the dialog; the term changed since it opened,
-// which comes back as it is now, for "Delete term" to delete that; failed, with why; or not known,
-// which "Check again" settles by reading the store, sending nothing.
+// repository's definitions, or one that waits for the pull request whose overview lists it; whether
+// it can open on a term, or why not; and deleting, as main writes it, with what came of it:
+// deleted, which closes the dialog; the term changed since it opened, which comes back as it is
+// now, for "Delete term" to delete that; failed, with why; or not known, which "Check again"
+// settles by reading the store, sending nothing.
 
 import type { DialogState } from '@lo/ui';
 import type { TermTarget } from '@lo/ui/commands';
@@ -10,9 +11,9 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { EditBase, EditOutcome, TermNow } from '../contract.ts';
-import type { DraftRead } from '../jobs.ts';
-import { accountOf, changeable, failedOf } from './edit.ts';
-import { termsTab } from './here.ts';
+import type { DraftRead, StoredTerm, WaitingTerm } from '../jobs.ts';
+import { accountOf, changeable, failedOf, waitingChangeable, waitsIn } from './edit.ts';
+import { termsTab, type TermsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
 import type { RepoName } from './terms.ts';
 
@@ -44,7 +45,7 @@ export interface DeleteConflict {
 export interface DeleteOpen {
   /** Which opening of the dialog it is: what a delete answered after it closed no longer settles. */
   readonly session: number;
-  /** The glossary's tab whose repository's definitions hold the term. */
+  /** The tab whose repository's definitions hold the term: a glossary's, or a pull request's. */
   readonly tab: string;
   readonly repository: RepoName;
   /** The account it's deleted as, the tab's. */
@@ -52,6 +53,10 @@ export interface DeleteOpen {
   readonly key: string;
   /** The term as written. */
   readonly term: string;
+  /** The pull request it waits for: none for one of the glossary's own. */
+  readonly waits: number | null;
+  /** Whether it's only suggested as that merges, as the glossary has the term. */
+  readonly suggests: boolean;
   /** The term as the delete is from: as it opened, else as it was found changed. */
   readonly base: EditBase;
   /** The term changed since the dialog opened, as it is now, which "Delete term" deletes. */
@@ -65,7 +70,13 @@ export const deleteStore = createStore<{ open: DeleteOpen | undefined }>()(() =>
 
 /** What Delete term asks of main, and of the background process. */
 export interface DeleteCalls {
-  remove(input: { id: string; key: string; term: string; base: EditBase }): Promise<EditOutcome>;
+  remove(input: {
+    id: string;
+    key: string;
+    term: string;
+    base: EditBase;
+    waits: number | null;
+  }): Promise<EditOutcome>;
   check(input: { id: string; commit: string }): Promise<EditOutcome>;
   draft(input: { term: string; definition: string; aliases: string[] }): Promise<DraftRead>;
 }
@@ -93,43 +104,67 @@ function openNow(): DeleteOpen | undefined {
 }
 
 /**
+ * The term `target` names on its row, as Delete term deletes it from `tab`: the glossary's, in its
+ * tab; in an overview, one that waits for its pull request. Or why not, as a change to a term
+ * refuses. Nothing to say anywhere else.
+ */
+function deletable(tab: TermsTab | undefined, target: TermTarget): Deletable | string {
+  if (!tab || target.row !== true) return '';
+  if (tab.kind === 'glossary') {
+    const found = changeable(tab, target.term);
+    if (typeof found === 'string') return found;
+    return { repository: found.repository, waits: null, suggests: false, held: found.stored };
+  }
+  return waitingChangeable(tab, target.term);
+}
+
+/** A term Delete term deletes: the glossary's own, or one that waits for pull request `waits`. */
+interface Deletable {
+  readonly repository: RepoName;
+  readonly waits: number | null;
+  readonly suggests: boolean;
+  readonly held: Pick<StoredTerm | WaitingTerm, 'key' | 'term' | 'definition' | 'aliases'>;
+}
+
+/**
  * Whether Delete term can open on the term `target` names, on its row in the glossary's tab on
- * screen, or why not, as a change to a term refuses, and while it's being deleted. Nothing to say
- * anywhere else: it's the tab's alone.
+ * screen, or the row of one that waits in the overview, or why not, and while it's being deleted.
  */
 export function deleteReady(target: TermTarget): true | string {
   const tab = termsTab();
-  if (tab?.kind !== 'glossary' || target.row !== true) return '';
-  const found = changeable(tab, target.term);
+  const found = deletable(tab, target);
   if (typeof found === 'string') return found;
   const open = openNow();
-  if (open?.tab === tab.id && open.key === found.stored.key && open.step.kind === 'working') {
-    return 'Deleting…';
-  }
-  return true;
+  const { held, waits } = found;
+  const same = open?.tab === tab?.id && open?.key === held.key && open.waits === waits;
+  return same && open.step.kind === 'working' ? 'Deleting…' : true;
 }
 
-/** Whether a term's menu lists Delete term: in the glossary's tab only. */
-export function deleteListed(): boolean {
-  return termsTab()?.kind === 'glossary';
+/** Whether a term's menu lists Delete term: on its row, where it can be deleted from. */
+export function deleteListed(target: TermTarget): boolean {
+  const tab = termsTab();
+  if (tab?.kind === 'glossary') return true;
+  return tab !== undefined && target.row === true && waitsIn(tab, target.term);
 }
 
 /** Opens Delete term on the term `target` names, where it can. */
 export function openDelete(target: TermTarget): void {
   const tab = termsTab();
-  if (tab?.kind !== 'glossary' || deleteReady(target) !== true) return;
-  const found = changeable(tab, target.term);
-  if (typeof found === 'string') return;
+  const found = deletable(tab, target);
+  if (!tab || typeof found === 'string' || deleteReady(target) !== true) return;
+  const { repository, waits, suggests, held } = found;
   sessions += 1;
   deleteStore.setState({
     open: {
       session: sessions,
       tab: tab.id,
-      repository: found.repository,
+      repository,
       login: accountOf(tab),
-      key: found.stored.key,
-      term: found.stored.term,
-      base: { definition: found.stored.definition, aliases: [...found.stored.aliases] },
+      key: held.key,
+      term: held.term,
+      waits,
+      suggests,
+      base: { definition: held.definition, aliases: [...held.aliases] },
       conflict: undefined,
       step: { kind: 'ask' },
     },
@@ -155,6 +190,7 @@ export async function confirmDelete(): Promise<void> {
       key: open.key,
       term: open.term,
       base: open.base,
+      waits: open.waits,
     });
   } catch (error) {
     console.error('Lo couldn’t delete the term:', error);
@@ -216,7 +252,12 @@ function settle(asked: DeleteOpen, outcome: EditOutcome): void {
     case 'invalid':
     case 'unreadable':
     case 'failed': {
-      const { reason, details } = failedOf(outcome, asked.login, asked.repository);
+      const { reason, details } = failedOf(
+        outcome,
+        asked.login,
+        asked.repository,
+        asked.waits ?? undefined,
+      );
       failed(reason, details);
       return;
     }

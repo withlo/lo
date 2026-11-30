@@ -7,14 +7,25 @@
 // by, its other names, its suggestions and its earlier definitions. The terms the reader ignores
 // leave the list for the Ignored group at its end, a fold that's closed whenever it's drawn.
 
-import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import type { Definition, Glossary as GlossaryBlock, Overview, OverviewBlock } from '@lo/artifact';
 
 import { Collapse, Swap } from '../Collapse.tsx';
+import { handOffFocus } from '../focus.ts';
 import { Icon } from '../Icon.tsx';
 import { MarkdownBlocks, MarkdownInlines } from '../markdown/index.ts';
 import type { TermTarget } from '../commands/targets.ts';
+import { focusTargetOf } from './moving.ts';
 import { TermByline } from './TermByline.tsx';
 import { TermRow, type TermDetails } from './TermRow.tsx';
 import {
@@ -111,14 +122,19 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
       />
     );
   };
+  const isShown = (own: Definition) => terms?.of(own.key)?.ignored !== true;
+  // A hairline between the terms the pull request is about and the rest, over the first of them.
+  const under = marked.some(isShown) ? rest.find(isShown)?.key : undefined;
   /** A row of the list, there while the reader doesn't ignore its term. */
   const listed = (own: Definition) => (
-    <Collapse key={own.key} open={terms?.of(own.key)?.ignored !== true}>
-      {row(own, 'list')}
+    <Collapse
+      key={own.key}
+      open={isShown(own)}
+      className={own.key === under ? 'lo-glossary__rest' : undefined}
+    >
+      <Listed>{row(own, 'list')}</Listed>
     </Collapse>
   );
-  const shownOf = (list: readonly Definition[]) =>
-    list.filter((own) => terms?.of(own.key)?.ignored !== true).length;
 
   const note = terms?.note;
   const noted = note !== undefined && note !== null;
@@ -128,13 +144,8 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
     <div className="lo-glossary" {...{ [GLOSSARY_ATTRIBUTE]: '' }}>
       {/* It comes and goes as the repo's definitions can't be used, or can again. */}
       <Collapse open={noted}>{noted && <div className="lo-glossary__note">{note}</div>}</Collapse>
-      {marked.length > 0 && <div>{marked.map(listed)}</div>}
-      {rest.length > 0 && (
-        // A hairline between the terms the pull request is about and the rest.
-        <div className={shownOf(marked) > 0 && shownOf(rest) > 0 ? 'lo-glossary__rest' : undefined}>
-          {rest.map(listed)}
-        </div>
-      )}
+      {/* One list, so a row goes on as it was, with focus, as its term starts or stops waiting. */}
+      <div>{[...marked, ...rest].map(listed)}</div>
       {terms?.foot !== undefined && terms.foot !== null && (
         <div className="lo-glossary__foot">{terms.foot}</div>
       )}
@@ -152,6 +163,34 @@ export function Glossary({ node }: { node: GlossaryBlock }) {
       <Collapse open={ends}>{ends && <div className="lo-glossary__last">{last}</div>}</Collapse>
     </div>
   );
+}
+
+/** The terms of the rows under `box`, in order, but of any that's leaving. */
+function termsIn(box: Element): HTMLElement[] {
+  return [...box.querySelectorAll<HTMLElement>('[data-lo-term-row] .lo-term-row__term')].filter(
+    (term) => term.closest('[data-closed]') === null,
+  );
+}
+
+/**
+ * A row of the list. As it goes for good, as one that only waited does once it's deleted, focus in
+ * it goes to the term of the row after it, or before it, else to the section's block.
+ */
+function Listed({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    return () => {
+      const list = element?.closest(`[${GLOSSARY_ATTRIBUTE}]`);
+      if (!element || !list) return;
+      const terms = termsIn(list);
+      const at = terms.findIndex((term) => element.contains(term));
+      const beside = [terms[at + 1], at > 0 ? terms[at - 1] : undefined];
+      const block = list.closest<HTMLElement>('[data-lo-block]');
+      handOffFocus([element], () => [...beside, block && focusTargetOf(block)]);
+    };
+  }, []);
+  return <div ref={box}>{children}</div>;
 }
 
 /**
@@ -230,6 +269,10 @@ export function termDetails(
   return {
     note: details.note,
     byline: shown.byline && <TermByline {...shown.byline} />,
+    add:
+      details.adds === true && commands.edit !== undefined
+        ? { command: commands.edit, target: rowTarget(key) }
+        : undefined,
     aliases: details.aliases,
     suggestions: details.suggestions.map((suggestion) => ({
       key: suggestion.key,

@@ -242,13 +242,12 @@ export const OWN_DEFINITIONS = 'These definitions are this overview’s own.';
 export const WAITING_TITLE = 'Can’t show terms that join at merge';
 
 /**
- * Why what a term offers from the repo's glossary can't be had for it: they're still being read,
- * the repo has none, or they don't hold it.
+ * Why what a term offers from the repo's glossary can't be had for it: they're still being read, or
+ * the repo has none.
  */
 export const OFFLINE = 'Offline';
 export const GLOSSARY_READING = 'Reading glossary…';
 export const NO_GLOSSARY = 'This repo has no glossary';
-export const NOT_IN_GLOSSARY = 'Not in the glossary';
 
 /** Why `⏎` on a term's row's term opens nothing: the row doesn't expand, as in the Ignored group. */
 export const NOTHING_ON_TERM = 'Nothing to open on a term';
@@ -256,6 +255,11 @@ export const NOTHING_ON_TERM = 'Nothing to open on a term';
 /** What a term that waits for pull request `number` says of it. */
 export function joinsGlossary(number: number): string {
   return `Joins the glossary when #${number} merges`;
+}
+
+/** The note on a new term's name, `name`, that the glossary has. */
+export function alreadyIn(name: string): string {
+  return `“${name}” is already in the glossary.`;
 }
 
 /**

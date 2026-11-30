@@ -143,6 +143,22 @@ export interface TermTarget {
   suggestion?: { readonly from: number; readonly at: string };
 }
 
+/**
+ * Text selected in an overview: its words, where they're in one paragraph of its prose, else that
+ * they're `apart`, in more than one, or in `code`.
+ */
+export type Selected = { kind: 'text'; text: string } | { kind: 'apart' } | { kind: 'code' };
+
+/**
+ * Text selected in an overview, over the block or term a key there acts on, or the one clicked, if
+ * there's one: what only acts on the text takes this, and everything else takes that.
+ */
+export interface SelectionTarget {
+  kind: 'selection';
+  selected: Selected;
+  on?: BlockTarget | TermTarget;
+}
+
 export interface TabTarget {
   kind: 'tab';
   tab: string;
@@ -198,6 +214,7 @@ export type Target =
   | LayerTarget
   | BlockTarget
   | TermTarget
+  | SelectionTarget
   | TabTarget
   | RowTarget
   | BoxTarget
@@ -221,6 +238,7 @@ export const targetKinds: readonly TargetKind[] = [
   'layer',
   'block',
   'term',
+  'selection',
   'tab',
   'row',
   'box',
@@ -234,14 +252,15 @@ export const NO_TARGET: NoTarget = { kind: 'none' };
 /**
  * `target` as one of `kinds`, which a command takes, or undefined if it's none of them. A target of
  * one of the kinds is taken as it is. Otherwise, in `kinds`' order: a line or a header gives its file, a line its
- * thread, a line or a header in a comment box the box, a term in an overview's block the block, and
- * a command that takes `none` takes anything.
+ * thread, a line or a header in a comment box the box, a term in an overview's block the block, text
+ * selected whatever what it's over gives, and a command that takes `none` takes anything.
  */
 export function fit<K extends TargetKind>(
   kinds: readonly K[],
   target: Target,
 ): TargetOf<K> | undefined {
   if (isOneOf(target, kinds)) return target;
+  if (target.kind === 'selection') return fit(kinds, target.on ?? NO_TARGET);
   for (const kind of kinds) {
     const fitted = derive(kind, target);
     if (fitted && isOneOf(fitted, kinds)) return fitted;
@@ -257,6 +276,9 @@ export function fit<K extends TargetKind>(
  * expanding it does.
  */
 export function isOn(target: Target, kind: TargetKind): boolean {
+  if (target.kind === 'selection' && kind !== 'selection') {
+    return isOn(target.on ?? NO_TARGET, kind);
+  }
   if (kind === 'row' && target.kind === 'term' && target.row === true && target.onTerm === true) {
     return true;
   }
@@ -315,6 +337,7 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
     case 'header':
     case 'layer':
     case 'term':
+    case 'selection':
     case 'tab':
     case 'row':
     case 'notice':
@@ -372,6 +395,19 @@ export function plainTarget(target: Target): Target {
         term.suggestion = { from, at };
       }
       return term;
+    }
+    case 'selection': {
+      const { selected } = target;
+      const selection: SelectionTarget = {
+        kind: 'selection',
+        selected:
+          selected.kind === 'text'
+            ? { kind: 'text', text: selected.text }
+            : { kind: selected.kind },
+      };
+      const on = target.on && plainTarget(target.on);
+      if (on?.kind === 'block' || on?.kind === 'term') selection.on = on;
+      return selection;
     }
     case 'tab':
       return { kind: 'tab', tab: target.tab };

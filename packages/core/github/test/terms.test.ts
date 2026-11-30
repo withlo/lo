@@ -16,6 +16,7 @@ import {
   moveTerms,
   termsAccess,
   termsCommit,
+  termsPull,
   termsRefusal,
   termsTree,
 } from '../src/terms.ts';
@@ -123,6 +124,16 @@ test('writes, moves and compares as GitHub answered rozed-bot', async () => {
     `GET /repos/rozed-dev/e2e/compare/${edited}...${made}`,
     `GET /repos/rozed-dev/e2e/compare/${other}...${edited}`,
   ]);
+});
+
+test('says whether a pull request is open, merged or closed, as GitHub answered rozed-bot', async () => {
+  const client = new GithubClient({
+    fetch: replayFetch('terms_pulls_e2e'),
+    token: new Token('gho_FAKE'),
+  });
+  expect(await termsPull(client, E2E, 137)).toBe('open');
+  expect(await termsPull(client, E2E, 288)).toBe('merged');
+  expect(await termsPull(client, E2E, 322)).toBe('closed');
 });
 
 test('moves nothing to what isn’t a commit’s ID, and sends nothing for it', async () => {

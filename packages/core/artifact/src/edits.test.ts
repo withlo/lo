@@ -5,10 +5,13 @@ import {
   aliasesOf,
   changeTerm,
   editTerm,
+  editWaiting,
   emptyStore,
   fittedStoreText,
+  joinNow,
   parseStore,
   removeTerm,
+  removeWaiting,
   sameDefinition,
   STORE_LIMITS,
   storeText,
@@ -596,7 +599,7 @@ test('definitions are the same but for runs of spaces', () => {
 });
 
 /** The store `result` made: throws unless the edit was made. */
-function edited(result: EditResult): Store {
+function edited(result: EditResult<unknown>): Store {
   if (result.kind !== 'edited') throw new Error(`The edit came to ${result.kind}.`);
   return result.store;
 }
@@ -749,6 +752,185 @@ test('an edit’s forms lose their spaces at either end, and those that are empt
   expect(
     aliasesOf('Bucket', [' pail ', 'bucket', 'PAIL', '  ', 'token  bucket', 'Token Bucket']),
   ).toEqual(['pail', 'token  bucket']);
+});
+
+/** Why an edit of a term that waits was refused, or what it came to instead. */
+function refusal(result: ReturnType<typeof editWaiting>): string {
+  return result.kind === 'refused' ? result.message : result.kind;
+}
+
+describe('editing a term that waits for a pull request', () => {
+  const by = { login: 'ravi-k' };
+  /** An edit of Lease, by ravi-k, at a time after its own. */
+  function edit(text: string, aliases: readonly string[] = ['leases'], term = 'Lease'): TermEdit {
+    return { term, definition: text, aliases, by, at: '2026-11-29T09:00:00Z' };
+  }
+  /** Lease as FULL holds it, waiting for #7, for an edit to start from. */
+  const BASE: EditBase = { definition: 'How long a bucket is held.', aliases: ['leases'] };
+  /** FULL's lease, which waits. */
+  const LEASE = read(FULL).waiting.get(7)!.get('lease')!;
+  /** FULL's store with lease its own by now, defined as `text`. */
+  const taken = (text: string) => withTerm(read(FULL), 'lease', definition(text));
+
+  test('adds one to those that wait, in a store with none too, and nothing to the store’s own', () => {
+    const added = edited(editWaiting(read(FULL), 7, 'pail', null, edit(' A bucket. ', [], 'Pail')));
+    expect([...added.waiting.get(7)!.keys()]).toEqual(['lease', 'pail']);
+    expect(added.waiting.get(7)!.get('pail')).toEqual({
+      key: 'pail',
+      term: 'Pail',
+      definition: 'A bucket.',
+      aliases: [],
+      written: 'human',
+      by,
+      at: '2026-11-29T09:00:00Z',
+    });
+    expect(added.terms).toEqual(read(FULL).terms);
+    expect(added.terms.has('pail')).toBe(false);
+    expect(added.names.has('pail')).toBe(false);
+    expect(read(storeText(added))).toEqual(added);
+
+    const first = edited(editWaiting(emptyStore(), 9, 'pail', null, edit('A bucket.', [], 'Pail')));
+    expect([...first.waiting.keys()]).toEqual([9]);
+    expect(read(storeText(first))).toEqual(first);
+    // Another pull request's of the same name is its own.
+    const other = edited(editWaiting(read(FULL), 8, 'lease', null, edit('Another.')));
+    expect(other.waiting.get(7)).toEqual(read(FULL).waiting.get(7));
+    expect(other.waiting.get(8)!.get('lease')!.definition).toBe('Another.');
+  });
+
+  test('replaces the one that waits, by whoever edits it; its forms alone leave the definition whose it was', () => {
+    const next = edited(editWaiting(read(FULL), 7, 'lease', BASE, edit('Mine.', ['rental'])));
+    expect(next.waiting.get(7)!.get('lease')).toEqual({
+      ...LEASE,
+      definition: 'Mine.',
+      aliases: ['rental'],
+      by,
+      at: '2026-11-29T09:00:00Z',
+    });
+    const forms = edited(
+      editWaiting(read(FULL), 7, 'lease', BASE, edit('How long a  bucket is held.', [])),
+    );
+    expect(forms.waiting.get(7)!.get('lease')).toEqual({ ...LEASE, aliases: [] });
+    expect(editWaiting(read(FULL), 7, 'lease', BASE, edit('How long a bucket is held.'))).toEqual({
+      kind: 'same',
+    });
+    // Whether the store has the term by now or not.
+    expect(edited(editWaiting(taken('Other.'), 7, 'lease', BASE, edit('Mine.'))).terms).toEqual(
+      taken('Other.').terms,
+    );
+  });
+
+  test('says what it is now when it changed, was added twice, is gone, or the store has it', () => {
+    const waiting = { in: 'waiting', pr: 7, term: LEASE };
+    const older: EditBase = { definition: 'How long.', aliases: ['leases'] };
+    for (const base of [older, null]) {
+      expect(editWaiting(read(FULL), 7, 'lease', base, edit('Mine.'))).toEqual({
+        kind: 'changed',
+        term: waiting,
+      });
+    }
+    expect(editWaiting(read(FULL), 8, 'lease', BASE, edit('Mine.'))).toEqual({
+      kind: 'changed',
+      term: undefined,
+    });
+    const joined = addWaiting(read(FULL), 7).store;
+    for (const base of [BASE, null]) {
+      expect(editWaiting(joined, 7, 'lease', base, edit('Mine.'))).toEqual({
+        kind: 'changed',
+        term: { in: 'store', term: joined.terms.get('lease') },
+      });
+      // As the edit has it.
+      const own = edit('How long a bucket is held.');
+      expect(editWaiting(joined, 7, 'lease', base, own)).toEqual({ kind: 'same' });
+    }
+  });
+
+  test('refuses a name the store or another that waits for it goes by, and a store with no room', () => {
+    const add = (name: string, aliases: string[] = []) =>
+      refusal(editWaiting(read(FULL), 7, name, null, edit('New.', aliases, name)));
+    expect(add('buckets')).toBe('"buckets" names "bucket", another term.');
+    expect(add('leases')).toBe('"leases" names "lease", another term.');
+    expect(add('pail', ['Token'])).toBe('"Token" names "token", another term.');
+    expect(add('pail', ['leases'])).toBe('"leases" names "lease", another term.');
+    expect(refusal(editWaiting(read(FULL), 7, 'pail', null, edit('New.', [], 'Cup')))).toBe(
+      '"Cup" isn\'t the term "pail".',
+    );
+    expect(refusal(editWaiting(read(FULL), 7, 'pail', null, edit('*New*.', [], 'pail')))).toContain(
+      'A definition holds only text',
+    );
+    // A form of its own another has by now is kept: only a new one is refused.
+    const has = withTerm(read(FULL), 'Hold', definition('A hold.'), ['leases']);
+    expect(editWaiting(has, 7, 'lease', BASE, edit('Mine.')).kind).toBe('edited');
+
+    const full = read(FULL);
+    const terms = new Map(full.terms);
+    for (let n = 0; terms.size < STORE_LIMITS.terms; n++) terms.set(`n${n}`, terms.get('token')!);
+    expect(
+      refusal(editWaiting({ ...full, terms }, 7, 'pail', null, edit('New.', [], 'pail'))),
+    ).toContain('5,000 terms, the most it may');
+  });
+
+  test('joins the store now, waiting no more, its definition whoever’s wrote it', () => {
+    const now = edited(joinNow(read(FULL), 7, 'lease', BASE, edit('Mine.', ['rental'])));
+    expect(now.waiting.size).toBe(0);
+    expect(now.terms.get('lease')).toMatchObject({
+      term: 'Lease',
+      definition: 'Mine.',
+      aliases: ['rental'],
+      written: 'human',
+      by,
+      from: 'lo',
+      at: '2026-11-29T09:00:00Z',
+      changes: [],
+    });
+    expect(read(storeText(now))).toEqual(now);
+    const asIs = edited(joinNow(read(FULL), 7, 'lease', BASE, edit(LEASE.definition)));
+    expect(asIs.terms.get('lease')).toMatchObject({ by: LEASE.by, at: LEASE.at, from: 'lo' });
+    // The others that wait, still do.
+    const two = { ...read(FULL), waiting: new Map([[7, TWO]]) };
+    const left = edited(
+      joinNow(two, 7, 'lease', { definition: 'L.', aliases: [] }, edit('L.', [], 'lease')),
+    );
+    expect([...left.waiting.get(7)!.keys()]).toEqual(['rental']);
+  });
+
+  test('joins nothing where it changed, or the store has it with another definition', () => {
+    const older: EditBase = { definition: 'How long.', aliases: ['leases'] };
+    for (const base of [older, null]) {
+      expect(joinNow(read(FULL), 7, 'lease', base, edit('Mine.'))).toEqual({
+        kind: 'changed',
+        term: { in: 'waiting', pr: 7, term: LEASE },
+      });
+    }
+    const store = taken('Other.');
+    expect(joinNow(store, 7, 'lease', BASE, edit('Mine.'))).toEqual({
+      kind: 'changed',
+      term: { in: 'store', term: store.terms.get('lease') },
+    });
+    // It waits no more: the store's is edited, as it merged, or nothing is.
+    const joined = addWaiting(read(FULL), 7).store;
+    expect(
+      edited(joinNow(joined, 7, 'lease', BASE, edit('Mine.'))).terms.get('lease'),
+    ).toMatchObject({ definition: 'Mine.', changes: [{ definition: LEASE.definition, from: 7 }] });
+    expect(joinNow(withoutWaiting(read(FULL), 7), 7, 'lease', BASE, edit('Mine.'))).toEqual({
+      kind: 'changed',
+      term: undefined,
+    });
+  });
+
+  test('is deleted only as it was, and once', () => {
+    const base = { definition: LEASE.definition, aliases: ['leases'] };
+    const gone = removeWaiting(read(FULL), 7, 'lease', base);
+    expect(gone).toEqual({ kind: 'deleted', store: withoutWaiting(read(FULL), 7) });
+    const two = { ...read(FULL), waiting: new Map([[7, TWO]]) };
+    const left = removeWaiting(two, 7, 'lease', { definition: 'L.', aliases: [] });
+    expect(left.kind === 'deleted' && [...left.store.waiting.get(7)!.keys()]).toEqual(['rental']);
+    expect(removeWaiting(read(FULL), 8, 'lease', base)).toEqual({ kind: 'same' });
+    expect(removeWaiting(read(FULL), 7, 'lease', { ...base, definition: 'How long.' })).toEqual({
+      kind: 'changed',
+      term: LEASE,
+    });
+  });
 });
 
 /** A suggestion pull request `from` offered at `at`. */

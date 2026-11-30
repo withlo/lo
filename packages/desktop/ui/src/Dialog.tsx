@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { Button } from './Button.tsx';
-import { useTakeFocus } from './focus.ts';
+import { handOffFocus, useTakeFocus, type FocusTarget } from './focus.ts';
 import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
 import { Problem, ProblemTone, type ProblemProps } from './Problem.tsx';
@@ -48,6 +48,8 @@ export interface DialogAction {
    * focus, so `⏎` runs it the moment it can.
    */
   disabled?: string | undefined;
+  /** The button was pressed while it's `disabled`, for a form that marks what's in its way. */
+  onRefused?: (() => void) | undefined;
   /**
    * What the button says after a failure, where running it again isn't the way on: "Sign in
    * again", "Quit Lo". "Try again" without one, and no button at all for `null`, where there's
@@ -144,6 +146,11 @@ export interface DialogProps {
   /** Where the dialog is put in the page: an element inside `.lo-app`. */
   container?: HTMLElement | null | undefined;
   /**
+   * Where focus goes as it closes, where what had it is gone, as a row is that the dialog deleted:
+   * the first that can hold it.
+   */
+  landing?: (() => readonly (FocusTarget | null | undefined)[]) | undefined;
+  /**
    * It has closed, and focus has gone back to where it was, if focus was still its own: focus that
    * moved into a dialog or popup that opened in its place stays there. This comes as it starts to
    * leave, not once it has faded: nothing waits on an animation. It keeps what it showed while it
@@ -173,8 +180,17 @@ const popup = cva(
  * with the Sheet move, and gives focus back the moment it's asked to close.
  */
 export function Dialog(props: DialogProps) {
-  const { open, onOpenChange, initialFocus, onKeyDown, container, onClosed, testId, mainRef } =
-    props;
+  const {
+    open,
+    onOpenChange,
+    initialFocus,
+    onKeyDown,
+    container,
+    landing,
+    onClosed,
+    testId,
+    mainRef,
+  } = props;
   // What it shows stays as it was while it leaves.
   const {
     title,
@@ -195,6 +211,7 @@ export function Dialog(props: DialogProps) {
   const panel = useRef<HTMLDivElement | null>(null);
   useOnClose(open, () => {
     returnFocus(panel.current);
+    if (landing) handOffFocus([panel.current], landing);
     onClosed?.();
   });
   const main = useRef<HTMLButtonElement>(null);
@@ -372,6 +389,7 @@ function MainButton({
         // Not a double click's second, which would press what came up in its place unseen.
         if (event.detail > 1 || state === 'working' || action.busy === true) return;
         if (off === undefined) action.onRun();
+        else action.onRefused?.();
       }}
     >
       {done ? 'Done' : failed ? (action.again ?? 'Try again') : action.label}

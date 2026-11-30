@@ -17,7 +17,7 @@
 
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
-import { MoveTermsDocument, TermsAccessDocument } from './generated/graphql.ts';
+import { MoveTermsDocument, TermsAccessDocument, TermsPullDocument } from './generated/graphql.ts';
 import type { GraphQLError } from './graphql.ts';
 import { Fields } from './json.ts';
 import type { RepoRef } from './refs.ts';
@@ -57,6 +57,39 @@ export async function termsAccess(client: GithubClient, repo: RepoRef): Promise<
     repositoryId: repository.id,
     push: permission === 'WRITE' || permission === 'MAINTAIN' || permission === 'ADMIN',
   };
+}
+
+/** What's become of a pull request, as far as a term that waits for it to merge: a draft is open. */
+export type TermsPull = 'open' | 'merged' | 'closed';
+
+/** What's become of pull request `number` of `repo`, asked now. */
+export async function termsPull(
+  client: GithubClient,
+  repo: RepoRef,
+  number: number,
+): Promise<TermsPull> {
+  const data = await client.graphql(TermsPullDocument, {
+    owner: repo.owner,
+    name: repo.name,
+    number,
+  });
+  const state = data.repository?.pullRequest?.state;
+  switch (state) {
+    case 'OPEN':
+      return 'open';
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case undefined:
+      throw new GithubError({
+        kind: 'notFound',
+        message: `${repo.toString()}#${number} wasn't found`,
+      });
+    default:
+      state satisfies never;
+      throw unexpected(`${repo.toString()}#${number} is in a state Lo doesn't know`);
+  }
 }
 
 /** A tree made to hold `terms.json`: its ID, and the ID of the file's blob. */

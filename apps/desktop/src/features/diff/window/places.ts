@@ -329,6 +329,7 @@ function placeOf(target: Target): { file: string; side: Side } | undefined {
     case 'layer':
     case 'block':
     case 'term':
+    case 'selection':
     case 'tab':
     case 'row':
     case 'box':

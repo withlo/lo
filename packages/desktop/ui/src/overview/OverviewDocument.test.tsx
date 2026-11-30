@@ -25,7 +25,7 @@ import {
 } from '../commands/index.ts';
 import { cleanUp, click, disallowed, focus, ids, press, render, rerender } from '../../test/dom.ts';
 import { FakeResizeObserver, resize } from '../../test/figures.ts';
-import { isMarkdownAttribute, MARKDOWN_ELEMENTS } from '../markdown/index.ts';
+import { isMarkdownAttribute, MARKDOWN_ELEMENTS, sameGeneration } from '../markdown/index.ts';
 import {
   alphabetical,
   blockHints,
@@ -1009,10 +1009,8 @@ describe('with the repo’s definitions', () => {
       />,
     );
     const glossary = page.querySelector('.lo-glossary')!;
-    const [marked, rest] = [...glossary.children];
-    expect(names(marked)).toEqual(['bucket', 'limit']);
-    expect(rest?.className).toBe('lo-glossary__rest');
-    expect(names(rest)).toEqual(['cost', 'lease', 'weight']);
+    expect(names(glossary)).toEqual(['bucket', 'limit', 'cost', 'lease', 'weight']);
+    expect([...glossary.querySelectorAll('.lo-glossary__rest')].flatMap(names)).toEqual(['cost']);
     expect(page.querySelectorAll('[data-lo-marked]')).toHaveLength(2);
 
     // Each row has its tags under its term, and shows the definition the overview shows.
@@ -1106,6 +1104,30 @@ describe('with the repo’s definitions', () => {
     );
     focus(term(page));
     expect(card()?.querySelector('.term-byline-wait')).not.toBeNull();
+  });
+
+  it('keeps a row as its term starts to wait, and hands focus to the row beside one that goes', async () => {
+    const tree = defining('weight', 'limit', 'cost');
+    const page = render(<OverviewDocument tree={tree} terms={shownTerms({})} />);
+    const limit = rowOf(page, 'limit');
+    const name = limit.querySelector<HTMLElement>('.lo-term-row__term')!;
+    act(() => name.focus());
+    rerender(
+      page,
+      <OverviewDocument
+        tree={tree}
+        terms={shownTerms({ limit: ownTerm('limit', false, 'waiting') })}
+      />,
+    );
+    expect(names(page.querySelector('.lo-glossary'))).toEqual(['limit', 'cost', 'weight']);
+    expect(rowOf(page, 'limit')).toBe(limit);
+    expect(document.activeElement).toBe(name);
+
+    const fewer = defining('weight', 'cost');
+    sameGeneration(fewer, tree);
+    rerender(page, <OverviewDocument tree={fewer} terms={shownTerms({})} />);
+    await act(async () => {});
+    expect(document.activeElement?.textContent).toBe('cost');
   });
 
   it('says why they can’t be used under the Glossary heading, before the terms', () => {

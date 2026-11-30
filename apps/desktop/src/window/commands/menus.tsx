@@ -196,6 +196,8 @@ function nameOf(kind: TargetKind): string {
       return 'Block actions';
     case 'term':
       return 'Term actions';
+    case 'selection':
+      return 'Selection actions';
     case 'tab':
       return 'Tab actions';
     case 'row':

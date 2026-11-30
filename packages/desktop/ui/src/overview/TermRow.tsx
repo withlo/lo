@@ -68,6 +68,8 @@ export interface TermDetails {
   note?: ReactNode;
   /** Who its definition is by: a `TermByline`. */
   byline?: ReactNode;
+  /** "Add to glossary…": the command that adds a term only its overview defines. */
+  add?: Pick<TermHint, 'command' | 'target'> | undefined;
   /** The other names it goes by: "Also written as buckets, token bucket". */
   aliases?: readonly string[] | undefined;
   /** What merged pull requests offered for it: oldest first. */
@@ -340,11 +342,12 @@ function Details({
   details: TermDetails;
   box: Ref<HTMLDivElement>;
 }) {
-  const { note, byline, aliases = [], suggestions = [], earlier, capped = false } = details;
+  const { note, byline, add, aliases = [], suggestions = [], earlier, capped = false } = details;
   return (
     <div ref={box} id={id} className="flex flex-col gap-8 pt-8">
       {note !== undefined && <div className="text-fg-muted text-small">{note}</div>}
       {byline}
+      {add !== undefined && <Add add={add} />}
       {aliases.length > 0 && (
         <div className="text-fg-muted text-small">
           Also written as {aliases.map((alias) => withoutBidi(alias)).join(', ')}
@@ -358,6 +361,28 @@ function Details({
         </Part>
       )}
       {earlier !== undefined && <Earlier earlier={earlier} capped={capped} />}
+    </div>
+  );
+}
+
+/**
+ * "Add to glossary…", on a term only its overview defines. As it goes, the term added, focus on it
+ * goes to the term, not to the page.
+ */
+function Add({ add }: { add: Pick<TermHint, 'command' | 'target'> }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const term = element
+      ?.closest('[data-lo-term-row]')
+      ?.querySelector<HTMLElement>('.lo-term-row__term');
+    return () => handOffFocus([element], () => [term]);
+  }, []);
+  return (
+    <div ref={box}>
+      <CommandButton size="sm" command={add.command} target={add.target}>
+        Add to glossary…
+      </CommandButton>
     </div>
   );
 }

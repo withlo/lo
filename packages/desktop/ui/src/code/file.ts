@@ -314,6 +314,7 @@ class WholeFile implements FileView {
       case 'layer':
       case 'block':
       case 'term':
+      case 'selection':
       case 'tab':
       case 'row':
       case 'box':

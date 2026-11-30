@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { cause, type Cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login } from '../accounts/contract.ts';
-import { helpLink, oid, tabId } from '../tab/contract.ts';
+import { helpLink, oid, pullNumber, tabId } from '../tab/contract.ts';
 
 /** A moment, in milliseconds since the Unix epoch. */
 const time = z.number().int().nonnegative();
@@ -257,6 +257,10 @@ export type EditBase = z.output<typeof editBase>;
  * An edit of a term of the repository's definitions: the term's key and the term as written; the
  * term as the edit started from it, null where the definitions didn't hold it, which adds it; and
  * its definition and other forms as the edit has them.
+ *
+ * `waits` is for a term that waits for pull request `pull`, or is to: edited or added to wait for it
+ * to `merge`; or one that waited as the edit started, to join the definitions `now`. Null for one of
+ * the definitions' own, and one to add to them now.
  */
 export const termEdit = z.strictObject({
   key: z.string().min(1).max(TERM_TEXT),
@@ -264,6 +268,7 @@ export const termEdit = z.strictObject({
   base: editBase.nullable(),
   definition: z.string().max(DEFINITION_TEXT),
   aliases: z.array(z.string().max(TERM_TEXT)).max(ALIASES_LIMIT),
+  waits: z.strictObject({ pull: pullNumber, join: z.enum(['merge', 'now']) }).nullable(),
 });
 export type TermEdit = z.output<typeof termEdit>;
 
@@ -298,6 +303,8 @@ export interface TermNow {
   by: Account;
   from: Origin;
   at: string;
+  /** It waits for the pull request it's `from`, as the edit's own did or was to. */
+  waits?: true;
   /**
    * Its suggestions, by the pull request that offered each and when, as a change other than an
    * edit found them (`overview.change`), which may name one gone since.
@@ -323,7 +330,8 @@ export type EditUnreadable =
  *   deleted. Nothing was written;
  * - `refused`: GitHub doesn't let the account write them: it has no push access (`push`), or a
  *   rule of the repository's blocks it (`rule`); or they changed each time it was made again
- *   (`changing`), with what GitHub said, if anything;
+ *   (`changing`), with what GitHub said, if anything; or the pull request the term was to wait for
+ *   has `merged`, or is `closed`;
  * - `invalid`: the definitions can't hold it, in a sentence, such as an alias another term goes by;
  * - `unreadable`: the ref holds nothing an edit can change;
  * - `failed`: it wasn't written, for `cause`, with what GitHub or the system said, if anything;
@@ -333,7 +341,11 @@ export type EditUnreadable =
 export type EditOutcome =
   | { kind: 'saved' }
   | { kind: 'changed'; term: TermNow | null }
-  | { kind: 'refused'; why: 'push' | 'rule' | 'changing'; details: string | null }
+  | {
+      kind: 'refused';
+      why: 'push' | 'rule' | 'changing' | 'merged' | 'closed';
+      details: string | null;
+    }
   | { kind: 'invalid'; message: string }
   | { kind: 'unreadable'; why: EditUnreadable }
   | { kind: 'failed'; cause: Cause; details: string | null }
@@ -706,7 +718,9 @@ export const contract = defineContract('overview', {
      * `terms.json` on the one `refs/lo/terms` holds, through GitHub's API, and the ref moved to it,
      * only from that commit and only forward. One edit of a repository's definitions is written at
      * a time: another waits. Where the ref moved meanwhile, they're read again and the edit made
-     * again on them, three times at most. Refused as `refused` without an account.
+     * again on them, three times at most. The first definitions make the ref. An edit of a term that
+     * waits for a pull request is made only while that's open, and only for the pull request the tab
+     * shows, in a stack the layer on screen's. Refused as `refused` without an account.
      */
     editTerm: {
       input: z.strictObject({ id: tabId, edit: termEdit }),
@@ -739,8 +753,8 @@ export const contract = defineContract('overview', {
      * Deletes the term `key`, written `term`, from the tab's repository's definitions, with its
      * other names, its suggestions and its earlier definitions, as the tab's account, where it's as
      * `base` says it was as the delete started: written as an edit is, `saved` where it's gone
-     * already, `changed` with what it is now where it isn't. Refused as `refused` without an
-     * account.
+     * already, `changed` with what it is now where it isn't. With `waits`, the one of that name that
+     * waits for that pull request, as an edit of one is. Refused as `refused` without an account.
      */
     deleteTerm: {
       input: z.strictObject({
@@ -748,6 +762,7 @@ export const contract = defineContract('overview', {
         key: z.string().min(1).max(TERM_TEXT),
         term: z.string().min(1).max(TERM_TEXT),
         base: editBase,
+        waits: pullNumber.nullable(),
       }),
       reply: reply<EditOutcome>(),
     },

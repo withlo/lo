@@ -1732,6 +1732,7 @@ class Excerpt implements ExcerptView {
       case 'layer':
       case 'block':
       case 'term':
+      case 'selection':
       case 'tab':
       case 'row':
       case 'box':

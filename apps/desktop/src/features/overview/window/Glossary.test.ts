@@ -106,7 +106,12 @@ describe('what a term shows', () => {
       marks: { mark: 'waiting', suggestions: 0 },
       stored: undefined,
       byline: { by: { login: 'elle-kzn' }, when: '1 d ago' },
-      details: { note: joinsGlossary(264), aliases: ['token pool'], suggestions: [] },
+      details: {
+        note: joinsGlossary(264),
+        adds: false,
+        aliases: ['token pool'],
+        suggestions: [],
+      },
     });
     expect(shown.byline).not.toHaveProperty('written');
     // It has no history: the glossary doesn't hold it.
@@ -124,12 +129,13 @@ describe('what a term shows', () => {
     });
   });
 
-  it('says the overview’s own is its own, whose row has that alone, and waits while they’re read', () => {
+  it('says the overview’s own is its own, whose row offers to add it, and waits while they’re read', () => {
     const own = term({ kind: 'own', stored: undefined, byline: undefined });
     const shown = shownOf(own, false, 0, REPO, undefined, 264);
     expect(shown).toMatchObject({ source: 'overview', byline: { own: true } });
     expect(shown.details).toEqual({
       note: undefined,
+      adds: true,
       aliases: [],
       suggestions: [],
       capped: false,

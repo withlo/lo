@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "TermsPull",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 322
+    },
+    "query_sha256": "b1f3677a8d8b975c342589edb69383a16d5e5eeea8b387e45dffbef47435eaf8"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4395",
+      "x-ratelimit-reset": "1796039350",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "605"
+    },
+    "body": {
+      "data": {
+        "repository": {
+          "pullRequest": {
+            "state": "CLOSED"
+          }
+        }
+      }
+    }
+  }
+}

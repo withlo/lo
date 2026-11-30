@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PullState } from '../../tab/contract.ts';
 import {
+  alreadyIn,
   authorOf,
   copyLabel,
   definitionsLine,
@@ -15,7 +16,6 @@ import {
   newerDetails,
   NEWER_REASON,
   NO_GLOSSARY,
-  NOT_IN_GLOSSARY,
   NOTHING_ON_TERM,
   problemReason,
   shortId,
@@ -282,11 +282,11 @@ describe('repo definitions that can’t be used', () => {
 });
 
 describe('why a term can’t offer what the repo’s glossary holds', () => {
-  it('says the glossary is being read, missing, or without the term, and when one that waits joins it', () => {
+  it('says the glossary is being read or missing, and when one that waits joins it', () => {
     expect(GLOSSARY_READING).toBe('Reading glossary…');
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
-    expect(NOT_IN_GLOSSARY).toBe('Not in the glossary');
     expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
     expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
+    expect(alreadyIn('bucket')).toBe('“bucket” is already in the glossary.');
   });
 });

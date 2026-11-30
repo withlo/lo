@@ -611,15 +611,18 @@ that floats.
   outside refuse. An action's `busy` is at work while it can still be left, as while it's checked
   before it's sent, or while "Check again" looks. `widest` holds the room of its widest label from
   the first draw; `other` is a button before the one that leaves ("Open #265"); and `mainRef`
-  follows the main button. A `Problem` in the body is red once the action failed, and amber where
-  the action is `unconfirmed`: what was sent may have gone through and Lo can't tell, as when
-  GitHub's answer was lost, so nothing is known to have failed. Set it where that's so, never by the
-  button's words: "Check again" also looks again for something missing, as GitHub CLI, which has
-  failed. `ProblemTone` gives the body's `Problem` the dialog's tone, and a foot of its own sets the
-  tone on its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as
-  you type, takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it
-  never changes height. Every question Lo asks is a `Dialog` but one: whether to trust a repo is
-  main's own native dialog, since what runs in the window could answer a question the window draws.
+  follows the main button. Dimmed, with why (`disabled`), it calls the action's `onRefused` when
+  it's pressed, or its key is: a dialog with fields marks those that stop it (`invalid`), and
+  focuses the first. `landing` is where focus goes as it closes, where what had it is gone, as a row
+  it deleted is. A `Problem` in the body is red once the action failed, and amber where the action
+  is `unconfirmed`: what was sent may have gone through and Lo can't tell, as when GitHub's answer
+  was lost, so nothing is known to have failed. Set it where that's so, never by the button's words:
+  "Check again" also looks again for something missing, as GitHub CLI, which has failed.
+  `ProblemTone` gives the body's `Problem` the dialog's tone, and a foot of its own sets the tone on
+  its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as you type,
+  takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it never
+  changes height. Every question Lo asks is a `Dialog` but one: whether to trust a repo is main's
+  own native dialog, since what runs in the window could answer a question the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.
@@ -1160,6 +1163,10 @@ them.
   after "In the glossary".
 - A term's card shows its definition, who it's by and what can be done to it. It takes no focus: the
   term's keys and menu do what its buttons do. History and suggestions open in the term's row.
+- One dialog adds a term and edits one: its definition, its preview and its other forms, with the
+  name a field only while it's new. On an open pull request's overview, a new term, or one that
+  waits, has "Joins the glossary" under them, a `SegmentedControl` of when, and what each comes to
+  in a line under it.
 - A term is drawn by `TermRow` wherever it's listed, with one menu. A term the reader ignores is
   plain text, and waits in the "Ignored" group at the list's end.
 - A section's heading folds it. Nothing is hidden: a collapsed section keeps its heading, and the

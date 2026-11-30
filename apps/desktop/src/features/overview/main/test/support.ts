@@ -94,7 +94,7 @@ export function overview(
 /** A GraphQL request, as the client sends one. */
 const GRAPHQL = z.object({
   query: z.string().optional(),
-  variables: z.record(z.string(), z.string()).optional(),
+  variables: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
 });
 
 /** A tree made through the API, as Lo makes one: files given whole. */
@@ -142,6 +142,8 @@ export class FakeGithub {
    * it: `WRITE` where none is set; `hidden` for one the account can't see.
    */
   readonly permissions = new Map<string, string>();
+  /** What GitHub says of each pull request, by `owner/name#number`: `OPEN` where none is set. */
+  readonly pulls = new Map<string, 'OPEN' | 'MERGED' | 'CLOSED'>();
   /** The commits written through the API, in order, with their messages. */
   readonly written: { sha: string; message: string; parents: string[] }[] = [];
   readonly trees = new Map<string, { items: Item[]; truncated: boolean }>();
@@ -359,8 +361,13 @@ export class FakeGithub {
         data: { repository: { id: `R_${repository}`, viewerPermission: permission } },
       });
     }
+    if (path === 'graphql TermsPull') {
+      const pull = `${variables.owner}/${variables.name}#${variables.number}`;
+      const state = this.pulls.get(pull) ?? 'OPEN';
+      return Response.json({ data: { repository: { pullRequest: { state } } } });
+    }
     if (path === 'graphql MoveTerms') {
-      const repository = (variables.repositoryId ?? '').replace(/^R_/, '');
+      const repository = String(variables.repositoryId ?? '').replace(/^R_/, '');
       if (!this.#pushes(repository)) {
         return Response.json({
           data: { updateRefs: null },
@@ -368,8 +375,8 @@ export class FakeGithub {
         });
       }
       const now = this.held(repository, 'refs/lo/terms');
-      const before = variables.before ?? '';
-      const after = variables.after ?? '';
+      const before = String(variables.before ?? '');
+      const after = String(variables.after ?? '');
       // A ref that no longer holds `before`, or is there when it was to be made.
       if (/^0+$/.test(before) ? now !== undefined : now !== before) {
         return Response.json({ data: { updateRefs: null }, errors: [{ message: WENT_WRONG }] });

@@ -1,10 +1,11 @@
 // The keys of a repo's glossary, in a tab of its own. `g l` opens it for the base repo of the pull
 // request on screen, as its account, or shows it where it's open: anywhere in a tab, code views in
-// Vim's normal mode among them, where `gl` is none of Vim's. In the glossary's tab, `j` and `k` move between
-// its terms, `g g` and `G` to the first and the last, PgDn and PgUp a page; `l` expands the term
-// the keyboard is on and `h` collapses it, as `⏎` does either; `/` goes to the field that filters
-// them and `⌘⌫` empties it. The count of suggestions in its header goes to the next term that has
-// one. What's done to a term itself is the terms', wherever it is.
+// Vim's normal mode among them, where `gl` is none of Vim's. In the glossary's tab, `j` and `k`
+// move between its terms, `g g` and `G` to the first and the last, PgDn and PgUp a page; `l`
+// expands the term the keyboard is on and `h` collapses it, as `⏎` does either; `/` goes to the
+// field that filters them and `⌘⌫` empties it; and `I` adds a term. The count of suggestions in its
+// header goes to the next term that has one. What's done to a term itself is the terms', wherever
+// it is.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -112,6 +113,14 @@ export default defineCommands(
       control: 'Clear filter in the glossary, where the filter matches no term',
       group: 'Review',
       keys: ['cmd+backspace'],
+      when: glossary,
+    },
+    /** Add to glossary, on a term with no name yet, which joins at once. */
+    new: {
+      label: 'New term…',
+      control: 'New term… at the top of the glossary',
+      group: 'Review',
+      keys: ['I'],
       when: glossary,
     },
     /** Expands the next term after the keyboard's that has a suggestion, round the end, and lands it. */

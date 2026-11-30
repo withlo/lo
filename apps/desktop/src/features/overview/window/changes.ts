@@ -18,7 +18,7 @@ import { notify } from '../../../window/commands/notices.tsx';
 import { activeTab } from '../../tab/window/shared.ts';
 import type { EditOutcome, SuggestionName, TermChange, TermNow } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
-import { accountOf, editRefusal, failedOf } from './edit.ts';
+import { accountOf, changeRefusal, failedOf } from './edit.ts';
 import { termsTab, type TermsTab } from './here.ts';
 import { main } from './main.ts';
 import { storedTerm, terms, type RepoName } from './terms.ts';
@@ -150,13 +150,13 @@ function suggestionOf(
 
 /**
  * Whether Accept suggestion, or Dismiss suggestion, can run on `target`, a term's row, or why not,
- * as Edit term says: on a row with a suggestion, its own or its oldest. Nothing to say elsewhere.
+ * as it's refused: on a row with a suggestion, its own or its oldest. Nothing to say elsewhere.
  */
 export function suggestionReady(target: TermTarget): true | string {
   if (target.row !== true) return '';
   const tab = termsTab();
   if (!tab) return '';
-  const refused = editRefusal(tab, target.term);
+  const refused = changeRefusal(tab, target.term);
   if (refused !== true) return refused;
   const found = termOf(target);
   return found && suggestionOf(found.stored, target) ? true : '';
