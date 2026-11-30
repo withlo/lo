@@ -80,7 +80,7 @@ function Harness({ onClosed, onOpenChange, finalFocus, opener }: HarnessProps) {
 
 const items = (page: HTMLElement) => [...page.querySelectorAll('[role="menuitem"]')];
 const highlighted = (page: HTMLElement) =>
-  items(page).find((item) => item.hasAttribute('data-highlighted'))?.textContent;
+  page.querySelector('[role^="menuitem"][data-highlighted]')?.textContent;
 
 /** The accounts to choose from, the second dimmed for `why`. */
 function rows(why: string | undefined): ContextMenuItem[][] {
@@ -100,6 +100,34 @@ function rows(why: string | undefined): ContextMenuItem[][] {
     ],
     [{ id: 'add', label: 'Add account…' }],
   ];
+}
+
+/** Opens a menu of accounts, `section`, from the keyboard. */
+function openAccounts(section: ContextMenuItem[]): HTMLElement {
+  return render(
+    <ContextMenu
+      open
+      onOpenChange={() => undefined}
+      label="Accounts"
+      caption="Account for rozed-dev/e2e"
+      anchor={{ x: 40, y: 60 }}
+      sections={[section, [{ id: 'add', label: 'Add account…' }]]}
+      highlightFirst
+    />,
+  );
+}
+
+/** A menu of two accounts, the second with `why` it can't be chosen. */
+function Reasoned({ why, open = true }: { why: string | undefined; open?: boolean }) {
+  return (
+    <ContextMenu
+      open={open}
+      onOpenChange={() => undefined}
+      label="Accounts"
+      anchor={{ x: 40, y: 60 }}
+      sections={rows(why)}
+    />
+  );
 }
 
 /** Chooses `row` with a click. */
@@ -286,6 +314,80 @@ describe('ContextMenu', () => {
       />,
     );
     await vi.waitFor(() => expect(highlighted(page)).toBe('Back'));
+  });
+
+  describe('of several to choose from, opened from the keyboard', () => {
+    const why = 'rozed-dev requires single sign-on';
+
+    it('highlights the first that can be chosen and isn’t in use', async () => {
+      const page = openAccounts([
+        { id: 'rozed-bot', label: 'rozed-bot', chosen: true },
+        { id: 'mira', label: 'mira-chen', chosen: false, disabled: why },
+        { id: 'fix', label: 'Authorize on GitHub', under: true },
+        { id: 'elle', label: 'elle-kzn', chosen: false },
+      ]);
+      await vi.waitFor(() => expect(highlighted(page)).toBe('elle-kzn'));
+    });
+
+    it('highlights the one in use where no other can be, dimmed too, and never a command', async () => {
+      const dimmed: ContextMenuItem[] = [
+        { id: 'elle', label: 'elle-kzn', chosen: false, disabled: why },
+        { id: 'fix', label: 'Authorize on GitHub', under: true },
+      ];
+      const page = openAccounts([...dimmed, { id: 'rozed-bot', label: 'rozed-bot', chosen: true }]);
+      await vi.waitFor(() => expect(highlighted(page)).toBe('rozed-bot'));
+      act(() => root?.unmount());
+      const out = openAccounts([
+        ...dimmed,
+        { id: 'rozed-bot', label: 'rozed-bot', chosen: true, disabled: 'Signed out' },
+      ]);
+      await vi.waitFor(() => expect(highlighted(out)).toContain('rozed-bot'));
+      act(() => root?.unmount());
+      // None of them in use, as while a tab asks which.
+      const asks = openAccounts(dimmed);
+      await vi.waitFor(() => expect(highlighted(asks)).toContain('elle-kzn'));
+    });
+  });
+
+  it('chooses on a fresh press alone, not on a held one’s repeats', async () => {
+    const onClosed = vi.fn<(chosen: string | undefined) => void>();
+    const page = render(<Harness onClosed={onClosed} />);
+    const menu = page.querySelector('[role="menu"]')!;
+    await vi.waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+    press(document.activeElement!, 'ArrowDown');
+    expect(highlighted(page)).toContain('Show in the diff');
+    for (const key of ['Enter', ' ']) {
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true }),
+        );
+      });
+      expect(page.querySelector('[role="menu"]')).not.toBeNull();
+    }
+    expect(onClosed).not.toHaveBeenCalled();
+    press(document.activeElement!, 'Enter');
+    await vi.waitFor(() => expect(onClosed).toHaveBeenCalledWith('show'));
+  });
+
+  it('has the label of one that opened with no reason in the middle of its room, and of one that opened with one over it', () => {
+    const page = render(<Reasoned why={undefined} />);
+    const second = () => page.querySelectorAll('[role="menuitemradio"]')[1]!;
+    /** Whether its label is in the middle of a room of two lines, with nothing else seen there. */
+    const inMiddle = () => second().querySelector('.items-center > .invisible') !== null;
+    expect(inMiddle()).toBe(true);
+    expect(second().querySelector('.invisible')?.textContent).toContain('elle-kzn');
+    act(() => root?.render(<Reasoned why="Checking…" />));
+    expect(inMiddle()).toBe(false);
+    act(() => root?.unmount());
+    const checked = render(<Reasoned why="Checking…" />);
+    act(() => root?.render(<Reasoned why={undefined} />));
+    // Nothing moves as the reason goes by itself.
+    expect(inMiddle()).toBe(false);
+    expect(checked.querySelector('[role="menu"]')).not.toBeNull();
+    // Opened again, it opens with none.
+    act(() => root?.render(<Reasoned why={undefined} open={false} />));
+    act(() => root?.render(<Reasoned why={undefined} />));
+    expect(inMiddle()).toBe(true);
   });
 
   it('closes on a click, then says which action was chosen', async () => {

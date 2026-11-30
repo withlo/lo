@@ -392,7 +392,8 @@ The tree sits at the top of the left panel, above the files, whenever the PR on 
 stack, and only then. A PR alone shows its stack of one when it needs a rebase, to say why. A tree
 found once the files are drawn comes above them with the panel's scroll held, for a PR that merged
 or closed, so no file moves. So do the stack overview's row, and layers that landed, where they come
-late in a tree. While a GitHub stack's layers are read, rows hold their place, and while merged PRs
+late in a tree. Opening the stack overview, or stepping to another layer, brings its row into view
+where it isn't. While a GitHub stack's layers are read, rows hold their place, and while merged PRs
 are looked up, a ring in its head says so. Its head says how many layers there are and how they were
 found: "GitHub stack · 4 layers" when every layer is in one GitHub stack, "Branch stack · 4 layers"
 when none is, and "Stack · 4 layers" otherwise. Once layers have merged or closed it counts them: "2
@@ -713,10 +714,11 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 The overview is a third view in the middle of the tab, beside the diff and the timeline. When a PR
 has one, it opens first. Without one, the PR opens on its timeline, where its description is first.
 Until Lo knows which, for a second at most, the tab waits as any tab does while it opens: it shows
-nothing of an overview, and no view is chosen in the header unless you choose one. With the code
-beside, the diff is chosen once it's there, and what's waiting beside it isn't. A setting makes the
-timeline or the diff open first instead, and another turns overviews off: then there's no Overview
-view, no overview anywhere else in Lo, and Lo reads none.
+nothing of an overview, and no view is chosen in the header unless you choose one. Choose Overview,
+and the wait says it's fetching one. With the code beside, the diff is chosen once it's there, and
+what's waiting beside it isn't. A setting makes the timeline or the diff open first instead, and
+another turns overviews off: then there's no Overview view, no overview anywhere else in Lo, and Lo
+reads none.
 
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so
