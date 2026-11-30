@@ -11,6 +11,7 @@
 // suggestion is gone.
 
 import { sameDefinition } from '@lo/artifact';
+import { sameLogin } from '@lo/github';
 import type { TermTarget } from '@lo/ui/commands';
 import { IGNORED_ATTRIBUTE, TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
@@ -268,9 +269,15 @@ export function confirmUnlock(): void {
   void send(asked, { kind: 'unlock', dismissing: [...dismissing] });
 }
 
-/** Closes the question on a term of tab `tab`, whose repo is switched to another account. */
-export function leaveUnlock(tab: string): void {
+/**
+ * Closes the question on a term of tab `tab`, whose repo is switched to another account, and takes
+ * away what failed in its rows, which was the account's it had.
+ */
+export function leaveChanges(tab: string): void {
   if (unlockAsking.getState().asking?.tab === tab) cancelUnlock();
+  const { at } = changeFailures.getState();
+  const left = new Map([...at].filter(([where]) => where.split('\n')[0] !== tab));
+  if (left.size !== at.size) changeFailures.setState({ at: left });
 }
 
 /** Leaves the term locked, and the question. */
@@ -324,7 +331,7 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
   const applies = (stored: StoredTerm | undefined) => !holds(stored, change);
   const failed = (reason: string | undefined, details: string | undefined) => {
     setWorking(tab, key, undefined);
-    show(tab, key, {
+    show(asked, {
       title: CHANGE_FAILED[change.kind],
       reason,
       details,
@@ -350,7 +357,7 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
     }
     case 'unconfirmed':
       setWorking(tab, key, undefined);
-      show(tab, key, {
+      show(asked, {
         title: CHANGE_UNCONFIRMED[change.kind],
         reason: 'GitHub didn’t respond.',
         details: outcome.details ?? undefined,
@@ -374,7 +381,6 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
  * term or a suggestion gone, which nothing brings back, is said in a toast.
  */
 function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
-  const { tab, key } = asked;
   const title = CHANGE_FAILED[change.kind];
   // The suggestion gone since wins: there's nothing left to accept over theirs.
   const offered =
@@ -389,7 +395,7 @@ function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
     !sameDefinition(now.definition, change.base)
   ) {
     const { suggestion, base } = change;
-    show(tab, key, {
+    show(asked, {
       title,
       reason: DEFINITION_EDITED,
       details: undefined,
@@ -408,7 +414,7 @@ function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
     return;
   }
   if (now !== null && change.kind === 'unlock') {
-    show(tab, key, {
+    show(asked, {
       title,
       reason: NEW_SUGGESTIONS,
       details: undefined,
@@ -516,9 +522,17 @@ function followFailures(): void {
   });
 }
 
-/** Says `failure` in term `key`'s row, where it's on screen in tab `tab`, else in a toast. */
-function show(tab: string, key: string, failure: ChangeFailure): void {
-  if (activeTab()?.id === tab && rowOnScreen(key)) {
+/**
+ * Says `failure` of the change `asked` in its term's row, where that's on screen in the tab it was
+ * asked in, which acts as the account it was asked as still; else in a toast.
+ */
+function show({ tab, key, login }: Asked, failure: ChangeFailure): void {
+  const shown = activeTab();
+  const there =
+    shown?.id === tab &&
+    (shown.kind === 'pull' || shown.kind === 'glossary') &&
+    sameLogin(accountOf(shown) ?? '', login ?? '');
+  if (there && rowOnScreen(key)) {
     setFailure(tab, key, failure);
     return;
   }

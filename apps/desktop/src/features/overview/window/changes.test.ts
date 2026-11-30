@@ -22,6 +22,7 @@ import {
   changeWith,
   confirmUnlock,
   DEFINITION_EDITED,
+  leaveChanges,
   lockReady,
   NEW_SUGGESTIONS,
   runChange,
@@ -491,6 +492,47 @@ describe('a change that failed', () => {
     failure?.action.run();
     await landed();
     expect(checked).toEqual([]);
+  });
+});
+
+describe('as its repository is switched to another account', () => {
+  it('goes from the tab’s rows, and closes what Unlock term… asks, in that tab alone', async () => {
+    given(false);
+    onScreen();
+    answer = () => Promise.resolve({ kind: 'refused', why: 'push', details: null });
+    runChange(BUCKET, 'lock');
+    await landed();
+    leaveChanges(OTHER.id);
+    expect(changeFailure(TAB.id, 'bucket')).toBeDefined();
+    leaveChanges(TAB.id);
+    expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
+    given(true);
+    runChange(BUCKET, 'unlock');
+    leaveChanges(OTHER.id);
+    expect(unlockAsking.getState().asking).toBeDefined();
+    leaveChanges(TAB.id);
+    expect(unlockAsking.getState().asking).toBeUndefined();
+  });
+
+  it('says what it checked for the account it had in a toast, never in the rows of the new one', async () => {
+    given(false);
+    onScreen();
+    said.tab = GLOSSARY;
+    answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
+    runChange(BUCKET, 'lock');
+    await landed();
+    const failure = changeFailure(TAB.id, 'bucket');
+    release();
+    release = changeWith({
+      change: () => answer({ kind: 'lock' }),
+      check: () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null }),
+    });
+    failure?.action.run();
+    said.tab = { ...GLOSSARY, login: 'elle-kzn' };
+    leaveChanges(TAB.id);
+    await landed();
+    expect(changeFailures.getState().at.size).toBe(0);
+    expect(said.notes.map(([title]) => title)).toEqual(['Lock not confirmed']);
   });
 });
 

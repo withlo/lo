@@ -169,15 +169,27 @@ export function openPage(url: string): void {
   tabs().openExternal({ url }).catch(failed('open a page on GitHub'));
 }
 
+/** The merge queue's tab whose switch of branches is drawn now. */
+let switchOf: string | undefined;
+
+/** Says merge queue tab `tab`'s switch of branches is drawn, until the returned function. */
+export function setSwitch(tab: string): () => void {
+  switchOf = tab;
+  return () => {
+    if (switchOf === tab) switchOf = undefined;
+  };
+}
+
 /**
  * The branches the merge queue's tab on screen can show, and the one it shows, if it can show
- * another.
+ * another: none to step through while its switch, which shows which, isn't drawn.
  */
 function branchesOnScreen(): { tab: QueueTab; names: string[]; at: number } | string {
   const tab = queueOnScreen();
   if (typeof tab === 'string') return tab;
   const names = (queueOf(tab.id)?.branches ?? []).map(({ name }) => name);
   if (names.length < 2) return 'No other branch has a merge queue';
+  if (switchOf !== tab.id) return '';
   return { tab, names, at: names.indexOf(tab.branch) };
 }
 

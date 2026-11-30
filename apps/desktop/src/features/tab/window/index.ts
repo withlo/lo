@@ -20,7 +20,7 @@ import { copyLocalPath, localShowable, showLocalCopy } from './localCopy.ts';
 import { main } from './main.ts';
 import { moreStore, setMoreOpen } from './more.ts';
 import { switchesStore, takeAccounts } from './accounts.ts';
-import { choosable, chooseAccount, NO_ACCOUNTS } from './Notes.tsx';
+import { choosable, chooseAccount } from './Notes.tsx';
 import { OpenOnChoice, OpenOnRow, useOpenOnLine } from './OpenOn.tsx';
 import { blocked } from './banners.ts';
 import {
@@ -85,12 +85,6 @@ function showing(choice: () => PlaceChoice) {
 function pullOnScreen(): Extract<Tab, { kind: 'pull' }> | string {
   const tab = activeTab();
   return tab?.kind === 'pull' ? tab : 'Open a pull request first';
-}
-
-/** Whether an account can be chosen for the tab on screen, or why not. */
-function accountsChoosable(): true | string {
-  const tab = pullOnScreen();
-  return typeof tab === 'string' ? NO_ACCOUNTS : choosable(tab);
 }
 
 /**
@@ -374,10 +368,10 @@ export default {
     },
     chooseAccount: {
       run: (target) => {
-        const tab = pullOnScreen();
-        if (typeof tab !== 'string') chooseAccount(tab, target.kind === 'row' ? target.row : null);
+        const tab = activeTab();
+        if (tab) chooseAccount(tab, target.kind === 'row' ? target.row : null);
       },
-      enabled: accountsChoosable,
+      enabled: () => choosable(activeTab()),
     },
     // Main closes the tab on screen as it has it, so two quick presses close two tabs.
     close: {
@@ -425,10 +419,10 @@ export default {
     for (const store of [tabsStore, panels, layout, refreshingStore]) {
       store.subscribe(() => menuStale());
     }
-    let choice = accountsChoosable();
+    let choice = choosable(activeTab());
     for (const store of [pullsStore, switchesStore]) {
       store.subscribe(() => {
-        const now = accountsChoosable();
+        const now = choosable(activeTab());
         if (now === choice) return;
         choice = now;
         menuStale();

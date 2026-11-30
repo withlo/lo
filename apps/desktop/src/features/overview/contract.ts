@@ -210,9 +210,11 @@ export type StoreFound = z.output<typeof storeFound>;
  * - `saved`: whether that's what main kept from an earlier read, and GitHub hasn't said since;
  * - `checkedAt`: when GitHub last said what the ref holds, or null if it hasn't since Lo started;
  * - `problem`: why the last read failed, or the overview's read they go with, until one succeeds;
- * - `readable`: whether the tab's account may read them, as GitHub last answered it: from a read of
- *   its own that went through until one is refused, not while one is, and null until either. GitHub
- *   giving no answer, an error of its own or its rate limit says nothing of it;
+ * - `readable`: whether `found` is the tab's account's to read, as GitHub last answered it: from a
+ *   read of its own that went through until one is refused, not while one is, nor, until one goes
+ *   through, where GitHub gave it to other accounts alone; and null while it's as kept from what
+ *   GitHub gave the account before. GitHub giving no answer, an error of its own or its rate limit
+ *   says nothing of it;
  * - `push`: whether the tab's account may change them, which takes push access to the repository:
  *   null until main has asked GitHub, which it does as it reads a commit of them, and without an
  *   account.

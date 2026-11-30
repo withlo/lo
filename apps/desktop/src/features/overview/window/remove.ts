@@ -149,6 +149,11 @@ export function closeDelete(): void {
   deleteStore.setState({ open: undefined });
 }
 
+/** Closes the dialog on a term of glossary's tab `tab`, whose repo is switched to another account. */
+export function leaveDelete(tab: string): void {
+  if (openNow()?.tab === tab) closeDelete();
+}
+
 /** "Delete term": deletes the term as the tab's account, unless it's at it already. */
 export async function confirmDelete(): Promise<void> {
   const open = openNow();

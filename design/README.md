@@ -638,9 +638,10 @@ that floats.
   reason may change while its menu is open holds a line for it, and the width of the widest it may
   say (`room`), so nothing moves as it does; a row that's about the one over it starts where that
   one's label does (`under`). A menu keeps the rows it opened with.
-- **`AccountButton`** is the one place a tab says who it acts as, "as rozed-bot", and opens the menu
-  that changes it, `align="end"` under it. While it's being changed it says so in its chevron's
-  place, at the width it had, and why it wasn't is in a `Popover` under it.
+- **`AccountButton`** is the one place a tab says who it acts as, "as rozed-bot", at the end of a
+  pull request's header or a `Page`'s title, and opens the menu that changes it, `align="end"` under
+  it. While it's being changed it says so in its chevron's place, at the width it had, and why it
+  wasn't is in a `Popover` under it.
 - **Keyboard shortcuts** lists a run of commands that differ only by number, such as Tab 1 to Tab 8,
   as one row, "Tab 1–8" with `⌘1`–`⌘8`: each declares the same `series`. The palette still lists
   each.

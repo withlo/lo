@@ -61,7 +61,7 @@ export type StoreFailure =
  * - `unreadable`: they can't be used, and why: each overview shows its own definitions.
  *
  * `problem`, beside what's known, says why main's last read failed, as when Lo is offline, and
- * `readable`, whether the account may read them, as GitHub last answered it (`StoreState`).
+ * `readable`, whether they're the account's to read, as GitHub last answered it (`StoreState`).
  */
 export type RepoTerms =
   | { kind: 'reading' }
@@ -78,17 +78,19 @@ export type RepoTerms =
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
 
 /**
- * The definitions a glossary's tab lists, of what's known of them: none until they're read. They're
- * listed while GitHub has given them to the account since it last refused it (`readable`); kept
- * from before, not refused, until a read fails, and offline; and never while refused, a read that
- * may yet say otherwise under way or not.
+ * Whether what main has of the definitions, as it says, is for a glossary's tab to show: while GitHub
+ * has given them to the account since it last refused it (`readable`); as kept from what it gave the
+ * account before, until a read fails, and offline; and never while it's refused the account, or given
+ * them to others alone, a read that may yet say otherwise under way or not.
  */
-export function listable(known: RepoTerms): Terms | undefined {
-  if (known.kind !== 'read') return undefined;
-  const { problem, readable } = known;
+export function given({ problem, readable }: Pick<StoreState, 'problem' | 'readable'>): boolean {
   const kept = readable === null && (problem === null || problem.kind === 'offline');
-  const listed = readable === true || kept;
-  return listed ? known.terms : undefined;
+  return readable === true || kept;
+}
+
+/** The definitions a glossary's tab lists, of what's known of them: none until they're read. */
+export function listable(known: RepoTerms): Terms | undefined {
+  return known.kind === 'read' && given(known) ? known.terms : undefined;
 }
 
 /** Each tab's repository's definitions. */
@@ -224,7 +226,8 @@ function settle(state: StoreState): void {
     return;
   }
   // What was known before stays while the newer ones are read, unless it's another repository's:
-  // the terms read, or why they couldn't be, as Try again reads the file again.
+  // the terms read, as the account may read them now, or why they couldn't be, as Try again reads the
+  // file again.
   const before = terms.get(id);
   if (
     (before.kind !== 'read' && before.kind !== 'unreadable') ||
@@ -232,6 +235,11 @@ function settle(state: StoreState): void {
     before.repository.name.toLowerCase() !== repository.name.toLowerCase()
   ) {
     terms.set(id, READING);
+  } else if (
+    before.kind === 'read' &&
+    (before.problem !== problem || before.readable !== state.readable)
+  ) {
+    terms.set(id, { ...before, problem, readable: state.readable });
   }
   void file.promise.then(take);
 }

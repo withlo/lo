@@ -22,7 +22,7 @@ import {
 } from './accountWords.ts';
 import { makeTabState } from './kept.ts';
 import { main } from './main.ts';
-import { activeOf, pullsStore, tabsStore } from './store.ts';
+import { activeOf, followPages, isPage, pullsStore, tabsStore } from './store.ts';
 import { followLeft, leftInRepo, type Left, type ViewSwitch } from './switched.ts';
 
 /** The menu of accounts, open under what opened it. */
@@ -155,21 +155,47 @@ export function runChosen(chosen: Exclude<AccountChosen, { kind: 'account' }>): 
   else fixAccount(chosen.fix);
 }
 
-/** What each repository's old account left behind, there and in its views, as their switches come. */
-const leaving = new Map<string, { from: string; left: readonly Left[] }>();
+/** What an account left behind in a repository, there and in its tabs. */
+interface Leaving {
+  readonly from: string;
+  readonly left: readonly Left[];
+}
+
+/**
+ * What each repository's old accounts left behind, by their logins in lower case, as their switches
+ * come: one, but where its tabs acted as several, as once one of them was removed.
+ */
+const leaving = new Map<string, Map<string, Leaving>>();
+
+/**
+ * Counts what `from` leaves behind in a tab of `repo`, `left`, and once a switch, in the repository,
+ * as the tab is switched to `to`, where that was asked for here.
+ */
+function count(
+  repo: { owner: string; repo: string },
+  from: string,
+  to: string,
+  left: () => readonly Left[],
+): void {
+  const key = repoKey(repo);
+  const asked = switchesStore.getState().get(key);
+  if (asked === undefined || !sameLogin(asked, to)) return;
+  const accounts = leaving.get(key) ?? new Map<string, Leaving>();
+  leaving.set(key, accounts);
+  const before = accounts.get(from.toLowerCase())?.left ?? leftInRepo(repo, from);
+  const all = [...before, ...left()];
+  accounts.set(from.toLowerCase(), { from, left: all });
+  // Whether or not it comes to be said, as it doesn't where main answers that nothing was switched.
+  for (const one of all) Promise.resolve(one).catch(() => undefined);
+}
 
 followLeft(({ view, from, to, left }: ViewSwitch) => {
   const tab = tabsStore.getState().tabs.find((each) => viewIds([each]).includes(view));
-  if (tab?.kind !== 'pull') return;
-  const key = repoKey(tab);
-  const asked = switchesStore.getState().get(key);
-  if (asked === undefined || !sameLogin(asked, to)) return;
-  const before = leaving.get(key)?.left ?? leftInRepo(tab, from);
-  const all = [...before, ...left()];
-  leaving.set(key, { from, left: all });
-  // Whether or not it comes to be said, as it doesn't where main answers that nothing was switched.
-  for (const one of all) Promise.resolve(one).catch(() => undefined);
+  if (tab?.kind === 'pull') count(tab, from, to, left);
 });
+
+// A merge queue's tab, and a glossary's, keep nothing of an account's of their own.
+followPages((tab, from) => count(tab, from, tab.login, () => []));
 
 /** All of `left` together, once main has said what the window doesn't keep. */
 async function allOf(left: readonly Left[]): Promise<LeftBehind> {
@@ -195,35 +221,39 @@ function tabsOfRepo(key: string): Extract<Tab, { kind: 'pull' }>[] {
 
 /** Whether `tab` is of the repository `key` names. */
 function isOf(tab: Tab | undefined, key: string): boolean {
-  return (
-    (tab?.kind === 'pull' || tab?.kind === 'queue' || tab?.kind === 'glossary') &&
-    repoKey(tab) === key
-  );
+  return (tab?.kind === 'pull' || isPage(tab)) && repoKey(tab) === key;
 }
 
 /** How long a switch main made is waited for in the repository's views, in milliseconds. */
 const HEARD_WITHIN = 1_000;
 
 /**
- * Waits until every view of `key`'s repository that acts as an account acts as `login`: what main
- * pushes can come after its answer.
+ * Waits until every tab of `key`'s repository, and every view of one, that acts as an account acts as
+ * `login`: what main pushes can come after its answer.
  */
 async function heardOf(key: string, login: string): Promise<void> {
   const ids = () => viewIds(tabsOfRepo(key));
-  const done = () =>
+  const viewsHeard = () =>
     ids().every((id) => {
       const acting = pullsStore.getState().views.get(id)?.acting;
       return acting?.kind !== 'account' || sameLogin(acting.login, login);
     });
+  const pagesHeard = () =>
+    tabsStore
+      .getState()
+      .tabs.filter(isPage)
+      .every((tab) => repoKey(tab) !== key || sameLogin(tab.login, login));
+  const done = () => viewsHeard() && pagesHeard();
   if (done()) return;
   const { promise, resolve } = Promise.withResolvers<undefined>();
-  const stop = pullsStore.subscribe(() => {
+  const heard = () => {
     if (done()) resolve(undefined);
-  });
+  };
+  const stops = [pullsStore.subscribe(heard), tabsStore.subscribe(heard)];
   const late = setTimeout(() => resolve(undefined), HEARD_WITHIN);
   await promise;
   clearTimeout(late);
-  stop();
+  for (const stop of stops) stop();
 }
 
 /**
@@ -269,11 +299,16 @@ export async function switchTo(
       return;
     }
     await heardOf(key, login);
-    const gone = leaving.get(key);
-    const words = gone && staysWords(await allOf(gone.left), gone.from);
-    if (gone && words !== undefined) {
-      const { from } = gone;
-      remark(words, { label: 'Switch back', onClick: () => switchBack(repo, from) });
+    for (const { from, left } of leaving.get(key)?.values() ?? []) {
+      const words = staysWords(await allOf(left), from);
+      if (words === undefined) continue;
+      const known = accountsOf.get(id)?.accounts;
+      // There's no way back to one that was removed.
+      const back = known?.some((each) => sameLogin(each.login, from)) ?? true;
+      remark(
+        words,
+        back ? { label: 'Switch back', onClick: () => switchBack(repo, from) } : undefined,
+      );
     }
   } catch (error) {
     sayRefused(id, repo, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));

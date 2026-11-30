@@ -279,7 +279,7 @@ export default defineCommands('tab', {
     label: 'Choose account…',
     description: 'For every open tab of the repo.',
     control:
-      'The account at the end of a pull request’s header, or Open as and Choose account… where its tab needs one chosen',
+      'The account at the end of a pull request’s header, a merge queue’s title or a glossary’s, or Open as and Choose account… where a tab needs one chosen',
     group: 'Tabs',
     keys: ['g a'],
     targets: ['row', 'none'],

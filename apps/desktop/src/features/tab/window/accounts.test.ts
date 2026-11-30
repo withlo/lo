@@ -52,6 +52,14 @@ const pull = (id: string, number: number, repo = REPO): Tab => ({
   number,
 });
 
+/** Has main say a pull request's tab, `a`, and a glossary's, that acts as `login`, are open. */
+function both(login: string): void {
+  showTabs({
+    tabs: [pull('a', 80), { id: 'g', kind: 'glossary', ...REPO, login }],
+    active: 'a',
+  });
+}
+
 /** Has main say view `id` acts as `login`. */
 function acts(id: string, login: string): void {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only who it acts as is read.
@@ -181,6 +189,80 @@ describe('switching', () => {
     expect(said()).toEqual([['3 drafts stay with rozed-bot', 'Switch back']]);
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
+  });
+
+  it('counts what’s the repository’s where only its merge queue and its glossary are open, once they act as the account', async () => {
+    const pages = (login: string) =>
+      showTabs({
+        tabs: [
+          { id: 'q', kind: 'queue', ...REPO, branch: 'main', login },
+          { id: 'g', kind: 'glossary', ...REPO, login },
+          { id: 'o', kind: 'glossary', owner: 'o', repo: 'r', login: 'rozed-bot' },
+        ],
+        active: 'g',
+      });
+    pages('rozed-bot');
+    inRepo.set('rozed-dev/e2e rozed-bot', 2);
+    inRepo.set('rozed-dev/e2e elle-kzn', 5);
+    const done = switchTo('g', REPO, 'elle-kzn');
+    asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+    await vi.advanceTimersByTimeAsync(10);
+    // Main's answer comes before what it pushes.
+    expect(switchesStore.getState().size).toBe(1);
+    expect(said()).toEqual([]);
+    pages('elle-kzn');
+    await done;
+    expect(said()).toEqual([['2 drafts stay with rozed-bot', 'Switch back']]);
+    // From another of its tabs, as the one it was asked from closed.
+    showTabs({
+      tabs: [{ id: 'q', kind: 'queue', ...REPO, branch: 'main', login: 'elle-kzn' }],
+      active: 'q',
+    });
+    notices()[0]?.action?.onClick();
+    expect(asked.switches.at(-1)).toEqual({ id: 'q', login: 'rozed-bot' });
+    asked.answer?.({ kind: 'switched', login: 'rozed-bot' });
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+
+  it('says what stays with each account its tabs acted as, with no way back to one that was removed', async () => {
+    inRepo.set('rozed-dev/e2e rozed-bot', 1);
+    inRepo.set('rozed-dev/e2e mira-chen', 2);
+    left.set('a', { drafts: 3, pending: 0 });
+    // Removed: the glossary's tab names it still, while the pull request's took another.
+    both('mira-chen');
+    const signedIn = ['elle-kzn', 'rozed-bot'].map((login) => ({
+      login,
+      standing: { kind: 'can' as const },
+    }));
+    for (const first of ['page', 'pull']) {
+      takeAccounts({ id: 'a', ...REPO, using: 'rozed-bot', order: 1_000, accounts: signedIn });
+      const done = switchTo('a', REPO, 'elle-kzn');
+      if (first === 'page') both('elle-kzn');
+      acts('a', 'elle-kzn');
+      both('elle-kzn');
+      asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+      await done;
+      expect(new Map(said().map(([title, action]) => [title, action]))).toEqual(
+        new Map([
+          ['2 drafts stay with mira-chen', undefined],
+          ['4 drafts stay with rozed-bot', 'Switch back'],
+        ]),
+      );
+      vi.runAllTimers();
+      acts('a', 'rozed-bot');
+      both('mira-chen');
+    }
+  });
+
+  it('counts it once over them and its pull requests’ tabs, whichever main says first', async () => {
+    inRepo.set('rozed-dev/e2e rozed-bot', 1);
+    both('rozed-bot');
+    const done = switchTo('a', REPO, 'elle-kzn');
+    both('elle-kzn');
+    acts('a', 'elle-kzn');
+    asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+    await done;
+    expect(said()).toEqual([['1 draft stays with rozed-bot', 'Switch back']]);
   });
 
   it('says why switching back came to nothing under the button of the layer on screen', async () => {

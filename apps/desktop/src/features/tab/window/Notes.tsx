@@ -49,7 +49,7 @@ import { useViews, type View } from '../../../window/slots.tsx';
 import { signInAgain, useAccounts } from '../../accounts/window/shared.ts';
 import { useRevisions } from '../../revisions/window/shared.ts';
 import { contract as settings } from '../../settings/contract.ts';
-import { viewIds, type Connection, type LocalState, type PullView } from '../contract.ts';
+import { viewIds, type Connection, type LocalState, type PullView, type Tab } from '../contract.ts';
 import { CHOOSE } from './Account.tsx';
 import {
   accountsOpener,
@@ -86,6 +86,7 @@ import {
   type BannerSwitch,
   type PullTab,
 } from './shared.ts';
+import { isPage } from './store.ts';
 
 /** Where a tab's details are put in the page: inside `.lo-app`. */
 function container(): HTMLElement | null {
@@ -209,26 +210,31 @@ function useOthers(tab: PullTab, view: PullView | undefined): boolean {
 }
 
 /** Why no account can be chosen for what's on screen. */
-export const NO_ACCOUNTS = 'No account to choose';
+const NO_ACCOUNTS = 'No account to choose';
 
 /**
- * Why tab `tab` can't be opened as, or switched to, an account now: `true` where it can. Nothing to
- * say while it's being switched, as its header's button does.
+ * Why tab `tab`, the one on screen, can't be opened as, or switched to, an account now: `true` where
+ * it can. Nothing to say while it's being switched, as its header's button, or its page's, does.
  */
-export function choosable(tab: PullTab): true | string {
-  const view = pullOf(tab.id);
-  if (accountChoice(view, tab)) return true;
-  if (view?.acting === undefined || view.acting === null) return NO_ACCOUNTS;
+export function choosable(tab: Tab | undefined): true | string {
+  if (tab?.kind === 'pull') {
+    const view = pullOf(tab.id);
+    if (accountChoice(view, tab)) return true;
+    if (view?.acting === undefined || view.acting === null) return NO_ACCOUNTS;
+  } else if (!isPage(tab)) {
+    return NO_ACCOUNTS;
+  }
   return switchesStore.getState().has(repoKey(tab)) ? '' : true;
 }
 
 /**
- * Opens tab `tab`'s menu of accounts; or, where it asks which it opens with, opens its pull request
- * as `row`, the login of an account that can see it, which Lo remembers for the repo's owner, or,
- * for anything else, as a row of another list a key or the palette had, the same menu.
+ * Opens the menu of accounts of `tab`, the one on screen; or, where it asks which it opens with,
+ * opens its pull request as `row`, the login of an account that can see it, which Lo remembers for
+ * the repo's owner, or, for anything else, as a row of another list a key or the palette had, the
+ * same menu.
  */
-export function chooseAccount(tab: PullTab, row: string | null): void {
-  const choice = accountChoice(pullOf(tab.id), tab);
+export function chooseAccount(tab: Tab, row: string | null): void {
+  const choice = tab.kind === 'pull' ? accountChoice(pullOf(tab.id), tab) : undefined;
   if (choice && row !== null && choice.logins.includes(row)) {
     run(tab.id, { kind: 'choose', login: row });
     return;
