@@ -11,6 +11,7 @@
   </g>
 
   <text x="0" y="140" fill="var(--fig-ink)" font-size="14" font-weight="600">Now</text>
+  <text x="0" y="158" fill="var(--fig-muted)" font-size="12">where a term waits</text>
   <path d="M130 136H846" stroke="var(--fig-line)" stroke-width="1.5"/>
   <g id="found">
     <circle cx="141" cy="136" r="7" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)" stroke-width="1.5"/>
