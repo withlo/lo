@@ -393,8 +393,6 @@ export class Box {
   key: string;
   /** Its id, which ties its foot's buttons to the notes that say why they're off. */
   readonly id: string;
-  /** The account it's written as: who its view acted as when it was made. */
-  readonly login: string | undefined;
   /** The box the diff draws, while it does. */
   composer: Composer | undefined;
   /** Whether it shows once its view's diff draws its line: it's open, or comes back open. */
@@ -452,6 +450,7 @@ export class Box {
    * it back itself, as the timeline's list does.
    */
   left: (() => void) | undefined;
+  #login: string | undefined;
   #state: BoxState;
   #save: ReturnType<typeof setTimeout> | undefined;
   readonly #listeners = new Set<() => void>();
@@ -459,7 +458,7 @@ export class Box {
   constructor(view: string, place: DraftPlaceRow, primary: Send, text: string) {
     this.view = view;
     this.key = placeKey(place);
-    this.login = loginOf(view);
+    this.#login = loginOf(view);
     this.id = `lo-box-${++made}`;
     this.lastHow = primary;
     this.#state = {
@@ -480,6 +479,15 @@ export class Box {
 
   get state(): BoxState {
     return this.#state;
+  }
+
+  /**
+   * The account it's written as, never another once it has one: who its view acted as when it was
+   * made, or, made while the view acted as no one yet, as it first acts as one.
+   */
+  get login(): string | undefined {
+    this.#login ??= loginOf(this.view);
+    return this.#login;
   }
 
   set(change: Partial<BoxState>): void {
