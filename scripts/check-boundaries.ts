@@ -1,6 +1,6 @@
 // Checks the workspace's boundaries: each project's tags against its folder, every import,
 // dependency and edge of Nx's project graph against the rules its tags set, and what the desktop
-// app's features import from each other. The rules are in AGENTS.md under "Boundaries".
+// app's features import from each other.
 //
 //   pnpm check:boundaries
 
@@ -27,7 +27,9 @@ const violations = [
 ];
 for (const { where, message } of violations) console.error(`${where}: ${message}`);
 if (violations.length > 0) {
-  console.error(`\n${violations.length} boundary violation(s). See "Boundaries" in AGENTS.md.`);
+  console.error(
+    `\n${violations.length} boundary violation(s). See "Where code goes" in CONTRIBUTING.md.`,
+  );
   process.exit(1);
 }
 console.log(`Boundaries hold across ${projects.length} projects.`);

@@ -1,8 +1,7 @@
 # Contributing to Lo
 
 Lo is in early development. [`docs/design.md`](docs/design.md) describes what it does and how it's
-built, and [`AGENTS.md`](AGENTS.md) holds the working rules in full: the same rules apply to people
-and to coding agents.
+built, and [`AGENTS.md`](AGENTS.md) holds the rules, for people and for coding agents alike.
 
 ## Setting up
 
@@ -23,8 +22,7 @@ pnpm nx run desktop:start  # the built app
 pnpm nx run desktop:e2e    # its smoke test
 ```
 
-A copy run from source keeps its data apart from an installed Lo's. See "The desktop app" in
-[`AGENTS.md`](AGENTS.md#the-desktop-app) for more.
+A copy run from source keeps its data apart from an installed Lo's.
 
 ## The contributor agreement
 
@@ -68,11 +66,10 @@ A package's folder says where it runs:
   other MIT-licensed packages.
 - Nothing imports an app, and only tests import `testing/`.
 
-Each package's Nx tags say which rules apply to it, and `pnpm check:boundaries` checks them. See
-"Boundaries" in [`AGENTS.md`](AGENTS.md#boundaries).
+Each package's Nx tags say which rules apply to it, and `pnpm check:boundaries` checks them.
 
-Before you work on the interface, read the design system's rules in
-[`design/README.md`](design/README.md).
+The interface follows [`design/`](design/README.md). Find the part for what you're changing before
+you change it.
 
 ## Checks
 

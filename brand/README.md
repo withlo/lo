@@ -13,7 +13,7 @@ Paths in this file are relative to this folder, `brand/`. From the repository's 
 
 Write it **Lo**, always with a capital L, wherever people read it. A lowercase l looks like a capital I in most sans-serif fonts, so "lo" reads as "Io".
 
-Lowercase `lo` appears only as code, such as the terminal command, the Homebrew name, the repo and `lo://` links. "The name" in [`AGENTS.md`](../AGENTS.md#the-name) has the full list.
+Lowercase `lo` appears only as code, such as the terminal command, the Homebrew name, the repo and `lo://` links.
 
 ## The mark
 

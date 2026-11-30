@@ -2,8 +2,7 @@
 
 Language servers, for main: `startServer` starts one, speaks the protocol with it over stdio on
 `vscode-jsonrpc`, and stops it with everything it started. The package also downloads the servers
-and the toolchains they use. `AGENTS.md`, under "Language servers", has the rules; this is what the
-package holds a server to.
+and the toolchains they use. This is what the package holds a server to.
 
 ## Limits
 
@@ -387,7 +386,7 @@ more is refused, since what it didn't read could be anything.
 
 ## Downloads
 
-`servers.json` pins what Lo downloads, and `scripts/pin.ts` writes it (see `AGENTS.md`).
+`servers.json` pins what Lo downloads, and `scripts/pin.ts` writes it, as its comment says.
 `toolchains.json` pins the toolchains the same way, with what each unpacks to on each platform;
 `src/toolchains.ts` says what a server gets of each. An `Installer` puts each version in
 `<folder>/<id>/<version>/`, the servers' in `<cache>/servers/` and the toolchains' in
