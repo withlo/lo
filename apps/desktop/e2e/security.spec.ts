@@ -708,7 +708,7 @@ onGithub(
     if (!reply.ok || typeof reply.value !== 'string') throw new Error(JSON.stringify(reply));
     const view = reply.value;
     // The tab acts as rozed-bot, so an attachment in its posts is fetched as rozed-bot.
-    await expect(page.locator('header').first()).toContainText('as rozed-bot');
+    await expect(page.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
 
     const origin = new URL(github.urls.api).origin;
     expect(
