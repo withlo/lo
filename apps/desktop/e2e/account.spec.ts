@@ -195,6 +195,20 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
     await expect
       .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
       .toBeGreaterThan(0);
+    // Beside its name in a row of one line, as in one of two.
+    for (const login of ACCOUNTS) {
+      const beside = await row(page, login).evaluate((each, name) => {
+        const label = [...each.querySelectorAll('span')].findLast(
+          (one) => one.textContent === name,
+        );
+        const middle = (box: DOMRect | undefined) => (box ? box.top + box.height / 2 : Number.NaN);
+        return (
+          middle(each.querySelector('img')?.getBoundingClientRect()) -
+          middle(label?.getBoundingClientRect())
+        );
+      }, login);
+      expect(Math.abs(beside)).toBeLessThanOrEqual(1);
+    }
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
   });

@@ -127,8 +127,8 @@ const CHANGES = `${ITEM} move-tint`;
 const UNDER = 'ps-32';
 
 /**
- * The box a row's key sits in: as tall as the label's line, and at the row's top when a reason
- * makes the row two lines, so the keys of a menu line up with their labels in every row.
+ * The box a row's key sits in, or its picture: as tall as the label's line, and at the row's top
+ * when a reason makes the row two lines, so each lines up with its label in every row.
  */
 const keyBox = cva('flex h-1lh flex-none items-center', {
   variants: { reason: { true: 'self-start', false: '' } },
@@ -295,7 +295,7 @@ function Row({ item, onClick }: { item: ContextMenuItem; onClick: () => void }) 
   const face = (
     <>
       {item.picture !== undefined && (
-        <span className="flex h-1lh flex-none items-center self-start group-data-disabled:opacity-50">
+        <span className={`${keyBox({ reason })} group-data-disabled:opacity-50`}>
           {item.picture}
         </span>
       )}
