@@ -1,0 +1,43 @@
+<svg viewBox="0 0 860 236" xmlns="http://www.w3.org/2000/svg">
+  <g id="open">
+    <rect x="1" y="12" width="236" height="72" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="17" y="42" fill="var(--fig-ink)" font-size="14" font-weight="600">Open pull requests</text>
+    <text x="17" y="64" fill="var(--fig-muted)" font-family="monospace" font-size="12">findStacks()</text>
+  </g>
+  <g id="record">
+    <rect x="1" y="140" width="236" height="84" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="17" y="168" fill="var(--fig-ink)" font-size="14" font-weight="600">What GitHub keeps of a stack</text>
+    <text x="17" y="190" fill="var(--fig-blue)" font-family="monospace" font-size="12">readStackRecord()</text>
+    <text x="17" y="208" fill="var(--fig-blue)" font-family="monospace" font-size="12">recordedLinks()</text>
+  </g>
+  <g id="whole">
+    <rect x="322" y="140" width="216" height="84" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="338" y="168" fill="var(--fig-ink)" font-size="14" font-weight="600">Every layer of the stack</text>
+    <text x="338" y="190" fill="var(--fig-blue)" font-family="monospace" font-size="12">wholeStack()</text>
+    <text x="338" y="208" fill="var(--fig-blue)" font-family="monospace" font-size="12">viewOf()</text>
+  </g>
+  <g id="unchanged">
+    <rect x="622" y="12" width="236" height="72" rx="10" fill="var(--fig-panel)" stroke="var(--fig-line)"/>
+    <text x="638" y="42" fill="var(--fig-ink)" font-size="14" font-weight="600">Merge, convert, and where</text>
+    <text x="638" y="62" fill="var(--fig-ink)" font-size="14" font-weight="600">a layer’s diff starts</text>
+  </g>
+  <g id="tree">
+    <rect x="622" y="116" width="236" height="50" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="638" y="146" fill="var(--fig-ink)" font-size="14" font-weight="600">Tree and stack overview</text>
+  </g>
+  <g id="runs">
+    <rect x="622" y="178" width="236" height="50" rx="10" fill="var(--fig-blue-soft)" stroke="var(--fig-blue)"/>
+    <text x="638" y="200" fill="var(--fig-ink)" font-size="14" font-weight="600">Several layers as one diff</text>
+    <text x="638" y="218" fill="var(--fig-blue)" font-family="monospace" font-size="12">runOf()</text>
+  </g>
+  <path d="M237 48H614" fill="none" stroke="var(--fig-muted)" stroke-width="1.5"/>
+  <path d="M614 43l8 5l-8 5z" fill="var(--fig-muted)"/>
+  <path d="M430 48V132" fill="none" stroke="var(--fig-muted)" stroke-width="1.5"/>
+  <path d="M425 132l5 8l5 -8z" fill="var(--fig-muted)"/>
+  <path d="M237 182H314" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M314 177l8 5l-8 5z" fill="var(--fig-blue)"/>
+  <path d="M538 182H580V141H614" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M614 136l8 5l-8 5z" fill="var(--fig-blue)"/>
+  <path d="M580 182V203H614" fill="none" stroke="var(--fig-blue)" stroke-width="1.5"/>
+  <path d="M614 198l8 5l-8 5z" fill="var(--fig-blue)"/>
+</svg>
