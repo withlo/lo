@@ -6,7 +6,7 @@
 // a tab's overview has a block now, and when that may have changed; the stack's overview, which the
 // stack's tree has a row for, shown in place of the layer's own and back; what a term's switches,
 // "Ignore in this repo" and "Ignore in every repo", do to a term in the overview on screen or the
-// repo's glossary's tab; Edit term, opened on a term there, and its other changes: a lock, and a
+// repo's glossary's tab; Edit term, opened on a term there, and its other changes: a
 // suggestion accepted or dismissed; a term's row, which expands, and its history, which a term in
 // the text goes to; and the repo's glossary's tab: `g l`, its list's keys, its filter, Next
 // suggestion, Show in glossary and Delete term.
@@ -25,7 +25,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
-import { isLocked, lockReady, runChange, suggestionReady, unlockLabel } from './changes.ts';
+import { runChange, suggestionReady } from './changes.ts';
 import { accountOf, editRefusal, openEdit } from './edit.ts';
 import { Example } from './Example.tsx';
 import { markOf, newestHead, standingOf, type MarkKind } from './facts.ts';
@@ -58,6 +58,7 @@ import type { CommentOnHead } from './mapping.ts';
 import {
   expandListed,
   expandReady,
+  historyListed,
   historyReady,
   isExpanded,
   showHistory,
@@ -440,7 +441,7 @@ export function editTerm(target: TermTarget): void {
 
 /**
  * Whether Expand term can act on the term `target` names, its row in the Glossary section of the
- * overview on screen, or why not: the repo's glossary holds what it shows expanded.
+ * overview on screen, or why not.
  */
 export function termExpandReady(target: TermTarget): true | string {
   return expandReady(target);
@@ -466,27 +467,18 @@ export function termHistoryReady(target: TermTarget): true | string {
   return historyReady(target);
 }
 
+/** Whether a term's menu lists Show history: on a use of one the glossary may hold, not its row. */
+export function termHistoryListed(target: TermTarget): boolean {
+  return historyListed(target);
+}
+
 /**
  * Goes from the term `target` names, in the text or its card, to its row in the Glossary section,
- * expanded, and lands on it: the tab's history keeps where the reader was.
+ * or with none there, in the repo's glossary's tab, expanded, and lands on it: the tab's history
+ * keeps where the reader was.
  */
 export function showTermHistory(target: TermTarget): void {
   showHistory(target);
-}
-
-/** Whether Lock term, or Unlock term, can run on the term `target` names, or why not. */
-export function termLockReady(target: TermTarget): true | string {
-  return lockReady(target);
-}
-
-/** Whether the term `target` names is locked, in the repo's definitions. */
-export function isTermLocked(target: TermTarget): boolean {
-  return isLocked(target);
-}
-
-/** What Unlock term says on the term `target` names: "Unlock term…" where it asks first. */
-export function termUnlockLabel(target: TermTarget): string | undefined {
-  return unlockLabel(target);
 }
 
 /**
@@ -498,14 +490,10 @@ export function termSuggestionReady(target: TermTarget): true | string {
 }
 
 /**
- * Locks the term `target` names, or unlocks it, asking first where that dismisses suggestions, or
- * accepts or dismisses the suggestion it names, or its oldest: at once, at work until the
- * definitions show it.
+ * Accepts or dismisses the suggestion `target` names of its term, or its oldest: at once, at work
+ * until the definitions show it.
  */
-export function changeTerm(
-  target: TermTarget,
-  kind: 'lock' | 'unlock' | 'accept' | 'dismiss',
-): void {
+export function changeTerm(target: TermTarget, kind: 'accept' | 'dismiss'): void {
   runChange(target, kind);
 }
 
@@ -517,9 +505,9 @@ export function termInGlossaryReady(target: TermTarget): true | string {
   return inGlossaryReady(target);
 }
 
-/** Whether a term's menu lists Show in glossary: anywhere but the glossary's own tab. */
-export function termInGlossaryListed(): boolean {
-  return inGlossaryListed();
+/** Whether a term's menu lists Show in glossary: in an overview, on one the glossary may hold. */
+export function termInGlossaryListed(target: TermTarget): boolean {
+  return inGlossaryListed(target);
 }
 
 /**

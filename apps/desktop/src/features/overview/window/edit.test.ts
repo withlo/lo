@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { GlossaryTab } from '../../tab/contract.ts';
+import type { GlossaryTab, PullState } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import { readDraft, readTerms } from '../background/index.ts';
@@ -56,6 +56,18 @@ function storeBytes(): Uint8Array {
         bucket: agents('bucket', 'The tokens a tenant has.', ['buckets']),
         tenant: agents('tenant', 'Who pays.'),
       },
+      waiting: {
+        '#80': {
+          lease: {
+            term: 'lease',
+            definition: 'How long a bucket is held.',
+            aliases: ['leases'],
+            written: 'human',
+            by: { login: 'elle-kzn' },
+            at: '2026-11-12T09:30:00Z',
+          },
+        },
+      },
     }),
   );
 }
@@ -71,6 +83,7 @@ function given(state: Partial<StoreState> = {}): void {
       format: read.format,
       terms: new Map(read.terms.map((term) => [term.key, term])),
       names: new Map(read.names),
+      waiting: new Map(read.waiting),
     },
     saved: false,
     checkedAt: 1,
@@ -98,14 +111,14 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 }));
 
 /** The tab acting as `login`, or as nobody. */
-function acting(login: string | undefined, reading = false): void {
+function acting(login: string | undefined, state: PullState = 'open', reading = false): void {
   const view: Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> = {
     id: TAB.id,
     acting: login === undefined ? { kind: 'anonymous' } : { kind: 'account', login },
     connection: { kind: 'live' },
     ...(reading ? { reading } : {}),
   };
-  said.pull = view;
+  said.pull = { ...view, header: { state } };
 }
 
 /** What main is asked, and answers each edit and check with. */
@@ -565,13 +578,15 @@ describe('Edit term', () => {
 describe('why Edit term can’t open', () => {
   it('says so in the refusals’ words', () => {
     expect(editRefusal(TAB, 'bucket')).toBe(true);
-    expect(editRefusal(TAB, 'quota')).toBe('Joins the glossary when #80 merges');
-    expect(editRefusal({ ...TAB, state: 'merged' }, 'quota')).toBe('Not in the glossary');
+    expect(editRefusal(TAB, 'quota')).toBe('Not in the glossary');
+    expect(editRefusal(TAB, 'leases')).toBe('Joins the glossary when #80 merges');
+    acting('rozed-bot', 'merged');
+    expect(editRefusal(TAB, 'leases')).toBe('Not in the glossary');
     given({ push: false });
     expect(editRefusal(TAB, 'bucket')).toBe('Needs push access to rozed-dev/e2e');
     acting(undefined);
     expect(editRefusal(TAB, 'bucket')).toBe('Sign in to edit terms');
-    acting('ravi-k', true);
+    acting('ravi-k', 'open', true);
     expect(editRefusal(TAB, 'bucket')).toBe('Reading as ravi-k…');
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });

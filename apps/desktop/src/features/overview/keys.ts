@@ -164,8 +164,8 @@ export default defineCommands(
       menu: { on: 'block', order: 40 },
     },
     /**
-     * Brings the overview's Glossary section to the top, and lands on the first term the pull
-     * request adds or changes: from the line under the byline that counts them.
+     * Brings the overview's Glossary section to the top, and lands on the first term that waits for
+     * the pull request or that it suggests: from the line under the byline that counts them.
      */
     goGlossary: {
       label: 'Go to glossary',

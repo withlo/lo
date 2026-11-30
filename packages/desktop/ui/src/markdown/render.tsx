@@ -74,6 +74,8 @@ export interface MarkdownExtension<X extends Extension> {
   block?(node: X['block']): ReactNode;
   /** One of the extension's inline nodes. */
   inline?(node: X['inline']): ReactNode;
+  /** A run of plain text, in place of its own lines ({@link textLines}). */
+  text?(node: Text): ReactNode;
   /** A link to one of the extension's targets, around what the link shows. */
   link?(target: X['target'], children: ReactNode): ReactNode;
   /** A `details` block, in place of the plain fold. */
@@ -743,7 +745,7 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
   const plain = node;
   switch (plain.kind) {
     case 'text':
-      return lines(plain.value);
+      return r.extension.text ? r.extension.text(plain) : textLines(plain.value);
     case 'strong':
       return <strong>{drawInlines(plain.children, r)}</strong>;
     case 'emphasis':
@@ -867,7 +869,7 @@ function Picture({ src, dark, light, alt, width, height, failed }: PictureProps)
 }
 
 /** A text's lines, with its newlines as line breaks. */
-function lines(value: string): ReactNode {
+export function textLines(value: string): ReactNode {
   if (!value.includes('\n')) return value;
   return value.split('\n').map((line, index) => (
     <Fragment key={index}>

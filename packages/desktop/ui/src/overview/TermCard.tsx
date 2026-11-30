@@ -1,8 +1,8 @@
 // A term's card: what a term in the text shows while the pointer rests on it or it has keyboard
-// focus. Its head (the term, its tags and its `⋯`), its definition, the one it replaces, who it's
-// by, its suggestions and a foot of hints. The card takes no focus, and a screen reader never hears
-// it: the term's own keys and menu do everything its buttons do, and the term's row in the glossary
-// holds the same words.
+// focus. Its head (the term, its tags and its `⋯`), its definition, the glossary's where it
+// suggests another, who it's by, its suggestions and a foot of hints. The card takes no focus, and
+// a screen reader never hears it: the term's own keys and menu do everything its buttons do, and
+// the term's row in the glossary holds the same words.
 
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 
@@ -15,7 +15,7 @@ import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
 import { useControl } from '../useControl.ts';
 import { TermByline, type TermBylineShown } from './TermByline.tsx';
-import { suggestionsCount, TermBefore, TermTags, type TermMarks } from './TermTags.tsx';
+import { suggestionsCount, TermStored, TermTags, type TermMarks } from './TermTags.tsx';
 
 /** A hint in a card's foot: a command, by its id, what it runs on, and its words in the foot. */
 export interface TermHint {
@@ -30,7 +30,7 @@ export interface TermHint {
 export interface TermCardProps extends Omit<ComponentPropsWithRef<'div'>, 'children' | 'title'> {
   /** The term, as its definition names it: "bucket". */
   term: string;
-  /** Its tags in the head: New or Changed, and Locked. Its suggestions are a link, not a tag. */
+  /** Its tag in the head: Suggestion or Joins at merge. Its suggestions are a link, not a tag. */
   marks?: Omit<TermMarks, 'suggestions'> | undefined;
   /**
    * Its definition: the store's whole, or an overview's own first paragraph, as the caller draws
@@ -40,16 +40,13 @@ export interface TermCardProps extends Omit<ComponentPropsWithRef<'div'>, 'child
   definition?: ReactNode;
   /** There's more of an overview's own definition than the card shows: "More in the glossary." */
   more?: boolean | undefined;
-  /** On a Changed term, the definition it replaces, under the "Before" tag. */
-  before?: ReactNode;
-  /**
-   * Who the definition is by, which the card draws as a `TermByline` that takes no focus. None for
-   * a term the store doesn't hold.
-   */
+  /** On a Suggestion, the glossary's own definition, under the "In the glossary" tag. */
+  stored?: ReactNode;
+  /** Who the definition is by, which the card draws as a `TermByline` that takes no focus. */
   byline?: TermBylineShown | undefined;
   /**
-   * On a locked term with suggestions: how many, as a link under the byline that runs `command`
-   * (Show history) on `target`, the term.
+   * On a term with suggestions: how many, as a link under the byline that runs `command` (Show
+   * history) on `target`, the term.
    */
   suggestions?: { count: number; command: string; target?: Target | undefined } | undefined;
   /**
@@ -77,7 +74,7 @@ export function TermCard({
   marks,
   definition,
   more = false,
-  before,
+  stored,
   byline,
   suggestions,
   hints = [],
@@ -113,7 +110,7 @@ export function TermCard({
           {more && <span className="lo-hovercard__more"> More in the glossary.</span>}
         </div>
       )}
-      {before !== undefined && <TermBefore>{before}</TermBefore>}
+      {stored !== undefined && <TermStored>{stored}</TermStored>}
       {byline !== undefined && (
         <div className="mt-8">
           <TermByline {...byline} focusable={false} />

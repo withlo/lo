@@ -98,7 +98,6 @@ describe('the store', () => {
       aliases: ['buckets', 'Token Buckets'],
       written: 'human',
       from: 'lo',
-      locked: { by: { login: 'mona-lisa' }, at: AT },
       suggestions: [
         // Earlier versions left out how it was written: only agents suggested changes.
         {
@@ -112,6 +111,8 @@ describe('the store', () => {
       ],
       changes: [{ definition: 'Tokens.', by: { name: 'A. Writer' }, from: 4797 }],
     });
+    // Read, and not kept.
+    expect(bucket).not.toHaveProperty('locked');
     expect(read.ok && [...read.store.names]).toEqual([
       ['token bucket', 'token bucket'],
       ['token', 'token'],

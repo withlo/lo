@@ -11,7 +11,9 @@ import {
 } from 'react';
 
 import type { Definition, Overview, OverviewBlock, TermTarget } from '@lo/artifact';
+import { plainText } from '@lo/markdown';
 
+import { runControl } from '../commands/control.ts';
 import {
   FollowLink,
   MarkdownInlines,
@@ -74,16 +76,17 @@ function useMenuOpen(
 }
 
 /**
- * A use of a defined term: a dotted underline, and a card with its definition while the pointer
- * rests on it or it has focus. `⏎`, or a click, goes to its row in the glossary; `Esc` closes the
- * card until focus leaves the term or the pointer opens it again. The card never takes focus and
- * holds nothing that can, so `Tab` goes on from the term to whatever follows it: its links take a
- * click, and leave focus where it was. It copies the glossary, which holds the definition whole
- * and describes the term to screen readers. With the repo's definitions, it shows what the
- * overview shows for the term: the repo's definition or its own, its tags, the definition a
- * Changed term replaces, and who it's by. With a menu, the card has its `⋯`, and stays open while
- * the menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term
- * the reader ignores is plain text, its underline gone in a Tint.
+ * A use of a defined term, the writer's link or one Lo found: a dotted underline, and a card with
+ * its definition while the pointer rests on it or it has focus. `⏎`, or a click, goes to its row in
+ * the overview's glossary, or with none there, in the repo's; `Esc` closes the card until focus
+ * leaves the term or the pointer opens it again. The card never takes focus and holds nothing that
+ * can, so `Tab` goes on from the term to whatever follows it: its links take a click, and leave
+ * focus where it was. It copies the glossary, whose row holds the definition whole and describes
+ * the term to screen readers. With the repo's definitions, it shows what the overview shows for the
+ * term: the repo's definition or its own, its tags, the glossary's definition where the overview
+ * suggests another, and who it's by. With a menu, the card has its `⋯`, and stays open while the
+ * menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term the
+ * reader ignores is plain text, its underline gone in a Tint.
  */
 export function Term({ term, children }: { term: TermTarget; children: ReactNode }) {
   const { glossary, container, terms } = useGlossary();
@@ -176,9 +179,11 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
     clearTimeout(timer.current);
     focused.current = false;
   }, [ignored]);
-  // Only a term the overview's glossary lists has a row to go to, and is a stop for `Tab`: one only
-  // the repo's definitions hold, which theirs can name, has its card under the pointer alone.
+  // A term the overview's glossary lists goes to its row, and one only the repo's definitions hold
+  // to its row in theirs. With neither to go to, it has its card under the pointer alone.
   const listed = glossary.termId(term.key) !== undefined;
+  const inGlossary = listed || shown?.source !== 'store' ? undefined : terms?.commands?.inGlossary;
+  const goes = listed || inGlossary !== undefined;
   // A link in the card goes where it points as the term's own would, from the term: the card
   // closes first.
   const card = useMemo<Rendering<Overview>>(
@@ -206,6 +211,8 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
     }),
     [r, glossary, terms],
   );
+  const blocks = listed || !goes ? undefined : shown?.blocks;
+  const described = useMemo(() => textOf(blocks), [blocks]);
   if (!definition && !shown) return children;
 
   const later = (next: boolean, wait: number) => {
@@ -216,6 +223,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   const follow = (from: HTMLElement) => {
     now(false);
     if (listed) r.follow(term, from);
+    else if (inGlossary !== undefined) runControl(inGlossary, { kind: 'term', term: term.key });
   };
 
   // Its menu, from its card, which is put elsewhere in the page: a right-click there, or its `⋯`.
@@ -257,9 +265,11 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
     <>
       <span
         ref={element}
-        role={listed ? 'link' : undefined}
-        tabIndex={listed ? 0 : undefined}
+        role={goes ? 'link' : undefined}
+        tabIndex={goes ? 0 : undefined}
         aria-describedby={glossary.definitionId(term.key)}
+        // With no row here to describe it.
+        aria-description={described}
         {...{ [TERM_ATTRIBUTE]: term.key }}
         className={open || menuOpen ? 'lo-term is-active move-tint' : 'lo-term move-tint'}
         onPointerEnter={() => later(true, HOVER_OPEN_MS)}
@@ -307,7 +317,6 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
         rendering={card}
         menu={menu !== undefined}
         commands={terms?.commands}
-        listed={listed}
         hints={terms?.hints?.(term.key)}
         keys={keyed}
         onClose={() => now(false)}
@@ -335,8 +344,6 @@ interface HoverCardProps {
   menu: boolean;
   /** What its suggestions' link runs, on the term. Without it, it has none. */
   commands?: TermCommands | undefined;
-  /** The term has a row in the overview's glossary, which its suggestions' link goes to. */
-  listed?: boolean | undefined;
   /** The hints in its foot, each shown while its command can run. */
   hints?: readonly TermHint[] | undefined;
   /** The term has keyboard focus: the hints show their keys. */
@@ -349,9 +356,9 @@ interface HoverCardProps {
 }
 
 /**
- * A term's card (`TermCard`): its name and tags, its definition, the one a Changed term replaces,
- * and who it's by. Base UI's preview card places it and closes it on `Esc` or a press elsewhere;
- * unlike a popover, it adds nothing focusable around the term.
+ * A term's card (`TermCard`): its name and tags, its definition, the glossary's where it suggests
+ * another, and who it's by. Base UI's preview card places it and closes it on `Esc` or a press
+ * elsewhere; unlike a popover, it adds nothing focusable around the term.
  */
 function HoverCard({
   open,
@@ -363,7 +370,6 @@ function HoverCard({
   rendering,
   menu,
   commands,
-  listed = false,
   hints,
   keys,
   onClose,
@@ -371,9 +377,9 @@ function HoverCard({
   onPointerLeave,
   onContextMenu,
 }: HoverCardProps) {
-  const own = shown?.source !== 'store';
+  const own = shown === undefined || shown.source === 'overview';
   const target: TermCommandTarget = { kind: 'term', term: termKey };
-  const suggested = shown?.marks.locked === true ? (shown.marks.suggestions ?? 0) : 0;
+  const suggested = shown?.marks.suggestions ?? 0;
   // The overview's own shows its opening paragraph, the repo's whole: it's one paragraph.
   const blocks = shown?.blocks ?? definition?.children ?? [];
   const [first, ...rest] = blocks;
@@ -404,13 +410,13 @@ function HoverCard({
                   menu={menu}
                   onContextMenu={onContextMenu}
                   term={shown?.name ?? definition?.name ?? ''}
-                  marks={shown && { mark: shown.marks.mark, locked: shown.marks.locked }}
+                  marks={shown && { mark: shown.marks.mark }}
                   definition={first?.kind === 'paragraph' ? <Inlines blocks={blocks} /> : undefined}
                   more={own && first?.kind === 'paragraph' && rest.length > 0}
-                  before={shown?.before && <Inlines blocks={shown.before} />}
+                  stored={shown?.stored && <Inlines blocks={shown.stored} />}
                   byline={shown?.byline}
                   suggestions={
-                    commands && listed && suggested > 0
+                    commands && suggested > 0
                       ? { count: suggested, command: commands.history, target }
                       : undefined
                   }
@@ -424,6 +430,14 @@ function HoverCard({
       </PreviewCard.Portal>
     </PreviewCard.Root>
   );
+}
+
+/** The most of a definition that describes its term to a screen reader, in characters. */
+const DESCRIPTION_MAX = 500;
+
+/** `blocks`, a definition, as text. */
+function textOf(blocks: readonly OverviewBlock[] | undefined): string | undefined {
+  return blocks && plainText({ blocks: [...blocks], notes: [], diagnostics: [] }, DESCRIPTION_MAX);
 }
 
 /** A definition's opening paragraph, as words: the card's links take a click and no focus. */

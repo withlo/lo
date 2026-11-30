@@ -175,7 +175,7 @@ export function makeEdit(input: EditInput): EditMade {
 export function makeChange(input: ChangeInput): EditMade {
   const read = parseStore(input.bytes);
   if (!read.ok) return { kind: 'unreadable', problem: read.problem };
-  const made = changeTerm(read.store, input.key, input.change, { login: input.login }, input.at);
+  const made = changeTerm(read.store, input.key, input.change);
   switch (made.kind) {
     case 'same':
       return made;
@@ -259,6 +259,7 @@ export function readTerms(bytes: Uint8Array): TermsRead {
       suggestions: term.suggestions.map(drawn),
     })),
     names: [...store.names],
+    waiting: [...store.waiting].map(([pr, terms]) => [pr, [...terms.values()].map(drawn)]),
   };
 }
 

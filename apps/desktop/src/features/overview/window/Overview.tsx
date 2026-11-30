@@ -65,7 +65,7 @@ import {
   trees,
   type DrawnOverview,
 } from './follow.ts';
-import { useStackStanding, useStanding, useSubject } from './hooks.ts';
+import { useShownStanding, useStanding, useSubject } from './hooks.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
 import { openingOf, openings } from './opening.ts';
 import { folds, headTarget } from './sections.ts';
@@ -232,8 +232,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // by the layer's own.
   const subject = useSubject(tab.id);
   const ownStanding = useStanding(tab.id);
-  const stack = useStackStanding(tab.id);
-  const standing = subject === 'stack' ? stack : ownStanding;
+  const standing = useShownStanding(tab, subject);
   const known = knownOf(ownStanding);
   const waiting = useOpening(tab.id, known, shown);
   const root = useRef<HTMLDivElement>(null);
