@@ -36,7 +36,10 @@ import {
 } from '../contract.ts';
 
 /** What reading a link needs of GitHub. */
-export type LinkGithub = Pick<GithubAccess, 'anonymous' | 'accounts' | 'client' | 'accountForRepo'>;
+export type LinkGithub = Pick<
+  GithubAccess,
+  'anonymous' | 'accounts' | 'client' | 'accountForRepo' | 'rememberedForRepo'
+>;
 
 /** What some text is, as a link. */
 export type ReadLink =
@@ -141,9 +144,10 @@ type Choice =
   | { kind: 'refuse'; refusal: AccountRefusal; found: RepoAccount };
 
 /**
- * Whom `pull` opens as: `wanted`, when it's an account that can see the repository; otherwise the
- * one that can, the one remembered for it, nobody when none can, or a question. Without an
- * account, nobody, without asking GitHub. Throws when GitHub can't be asked.
+ * Whom `pull` opens as: the account remembered for its repository alone, as a switch remembers one;
+ * else `wanted`, when it's an account that can see the repository; otherwise the one that can, the
+ * one remembered for its owner, nobody when none can, or a question. Without an account, nobody,
+ * without asking GitHub. Throws when GitHub can't be asked.
  */
 async function choose(pull: PullRef, github: LinkGithub, wanted?: string): Promise<Choice> {
   const accounts = await github.accounts();
@@ -152,13 +156,17 @@ async function choose(pull: PullRef, github: LinkGithub, wanted?: string): Promi
   }
   const found = await github.accountForRepo(pull.repo);
   const asked = wanted === undefined ? undefined : found.visible.find((l) => sameLogin(l, wanted));
-  if (asked !== undefined)
+  if (asked !== undefined && found.remembered.repo === undefined)
     return { kind: 'open', acting: { kind: 'account', login: asked }, found };
   const decision = decideAccount(found);
   switch (decision.kind) {
     case 'open':
       return { kind: 'open', acting: decision.acting, found };
     case 'ask':
+      // The account remembered for it can't see it any more.
+      if (asked !== undefined) {
+        return { kind: 'open', acting: { kind: 'account', login: asked }, found };
+      }
       return { kind: 'ask', logins: decision.logins, found };
     case 'refuse':
       return { kind: 'refuse', refusal: decision.refusal, found };
@@ -186,8 +194,9 @@ export interface LinkOptions {
 }
 
 /**
- * Opens `text`, wherever it came from: a pull request in its tab, as `login` when that account can
- * see its repository, and otherwise as the account Lo chooses, which the tab says when it can't
+ * Opens `text`, wherever it came from: a pull request in its tab, as the account its repository's
+ * tabs act as, where any is open, or the one remembered for it; else as `login` when that account
+ * can see its repository, and otherwise as the account Lo chooses, which the tab says when it can't
  * open it; any other web link in the browser. Anything else opens nothing, and says why.
  */
 export async function link(
@@ -222,10 +231,12 @@ export async function link(
       as = { login: choice.acting.login };
     }
   } catch (error) {
-    // The tab asks again once it's shown, and says why it can't open, if it can't. A Recent row's
-    // own account, still signed in, opens it meanwhile, with what Lo saved of it.
+    // The tab asks again once it's shown, and says why it can't open, if it can't. The account
+    // remembered for its repository, else a Recent row's own, still signed in, opens it meanwhile,
+    // with what Lo saved of it.
     options.log(`choosing the account for ${pull.toString()}: ${describe(error)}`);
-    as = await signedIn(options.github, login);
+    const { github } = options;
+    as = await signedIn(github, (await github.rememberedForRepo(pull.repo)) ?? login);
   }
   const id = options.tabs.open({ kind: 'pull', owner, repo, number }, as);
   return { kind: 'tab', id, choice: choiceOf(choice) };

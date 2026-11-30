@@ -177,6 +177,10 @@ export class Github implements GithubAccess {
     return this.#ghToken?.(login);
   }
 
+  async rememberedForRepo(repo: RepoRef): Promise<string | undefined> {
+    return (await (await this.#loaded).remembered(repo)).repo;
+  }
+
   async rememberAccountForOwner(owner: string, login: string): Promise<void> {
     await (await this.#loaded).rememberAccountForOwner(owner, login);
   }

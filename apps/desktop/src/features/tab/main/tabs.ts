@@ -262,6 +262,40 @@ export function createTabs(options: TabListOptions): TabList {
     return id;
   };
 
+  /** Every name the repository known by `start` is known by among the open tabs, by its key. */
+  const namesLeading = (start: readonly RepoRef[]): Map<string, RepoRef> => {
+    const known = new Map(start.map((name) => [name.key, name]));
+    // One tab's two names may lead to another's.
+    for (let size = 0; size !== known.size;) {
+      size = known.size;
+      for (const tab of state.kept) {
+        const names = namesOf(tab);
+        if (!names.some(({ key }) => known.has(key))) continue;
+        for (const name of names) if (!known.has(name.key)) known.set(name.key, name);
+      }
+    }
+    return known;
+  };
+
+  /**
+   * The account a new tab on a pull request in `repo` acts as: the one the tabs open on `repo` act
+   * as, whichever was `wanted`, since a switch may have come while that was worked out; `wanted` when
+   * none acts as any.
+   */
+  const accountFor = (repo: RepoRef, wanted: string | undefined): string | undefined => {
+    const names = namesLeading([repo]);
+    const acting = state.kept.flatMap((tab) =>
+      tab.kind !== 'settings' &&
+      tab.login !== undefined &&
+      namesOf(tab).some(({ key }) => names.has(key))
+        ? [{ id: tab.id, login: tab.login }]
+        : [],
+    );
+    const same = acting.find(({ login }) => wanted !== undefined && sameLogin(login, wanted));
+    const found = same ?? acting.find(({ id }) => id === state.active) ?? acting[0];
+    return found?.login ?? wanted;
+  };
+
   const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
     const from = state.kept.findIndex((tab) => tab.id === id);
     const moved = state.kept[from];
@@ -294,7 +328,8 @@ export function createTabs(options: TabListOptions): TabList {
           const at = findTab(keys, link) ?? findLayer(keys, link);
           const found = at === undefined ? undefined : pulls[at];
           if (found) return showAt(found.index, found.tab, link.number);
-          return add({ id: newId(), kind: 'pull', ...link, login: as?.login });
+          const login = accountFor(new RepoRef(link.owner, link.repo), as?.login);
+          return add({ id: newId(), kind: 'pull', ...link, login });
         }
         case 'settings': {
           const found = state.kept.find((tab) => tab.kind === 'settings');
@@ -426,20 +461,8 @@ export function createTabs(options: TabListOptions): TabList {
 
     names(id, also = []) {
       const asked = state.kept.find((tab) => tab.id === tabOf(id));
-      const known = new Map<string, RepoRef>();
       const start = asked ? namesOf(asked) : [];
-      if (start.length === 0) return [];
-      for (const name of [...start, ...also]) known.set(name.key, name);
-      // One tab's two names may lead to another's.
-      for (let size = 0; size !== known.size;) {
-        size = known.size;
-        for (const tab of state.kept) {
-          const names = namesOf(tab);
-          if (!names.some(({ key }) => known.has(key))) continue;
-          for (const name of names) if (!known.has(name.key)) known.set(name.key, name);
-        }
-      }
-      return [...known.values()];
+      return start.length === 0 ? [] : [...namesLeading([...start, ...also]).values()];
     },
 
     actAs(login, names) {

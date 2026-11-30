@@ -2,10 +2,10 @@ import {
   Accounts,
   approvalUrl,
   GithubClient,
+  RepoRef,
   Token,
   type Account,
   type Grant,
-  type RepoRef,
 } from '@lo/github';
 import { MemoryAccountRows, MemorySecrets, replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
@@ -73,7 +73,12 @@ function tokenOf(login: string): string {
 async function signedIn(
   logins: readonly string[],
   fetch: typeof globalThis.fetch,
-): Promise<LinkGithub & { remember(owner: string, login: string): Promise<void> }> {
+): Promise<
+  LinkGithub & {
+    remember(owner: string, login: string): Promise<void>;
+    rememberFor(repo: RepoRef, login: string): Promise<void>;
+  }
+> {
   const accounts = await Accounts.load({
     rows: new MemoryAccountRows<Account>(),
     secrets: new MemorySecrets<Grant>(),
@@ -104,7 +109,9 @@ async function signedIn(
       ),
     client: (login) => accounts.client(login),
     accountForRepo: (repo: RepoRef) => accounts.accountForRepo(repo),
+    rememberedForRepo: async (repo) => (await accounts.remembered(repo)).repo,
     remember: (owner, login) => accounts.rememberAccountForOwner(owner, login),
+    rememberFor: (repo, login) => accounts.rememberAccountForRepo(repo, login),
   };
 }
 
@@ -264,6 +271,33 @@ describe('link', () => {
       { login: 'work-bot' },
       { login: 'rozed-bot' },
     ]);
+  });
+
+  it('opens a row as the account its repository was switched to, not the one it was opened as before', async () => {
+    const seeing = replayFetch('app_e2e');
+    const github = await signedIn(
+      ['old-bot', 'rozed-bot', 'work-bot'],
+      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
+    );
+    const repo = new RepoRef('rozed-dev', 'e2e');
+    await github.rememberFor(repo, 'rozed-bot');
+    const made = options(github);
+    await link(E2E, made.options, { login: 'work-bot' });
+    // One that can't see it any more leaves it to the row's.
+    await github.rememberFor(repo, 'old-bot');
+    await link(E2E, made.options, { login: 'work-bot' });
+    expect(made.tabs.opened.map(({ as }) => as)).toEqual([
+      { login: 'rozed-bot' },
+      { login: 'work-bot' },
+    ]);
+  });
+
+  it('opens a row as the account its repository was switched to while GitHub can’t be asked', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], offline);
+    await github.rememberFor(new RepoRef('rozed-dev', 'e2e'), 'work-bot');
+    const made = options(github);
+    await link(E2E, made.options, { login: 'rozed-bot' });
+    expect(made.tabs.opened.map(({ as }) => as)).toEqual([{ login: 'work-bot' }]);
   });
 
   it('leaves the question to the tab when several accounts can see the repository', async () => {

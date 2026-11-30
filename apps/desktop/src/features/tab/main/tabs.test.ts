@@ -831,7 +831,8 @@ describe('a repository’s account', () => {
     const on = database();
     const { tabs, heard } = tabsOn(on);
     const first = tabs.open(fd, { login: 'tess' });
-    const second = tabs.open({ ...fd, owner: 'SharkDP', number: 9 }, { login: 'Ravi' });
+    const second = tabs.open({ ...fd, owner: 'SharkDP', number: 9 });
+    tabs.remember(second, { login: 'Ravi' });
     const other = tabs.open(bat, { login: 'tess' });
     const queues = tabs.open(queue('main'));
     const terms = tabs.open(glossary());
@@ -882,6 +883,33 @@ describe('a repository’s account', () => {
     ]);
     expect(known(settings, [new RepoRef('sharkdp', 'fd')])).toEqual([]);
     expect(known('gone')).toEqual([]);
+  });
+
+  it('opens a repository’s next tab as the account its tabs act as, whichever it was asked to', () => {
+    const { tabs } = tabsOn(database());
+    const first = tabs.open({ ...fd, repo: 'find' }, { login: 'tess' });
+    tabs.remember(first, { repository: 'sharkdp/fd' });
+    tabs.actAs('ravi', tabs.names(first));
+    // Asked for as the account it acted as before, as by a row opened before, or by no one.
+    const login = (number: number, as?: { login: string }) =>
+      tabs.kept(tabs.open({ ...fd, number }, as)).login;
+    expect(login(9, { login: 'tess' })).toBe('ravi');
+    expect(login(10)).toBe('ravi');
+    // Another repository's is as asked.
+    expect(tabs.kept(tabs.open(bat, { login: 'tess' })).login).toBe('tess');
+  });
+
+  it('opens a repository’s next tab as the account its merge queues and glossary act as, and, where its tabs act as several, as the one asked for or on screen', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(queue('main', 'ravi'));
+    const first = tabs.open(fd, { login: 'tess' });
+    expect(tabs.kept(first).login).toBe('ravi');
+    tabs.remember(first, { login: 'tess' });
+    const open = (number: number, as?: { login: string }) =>
+      tabs.kept(tabs.open({ ...fd, number }, as)).login;
+    expect(open(9, { login: 'Ravi' })).toBe('ravi');
+    tabs.select({ id: first });
+    expect(open(10, { login: 'bea' })).toBe('tess');
   });
 
   it('makes one tab of two that turn out the same: the one on screen, else the first', () => {
