@@ -226,6 +226,20 @@ made them, so that can be recorded again. What GitHub can't be made to do on dem
 the app's tests answer from the same cassette with that answer changed
 (`apps/desktop/e2e/convert.spec.ts`). #83 has one review thread, on `src/cost.ts`.
 
+What GitHub keeps of stacks whose layers merged or closed is recorded in `landed_github_stacks` and
+`landed_chains` (`packages/core/stacks/test/scenarios/landed.ts`), from stacks rozed-bot made by
+hand in rozed-dev/e2e:
+
+- GitHub stacks: #299 (#287 and #288), merged whole; #328 (#324 to #327), whose two lowest layers
+  were merged at once, after which GitHub rebased #326 and #327; and #77 (#74 and #75), closed;
+- chains: #330, #331 and #332, merged from the bottom, each layer then moved to `landed/4/base` by
+  hand; and #320 to #323, where #320 merged and its branch was deleted, which closed #321, and #322
+  after it, and #323 is still open;
+- #329, merged alone, whose overview names a stack that was never there.
+
+#74, #287, #288, #320, #324, #325 and #329 have overviews, and stacks 77, 299, 320, 328 and 329 have
+one each. #323, #326 and #327 stay open.
+
 The review threads the app's tests read come from `fixtures/comments.sh`, built the same way:
 rozed-dev/e2e#94, two pushes, and threads on a line, on a range, on the base's side, on a file,
 resolved, with replies, with a suggestion, with an image attached and one from another site,
@@ -377,24 +391,25 @@ cleanly, and GitHub had checked each time before Lo read it. So `app_merge_auto_
 is derived. Generation 8 is the even numbers from #222 to #232, #233 and #235 to #244, with GitHub
 stack #245. `app_merge_stack` used it, recorded with writes as Lo merged #233, the stack's top
 layer, with #232 below it, as one, into `merge/8/base`; `app_merge_stack_polled` adds the answers Lo
-may ask for that the recording didn't. `app_merge_chain` used it too: #230, the draft, was moved
-onto `merge/8/chain-1` first, so #235, the chain's bottom layer, had two layers on it, #236 and
-#230, and couldn't be made a GitHub stack. It was recorded with writes as Lo merged #235 alone and
-then moved #230 and #236 onto `merge/8/base`. Generation 9 is #246 to #262, with GitHub stack #263.
-`app_queue_act` used it, recorded with writes while #259 and #260 were in `e4/queued`'s queue, in
-that order, as Lo moved #260 to the front and then took #259 out. rozed-bot took #260 out after, so
-neither merged. `app_queue_act_polled` adds GitHub's answer to its overview ref read again, as
-`app_queue_polled` does. Generation 10 is #264 to #280, with GitHub stack #281. `app_merge_ship`
-used it, recorded with writes as Lo approved nothing and merged #264, its own, from approve and
-ship's one confirmation, once it had looked up the merged pull requests one listing of the
-repository leaves out. `app_merge_ship_queued` is Lo turning on "Merge when ready" for #277 the same
-way while its `ci` ran again; rozed-bot turned it off on GitHub after, before `ci` passed, so #277
-never joined the queue and `e4/queued` is still at `MERGE_E4.queued`. As GitHub takes no approval
-from a pull request's author, `app_merge_ship_queued_others`, with someone else as #277's author and
-approve and ship approving it first, is derived, and so are `app_merge_ship_queued_conflict`, where
-it then reads as conflicting, `app_merge_ship_queued_moved`, where a push came after the plan, and
-`app_merge_ship_watched`, where someone pushed once "Merge when ready" was on and the watch turned
-it off.
+may ask for that the recording didn't. Its last answers, with what was added of the stack since, are
+also what a tab opened on #233 once both had merged reads. `app_merge_chain` used it too: #230, the
+draft, was moved onto `merge/8/chain-1` first, so #235, the chain's bottom layer, had two layers on
+it, #236 and #230, and couldn't be made a GitHub stack. It was recorded with writes as Lo merged
+#235 alone and then moved #230 and #236 onto `merge/8/base`. Generation 9 is #246 to #262, with
+GitHub stack #263. `app_queue_act` used it, recorded with writes while #259 and #260 were in
+`e4/queued`'s queue, in that order, as Lo moved #260 to the front and then took #259 out. rozed-bot
+took #260 out after, so neither merged. `app_queue_act_polled` adds GitHub's answer to its overview
+ref read again, as `app_queue_polled` does. Generation 10 is #264 to #280, with GitHub stack #281.
+`app_merge_ship` used it, recorded with writes as Lo approved nothing and merged #264, its own, from
+approve and ship's one confirmation, once it had looked up the merged pull requests one listing of
+the repository leaves out. `app_merge_ship_queued` is Lo turning on "Merge when ready" for #277 the
+same way while its `ci` ran again; rozed-bot turned it off on GitHub after, before `ci` passed, so
+#277 never joined the queue and `e4/queued` is still at `MERGE_E4.queued`. As GitHub takes no
+approval from a pull request's author, `app_merge_ship_queued_others`, with someone else as #277's
+author and approve and ship approving it first, is derived, and so are
+`app_merge_ship_queued_conflict`, where it then reads as conflicting, `app_merge_ship_queued_moved`,
+where a push came after the plan, and `app_merge_ship_watched`, where someone pushed once "Merge
+when ready" was on and the watch turned it off.
 
 ## The fake language server
 

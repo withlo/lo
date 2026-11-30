@@ -81,10 +81,12 @@ function row(number: number): Row {
     authorType: 'User',
     head: `stack/${String(number)}`,
     state: 'open',
+    endedAt: null,
     current: number === 84,
     branch: false,
     on: null,
     path: [],
+    from: number,
     review: null,
     checks: null,
     queue: null,
@@ -234,7 +236,7 @@ describe('stacks in main', () => {
       return undefined;
     };
     expect(refusal('t9', 'start')).toEqual(['notFound', 'There’s no pull request in that tab.']);
-    finder.states.set('t1', { id: 't1', stack: { kind: 'none' }, offer: null });
+    finder.states.set('t1', { id: 't1', stack: { kind: 'none', lone: null }, offer: null });
     expect(refusal('t1', 'convert')).toEqual(['missing', 'That offer is no longer there.']);
     // Dismissed or turned off since its menu opened: nothing more is kept.
     finder.states.set('t1', { ...STACK, stack: { ...STACKED, offered: false, callout: null } });

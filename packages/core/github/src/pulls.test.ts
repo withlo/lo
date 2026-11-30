@@ -170,6 +170,18 @@ test('a deleted author is no author', () => {
   expect(read(body).user).toBeUndefined();
 });
 
+/** The GitHub stack a pull request says it's in, given as `stack`. */
+function inStack(stack: string): PullToOpen['stack'] {
+  return read(FD_2212.replace(/^\s*\{/, `{ "stack": ${stack},`)).stack;
+}
+
+test('says how many layers the GitHub stack its in has', () => {
+  expect(inStack('{ "id": 1, "number": 299, "position": 2, "size": 4 }')).toEqual({ size: 4 });
+  expect(inStack('null')).toBeUndefined();
+  // One GitHub says less of doesn't keep it from opening.
+  expect(inStack('{ "number": 299 }')).toEqual({ size: undefined });
+});
+
 test('refuses a repository name that isnt owner slash name', () => {
   for (const name of ['fd', '/fd', 'sharkdp/', 'a/b/c']) {
     const body = FD_2212.replace('"sharkdp/fd"', JSON.stringify(name));

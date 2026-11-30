@@ -51,6 +51,7 @@ function tabsOf(service: TabService): FinderTab[] {
         repository: info.repository.name,
         login: info.acting?.kind === 'account' ? info.acting.login : undefined,
         state: tab.state,
+        stackSize: info.stackSize,
         onScreen: tab.id === active,
         head: info.shown,
         compareFrom,
@@ -154,6 +155,9 @@ export default defineFeature(contract, {
       return view;
     },
     layerAt: ({ id, commit }) => finder?.layerAt(id, commit) ?? null,
+    look({ id, again }) {
+      finder?.look(id, again);
+    },
   },
   start(context) {
     const service = context.use(tabs);

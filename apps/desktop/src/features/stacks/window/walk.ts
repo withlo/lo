@@ -38,7 +38,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { goToTree } from '../../tree/window/shared.ts';
-import type { Row } from '../contract.ts';
+import { writersTop, type Row } from '../contract.ts';
 import { makeStack } from './actions.ts';
 import {
   choosing,
@@ -47,13 +47,15 @@ import {
   layersOf,
   OVERVIEW_ROW,
   OVERVIEW_TARGET,
+  rowsOf,
   runTrouble,
   STACK_CHANGED,
   stacks,
   stepFrom,
+  whyAlone,
 } from './layers.ts';
 import { main } from './main.ts';
-import { chainIn, layersName, stepChoice, type Choice } from './runs.ts';
+import { chainIn, heldUpTo, layersName, stepChoice, type Choice } from './runs.ts';
 
 const tabs = () => client(tabContract);
 
@@ -131,7 +133,7 @@ function stepOnScreen(by: 1 | -1, count = 1): { tab: PullTab; layer: number } | 
     return 'Sign in to see the stack';
   }
   const from = asking?.tab === tab.id ? asking.layer : (tab.run?.from ?? tab.number);
-  const step = stepFrom(view, from, by);
+  const step = stepFrom(view, from, by, hasStackOverview(tab.id));
   if ('why' in step) return step.why;
   let { layer } = step;
   for (let left = count - 1; left > 0; left--) {
@@ -354,31 +356,15 @@ export function openRun(tab: PullTab, layers: readonly number[]): void {
 }
 
 /**
- * Which order puts the branch a stack overview's writer goes up first: lower layers first at the
- * first place two paths differ, and of two where one goes on from the other, the longer.
- */
-function writersOrder(a: readonly number[], b: readonly number[]): number {
-  for (let at = 0; at < Math.min(a.length, b.length); at++) {
-    const [x, y] = [a[at] ?? 0, b[at] ?? 0];
-    if (x !== y) return x - y;
-  }
-  return b.length - a.length;
-}
-
-/**
- * The layers of `rows`, a stack, a stack overview's code shows as one diff, from the bottom: up to
+ * The layers of `rows`, a stack, a stack overview's code shows as one diff, bottom first: up to
  * `top`, the layer whose head the overview describes, when it's one of them still in the stack;
  * else up the branch the overview's writer goes up, through the lowest-numbered layer wherever more
- * than one sits on another, to the top. A layer that merged or closed is in none.
+ * than one sits on another, to the top. It starts at the lowest layer the top still holds.
  */
 export function branchFor(rows: readonly Row[], top: number | undefined): readonly number[] {
-  const at = rows.find((row) => row.number === top);
-  if (at && at.path.length > 0) return at.path;
-  let first: readonly number[] = [];
-  for (const row of rows) {
-    if (first.length === 0 || writersOrder(row.path, first) < 0) first = row.path;
-  }
-  return first;
+  const described = rows.find((row) => row.number === top);
+  const at = described && described.path.length > 0 ? described : writersTop(rows);
+  return at ? heldUpTo(at) : [];
 }
 
 /**
@@ -393,8 +379,7 @@ export function showStackAt(
   lines: { readonly start: number; readonly end: number } | undefined,
   commit: string,
 ): void {
-  const view = stacks.get(tab.id);
-  const rows = view?.kind === 'stack' ? view.rows : [];
+  const rows = rowsOf(stacks.get(tab.id));
   const place = (id: string | undefined) => {
     if (id === undefined) return;
     showPlace(id, path, lines?.start, lines && { from: lines.start, to: lines.end });
@@ -444,13 +429,19 @@ function rowOf(tab: PullTab, number: number) {
   return view?.kind === 'stack' ? view.rows.find((row) => row.number === number) : undefined;
 }
 
+/** Why the tree of `tab` has no layers to select: it shows one alone, or the stack changed. */
+function whyNot(tab: PullTab): string {
+  const view = stacks.get(tab.id);
+  return view?.kind === 'none' && view.lone ? whyAlone(view.lone) : STACK_CHANGED;
+}
+
 /** Whether selecting layers can start at `target`, a layer of the stack on screen, or why not. */
 export function choosable(target: Target): true | string {
   const on = onLayer(target);
   if (on !== true || target.kind !== 'layer') return on;
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
-  return (rowOf(tab, target.layer)?.path.length ?? 0) > 0 ? true : STACK_CHANGED;
+  return (rowOf(tab, target.layer)?.path.length ?? 0) > 0 ? true : whyNot(tab);
 }
 
 /**
@@ -480,22 +471,24 @@ export function stopChoosing(id: string): void {
   if (choosing.get(id) !== undefined) choosing.set(id, undefined);
 }
 
-/** The layers from the stack's bottom up to `target`, in the tab on screen, or why there are none. */
+/** The layers up to `target`, in the tab on screen, that one diff shows, or why there are none. */
 function stackUpTo(target: Target): { tab: PullTab; layers: readonly number[] } | string {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
   if (target.kind !== 'layer') return 'Go to the stack first';
   const row = rowOf(tab, target.layer);
-  if (!row || row.path.length === 0) return STACK_CHANGED;
+  if (!row || row.path.length === 0) return whyNot(tab);
   if (row.path.length < 2) return `#${target.layer} is the bottom layer`;
-  return { tab, layers: row.path };
+  const layers = heldUpTo(row);
+  if (layers.length < 2) return `One diff can’t show #${target.layer} with the layers below it`;
+  return { tab, layers };
 }
 
 /** What Show layers to here reads on `target`'s menu: "Show layers 1–3". */
 export function upToNamed(target: Target): string | undefined {
   const found = stackUpTo(target);
   if (typeof found === 'string') return undefined;
-  return `Show layers 1–${found.layers.length}`;
+  return `Show ${layersName(rowsOf(stacks.get(found.tab.id)), found.layers).toLowerCase()}`;
 }
 
 /** Show layers to here, on a layer's menu. */

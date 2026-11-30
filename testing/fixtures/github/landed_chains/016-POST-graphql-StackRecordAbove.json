@@ -1,0 +1,101 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordAbove",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "landed/3/a",
+      "onBranch": true,
+      "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-30T08:09:17Z updated:>=2026-11-30T08:09:12Z -closed:<2026-11-30T08:09:12Z sort:created-desc",
+      "searched": true,
+      "first": 25,
+      "after": null
+    },
+    "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3907",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1093"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 2,
+          "limit": 5000,
+          "remaining": 3907,
+          "used": 1093,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "pullRequests": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        "search": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjE="
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABS30XHQ",
+              "number": 329,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture L: layer a of landed/3",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-30T08:09:11Z",
+              "mergedAt": "2026-11-30T08:09:17Z",
+              "closedAt": "2026-11-30T08:09:17Z",
+              "baseRefName": "landed/3/base",
+              "baseRefOid": "4bc87281f47234fc959197ed593116d7ddcdb4e8",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "landed/3/a",
+              "headRefOid": "6d5d50eb5d009bdcf74a6b1dbf63cb36addcfb46",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "15bebbd38d44f0ff93760d8dfe6f2e56d63480a9",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "6d5d50eb5d009bdcf74a6b1dbf63cb36addcfb46"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": []
+              },
+              "stackEntry": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

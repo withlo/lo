@@ -154,6 +154,25 @@ export function Loading({
   );
 }
 
+/**
+ * Whether a wait that began at `since`, or as this was first drawn, has run long enough for what
+ * stands in for its content to show: a quick load shows none of it.
+ */
+export function useWaited(since?: number): boolean {
+  const [drawn] = useState(Date.now);
+  const began = since ?? drawn;
+  const [waited, setWaited] = useState(() => Date.now() - began >= LOADING_DELAY_MS);
+  useEffect(() => {
+    if (waited) return undefined;
+    const timer = setTimeout(
+      () => setWaited(true),
+      Math.max(0, began + LOADING_DELAY_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [began, waited]);
+  return waited;
+}
+
 export interface SkeletonsProps {
   /** The wait, as a progress label, which a screen reader hears: "Reading timeline…". */
   status: string;
@@ -164,6 +183,11 @@ export interface SkeletonsProps {
   since?: number | undefined;
   /** Classes for the box, which holds the skeletons. */
   className?: string | undefined;
+  /**
+   * It holds the skeletons' room from its first frame, drawn unseen until they show, so what's under
+   * it stays where it is.
+   */
+  holds?: boolean | undefined;
   /** The skeletons, `Skeleton` blocks laid out as the content will be. */
   children: ReactNode;
 }
@@ -175,24 +199,24 @@ export interface SkeletonsProps {
  * showing it holds what that view replaces meanwhile (`loadingIn`). A screen reader hears the wait
  * and waits for the content.
  */
-export function Skeletons({ status, since, className = '', children }: SkeletonsProps) {
-  const [drawn] = useState(Date.now);
-  const began = since ?? drawn;
-  const [found] = useState(() => Date.now() - began >= LOADING_DELAY_MS);
-  const [shows, setShows] = useState(found);
-  useEffect(() => {
-    if (shows) return undefined;
-    const timer = setTimeout(
-      () => setShows(true),
-      Math.max(0, began + LOADING_DELAY_MS - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [began, shows]);
+export function Skeletons({
+  status,
+  since,
+  className = '',
+  holds = false,
+  children,
+}: SkeletonsProps) {
+  const shows = useWaited(since);
+  const [found] = useState(shows);
   return (
     <div role="status" aria-busy="true" className={className} {...{ [LOADING_ATTRIBUTE]: '' }}>
       <span className="sr-only">{status}</span>
-      {shows && (
-        <div aria-hidden="true" className={found ? undefined : 'move-swap'}>
+      {(shows || holds) && (
+        <div
+          key={shows ? 'shown' : 'held'}
+          aria-hidden="true"
+          className={found ? undefined : shows ? 'move-swap' : 'invisible'}
+        >
           {children}
         </div>
       )}

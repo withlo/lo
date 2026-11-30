@@ -15,9 +15,12 @@ import {
 import { Avatar } from './Avatar.tsx';
 import { Collapse } from './Collapse.tsx';
 import { handOffFocus } from './focus.ts';
+import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
+import { Skeletons, useWaited } from './Loading.tsx';
 import { branchShown } from './middle.ts';
+import { Skeleton, Spinner } from './Spinner.tsx';
 import { STATE_ICONS, type PullRequestState } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
 import { Tooltip } from './Tooltip.tsx';
@@ -83,8 +86,20 @@ export interface StackTreeLayer {
   run?: StackRun | undefined;
 }
 
+/**
+ * Why a stack's tree, and its overview's Layers, show one layer alone, which `merged`, or is open or
+ * closed.
+ */
+export function layersLost(merged: boolean): string {
+  const lost = 'The other layers can’t be found.';
+  return merged ? `${lost} Their branches changed before they merged.` : lost;
+}
+
 /** The key of the stack overview's row, which no layer's key is: layers are keyed by number. */
 export const STACK_OVERVIEW_KEY = 'overview';
+
+/** What marks the scroller of a stack's rows, or of the skeletons that hold their place. */
+export const STACK_ROWS = 'data-stack-rows';
 
 /**
  * The stack's own overview, as its row at the top of the tree shows it: whether it's on screen, in
@@ -115,6 +130,16 @@ export interface StackTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'ch
    * says "Stack", neither a GitHub stack nor a branch stack.
    */
   githubPartly?: boolean | undefined;
+  /**
+   * The other layers can't be found, so it holds one: the head says "Stack" alone, with no kind and
+   * no count.
+   */
+  lone?: boolean | undefined;
+  /**
+   * What's still being checked of the stack: "Checking merged pull requests…". The head's ring says
+   * it, where there's room already, so nothing moves as it comes or goes.
+   */
+  checking?: string | undefined;
   /** Controls at the end of the head, such as the arrows that step through the layers. */
   actions?: ReactNode;
   /** The layer the keyboard is on, by key. */
@@ -123,8 +148,8 @@ export interface StackTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'ch
   current?: string | undefined;
   /**
    * The stack's own overview, when it has one: a row of its own first in the tree, above the base
-   * branch, keyed {@link STACK_OVERVIEW_KEY}, which arrives with the Open move. While it's on
-   * screen, it's the row marked current, and the layer on screen keeps only its Powder ball.
+   * branch, keyed {@link STACK_OVERVIEW_KEY}. While it's on screen, it's the row marked current, and
+   * the layer on screen keeps only its Powder ball.
    */
   overview?: StackTreeOverview | undefined;
   /**
@@ -167,14 +192,39 @@ function ordinal(position: number): string {
 }
 
 /**
- * "GitHub stack · 4 layers" when every layer is in one GitHub stack, "Stack · 4 layers" when only
- * some are, and "Branch stack · 4 layers" when none is.
+ * "GitHub stack" when every layer is in one GitHub stack, "Stack" when only some are, and "Branch
+ * stack" when none is.
  */
-function headText(count: number, githubStack: boolean, partly: boolean): string {
-  const layers = `${count} ${count === 1 ? 'layer' : 'layers'}`;
-  const kind = githubStack ? 'GitHub stack' : partly ? 'Stack' : 'Branch stack';
-  return `${kind} · ${layers}`;
+function kindText(githubStack: boolean, partly: boolean): string {
+  return githubStack ? 'GitHub stack' : partly ? 'Stack' : 'Branch stack';
 }
+
+/** Whether a layer merged or closed. */
+function isOver({ state }: Pick<StackTreeLayer, 'state'>): boolean {
+  return state === 'merged' || state === 'closed';
+}
+
+/**
+ * How many layers the stack has, and how many of them landed: "4 layers", "2 of 4 merged" while
+ * some are open, "3 merged" once none is, and each with "1 closed" after it when one is.
+ */
+export function countText(layers: readonly Pick<StackTreeLayer, 'state'>[]): string {
+  const count = layers.length;
+  const merged = layers.filter(({ state }) => state === 'merged').length;
+  const closed = layers.filter(({ state }) => state === 'closed').length;
+  const words: string[] = [];
+  if (merged === 0 && closed < count) words.push(`${count} ${count === 1 ? 'layer' : 'layers'}`);
+  else if (merged > 0)
+    words.push(merged + closed < count ? `${merged} of ${count} merged` : `${merged} merged`);
+  if (closed > 0) words.push(`${closed} closed`);
+  return words.join(' · ');
+}
+
+/**
+ * What the head gives up when it's too narrow: the ring of what's being checked, which is still heard,
+ * then the stack's kind, which "Stack" beside it still says.
+ */
+const HEAD_STEPS = ['drop1', 'kind'];
 
 /** Whether a layer is on a branch's own rail: one that starts a branch, or sits above one. */
 function onBranch(layer: Pick<StackTreeLayer, 'branch' | 'sitsOn'>): boolean {
@@ -217,7 +267,7 @@ export function railsOf(layers: readonly Pick<StackTreeLayer, 'branch' | 'sitsOn
   });
 }
 
-const row = cva('stack-layer', {
+const row = cva('stack-layer move-tint', {
   variants: {
     branch: { true: 'stack-branch', false: '' },
     sprout: { true: 'stack-sprout', false: '' },
@@ -247,10 +297,27 @@ export const rail = cva('stack-rail', {
       current: 'stack-ball-current',
       run: 'stack-ball-run',
       merged: 'stack-ball-merged',
+      mergedHere: 'stack-ball-merged-here',
       closed: 'stack-ball-closed',
+      closedHere: 'stack-ball-closed-here',
+      held: 'stack-ball-held',
     },
   },
 });
+
+/**
+ * A layer's ball: its state's fill once it merged or closed, Powder in a run or while it's the layer
+ * in the header, and hollow otherwise. The layer in the header has the halo in any state.
+ */
+export function ballOf(
+  { state, run }: Pick<StackTreeLayer, 'state' | 'run'>,
+  inHeader: boolean,
+): 'rest' | 'current' | 'run' | 'merged' | 'mergedHere' | 'closed' | 'closedHere' {
+  if (state === 'merged') return inHeader ? 'mergedHere' : 'merged';
+  if (state === 'closed') return inHeader ? 'closedHere' : 'closed';
+  if (run !== undefined) return 'run';
+  return inHeader ? 'current' : 'rest';
+}
 
 /** The stack overview's row: as tall as a control, its icon in the balls' column with no rail. */
 const overviewRow = cva('flex h-control-h items-center gap-8 px-8 move-tint', {
@@ -290,15 +357,18 @@ const OVERVIEWS: Record<StackOverview, { words: string; className: string }> = {
 /** One thing in a layer's meta, which wraps as a whole and never runs wider than the row. */
 function Item({
   tone = 'text-fg-muted',
+  width = 'max-w-full',
   title: hint,
   children,
 }: {
   tone?: string;
+  /** How wide it may be: as wide as the row, unless it's given one. */
+  width?: string;
   title?: string;
   children: ReactNode;
 }) {
   const item = (
-    <span className={`inline-flex max-w-full min-w-0 items-center gap-4 whitespace-nowrap ${tone}`}>
+    <span className={`inline-flex min-w-0 items-center gap-4 whitespace-nowrap ${width} ${tone}`}>
       {children}
     </span>
   );
@@ -359,22 +429,45 @@ function Meta({ layer }: { layer: StackTreeLayer }) {
   const said = FINISHED[state];
   const reviewed = state === 'open' && review !== undefined ? REVIEWS[review] : undefined;
   const checked = checks === undefined ? undefined : CHECKS[checks];
-  const mark = overview === undefined ? undefined : OVERVIEWS[overview];
+  const about = overview === undefined ? undefined : OVERVIEWS[overview];
+  const mark = about && (
+    <Tooltip label={about.words}>
+      <span
+        className={about.className}
+        role="img"
+        aria-label={about.words}
+        data-overview={overview}
+      />
+    </Tooltip>
+  );
+  const stands = said !== undefined && (
+    <Item tone={said.tone}>
+      <Icon name={STATE_ICONS[state]} size={12} />
+      {said.word}
+      {state !== 'draft' && layer.when !== undefined && ` ${layer.when}`}
+    </Item>
+  );
+  // A row of one that landed ends here, on one line where it can: its author is cut short before it
+  // wraps, and its overview's mark has its room before it's known to have one.
+  const over = isOver(layer);
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-8 gap-y-2 text-fg-muted text-micro">
       <span className="lo-num">#{layer.number}</span>
       {layer.author !== undefined && (
-        <Item>
+        <Item width={over ? 'stack-author-short' : 'max-w-full'}>
           <Avatar login={layer.author.login} image={layer.author.image} size="sm" />
-          <span className="min-w-0 truncate">{layer.author.login}</span>
+          <Tooltip label={layer.author.login} cut>
+            <span className="min-w-0 truncate">{layer.author.login}</span>
+          </Tooltip>
         </Item>
       )}
-      {said !== undefined && (
-        <Item tone={said.tone}>
-          <Icon name={STATE_ICONS[state]} size={12} />
-          {said.word}
-          {state !== 'draft' && layer.when !== undefined && ` ${layer.when}`}
-        </Item>
+      {over ? (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-8">
+          {stands}
+          {mark ?? <span className="lo-ovmark invisible" aria-hidden="true" />}
+        </span>
+      ) : (
+        stands
       )}
       {reviewed !== undefined && <Item tone={reviewed.tone}>{reviewed.word}</Item>}
       {checked !== undefined && (
@@ -395,20 +488,13 @@ function Meta({ layer }: { layer: StackTreeLayer }) {
           Queued, {ordinal(queue)}
         </Item>
       )}
-      {mark !== undefined && (
-        <Tooltip label={mark.words}>
-          <span
-            className={mark.className}
-            role="img"
-            aria-label={mark.words}
-            data-overview={overview}
-          />
-        </Tooltip>
-      )}
+      {!over && mark}
       {viewed !== undefined && <Viewed viewed={viewed} />}
       <Unresolved threads={layer.threads} />
       {layer.needsRebase === true && <Tag tone="warning">Needs a rebase</Tag>}
-      {layer.sitsOn !== undefined && <span className="lo-num">Based on #{layer.sitsOn}</span>}
+      {layer.sitsOn !== undefined && !over && (
+        <span className="lo-num">Based on #{layer.sitsOn}</span>
+      )}
     </div>
   );
 }
@@ -496,12 +582,193 @@ function useKeptInView(
 }
 
 /**
+ * The stack's head: "Stack", a ring while something of it is being checked, what it says of it, at its
+ * end, and its controls. One line, which never wraps: what it can't say whole, its tooltip does, as
+ * `whole`.
+ */
+function Head({
+  text,
+  whole = null,
+  checking,
+  actions,
+}: {
+  text?: ReactNode;
+  whole?: string | null;
+  checking?: string | undefined;
+  actions: ReactNode;
+}) {
+  const head = useRef<HTMLDivElement>(null);
+  useGiveUp(head, HEAD_STEPS);
+  return (
+    <div
+      ref={head}
+      className="give-up flex flex-none items-center gap-6 ps-16 pe-8 pt-12 pb-8 whitespace-nowrap"
+    >
+      <h2 className="flex-none label-caps text-fg-muted text-label">Stack</h2>
+      {checking !== undefined && (
+        <Tooltip label={checking}>
+          <span role="status" data-gives="drop1" data-heard="" className="flex flex-none">
+            <Spinner />
+            <span className="sr-only">{checking}</span>
+          </span>
+        </Tooltip>
+      )}
+      <Tooltip label={whole} cut>
+        <span data-fit="" className="min-w-0 flex-1 truncate text-end text-fg-muted text-small">
+          {text}
+        </span>
+      </Tooltip>
+      {actions !== undefined && actions !== null && (
+        <span className="flex flex-none items-center">{actions}</span>
+      )}
+    </div>
+  );
+}
+
+/** The stack overview's row, first in the tree. */
+function OverviewRow({
+  id,
+  shown,
+  focused,
+  dim,
+  onShow,
+}: {
+  id: string;
+  shown: boolean;
+  focused: boolean;
+  dim: boolean;
+  onShow: ((key: string) => void) | undefined;
+}) {
+  return (
+    <div
+      id={id}
+      role="treeitem"
+      aria-level={1}
+      aria-current={shown ? 'true' : undefined}
+      aria-selected={dim ? false : undefined}
+      data-key={STACK_OVERVIEW_KEY}
+      data-dim={dim ? '' : undefined}
+      data-focused={focused ? '' : undefined}
+      className={overviewRow({ shown, focused })}
+      onClick={() => onShow?.(STACK_OVERVIEW_KEY)}
+    >
+      <OverviewWords shown={shown} />
+    </div>
+  );
+}
+
+/** What the stack overview's row says: its icon, in the balls' column, and its name. */
+function OverviewWords({ shown }: { shown: boolean }) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={`flex w-16 flex-none justify-center ${shown ? 'text-accent' : 'text-fg-muted'}`}
+      >
+        <Icon name="scroll-text" size={14} />
+      </span>
+      <Tooltip label="Stack overview" cut>
+        <span className={`min-w-0 truncate text-fg ${shown ? 'text-ui-strong' : 'text-ui'}`}>
+          Stack overview
+        </span>
+      </Tooltip>
+    </>
+  );
+}
+
+export interface StackSkeletonProps {
+  /** How many layers the stack has. */
+  layers: number;
+  /** The wait, which takes the base branch's row: "Checking stack…". None once it's over. */
+  status?: string | undefined;
+  /** The stack's own overview, once it's known to have one, as the tree has it. */
+  overview?: { readonly shown: boolean } | undefined;
+  /** The stack overview's row was clicked: show it. */
+  onShowOverview?: (() => void) | undefined;
+  /** Controls at the end of the head, as the tree has them. */
+  actions?: ReactNode;
+  /** What goes under the rows, in a frame of its own, as why the stack couldn't be read. */
+  note?: ReactNode;
+  className?: string;
+}
+
+/**
+ * A stack GitHub has named, and how many layers it has, while they're read: the tree's place, held
+ * from its first frame, its skeletons once the wait has run a moment. The rows replace it in one
+ * `Swap`.
+ */
+export function StackSkeleton({
+  layers,
+  status,
+  overview,
+  onShowOverview,
+  actions,
+  note,
+  className = '',
+}: StackSkeletonProps) {
+  const waited = useWaited();
+  const still = status === undefined;
+  const rows = (
+    <>
+      <div className="flex h-row-h items-center px-8 text-fg-muted text-small">{status}</div>
+      {Array.from({ length: layers }, (_, index) => (
+        <div key={index} className="stack-layer">
+          <span className={rail({ last: index === layers - 1, ball: 'held' })} />
+          <div className="min-w-0">
+            <div className="flex h-1lh items-center text-ui-medium">
+              <Skeleton still={still} className="stack-title-wait" />
+            </div>
+            <div className="mt-2 flex stack-meta-wait items-center text-micro">
+              <Skeleton still={still} className="stack-meta-bar-wait" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+  return (
+    <section aria-label="Stack" className={`flex min-h-0 flex-col bg-bg-chrome ${className}`}>
+      <Head
+        text={
+          (waited || still) && (
+            <Skeleton still={still} className="ms-auto stack-head-wait max-w-full" />
+          )
+        }
+        actions={actions}
+      />
+      <div className="min-h-0 overflow-auto px-6 pb-6" {...{ [STACK_ROWS]: '' }}>
+        {overview !== undefined && (
+          <button
+            type="button"
+            aria-current={overview.shown ? 'true' : undefined}
+            className={`w-full ${overviewRow({ shown: overview.shown, focused: false })}`}
+            onClick={onShowOverview}
+          >
+            <OverviewWords shown={overview.shown} />
+          </button>
+        )}
+        {still ? (
+          <div aria-hidden="true">{rows}</div>
+        ) : (
+          <Skeletons status={status} holds>
+            {rows}
+          </Skeletons>
+        )}
+      </div>
+      {note !== undefined && <div className="mx-8 mb-8 flex-none">{note}</div>}
+    </section>
+  );
+}
+
+/**
  * The stack, top of the left panel: a head that says what kind of stack and how many layers, any
  * offer under it, then a tree with the stack's own overview first when it has one, the base branch
- * as its root and a rail with a ball for each layer. The head is one line, and never wraps. The tree is
- * one focusable element with `role="tree"`: the layer the keyboard is on is its active descendant,
- * and the layer on screen is marked `aria-current` and a Powder ball, which is not the same thing. A run of layers chosen to view as one diff, or on screen as one, shares a band, and
- * the rest step back; while it's being chosen, the head says how many it holds: "2 selected".
+ * as its root and a rail with a ball for each layer, open, merged and closed. The head is one line,
+ * and never wraps: too narrow, it gives up the stack's kind. The tree is one focusable element with
+ * `role="tree"`: the layer the keyboard is on is its active descendant, and the layer on screen is
+ * marked `aria-current` and a ball with a halo, which is not the same thing. A run of layers chosen
+ * to view as one diff, or on screen as one, shares a band, and the rest step back; while it's being
+ * chosen, the head says how many it holds: "2 selected".
  *
  * It draws what it's given, as text, and asks for nothing: a click shows a layer, and a right-click
  * asks for its menu. The keys, and what a pull request's text is cleaned of, belong to the caller.
@@ -511,6 +778,8 @@ export function StackTree({
   root,
   githubStack = false,
   githubPartly = false,
+  lone = false,
+  checking,
   actions,
   focused,
   current,
@@ -532,6 +801,8 @@ export function StackTree({
   const focusedIndex =
     focused === undefined ? -1 : layers.findIndex((each) => each.key === focused);
   const rails = railsOf(layers);
+  /** Whether a layer is still open, which the ones that landed step back from. */
+  const anyOpen = layers.some((each) => !isOver(each));
   /** The stack overview is on screen: its row is current, and the layer keeps only its ball. */
   const overviewShown = overview?.shown === true;
   const onKeyboard =
@@ -561,24 +832,30 @@ export function StackTree({
     else if (treeRef) treeRef.current = element;
   };
 
+  const kind = `${kindText(githubStack, githubPartly)} · `;
+  const count = countText(layers);
   return (
     <section aria-label="Stack" className="flex min-h-0 flex-col bg-bg-chrome">
       <span id={`${prefix}-root`} className="sr-only">
         Base branch {root}
       </span>
-      <div className="flex flex-none items-center gap-6 ps-16 pe-8 pt-12 pb-8 whitespace-nowrap">
-        <h2 className="flex-none label-caps text-fg-muted text-label">Stack</h2>
-        <span className="ms-auto min-w-0 truncate text-end text-fg-muted text-small">
-          {choosing ? (
+      <Head
+        text={
+          choosing ? (
             <span className="lo-num">{`${chosen.toLocaleString('en')} selected`}</span>
           ) : (
-            <span className="lo-num">{headText(layers.length, githubStack, githubPartly)}</span>
-          )}
-        </span>
-        {actions !== undefined && actions !== null && (
-          <span className="flex flex-none items-center">{actions}</span>
-        )}
-      </div>
+            !lone && (
+              <span className="lo-num">
+                <span data-gives="kind">{kind}</span>
+                {count}
+              </span>
+            )
+          )
+        }
+        whole={choosing || lone ? null : `${kind}${count}`}
+        checking={checking}
+        actions={actions}
+      />
       <Collapse open={hasCallout} className="flex-none">
         {hasCallout && (
           <div ref={calloutBox} className="ps-16 pe-8 pb-8">
@@ -595,41 +872,18 @@ export function StackTree({
         aria-multiselectable={banded ? true : undefined}
         aria-activedescendant={onKeyboard}
         className={`group/tree relative min-h-0 overflow-auto px-6 pb-6 outline-none ${className}`}
+        {...{ [STACK_ROWS]: '' }}
         {...rest}
       >
-        <Collapse open={overview !== undefined}>
-          {overview !== undefined && (
-            <div
-              id={`${prefix}-${STACK_OVERVIEW_KEY}`}
-              role="treeitem"
-              aria-level={1}
-              aria-current={overviewShown ? 'true' : undefined}
-              aria-selected={banded ? false : undefined}
-              data-key={STACK_OVERVIEW_KEY}
-              data-dim={banded ? '' : undefined}
-              data-focused={focused === STACK_OVERVIEW_KEY ? '' : undefined}
-              className={overviewRow({
-                shown: overviewShown,
-                focused: focused === STACK_OVERVIEW_KEY,
-              })}
-              onClick={() => onShow?.(STACK_OVERVIEW_KEY)}
-            >
-              <span
-                aria-hidden="true"
-                className={`flex w-16 flex-none justify-center ${overviewShown ? 'text-accent' : 'text-fg-muted'}`}
-              >
-                <Icon name="scroll-text" size={14} />
-              </span>
-              <Tooltip label="Stack overview" cut>
-                <span
-                  className={`min-w-0 truncate text-fg ${overviewShown ? 'text-ui-strong' : 'text-ui'}`}
-                >
-                  Stack overview
-                </span>
-              </Tooltip>
-            </div>
-          )}
-        </Collapse>
+        {overview !== undefined && (
+          <OverviewRow
+            id={`${prefix}-${STACK_OVERVIEW_KEY}`}
+            shown={overviewShown}
+            focused={focused === STACK_OVERVIEW_KEY}
+            dim={banded}
+            onShow={onShow}
+          />
+        )}
         <div role="presentation" className="flex h-row-h items-center gap-8 px-8">
           <span className="flex w-16 flex-none justify-center text-fg-muted">
             <Icon name="git-branch" size={12} />
@@ -642,7 +896,8 @@ export function StackTree({
         </div>
         {layers.map((layer, index) => {
           const { branch, sprout: sprouts, trunk, last } = rails[index] ?? NO_RAIL;
-          const finished = layer.state === 'merged' || layer.state === 'closed';
+          // One that landed steps back from the layers still open, unless it's on screen.
+          const back = isOver(layer) && anyOpen;
           // The layer in the header keeps its Powder ball while the stack overview is on screen.
           const inHeader = layer.key === current;
           const onScreen = inHeader && !overviewShown;
@@ -675,16 +930,7 @@ export function StackTree({
                 className={rail({
                   sprout: sprouts,
                   last,
-                  ball:
-                    layer.state === 'merged'
-                      ? 'merged'
-                      : layer.state === 'closed'
-                        ? 'closed'
-                        : layer.run !== undefined
-                          ? 'run'
-                          : inHeader
-                            ? 'current'
-                            : 'rest',
+                  ball: ballOf(layer, inHeader),
                 })}
               />
               <div className="min-w-0">
@@ -692,7 +938,7 @@ export function StackTree({
                   <div
                     className={title({
                       weight: onScreen ? 'strong' : outside ? 'regular' : 'medium',
-                      tone: outside || finished ? 'muted' : 'normal',
+                      tone: outside || (back && !onScreen) ? 'muted' : 'normal',
                     })}
                   >
                     {layer.title}

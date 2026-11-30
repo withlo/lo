@@ -16,6 +16,7 @@ import {
 } from 'react';
 
 import { focusMiddle } from '../../../window/commands/registry.ts';
+import { LEFT_SCROLL } from './heldAbove.ts';
 import {
   arrives,
   closePanel,
@@ -108,6 +109,18 @@ function Held({ width, children }: { width: number | undefined; children: ReactN
   );
 }
 
+/**
+ * The box inside the left panel, which holds what it shows still as something comes above it
+ * (`useHeldAbove`).
+ */
+function HeldScroll({ width, children }: { width: number | undefined; children: ReactNode }) {
+  return (
+    <div className="min-h-0 flex-1 left-scroll" style={{ width }} {...{ [LEFT_SCROLL]: '' }}>
+      <div className="flex h-full flex-col">{children}</div>
+    </div>
+  );
+}
+
 export interface LeftPanelProps {
   /** Which panels the tab has views for. */
   readonly there: There;
@@ -134,7 +147,7 @@ export function LeftPanel({ there, failed, children }: LeftPanelProps) {
         inert={failed}
         data-lo-left=""
       >
-        <Held width={held}>{children}</Held>
+        <HeldScroll width={held}>{children}</HeldScroll>
       </aside>
       {!failed && (
         <Splitter

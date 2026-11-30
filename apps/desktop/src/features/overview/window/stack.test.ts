@@ -16,18 +16,26 @@ import type { CheckedOverview } from './checking.ts';
 import type * as Main from './main.ts';
 import { standingOf, type Standing } from './facts.ts';
 import {
+  checkingStack,
+  followStackOf,
   layersBlockOf,
   layersSaid,
   namedBy,
   readLayers,
   readLayersAgain,
   readLines,
+  rowsOf,
+  stackless,
   stackOf,
+  stackStates,
+  startOf,
   tldrOf,
   withLayers,
   type LayerSaid,
 } from './stack.ts';
-import { summaryOf } from './StackParts.tsx';
+import { setStackParts } from './stacked.ts';
+import { noticeText, summaryOf } from './StackParts.tsx';
+import { checked as checkedOverviews, states } from './store.ts';
 
 // Layers' overviews are parsed here, not in the background process.
 vi.mock('./main.ts', async (original) => ({
@@ -56,6 +64,8 @@ function layersIn(input: unknown): number[] {
 const bridge = installBridge({
   'overview.layerOverviews': (input) => answers.overviews(layersIn(input)),
   'overview.layerLines': (input) => answers.lines(layersIn(input)),
+  'overview.followStack': () => undefined,
+  'overview.currentStack': () => undefined,
 });
 
 /** How many layers each request on `channel` asked for, in order. */
@@ -87,10 +97,12 @@ function row(number: number, overview: boolean | null): Row {
     authorType: 'User',
     head: `stack/${number}`,
     state: 'open',
+    endedAt: null,
     current: number === 83,
     branch: false,
     on: null,
     path: [number],
+    from: number,
     review: null,
     checks: null,
     queue: null,
@@ -132,8 +144,13 @@ describe('which stack overview a layer shows', () => {
 
   it("waits for the layer's own overview, and is none outside a stack", () => {
     expect(stackOf(STACK, undefined, new Map([[82, said(5)]]))).toBe(undefined);
-    expect(stackOf({ kind: 'none' }, 7, new Map())).toBe(null);
-    expect(stackOf(undefined, 7, new Map())).toBe(null);
+    expect(stackOf({ kind: 'none', lone: null }, null, new Map([[82, said(5)]]))).toBe(null);
+    // Read again, the one it shows stays until it's known, as one whose layers can't be found does.
+    expect(stackOf(undefined, undefined, new Map())).toBe(undefined);
+    expect(stackOf(lone(), undefined, new Map())).toBe(undefined);
+    // The one its own overview names is read before its other layers are known, or when they can't be.
+    expect(stackOf({ kind: 'none', lone: null }, 7, new Map())).toBe(7);
+    expect(stackOf({ kind: 'unknown', layers: 3 }, 7, new Map())).toBe(7);
     // A layer's own overview names one once it's shown; one Lo can't show names none.
     expect(namedBy({ kind: 'reading' })).toBe(undefined);
     expect(namedBy({ kind: 'none', notCommit: false })).toBe(null);
@@ -304,7 +321,10 @@ describe("what's read of the layers", () => {
 });
 
 /** Layer #83's own overview, naming stack `stack`, as read from `source`. */
-function ownNaming(stack: number, source: OverviewSource): Standing {
+function ownNaming(
+  stack: number,
+  source: OverviewSource,
+): { state: OverviewState; checked: CheckedOverview; standing: Standing } {
   const commit: OverviewCommit = {
     id: 'd'.repeat(40),
     source,
@@ -338,13 +358,93 @@ function ownNaming(stack: number, source: OverviewSource): Standing {
     coming: [],
     code: { kind: 'none' },
   };
-  return standingOf(state, checked);
+  return { state, checked, standing: standingOf(state, checked) };
 }
 
 describe('the stack a layer’s own overview names', () => {
   it('is the one the repository’s own names; a fork’s names none, whatever it says', () => {
-    expect(namedBy(ownNaming(9, 'base'))).toBe(9);
-    expect(namedBy(ownNaming(9, 'fork'))).toBe(null);
-    expect(namedBy(ownNaming(9, 'kept'))).toBe(null);
+    expect(namedBy(ownNaming(9, 'base').standing)).toBe(9);
+    expect(namedBy(ownNaming(9, 'fork').standing)).toBe(null);
+    expect(namedBy(ownNaming(9, 'kept').standing)).toBe(null);
+  });
+});
+
+const lone = (more: object = {}): StackView => ({
+  kind: 'none',
+  lone: {
+    root: 'main',
+    start: 'a'.repeat(40),
+    layers: null,
+    row: row(83, true),
+    notes: [{ kind: 'lost', merged: true }],
+    ...more,
+  },
+});
+
+describe('a layer whose others can’t be found', () => {
+  it('is all Layers lists, and where the stack’s changes start', () => {
+    expect(rowsOf(lone()).map((each) => each.number)).toEqual([83]);
+    expect(startOf(lone())).toBe('a'.repeat(40));
+    expect(rowsOf({ kind: 'none', lone: null })).toEqual([]);
+    expect(startOf({ kind: 'unknown', layers: 2 })).toBeUndefined();
+  });
+
+  it('is part of a stack, of no count', () => {
+    expect(noticeText(lone())).toBe('Part of a stack');
+    expect(noticeText(STACK)).toBe('Part of a 3-layer stack');
+    expect(noticeText({ kind: 'none', lone: null })).toBeUndefined();
+    expect(noticeText({ kind: 'unknown', layers: 4 })).toBeUndefined();
+  });
+
+  it('has its stack looked for once its overview names one it isn’t found in', () => {
+    const looked: string[] = [];
+    const stop = setStackParts({
+      viewOf: () => undefined,
+      onViews: () => () => undefined,
+      ask: () => undefined,
+      look: (id) => looked.push(id),
+      showLayer: () => undefined,
+      showAt: () => undefined,
+    });
+    const own = ownNaming(9, 'base');
+    followStackOf('own', { kind: 'none', lone: null });
+    expect(looked).toEqual([]);
+    states.set('own', own.state);
+    checkedOverviews.set('own', own.checked);
+    followStackOf('own', { kind: 'unknown', layers: null });
+    followStackOf('own', STACK);
+    followStackOf('own', lone());
+    expect(looked).toEqual([]);
+    followStackOf('own', { kind: 'none', lone: null });
+    expect(looked).toEqual(['own']);
+    stop();
+  });
+
+  it('is checked for a stack overview until the stack is known, and what it has', () => {
+    expect(checkingStack('new', undefined)).toBe(true);
+    expect(checkingStack('new', { kind: 'unknown', layers: null })).toBe(true);
+    expect(checkingStack('new', { kind: 'none', lone: null })).toBe(false);
+    // The stack its overview names is being read.
+    const own = ownNaming(9, 'base');
+    states.set('reads', own.state);
+    checkedOverviews.set('reads', own.checked);
+    followStackOf('reads', STACK);
+    expect(checkingStack('reads', STACK)).toBe(true);
+    // Until GitHub has said what its ref holds, or couldn't be asked.
+    const unread = { ...own.state, found: 'unknown' as const, overview: null };
+    stackStates.set('reads', unread);
+    expect(checkingStack('reads', STACK)).toBe(true);
+    const problem = { kind: 'failed' as const, message: 'No answer', retryAt: 1 };
+    stackStates.set('reads', { ...unread, problem });
+    expect(checkingStack('reads', STACK)).toBe(false);
+    stackStates.set('reads', { ...unread, found: 'none' });
+    expect(checkingStack('reads', STACK)).toBe(false);
+    // One whose layers' overviews name no stack has none.
+    expect(stackless.get('reads')).toBe(false);
+    states.set('none', { ...own.state, found: 'none', overview: null });
+    followStackOf('none', { kind: 'unknown', layers: null });
+    expect(stackless.get('none')).toBe(false);
+    followStackOf('none', { kind: 'none', lone: null });
+    expect(stackless.get('none')).toBe(true);
   });
 });

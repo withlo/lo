@@ -15,10 +15,12 @@ function row(number: number, below: number[], head = `stack/${number}`): Row {
     authorType: 'User',
     head,
     state: 'open',
+    endedAt: null,
     current: false,
     branch: false,
     on: null,
     path: [...below, number],
+    from: below[0] ?? number,
     review: null,
     checks: null,
     queue: null,
@@ -58,6 +60,11 @@ describe('the bar over a run of layers', () => {
       from: 'stack/root',
       to: 'stack/85',
     });
+    // And from a layer rebased off the one below it as that landed.
+    const rebased = VIEW.rows.map((each) => (each.number === 83 ? { ...each, from: 83 } : each));
+    expect(
+      barOf({ layers: [83, 84], start: START, from: 84 }, { ...VIEW, rows: rebased }).branches,
+    ).toEqual({ from: 'stack/root', to: 'stack/c' });
   });
 
   it('says the layers can’t show as one diff, and the top one shows alone, while GitHub couldn’t compare them', () => {

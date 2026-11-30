@@ -1,0 +1,111 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecordAbove",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "landed/4/c",
+      "onBranch": true,
+      "search": "repo:rozed-dev/e2e is:pr created:<=2026-11-30T08:10:16Z updated:>=2026-11-30T08:10:11Z -closed:<2026-11-30T08:10:11Z sort:created-desc",
+      "searched": true,
+      "first": 25,
+      "after": null
+    },
+    "query_sha256": "5ad6139726e204754688fa75782936bcb4219d2396bfdd5dd0fcec45e26a640d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3925",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1075"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 2,
+          "limit": 5000,
+          "remaining": 3925,
+          "used": 1075,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "pullRequests": {
+            "totalCount": 0,
+            "nodes": []
+          }
+        },
+        "search": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOjE="
+          },
+          "nodes": [
+            {
+              "__typename": "PullRequest",
+              "id": "PR_kwDOVleUfc8AAAABS30wJA",
+              "number": 332,
+              "state": "MERGED",
+              "isDraft": false,
+              "title": "Fixture L: layer c of landed/4",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "createdAt": "2026-11-30T08:09:43Z",
+              "mergedAt": "2026-11-30T08:10:16Z",
+              "closedAt": "2026-11-30T08:10:16Z",
+              "baseRefName": "landed/4/base",
+              "baseRefOid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d",
+              "baseRef": {
+                "refUpdateRule": null
+              },
+              "headRefName": "landed/4/c",
+              "headRefOid": "91381a7d4cf117cf8b17241de14386bbcc48b5d6",
+              "isCrossRepository": false,
+              "mergeCommit": {
+                "oid": "7ea42a0fa754e7d121f0852fd4fa80caea3b4187",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "5191cf8af9168e48d67d8c3a13ba98ee1cc4582d"
+                    },
+                    {
+                      "oid": "91381a7d4cf117cf8b17241de14386bbcc48b5d6"
+                    }
+                  ]
+                }
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "91381a7d4cf117cf8b17241de14386bbcc48b5d6"
+                    }
+                  }
+                ]
+              },
+              "moves": {
+                "nodes": [
+                  {
+                    "__typename": "BaseRefChangedEvent",
+                    "createdAt": "2026-11-30T08:10:09Z",
+                    "previousRefName": "landed/4/b",
+                    "currentRefName": "landed/4/base"
+                  }
+                ]
+              },
+              "stackEntry": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}
