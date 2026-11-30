@@ -171,12 +171,14 @@ interface Followed {
    * The stack it showed as another account, which its tab acted as before, until this one's is
    * read: without that account's viewed counts, and offering nothing.
    */
-  carried: StackView | undefined;
+  carried: ShownStack | undefined;
 }
 
+/** A stack a tab shows. */
+type ShownStack = Extract<StackView, { kind: 'stack' }>;
+
 /** `view` without what was the account's own that read it, and offering nothing. */
-function withoutYours(view: StackView): StackView {
-  if (view.kind !== 'stack') return view;
+function withoutYours(view: ShownStack): ShownStack {
   const rows = view.rows.map((row) => ({
     ...row,
     viewed: row.viewed?.source === 'layers' ? null : row.viewed,
@@ -294,9 +296,10 @@ export class StackFinder {
       if (!sameLogin(followed.tab.login ?? '', tab.login)) {
         const before = followed.tab;
         const switched = before.login !== undefined && tab.login !== undefined;
+        const shown = followed.state?.stack;
         followed.carried =
-          switched && before.pull.equals(tab.pull) && followed.state
-            ? withoutYours(followed.state.stack)
+          switched && before.pull.equals(tab.pull) && shown?.kind === 'stack'
+            ? withoutYours(shown)
             : undefined;
       }
       // Another account reads it now.

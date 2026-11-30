@@ -11,9 +11,10 @@
 // ship turned on: auto-merge someone else turned on, before or after, or turned on again with
 // another method, ends the watch, as does auto-merge GitHub refused to turn on. Once GitHub doesn't
 // show the account the pull request any more, it reads no more until Lo starts again, and says so,
-// unless the reader dismissed the same before. What it said of a pull request is over once another
-// watch of it starts, there's nothing more to watch, or it's merged or closed. Nothing here calls
-// Electron.
+// unless the reader dismissed the same before. That's over once the pull request is merged or closed;
+// what it said of a push isn't, since a push that merged with your approval may have no other word.
+// Anything it said is over once another watch of the pull request starts, or auto-merge is off.
+// Nothing here calls Electron.
 
 import {
   causeOf,
@@ -185,6 +186,8 @@ interface Turning {
   lost: boolean;
   /** Whether a read found it off before GitHub's answer said whether Lo turned it off. */
   off: boolean;
+  /** Whether that read found it in the merge queue, which merges it. */
+  queued: boolean;
 }
 
 /** A pull request the watch follows. */
@@ -300,14 +303,14 @@ export class ShipWatch {
 
   /**
    * A tab shows `pull` at `head`, whichever account it acts as: a push not read yet is read now,
-   * rather than at the next turn. Where it shows it merged or closed (`done`), what was said of it is
-   * over, and what's kept of it for a Lo started again, where it couldn't be watched, goes.
+   * rather than at the next turn. Where it shows it merged or closed (`done`), that it couldn't be
+   * watched is over, and what's kept of it for a Lo started again goes.
    */
   shown(pull: PullRef, head: string, done = false): void {
     if (!done) this.#done.delete(pull.key);
     else if (!this.#done.has(pull.key)) {
       this.#done.add(pull.key);
-      this.#over(pull);
+      this.#over(pull, 'cantWatch');
       for (const row of this.#options.store.list()) {
         if (!row.pull.equals(pull) || this.#watching.has(keyOf(row.login, row.pull))) continue;
         this.#options.store.remove(row.login, row.pull);
@@ -541,10 +544,14 @@ export class ShipWatch {
         if (after.ended.kind === 'autoMergeOff' && turning !== undefined) {
           // Whether Lo turned it off, or someone else just before, GitHub's answer says, once it's in.
           turning.off = true;
+          turning.queued = snapshot.queue.inQueue;
           if (!turning.lost) return;
           this.#say(watching, 'turnedOff', turning.head);
-        } else {
+        } else if (after.ended.kind === 'autoMergeOff' && !snapshot.queue.inQueue) {
+          // Nothing merges a push by itself any more.
           this.#over(row.pull);
+        } else {
+          this.#over(row.pull, 'cantWatch');
         }
         this.#end(watching);
         return;
@@ -568,7 +575,7 @@ export class ShipWatch {
       void this.#ask(watching, poller);
       return;
     }
-    const turning: Turning = { head, lost: false, off: false };
+    const turning: Turning = { head, lost: false, off: false, queued: false };
     const hears = (answer: AutoAnswer) => {
       if (watching.gone || this.#stopped || watching.turning !== turning) return;
       if (answer === 'lost') {
@@ -581,8 +588,9 @@ export class ShipWatch {
       if ('refused' in answer) {
         watching.turning = undefined;
         if (turning.off) {
-          // Someone else turned it off first: there's nothing of Lo's to say.
-          this.#over(row.pull);
+          // Someone else turned it off first, or GitHub did, as it joined the merge queue: there's
+          // nothing of Lo's to say.
+          if (!turning.queued) this.#over(row.pull);
           this.#end(watching);
           return;
         }
@@ -644,9 +652,12 @@ export class ShipWatch {
     }
   }
 
-  /** Says that what was last said of `pull`, if anything, is over. */
-  #over(pull: PullRef): void {
-    if (this.#told.delete(pull.key)) this.#options.over(pull);
+  /** Says that what was last said of `pull`, if anything, is over: where `only` is given, if it's that. */
+  #over(pull: PullRef, only?: Watched['kind']): void {
+    const told = this.#told.get(pull.key);
+    if (!told || (only !== undefined && told.watched.kind !== only)) return;
+    this.#told.delete(pull.key);
+    this.#options.over(pull);
   }
 
   /** Watches `watching` no more, and forgets its row, unless a Lo started again may watch it. */

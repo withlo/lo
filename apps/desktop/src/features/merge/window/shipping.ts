@@ -395,7 +395,7 @@ export function heardWatched(watched: Watched): void {
   const here =
     tab?.kind === 'pull' && pullKey(tab.owner, tab.repo, tab.number) === key ? tab : undefined;
   if (here) return;
-  const words = watchedWords(watched, undefined, () => undefined);
+  const words = watchedWords(watched, undefined, undefined, () => undefined);
   // Auto-merge left on is a failure; the rest is news that wants a look.
   notify(withoutBidi(`#${watched.number}: ${words.title}`), withoutBidi(words.detail ?? ''), {
     tone: words.tone === 'danger' ? 'danger' : 'warning',
