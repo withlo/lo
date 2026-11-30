@@ -68,6 +68,13 @@ describe('AccountButton', () => {
     expect(button().getAttribute('aria-busy')).toBeNull();
   });
 
+  it('leaves focus where it was as it’s pressed', () => {
+    const { button } = draw();
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    button().dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+  });
+
   it('is the same button as the account changes, its name swapped', () => {
     const { button, again } = draw();
     const before = button();

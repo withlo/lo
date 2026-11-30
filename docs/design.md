@@ -214,7 +214,11 @@ and the whole-file view.
   requests and code owner teams) and `workflow` (GitHub refuses to merge a PR that changes
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
-  per owner and remembers the answer.
+  per owner and remembers the answer. The header's "as rozed-bot" changes it for the whole repo:
+  every open tab of it, its merge queue and its glossary. Lo remembers that for the repo, over its
+  owner's answer. Drafts stay with the account that wrote them, and nothing is sent as an account
+  other than the one shown, but for one thing: auto-merge that Approve and ship turned on is turned
+  off again after a push as the account that turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -1295,8 +1299,8 @@ One window, with a tab per PR. A whole stack lives in one tab. Opening a link to
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
 screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart.
 
-- **Header.** The PR's title, number and author, the account you're acting as, the merge status and
-  the revision picker.
+- **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
+  it, the merge status and the revision picker.
 - **Left.** The stack tree, with the file tree below it.
 - **Middle.** The overview, the diff or the timeline. One key cycles between them. With code beside,
   the overview or the timeline sits on the left and the diff, inline, on the right.

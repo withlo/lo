@@ -62,6 +62,8 @@ export function AccountButton({
         {...(working ? { 'aria-busy': true, 'aria-disabled': true } : {})}
         data-squares="account"
         className={FACE}
+        // A press leaves focus where it was, which is where its menu gives it back.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           if (!working) onClick(event);
         }}

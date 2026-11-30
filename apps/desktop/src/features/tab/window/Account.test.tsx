@@ -113,8 +113,8 @@ function draw(node: ReactNode): HTMLElement {
   return host;
 }
 
-const header = (choose?: (login: string) => void) =>
-  draw(<Account id="a" owner="rozed-dev" repo="e2e" account="rozed-bot" choose={choose} />);
+const header = (asked?: { logins: string[]; choose: (login: string) => void }) =>
+  draw(<Account id="a" owner="rozed-dev" repo="e2e" account="rozed-bot" asked={asked} />);
 
 const button = () => document.querySelector<HTMLElement>('button[aria-haspopup="menu"]')!;
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
@@ -209,20 +209,27 @@ describe('the account in a header', () => {
   });
 
   it('opens a tab that asks as the account chosen, from the button that asks', async () => {
-    says({ 'rozed-bot': CAN, 'elle-kzn': CAN }, 'nobody');
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN, 'mira-chen': CAN }, 'nobody');
     const choose = vi.fn<(login: string) => void>();
-    header(choose);
+    header({ logins: ['rozed-bot', 'elle-kzn'], choose });
     const asks = document.createElement('button');
     document.body.append(asks);
-    await act(async () => {
-      askedFor('a', asks);
-      await new Promise((settle) => setTimeout(settle, 0));
-    });
+    onTestFinished(() => asks.remove());
+    const open = () =>
+      act(async () => {
+        askedFor('a', asks);
+        await new Promise((settle) => setTimeout(settle, 0));
+      });
+    await open();
     expect(asks.getAttribute('aria-expanded')).toBe('true');
     await click(row('elle-kzn'));
     expect(choose).toHaveBeenCalledExactlyOnceWith('elle-kzn');
     expect(main.switches).toEqual([]);
-    asks.remove();
+    // One that can see it only since the tab asked is switched to.
+    await open();
+    await click(row('mira-chen'));
+    expect(choose).toHaveBeenCalledOnce();
+    expect(main.switches).toEqual([{ id: 'a', login: 'mira-chen' }]);
   });
 
   it('takes no press while the repo is switched', async () => {

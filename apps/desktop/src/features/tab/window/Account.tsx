@@ -38,12 +38,13 @@ export interface AccountProps {
   readonly repo: string;
   /** Who it acts as, once it's known: `null` for nobody. */
   readonly account: string | null | undefined;
-  /** What choosing an account does, where the tab asks which it opens with: else it's switched to. */
-  readonly choose?: ((login: string) => void) | undefined;
+  /** The accounts the tab asks which of it opens with, while it does, and what choosing one does. */
+  readonly asked?:
+    { readonly logins: readonly string[]; readonly choose: (login: string) => void } | undefined;
 }
 
 /** Who a tab acts as, and the menu that changes it. */
-export function Account({ id, owner, repo, account, choose }: AccountProps) {
+export function Account({ id, owner, repo, account, asked }: AccountProps) {
   const control = useControl(CHOOSE);
   const switching = useStore(switchesStore, (all) => all.has(repoKey({ owner, repo })));
   const refused = useKept(refusals, id);
@@ -64,7 +65,7 @@ export function Account({ id, owner, repo, account, choose }: AccountProps) {
           onClick={(event) => pressAccounts(id, event)}
         />
       )}
-      <AccountsMenu id={id} owner={owner} repo={repo} choose={choose} />
+      <AccountsMenu id={id} owner={owner} repo={repo} asked={asked} />
       <Refused
         id={id}
         refused={refused}
@@ -75,7 +76,7 @@ export function Account({ id, owner, repo, account, choose }: AccountProps) {
 }
 
 /** The menu of the accounts a tab's repository may act as, under what opened it. */
-function AccountsMenu({ id, owner, repo, choose }: Omit<AccountProps, 'account'>) {
+function AccountsMenu({ id, owner, repo, asked }: Omit<AccountProps, 'account'>) {
   const open = useKept(menus, id);
   const accounts = useKept(accountsOf, id);
   // As it was, for what it does as it closes.
@@ -113,7 +114,7 @@ function AccountsMenu({ id, owner, repo, choose }: Omit<AccountProps, 'account'>
         const row = chosen === undefined || !menu ? undefined : chosenOf(menu.rows, chosen);
         if (row === undefined) return;
         if (row.kind !== 'account') runChosen(row);
-        else if (choose) choose(row.login);
+        else if (asked?.logins.includes(row.login)) asked.choose(row.login);
         else if (accounts?.using !== row.login) void switchTo(id, { owner, repo }, row.login);
       }}
       container={container()}

@@ -270,6 +270,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
       </div>
     );
   };
+  const choice = accountChoice(view, tab);
   const readingLabel = middles.find((each) => each.id === onScreen[0])?.label ?? 'Pull request';
   return (
     <div className="flex h-full min-h-0 flex-col" data-lo-pull={tab.id}>
@@ -287,10 +288,11 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             owner={tab.owner}
             repo={tab.repo}
             account={acting?.kind === 'anonymous' ? null : acting?.login}
-            choose={
-              accountChoice(view, tab)
-                ? (login) => run(tab.id, { kind: 'choose', login })
-                : undefined
+            asked={
+              choice && {
+                logins: choice.logins,
+                choose: (login) => run(tab.id, { kind: 'choose', login }),
+              }
             }
           />
         }
