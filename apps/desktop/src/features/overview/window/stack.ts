@@ -248,16 +248,19 @@ export function startOf(view: StackView | undefined): string | undefined {
 }
 
 /**
- * Whether a layer may have an overview, whose ref is read to find out: not one the stack's tree knows
- * has none.
+ * What's read of `row`'s overview, a layer of a view's stack: nothing (`none`) where the stack's tree
+ * knows it has none; its ref, and what it holds (`read`), where the tree has found one, or hasn't
+ * yet in a view whose stack has an overview (`stacked`), whose Layers say it; and nothing yet
+ * (`unknown`) in any other, as one in no stack.
  */
-function mayHaveOverview(row: Row): boolean {
-  return row.overview !== false;
+function readingOf(row: Row, stacked: boolean): 'none' | 'read' | 'unknown' {
+  if (row.overview === false) return 'none';
+  return row.overview || stacked ? 'read' : 'unknown';
 }
 
-/** What the stack's rows say of their overviews, which changes what's read of them. */
-function keyOf(rows: readonly Row[]): string {
-  return rows.map((row) => `${row.number}:${row.head}:${mayHaveOverview(row)}`).join(' ');
+/** Whether view `id` follows a stack's overview, or will, as its own overview names the stack. */
+function isStacked(id: string): boolean {
+  return followedStack(id) !== undefined || typeof ownNames(id) === 'number';
 }
 
 /** What a layer says while what its overview says isn't known: nothing of a stack or a tl;dr. */
@@ -302,15 +305,17 @@ function inParts<T>(
 
 /**
  * Reads what view `id`'s layers' overviews say, as `view`, its stack, lists them, unless it's read
- * them already for the stack as it is: each layer that may have one, whether or not the tree knows
- * yet. One known to have none is said at once, with no tl;dr. `again` reads them whatever was read
+ * them already for the stack as it is: each layer that has one, or may, as {@link readingOf} has it.
+ * One known to have none is said at once, with no tl;dr. `again` reads them whatever was read
  * before, as the stack's overview is shown and every {@link LAYERS_AGAIN_MS} while the view is on
  * screen, so an overview pushed since is read. When none of them could be read, they're read again
  * as anything changes. A layer whose overview couldn't be read or parsed keeps what it said before.
  */
 export function readLayers(id: string, view: StackView | undefined, again = false): void {
   const rows = rowsOf(view);
-  const key = keyOf(rows);
+  const stacked = isStacked(id);
+  // What the rows say of their overviews, which changes what's read of them.
+  const key = rows.map((row) => `${row.number}:${row.head}:${readingOf(row, stacked)}`).join(' ');
   if (!again && readFor.get(id) === key) return;
   readFor.set(id, key);
   if (rows.length === 0) {
@@ -322,11 +327,11 @@ export function readLayers(id: string, view: StackView | undefined, again = fals
   const said = new Map<number, LayerSaid>();
   for (const row of rows) {
     const known = kept.get(row.number);
-    if (!mayHaveOverview(row)) said.set(row.number, { ...UNKNOWN, line: known?.line });
+    if (readingOf(row, stacked) === 'none') said.set(row.number, { ...UNKNOWN, line: known?.line });
     else if (known) said.set(row.number, known);
   }
   setSaid(id, said);
-  const reading = rows.filter(mayHaveOverview).map((row) => row.number);
+  const reading = rows.filter((row) => readingOf(row, stacked) === 'read').map((row) => row.number);
   if (reading.length === 0) return;
   inParts(reading, (layers) => main().layerOverviews({ id, layers }))
     .then(async (read) => {
@@ -415,6 +420,11 @@ export function namedBy(own: Standing): number | null | undefined {
   return own.header.stack ?? null;
 }
 
+/** The stack view `id`'s layer's own overview names, as {@link namedBy} has it. */
+function ownNames(id: string): number | null | undefined {
+  return namedBy(standingOf(states.get(id), checked.get(id)));
+}
+
 /**
  * The stack whose overview a view shows, of `view`, the stack it's in: `named`, the one its layer's
  * own overview names, whether or not its other layers are known, else the one the lowest layer whose
@@ -440,7 +450,7 @@ export function stackOf(
 export function followStackOf(id: string, view: StackView | undefined): void {
   if (!taking) return;
   readLayers(id, view);
-  const named = namedBy(standingOf(states.get(id), checked.get(id)));
+  const named = ownNames(id);
   const stack = stackOf(view, named, layersSaid.get(id));
   // Its overview names a stack it isn't found in: its layers may have landed.
   if (named != null && view?.kind === 'none' && view.lone === null) lookForStack(id);
@@ -448,6 +458,8 @@ export function followStackOf(id: string, view: StackView | undefined): void {
   if (stackless.get(id) !== none) stackless.set(id, none);
   if (stack === undefined || following.get(id) === stack) return;
   following.set(id, stack);
+  // Those its Layers now list that the tree hasn't found yet.
+  readLayers(id, view);
   stopChecking(id);
   stackStates.set(id, undefined);
   stackChecked.set(id, undefined);

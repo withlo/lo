@@ -276,7 +276,8 @@ describe("what's read of the layers", () => {
         number === 85 ? { kind: 'none' } : overviewOf(number, 9, `Layer ${number}.`, 5),
       );
     answers.lines = (layers) => layers.map((number) => `Summary of ${number}`);
-    readLayers('unfound', before);
+    names('unfound', 9);
+    followStackOf('unfound', before);
     // Only the layer known to have none falls back to its description, which is asked for at once.
     expect([...layersSaid.get('unfound').keys()]).toEqual([84]);
     readLines('unfound', before);
@@ -286,13 +287,31 @@ describe("what's read of the layers", () => {
     expect(layersSaid.get('unfound').get(84)).toMatchObject({ line: 'Summary of 84' });
     expect(layersSaid.get('unfound').get(85)).toMatchObject({ tldr: undefined });
     // Found, it isn't read again: it was already.
-    readLayers(
+    followStackOf(
       'unfound',
       stackOfRows([row(82, true), row(83, true), row(84, false), row(85, null)]),
     );
     await settled();
     expect(asked('layerOverviews')).toEqual([3]);
     expect(layersSaid.get('unfound').get(82)).toMatchObject({ tldr: 'Layer 82.' });
+  });
+
+  it('asks for none the tree hasn’t found in a view that follows no stack’s overview', async () => {
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 6));
+    // One that merged in no stack, and a stack whose layers' overviews aren't found yet.
+    names('alone', undefined);
+    followStackOf('alone', lone({ row: row(83, null) }));
+    followStackOf('alone', stackOfRows([row(82, null), row(83, null)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([]);
+    // Found, it names one, and the rest are read.
+    followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
+    await settled();
+    followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 2]);
+    expect(layersSaid.get('alone').get(83)).toMatchObject({ tldr: 'Layer 83.' });
   });
 
   it('is read again as anything changes while none of them could be read, and no more once one is', async () => {
@@ -350,7 +369,7 @@ describe("what's read of the layers", () => {
 
 /** Layer #83's own overview, naming stack `stack`, as read from `source`. */
 function ownNaming(
-  stack: number,
+  stack: number | undefined,
   source: OverviewSource,
 ): { state: OverviewState; checked: CheckedOverview; standing: Standing } {
   const commit: OverviewCommit = {
@@ -379,7 +398,7 @@ function ownNaming(
     key: commit.id,
     commit,
     parsed: parseArtifact(
-      `---\nformat: 1\npr: 83\nstack: ${stack}\ncommit: ${COMMIT}\n---\n\n## tl;dr\n\nIt.\n`,
+      `---\nformat: 1\npr: 83\n${stack === undefined ? '' : `stack: ${stack}\n`}commit: ${COMMIT}\n---\n\n## tl;dr\n\nIt.\n`,
     ),
     checked: { outcome: { kind: 'shown', header, code: [], figures: [] }, findings: [] },
     figures: new Map(),
@@ -387,6 +406,13 @@ function ownNaming(
     code: { kind: 'none' },
   };
   return { state, checked, standing: standingOf(state, checked) };
+}
+
+/** View `id`'s own overview, which names `stack`, is read and checked. */
+function names(id: string, stack: number | undefined): void {
+  const own = ownNaming(stack, 'base');
+  states.set(id, own.state);
+  checkedOverviews.set(id, own.checked);
 }
 
 describe('the stack a layer’s own overview names', () => {
