@@ -45,7 +45,7 @@ import {
 
 import { githubCause } from '../../../ipc/cause.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { MergeTurn, MergeWrites } from '../../merge/service.ts';
+import { REFUSALS, type MergeTurn, type MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type { Acted, ActKind, ActPlan, ActPlanned, ActWhy } from '../contract.ts';
@@ -147,7 +147,12 @@ interface Unsettled {
   wake: (() => void) | undefined;
   /** Its tab closed or moved on while it read: the next read comes without a wait. */
   nudged: boolean;
+  /** How many reads apart from the tab in a row GitHub refused its account. */
+  refusals: number;
 }
+
+/** What names a change whose answer was lost, and the branch it changed. */
+type Change = Pick<Unsettled, 'id' | 'on' | 'branch' | 'kind' | 'endedAt'>;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -692,7 +697,7 @@ export class QueueActs {
   }
 
   /** What a change to the queue `plan` names, which ended at `endedAt`, is settled by reading. */
-  #changeOf(plan: ActPlan, endedAt: number): Omit<Unsettled, 'turn' | 'wake' | 'nudged'> {
+  #changeOf(plan: ActPlan, endedAt: number): Change {
     return { id: plan.id, on: plan, branch: plan.branch, kind: 'queue', endedAt };
   }
 
@@ -700,10 +705,16 @@ export class QueueActs {
    * Holds `turn` for `change`, whose answer was lost, until a read of what it changed, of the branch
    * it changed, made after it ended, answers; read now, and again while they fail, waiting longer
    * each time, but not once its tab closes or moves on. The turn goes back once a read answers, its
-   * account is gone, or Lo stops.
+   * account is gone, signed out or no longer let see the queue, or Lo stops.
    */
-  #settle(change: Omit<Unsettled, 'turn' | 'wake' | 'nudged'>, turn: MergeTurn): void {
-    const unsettled: Unsettled = { ...change, turn, wake: undefined, nudged: false };
+  #settle(change: Change, turn: MergeTurn): void {
+    const unsettled: Unsettled = {
+      ...change,
+      turn,
+      wake: undefined,
+      nudged: false,
+      refusals: 0,
+    };
     this.#unsettled.add(unsettled);
     void (async () => {
       let wait = SETTLE_AGAIN;
@@ -751,7 +762,11 @@ export class QueueActs {
       return true;
     } catch (error) {
       this.#options.log(`settling a change to ${branch}’s merge queue: ${describe(error)}`);
-      return false;
+      const refuses =
+        error instanceof GithubError && (error.isUnauthorized() || error.refusesAccess());
+      unsettled.refusals = refuses ? unsettled.refusals + 1 : 0;
+      // No read of that account's can settle it: the next change reads the queue as its own.
+      return unsettled.refusals >= REFUSALS;
     }
   }
 

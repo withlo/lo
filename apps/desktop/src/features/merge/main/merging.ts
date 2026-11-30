@@ -109,9 +109,9 @@ import type {
   Together,
   WriteKind,
 } from '../contract.ts';
-import type { MergeTurn, MergeWrites } from '../service.ts';
+import { REFUSALS, type MergeTurn, type MergeWrites } from '../service.ts';
 import { aboveStackBottom, aloneOrBottom, autoActionOf, overrideActionOf } from './auto.ts';
-import { clock, explained, rawOf, REFUSALS, refusesAccess, type Asker } from './causes.ts';
+import { clock, explained, rawOf, type Asker } from './causes.ts';
 import { ChainRun, type Looked } from './chains.ts';
 import { namedOf } from './status.ts';
 import {
@@ -2078,7 +2078,7 @@ export class Merging {
           if (given.signal.aborted) return;
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
           const refuses =
-            error instanceof GithubError && (error.isUnauthorized() || refusesAccess(error));
+            error instanceof GithubError && (error.isUnauthorized() || error.refusesAccess());
           refusals = refuses ? refusals + 1 : 0;
           if (refuses && refusals >= REFUSALS) {
             giveUp(error);

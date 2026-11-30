@@ -228,6 +228,22 @@ export class GithubError extends Error {
   }
 
   /**
+   * For a read: whether GitHub refused it since the account can't see what it asked for, or isn't
+   * let: asking again as it is no use until someone gives it access. A refused token isn't: signing
+   * in again fixes that ({@link GithubError.isUnauthorized}).
+   */
+  refusesAccess(): boolean {
+    const { detail } = this;
+    if (detail.kind === 'api') return detail.status === 403;
+    if (detail.kind === 'graphql') return detail.errors.some(({ type }) => type === 'FORBIDDEN');
+    return (
+      detail.kind === 'notFound' ||
+      detail.kind === 'ssoRequired' ||
+      detail.kind === 'oauthAppRestricted'
+    );
+  }
+
+  /**
    * For a write, such as a comment or a review: whether GitHub may have done it though it failed,
    * so it mustn't be sent again before checking whether it was, or it may post twice. Lo never
    * sends a write again by itself.

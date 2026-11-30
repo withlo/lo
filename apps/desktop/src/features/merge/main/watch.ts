@@ -30,7 +30,7 @@ import { afterPush, mergeSnapshot, type ShippedAutoMerge } from '@lo/review';
 import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { Database } from '../../../main/database.ts';
 import type { Confirmed, Method, Watched } from '../contract.ts';
-import { REFUSALS, refusesAccess } from './causes.ts';
+import { REFUSALS } from '../service.ts';
 import { readsHeldUntil, type AutoAnswer, type MergingPoller, type WatchRead } from './merging.ts';
 import type { Shipped } from './ship.ts';
 
@@ -399,12 +399,16 @@ export class ShipWatch {
   #failed(watching: Watching, error: unknown): void {
     const { row } = watching;
     this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
-    watching.refusals = refusesAccess(error) ? watching.refusals + 1 : 0;
+    if (!(error instanceof GithubError) || !error.refusesAccess()) {
+      watching.refusals = 0;
+      return;
+    }
+    watching.refusals += 1;
     if (watching.refusals < REFUSALS) return;
     const { owner } = row.pull.repo;
     const cause = githubCause(causeOf(error, { owner, login: row.login }));
     this.#say(watching, 'cantWatch', row.head, { cause });
-    this.#end(watching, error instanceof GithubError && error.detail.kind !== 'notFound');
+    this.#end(watching, error.detail.kind !== 'notFound');
   }
 
   /** Decides on the last read a tab keeps of `watching`'s pull request, once, if it came after the mark. */
