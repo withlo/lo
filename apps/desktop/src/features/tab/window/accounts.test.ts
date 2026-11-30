@@ -183,6 +183,55 @@ describe('switching', () => {
     logged.mockRestore();
   });
 
+  it('counts what’s the repository’s where only its merge queue and its glossary are open, once they act as the account', async () => {
+    const pages = (login: string) =>
+      showTabs({
+        tabs: [
+          { id: 'q', kind: 'queue', ...REPO, branch: 'main', login },
+          { id: 'g', kind: 'glossary', ...REPO, login },
+          { id: 'o', kind: 'glossary', owner: 'o', repo: 'r', login: 'rozed-bot' },
+        ],
+        active: 'g',
+      });
+    pages('rozed-bot');
+    inRepo.set('rozed-dev/e2e rozed-bot', 2);
+    inRepo.set('rozed-dev/e2e elle-kzn', 5);
+    const done = switchTo('g', REPO, 'elle-kzn');
+    asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+    await vi.advanceTimersByTimeAsync(10);
+    // Main's answer comes before what it pushes.
+    expect(switchesStore.getState().size).toBe(1);
+    expect(said()).toEqual([]);
+    pages('elle-kzn');
+    await done;
+    expect(said()).toEqual([['2 drafts stay with rozed-bot', 'Switch back']]);
+    // From another of its tabs, as the one it was asked from closed.
+    showTabs({
+      tabs: [{ id: 'q', kind: 'queue', ...REPO, branch: 'main', login: 'elle-kzn' }],
+      active: 'q',
+    });
+    notices()[0]?.action?.onClick();
+    expect(asked.switches.at(-1)).toEqual({ id: 'q', login: 'rozed-bot' });
+    asked.answer?.({ kind: 'switched', login: 'rozed-bot' });
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+
+  it('counts it once over them and its pull requests’ tabs, whichever main says first', async () => {
+    const both = (login: string) =>
+      showTabs({
+        tabs: [pull('a', 80), { id: 'g', kind: 'glossary', ...REPO, login }],
+        active: 'a',
+      });
+    inRepo.set('rozed-dev/e2e rozed-bot', 1);
+    both('rozed-bot');
+    const done = switchTo('a', REPO, 'elle-kzn');
+    both('elle-kzn');
+    acts('a', 'elle-kzn');
+    asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+    await done;
+    expect(said()).toEqual([['1 draft stays with rozed-bot', 'Switch back']]);
+  });
+
   it('says why switching back came to nothing under the button of the layer on screen', async () => {
     await switchedBack(SENDING, () => {
       const stack = { layers: [80, 82], root: 'main' };

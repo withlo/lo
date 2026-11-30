@@ -13,6 +13,7 @@ import { registry } from '../../../window/commands/registry.ts';
 import { settingNow } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import { activeTab, pullOf, tabState } from '../../tab/window/shared.ts';
+import type { StoreState } from '../contract.ts';
 import type { StoredTerm } from '../jobs.ts';
 import { on } from '../settings.ts';
 import { byName, storedShown, type ShownTerm } from './definitions.ts';
@@ -22,7 +23,15 @@ import { main } from './main.ts';
 import { GLOSSARY_READING, NO_GLOSSARY } from './says.ts';
 import { repoOf } from './sections.ts';
 import { expandedRows } from './termRows.ts';
-import { listable, terms, type RepoTerms, type StoreFailure, type Terms } from './terms.ts';
+import {
+  given,
+  listable,
+  storeStates,
+  terms,
+  type RepoTerms,
+  type StoreFailure,
+  type Terms,
+} from './terms.ts';
 
 /** What each glossary's tab filters its terms by, as written in its field. */
 export const filters = tabState<string>(() => '');
@@ -125,11 +134,32 @@ export function nextWithSuggestion(
   return (after ?? offered[0])?.key;
 }
 
-/** Why a glossary's tab can't list the definitions, where it can't, read or not. */
-export function failureOf(known: RepoTerms): StoreFailure | undefined {
-  if (known.kind === 'unreadable') return known.why;
-  if (known.kind !== 'read' || listable(known)) return undefined;
-  return known.problem === null ? undefined : { kind: 'problem', problem: known.problem };
+/**
+ * Whether what's known of the definitions is for a glossary's tab to show, as main last said them,
+ * `state`: what another account's read found isn't ({@link given}).
+ */
+function shows(known: RepoTerms, state: StoreState | undefined): boolean {
+  const said = known.kind === 'read' ? known : state;
+  return said === undefined || given(said);
+}
+
+/** Whether a glossary's tab says that the repo has no definitions, as main last said them, `state`. */
+export function hasNone(known: RepoTerms, state: StoreState | undefined): boolean {
+  return known.kind === 'none' && shows(known, state);
+}
+
+/**
+ * Why a glossary's tab can't list the definitions, where it can't, read or not, as main last said
+ * them, `state`.
+ */
+export function failureOf(
+  known: RepoTerms,
+  state: StoreState | undefined,
+): StoreFailure | undefined {
+  if (known.kind === 'unreadable' && known.why.kind === 'problem') return known.why;
+  if (shows(known, state)) return known.kind === 'unreadable' ? known.why : undefined;
+  const problem = known.kind === 'read' ? known.problem : state?.problem;
+  return problem ? { kind: 'problem', problem } : undefined;
 }
 
 /** The glossary's tab on screen, if it's on screen. */
@@ -318,9 +348,9 @@ export function canFilter(): true | string {
 /** Why glossary tab `tab` lists nothing, as what acts on its list refuses. */
 function whyNoList(tab: GlossaryTab): string {
   if (!settingNow(on)) return 'Overviews are off';
-  const known = terms.get(tab.id);
-  if (known.kind === 'none') return NO_GLOSSARY;
-  return failureOf(known) ? 'The glossary can’t be read' : GLOSSARY_READING;
+  const [known, state] = [terms.get(tab.id), storeStates.get(tab.id)];
+  if (hasNone(known, state)) return NO_GLOSSARY;
+  return failureOf(known, state) ? 'The glossary can’t be read' : GLOSSARY_READING;
 }
 
 /** Whether there's a filter for Clear filter to empty, or why not. */

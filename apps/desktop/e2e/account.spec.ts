@@ -4,12 +4,16 @@
 // under the header's button; switching closes the box being written, keeps its text with the
 // account that wrote it, says so, and moves nothing else; "Switch back" brings it back. An account
 // GitHub hides the repo from says so in its row, and one GitHub hides it from since, under the
-// button, which then still says who the tab acts as.
+// button, which then still says who the tab acts as. The repo's merge queue's tab and its glossary's
+// say it too, at the end of their titles, and change it as the pull request's tab does, a page that
+// can't be read too.
 
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { cassette } from '@lo/testing';
 import { COMMENTS_PULL, writeCommentsRemote } from '@lo/testing/git';
 import { serveReplay } from '@lo/testing/server';
 import type { Locator, Page } from '@playwright/test';
@@ -68,6 +72,66 @@ esac
 /** Where the app fetches people's pictures from GitHub. */
 const PICTURES = '/images/avatars.githubusercontent.com/';
 
+/** rozed-dev/e2e's definitions, as `refs/lo/terms` holds them: `bucket` alone. */
+const TERMS = JSON.stringify({
+  format: 1,
+  terms: {
+    bucket: {
+      term: 'bucket',
+      definition: 'The tokens a tenant has.',
+      written: 'agent',
+      by: { login: 'rozed-bot' },
+      from: '#80',
+      at: '2026-11-11T09:30:00Z',
+    },
+  },
+});
+const TERMS_COMMIT = 'c'.repeat(40);
+const TERMS_BLOB = createHash('sha1')
+  .update(`blob ${Buffer.byteLength(TERMS)}\0${TERMS}`)
+  .digest('hex');
+
+/** What GitHub has of rozed-dev/e2e's merge queue, as recorded of another of its branches. */
+const QUEUE = cassette('app_queue').interactions.map(({ interaction }) => interaction);
+
+/** GitHub's answer about the repo's definitions, or its merge queue, none of which the cassette has. */
+function answerOfPages(pathname: string, body: string): Response | undefined {
+  const path = pathname.replace(/^\/api(?=\/)/, '');
+  const git = '/repos/rozed-dev/e2e/git';
+  switch (path) {
+    case `${git}/matching-refs/lo/terms`:
+      return Response.json([
+        { ref: 'refs/lo/terms', object: { sha: TERMS_COMMIT, type: 'commit' } },
+      ]);
+    case `${git}/trees/${TERMS_COMMIT}`:
+      return Response.json({
+        sha: TERMS_COMMIT,
+        tree: [
+          {
+            path: 'terms.json',
+            type: 'blob',
+            mode: '100644',
+            sha: TERMS_BLOB,
+            size: Buffer.byteLength(TERMS),
+          },
+        ],
+        truncated: false,
+      });
+    case `${git}/blobs/${TERMS_BLOB}`:
+      return new Response(TERMS, { headers: { 'content-type': 'application/octet-stream' } });
+    default:
+      break;
+  }
+  if (/\bquery TermsAccess\b/.test(body)) {
+    return Response.json({ data: { repository: { id: 'R_1', viewerPermission: 'WRITE' } } });
+  }
+  const operation = /\bquery (QueueView|QueueWaiting)\b/.exec(body)?.[1];
+  const recorded = QUEUE.findLast(
+    ({ request }) => operation !== undefined && request.operation === operation,
+  );
+  return recorded && Response.json(recorded.response.body);
+}
+
 /** GitHub, which hides rozed-dev/e2e from some of the accounts. */
 class Sight {
   readonly hidden = new Set<Account>(['mira-chen']);
@@ -83,6 +147,8 @@ class Sight {
     if (this.hidden.has(login) && !pathname.endsWith('/user')) {
       return Response.json({ message: 'Not Found' }, { status: 404 });
     }
+    const page = answerOfPages(pathname, body);
+    if (page) return page;
     const said = await fetch(`${origin}${url}`, {
       method: body === '' ? 'GET' : 'POST',
       headers: { authorization: 'Bearer any' },
@@ -258,4 +324,66 @@ test('an account that can’t see the repo any more isn’t switched to, and the
   await expect(button(page)).toHaveAccessibleName('as rozed-bot');
   await page.keyboard.press('Escape');
   await expect(problem).toHaveCount(0);
+});
+
+/** The button of the page on screen, the merge queue's or the glossary's, as `of` names it. */
+const pageButton = (page: Page, of: 'queue' | 'glossary-tab') =>
+  page.locator(`[data-lo-${of}] header [data-squares="account"]`);
+
+/** Shows the tab of the strip that's named `name`. */
+const show = (page: Page, name: RegExp) => page.getByRole('tab', { name }).click();
+
+test('the repo’s merge queue and its glossary say who they act as, and change it for every tab of the repo', async ({
+  page,
+  sight,
+}) => {
+  test.setTimeout(120_000);
+  await open(page);
+  for (const key of ['g', 'l']) await page.keyboard.press(key);
+  await expect(pageButton(page, 'glossary-tab')).toHaveAccessibleName('as rozed-bot');
+  await expect(page.locator('[data-lo-glossary-tab]').getByRole('option')).toHaveCount(1);
+  // Its name, and no picture, which is for where it has no room.
+  await expect(pageButton(page, 'glossary-tab').locator('img')).toBeHidden();
+  await show(page, /#94/);
+  for (const key of ['g', 'q']) await page.keyboard.press(key);
+  await expect(pageButton(page, 'queue')).toHaveAccessibleName('as rozed-bot');
+  await expect(page.getByRole('grid').getByText('#169')).toBeVisible();
+
+  await test.step('by its key in the queue, whose button the menu opens under', async () => {
+    for (const key of ['g', 'a']) await page.keyboard.press(key);
+    await expect(menu(page)).toContainText('Account for rozed-dev/e2e');
+    await expect(pageButton(page, 'queue')).toHaveAttribute('aria-expanded', 'true');
+    await expect(row(page, 'rozed-bot')).toBeChecked();
+    await page.keyboard.press('e');
+    await page.keyboard.press('Enter');
+    await expect(pageButton(page, 'queue')).toHaveAccessibleName('as elle-kzn', {
+      timeout: 20_000,
+    });
+    await expect(page.getByRole('grid').getByText('#169')).toBeVisible();
+  });
+
+  await test.step('in each of the repo’s open tabs', async () => {
+    await show(page, /Glossary/);
+    await expect(pageButton(page, 'glossary-tab')).toHaveAccessibleName('as elle-kzn');
+    await show(page, /#94/);
+    await expect(button(page)).toHaveAccessibleName('as elle-kzn');
+  });
+
+  await test.step('from a page that can’t be read, which keeps its head', async () => {
+    sight.hidden.add('elle-kzn');
+    await show(page, /Glossary/);
+    const body = page.locator('[data-lo-glossary-tab] [data-lo-page-body]');
+    await expect(async () => {
+      await page.keyboard.press('ControlOrMeta+r');
+      await expect(body).toContainText('Can’t show the glossary', { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(page.locator('[data-lo-glossary-tab] header')).toContainText('rozed-dev/e2e');
+    await pageButton(page, 'glossary-tab').click();
+    await row(page, 'rozed-bot').click();
+    await expect(pageButton(page, 'glossary-tab')).toHaveAccessibleName('as rozed-bot', {
+      timeout: 20_000,
+    });
+    await expect(body.getByRole('option')).toHaveCount(1);
+    await expect(body).not.toContainText('Can’t show the glossary');
+  });
 });

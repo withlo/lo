@@ -289,6 +289,9 @@ export function changeable(
   const reading = pull?.reading === true ? sendsOff(pull) : undefined;
   if (reading !== undefined) return reading;
   const state = storeStates.get(tab.id);
+  if (tab.kind === 'glossary' && known.readable === null && known.problem === null) {
+    return `Reading as ${tab.login}…`;
+  }
   if (state?.push === false) {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
   }

@@ -1,4 +1,4 @@
-// Who a tab acts as, at the end of its header's first row: the button that says so and opens the
+// Who a tab acts as, at the end of its header's first row, or its page's: the button that says so and opens the
 // menu of its repository's accounts, the menu, and under the button, why a switch came to nothing.
 
 import { AccountButton, Avatar, ContextMenu, Popover, Problem, useControl } from '@lo/ui';

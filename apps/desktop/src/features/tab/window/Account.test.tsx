@@ -19,10 +19,11 @@ import {
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { loginImage } from '../../../window/images.ts';
-import type { AccountStanding, PullView, Switched, TabAccounts } from '../contract.ts';
+import type { AccountStanding, PullView, Switched, Tab, TabAccounts } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { accountsOf, askedFor, menus, refusals, switchesStore, switchTo } from './accounts.ts';
 import feature from './index.ts';
+import { PageAccount } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
 
 const main = vi.hoisted(() => ({
@@ -317,5 +318,40 @@ describe('the account in a header', () => {
     // Elsewhere there's no account to choose.
     showTabs({ tabs: [{ id: 'r', kind: 'recent' }], active: 'r' });
     expect(controlOf('tab.chooseAccount')?.off).toBe('No account to choose');
+  });
+});
+
+describe('the account in a merge queue’s page, or a glossary’s', () => {
+  const repo = { owner: 'rozed-dev', repo: 'e2e', login: 'rozed-bot' };
+  const pages: readonly Extract<Tab, { kind: 'queue' | 'glossary' }>[] = [
+    { id: 'a', kind: 'queue', ...repo, branch: 'main' },
+    { id: 'a', kind: 'glossary', ...repo },
+  ];
+
+  it.each(pages)('opens its tab’s own menu by the key, which switches it: a $kind', async (tab) => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    showTabs({ tabs: [tab], active: 'a' });
+    draw(<PageAccount tab={tab} />);
+    runs.mockRestore();
+    expect(button().getAttribute('aria-label')).toBe('as rozed-bot');
+    expect(controlOf('tab.chooseAccount')?.off).toBeUndefined();
+    await act(async () => {
+      // As on a row of the queue's, which names no account.
+      registry.run('tab.chooseAccount', { kind: 'row', row: 'queued-260' });
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+    expect(menus.get('a')?.keyed).toBe(true);
+    expect(menus.get('a')?.opener === button()).toBe(true);
+    expect(document.body.textContent).toContain('Account for rozed-dev/e2e');
+    await act(async () => {
+      row('elle-kzn')?.click();
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+    await vi.waitFor(() => expect(main.switches).toEqual([{ id: 'a', login: 'elle-kzn' }]));
+    // While it's switched, the key has nothing to say, as its button.
+    act(() => switchesStore.setState(new Map([['rozed-dev/e2e', 'elle-kzn']]), true));
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    expect(controlOf('tab.chooseAccount')?.off).toBe('');
+    act(() => switchesStore.setState(new Map(), true));
   });
 });

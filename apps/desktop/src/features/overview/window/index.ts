@@ -26,6 +26,7 @@ import {
   middle,
   onActiveTab,
   onSwitch,
+  onTabSwitch,
   runOf,
   showingMiddle,
   status,
@@ -39,6 +40,7 @@ import { copyPrompt, promptNow } from './copy.ts';
 import { DeleteTermDialog } from './DeleteTerm.tsx';
 import { leaveUnlock } from './changes.ts';
 import { leaveEdit, termDraftsIn } from './edit.ts';
+import { leaveDelete } from './remove.ts';
 import { EditTermDialog } from './EditTerm.tsx';
 import { UnlockTermDialog } from './UnlockTerm.tsx';
 import { blockCode } from './copying.ts';
@@ -116,6 +118,13 @@ import { takeStore } from './terms.ts';
 
 /** Every command of the overview's, which Settings takes out of the app with overviews. */
 const COMMANDS = Object.keys(keys.commands).map((name) => `${keys.feature}.${name}`);
+
+/** Closes what's asked of a term in tab `tab`, whose repository is switched to another account. */
+function leaveChanges(tab: string): void {
+  leaveEdit(tab);
+  leaveUnlock(tab);
+  leaveDelete(tab);
+}
 
 /** The ids of the pull requests' tabs' views open now, as main lists them. */
 function openViews(): Promise<string[]> {
@@ -565,11 +574,9 @@ export default {
         drafts: termDraftsIn({ owner, name: repo }, from),
         pending: 0,
       }),
-      leave(view) {
-        leaveEdit(view);
-        leaveUnlock(view);
-      },
+      leave: leaveChanges,
     });
+    onTabSwitch(leaveChanges);
     // History and a note going into a collapsed section expand it first, drawn or not.
     setOpener(openShown);
     // `yy` in a block's code copies from it, as in the diff.

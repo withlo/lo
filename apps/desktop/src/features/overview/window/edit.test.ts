@@ -594,6 +594,9 @@ describe('why Edit term can’t open', () => {
     expect(editRefusal(glossary, 'quota')).toBe('Not in the glossary');
     const known = terms.get(TAB.id);
     if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+    // As kept, until they're read as that account.
+    terms.set(TAB.id, { ...known, readable: null });
+    expect(editRefusal(glossary, 'bucket')).toBe('Reading as tess-okafor…');
     terms.set(TAB.id, {
       ...known,
       problem: { kind: 'offline', cause: { kind: 'offline' }, message: 'down', retryAt: 5 },

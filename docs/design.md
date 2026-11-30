@@ -216,11 +216,13 @@ and the whole-file view.
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
   per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
   account they act as, as long as that one can see it. Where two tabs ask, and the second is
-  answered otherwise than the first, it asks again, of the first's account. The header's "as
-  rozed-bot" changes it for the whole repo: every open tab of it, its merge queue and its glossary.
-  Lo remembers that for the repo, over its owner's answer. Drafts stay with the account that wrote
-  them, and nothing is sent as an account other than the one shown, but for one thing: auto-merge
-  that Approve and ship turned on is turned off again after a push as the account that turned it on.
+  answered otherwise than the first, it asks again, of the first's account. "as rozed-bot", at the
+  end of a PR's header, or of a merge queue's or a glossary's title, changes it for the whole repo:
+  every open tab of it, its merge queue and its glossary. It's there on a page that can't be read
+  too. Lo remembers that for the repo, over its owner's answer. Drafts stay with the account that
+  wrote them, and nothing is sent as an account other than the one shown, but for one thing:
+  auto-merge that Approve and ship turned on is turned off again after a push as the account that
+  turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -269,12 +271,14 @@ and the whole-file view.
   every 30 s, while it's in front and Lo is. While a check fails because GitHub gave no answer,
   returned an error of its own or reached its rate limit, the tab keeps the terms GitHub gave the
   account. Refused, as signed out or unable to see the repo, it says why in their place until a
-  check goes through, whatever the next failure is. Terms kept from before Lo started, which GitHub
-  hasn't given the account since, stay only offline. One read serves every tab of the repo that acts
-  as the same account, and a read that began before a change Lo wrote never puts back what that
-  change replaced. What's read is kept for 30 days after its last read, up to 16 MiB of files in
-  all. With a commit of them, Lo asks once whether the account has push access (`viewerPermission`
-  `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
+  check goes through, whatever the next failure is, after a restart too. Terms kept from before Lo
+  started, or before the repo's account was switched, are listed only where GitHub gave them to the
+  account itself and hasn't refused it since: until its first check, and offline. What another
+  account read, or changed, is never listed to one GitHub hasn't given it to. One read serves every
+  tab of the repo that acts as the same account, and a read that began before a change Lo wrote
+  never puts back what that change replaced. What's read is kept for 30 days after its last read, up
+  to 16 MiB of files in all. With a commit of them, Lo asks once whether the account has push access
+  (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the
@@ -1221,14 +1225,14 @@ chain that changed since never leaves `⏎` doing nothing.
 - **What it shows.** The page's head names the account, the repo and branch, and the queue's
   settings when your account can read them ("Squash · groups of up to 5 · next merge in about 6
   min"). With more than one branch that has a queue, it has a switch between them, with how many
-  entries each holds. `⇥` and `⇧⇥` switch branches. Below it, every entry with its position, title,
-  author, state ("Checks running", "Waiting", "Will be removed"), time in the queue and estimated
-  time to merge. The entries GitHub is testing together at the front are boxed as one group,
-  "Testing together · 3 PRs", your PRs are marked, and a stack's layers are named. Past 100 entries,
-  a note links to the rest on GitHub. A branch with no queue says its PRs merge on their own. What
-  can be done to an entry, as removing it, is in its menu, from a right-click or the `⋯` that shows
-  on the row under the pointer or the keyboard, each with its key; the status bar lists only moving
-  between entries and opening one.
+  entries each holds. `⇥` and `⇧⇥` switch branches while it's drawn. Below it, every entry with its
+  position, title, author, state ("Checks running", "Waiting", "Will be removed"), time in the queue
+  and estimated time to merge. The entries GitHub is testing together at the front are boxed as one
+  group, "Testing together · 3 PRs", your PRs are marked, and a stack's layers are named. Past 100
+  entries, a note links to the rest on GitHub. A branch with no queue says its PRs merge on their
+  own. What can be done to an entry, as removing it, is in its menu, from a right-click or the `⋯`
+  that shows on the row under the pointer or the keyboard, each with its key; the status bar lists
+  only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was

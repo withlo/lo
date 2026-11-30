@@ -1,6 +1,7 @@
 // The tabs as the window knows them, and what main last said of each view of a pull request's tab.
 // Only the tab feature writes here; other features read them through `shared.ts`.
 
+import { sameLogin } from '@lo/github';
 import { createStore } from 'zustand/vanilla';
 
 import {
@@ -50,6 +51,28 @@ export function activeOf(state: TabsState): Tab | undefined {
     onScreenViews.set(tab, view);
   }
   return view;
+}
+
+/** A tab that isn't a pull request's and acts as an account: a repository's merge queue, or its glossary. */
+export type PageTab = Extract<Tab, { kind: 'queue' | 'glossary' }>;
+
+/** Whether `tab` is one that isn't a pull request's and acts as an account. */
+export function isPage(tab: Tab | undefined): tab is PageTab {
+  return tab?.kind === 'queue' || tab?.kind === 'glossary';
+}
+
+/**
+ * Calls `listener` with each merge queue's tab, and each glossary's, as its repository is switched to
+ * another account, and the one it acted as. Returns a function that stops it.
+ */
+export function followPages(listener: (tab: PageTab, from: string) => void): () => void {
+  return tabsStore.subscribe((next, previous) => {
+    for (const tab of next.tabs) {
+      if (!isPage(tab)) continue;
+      const was = previous.tabs.find(({ id }) => id === tab.id);
+      if (isPage(was) && !sameLogin(was.login, tab.login)) listener(tab, was.login);
+    }
+  });
 }
 
 /** What main last said of each view of a pull request's tab, by the view's id. */

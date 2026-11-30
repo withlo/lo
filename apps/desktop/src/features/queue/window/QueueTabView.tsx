@@ -44,7 +44,7 @@ import { registry, setMiddle, useKeys } from '../../../window/commands/registry.
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
-import { useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import { PageAccount, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import { QUEUE_EVERY, type QueueRead, type QueueState } from '../contract.ts';
 import {
   acting,
@@ -57,7 +57,15 @@ import {
   type RowProblem,
   type Working,
 } from './acting.ts';
-import { focusRow, openOnGithub, openPage, rowTarget, setTable, showBranch } from './actions.ts';
+import {
+  focusRow,
+  openOnGithub,
+  openPage,
+  rowTarget,
+  setSwitch,
+  setTable,
+  showBranch,
+} from './actions.ts';
 import { main } from './main.ts';
 import { focusedRow, itemsOf, leftOf, rowsOf, settingsOf, waitingOf } from './rows.ts';
 import { focusedRows, queuesStore, showQueue } from './store.ts';
@@ -570,6 +578,8 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
     waiting,
     switched || !state?.branchesKnown,
   );
+  const switchDrawn = switchRow && switched;
+  useEffect(() => (switchDrawn ? setSwitch(tab.id) : undefined), [switchDrawn, tab.id]);
   // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
   // where it's anything else: neither, while the body is that problem.
   const failed = reading ? undefined : failure;
@@ -594,11 +604,7 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
       <Page
         title="Merge queue"
         connection={connection}
-        account={
-          <span className="flex-none whitespace-nowrap text-fg text-small">
-            <span className="text-fg-muted">as</span> {tab.login}
-          </span>
-        }
+        account={<PageAccount tab={tab} />}
         facts={<QueueFacts tab={tab} state={state} />}
         tools={
           switchRow ? (

@@ -9,8 +9,9 @@
 // read went through, never ahead of what a view waits on, so nothing the overview shows waits for
 // them: as the tab is shown, if they weren't read in the last 30 s, and every 5 minutes while it's
 // on screen, never sooner than GitHub's `x-poll-interval` asks or a failure's wait; a public pull
-// request opened without an account reads them once. What was read is kept, so they show at once
-// the next time, offline too. The window reads the file in the background process. With a commit
+// request opened without an account reads them once. What was read is kept, with the accounts GitHub
+// gave it to, so they show at once the next time, offline too; a glossary lists none of it to an
+// account GitHub didn't give it to, or refused since. The window reads the file in the background process. With a commit
 // of them, whether the account may change them, once, and again as Retry reads them; and what an
 // edit wrote is taken as read (`edits.ts`), which a read that began before it and found a commit
 // it comes after never puts back. Nothing here calls Electron.
@@ -28,6 +29,7 @@ import {
   type ReadPriorityNow,
   type RepoRef,
 } from '@lo/github';
+import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { Database } from '../../../main/database.ts';
@@ -65,6 +67,20 @@ const TOUCH_EVERY = 60 * 60_000;
 export interface KeptStore {
   readonly found: StoreFound;
   readonly bytes: Uint8Array | null;
+  /** Whom GitHub gave them to, each as {@link askerOf} names it, and hasn't refused since. */
+  readonly readers: readonly string[];
+}
+
+const readersKept = z.array(z.string());
+
+/** The readers in `kept`, a row's, as JSON: none in what doesn't read as any. */
+function readersIn(kept: unknown): readonly string[] {
+  try {
+    const read = readersKept.safeParse(JSON.parse(String(kept)));
+    return read.success ? read.data : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Whether two things the ref was found to hold are the same. */
@@ -123,18 +139,41 @@ export class KeptStores {
     return found.kind === 'file' && size !== found.size ? undefined : found;
   }
 
-  /** Says `repository`'s definitions were read again, and found as they were kept. */
-  touch(repository: RepoRef): void {
+  /** Says `repository`'s definitions were read again, by `reader`, and found as they were kept. */
+  touch(repository: RepoRef, reader: string): void {
     const now = Math.round(this.#now());
     this.#database
       .prepare('UPDATE overview_stores SET seen_at = ? WHERE repository = ? AND seen_at < ?')
       .run(now, repository.toString(), now - TOUCH_EVERY);
+    const readers = this.#readers(repository);
+    if (!readers.includes(reader)) this.#setReaders(repository, [...readers, reader]);
+  }
+
+  /** Says GitHub refused `repository`'s definitions to `reader`, who's given what's kept no more. */
+  refuse(repository: RepoRef, reader: string): void {
+    const readers = this.#readers(repository);
+    if (!readers.includes(reader)) return;
+    const left = readers.filter((each) => each !== reader);
+    this.#setReaders(repository, left);
+  }
+
+  #readers(repository: RepoRef): readonly string[] {
+    const row = this.#database
+      .prepare('SELECT readers FROM overview_stores WHERE repository = ?')
+      .get(repository.toString());
+    return readersIn(row?.readers);
+  }
+
+  #setReaders(repository: RepoRef, readers: readonly string[]): void {
+    this.#database
+      .prepare('UPDATE overview_stores SET readers = ? WHERE repository = ?')
+      .run(JSON.stringify(readers), repository.toString());
   }
 
   /** What was kept of `repository`'s definitions, if anything. */
   get(repository: RepoRef): KeptStore | undefined {
     const row = this.#database
-      .prepare('SELECT found, bytes FROM overview_stores WHERE repository = ?')
+      .prepare('SELECT found, bytes, readers FROM overview_stores WHERE repository = ?')
       .get(repository.toString());
     if (row === undefined) return undefined;
     let found: StoreFound | undefined;
@@ -155,24 +194,45 @@ export class KeptStores {
       this.forget(repository);
       return undefined;
     }
-    return { found, bytes: found.kind === 'file' ? bytes : null };
+    return {
+      found,
+      bytes: found.kind === 'file' ? bytes : null,
+      readers: readersIn(row.readers),
+    };
   }
 
   /**
-   * Keeps `found` as what `repository`'s definitions are, with `terms.json`'s bytes for a file,
-   * then forgets those not read for 30 days, and past the cap, those read least recently.
+   * Keeps `found` as what `repository`'s definitions are, as GitHub gave them to `readers`, with
+   * `terms.json`'s bytes for a file, then forgets those not read for 30 days, and past the cap, those
+   * read least recently. Those it gave the same to before are still its readers.
    */
-  set(repository: RepoRef, found: StoreFound, bytes: Uint8Array | null): void {
+  set(
+    repository: RepoRef,
+    found: StoreFound,
+    bytes: Uint8Array | null,
+    readers: readonly string[],
+  ): void {
     const now = Math.round(this.#now());
     const name = repository.toString();
+    const before = this.found(repository);
+    const same = before !== undefined && sameFound(before, found);
+    const all = [...new Set([...(same ? this.#readers(repository) : []), ...readers])];
     this.#database.transaction(() => {
       this.#database
         .prepare(
-          `INSERT INTO overview_stores (repository, found, bytes, seen_at) VALUES (?, ?, ?, ?)
+          `INSERT INTO overview_stores (repository, found, bytes, seen_at, readers)
+           VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (repository) DO UPDATE SET
-             found = excluded.found, bytes = excluded.bytes, seen_at = excluded.seen_at`,
+             found = excluded.found, bytes = excluded.bytes, seen_at = excluded.seen_at,
+             readers = excluded.readers`,
         )
-        .run(name, JSON.stringify(found), found.kind === 'file' ? bytes : null, now);
+        .run(
+          name,
+          JSON.stringify(found),
+          found.kind === 'file' ? bytes : null,
+          now,
+          JSON.stringify(all),
+        );
       this.#database
         .prepare('DELETE FROM overview_stores WHERE seen_at < ? AND repository != ?')
         .run(now - STORES_KEPT_FOR, name);
@@ -244,8 +304,10 @@ class RepoStore {
   checkedAt: number | undefined;
   problem: Problem | undefined;
   /**
-   * Whether the account may read them, as GitHub last answered it: set by a read of its own that
-   * went through, and by one refused. Refused, there's a problem until a read goes through.
+   * Whether `found` is the account's to read, as GitHub last answered it: set by a read of its own
+   * that went through, and by one refused; and never, until one goes through, where GitHub gave it
+   * to others alone, kept or written by an edit. Not known while it's as kept from what GitHub gave
+   * the account before.
    */
   readable: boolean | undefined;
   failures = 0;
@@ -268,6 +330,7 @@ class RepoStore {
     this.repository = repository;
     this.found = kept?.found ?? { kind: 'unknown' };
     this.saved = kept !== undefined;
+    if (kept && acting && !kept.readers.includes(askerOf(acting))) this.readable = false;
   }
 
   changed(): void {
@@ -329,8 +392,8 @@ export class Stores {
    * as what `repository`'s definitions are now, for every account that follows them, which each
    * asks GitHub for afresh next time, without the ETag of what it last heard. They're as read just
    * now for that account, which the edit read them as, and for each that may read them. One that
-   * GitHub hasn't given them since it last refused it, or since Lo began to follow them, still
-   * reads them when they're due, and what its own last read ran into stands.
+   * GitHub hasn't given them since it last refused it, or since Lo began to follow them, isn't given
+   * them now either: it still reads them when they're due, and what its own last read ran into stands.
    */
   wrote(acting: Acting, repository: RepoRef, found: StoreFound, bytes: Uint8Array | null): void {
     const now = this.#now();
@@ -346,7 +409,10 @@ export class Stores {
     for (const entry of entries) {
       entry.found = found;
       entry.heard = undefined;
-      if (entry.readable !== true) continue;
+      if (entry.readable !== true) {
+        entry.readable = false;
+        continue;
+      }
       entry.saved = false;
       entry.problem = undefined;
       entry.failures = 0;
@@ -355,7 +421,13 @@ export class Stores {
       entry.checkedAt = now;
     }
     try {
-      this.#reads.kept.set(repository, found, found.kind === 'file' ? bytes : null);
+      const readers = entries.filter(({ readable }) => readable === true);
+      this.#reads.kept.set(
+        repository,
+        found,
+        found.kind === 'file' ? bytes : null,
+        readers.map((each) => askerOf(each.acting)),
+      );
     } catch (error) {
       this.#reads.log(`keeping the definitions: ${describe(error)}`);
     }
@@ -412,7 +484,7 @@ export class Stores {
     if (!isShared(problem)) return;
     const entry = this.#entry(acting, repository);
     // Refused meanwhile: their read says whether they are too, if it goes through.
-    if (!saysNothing(problem)) entry.readable = false;
+    if (!saysNothing(problem)) this.#refused(entry);
     if (entry.reading) return;
     // A wait their own failure asked for stays.
     if (entry.problem === undefined) entry.retryAt = 0;
@@ -485,7 +557,7 @@ export class Stores {
       const now = this.#now();
       const { problem, wait } = problemOf(error, acting, entry.failures, now, repository.owner);
       entry.problem = problem;
-      if (!saysNothing(problem, error)) entry.readable = false;
+      if (!saysNothing(problem, error)) this.#refused(entry);
       entry.retryAt = now + wait;
       this.#reads.log(`reading ${repository.toString()}'s definitions: ${describe(error)}`);
     }
@@ -587,7 +659,7 @@ export class Stores {
     try {
       kept = this.#reads.kept.found(entry.repository);
       if (kept === undefined || !sameFound(kept, found)) return false;
-      this.#reads.kept.touch(entry.repository);
+      this.#reads.kept.touch(entry.repository, askerOf(entry.acting));
     } catch (error) {
       this.#reads.log(`reading what was kept of the definitions: ${describe(error)}`);
       return false;
@@ -613,12 +685,22 @@ export class Stores {
     return answer.value;
   }
 
+  /** GitHub refused the account: what's kept isn't given to it until a read of its own goes through. */
+  #refused(entry: RepoStore): void {
+    entry.readable = false;
+    try {
+      this.#reads.kept.refuse(entry.repository, askerOf(entry.acting));
+    } catch (error) {
+      this.#reads.log(`keeping who may read the definitions: ${describe(error)}`);
+    }
+  }
+
   #take(entry: RepoStore, found: StoreFound, bytes: Uint8Array | null): void {
     entry.found = found;
     // A file is kept whole: its bytes are written again unless they're kept.
     if (found.kind !== 'file' && this.#keeps(entry, found)) return;
     try {
-      this.#reads.kept.set(entry.repository, found, bytes);
+      this.#reads.kept.set(entry.repository, found, bytes, [askerOf(entry.acting)]);
     } catch (error) {
       this.#reads.log(`keeping the definitions: ${describe(error)}`);
     }

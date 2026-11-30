@@ -4,7 +4,6 @@
 // shown; what's shared names it by its view on screen, so what follows the tab on screen follows
 // the layer on screen.
 
-import { sameLogin } from '@lo/github';
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
 import { createElement, type ReactNode } from 'react';
@@ -20,6 +19,7 @@ import {
   type Run,
   type Tab,
 } from '../contract.ts';
+import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
@@ -51,7 +51,14 @@ import {
   type ViewKind,
 } from './panels.ts';
 import { Placeholder, waitedFor } from './Placeholder.tsx';
-import { activeOf, pullsStore, tabsStore, type TabsState } from './store.ts';
+import {
+  activeOf,
+  followPages,
+  pullsStore,
+  tabsStore,
+  type PageTab,
+  type TabsState,
+} from './store.ts';
 import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
@@ -692,18 +699,21 @@ export function onClosed(listener: (id: string) => void): () => void {
 }
 
 /**
+ * Who `tab`, a merge queue's tab or a glossary's, acts as, for the end of its page's title, and the
+ * menu that changes it.
+ */
+export function PageAccount({ tab }: { tab: PageTab }): ReactNode {
+  const { id, owner, repo, login } = tab;
+  return createElement(Account, { id, owner, repo, account: login });
+}
+
+/**
  * Calls `listener` with the id of each merge queue's tab, and each glossary's, as its repository is
  * switched to another account; {@link onSwitch} says it of a pull request's views. Returns a function
  * that stops it.
  */
 export function onTabSwitch(listener: (id: string) => void): () => void {
-  return tabsStore.subscribe((next, previous) => {
-    for (const tab of next.tabs) {
-      if (tab.kind !== 'queue' && tab.kind !== 'glossary') continue;
-      const was = previous.tabs.find(({ id }) => id === tab.id);
-      if (was?.kind === tab.kind && !sameLogin(was.login, tab.login)) listener(tab.id);
-    }
-  });
+  return followPages(({ id }) => listener(id));
 }
 
 /**

@@ -18,6 +18,7 @@ import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Acted, Entry, QueueRead, QueueState } from '../contract.ts';
 import { acting, canAct, canAutoMerge, problemKey } from './acting.ts';
+import { canStepBranch, stepBranch } from './actions.ts';
 import feature from './index.ts';
 import { dropTurns, QueueTabView } from './QueueTabView.tsx';
 import { focusedRows, forgetQueue, showQueue } from './store.ts';
@@ -230,6 +231,10 @@ function calls(channel: string): unknown[] {
   return bridge.calls.filter(([each]) => each === channel).map(([, input]) => input);
 }
 
+/** Who a head's button says the tab acts as. */
+const account = (head: Element | null) =>
+  head?.querySelector('button[aria-haspopup="menu"]')?.getAttribute('aria-label');
+
 describe('a merge queue’s tab', () => {
   it('names the repository, the branch, the queue’s settings, the branches and the account', () => {
     act(() => showQueue(stateOf(QUEUE)));
@@ -239,7 +244,7 @@ describe('a merge queue’s tab', () => {
     expect(header?.textContent).toContain('rozed-dev/e2e into');
     expect(header?.textContent).toContain('e4/queued');
     expect(header?.textContent).toContain('Squash · groups of up to 5');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     const tabs = [...(header?.querySelectorAll('[role="tab"]') ?? [])];
     expect(tabs.map((each) => each.textContent)).toEqual(['e4/queued3', 'merge/4/base']);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
@@ -397,7 +402,7 @@ describe('a merge queue’s tab', () => {
     const host = render();
     const header = host.querySelector('header');
     expect(header?.textContent).toContain('rozed-dev/e2e into');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     // Said once, by the problem in the body.
     expect(buttonOf(header, 'Offline')).toBeUndefined();
     expect(host.querySelector('footer [data-ball]')).toBeNull();
@@ -459,15 +464,22 @@ describe('a merge queue’s tab', () => {
     expect(row()).toBe('none');
     show(QUEUE, one, true);
     expect(row()).toBe('none');
-    // Others come by themselves: the table stays where it is.
+    // Others come by themselves: the table stays where it is, and the keys step through none of them.
     show(QUEUE, two, true);
     expect(row()).toBe('none');
+    expect(canStepBranch()).toBe('');
+    void stepBranch(1);
+    expect(calls('queue.show')).toEqual([]);
     // Read again from nothing, not known till after it's read: held, and the switch comes in it.
     show({ kind: 'reading' }, one, false);
     show(QUEUE, one, false);
     expect(row()).toBe('held');
+    expect(canStepBranch()).toBe('No other branch has a merge queue');
     show(QUEUE, two, true);
     expect(row()).toBe('switch');
+    expect(canStepBranch()).toBe(true);
+    void stepBranch(1);
+    expect(calls('queue.show')).toEqual([{ id: 'q', branch: 'main' }]);
     // Those others go: the row stays.
     show(QUEUE, one, true);
     expect(row()).toBe('held');
@@ -516,7 +528,7 @@ describe('a merge queue’s tab', () => {
     expect(body?.querySelector('[role="status"]')).not.toBeNull();
     const header = host.querySelector('header');
     expect(header?.textContent).toContain('Merge queue');
-    expect(header?.textContent).toContain('as rozed-bot');
+    expect(account(header)).toBe('as rozed-bot');
     expect(header?.querySelector('.skeleton')).not.toBeNull();
     expect(host.querySelector('footer')?.textContent).not.toContain('Checked');
     expect(bridge.calls).toContainEqual(['queue.state', { id: 'q' }]);
