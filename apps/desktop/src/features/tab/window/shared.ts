@@ -6,7 +6,7 @@
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
-import { createElement, type ReactNode } from 'react';
+import { createElement, useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { useStore } from 'zustand';
 
 import { defineSlot } from '../../../window/slots.tsx';
@@ -20,6 +20,7 @@ import {
   type Tab,
 } from '../contract.ts';
 import { blocked } from './banners.ts';
+import { holdAbove } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
@@ -463,7 +464,24 @@ export function rightShown(tab: string): string | undefined {
 export const status = defineSlot<{ tab: PullTab }>('tab.status');
 
 export { withoutBidi } from '../../../ipc/cause.ts';
-export { useHeldAbove } from './heldAbove.ts';
+
+/**
+ * Holds what's under `came` in its left panel as `came` takes its place there, while `holds`: asked
+ * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
+ * takes its place as it would have. It ends as `came` goes.
+ */
+export function useHeldAbove(
+  came: RefObject<HTMLElement | null>,
+  there: boolean,
+  holds: () => boolean,
+): void {
+  useLayoutEffect(() => {
+    const element = came.current;
+    if (!there || !element || !holds()) return undefined;
+    return holdAbove(element);
+    // Only as it comes: what it holds is for its own height to say.
+  }, [came, there]);
+}
 
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */
 export function usePull(tab: string): PullView | undefined {

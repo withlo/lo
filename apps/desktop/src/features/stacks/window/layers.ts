@@ -66,11 +66,15 @@ export function rowsOf(view: StackView | undefined): readonly Row[] {
   return row ? [row] : [];
 }
 
-/** The tree drawn last: a view of a pull request's tab, its layer, and its stack. */
+/**
+ * The tree drawn last: a view of a pull request's tab, its layer, its stack, and whether it had the
+ * stack overview's row.
+ */
 interface LastTree {
   readonly id: string;
   readonly number: number;
   readonly view: Extract<StackView, { kind: 'stack' }>;
+  readonly overview: boolean;
 }
 
 let last: LastTree | undefined;
@@ -80,9 +84,9 @@ export function lastTree(): LastTree | undefined {
   return last;
 }
 
-/** Keeps the tree drawn for view `id`, of layer `number`, as the last. */
-export function keepLastTree(id: string, number: number, view: LastTree['view']): void {
-  last = { id, number, view };
+/** Keeps `tree`, as it's drawn, as the last. */
+export function keepLastTree(tree: LastTree): void {
+  last = tree;
 }
 
 /** Whether `a` and `b` are views of one pull request's tab, whose ids start with the tab's own. */

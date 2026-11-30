@@ -134,10 +134,9 @@ export function viewOf(input: ViewInput): ViewOutput {
   });
   const pull = input.landed?.pulls.find((each) => each.number === number);
   if (!forest || !list) {
-    // A GitHub stack is whole in what GitHub keeps of it. One found by its branches goes by the
-    // repository's trunks too.
-    const over = leftAs(input) !== undefined;
-    return over && pull?.nativeStack ? drawn(input) : unknown();
+    // A GitHub stack is whole in what GitHub keeps of it, as read for this layer or the one shown
+    // before it. One found by its branches goes by the repository's trunks too.
+    return pull?.nativeStack ? drawn(input) : unknown();
   }
   const own = layerOf(forest, number);
   const kept = shown?.rows.some(({ row }) => row.number === number) === true;

@@ -61,9 +61,10 @@ const STACKED = made(
   `---\nformat: 1\nstack: ${STACK_ID}\ncommit: ${STACK_PULLS.c.head}\n---\n\n## tl;dr\n\nRate limits GraphQL queries by what each costs, against the limit of the plan the client is on.\n\n## How the layers fit\n\nThe plans come first, then what a query costs, then counting it. A plan names its limit:\n\n:::code src/plans.ts#L9-L12\n:::\n`,
 );
 
-/** What each overview's ref holds, by its full name. */
+/** Overviews, by the full name of the ref each is on. */
 type Refs = Readonly<Record<string, Made>>;
 
+/** What each overview's ref holds. */
 const REFS: Refs = {
   [`refs/lo/pr/${STACK.a}`]: BOTTOM,
   [`refs/lo/pr/${STACK.c}`]: OWN,

@@ -656,6 +656,16 @@ describe('a stack that landed', () => {
     const early = { forest: undefined, list: undefined, layers: undefined };
     const { view } = viewOf(input(found, 75, { ...early, state: 'closed', ...landedOf(github) }));
     expect(stood(view)).toEqual(['#74 closed', '#75 closed current']);
+    // From what was read for the layer shown before it too, an open layer's, whose own tab knows
+    // nothing yet.
+    const part = await recordOf('landed_github_stacks', 326);
+    const next = viewOf(input(found, 327, { ...early, state: undefined, ...landedOf(part) }));
+    expect(stood(next.view)).toEqual([
+      '#324 merged',
+      '#325 merged',
+      '#326 open',
+      '#327 open current',
+    ]);
     // A chain is told from its trunks, which the rulesets decide too.
     const chain = await recordOf('landed_chains', 331);
     const waits = viewOf(input(found, 331, { ...early, state: 'merged', ...landedOf(chain) }));

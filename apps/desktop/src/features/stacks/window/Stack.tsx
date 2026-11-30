@@ -387,8 +387,13 @@ export function Stack({ tab }: { tab: PullTab }) {
   const count = useViewedCount(tab.id);
   const threads = useLayerCount(tab.id);
   // The stack overview's row, first, while the stack has one.
-  const stackOverview = useStackOverviewRow(tab);
-  const section = sectionOf(view, stackOverview !== undefined);
+  const [hadOverview] = useState(() => {
+    const before = lastTree();
+    return before !== undefined && sameTab(before.id, tab.id) && before.overview;
+  });
+  const stackOverview = useStackOverviewRow(tab, hadOverview);
+  const hasOverview = stackOverview !== undefined;
+  const section = sectionOf(view, hasOverview);
   const rows =
     section?.kind === 'tree'
       ? section.view.rows
@@ -409,8 +414,9 @@ export function Stack({ tab }: { tab: PullTab }) {
     if (stacks.get(tab.id) === undefined) catchUp(tab.id);
   }, [tab.id]);
   useEffect(() => {
-    if (view?.kind === 'stack') keepLastTree(tab.id, tab.number, view);
-  }, [tab.id, tab.number, view]);
+    if (view?.kind !== 'stack') return;
+    keepLastTree({ id: tab.id, number: tab.number, view, overview: hasOverview });
+  }, [tab.id, tab.number, view, hasOverview]);
   const drawn = useShownLayer(tab);
 
   // Keys in the tree act on the layer the keyboard is on. A layer shown from the tree keeps the

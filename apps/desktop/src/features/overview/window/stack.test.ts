@@ -25,7 +25,9 @@ import {
   readLayersAgain,
   readLines,
   rowsOf,
+  stackless,
   stackOf,
+  stackStates,
   startOf,
   tldrOf,
   withLayers,
@@ -424,5 +426,21 @@ describe('a layer whose others can’t be found', () => {
     checkedOverviews.set('reads', own.checked);
     followStackOf('reads', STACK);
     expect(checkingStack('reads', STACK)).toBe(true);
+    // Until GitHub has said what its ref holds, or couldn't be asked.
+    const unread = { ...own.state, found: 'unknown' as const, overview: null };
+    stackStates.set('reads', unread);
+    expect(checkingStack('reads', STACK)).toBe(true);
+    const problem = { kind: 'failed' as const, message: 'No answer', retryAt: 1 };
+    stackStates.set('reads', { ...unread, problem });
+    expect(checkingStack('reads', STACK)).toBe(false);
+    stackStates.set('reads', { ...unread, found: 'none' });
+    expect(checkingStack('reads', STACK)).toBe(false);
+    // One whose layers' overviews name no stack has none.
+    expect(stackless.get('reads')).toBe(false);
+    states.set('none', { ...own.state, found: 'none', overview: null });
+    followStackOf('none', { kind: 'unknown', layers: null });
+    expect(stackless.get('none')).toBe(false);
+    followStackOf('none', { kind: 'none', lone: null });
+    expect(stackless.get('none')).toBe(true);
   });
 });

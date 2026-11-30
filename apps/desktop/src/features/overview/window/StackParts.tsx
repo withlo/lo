@@ -19,6 +19,7 @@ import { useNow } from './hooks.ts';
 import {
   followedStack,
   layersSaid,
+  presentIn,
   readLines,
   rowsOf,
   stackStates,
@@ -101,7 +102,7 @@ export function noticeText(view: StackView | undefined): string | undefined {
  */
 export function StackNotice({ tab, named }: { tab: PullTab; named: number | undefined }) {
   const view = useStackView(tab.id);
-  const present = useTabState(stackStates, tab.id, (state) => (state?.overview ?? null) !== null);
+  const present = useTabState(stackStates, tab.id, presentIn) === true;
   const text = noticeText(view);
   const shown =
     named !== undefined && present && followedStack(tab.id) === named && text !== undefined;

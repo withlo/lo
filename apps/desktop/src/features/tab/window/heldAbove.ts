@@ -5,8 +5,6 @@
 // something there takes focus, the two share the panel as they would have. What came keeps to half
 // the panel either way, as it changes height too.
 
-import { useLayoutEffect, type RefObject } from 'react';
-
 /** What marks the panel's scroller, whose one child holds what the panel shows. */
 export const LEFT_SCROLL = 'data-lo-left-scroll';
 
@@ -58,22 +56,4 @@ export function holdAbove(came: HTMLElement): () => void {
   sized?.observe(came);
   sized?.observe(panel);
   return end;
-}
-
-/**
- * Holds what's under `came` in its left panel as `came` takes its place there, while `holds`: asked
- * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
- * takes its place as it would have. It ends as `came` goes.
- */
-export function useHeldAbove(
-  came: RefObject<HTMLElement | null>,
-  there: boolean,
-  holds: () => boolean,
-): void {
-  useLayoutEffect(() => {
-    const element = came.current;
-    if (!there || !element || !holds()) return undefined;
-    return holdAbove(element);
-    // Only as it comes: what it holds is for its own height to say.
-  }, [came, there]);
 }
