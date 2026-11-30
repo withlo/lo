@@ -248,7 +248,9 @@ export function changeable(
       return 'Reading glossary…';
   }
   // A glossary's tab that lists nothing, its last read having failed, has nothing to change.
-  if (tab.kind === 'glossary' && !listable(known)) return 'The glossary can’t be read';
+  if (tab.kind === 'glossary' && !listable(known)) {
+    return known.problem === null ? 'Reading glossary…' : 'The glossary can’t be read';
+  }
   const stored = storedTerm(known.terms, name);
   if (!stored) {
     // A term of the overview's own: a new one joins as its pull request merges.

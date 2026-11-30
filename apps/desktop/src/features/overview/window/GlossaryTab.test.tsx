@@ -252,6 +252,11 @@ describe('a glossary’s tab', () => {
         'Can’t show the glossary',
       );
     }
+    // Being read again: it waits.
+    known(read(null, minutes(4), false));
+    expect(body(host)?.querySelectorAll('[role="option"]')).toHaveLength(0);
+    expect(body(host)?.getAttribute('aria-busy')).toBe('true');
+    expect(canFilter()).toBe('Reading glossary…');
   });
 
   it('with overviews off, says so where its filter and Next suggestion are refused', () => {

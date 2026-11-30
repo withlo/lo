@@ -599,7 +599,8 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
 
   // Hints for a list that's there, or coming.
   const empty = !shown || known.kind === 'none' || failure !== undefined;
-  const reading = shown && known.kind === 'reading';
+  // Not read yet, or refused while they're being read again.
+  const reading = !empty && listed === undefined;
   // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
   // where it's anything else: neither, while the body is that problem.
   const failed = shown && failure?.kind !== 'problem' ? (state?.problem ?? undefined) : undefined;

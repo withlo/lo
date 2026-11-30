@@ -523,6 +523,38 @@ describe("a repository's definitions", () => {
     for (const each of [one, refused, unheard]) each.tab.close();
   });
 
+  it('says an account refused while it reads them may not, as another’s edit is written, until its read ends', async () => {
+    const github = new FakeGithub();
+    const store = overview('one', { 'terms.json': termsJson('Bucket') });
+    github.push('rozed-dev/e2e', TERMS, store);
+    const { stores } = storesWith(github);
+    const { tab, last } = tabOf(stores);
+    tab.read('foreground', true);
+    await settle();
+    const json = termsJson('Tenant');
+    const found: StoreFound = {
+      kind: 'file',
+      commit: fakeId('two'),
+      id: idOf(json),
+      size: json.length,
+    };
+    let meanwhile: StoreState | undefined;
+    github.before.set('rozed-dev/e2e/git/matching-refs/lo/terms', async () => {
+      github.before.clear();
+      // Once the read is under way.
+      await Promise.resolve();
+      tab.failed({ kind: 'signedOut', login: 'rozed-bot', retryAt: 0 });
+      const other: Acting = { kind: 'account', login: 'elle-kzn' };
+      stores.wrote(other, E2E, found, new TextEncoder().encode(json));
+      meanwhile = last();
+      github.answer.set('rozed-dev/e2e/git/matching-refs/lo/terms', notFound);
+    });
+    await tab.retry();
+    expect(meanwhile).toMatchObject({ found, problem: null, readable: false });
+    expect(last()).toMatchObject({ problem: { kind: 'failed' }, readable: false });
+    tab.close();
+  });
+
   it('never puts back what a read that began before an edit wrote found, where the edit’s comes after it', async () => {
     const github = new FakeGithub();
     const older = overview('one', { 'terms.json': termsJson('Bucket') });

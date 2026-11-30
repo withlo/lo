@@ -144,6 +144,10 @@ describe('a copy kept from before', () => {
       expect(listable(refused)).toBeUndefined();
       expect(failureOf(refused)).toEqual({ kind: 'problem', problem });
     }
+    // Refused, with nothing failed yet, as one heard while they're being read is.
+    const reading = { ...read, saved: false, checkedAt: 1, readable: false };
+    expect(listable(reading)).toBeUndefined();
+    expect(failureOf(reading)).toBeUndefined();
   });
 });
 

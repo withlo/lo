@@ -78,16 +78,16 @@ export type RepoTerms =
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
 
 /**
- * The definitions a glossary's tab lists, of what's known of them: none until they're read. Nor any
- * where the last read failed, when they may not be the account's to read: they're listed if GitHub
- * has given them to the account since it last refused it (`readable`), and kept from before, not
- * refused, only offline.
+ * The definitions a glossary's tab lists, of what's known of them: none until they're read. They're
+ * listed while GitHub has given them to the account since it last refused it (`readable`); kept
+ * from before, not refused, until a read fails, and offline; and never while refused, a read that
+ * may yet say otherwise under way or not.
  */
 export function listable(known: RepoTerms): Terms | undefined {
   if (known.kind !== 'read') return undefined;
   const { problem, readable } = known;
-  const listed =
-    problem === null || readable === true || (readable === null && problem.kind === 'offline');
+  const kept = readable === null && (problem === null || problem.kind === 'offline');
+  const listed = readable === true || kept;
   return listed ? known.terms : undefined;
 }
 
