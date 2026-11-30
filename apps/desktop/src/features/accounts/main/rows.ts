@@ -97,7 +97,13 @@ export class AccountTable implements AccountRows {
     return row && text(row, 'login');
   }
 
-  async setRepoAccount(owner: string, name: string, login: string): Promise<void> {
+  async setRepoAccount(owner: string, name: string, login: string | undefined): Promise<void> {
+    if (login === undefined) {
+      this.#database
+        .prepare('DELETE FROM accounts_repos WHERE owner = ? AND name = ?')
+        .run(owner, name);
+      return;
+    }
     this.#database
       .prepare(
         `INSERT INTO accounts_repos (owner, name, login) VALUES (?, ?, ?)

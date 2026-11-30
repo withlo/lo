@@ -280,11 +280,11 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
 
   await test.step('`⏎` on one switches to it: nothing moves, and the draft stays behind', async () => {
     for (const key of ['g', 'a']) await page.keyboard.press(key);
-    // A key opens it with a row highlighted that can be chosen; a letter goes to an account's.
-    await expect(menu(page).locator('[data-highlighted]:not([aria-disabled="true"])')).toHaveCount(
-      1,
-    );
-    await page.keyboard.press('e');
+    // A key opens it with the account it can be switched to highlighted; a letter goes to another's.
+    await expect(row(page, 'elle-kzn')).toHaveAttribute('data-highlighted');
+    await page.keyboard.press('r');
+    await expect(row(page, 'rozed-bot')).toHaveAttribute('data-highlighted');
+    await page.keyboard.press('Home');
     await expect(row(page, 'elle-kzn')).toHaveAttribute('data-highlighted');
     await page.keyboard.press('Enter');
     await expect(button(page)).toHaveAccessibleName('as elle-kzn', { timeout: 20_000 });

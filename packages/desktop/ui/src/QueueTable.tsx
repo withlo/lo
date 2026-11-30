@@ -296,8 +296,8 @@ function Byline({
   return (
     <span className="flex min-w-0 items-center gap-6 text-fg-muted text-small">
       <span className="lo-num flex-none">#{number}</span>
-      <Avatar login={author} size="sm" image={image} />
-      <span className="min-w-0 truncate">{withoutBidi(author)}</span>
+      <Avatar login={author} size="xs" image={image} />
+      <span className="min-w-cut truncate">{withoutBidi(author)}</span>
       {yours === true && <Tag>you</Tag>}
       {notes.length > 0 && <span className="min-w-0 truncate">· {notes.join(' · ')}</span>}
     </span>
@@ -539,7 +539,7 @@ const SKELETON_ROWS = 16;
 export function QueueTableSkeleton({ status }: { status: string }) {
   return (
     <Skeletons status={status}>
-      <div className="flex flex-col gap-6">
+      <div className="@container flex flex-col gap-6">
         <ColumnHeads />
         {Array.from({ length: SKELETON_ROWS }, (_, at) => (
           <div key={at} className="queue-columns min-h-48 px-12">
@@ -602,7 +602,7 @@ export function QueueTable({
       aria-label={label}
       tabIndex={0}
       aria-activedescendant={active === undefined ? undefined : ids(active.key)}
-      className={`group/list flex flex-col gap-6 ${className}`}
+      className={`group/list @container flex flex-col gap-6 ${className}`}
       {...rest}
     >
       <ColumnHeads />

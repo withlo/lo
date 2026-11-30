@@ -22,12 +22,15 @@ import { loginImage } from '../../../window/images.ts';
 import type { AccountStanding, PullView, Switched, Tab, TabAccounts } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { accountsOf, askedFor, menus, refusals, switchesStore, switchTo } from './accounts.ts';
+import { unlistedWords } from './accountWords.ts';
 import feature from './index.ts';
 import { PageAccount } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
 
 const main = vi.hoisted(() => ({
   accounts: undefined as TabAccounts | undefined,
+  /** Main can't say the accounts. */
+  unlisted: false,
   switches: [] as unknown[],
   answer: { kind: 'sending', login: 'rozed-bot' } as Switched,
   opened: [] as string[],
@@ -35,7 +38,10 @@ const main = vi.hoisted(() => ({
 
 vi.mock('./main.ts', () => ({
   main: () => ({
-    accountsFor: () => Promise.resolve(main.accounts),
+    accountsFor: () =>
+      main.unlisted
+        ? Promise.reject(new Error('The database is locked.'))
+        : Promise.resolve(main.accounts),
     switchAccount: (input: unknown) => {
       main.switches.push(input);
       return Promise.resolve(main.answer);
@@ -80,6 +86,7 @@ afterEach(() => {
     refusals.set('a', undefined);
     accountsOf.set('a', undefined);
   });
+  main.unlisted = false;
   main.switches = [];
   main.opened = [];
   main.answer = { kind: 'sending', login: 'rozed-bot' };
@@ -122,6 +129,10 @@ const button = () => document.querySelector<HTMLElement>('button[aria-haspopup="
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 const row = (label: string) => rows().find((each) => each.textContent?.includes(label));
 
+/** The "Try again" under the button. */
+const again = () =>
+  [...document.querySelectorAll('button')].find((each) => each.textContent === 'Try again');
+
 const highlighted = () => rows().find((each) => each.hasAttribute('data-highlighted'));
 
 /** Presses `Esc` at `target`. */
@@ -130,6 +141,24 @@ function esc(target: Element): void {
     target.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
+  });
+}
+
+/** Closes the menu of tab `a`. */
+async function closed(): Promise<void> {
+  await act(async () => {
+    menus.set('a', undefined);
+    await Promise.resolve();
+  });
+}
+
+/** Presses `⏎` where focus is, or holds it down. */
+async function enter(repeat = false): Promise<void> {
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }),
+    );
+    await new Promise((settle) => setTimeout(settle, 0));
   });
 }
 
@@ -142,6 +171,16 @@ async function click(element: Element | undefined, detail = 1): Promise<void> {
 }
 
 const CAN: AccountStanding = { kind: 'can' };
+
+/** An account whose organization requires single sign-on. */
+const SSO = {
+  kind: 'cant',
+  cause: { kind: 'sso', org: 'rozed-dev' },
+  link: {
+    label: 'Authorize on GitHub',
+    url: 'https://github.com/orgs/rozed-dev/sso?authorization_request=A',
+  },
+} satisfies AccountStanding;
 
 /** The pictures drawn in `within`, by where each loads from. */
 function pictures(within: Element | undefined): (string | null)[] {
@@ -181,34 +220,44 @@ describe('the account in a header', () => {
     expect(main.switches).toEqual([]);
   });
 
-  it('opens with its first row that can be chosen highlighted by key, and none by the pointer', async () => {
-    says({ 'elle-kzn': { kind: 'checking' }, 'rozed-bot': CAN });
+  it('opens with the first account it can be switched to highlighted by key, else the one in use, and none by the pointer', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
     header();
     await click(button(), 0);
-    await vi.waitFor(() => expect(highlighted()?.textContent).toContain('rozed-bot'));
-    await act(async () => {
-      menus.set('a', undefined);
-      await Promise.resolve();
-    });
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('elle-kzn'));
+    await closed();
+    // Never what puts one right, which opens a browser.
+    says({ 'elle-kzn': SSO, 'rozed-bot': CAN });
+    await click(button(), 0);
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('rozed-bot'));
+    await closed();
     await click(button());
     expect(highlighted()).toBeUndefined();
   });
 
+  it('switches on a fresh `⏎` alone, not as the one that opened it is held', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    header();
+    await click(button(), 0);
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('elle-kzn'));
+    await enter(true);
+    expect(menus.get('a')).toBeDefined();
+    expect(main.switches).toEqual([]);
+    await enter();
+    expect(menus.get('a')).toBeUndefined();
+    expect(main.switches).toEqual([{ id: 'a', login: 'elle-kzn' }]);
+  });
+
   it('opens what puts an account right, and adds one', async () => {
-    const url = 'https://github.com/orgs/rozed-dev/sso?authorization_request=A';
     says({
       'rozed-bot': CAN,
-      'elle-kzn': {
-        kind: 'cant',
-        cause: { kind: 'sso', org: 'rozed-dev' },
-        link: { label: 'Authorize on GitHub', url },
-      },
+      'elle-kzn': SSO,
       'mira-chen': { kind: 'cant', cause: { kind: 'signedOut', login: 'mira-chen' }, link: null },
     });
     header();
     await click(button());
     await click(row('Authorize on GitHub'));
-    expect(main.opened).toEqual([url]);
+    expect(main.opened).toEqual([SSO.link.url]);
     await click(button());
     await click(row('Sign in again'));
     expect(signIns.again).toBe(1);
@@ -279,10 +328,7 @@ describe('the account in a header', () => {
     expect(button().getAttribute('aria-label')).toBe('as rozed-bot');
     // It takes no focus.
     expect(document.activeElement).toBe(focused);
-    const again = [...document.querySelectorAll('button')].find(
-      (each) => each.textContent === 'Try again',
-    );
-    await click(again);
+    await click(again());
     expect(main.switches).toHaveLength(2);
     const refused = refusals.get('a');
     expect(refused).toBeDefined();
@@ -303,6 +349,55 @@ describe('the account in a header', () => {
     esc(document.body);
     expect(refusals.get('a')).toBeUndefined();
     stop();
+  });
+
+  it('has the reason across what’s under the button, then the way on, then Details', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    main.answer = { kind: 'refused', cause: SSO.cause, link: SSO.link, details: 'HTTP 403' };
+    header();
+    await click(button());
+    await click(row('elle-kzn'));
+    const said = document.querySelector('[role="alert"]');
+    expect(said?.textContent).toBe(
+      'Couldn’t switch to elle-kzn rozed-dev requires single sign-on.',
+    );
+    // Red, as it failed, and its buttons under its words, on a row of their own.
+    expect(said?.querySelector('.text-danger')).not.toBeNull();
+    const buttons = said?.nextElementSibling?.querySelectorAll('button');
+    expect([...(buttons ?? [])].map((each) => each.textContent)).toEqual([
+      'Authorize on GitHub',
+      'Details',
+    ]);
+    await click(buttons?.[0]);
+    expect(main.opened).toEqual([SSO.link.url]);
+    expect(refusals.get('a')).toBeUndefined();
+  });
+
+  it('says under the button why its menu didn’t open, and opens it once it can', async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    main.unlisted = true;
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    header();
+    button().focus();
+    await click(button());
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      unlistedWords(undefined).title,
+    );
+    expect(rows()).toEqual([]);
+    await click(again());
+    expect(refusals.get('a')).toBeDefined();
+    expect(rows()).toEqual([]);
+    main.unlisted = false;
+    again()?.focus();
+    await click(again());
+    expect(refusals.get('a')).toBeUndefined();
+    expect(row('elle-kzn')).toBeDefined();
+    // By the pointer, with focus to go back where it was before "Try again" had it.
+    const menu = menus.get('a');
+    expect(menu?.keyed).toBe(false);
+    expect(menu?.opener === button()).toBe(true);
+    expect(menu?.from === button()).toBe(true);
+    expect(main.switches).toEqual([]);
   });
 
   it('has the command open it by its key', async () => {

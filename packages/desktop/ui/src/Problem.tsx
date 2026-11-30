@@ -61,8 +61,8 @@ export interface ProblemProps {
   /**
    * `view` when a whole view failed and this takes its place, with nothing drawn behind it;
    * `inline` when an action failed, shown by its control: above a dialog's foot, in a panel;
-   * `details` in a status item's details, which are its box, so it has none of its own, and each
-   * part takes a row of the popover's width.
+   * `details` in a popover, as a status item's details are, which is its box, so it has none of its
+   * own, and each part takes a row of the popover's width.
    */
   layout?: 'view' | 'inline' | 'details' | undefined;
   /**

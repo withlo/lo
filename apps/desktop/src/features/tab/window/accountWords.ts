@@ -1,6 +1,6 @@
 // The menu of accounts a tab's repository may act as, in the design's words: its rows, why each
-// that can't be switched to can't, and what fixes it; why a switch was refused; and what stayed with
-// the account a repository had. Nothing here draws anything.
+// that can't be switched to can't, and what fixes it; why it couldn't open; why a switch was refused;
+// and what stayed with the account a repository had. Nothing here draws anything.
 
 import { sameLogin } from '@lo/github';
 import type { ContextMenuItem } from '@lo/ui';
@@ -150,13 +150,17 @@ export function othersMay(accounts: TabAccounts): boolean {
   );
 }
 
-/** Why a repository couldn't be switched to an account, with what to do about it. */
+/**
+ * Why a repository couldn't be switched to an account, or the menu couldn't open to choose one, with
+ * what to do about it.
+ */
 export interface SwitchRefused {
-  readonly login: string;
+  /** The account it was to be switched to: none where the menu couldn't open. */
+  readonly login: string | undefined;
   readonly title: string;
   readonly reason: string | undefined;
   readonly details: string | undefined;
-  /** Trying again, or what puts it right. */
+  /** Trying again, to switch or to open the menu, or what puts it right. */
   readonly action: { readonly kind: 'again'; readonly label: string } | AccountFix | undefined;
 }
 
@@ -195,6 +199,17 @@ export function refusedWords(
       came satisfies never;
       return { login, title, reason: undefined, details: undefined, action: again };
   }
+}
+
+/** Why the menu couldn't open: main couldn't say the accounts, with what it `said` of why. */
+export function unlistedWords(said: string | undefined): SwitchRefused {
+  return {
+    login: undefined,
+    title: 'Couldn’t list your accounts',
+    reason: undefined,
+    details: said,
+    action: { kind: 'again', label: REMEDY_LABELS.tryAgain },
+  };
 }
 
 /** What an account leaves behind in a repository's tabs as it's switched from. */

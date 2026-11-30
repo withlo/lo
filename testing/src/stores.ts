@@ -149,9 +149,11 @@ export class MemoryAccountRows<T extends AccountRow> {
     return Promise.resolve(this.repos.get(`${owner}/${name}`.toLowerCase()));
   }
 
-  setRepoAccount(owner: string, name: string, login: string): Promise<void> {
+  setRepoAccount(owner: string, name: string, login: string | undefined): Promise<void> {
     if (this.failingWrites) return Promise.reject(new Error('the database refused the write'));
-    this.repos.set(`${owner}/${name}`.toLowerCase(), login);
+    const key = `${owner}/${name}`.toLowerCase();
+    if (login === undefined) this.repos.delete(key);
+    else this.repos.set(key, login);
     return Promise.resolve();
   }
 }

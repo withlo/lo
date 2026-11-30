@@ -206,25 +206,31 @@ function isOver({ state }: Pick<StackTreeLayer, 'state'>): boolean {
 
 /**
  * How many layers the stack has, and how many of them landed: "4 layers", "2 of 4 merged" while
- * some are open, "3 merged" once none is, and each with "1 closed" after it when one is.
+ * some are open, "3 merged" once none is, and each with how many closed after it when one did, its
+ * second part: " · 1 closed". It's the only part while every layer closed: "2 closed".
  */
-export function countText(layers: readonly Pick<StackTreeLayer, 'state'>[]): string {
+export function countText(
+  layers: readonly Pick<StackTreeLayer, 'state'>[],
+): readonly [string, string] {
   const count = layers.length;
   const merged = layers.filter(({ state }) => state === 'merged').length;
   const closed = layers.filter(({ state }) => state === 'closed').length;
-  const words: string[] = [];
-  if (merged === 0 && closed < count) words.push(`${count} ${count === 1 ? 'layer' : 'layers'}`);
-  else if (merged > 0)
-    words.push(merged + closed < count ? `${merged} of ${count} merged` : `${merged} merged`);
-  if (closed > 0) words.push(`${closed} closed`);
-  return words.join(' · ');
+  if (closed === count) return [count === 0 ? '' : `${closed} closed`, ''];
+  const landed =
+    merged === 0
+      ? `${count} ${count === 1 ? 'layer' : 'layers'}`
+      : merged + closed < count
+        ? `${merged} of ${count} merged`
+        : `${merged} merged`;
+  return [landed, closed > 0 ? ` · ${closed} closed` : ''];
 }
 
 /**
  * What the head gives up when it's too narrow: the ring of what's being checked, which is still heard,
- * then the stack's kind, which "Stack" beside it still says.
+ * then the stack's kind, which "Stack" beside it still says, then how many of its layers closed, still
+ * heard.
  */
-const HEAD_STEPS = ['drop1', 'kind'];
+const HEAD_STEPS = ['drop1', 'kind', 'closed'];
 
 /** Whether a layer is on a branch's own rail: one that starts a branch, or sits above one. */
 function onBranch(layer: Pick<StackTreeLayer, 'branch' | 'sitsOn'>): boolean {
@@ -455,7 +461,7 @@ function Meta({ layer }: { layer: StackTreeLayer }) {
       <span className="lo-num">#{layer.number}</span>
       {layer.author !== undefined && (
         <Item width={over ? 'stack-author-short' : 'max-w-full'}>
-          <Avatar login={layer.author.login} image={layer.author.image} size="sm" />
+          <Avatar login={layer.author.login} image={layer.author.image} size="xs" />
           <Tooltip label={layer.author.login} cut>
             <span className="min-w-0 truncate">{layer.author.login}</span>
           </Tooltip>
@@ -710,7 +716,10 @@ export function StackSkeleton({
   const still = status === undefined;
   const rows = (
     <>
-      <div className="flex h-row-h items-center px-8 text-fg-muted text-small">{status}</div>
+      {/* Its words start where the head's do, over the rows' own inset. */}
+      <div className="-ms-6 flex h-row-h items-center ps-16 pe-8 text-fg-muted text-small">
+        {status}
+      </div>
       {Array.from({ length: layers }, (_, index) => (
         <div key={index} className="stack-layer">
           <span className={rail({ last: index === layers - 1, ball: 'held' })} />
@@ -764,11 +773,11 @@ export function StackSkeleton({
  * The stack, top of the left panel: a head that says what kind of stack and how many layers, any
  * offer under it, then a tree with the stack's own overview first when it has one, the base branch
  * as its root and a rail with a ball for each layer, open, merged and closed. The head is one line,
- * and never wraps: too narrow, it gives up the stack's kind. The tree is one focusable element with
- * `role="tree"`: the layer the keyboard is on is its active descendant, and the layer on screen is
- * marked `aria-current` and a ball with a halo, which is not the same thing. A run of layers chosen
- * to view as one diff, or on screen as one, shares a band, and the rest step back; while it's being
- * chosen, the head says how many it holds: "2 selected".
+ * and never wraps: too narrow, it gives up the stack's kind, then how many layers closed. The tree
+ * is one focusable element with `role="tree"`: the layer the keyboard is on is its active
+ * descendant, and the layer on screen is marked `aria-current` and a ball with a halo, which is not
+ * the same thing. A run of layers chosen to view as one diff, or on screen as one, shares a band,
+ * and the rest step back; while it's being chosen, the head says how many it holds: "2 selected".
  *
  * It draws what it's given, as text, and asks for nothing: a click shows a layer, and a right-click
  * asks for its menu. The keys, and what a pull request's text is cleaned of, belong to the caller.
@@ -833,7 +842,7 @@ export function StackTree({
   };
 
   const kind = `${kindText(githubStack, githubPartly)} · `;
-  const count = countText(layers);
+  const [count, closed] = countText(layers);
   return (
     <section aria-label="Stack" className="flex min-h-0 flex-col bg-bg-chrome">
       <span id={`${prefix}-root`} className="sr-only">
@@ -848,11 +857,16 @@ export function StackTree({
               <span className="lo-num">
                 <span data-gives="kind">{kind}</span>
                 {count}
+                {closed !== '' && (
+                  <span data-gives="closed" data-heard="">
+                    {closed}
+                  </span>
+                )}
               </span>
             )
           )
         }
-        whole={choosing || lone ? null : `${kind}${count}`}
+        whole={choosing || lone ? null : `${kind}${count}${closed}`}
         checking={checking}
         actions={actions}
       />

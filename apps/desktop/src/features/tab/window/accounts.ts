@@ -14,6 +14,7 @@ import {
   refusedWords,
   rowsOf,
   staysWords,
+  unlistedWords,
   type AccountChosen,
   type AccountFix,
   type AccountRows,
@@ -30,7 +31,7 @@ export interface AccountMenu {
   /** Its rows as it opened. */
   readonly rows: AccountRows;
   readonly opener: Element;
-  /** A key opened it, so its first row that can be chosen is highlighted. */
+  /** A key opened it, so an account is highlighted, the first that can be switched to. */
   readonly keyed: boolean;
   /** What had focus as it was asked for, which gets it back. */
   readonly from: HTMLElement | SVGElement | undefined;
@@ -39,7 +40,10 @@ export interface AccountMenu {
 /** Each tab's menu, while it's open. */
 export const menus = makeTabState<AccountMenu | undefined>(() => undefined);
 
-/** Why each tab's last switch came to nothing, until it's put away or another is asked for. */
+/**
+ * Why each tab's last switch came to nothing, or its menu didn't open, until it's put away or another
+ * is asked for.
+ */
 export const refusals = makeTabState<SwitchRefused | undefined>(() => undefined);
 
 /** What main last said of the accounts each tab may act as. */
@@ -89,7 +93,8 @@ let asks = 0;
 
 /**
  * Opens tab `id`'s menu of accounts under `opener`, as they're known once main has said: `keyed`,
- * as a key asks for it. Focus goes back where it is now as the menu closes.
+ * as a key asks for it. Focus goes back where it is now as the menu closes. Where main can't say and
+ * never has, why is said as {@link sayFailed} says it.
  */
 export async function openAccounts(id: string, opener: Element, keyed: boolean): Promise<void> {
   const active = document.activeElement;
@@ -97,14 +102,20 @@ export async function openAccounts(id: string, opener: Element, keyed: boolean):
   asks += 1;
   const ask = asks;
   let accounts: TabAccounts | undefined;
+  let failed: SwitchRefused | undefined;
   try {
     accounts = await askAccounts(id);
   } catch (error) {
     console.error('Lo couldn’t list a tab’s accounts:', error);
     accounts = accountsOf.get(id);
+    failed = unlistedWords(saidBy(error));
   }
   // Another was asked for, or the reader went on to another tab.
-  if (!accounts || ask !== asks || !opener.isConnected) return;
+  if (ask !== asks || !opener.isConnected) return;
+  if (!accounts) {
+    if (failed) sayFailed(id, failed, () => openAgain(id));
+    return;
+  }
   refusals.set(id, undefined);
   menus.set(id, { rows: rowsOf(accounts), opener, keyed, from });
 }
@@ -131,6 +142,17 @@ export function notePress(event: { detail: number }): void {
 /** Opens tab `id`'s menu under `opener`, for a command: by a key, unless the pointer presses for it. */
 export function askedFor(id: string, opener: Element): void {
   void openAccounts(id, opener, !pointed);
+}
+
+/**
+ * Opens tab `id`'s menu from its button, as "Try again" does where it couldn't open: once focus has
+ * gone back from that to where it was, which is where it goes as the menu closes.
+ */
+export function openAgain(id: string): void {
+  queueMicrotask(() => {
+    const opener = accountsOpener(id);
+    if (opener) askedFor(id, opener);
+  });
 }
 
 /** Closes tab `id`'s menu. */
@@ -257,21 +279,17 @@ async function heardOf(key: string, login: string): Promise<void> {
 }
 
 /**
- * Says why tab `id`'s repository, `repo`, couldn't be switched: under the tab's button while that's
- * on screen, else in a toast.
+ * Says why tab `id`'s repository couldn't be switched, or its menu couldn't open: under the tab's
+ * button while that's on screen, else in a toast, whose "Try again" does `again`.
  */
-function sayRefused(
-  id: string,
-  repo: { owner: string; repo: string },
-  refused: SwitchRefused,
-): void {
+function sayFailed(id: string, refused: SwitchRefused, again: () => void): void {
   if (activeOf(tabsStore.getState())?.id === id && accountsOpener(id)) {
     refusals.set(id, refused);
     return;
   }
   const { title, reason = '', details, action } = refused;
   const run = () => {
-    if (action?.kind === 'again') switchBack(repo, refused.login);
+    if (action?.kind === 'again') again();
     else if (action) fixAccount(action);
   };
   notify(title, reason, { details, action: action && { label: action.label, onClick: run } });
@@ -280,7 +298,7 @@ function sayRefused(
 /**
  * Has tab `id`'s repository, `repo`, act as `login` in every tab of it, as main makes it so. What
  * stays with the account it had is said in a toast, with the way back; why it couldn't be, as
- * {@link sayRefused} says it.
+ * {@link sayFailed} says it.
  */
 export async function switchTo(
   id: string,
@@ -292,10 +310,11 @@ export async function switchTo(
   refusals.set(id, undefined);
   leaving.delete(key);
   switchesStore.setState(new Map(switchesStore.getState()).set(key, login), true);
+  const again = () => switchBack(repo, login);
   try {
     const came = await main().switchAccount({ id, login });
     if (came.kind !== 'switched') {
-      sayRefused(id, repo, refusedWords(login, came));
+      sayFailed(id, refusedWords(login, came), again);
       return;
     }
     await heardOf(key, login);
@@ -311,7 +330,7 @@ export async function switchTo(
       );
     }
   } catch (error) {
-    sayRefused(id, repo, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));
+    sayFailed(id, refusedWords(login, { kind: 'unasked', said: saidBy(error) }), again);
   } finally {
     leaving.delete(key);
     const now = new Map(switchesStore.getState());

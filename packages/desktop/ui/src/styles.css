@@ -830,7 +830,8 @@
   &[data-gave-up~='drop5'] [data-gives='drop5'][data-heard],
   &[data-gave-up~='drop6'] [data-gives='drop6'][data-heard],
   &[data-gave-up~='drop7'] [data-gives='drop7'][data-heard],
-  &[data-gave-up~='detail'] [data-gives='detail'][data-heard] {
+  &[data-gave-up~='detail'] [data-gives='detail'][data-heard],
+  &[data-gave-up~='closed'] [data-gives='closed'][data-heard] {
     position: absolute;
     width: 1px;
     min-width: 0;
@@ -1012,7 +1013,8 @@
    queued, when it should merge, and its end. The state takes a list's column of people, the times a
    list's column of times, and the end its `⋯`, or what's at work in its place, "Turning off…"
    beside its spinner at the widest, so a row never wraps or clips and nothing moves as it comes
-   and goes. */
+   and goes. Under 45rem, as in a window 720px wide, the state and the times keep to what they say,
+   and the pull request has the rest. The table is the container (`@container`). */
 @utility queue-columns {
   display: grid;
   grid-template-columns:
@@ -1020,6 +1022,12 @@
     var(--lo-list-when-w) var(--lo-list-when-w) calc(var(--lo-sp-64) + var(--lo-sp-32));
   align-items: center;
   gap: var(--lo-sp-12);
+  @container (width < 45rem) {
+    grid-template-columns:
+      calc(var(--lo-sp-40) + var(--lo-sp-4)) minmax(0, 1fr) calc(var(--lo-sp-64) + var(--lo-sp-48))
+      var(--lo-sp-64) calc(var(--lo-sp-64) + var(--lo-sp-24))
+      calc(var(--lo-sp-64) + var(--lo-sp-32));
+  }
 }
 
 /* A peek: its answers beside its code, with a head and a foot across both. A single answer has no
@@ -1556,7 +1564,7 @@
   width: 55%;
 }
 @utility stack-meta-wait {
-  height: var(--lo-sp-20);
+  height: var(--lo-sp-16);
 }
 @utility stack-meta-bar-wait {
   width: 30%;
