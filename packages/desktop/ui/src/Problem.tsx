@@ -23,6 +23,11 @@ export interface ProblemAction {
   busy?: boolean | undefined;
   /** What the button says while busy: "Trying again…". */
   working?: string | undefined;
+  /**
+   * Why it can't be done now, in a few words: "Offline". The button is then dimmed, as a `Button`
+   * with a hint is. Pass `null` while it can, for an action that can't at times.
+   */
+  refused?: string | null | undefined;
   /** The button, for what gives it focus, as details that open on the one thing to do. */
   ref?: Ref<HTMLButtonElement> | undefined;
 }
@@ -130,6 +135,8 @@ export function Problem({
       ref={each.ref}
       busy={each.busy}
       working={each.working}
+      disabled={typeof each.refused === 'string'}
+      hint={each.refused}
       onClick={each.onClick}
     >
       {each.label}

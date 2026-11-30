@@ -89,11 +89,6 @@ export interface StoreTerm {
   from: Origin;
   /** When, as an RFC 3339 time in UTC: `2026-11-27T10:30:00Z`. */
   at: string;
-  /**
-   * Who locked it, and when, as earlier versions had it. It means nothing to the workflow, whose
-   * next write leaves it out.
-   */
-  locked?: Lock;
   /** The changes merged pull requests suggested, newest first. */
   suggestions: Suggestion[];
   /** Its earlier definitions, newest first: the last {@link STORE_LIMITS.changes}. */
@@ -110,11 +105,6 @@ export type Account = { login: string } | { name: string };
 
 /** A pull request's number, or `lo`. */
 export type Origin = number | 'lo';
-
-export interface Lock {
-  by: Account;
-  at: string;
-}
 
 /**
  * A term a person added that waits for a pull request to merge: what the store will hold then, but
@@ -470,10 +460,10 @@ const DEFINED = ['term', 'definition', 'aliases', 'written', 'by', 'at'] as cons
 function termOf(value: unknown, at: string): StoreTerm {
   const entry = object(value, at, at);
   only(entry, [...DEFINED, 'from', 'locked', 'suggestions', 'changes'], at);
+  if (Object.hasOwn(entry, 'locked')) lock(entry['locked'], `${at}.locked`);
   return {
     ...definedOf(entry, at),
     from: origin(field(entry, 'from', at), `${at}.from`),
-    ...(Object.hasOwn(entry, 'locked') ? { locked: lock(entry['locked'], `${at}.locked`) } : {}),
     suggestions: list(entry, 'suggestions', at, STORE_LIMITS.suggestions, suggestion),
     changes: list(entry, 'changes', at, STORE_LIMITS.changes, change),
   };
@@ -508,13 +498,12 @@ function definedOf(entry: Fields, at: string): Pick<StoreTerm, (typeof DEFINED)[
   };
 }
 
-function lock(value: unknown, at: string): Lock {
+/** Who locked a term, and when, as earlier versions had it: read, and left out of the store. */
+function lock(value: unknown, at: string): void {
   const locked = object(value, at, at);
   only(locked, ['by', 'at'], at);
-  return {
-    by: account(field(locked, 'by', at), `${at}.by`),
-    at: time(field(locked, 'at', at), `${at}.at`),
-  };
+  account(field(locked, 'by', at), `${at}.by`);
+  time(field(locked, 'at', at), `${at}.at`);
 }
 
 function suggestion(value: unknown, at: string): Suggestion {

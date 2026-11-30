@@ -59,7 +59,7 @@ import { DefinitionsLine, useOverviewTerms } from './Glossary.tsx';
 import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
-import { repoOf, useFolds } from './sections.ts';
+import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
 import { labelOf, staleAgainst } from './stale.ts';
@@ -483,7 +483,7 @@ export function Shown({
     return afterHold(openings.get(tab.id).since ?? Date.now(), () => first.open());
   }, [first, tab.id]);
   // What each term shows with the repo's definitions.
-  const definitions = useDefinitions(tab, stack ? 'stack' : 'pull');
+  const definitions = useDefinitions(tab, standing);
   const terms = useOverviewTerms(tab.id, repoOf(tab), definitions);
   // Seen once it's drawn and the middle view on screen, as `first.seen` says, but as it renders,
   // so its place on the page is held from the frame that shows it. Drawn behind another view, it's
@@ -512,7 +512,10 @@ export function Shown({
             <>
               <Byline tab={tab} commit={commit} described={header.commit} stack={stack} />
               {!stack && <StackNotice tab={tab} named={header.stack} />}
-              <DefinitionsLine tab={tab} definitions={definitions} stack={stack} />
+              <DefinitionsLine
+                definitions={definitions}
+                section={glossaryBlock(parsed.tree) !== undefined}
+              />
             </>
           }
           banner={

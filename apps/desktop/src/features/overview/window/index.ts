@@ -42,7 +42,6 @@ import { leaveChanges } from './changes.ts';
 import { leaveEdit, termDraftsIn } from './edit.ts';
 import { leaveDelete } from './remove.ts';
 import { EditTermDialog } from './EditTerm.tsx';
-import { UnlockTermDialog } from './UnlockTerm.tsx';
 import { blockCode } from './copying.ts';
 import { OVERVIEW_VIEW } from './labels.ts';
 import { main, tabs } from './main.ts';
@@ -554,12 +553,6 @@ export default {
       id: 'overview.deleteTerm',
       order: 51,
       render: () => createElement(DeleteTermDialog),
-      present: overviews,
-    }),
-    defineView(dialogs, {
-      id: 'overview.unlockTerm',
-      order: 55,
-      render: () => createElement(UnlockTermDialog),
       present: overviews,
     }),
     // A repo's glossary is drawn in its tab, and in no other. With overviews off, it says so.

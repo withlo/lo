@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-// Lock term, Unlock term, Accept suggestion and Dismiss suggestion in the window: what each sends,
-// with what the reader saw it change, at work until the definitions show it, every change to the
-// term refused meanwhile with its verb; Unlock term asking first where it dismisses suggestions; a
-// suggestion's own, or the oldest; and what failed, in the term's row where it's on screen,
-// else in a toast, with "Check again" where GitHub's answer was lost, until it no longer applies;
-// Accept over a definition edited since, a conflict. In a glossary's tab, as on an overview's row.
+// Accept suggestion and Dismiss suggestion in the window: what each sends, with what the reader saw
+// it change, at work until the definitions show it, every change to the term refused meanwhile with
+// its verb; a suggestion's own, of two from one pull request too, or the oldest; and what failed,
+// in the term's row where it's on screen, else in a toast, with "Check again" where GitHub's answer
+// was lost, until it no longer applies; Accept over a definition edited since, a conflict. In a
+// glossary's tab, as on an overview's row.
 
 import { IGNORED_ATTRIBUTE } from '@lo/ui/overview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -16,21 +17,15 @@ import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
 import type { EditOutcome, TermChange, TermNow } from '../contract.ts';
 import {
-  cancelUnlock,
   changeFailure,
   changeFailures,
   changeWith,
-  confirmUnlock,
   DEFINITION_EDITED,
   leaveChanges,
-  lockReady,
-  NEW_SUGGESTIONS,
   runChange,
   SUGGESTION_GONE,
   suggestionReady,
   TERM_DELETED,
-  unlockAsking,
-  unlockLabel,
 } from './changes.ts';
 import { editRefusal } from './edit.ts';
 import { storeStates, terms } from './terms.ts';
@@ -54,7 +49,6 @@ const OTHER: PullTab = { id: 't2', kind: 'pull', owner: 'rozed-dev', repo: 'othe
 const said = vi.hoisted(() => ({
   pull: undefined as unknown,
   tab: undefined as unknown,
-  open: [] as { id: string }[],
   notes: [] as unknown[][],
   /** What each toast's action runs, in the order they showed. */
   actions: [] as (() => void)[],
@@ -63,7 +57,6 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
   activeTab: () => said.tab,
-  tabHolding: (id: string) => said.open.find((tab) => tab.id === id),
 }));
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
   ...(await original<typeof Notices>()),
@@ -85,10 +78,14 @@ function offered(from: number, at: string) {
 }
 
 /**
- * Bucket, locked or not, with suggestions from #70, the newer, and #64, defined `definition`, in
- * the definitions of tab `tab`.
+ * Bucket, defined `definition`, with `suggestions`, newest first, in the definitions of tab `tab`:
+ * from #70 and #64 unless it says.
  */
-function given(locked: boolean, suggestions = locked, definition = OURS, tab = TAB.id): void {
+function given(
+  suggestions: readonly ReturnType<typeof offered>[] = OFFERED,
+  definition = OURS,
+  tab = TAB.id,
+): void {
   const read = readTerms(
     new TextEncoder().encode(
       JSON.stringify({
@@ -101,17 +98,7 @@ function given(locked: boolean, suggestions = locked, definition = OURS, tab = T
             by: { login: 'elle-kzn' },
             from: '#80',
             at: '2026-11-11T09:30:00Z',
-            ...(locked
-              ? { locked: { by: { login: 'elle-kzn' }, at: '2026-11-12T09:30:00Z' } }
-              : {}),
-            ...(suggestions
-              ? {
-                  suggestions: [
-                    offered(70, '2026-11-20T09:30:00Z'),
-                    offered(64, '2026-11-14T09:30:00Z'),
-                  ],
-                }
-              : {}),
+            ...(suggestions.length > 0 ? { suggestions } : {}),
           },
         },
       }),
@@ -125,6 +112,7 @@ function given(locked: boolean, suggestions = locked, definition = OURS, tab = T
       format: read.format,
       terms: new Map(read.terms.map((term) => [term.key, term])),
       names: new Map(read.names),
+      waiting: new Map(read.waiting),
     },
     saved: false,
     checkedAt: 1,
@@ -132,6 +120,11 @@ function given(locked: boolean, suggestions = locked, definition = OURS, tab = T
     readable: true,
   });
 }
+
+/** Bucket's suggestions, newest first, and how a change names each. */
+const OFFERED = [offered(70, '2026-11-20T09:30:00Z'), offered(64, '2026-11-14T09:30:00Z')];
+const NEWER = { from: 70, at: '2026-11-20T09:30:00Z' };
+const OLDER = { from: 64, at: '2026-11-14T09:30:00Z' };
 
 /** Bucket's definition as the reader saw it, and as someone else edited it meanwhile. */
 const OURS = 'The tokens a tenant has.';
@@ -146,10 +139,7 @@ const EDITED: TermNow = {
   by: { login: 'ravi-k' },
   from: 'lo',
   at: '2026-11-27T09:30:00Z',
-  suggestions: [
-    { from: 70, at: '2026-11-20T09:30:00Z' },
-    { from: 64, at: '2026-11-14T09:30:00Z' },
-  ],
+  suggestions: [NEWER, OLDER],
 };
 
 /**
@@ -188,7 +178,6 @@ beforeEach(() => {
   said.notes = [];
   said.actions = [];
   said.tab = TAB;
-  said.open = [TAB];
   said.pull = {
     id: TAB.id,
     acting: { kind: 'account', login: 'rozed-bot' },
@@ -222,7 +211,6 @@ afterEach(() => {
   document.body.replaceChildren();
   working.setState({ at: new Map() });
   changeFailures.setState({ at: new Map() });
-  unlockAsking.setState({ asking: undefined });
 });
 
 /** Lets what main answered land. */
@@ -233,129 +221,64 @@ async function landed(): Promise<void> {
 const BUCKET = { kind: 'term', term: 'bucket' } as const;
 const ROW = { kind: 'term', term: 'bucket', row: true } as const;
 
-describe('locking a term', () => {
-  it('is at work until the definitions show it, every change to the term refused meanwhile', async () => {
-    given(false);
-    expect(lockReady(BUCKET)).toBe(true);
-    runChange(BUCKET, 'lock');
-    expect(sent).toEqual([{ kind: 'lock' }]);
-    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Locking…');
-    expect(lockReady(BUCKET)).toBe('Locking…');
-    expect(editRefusal(TAB, 'bucket')).toBe('Locking…');
-    await landed();
-    // Saved, but not shown yet.
-    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Locking…');
-    given(true, false);
-    expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
-    expect(lockReady(BUCKET)).toBe(true);
-  });
-
-  it('is refused without push access, as Edit term is', () => {
-    given(false);
-    storeStates.set(TAB.id, { ...storeStates.get(TAB.id)!, push: false });
-    expect(lockReady(BUCKET)).toBe('Needs push access to rozed-dev/e2e');
-  });
-});
-
-describe('unlocking a term', () => {
-  it('unlocks one without suggestions at once, dismissing none', () => {
-    given(true, false);
-    expect(unlockLabel(BUCKET)).toBeUndefined();
-    runChange(BUCKET, 'unlock');
-    expect(sent).toEqual([{ kind: 'unlock', dismissing: [] }]);
-    expect(unlockAsking.getState().asking).toBeUndefined();
-  });
-
-  it('asks first on one with suggestions, and dismisses those it gave, or leaves it locked', () => {
-    given(true);
-    expect(unlockLabel(BUCKET)).toBe('Unlock term…');
-    runChange(BUCKET, 'unlock');
-    expect(sent).toEqual([]);
-    expect(unlockAsking.getState().asking).toMatchObject({ term: 'bucket' });
-    cancelUnlock();
-    expect(unlockAsking.getState().asking).toBeUndefined();
-    expect(sent).toEqual([]);
-    runChange(BUCKET, 'unlock');
-    confirmUnlock();
-    expect(sent).toEqual([
-      {
-        kind: 'unlock',
-        dismissing: [
-          { from: 70, at: '2026-11-20T09:30:00Z' },
-          { from: 64, at: '2026-11-14T09:30:00Z' },
-        ],
-      },
-    ]);
-    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Unlocking…');
-  });
-
-  it('says where suggestions came since, in the row, with Unlock term… to ask again', async () => {
-    given(true, false);
-    onScreen();
-    answer = () => Promise.resolve({ kind: 'changed', term: EDITED });
-    runChange(BUCKET, 'unlock');
-    await landed();
-    const failure = changeFailure(TAB.id, 'bucket');
-    expect(failure).toMatchObject({
-      title: 'Couldn’t unlock the term',
-      reason: NEW_SUGGESTIONS,
-      action: { label: 'Unlock term…' },
-    });
-    given(true);
-    failure?.action.run();
-    expect(unlockAsking.getState().asking?.dismissing).toHaveLength(2);
-  });
-
-  it('asks again from a toast in the tab it failed in, whichever is on screen, and not once that tab has closed', async () => {
-    given(true, false);
-    answer = () => Promise.resolve({ kind: 'changed', term: EDITED });
-    runChange(BUCKET, 'unlock');
-    await landed();
-    given(true);
-    const [again = () => {}] = said.actions;
-    // Another repo's tab on screen, its definitions with a locked term of the same key.
-    said.tab = OTHER;
-    said.open = [TAB, OTHER];
-    given(true, true, OURS, OTHER.id);
-    again();
-    expect(unlockAsking.getState().asking).toMatchObject({ tab: TAB.id, key: 'bucket' });
-    cancelUnlock();
-    said.open = [OTHER];
-    again();
-    expect(unlockAsking.getState().asking).toBeUndefined();
-    expect(sent).toEqual([{ kind: 'unlock', dismissing: [] }]);
-  });
-});
-
 describe('a suggestion', () => {
   it('is accepted or dismissed by its own button, or `a` and `x` take the oldest, on a row', async () => {
-    given(true);
+    given();
     expect(suggestionReady(BUCKET)).toBe('');
     expect(suggestionReady(ROW)).toBe(true);
     runChange(ROW, 'accept');
     await landed();
-    given(true, false);
-    runChange({ ...ROW, suggestion: 70 }, 'dismiss');
-    expect(sent).toEqual([
-      { kind: 'accept', suggestion: { from: 64, at: '2026-11-14T09:30:00Z' }, base: OURS },
-    ]);
-    given(true);
-    runChange({ ...ROW, suggestion: 70 }, 'dismiss');
-    expect(sent.at(-1)).toEqual({
-      kind: 'dismiss',
-      suggestion: { from: 70, at: '2026-11-20T09:30:00Z' },
-    });
-    expect(workingOn(TAB.id, 'bucket')).toMatchObject({ kind: 'dismiss', from: 70 });
-    await landed();
-    given(true, false);
+    given([]);
     expect(suggestionReady(ROW)).toBe('');
+    runChange({ ...ROW, suggestion: NEWER }, 'dismiss');
+    expect(sent).toEqual([{ kind: 'accept', suggestion: OLDER, base: OURS }]);
+    given();
+    runChange({ ...ROW, suggestion: NEWER }, 'dismiss');
+    expect(sent.at(-1)).toEqual({ kind: 'dismiss', suggestion: NEWER });
+    expect(workingOn(TAB.id, 'bucket')).toMatchObject({ kind: 'dismiss', suggestion: NEWER });
+    await landed();
+    given([]);
+    expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
+  });
+
+  it('is the one its button names, of two from one pull request', async () => {
+    const earlier = { from: 70, at: '2026-11-18T09:30:00Z' };
+    given([offered(70, NEWER.at), offered(70, earlier.at)]);
+    runChange({ ...ROW, suggestion: earlier }, 'accept');
+    expect(sent).toEqual([{ kind: 'accept', suggestion: earlier, base: OURS }]);
+    await landed();
+    // Until the definitions show it: the other going isn't it.
+    given([offered(70, earlier.at)]);
+    expect(workingOn(TAB.id, 'bucket')).toMatchObject({ suggestion: earlier });
+    given([offered(70, NEWER.at)]);
+    expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
+  });
+
+  it('is at work until the definitions show it, every change to the term refused meanwhile', async () => {
+    given();
+    runChange(ROW, 'dismiss');
+    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Dismissing…');
+    expect(suggestionReady(ROW)).toBe('Dismissing…');
+    expect(editRefusal(TAB, 'bucket')).toBe('Dismissing…');
+    await landed();
+    // Saved, but not shown yet.
+    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Dismissing…');
+    given([offered(70, NEWER.at)]);
+    expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
+    expect(suggestionReady(ROW)).toBe(true);
+  });
+
+  it('is refused without push access, as Edit term is', () => {
+    given();
+    storeStates.set(TAB.id, { ...storeStates.get(TAB.id)!, push: false });
+    expect(suggestionReady(ROW)).toBe('Needs push access to rozed-dev/e2e');
   });
 
   it('accepted over a definition edited since is a conflict in the row, which accepts over theirs', async () => {
-    given(true);
+    given();
     onScreen();
     answer = () => Promise.resolve({ kind: 'changed', term: EDITED });
-    runChange({ ...ROW, suggestion: 70 }, 'accept');
+    runChange({ ...ROW, suggestion: NEWER }, 'accept');
     await landed();
     const failure = changeFailure(TAB.id, 'bucket');
     expect(failure).toMatchObject({
@@ -364,34 +287,34 @@ describe('a suggestion', () => {
       action: { label: 'Accept suggestion' },
     });
     // The definitions read again show theirs: it still applies.
-    given(true, true, THEIRS);
+    given(OFFERED, THEIRS);
     expect(changeFailure(TAB.id, 'bucket')).toBe(failure);
     answer = () => Promise.resolve({ kind: 'saved' });
     failure?.action.run();
     expect(sent.at(-1)).toEqual({
       kind: 'accept',
-      suggestion: { from: 70, at: '2026-11-20T09:30:00Z' },
+      suggestion: NEWER,
       base: THEIRS,
     });
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
   });
 
   it('gone since is said in a toast, with nothing to try again, even with the definition edited too', async () => {
-    given(true);
+    given();
     onScreen();
-    const gone = { ...EDITED, suggestions: [{ from: 64, at: '2026-11-14T09:30:00Z' }] };
+    const gone = { ...EDITED, suggestions: [OLDER] };
     answer = () => Promise.resolve({ kind: 'changed', term: gone });
-    runChange({ ...ROW, suggestion: 70 }, 'accept');
+    runChange({ ...ROW, suggestion: NEWER }, 'accept');
     await landed();
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
     expect(said.notes).toEqual([['Couldn’t accept the suggestion', SUGGESTION_GONE]]);
   });
 
   it('dismissed since is said in a toast too', async () => {
-    given(true);
+    given();
     onScreen();
     answer = () => Promise.resolve({ kind: 'changed', term: { ...EDITED, definition: OURS } });
-    runChange({ ...ROW, suggestion: 70 }, 'dismiss');
+    runChange({ ...ROW, suggestion: NEWER }, 'dismiss');
     await landed();
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
     expect(said.notes).toEqual([['Couldn’t dismiss the suggestion', SUGGESTION_GONE]]);
@@ -400,19 +323,19 @@ describe('a suggestion', () => {
 
 describe('a change that failed', () => {
   it('says so in a toast where the row isn’t on screen, with Try again, but not where the term went', async () => {
-    given(false);
+    given();
     answer = () => Promise.resolve({ kind: 'changed', term: null });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     expect(workingOn(TAB.id, 'bucket')).toBeUndefined();
     answer = () =>
       Promise.resolve({ kind: 'failed', cause: { kind: 'offline' }, details: 'fetch failed' });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     expect(said.notes).toEqual([
-      ['Couldn’t lock the term', TERM_DELETED],
+      ['Couldn’t dismiss the suggestion', TERM_DELETED],
       [
-        'Couldn’t lock the term',
+        'Couldn’t dismiss the suggestion',
         expect.any(String),
         { details: 'fetch failed', action: { label: 'Try again', onClick: expect.any(Function) } },
       ],
@@ -420,14 +343,14 @@ describe('a change that failed', () => {
   });
 
   it('says so in the row where it’s on screen, and a lost answer is checked, sending nothing', async () => {
-    given(false);
+    given();
     onScreen();
     answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     const failure = changeFailure(TAB.id, 'bucket');
     expect(failure).toMatchObject({
-      title: 'Lock not confirmed',
+      title: 'Dismiss not confirmed',
       reason: 'GitHub didn’t respond.',
       action: { label: 'Check again' },
     });
@@ -439,8 +362,8 @@ describe('a change that failed', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('goes from the row once it no longer applies: the term locked meanwhile', async () => {
-    given(false);
+  it('goes from the row once it no longer applies: the suggestion dismissed meanwhile', async () => {
+    given();
     onScreen();
     answer = () =>
       Promise.resolve({
@@ -448,18 +371,18 @@ describe('a change that failed', () => {
         why: 'push',
         details: null,
       } as const satisfies EditOutcome);
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     expect(changeFailure(TAB.id, 'bucket')).toBeDefined();
     // Read again as it was, it still applies.
-    given(false);
+    given();
     expect(changeFailure(TAB.id, 'bucket')).toBeDefined();
-    given(true, false);
+    given([]);
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
   });
 
   it('says so in a toast where the term’s row is in the Ignored group, which draws no failure', async () => {
-    given(false);
+    given();
     onScreen({ ignored: true });
     answer = () =>
       Promise.resolve({
@@ -467,28 +390,44 @@ describe('a change that failed', () => {
         why: 'push',
         details: null,
       } as const satisfies EditOutcome);
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
     expect(said.notes).toEqual([
       [
-        'Couldn’t lock the term',
+        'Couldn’t dismiss the suggestion',
         'rozed-bot doesn’t have push access to rozed-dev/e2e.',
         expect.objectContaining({ action: expect.objectContaining({ label: 'Try again' }) }),
       ],
     ]);
   });
 
+  it('tries again from a toast in the tab it failed in, whichever is on screen', async () => {
+    given();
+    answer = () =>
+      Promise.resolve({ kind: 'failed', cause: { kind: 'offline' }, details: 'fetch failed' });
+    runChange(ROW, 'dismiss');
+    await landed();
+    const [again = () => {}] = said.actions;
+    // Another repo's tab on screen, its definitions with a term of the same key.
+    said.tab = OTHER;
+    given(OFFERED, OURS, OTHER.id);
+    again();
+    expect(workingOn(TAB.id, 'bucket')).toMatchObject({ suggestion: OLDER });
+    expect(workingOn(OTHER.id, 'bucket')).toBeUndefined();
+    await landed();
+  });
+
   it('checks again only while nothing else is at work on the term', async () => {
-    given(false);
+    given();
     onScreen();
     answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     const failure = changeFailure(TAB.id, 'bucket');
     answer = () => new Promise(() => {});
-    runChange(BUCKET, 'lock');
-    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Locking…');
+    runChange(ROW, 'dismiss');
+    expect(workingOn(TAB.id, 'bucket')?.verb).toBe('Dismissing…');
     failure?.action.run();
     await landed();
     expect(checked).toEqual([]);
@@ -496,35 +435,54 @@ describe('a change that failed', () => {
 });
 
 describe('as its repository is switched to another account', () => {
-  it('goes from the tab’s rows, and closes what Unlock term… asks, in that tab alone', async () => {
-    given(false);
+  it('goes from the tab’s rows, in that tab alone', async () => {
+    given();
     onScreen();
     answer = () => Promise.resolve({ kind: 'refused', why: 'push', details: null });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     leaveChanges(OTHER.id);
     expect(changeFailure(TAB.id, 'bucket')).toBeDefined();
     leaveChanges(TAB.id);
     expect(changeFailure(TAB.id, 'bucket')).toBeUndefined();
-    given(true);
-    runChange(BUCKET, 'unlock');
-    leaveChanges(OTHER.id);
-    expect(unlockAsking.getState().asking).toBeDefined();
-    leaveChanges(TAB.id);
-    expect(unlockAsking.getState().asking).toBeUndefined();
+  });
+
+  it('sends as the account the tab drew, or not at all', async () => {
+    given();
+    onScreen();
+    const asked: string[] = [];
+    release();
+    release = changeWith({
+      change: ({ as }) => {
+        asked.push(as);
+        return Promise.reject(new IpcError('account', 'The tab acts as another account now.'));
+      },
+      check: () => Promise.resolve({ kind: 'saved' }),
+    });
+    runChange(ROW, 'dismiss');
+    // Switched as the change is on its way: it names the account it was drawn as.
+    said.pull = {
+      id: TAB.id,
+      acting: { kind: 'account', login: 'elle-kzn' },
+    } satisfies Pick<PullView, 'id' | 'acting'>;
+    await landed();
+    expect(asked).toEqual(['rozed-bot']);
+    // It failed as the account it was asked as, whose rows are no longer on screen.
+    expect(changeFailures.getState().at.size).toBe(0);
+    expect(said.notes.map(([title]) => title)).toEqual(['Couldn’t dismiss the suggestion']);
   });
 
   it('says what it checked for the account it had in a toast, never in the rows of the new one', async () => {
-    given(false);
+    given();
     onScreen();
     said.tab = GLOSSARY;
     answer = () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null });
-    runChange(BUCKET, 'lock');
+    runChange(ROW, 'dismiss');
     await landed();
     const failure = changeFailure(TAB.id, 'bucket');
     release();
     release = changeWith({
-      change: () => answer({ kind: 'lock' }),
+      change: ({ change }) => answer(change),
       check: () => Promise.resolve({ kind: 'unconfirmed', commit: 'c'.repeat(40), details: null }),
     });
     failure?.action.run();
@@ -532,7 +490,7 @@ describe('as its repository is switched to another account', () => {
     leaveChanges(TAB.id);
     await landed();
     expect(changeFailures.getState().at.size).toBe(0);
-    expect(said.notes.map(([title]) => title)).toEqual(['Lock not confirmed']);
+    expect(said.notes.map(([title]) => title)).toEqual(['Dismiss not confirmed']);
   });
 });
 
@@ -541,9 +499,8 @@ describe('in a glossary’s tab', () => {
     said.tab = GLOSSARY;
     // Whoever a pull request's tab acts as, the glossary's tab acts as its own account.
     said.pull = undefined;
-    given(true);
+    given();
     onScreen({ glossary: true });
-    expect(lockReady(BUCKET)).toBe(true);
     expect(suggestionReady(ROW)).toBe(true);
     answer = () =>
       Promise.resolve({
@@ -552,9 +509,7 @@ describe('in a glossary’s tab', () => {
         details: null,
       } as const satisfies EditOutcome);
     runChange(ROW, 'dismiss');
-    expect(sent).toEqual([
-      { kind: 'dismiss', suggestion: { from: 64, at: '2026-11-14T09:30:00Z' } },
-    ]);
+    expect(sent).toEqual([{ kind: 'dismiss', suggestion: OLDER }]);
     expect(editRefusal(GLOSSARY, 'bucket')).toBe('Dismissing…');
     await landed();
     expect(changeFailure(TAB.id, 'bucket')).toMatchObject({

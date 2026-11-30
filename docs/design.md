@@ -607,7 +607,7 @@ describes) and these blocks:
 
 | Block          | The agent writes                                                              | Lo shows                                                         |
 | -------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Term           | A term, defined once in the glossary                                          | A hover definition on every use                                  |
+| Term           | A term, defined in the glossary or in the repo's definitions                  | A hover definition on every use                                  |
 | Code           | A file and a line range                                                       | The real code at that commit, as a diff, with its review threads |
 | Figure         | An SVG or image file, with parts optionally linked to code, terms or sections | The figure, sanitized, with clickable parts                      |
 | Walkthrough    | Ordered steps, each with text and a code range                                | A stepper with a code view that follows                          |
@@ -635,6 +635,29 @@ With no customization, an overview has five parts:
 5. **Glossary.** Every defined term.
 
 A repo's or a user's instructions can drop, add or reorder everything except the tl;dr.
+
+### Terms in an overview
+
+- **Whose definition.** The repo's, for every term its definitions hold, by any of the names they
+  give it. Else the overview's own, and while Lo has none or can't read them, that for every term.
+- **What's underlined.** The terms the overview links to, and those Lo finds in its text as it's
+  drawn: the repo's, and those that wait for the PR. Lo looks for whole words, in any case, by a
+  term or its other forms, the longest first, and underlines the first mention in each section, but
+  not where the overview links the term. It doesn't look in code, links, headings, figures or a
+  table's head. Both look the same, and `⏎` goes to the term's row in the overview's glossary, or
+  with none there, in the repo's. Nothing Lo finds is stored.
+- **Terms that wait for a PR.** Someone can add a term from a PR, to join the repo's definitions as
+  it merges. Until then everyone who reads the PR in Lo sees it: underlined, and with the glossary's
+  terms, under the tag "Joins at merge". It wins over the overview's own definition of the term. In
+  a stack, the layer on screen's show. A closed PR shows none, and nothing waits on a merged one.
+  Where the workflow didn't move them as the PR merged, the line at the overview's top counts those
+  that haven't joined yet.
+- **Suggestions.** A term the overview marks changed shows the overview's definition, tagged
+  "Suggestion", over the repo's. So does one that waits for the PR, once the repo has it with
+  another definition. On an open PR it's while the two differ; on a merged one, while the repo's
+  definitions still hold the suggestion. A stack's overview suggests nothing. Any term can have
+  suggestions, and whoever can push accepts or dismisses each.
+- **Ignored terms** (`overview.ignored`) are plain text, in the text and in the glossary.
 
 ### Links between the overview and the code
 

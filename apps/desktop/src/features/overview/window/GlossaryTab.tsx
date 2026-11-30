@@ -1,11 +1,11 @@
-// A repo's glossary's tab, a `Page`: its head, with the repo, how many terms its definitions hold
-// and how many are locked, how many suggestions there are, which goes to the next term with one,
-// whether GitHub can't be reached, the account, and the field, which filters the terms as it's typed;
-// under it, a row for each term by name, which expands as an overview's Glossary section's do, and
-// those the reader ignores in the Ignored group at the end; and a status bar of its own, with when
-// the definitions were last checked, why the last check failed where it did, and a hint for each of
-// the list's keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard
-// is on is its active descendant, ringed, with its key chips. While the definitions are first read,
+// A repo's glossary's tab, a `Page`: its head, with the repo, how many terms its definitions hold,
+// how many suggestions there are, which goes to the next term with one, whether GitHub can't be
+// reached, the account, and the field, which filters the terms as it's typed; under it, a row for
+// each term by name, which expands as an overview's Glossary section's do, and those the reader
+// ignores in the Ignored group at the end; and a status bar of its own, with when the definitions
+// were last checked, why the last check failed where it did, and a hint for each of the list's
+// keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard is on is
+// its active descendant, ringed, with its key chips. While the definitions are first read,
 // skeletons of the facts and the rows; with none, an empty state; where they can't be used, why.
 
 import {
@@ -87,7 +87,7 @@ import { useIgnoredKeys } from './ignored.ts';
 import { problemReason, storeReason } from './says.ts';
 import { readAction } from './States.tsx';
 import { repoOf } from './sections.ts';
-import { expandedRows } from './termRows.ts';
+import { expandedRows } from './expanded.ts';
 import {
   catchUpTerms,
   checkTermsAgain,
@@ -123,10 +123,7 @@ function counted(count: number, one: string, many: string): string {
 /** What the glossary is of: the repo, and, once its definitions are read, their counts. */
 function GlossaryFacts({ tab, list }: { tab: GlossaryTab; list: GlossaryList | undefined }) {
   const facts = [`${tab.owner}/${tab.repo}`];
-  if (list) {
-    facts.push(counted(list.count, 'term', 'terms'));
-    if (list.locked > 0) facts.push(`${list.locked.toLocaleString('en-US')} locked`);
-  }
+  if (list) facts.push(counted(list.count, 'term', 'terms'));
   return (
     <div className="flex flex-wrap gap-x-12">
       <span>{withoutBidi(facts.join(' · '))}</span>
@@ -343,7 +340,7 @@ const Row = memo(function Row({
   /** The time its details count from: 0 while it's collapsed and fine, when it shows none. */
   now: number;
   repository: RepoName | undefined;
-  /** A change to it at work: a lock, an unlock, or a suggestion accepted or dismissed. */
+  /** A change to it at work: a suggestion accepted or dismissed. */
   work: Working | undefined;
   /** What failed of a change to it, said under its definition. */
   failure: ChangeFailure | undefined;
@@ -375,6 +372,7 @@ const Row = memo(function Row({
       problem={
         !ignored && failure ? (
           <ChangeProblem
+            tab={tab.id}
             failure={failure}
             stored={term.stored}
             now={now}
@@ -656,7 +654,7 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
           <EmptyState
             icon="book-a"
             title="No glossary yet"
-            line="The overview workflow adds terms as pull requests merge."
+            line="Terms added from pull requests join it as they merge."
           />
         ) : failure ? (
           <Unreadable tab={tab} why={failure} />

@@ -1,7 +1,8 @@
 // Who a term's definition is by, wherever the term is drawn: its card, its row, a suggestion and an
 // earlier definition in its row. One line of small text after a 16 px avatar, in `lo-fg-muted`:
 // the account, whether a coding agent's overview wrote it or a person in Lo, the pull request it
-// came from, and when. "ravi-k · agent-written · #264 · 3 d ago".
+// came from, and when. "ravi-k · agent-written · #264 · 3 d ago". An overview's own definition says
+// that, alone.
 
 import { Avatar } from '../Avatar.tsx';
 import { Swap } from '../Collapse.tsx';
@@ -24,7 +25,8 @@ export type TermWritten = 'agent' | 'human';
 /** A term's byline once the store is read. */
 export interface TermBylineFacts {
   by: TermWriter;
-  written: TermWritten;
+  /** None for a term that waits for a merge, which only a person adds. */
+  written?: TermWritten | undefined;
   /**
    * The pull request whose overview it came from, "#264", a link that opens it. An edit in Lo
    * names none.
@@ -36,7 +38,9 @@ export interface TermBylineFacts {
 
 /** What a byline says: who and how, or that the store is still being read. */
 export type TermBylineShown =
-  | ({ reading?: false | undefined } & TermBylineFacts)
+  | ({ reading?: false | undefined; own?: false | undefined } & TermBylineFacts)
+  /** The overview's own definition, which no store holds: "Defined in this overview". */
+  | { reading?: false | undefined; own: true }
   /** The store is still being read: a skeleton in the byline's place, which it then Swaps over. */
   | { reading: true };
 
@@ -68,6 +72,13 @@ export function TermByline(props: TermBylineProps) {
       </Swap>
     );
   }
+  if (props.own === true) {
+    return (
+      <Swap id="own" className="text-fg-muted text-small">
+        Defined in this overview
+      </Swap>
+    );
+  }
   const { by, written, pull, when } = props;
   const named = 'name' in by;
   return (
@@ -94,7 +105,7 @@ export function TermByline(props: TermBylineProps) {
         ) : (
           <span className="font-semibold text-fg">{withoutBidi(by.login)}</span>
         )}
-        {` · ${WRITTEN[written]}`}
+        {written !== undefined && ` · ${WRITTEN[written]}`}
         {pull !== undefined && (
           <>
             {' · '}

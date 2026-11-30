@@ -1,7 +1,7 @@
 // A term as a glossary lists it, wherever one does: an overview's Glossary section and the repo's
-// glossary. Three columns: the term with its tags under it, its definition (and the one a Changed
-// term replaces), and the row's end controls, its `⋯` and the chevron that expands it. Expanded, the
-// definition's column goes on with who it's by, its lock, the other names it goes by, the
+// glossary. Three columns: the term with its tags under it, its definition (and the glossary's,
+// where it suggests another), and the row's end controls, its `⋯` and the chevron that expands it.
+// Expanded, the definition's column goes on with who it's by, the other names it goes by, the
 // suggestions waiting on it and its earlier definitions. In its own box under 420 px wide it's one
 // column: the term and its tags, the end controls on the term's line, then the definition.
 
@@ -21,23 +21,20 @@ import { Button } from '../Button.tsx';
 import { Collapse } from '../Collapse.tsx';
 import { runControl } from '../commands/control.ts';
 import { CommandButton } from '../CommandButton.tsx';
-import { CommitName, plainName } from '../CommitName.tsx';
 import { withoutBidi } from '../controls.ts';
 import { EmptyState } from '../EmptyState.tsx';
 import { handOffFocus, UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
 import { reveal } from '../reveal.ts';
-import { Tag } from '../Tag.tsx';
 import { Chevron } from './Chevron.tsx';
-import type { TermWriter } from './TermByline.tsx';
 import type { TermHint } from './TermCard.tsx';
-import { TermBefore, TermTags, type TermMarks } from './TermTags.tsx';
+import { TermStored, TermTags, type TermMarks } from './TermTags.tsx';
 
 /** How many of a term's earlier definitions show before "Show 12 more". */
 export const EARLIER_SHOWN = 5;
 
-/** A definition a merged pull request offered for a locked term. */
+/** A definition a merged pull request offered for a term. */
 export interface TermSuggestion {
   /** What tells it from the term's other suggestions. */
   key: string;
@@ -63,29 +60,20 @@ export interface TermEarlier {
   definition: ReactNode;
   /** Who it was by: a `TermByline`. */
   byline: ReactNode;
-  /**
-   * It's the term's definition in the glossary now, which leads its history where neither the
-   * row's definition nor its Before is it: after an "In the glossary" tag, and not muted as an
-   * earlier one is.
-   */
-  now?: boolean | undefined;
 }
 
-/** What a term's row holds expanded, from the store. */
+/** What a term's row holds expanded. */
 export interface TermDetails {
+  /** What's said first, of a term that waits: "Joins the glossary when #264 merges". */
+  note?: ReactNode;
   /** Who its definition is by: a `TermByline`. */
   byline?: ReactNode;
-  /**
-   * Who locked it, as a byline names them, and when, as Lo writes a time past: "Locked by elle-kzn ·
-   * 2 d ago".
-   */
-  locked?: { by: TermWriter; when: string } | undefined;
   /** The other names it goes by: "Also written as buckets, token bucket". */
   aliases?: readonly string[] | undefined;
-  /** What merged pull requests offered for it, a locked term: oldest first. */
+  /** What merged pull requests offered for it: oldest first. */
   suggestions?: readonly TermSuggestion[] | undefined;
-  /** Its earlier definitions, newest first. */
-  earlier: readonly TermEarlier[];
+  /** Its earlier definitions, newest first: none for a term the store doesn't hold, with no History. */
+  earlier?: readonly TermEarlier[] | undefined;
   /** The store keeps no more of its earlier definitions than these: "Earlier changes aren’t listed." */
   capped?: boolean | undefined;
 }
@@ -93,17 +81,17 @@ export interface TermDetails {
 export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'title'> {
   /** The term, as its definition names it: "bucket". */
   term: string;
-  /** Its tags, under it: New or Changed, Locked, and its suggestions. */
+  /** Its tags, under it: Suggestion or Joins at merge, and its suggestions. */
   marks?: TermMarks | undefined;
   /** Its definition, as the caller draws it: an overview's own may be several blocks. */
   definition: ReactNode;
-  /** On a Changed term, the definition it replaces, under the "Before" tag. */
-  before?: ReactNode;
+  /** On a Suggestion, the glossary's own definition, under the "In the glossary" tag. */
+  stored?: ReactNode;
   /** It has a menu, which its `⋯` opens under itself, as a right-click on the row does. */
   menu?: boolean | undefined;
   /**
-   * The command its chevron runs, Expand term and then Collapse term, on the term: on a term the
-   * store holds. Without it, no chevron, and the room it takes is kept.
+   * The command its chevron runs, Expand term and then Collapse term, on the term. Without it, no
+   * chevron, and the room it takes is kept.
    */
   expand?: Pick<TermHint, 'command' | 'target'> | undefined;
   /** It's expanded: what `details` holds shows under its definition. */
@@ -146,7 +134,7 @@ export function TermRow({
   term,
   marks,
   definition,
-  before,
+  stored,
   menu = false,
   expand,
   expanded = false,
@@ -188,9 +176,7 @@ export function TermRow({
   }, [open]);
   useSeen(failed, lead, said);
   const tags = <TermTags {...marks} />;
-  const tagged =
-    marks !== undefined &&
-    (marks.mark !== undefined || marks.locked === true || (marks.suggestions ?? 0) > 0);
+  const tagged = marks !== undefined && (marks.mark !== undefined || (marks.suggestions ?? 0) > 0);
   return (
     <div
       {...row}
@@ -239,7 +225,7 @@ export function TermRow({
             {/* What describes the term in the text: its definition, not what failed. */}
             <div id={definitionId}>
               {definition}
-              {before !== undefined && <TermBefore>{before}</TermBefore>}
+              {stored !== undefined && <TermStored>{stored}</TermStored>}
             </div>
             <Collapse open={failed}>
               {failed && (
@@ -354,15 +340,11 @@ function Details({
   details: TermDetails;
   box: Ref<HTMLDivElement>;
 }) {
-  const { byline, locked, aliases = [], suggestions = [], earlier, capped = false } = details;
+  const { note, byline, aliases = [], suggestions = [], earlier, capped = false } = details;
   return (
     <div ref={box} id={id} className="flex flex-col gap-8 pt-8">
+      {note !== undefined && <div className="text-fg-muted text-small">{note}</div>}
       {byline}
-      {locked !== undefined && (
-        <div className="text-fg-muted text-small">
-          Locked by <Locker by={locked.by} /> · <span className="lo-num">{locked.when}</span>
-        </div>
-      )}
       {aliases.length > 0 && (
         <div className="text-fg-muted text-small">
           Also written as {aliases.map((alias) => withoutBidi(alias)).join(', ')}
@@ -375,22 +357,8 @@ function Details({
           ))}
         </Part>
       )}
-      <Earlier earlier={earlier} capped={capped} />
+      {earlier !== undefined && <Earlier earlier={earlier} capped={capped} />}
     </div>
-  );
-}
-
-/**
- * Who locked a term, as a byline names them: a login, or the name a commit gives, which anyone can
- * write, quoted, cut short and "not verified".
- */
-function Locker({ by }: { by: TermWriter }) {
-  if ('login' in by) return withoutBidi(by.login);
-  if (plainName(withoutBidi(by.name)) === '') return 'not verified';
-  return (
-    <>
-      <CommitName name={by.name} /> · not verified
-    </>
   );
 }
 
@@ -509,14 +477,7 @@ function Earlier({ earlier, capped }: { earlier: readonly TermEarlier[]; capped:
               tabIndex={first ? -1 : undefined}
               className="flex min-w-0 flex-col gap-4 rounded-xs"
             >
-              <div className={`read-comment ${entry.now === true ? '' : 'text-fg-muted'}`}>
-                {entry.now === true && (
-                  <>
-                    <Tag>In the glossary</Tag>{' '}
-                  </>
-                )}
-                {entry.definition}
-              </div>
+              <div className="text-fg-muted read-comment">{entry.definition}</div>
               {entry.byline}
             </div>
           );

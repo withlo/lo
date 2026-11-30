@@ -237,14 +237,6 @@ export function withoutWaiting(store: Store, pr: number): Store {
   return { ...store, waiting };
 }
 
-/** `store` with no term locked, since a lock means nothing: itself, when none is. */
-export function withoutLocks(store: Store): Store {
-  if (![...store.terms.values()].some(({ locked }) => locked)) return store;
-  const terms = new Map<string, StoreTerm>();
-  for (const [key, { locked: _, ...term }] of store.terms) terms.set(key, term);
-  return { ...store, terms };
-}
-
 export function termOf(store: Store, key: string): StoreTerm {
   const term = store.terms.get(key);
   if (!term) throw new Error(`The store has no term ${JSON.stringify(key)}.`);
@@ -490,7 +482,6 @@ function termJson(term: StoreTerm, changes: number): Record<string, unknown> {
     by: accountJson(term.by),
     from: originJson(term.from),
     at: term.at,
-    ...(term.locked ? { locked: { by: accountJson(term.locked.by), at: term.locked.at } } : {}),
     ...(term.suggestions.length > 0
       ? {
           suggestions: term.suggestions.map((each) => ({

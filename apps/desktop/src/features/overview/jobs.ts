@@ -17,6 +17,7 @@ import type {
   StoreTerm,
   Suggestion,
   TreeEntry,
+  WaitingTerm as StoreWaiting,
 } from '@lo/artifact';
 import { z } from 'zod';
 
@@ -159,12 +160,22 @@ export interface StoredTerm extends Omit<StoreTerm, 'changes' | 'suggestions'>, 
   suggestions: (Suggestion & Drawn)[];
 }
 
+/** A term people added that waits for a pull request to merge, with its definition drawn. */
+export interface WaitingTerm extends StoreWaiting, Drawn {}
+
 /**
- * What reading `terms.json` gave: its format, its terms in the order it holds them, and each name
- * a term goes by, its own and its aliases', with its term's key; or why it can't be used.
+ * What reading `terms.json` gave: its format, its terms in the order it holds them, each name a
+ * term goes by, its own and its aliases', with its term's key, and the terms that wait for each
+ * pull request to merge, by its number, in the order the file holds them; or why it can't be used.
  */
 export type TermsRead =
-  | { ok: true; format: number; terms: StoredTerm[]; names: [name: string, key: string][] }
+  | {
+      ok: true;
+      format: number;
+      terms: StoredTerm[];
+      names: [name: string, key: string][];
+      waiting: [pr: number, terms: WaitingTerm[]][];
+    }
   | { ok: false; problem: StoreProblem };
 
 /** What `overview.edit` takes: `terms.json` as main read it, and the edit to make in it. */
@@ -193,10 +204,6 @@ export const changeInput = z.strictObject({
   bytes: byteArray(STORE_BYTES),
   key: z.string().min(1).max(TERM_TEXT),
   change: termChange,
-  /** The account it's by. */
-  login,
-  /** When, as an RFC 3339 time in UTC, to the second. */
-  at: z.string().max(40),
 });
 export type ChangeInput = z.output<typeof changeInput>;
 

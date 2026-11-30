@@ -1,40 +1,29 @@
 // A term's row in an overview's Glossary section, or the repo's glossary's tab, expanded or not:
-// which rows each tab has expanded, by their term's key, kept while the tab is open, across
-// revisions; whether Expand term can act on a row and Show history on a term in the text, or why
-// not; and Show history, which goes from a term in the text, or its card, to its row, expanding the
-// section and the row, and lands on it, the tab's history keeping where the reader was so `⌃o` comes
-// back.
+// whether Expand term can act on a row and Show history on a term in the text, or why not; and Show
+// history, which goes from a term in the text, or its card, to its row, expanding the section and
+// the row, and lands on it, the tab's history keeping where the reader was so `⌃o` comes back.
 
 import type { TermTarget } from '@lo/ui/commands';
 import { closeCards } from '@lo/ui/overview';
 import { flushSync } from 'react-dom';
 
-import { activeTab, tabState } from '../../tab/window/shared.ts';
-import { isOpen, type Definitions, type ShownTerm } from './definitions.ts';
+import { activeTab } from '../../tab/window/shared.ts';
+import type { ShownTerm } from './definitions.ts';
+import { expandedRows } from './expanded.ts';
 import { drawnIn, goToTermRow, hereIn } from './follow.ts';
+import { inGlossaryReady, showInGlossary } from './glossaries.ts';
 import { termHere, termsTab, type TermHere } from './here.ts';
-import {
-  GLOSSARY_READING,
-  joinsGlossary,
-  NO_GLOSSARY,
-  NOT_IN_GLOSSARY,
-  NOT_IN_THIS_GLOSSARY,
-  NOTHING_ON_TERM,
-  STORE_TITLE,
-} from './says.ts';
+import { GLOSSARY_READING, NO_GLOSSARY, NOTHING_ON_TERM, STORE_TITLE } from './says.ts';
 import { openGlossary } from './sections.ts';
-
-/** Each tab's terms whose rows are expanded, by the keys its overviews name them by. */
-export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
+import type { RepoTerms } from './terms.ts';
 
 /**
- * Whether the repo's glossary holds `term`, so its row has what it holds to show, or why not: it's
- * still being read, the repo has none or it can't be read, or it doesn't hold the term, which a term
- * an open pull request adds joins as it merges.
+ * Whether the repo's glossary holds `term`, so there's a history of it to show, or why not: it's
+ * still being read, the repo has none or it can't be read. One it doesn't hold has none: nothing to
+ * say.
  */
-export function heldBy(definitions: Definitions, term: ShownTerm): true | string {
+export function heldBy(terms: RepoTerms, term: ShownTerm): true | string {
   if (term.stored) return true;
-  const { terms, subject } = definitions;
   switch (terms.kind) {
     case 'reading':
       return GLOSSARY_READING;
@@ -43,12 +32,10 @@ export function heldBy(definitions: Definitions, term: ShownTerm): true | string
     case 'unreadable':
       return STORE_TITLE;
     case 'read':
-      return term.tag === 'new' && subject.kind === 'pull' && isOpen(subject.state)
-        ? joinsGlossary(subject.number)
-        : NOT_IN_GLOSSARY;
+      return '';
     default:
       terms satisfies never;
-      return NOT_IN_GLOSSARY;
+      return '';
   }
 }
 
@@ -64,16 +51,13 @@ export function expandReady(target: TermTarget): true | string {
 }
 
 /**
- * Whether the row of the term `here` expands, or why not: the repo's glossary holds it, and it's in
- * the list, not the Ignored group, where "Stop ignoring" takes the chevron's place and `⏎` opens
- * nothing. Every term a glossary's tab lists is the repo's glossary's.
+ * Whether the row of the term `here` expands, or why not: the repo's glossary has been read, or
+ * can't be, so what it is there is known, and it's in the list, not the Ignored group, where "Stop
+ * ignoring" takes the chevron's place and `⏎` opens nothing.
  */
-export function rowReady({
-  term,
-  definitions,
-}: Pick<TermHere, 'term' | 'definitions'>): true | string {
+export function rowReady({ term, terms }: Pick<TermHere, 'term' | 'terms'>): true | string {
   if (term.ignored) return NOTHING_ON_TERM;
-  return definitions ? heldBy(definitions, term) : true;
+  return terms.kind === 'reading' ? GLOSSARY_READING : true;
 }
 
 /** Whether a term's menu lists Expand term: on its row, in the list. */
@@ -105,23 +89,34 @@ export function turnExpanded(target: TermTarget, to?: boolean): void {
 
 /**
  * Whether Show history can act on `target`, a term in the overview's text or its card, or why not:
- * it goes to the term's row, which a term only the repo's glossary holds has none of here, and the
- * row shows its history only from the repo's glossary. Its row has Expand term instead, and a term
- * the reader ignores has no card or menu: nothing to say there.
+ * it goes to the term's row, in the overview's Glossary section, or with none there, in the repo's
+ * glossary's tab, and the row shows its history only from the repo's glossary. Its row has Expand
+ * term instead, and a term the reader ignores has no card or menu: nothing to say there.
  */
 export function historyReady(target: TermTarget): true | string {
   if (target.row === true) return '';
   const found = termHere(target.term);
   if (!found?.definitions || found.term.ignored || !drawnIn(found.tab.id)) return '';
-  if (found.term.own === undefined) return NOT_IN_THIS_GLOSSARY;
-  return heldBy(found.definitions, found.term);
+  const held = heldBy(found.terms, found.term);
+  return held === true && found.term.own === undefined ? inGlossaryReady(target) : held;
+}
+
+/**
+ * Whether a term's menu lists Show history: on a use of one the repo's glossary may hold, not its
+ * row, which has Expand term in its place.
+ */
+export function historyListed(target: TermTarget): boolean {
+  if (target.row === true) return false;
+  const found = termHere(target.term);
+  return found !== undefined && heldBy(found.terms, found.term) !== '';
 }
 
 /**
  * Shows the history of the term `target` names: its card closes, its row expands, and so does the
  * Glossary section if it's collapsed, and the row comes to the top of the screen, lands and takes
  * focus. Run from inside React's commit, as the palette runs a command as it closes, what it
- * expands is drawn only once that's done: it goes there then.
+ * expands is drawn only once that's done: it goes there then. With no row in the overview, it's
+ * shown in the repo's glossary's tab, as Show in glossary shows it.
  */
 export function showHistory(target: TermTarget): void {
   const tab = activeTab();
@@ -130,6 +125,10 @@ export function showHistory(target: TermTarget): void {
   closeCards();
   const here = hereIn(overview);
   const key = target.term;
+  if (termHere(key)?.term.own === undefined) {
+    void showInGlossary(target);
+    return;
+  }
   const rows = expandedRows.get(tab.id);
   const expanding = !rows.has(key);
   if (expanding) flushSync(() => expandedRows.set(tab.id, new Set([...rows, key])));

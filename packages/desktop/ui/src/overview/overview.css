@@ -303,6 +303,10 @@
 .lo-prose > .lo-block--prose + :is(p, ul, ol) {
   margin-top: 14px;
 }
+/* After a block in a frame, a paragraph and a list have the room the design gives them there. */
+.lo-prose > .lo-block:not(.lo-block--prose) + .lo-block--prose:has(> :is(p, ul)) {
+  margin-top: 22px;
+}
 
 /*
  * A fold the block keys stop at is its own block: its rules run edge to edge until it's focused,

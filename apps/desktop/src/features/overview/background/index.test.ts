@@ -30,7 +30,6 @@ import {
   DEFINITION_TEXT,
   PATH_LIMIT,
   STORE_BYTES,
-  SUGGESTIONS_LIMIT,
   TERM_TEXT,
   type Entry,
 } from '../contract.ts';
@@ -43,6 +42,7 @@ import runner, {
   makeRemoval,
   parseOverview,
   readDraft,
+  readTerms,
 } from './index.ts';
 
 const COMMIT = 'a'.repeat(40);
@@ -91,7 +91,6 @@ describe('the limits the jobs take things to', () => {
     expect(FIGURE_HEAD).toBe(CHECKS_FIGURE_HEAD);
     expect(SVG_BYTES).toBe(LIMITS.svg);
     expect(DEFINITION_TEXT).toBe(STORE_LIMITS.definition);
-    expect(SUGGESTIONS_LIMIT).toBe(STORE_LIMITS.suggestions);
     expect(TERM_TEXT).toBe(LIMITS.argument);
   });
 });
@@ -419,6 +418,38 @@ function store(definition: string): Uint8Array {
   );
 }
 
+describe('overview.store', () => {
+  const AT = '2026-11-28T12:00:00Z';
+
+  it('gives the terms that wait for each pull request, drawn, by its number', () => {
+    const lease = {
+      term: 'lease',
+      definition: 'How long a `bucket` is held.',
+      written: 'human',
+      by: { login: 'elle-kzn' },
+      at: AT,
+    };
+    const { terms } = JSON.parse(new TextDecoder().decode(store('The tokens a tenant has.')));
+    const read = readTerms(
+      encoder.encode(
+        JSON.stringify({ format: 1, terms, waiting: { '#264': { lease }, '#270': { lease } } }),
+      ),
+    );
+    if (!read.ok) throw new Error('Not read.');
+    expect(read.terms.map(({ key }) => key)).toEqual(['bucket']);
+    expect(read.waiting.map(([pr, each]) => [pr, each.map(({ key }) => key)])).toEqual([
+      [264, ['lease']],
+      [270, ['lease']],
+    ]);
+    expect(read.waiting[0]?.[1][0]).toMatchObject({
+      term: 'lease',
+      blocks: [{ kind: 'paragraph' }],
+      by: { login: 'elle-kzn' },
+      at: AT,
+    });
+  });
+});
+
 describe('overview.edit', () => {
   const AT = '2026-11-28T12:00:00Z';
   const input = (rest: Partial<EditInput> = {}): EditInput => ({
@@ -516,12 +547,25 @@ describe('overview.edit', () => {
 
 describe('overview.change', () => {
   const AT = '2026-11-28T12:00:00Z';
+  /** Bucket, with a suggestion from #70. */
+  const { bucket } = JSON.parse(new TextDecoder().decode(store('The tokens a tenant has.'))).terms;
+  const offering = encoder.encode(
+    JSON.stringify({
+      format: 1,
+      terms: {
+        bucket: {
+          ...bucket,
+          suggestions: [
+            { definition: 'Tokens.', written: 'agent', by: bucket.by, from: '#70', at: AT },
+          ],
+        },
+      },
+    }),
+  );
   const input = (rest: Partial<ChangeInput> = {}): ChangeInput => ({
-    bytes: store('The tokens a tenant has.'),
+    bytes: offering,
     key: 'bucket',
-    change: { kind: 'lock' },
-    login: 'ravi-k',
-    at: AT,
+    change: { kind: 'dismiss', suggestion: { from: 70, at: AT } },
     ...rest,
   });
 
@@ -529,25 +573,27 @@ describe('overview.change', () => {
     expect(runner.jobs.change?.asked).toBe(true);
   });
 
-  it('writes the change as who made it, and says where the file holds it already', () => {
+  it('writes the change, and says where the file holds it already', () => {
     const made = makeChange(input());
     if (made.kind !== 'edited') throw new Error('Not changed.');
-    expect(JSON.parse(made.text)).toMatchObject({
-      terms: { bucket: { locked: { by: { login: 'ravi-k' }, at: AT } } },
-    });
+    expect(JSON.parse(made.text).terms.bucket).not.toHaveProperty('suggestions');
     expect(makeChange(input({ bytes: encoder.encode(made.text) }))).toEqual({ kind: 'same' });
   });
 
   it('gives the term as it is now where its suggestion went since, and none where it was deleted', () => {
     const gone = {
       kind: 'accept',
-      suggestion: { from: 70, at: AT },
+      suggestion: { from: 71, at: AT },
       base: 'The tokens a tenant has.',
     } as const;
     // With its suggestions, which say the one it accepts is gone.
     expect(makeChange(input({ change: gone }))).toMatchObject({
       kind: 'changed',
-      term: { term: 'bucket', definition: 'The tokens a tenant has.', suggestions: [] },
+      term: {
+        term: 'bucket',
+        definition: 'The tokens a tenant has.',
+        suggestions: [{ from: 70, at: AT }],
+      },
     });
     expect(makeChange(input({ bytes: encoder.encode('{"format":1,"terms":{}}') }))).toEqual({
       kind: 'changed',
@@ -555,11 +601,10 @@ describe('overview.change', () => {
     });
   });
 
-  it('refuses a file it can’t read, and takes only an account’s login', async () => {
+  it('refuses a file it can’t read', () => {
     expect(makeChange(input({ bytes: encoder.encode('{"format":2,"terms":{}}') }))).toMatchObject({
       kind: 'unreadable',
     });
-    await expect(runJob('overview.change', input({ login: 'Ravi K' }))).rejects.toThrow('invalid');
   });
 });
 

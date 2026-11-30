@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import type { PullState } from '../../tab/contract.ts';
 import {
   authorOf,
   copyLabel,
@@ -15,7 +16,6 @@ import {
   NEWER_REASON,
   NO_GLOSSARY,
   NOT_IN_GLOSSARY,
-  NOT_IN_THIS_GLOSSARY,
   NOTHING_ON_TERM,
   problemReason,
   shortId,
@@ -23,6 +23,7 @@ import {
   storeReason,
   tooLargeWords,
   writtenText,
+  type LineCounts,
 } from './says.ts';
 
 const DAY = 24 * 60 * 60_000;
@@ -195,28 +196,34 @@ describe('the copy an overview is', () => {
   });
 });
 
-describe('what the pull request does to the repo’s definitions', () => {
-  it('says what it adds and changes, and once merged, what it added and changed', () => {
-    expect(definitionsLine(2, 1, 'open')).toBe('Adds 2 definitions · changes 1');
-    expect(definitionsLine(2, 1, 'draft')).toBe('Adds 2 definitions · changes 1');
-    expect(definitionsLine(2, 1, 'merged')).toBe('Added 2 definitions · changed 1');
-    expect(definitionsLine(1, 0, 'open')).toBe('Adds 1 definition');
-    expect(definitionsLine(0, 3, 'open')).toBe('Changes 3 definitions');
-    expect(definitionsLine(0, 1, 'merged')).toBe('Changed 1 definition');
-    expect(definitionsLine(1_200, 1_500, 'open')).toBe('Adds 1,200 definitions · changes 1,500');
+const line = (counts: Partial<LineCounts>, state: PullState) =>
+  definitionsLine({ suggests: 0, waits: 0, joined: 0, ...counts }, state);
+
+describe('what the overview suggests and what waits for its pull request', () => {
+  it('says both while it’s open, each alone where there’s one', () => {
+    expect(line({ suggests: 3, waits: 1 }, 'open')).toBe(
+      'Suggests 3 definitions · 1 term joins at merge',
+    );
+    expect(line({ suggests: 1 }, 'draft')).toBe('Suggests 1 definition');
+    expect(line({ waits: 2 }, 'open')).toBe('2 terms join at merge');
+    expect(line({ suggests: 1_200 }, 'open')).toBe('Suggests 1,200 definitions');
   });
 
-  it('says what it would have done, closed without merging', () => {
-    // One fact: `·` would make "changed 1" a second, as if it had happened.
-    expect(definitionsLine(2, 1, 'closed')).toBe('Would have added 2 definitions and changed 1');
-    expect(definitionsLine(1, 0, 'closed')).toBe('Would have added 1 definition');
-    expect(definitionsLine(0, 3, 'closed')).toBe('Would have changed 3 definitions');
+  it('merged, says what it suggested and what joined, and what hasn’t yet', () => {
+    expect(line({ suggests: 3, joined: 2 }, 'merged')).toBe(
+      'Suggested 3 definitions · 2 terms joined at merge',
+    );
+    expect(line({ joined: 1 }, 'merged')).toBe('1 term joined at merge');
+    expect(line({ joined: 1, waits: 1 }, 'merged')).toBe(
+      '1 term joined at merge · 1 term hasn’t joined yet',
+    );
+    expect(line({ waits: 2 }, 'merged')).toBe('2 terms haven’t joined yet');
   });
 
-  it('says nothing when it does neither', () => {
-    expect(definitionsLine(0, 0, 'open')).toBeUndefined();
-    expect(definitionsLine(0, 0, 'merged')).toBeUndefined();
-    expect(definitionsLine(0, 0, 'closed')).toBeUndefined();
+  it('says nothing with neither, and closed without merging', () => {
+    expect(line({}, 'open')).toBeUndefined();
+    expect(line({}, 'merged')).toBeUndefined();
+    expect(line({ suggests: 2, waits: 1 }, 'closed')).toBeUndefined();
   });
 });
 
@@ -274,12 +281,11 @@ describe('repo definitions that can’t be used', () => {
   });
 });
 
-describe('why a term’s row can’t offer what the repo’s glossary holds', () => {
-  it('says the glossary is being read, missing, or without the term, and when one joins it', () => {
+describe('why a term can’t offer what the repo’s glossary holds', () => {
+  it('says the glossary is being read, missing, or without the term, and when one that waits joins it', () => {
     expect(GLOSSARY_READING).toBe('Reading glossary…');
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
     expect(NOT_IN_GLOSSARY).toBe('Not in the glossary');
-    expect(NOT_IN_THIS_GLOSSARY).toBe('Not in this overview’s glossary');
     expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
     expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
   });

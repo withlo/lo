@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // A term's card, its byline and its tags, as an overview's text and its Glossary section draw them.
 
+import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { missingRules } from '../../test/classes.ts';
@@ -39,18 +40,21 @@ function takesFocus(element: Element): boolean {
   return element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
 }
 
+/** The words of each tag a term with `marks` has. */
+function tags(marks: ComponentProps<typeof TermTags>): (string | null)[] {
+  const host = render(
+    <div>
+      <TermTags {...marks} />
+    </div>,
+  );
+  return [...host.firstElementChild!.children].map((tag) => tag.textContent);
+}
+
 describe('TermTags', () => {
-  it('says New or Changed, then Locked, then how many suggestions', () => {
-    const host = render(
-      <div>
-        <TermTags mark="changed" locked suggestions={2} />
-      </div>,
-    );
-    expect([...host.firstElementChild!.children].map((tag) => tag.textContent)).toEqual([
-      'Changed',
-      'Locked',
-      '2 suggestions',
-    ]);
+  it('says what the pull request does to the term, then how many suggestions it has', () => {
+    expect(tags({ mark: 'suggestion', suggestions: 2 })).toEqual(['Suggestion', '2 suggestions']);
+    expect(tags({ mark: 'waiting' })).toEqual(['Joins at merge']);
+    expect(tags({})).toEqual([]);
     expect(suggestionsCount(1)).toBe('1 suggestion');
     expect(suggestionsCount(1200)).toBe('1,200 suggestions');
   });
@@ -87,6 +91,12 @@ describe('TermByline', () => {
     expect(host.querySelector('[data-lo-commit-name]')).toBeNull();
   });
 
+  it('says who and when alone of a term that waits, and that the overview’s own is its own', () => {
+    const waiting = render(<TermByline by={{ login: 'elle-kzn' }} when="2 min ago" />);
+    expect(waiting.textContent).toBe('EKelle-kzn · 2 min ago');
+    expect(render(<TermByline own />).textContent).toBe('Defined in this overview');
+  });
+
   it('holds its place with a skeleton while the store is read', () => {
     const host = render(<TermByline reading />);
     expect(host.textContent).toBe('');
@@ -115,9 +125,9 @@ describe('TermCard', () => {
     const host = render(
       <TermCard
         term="bucket"
-        marks={{ mark: 'changed', locked: true }}
+        marks={{ mark: 'suggestion' }}
         definition="A token pool that refills at a fixed rate."
-        before="A queue of waiting requests."
+        stored="A queue of waiting requests."
         // The card's byline takes no focus, though nothing here asks.
         byline={{
           by: { login: 'ravi-k' },
@@ -137,12 +147,14 @@ describe('TermCard', () => {
     expect(card.getAttribute('aria-hidden')).toBe('true');
     expect(card.className).toContain('lo-hovercard');
     expect(card.querySelector('.lo-hovercard__term')?.textContent).toBe('bucket');
-    expect(card.textContent).toContain('ChangedLocked');
+    expect(card.querySelector('.lo-hovercard__term')?.nextElementSibling?.textContent).toBe(
+      'Suggestion',
+    );
     expect(card.querySelector('.lo-hovercard__body')?.textContent).toBe(
       'A token pool that refills at a fixed rate.',
     );
-    expect(card.querySelector('[data-lo-before]')?.textContent).toBe(
-      'Before A queue of waiting requests.',
+    expect(card.querySelector('[data-lo-stored]')?.textContent).toBe(
+      'In the glossary A queue of waiting requests.',
     );
     const buttons = [...card.querySelectorAll('button')];
     expect(buttons.map((button) => button.textContent)).toEqual([
@@ -209,9 +221,9 @@ describe('TermCard', () => {
     const host = render(
       <TermCard
         term="bucket"
-        marks={{ mark: 'new', locked: true }}
+        marks={{ mark: 'waiting' }}
         definition="A pool."
-        before="A queue."
+        stored="A queue."
         byline={{ by: { name: 'Ravi K' }, written: 'agent', pull: { number: 2 }, when: 'now' }}
         suggestions={{ count: 1, command: 'terms.history', target: BUCKET }}
         hints={[{ command: 'terms.edit', target: BUCKET }]}
@@ -219,6 +231,7 @@ describe('TermCard', () => {
       />,
     );
     const waiting = render(<TermByline reading />);
+    expect(await missingRules(render(<TermByline own />))).toEqual([]);
     expect(await missingRules(host)).toEqual([]);
     expect(await missingRules(waiting)).toEqual([]);
   });
