@@ -19,11 +19,20 @@ import { setStackParts } from './stacked.ts';
 import { Layers, StackNotice } from './StackParts.tsx';
 
 /** Who the tab acts as, as the stand-in tab feature says, and the stack it follows the overview of. */
-const stands = vi.hoisted(() => ({ acting: 'account', followed: 9 as number | undefined }));
+const stands = vi.hoisted(() => ({ nobody: false, followed: 9 as number | undefined }));
 
 vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
   ...(await original()),
-  usePull: () => ({ acting: { kind: stands.acting } }) as PullView,
+  usePull: (id): PullView => ({
+    id,
+    loading: false,
+    acting: stands.nobody ? { kind: 'anonymous' } : { kind: 'account', login: 'rozed-bot' },
+    header: null,
+    connection: { kind: 'live' },
+    problem: null,
+    shown: null,
+    newer: null,
+  }),
 }));
 vi.mock(import('./stack.ts'), async (original) => ({
   ...(await original()),
@@ -64,7 +73,25 @@ const STACK: StackView = {
 };
 
 /** The stack's overview, read. */
-const STATE = { id: 't', ref: 'refs/lo/stack/9', overview: {} } as OverviewState;
+const READ: OverviewState = {
+  id: 't',
+  ref: 'refs/lo/stack/9',
+  watching: true,
+  found: 'commit',
+  overview: {
+    id: 'c'.repeat(40),
+    source: 'base',
+    repository: { owner: 'rozed-dev', name: 'e2e' },
+    byline: null,
+    entries: [],
+    truncated: false,
+    read: true,
+  },
+  newer: null,
+  saved: false,
+  problem: null,
+  code: 'ready',
+};
 
 let tabs = 0;
 let view: StackView | undefined;
@@ -83,6 +110,12 @@ function says(now: StackView | undefined): void {
     view = now;
     changed();
   });
+}
+
+/** The room the notice has in `host`, and what's in it. */
+function roomIn(host: HTMLElement) {
+  const room = host.querySelector('.h-24');
+  return room && { within: room.parentElement?.className, says: room.textContent };
 }
 
 function draw(node: ReactNode): HTMLElement {
@@ -104,7 +137,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  stands.acting = 'account';
+  stands.nobody = false;
   stands.followed = 9;
   view = undefined;
   looked.length = 0;
@@ -124,19 +157,13 @@ beforeEach(() => {
 });
 
 describe('the notice on a layer’s own overview', () => {
-  /** The room the notice has, and what's in it. */
-  const roomIn = (host: HTMLElement) => {
-    const room = host.querySelector('.h-24');
-    return room && { within: room.parentElement?.className, says: room.textContent };
-  };
-
   it('has its room before its stack is known, which it comes into', () => {
     const tab = tabOf();
     const host = draw(<StackNotice tab={tab} named={9} />);
     const empty = { within: 'pt-8', says: '' };
     expect(roomIn(host)).toEqual(empty);
     says({ kind: 'unknown', layers: 2 });
-    act(() => stackStates.set(tab.id, STATE));
+    act(() => stackStates.set(tab.id, READ));
     expect(roomIn(host)).toEqual(empty);
     says(STACK);
     expect(roomIn(host)).toMatchObject({ within: 'pt-8', says: /Part of a 2-layer stack/ });
@@ -148,14 +175,14 @@ describe('the notice on a layer’s own overview', () => {
 
   it('needs none where its overview names no stack, or no stack is read', () => {
     expect(draw(<StackNotice tab={tabOf()} named={undefined} />).childElementCount).toBe(0);
-    stands.acting = 'anonymous';
+    stands.nobody = true;
     expect(draw(<StackNotice tab={tabOf()} named={9} />).childElementCount).toBe(0);
   });
 });
 
 describe('Layers', () => {
   it('asks to sign in, in a tab that acts as nobody, and gives its block focus as it goes', async () => {
-    stands.acting = 'anonymous';
+    stands.nobody = true;
     view = { kind: 'unknown', layers: null };
     const host = draw(
       <div data-lo-block={2} tabIndex={-1}>
@@ -164,7 +191,7 @@ describe('Layers', () => {
     );
     expect(host.textContent).toBe('Sign in to see the stack');
     host.querySelector('button')!.focus();
-    stands.acting = 'account';
+    stands.nobody = false;
     says(STACK);
     await Promise.resolve();
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(2);

@@ -72,11 +72,25 @@ function rowOf(host: HTMLElement, key: string): HTMLButtonElement {
   return host.querySelector<HTMLButtonElement>(`button[data-key="${key}"]`)!;
 }
 
+/** One layer, which says `summary`. */
+function withSummary(summary: LayerSummary): StackLayer[] {
+  return [{ ...LAYERS[0]!, summary }];
+}
+
+/** How many lines each tl;dr in `host` is cut to. */
+function cut(host: HTMLElement): (string | undefined)[] {
+  return [...host.querySelectorAll('[class*="line-clamp-"]')].map(
+    (each) => /line-clamp-(\d)/.exec(each.className)?.[1],
+  );
+}
+
 describe('StackLayers', () => {
   it('is a list of the layers, each its title, number, state and summary', () => {
     vi.useFakeTimers();
     const host = render(<StackLayers layers={LAYERS} current="82" />);
-    act(() => vi.advanceTimersByTime(LOADING_DELAY_MS));
+    act(() => {
+      vi.advanceTimersByTime(LOADING_DELAY_MS);
+    });
     const list = host.querySelector('[role="list"]')!;
     expect(list.getAttribute('aria-label')).toBe('Layers');
     expect([...list.querySelectorAll('[role="listitem"]')].map((item) => item.textContent)).toEqual(
@@ -93,10 +107,9 @@ describe('StackLayers', () => {
 
   it('holds the room of a tl;dr while one is read, and keeps it as anything comes', () => {
     vi.useFakeTimers();
-    const layer = (summary: LayerSummary): StackLayer[] => [{ ...LAYERS[0]!, summary }];
     const reading = { kind: 'reading', of: 'overview' } as const;
-    const host = render(<StackLayers layers={layer(reading)} />);
-    // How many lines' room the summary has, and how many it's cut to.
+    const host = render(<StackLayers layers={withSummary(reading)} />);
+    // How many lines' room the summary has.
     const room = () => {
       const box = host.querySelector('.read-comment')!;
       return [1, 2, 3].filter((lines) => box.classList.contains(`min-h-${lines}lh`));
@@ -104,7 +117,9 @@ describe('StackLayers', () => {
     expect(room()).toEqual([3]);
     // A quick read shows no bars.
     expect(host.querySelectorAll('.skeleton')).toHaveLength(0);
-    act(() => vi.advanceTimersByTime(LOADING_DELAY_MS));
+    act(() => {
+      vi.advanceTimersByTime(LOADING_DELAY_MS);
+    });
     expect(host.querySelectorAll('.skeleton')).toHaveLength(3);
     for (const summary of [
       { kind: 'tldr', text: 'Short.' },
@@ -112,28 +127,23 @@ describe('StackLayers', () => {
       { kind: 'description', text: 'Its description.' },
       { kind: 'none' },
     ] as const) {
-      rerender(host, <StackLayers layers={layer(summary)} />);
-      expect(room(), summary.kind).toEqual([3]);
+      rerender(host, <StackLayers layers={withSummary(summary)} />);
+      expect(room()).toEqual([3]);
     }
     // The room of one line, where only a description is read.
     const line = render(
-      <StackLayers layers={layer({ kind: 'reading', of: 'description' })} />,
+      <StackLayers layers={withSummary({ kind: 'reading', of: 'description' })} />,
     ).querySelector('.read-comment')!;
     expect(line.classList.contains('min-h-1lh')).toBe(true);
   });
 
   it('cuts what takes the place of a row’s words to the lines they took', () => {
-    const layer = (summary: LayerSummary): StackLayer[] => [{ ...LAYERS[0]!, summary }];
-    const cut = (host: HTMLElement) =>
-      [...host.querySelectorAll('[class*="line-clamp-"]')].map(
-        (each) => /line-clamp-(\d)/.exec(each.className)?.[1],
-      );
     const long = { kind: 'tldr', text: 'A tl;dr of three lines.' } as const;
     // A description's one line.
     const host = render(
-      <StackLayers layers={layer({ kind: 'description', text: 'Its description.' })} />,
+      <StackLayers layers={withSummary({ kind: 'description', text: 'Its description.' })} />,
     );
-    rerender(host, <StackLayers layers={layer(long)} />);
+    rerender(host, <StackLayers layers={withSummary(long)} />);
     expect(cut(host)).toEqual(['1']);
     // A tl;dr's two, of the three it may take.
     vi.spyOn(window, 'getComputedStyle').mockReturnValue(
@@ -142,9 +152,11 @@ describe('StackLayers', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 600, 40),
     );
-    const two = render(<StackLayers layers={layer({ kind: 'tldr', text: 'Two lines of it.' })} />);
+    const two = render(
+      <StackLayers layers={withSummary({ kind: 'tldr', text: 'Two lines of it.' })} />,
+    );
     expect(cut(two)).toEqual(['3']);
-    rerender(two, <StackLayers layers={layer(long)} />);
+    rerender(two, <StackLayers layers={withSummary(long)} />);
     expect(cut(two)).toEqual(['2']);
     expect(two.querySelector('.read-comment')?.classList.contains('min-h-2lh')).toBe(true);
   });
@@ -155,7 +167,9 @@ describe('StackLayers', () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Checking stack…');
     expect(host.querySelectorAll('.stack-layer')).toHaveLength(3);
     expect(host.querySelectorAll('.skeleton')).toHaveLength(0);
-    act(() => vi.advanceTimersByTime(LOADING_DELAY_MS));
+    act(() => {
+      vi.advanceTimersByTime(LOADING_DELAY_MS);
+    });
     // A title's two lines and a tl;dr's three for each.
     expect(host.querySelectorAll('.skeleton')).toHaveLength(15);
   });
