@@ -38,6 +38,7 @@ export {
   type FindingCode,
   type Severity,
 } from './findings.ts';
+export { hidesText } from './findings.ts';
 export {
   ARTIFACT_READ,
   BINARY_WINDOW,
@@ -48,7 +49,7 @@ export {
   MIN_STEPS,
   MIN_TABS,
 } from './limits.ts';
-export { definitionBlocks, notDefinitionText } from './definitions.ts';
+export { definitionBlocks, hidesDefinition, notDefinitionText } from './definitions.ts';
 export { FIGURE_TYPES, readCode, readFigure, readPath, readTerm, termKey } from './targets.ts';
 export {
   parseStore,
@@ -74,9 +75,12 @@ export {
   addWaiting,
   aliasesOf,
   editTerm,
+  editWaiting,
   emptyStore,
   fittedStoreText,
+  joinNow,
   removeTerm,
+  removeWaiting,
   sameDefinition,
   storeText,
   termCount,
@@ -88,6 +92,7 @@ export {
   type Added,
   type EditBase,
   type EditResult,
+  type HeldTerm,
   type RemoveResult,
   type StoreDefinition,
   type TermEdit,

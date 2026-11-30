@@ -1,18 +1,26 @@
-// Edit term in the window: it opens on a term as the store holds it, or its draft; the notes that
+// Edit term and Add to glossary in the window: it opens on a term as the store holds it, as it waits
+// for the pull request, or as only the overview defines it, or on its draft; the notes that
 // dim Save, and why it's dimmed without one; one paragraph; the draft kept as it closes and
 // discarded; and what saving came to: closed, the conflict with theirs for "Save mine", a failure
 // with why, and an answer lost, which "Check again" settles. And why it can't open.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { IpcError } from '../../../ipc/contract.ts';
 import type { GlossaryTab, PullState } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import { readDraft, readTerms } from '../background/index.ts';
 import type { EditOutcome, StoreState, TermEdit, TermNow } from '../contract.ts';
+import { definitionsOf } from './definitions.ts';
 import {
+  addRefusal,
   changeAliases,
   changeDefinition,
+  changeName,
+  changeRefusal,
+  changeWhen,
+  charactersIn,
   checkEdit,
   closeEdit,
   discardDraft,
@@ -21,11 +29,18 @@ import {
   editStore,
   editWith,
   forgetDrafts,
+  leaveEdit,
+  markedFields,
+  namesFor,
+  offeredPull,
+  openAdd,
   openEdit,
   saveEdit,
   saveLabel,
   saveOff,
+  saveTried,
   termDraftsIn,
+  wordsOf,
   type EditNote,
   type EditOpen,
 } from './edit.ts';
@@ -103,11 +118,39 @@ function given(state: Partial<StoreState> = {}): void {
   });
 }
 
-/** The tab's pull request as the window has it: only who it acts as is read. */
-const said = vi.hoisted(() => ({ pull: undefined as unknown }));
+/**
+ * The tab's pull request as the window has it: only who it acts as is read; and how its overview
+ * defines `limiter`.
+ */
+const said = vi.hoisted(
+  (): { pull: { header: { state: PullState } } | undefined; limiter: string } => ({
+    pull: undefined,
+    limiter: '',
+  }),
+);
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
+}));
+
+/** What the overview on screen defines, of its own: `limiter`, and `bucket` another way. */
+vi.mock('./hooks.ts', () => ({
+  definitionsNow: (tab: PullTab) => {
+    const glossary = ['limiter', 'bucket'].map((key) => ({ name: key, key, children: [] }));
+    const entries = [
+      {
+        name: 'limiter',
+        key: 'limiter',
+        line: 9,
+        definition: said.limiter,
+      },
+    ];
+    return definitionsOf(glossary, entries, terms.get(tab.id), {
+      kind: 'pull',
+      number: tab.number,
+      state: said.pull?.header.state,
+    });
+  },
 }));
 
 /** The tab acting as `login`, or as nobody. */
@@ -123,6 +166,8 @@ function acting(login: string | undefined, state: PullState = 'open', reading = 
 
 /** What main is asked, and answers each edit and check with. */
 let sent: TermEdit[];
+/** The account each edit named. */
+let sentAs: string[];
 let answers: EditOutcome[];
 let checked: string[];
 
@@ -165,14 +210,17 @@ let undo: () => void;
 
 beforeEach(() => {
   sent = [];
+  sentAs = [];
+  said.limiter = 'What holds a [request](term:lease).';
   answers = [];
   checked = [];
   forgetDrafts();
   acting('ravi-k');
   given();
   undo = editWith({
-    edit: async ({ edit }) => {
+    edit: async ({ as, edit }) => {
       sent.push(edit);
+      sentAs.push(as);
       return answers.shift() ?? { kind: 'saved' };
     },
     check: async ({ commit }) => {
@@ -191,17 +239,20 @@ afterEach(() => {
 
 /** The notes now, each with what it's about. */
 function notes(): EditNote[] {
-  const known = terms.get(TAB.id);
-  return editNotes(open(), known.kind === 'read' ? known.terms.names : undefined);
+  return editNotes(open(), namesFor(open(), terms.get(TAB.id)));
 }
 
 /** A note about the definition, or about its other forms. */
-const ofDefinition = (text: string): EditNote => ({ about: 'definition', text });
+const ofDefinition = (text: string, reason?: string): EditNote => ({
+  about: 'definition',
+  text,
+  reason,
+});
 const ofAliases = (text: string): EditNote => ({ about: 'aliases', text });
 
 describe('Edit term', () => {
   it('opens on the term as the store holds it, by any name, and dims Save until it changes', async () => {
-    expect(openEdit(TAB.id, 'buckets')).toBe(true);
+    expect(openEdit(TAB, 'buckets')).toBe(true);
     await settle();
     expect(open()).toMatchObject({
       key: 'bucket',
@@ -218,23 +269,23 @@ describe('Edit term', () => {
     await settle();
     expect(saveOff(open(), notes())).toBeUndefined();
     changeDefinition('   ');
-    expect(saveOff(open(), notes())).toBe('Write a definition first');
-    expect(openEdit(TAB.id, 'quota')).toBe(false);
+    expect(saveOff(open(), notes())).toBe('Enter a definition');
+    expect(openEdit(TAB, 'quota')).toBe(false);
   });
 
   it('keeps the definition one paragraph: a pasted line break is a space', () => {
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('What a tenant\nspends\r\nfrom.');
     expect(open().definition).toBe('What a tenant spends from.');
   });
 
   it('counts a definition’s length against the store’s limit in bytes too, and its other forms against theirs', async () => {
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     // 300 characters of 8 bytes each: 2,400 bytes, past the 2,048 a definition may be.
     changeDefinition('👍🏽'.repeat(300));
     await settle();
-    expect(notes()).toEqual([ofDefinition('Too long by 44 characters')]);
-    expect(saveOff(open(), notes())).toBe('Too long by 44 characters');
+    expect(notes()).toEqual([ofDefinition('Too long by 44 characters', 'Definition is too long')]);
+    expect(saveOff(open(), notes())).toBe('Definition is too long');
     changeDefinition('👍🏽'.repeat(256));
     changeAliases(Array.from({ length: 21 }, (_, index) => `pail ${index}`).join(', '));
     await settle();
@@ -242,11 +293,13 @@ describe('Edit term', () => {
   });
 
   it('notes what can’t be saved, each dimming Save, the first its reason', async () => {
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('x'.repeat(401));
     await settle();
-    expect(notes()).toEqual([ofDefinition('Too long by 1 character')]);
-    expect(saveOff(open(), notes())).toBe('Too long by 1 character');
+    expect(notes()).toEqual([
+      ofDefinition('Too long by 1 character', 'Definition is over 400 characters'),
+    ]);
+    expect(saveOff(open(), notes())).toBe('Definition is over 400 characters');
     changeDefinition('Spent **fast**.');
     await settle();
     expect(notes()).toEqual([ofDefinition('Bold text can’t be in a definition')]);
@@ -263,38 +316,38 @@ describe('Edit term', () => {
   });
 
   it('keeps an edit not saved as the term’s draft, which “Discard draft” takes back', async () => {
-    openEdit(TAB.id, 'bucket', 1_000);
+    openEdit(TAB, 'bucket', 1_000);
     changeDefinition('Mine.');
     closeEdit(2_000);
-    expect(openEdit(TAB.id, 'bucket', 3_000)).toBe(true);
+    expect(openEdit(TAB, 'bucket', 3_000)).toBe(true);
     expect(open()).toMatchObject({ definition: 'Mine.', draftAt: 2_000 });
     discardDraft();
     expect(open()).toMatchObject({ definition: 'The tokens a tenant has.', draftAt: undefined });
     closeEdit(4_000);
-    openEdit(TAB.id, 'bucket', 5_000);
+    openEdit(TAB, 'bucket', 5_000);
     expect(open().draftAt).toBeUndefined();
   });
 
   it('counts an account’s drafts of the repository’s terms, the one open as it would be left', () => {
-    openEdit(TAB.id, 'bucket', 1_000);
+    openEdit(TAB, 'bucket', 1_000);
     expect(draftsOfRavi()).toBe(0);
     changeDefinition('Mine.');
     expect(draftsOfRavi()).toBe(1);
     closeEdit(2_000);
-    openEdit(TAB.id, 'tenant', 3_000);
+    openEdit(TAB, 'tenant', 3_000);
     changeDefinition('Who pays for it.');
     closeEdit(4_000);
     expect(draftsOfRavi()).toBe(2);
     expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
     expect(termDraftsIn({ ...REPO, name: 'e2e2' }, 'ravi-k')).toBe(0);
     // Taken back as the dialog has it, and left.
-    openEdit(TAB.id, 'bucket', 5_000);
+    openEdit(TAB, 'bucket', 5_000);
     changeDefinition('The tokens a tenant has.');
     expect(draftsOfRavi()).toBe(1);
   });
 
   it('saves as written, from the term as it opened, and closes', async () => {
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('  What a tenant spends from.  ');
     changeAliases('buckets, , token bucket');
     await saveEdit();
@@ -305,16 +358,17 @@ describe('Edit term', () => {
         base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
         definition: 'What a tenant spends from.',
         aliases: ['buckets', 'token bucket'],
+        waits: null,
       },
     ]);
     expect(editStore.getState().open).toBeUndefined();
     // Saved, the draft goes.
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     expect(open().draftAt).toBeUndefined();
   });
 
   it('waits for the edit as written to be read before it saves, and saves none that can’t be read', async () => {
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     await settle();
     // Saved before what's typed is read: the notes are of what was read before.
     changeDefinition('In a [bukket](term:bukket).');
@@ -354,7 +408,7 @@ describe('Edit term', () => {
         return readDraft(input);
       },
     });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     await settle();
     expect(saveOff(open(), notes())).toBe('The definition can’t be checked');
@@ -383,10 +437,10 @@ describe('Edit term', () => {
       await settle();
     };
     // Bucket's other form "bucket" names bucket itself, which tenant's names another term.
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeAliases('bucket');
     closeEdit();
-    openEdit(TAB.id, 'tenant');
+    openEdit(TAB, 'tenant');
     changeDefinition('The tokens a tenant has.');
     changeAliases('bucket');
     await land('bucket');
@@ -412,14 +466,14 @@ describe('Edit term', () => {
           reads.push(() => resolve(readDraft(input)));
         }),
     });
-    openEdit(TAB.id, 'tenant');
+    openEdit(TAB, 'tenant');
     changeDefinition('Whoever pays.');
     closeEdit();
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     const saving = saveEdit();
     closeEdit();
-    openEdit(TAB.id, 'tenant');
+    openEdit(TAB, 'tenant');
     // The draft's read lands first, then the one Save waits for.
     reads.pop()?.();
     await settle();
@@ -437,7 +491,7 @@ describe('Edit term', () => {
   it('comes back over the field with theirs, changed since, and “Save mine” saves over theirs', async () => {
     const theirs = THEIRS;
     answers.push({ kind: 'changed', term: theirs });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     await saveEdit();
     await settle();
@@ -455,11 +509,11 @@ describe('Edit term', () => {
 
   it('keeps a conflict with the draft Cancel keeps: opened again, it’s over the field, with “Save mine”', async () => {
     answers.push({ kind: 'changed', term: THEIRS });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     await saveEdit();
     closeEdit();
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     expect(open()).toMatchObject({
       definition: 'Mine.',
       base: { definition: 'Theirs, with `code`.', aliases: [] },
@@ -470,7 +524,7 @@ describe('Edit term', () => {
 
   it('adds back a term deleted since', async () => {
     answers.push({ kind: 'changed', term: null });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     await saveEdit();
     expect(open()).toMatchObject({ base: null, conflict: { term: null } });
@@ -492,7 +546,7 @@ describe('Edit term', () => {
     ];
     for (const [outcome, reason] of reasons) {
       answers.push(outcome);
-      openEdit(TAB.id, 'bucket');
+      openEdit(TAB, 'bucket');
       changeDefinition('Mine.');
       await saveEdit();
       expect(open().step).toMatchObject({ kind: 'failed', reason });
@@ -503,7 +557,7 @@ describe('Edit term', () => {
   it('settles an answer lost with “Check again”, which only looks', async () => {
     const commit = 'c'.repeat(40);
     answers.push({ kind: 'unconfirmed', commit, details: 'fetch failed' });
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine.');
     await saveEdit();
     expect(open().step).toEqual({
@@ -522,10 +576,10 @@ describe('Edit term', () => {
   it('holds the fields while it isn’t known whether it saved, and a check that lands after it closed and opened again leaves it be', async () => {
     const commit = 'c'.repeat(40);
     answers.push({ kind: 'unconfirmed', commit, details: 'fetch failed' });
-    openEdit(TAB.id, 'bucket', 1_000);
+    openEdit(TAB, 'bucket', 1_000);
     changeDefinition('Mine.');
     closeEdit(2_000);
-    openEdit(TAB.id, 'bucket', 3_000);
+    openEdit(TAB, 'bucket', 3_000);
     await saveEdit();
     expect(open().step).toMatchObject({ kind: 'unconfirmed' });
     changeDefinition('Mine, and more.');
@@ -543,7 +597,7 @@ describe('Edit term', () => {
     });
     const checking = checkEdit();
     closeEdit();
-    openEdit(TAB.id, 'bucket');
+    openEdit(TAB, 'bucket');
     changeDefinition('Mine, typed after.');
     looked.resolve({ kind: 'saved' });
     await checking;
@@ -558,11 +612,11 @@ describe('Edit term', () => {
       check: async () => ({ kind: 'saved' }),
       draft: async (input) => readDraft(input),
     });
-    openEdit(TAB.id, 'bucket', 1_000);
+    openEdit(TAB, 'bucket', 1_000);
     changeDefinition('Mine.');
     closeEdit(2_000);
     // A draft saved as it was reopened keeps "Discard draft" from the fields while it saves.
-    openEdit(TAB.id, 'bucket', 3_000);
+    openEdit(TAB, 'bucket', 3_000);
     const saving = saveEdit();
     await sending();
     closeEdit();
@@ -575,27 +629,381 @@ describe('Edit term', () => {
   });
 });
 
+/** What's sent of `limiter`, as the overview defines it. */
+function limiter(more: Partial<TermEdit> = {}): TermEdit {
+  return {
+    key: 'limiter',
+    term: 'limiter',
+    base: null,
+    definition: 'What holds a [request](term:lease).',
+    aliases: [],
+    waits: { pull: 80, join: 'merge' },
+    ...more,
+  };
+}
+
+describe('Add to glossary', () => {
+  it('opens on a term only the overview defines, as that writes it, to wait for the pull request', async () => {
+    expect(openEdit(TAB, 'limiter')).toBe(true);
+    await settle();
+    expect(open()).toMatchObject({
+      held: 'none',
+      base: null,
+      term: 'limiter',
+      definition: 'What holds a [request](term:lease).',
+      start: 'definition',
+      pull: 80,
+      when: 'merge',
+    });
+    expect(wordsOf(open()).title).toBe('Add to glossary');
+    expect(saveLabel(open())).toBe('Add');
+    // Its definition links to a term that waits with it.
+    expect(notes()).toEqual([]);
+    expect(saveOff(open(), notes())).toBeUndefined();
+    await saveEdit();
+    expect(sent).toEqual([limiter()]);
+    expect(editStore.getState().open).toBeUndefined();
+  });
+
+  it('joins now as chosen, when its links to what waits go nowhere yet', async () => {
+    openEdit(TAB, 'limiter');
+    changeWhen('now');
+    await settle();
+    expect(notes()).toEqual([ofDefinition('No term matches “lease”')]);
+    changeDefinition('What holds a request.');
+    await saveEdit();
+    expect(sent).toEqual([limiter({ definition: 'What holds a request.', waits: null })]);
+  });
+
+  it('joins now where there’s no open pull request to wait for', async () => {
+    acting('ravi-k', 'merged');
+    openEdit(TAB, 'limiter');
+    changeDefinition('What holds a request.');
+    expect(offeredPull(open())).toBeUndefined();
+    await saveEdit();
+    expect(sent).toEqual([limiter({ definition: 'What holds a request.', waits: null })]);
+  });
+
+  it('opens on a new name, whose term it needs first, then its definition, marking each once tried', async () => {
+    expect(openAdd(TAB, '')).toBe(true);
+    await settle();
+    expect(open().start).toBe('term');
+    expect(saveOff(open(), notes())).toBe('Enter a term');
+    expect([...markedFields(open(), notes())]).toEqual([]);
+    saveTried();
+    expect([...markedFields(open(), notes())]).toEqual(['term', 'definition']);
+    changeName('  Quota   window ');
+    expect(saveOff(open(), notes())).toBe('Enter a definition');
+    expect([...markedFields(open(), notes())]).toEqual(['definition']);
+    changeDefinition('How long a quota counts.');
+    await saveEdit();
+    expect(sent).toEqual([
+      limiter({
+        key: 'quota window',
+        term: 'Quota window',
+        definition: 'How long a quota counts.',
+      }),
+    ]);
+  });
+
+  it('takes no name the glossary has, or that waits, or a term can’t have', async () => {
+    openAdd(TAB, '');
+    changeDefinition('D.');
+    for (const [name, note, reason] of [
+      ['Buckets', '“Buckets” is already in the glossary.', 'Already in the glossary'],
+      ['lease', '“lease” joins the glossary when #80 merges.', 'Already added'],
+      ['a\u202eb', 'Term has an invisible character', undefined],
+      ['x'.repeat(2000), 'Term is too long', undefined],
+    ] as const) {
+      changeName(name);
+      await settle();
+      expect(notes()).toEqual([{ about: 'term', text: note, reason }]);
+      expect(saveOff(open(), notes())).toBe(reason ?? note);
+    }
+    await saveEdit();
+    expect(sent).toEqual([]);
+    expect(open().tried).toBe(true);
+  });
+
+  it('adds nothing an overview hides in a definition or a name', async () => {
+    const hidden = ['\u{E0100}'.repeat(32), '\u034F', '\u2800', '\uFE00', '&#xE0041;', '\u200B'];
+    for (const each of hidden) {
+      said.limiter = `Who pays.${each}`;
+      openEdit(TAB, 'limiter');
+      await saveEdit();
+      expect(notes()).toEqual([
+        ofDefinition('A control or invisible character can’t be in a definition'),
+      ]);
+      // Nothing drawn that isn't all of it.
+      expect(open().read?.value?.definition.ok).toBe(false);
+    }
+    said.limiter = 'Who pays ❤\uFE0F.';
+    openEdit(TAB, 'limiter');
+    await settle();
+    expect(saveOff(open(), notes())).toBeUndefined();
+    for (const name of ['lease\u3164', 'lea\uFE0Fse', 'lease\u{E0100}', 'lease\u2800', '\u2800']) {
+      openAdd(TAB, name);
+      changeDefinition('D.');
+      await saveEdit();
+      expect(notes()).toEqual([{ about: 'term', text: 'Term has an invisible character' }]);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it('counts what’s piled on a character, so that none of a definition hides behind one', () => {
+    expect(charactersIn('Who pays.')).toBe(9);
+    expect(charactersIn('é👍🏽🇫🇷1\uFE0F\u20E3क्ष')).toBe(5);
+    expect(charactersIn(`e${'\u0334'.repeat(400)}`)).toBe(398);
+    expect(charactersIn(`Who pays.${'\u{E0100}'.repeat(32)}`)).toBe(38);
+    openEdit(TAB, 'bucket');
+    changeDefinition(`e${'\u0334'.repeat(410)}`);
+    expect(saveOff(open(), notes())).toBe('Definition is over 400 characters');
+  });
+
+  it('takes no name or form past a term’s length, and says so without reading it', async () => {
+    const long = 'x'.repeat(2_000);
+    openAdd(TAB, long);
+    changeDefinition('D.');
+    await settle();
+    expect(open().read).toEqual({ for: expect.any(String), value: undefined });
+    expect(notes()).toEqual([{ about: 'term', text: 'Term is too long' }]);
+    // Within its 1,024 bytes of UTF-8, and past them.
+    changeName('é'.repeat(512));
+    await settle();
+    expect(notes()).toEqual([]);
+    changeName('é'.repeat(513));
+    await settle();
+    expect(notes()).toEqual([{ about: 'term', text: 'Term is too long' }]);
+    changeName('quota');
+    changeAliases(`pail, ${long}`);
+    await settle();
+    expect(notes()).toEqual([ofAliases('Another form is too long')]);
+    changeAliases('pail, buc\u200Bket');
+    await settle();
+    expect(notes()).toEqual([ofAliases('Another form has an invisible character')]);
+    await saveEdit();
+    expect(sent).toEqual([]);
+  });
+
+  it('opens Edit term on a name that’s a term already, the glossary’s or one that waits', () => {
+    openAdd(TAB, 'Buckets');
+    expect(open()).toMatchObject({ held: 'glossary', key: 'bucket' });
+    expect(offeredPull(open())).toBeUndefined();
+    openAdd(TAB, 'leases');
+    expect(open()).toMatchObject({ held: 'waiting', key: 'lease', when: 'merge' });
+    expect(wordsOf(open()).title).toBe('Edit term');
+    openAdd(TAB, 'Limiter');
+    expect(open()).toMatchObject({ held: 'none', definition: limiter().definition });
+  });
+
+  it('edits one that waits, where it waits, or has it join now', async () => {
+    const base = { definition: 'How long a bucket is held.', aliases: ['leases'] };
+    openEdit(TAB, 'lease');
+    await settle();
+    expect(saveOff(open(), notes())).toBe('Nothing changed');
+    changeWhen('now');
+    expect(saveOff(open(), notes())).toBeUndefined();
+    changeWhen('merge');
+    changeDefinition('How long it’s held.');
+    await saveEdit();
+    openEdit(TAB, 'lease');
+    changeWhen('now');
+    await saveEdit();
+    const lease = { key: 'lease', term: 'lease', base, aliases: ['leases'] };
+    expect(sent).toEqual([
+      { ...lease, definition: 'How long it’s held.', waits: { pull: 80, join: 'merge' } },
+      { ...lease, definition: base.definition, waits: { pull: 80, join: 'now' } },
+    ]);
+  });
+
+  it('goes back to asking, as an edit of theirs, where someone added it meanwhile', async () => {
+    const theirs: TermNow = { ...THEIRS, term: 'Limiter', waits: true };
+    answers.push({ kind: 'changed', term: theirs });
+    openEdit(TAB, 'limiter');
+    changeDefinition('Mine.');
+    await saveEdit();
+    expect(open()).toMatchObject({
+      held: 'waiting',
+      term: 'Limiter',
+      definition: 'Mine.',
+      base: { definition: theirs.definition, aliases: [] },
+    });
+    expect(saveLabel(open())).toBe('Save mine');
+    expect(wordsOf(open()).title).toBe('Edit term');
+    // Since then, it joined the glossary.
+    answers.push({ kind: 'changed', term: { ...THEIRS, term: 'Limiter' } });
+    await saveEdit();
+    expect(offeredPull(open())).toBeUndefined();
+    await saveEdit();
+    expect(sent.map(({ waits }) => waits)).toEqual([
+      { pull: 80, join: 'merge' },
+      { pull: 80, join: 'merge' },
+      null,
+    ]);
+  });
+
+  it('keeps what’s typed as a draft, by the name it opened on, and none where nothing was typed', () => {
+    openAdd(TAB, '', 1_000);
+    closeEdit(1_500);
+    openAdd(TAB, '', 2_000);
+    expect(open().draftAt).toBeUndefined();
+    changeName('quota');
+    changeDefinition('D.');
+    changeWhen('now');
+    closeEdit(3_000);
+    openAdd(TAB, 'limiter', 4_000);
+    expect(open().draftAt).toBeUndefined();
+    closeEdit(4_000);
+    openAdd(TAB, '', 5_000);
+    expect(open()).toMatchObject({
+      term: 'quota',
+      definition: 'D.',
+      when: 'now',
+      draftAt: 3_000,
+      start: 'definition',
+    });
+    discardDraft();
+    expect(open()).toMatchObject({ term: '', definition: '', when: 'merge' });
+  });
+
+  it('says what went wrong in its own words, and that its pull request merged or closed', async () => {
+    openEdit(TAB, 'limiter');
+    changeDefinition('Mine.');
+    expect(wordsOf(open())).toMatchObject({
+      saving: 'Adding…',
+      failed: 'Couldn’t add the term',
+      unconfirmed: 'Add not confirmed',
+    });
+    for (const [why, reason] of [
+      ['merged', '#80 has merged.'],
+      ['closed', '#80 is closed.'],
+    ] as const) {
+      answers.push({ kind: 'refused', why, details: null });
+      await saveEdit();
+      expect(open().step).toMatchObject({ kind: 'failed', reason });
+    }
+    // It can still join now.
+    changeWhen('now');
+    await saveEdit();
+    expect(sent.at(-1)?.waits).toBeNull();
+  });
+});
+
+describe('a repository switched to another account', () => {
+  it('names the account the dialog was drawn with, which keeps what it wrote: another’s finds none of it', async () => {
+    openEdit(TAB, 'bucket', 1_500);
+    changeDefinition('Mine.');
+    expect(draftsOfRavi()).toBe(1);
+    // Switched with the dialog open, as main says.
+    acting('elle-kzn');
+    leaveEdit('t2');
+    expect(open().definition).toBe('Mine.');
+    leaveEdit(TAB.id);
+    expect(editStore.getState().open).toBeUndefined();
+    expect(draftsOfRavi()).toBe(1);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+    openEdit(TAB, 'bucket', 2_000);
+    expect(open()).toMatchObject({ definition: 'The tokens a tenant has.', login: 'elle-kzn' });
+    changeDefinition('Hers.');
+    await saveEdit();
+    expect(sentAs).toEqual(['elle-kzn']);
+    // Back as it was, with its draft.
+    acting('ravi-k');
+    openEdit(TAB, 'bucket', 3_000);
+    expect(open()).toMatchObject({ definition: 'Mine.', login: 'ravi-k' });
+    await saveEdit();
+    expect(sentAs).toEqual(['elle-kzn', 'ravi-k']);
+  });
+
+  it('sends nothing as the account it has now, where the dialog was drawn with another', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    undo();
+    undo = editWith({
+      edit: ({ as, edit }) => {
+        sent.push(edit);
+        sentAs.push(as);
+        return Promise.reject(new IpcError('account', 'The tab acts as another account.'));
+      },
+      check: async () => ({ kind: 'saved' }),
+      draft: async (input) => readDraft(input),
+    });
+    openAdd(TAB, 'quota');
+    changeDefinition('What a tenant may spend.');
+    // Switched before main said, so the dialog is still open.
+    acting('elle-kzn');
+    await saveEdit();
+    expect(sentAs).toEqual(['ravi-k']);
+    expect(open()).toMatchObject({
+      term: 'quota',
+      definition: 'What a tenant may spend.',
+      step: { kind: 'failed', details: 'The tab acts as another account.' },
+    });
+    // What was typed is kept for the account that wrote it.
+    leaveEdit(TAB.id);
+    expect(draftsOfRavi()).toBe(1);
+    expect(termDraftsIn(REPO, 'elle-kzn')).toBe(0);
+  });
+
+  it('stays open while a save is on its way, which ends as the account it was sent as', async () => {
+    openAdd(TAB, 'quota');
+    changeDefinition('What a tenant may spend.');
+    await settle();
+    const saving = saveEdit();
+    expect(open().step.kind).toBe('working');
+    acting('elle-kzn');
+    leaveEdit(TAB.id);
+    expect(open().step.kind).toBe('working');
+    await saving;
+    expect(sentAs).toEqual(['ravi-k']);
+    expect(editStore.getState().open).toBeUndefined();
+    expect(draftsOfRavi()).toBe(0);
+  });
+});
+
 describe('why Edit term can’t open', () => {
   it('says so in the refusals’ words', () => {
     expect(editRefusal(TAB, 'bucket')).toBe(true);
-    expect(editRefusal(TAB, 'quota')).toBe('Not in the glossary');
-    expect(editRefusal(TAB, 'leases')).toBe('Joins the glossary when #80 merges');
+    expect(editRefusal(TAB, 'leases')).toBe(true);
+    expect(editRefusal(TAB, 'limiter')).toBe(true);
+    expect(addRefusal(TAB)).toBe(true);
+    // A term of nobody's.
+    expect(editRefusal(TAB, 'quota')).toBe('');
+    // What only the glossary's have: nothing to say of one it doesn't.
+    expect(changeRefusal(TAB, 'bucket')).toBe(true);
+    expect(changeRefusal(TAB, 'leases')).toBe('');
+    expect(changeRefusal(TAB, 'limiter')).toBe('');
     acting('rozed-bot', 'merged');
-    expect(editRefusal(TAB, 'leases')).toBe('Not in the glossary');
+    expect(editRefusal(TAB, 'leases')).toBe('');
+    const all = () => [
+      ...['bucket', 'limiter'].map((name) => editRefusal(TAB, name)),
+      addRefusal(TAB),
+      addRefusal(TAB, 'limiter'),
+    ];
     given({ push: false });
-    expect(editRefusal(TAB, 'bucket')).toBe('Needs push access to rozed-dev/e2e');
+    expect(all()).toEqual(Array(4).fill('Needs push access to rozed-dev/e2e'));
     acting(undefined);
-    expect(editRefusal(TAB, 'bucket')).toBe('Sign in to edit terms');
+    expect(all()).toEqual(Array(4).fill('Sign in to edit terms'));
     acting('ravi-k', 'open', true);
-    expect(editRefusal(TAB, 'bucket')).toBe('Reading as ravi-k…');
+    expect(all()).toEqual(Array(4).fill('Reading as ravi-k…'));
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
-    expect(editRefusal(TAB, 'bucket')).toBe('Reading glossary…');
-    terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
-    expect(editRefusal(TAB, 'bucket')).toBe('This repo has no glossary');
+    expect(all()).toEqual(Array(4).fill('Reading glossary…'));
   });
 
-  it('in a glossary’s tab, acts as its account, which a term only an overview defines can’t join, nor a copy a failed read kept', () => {
+  it('adds to a repository with no glossary, which the first term makes', () => {
+    given({ push: true });
+    terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
+    expect(editRefusal(TAB, 'limiter')).toBe(true);
+    expect(addRefusal(TAB)).toBe(true);
+    expect(changeRefusal(TAB, 'limiter')).toBe('This repo has no glossary');
+    expect(openAdd(TAB, 'quota')).toBe(true);
+    expect(open()).toMatchObject({ repository: REPO, held: 'none', term: 'quota' });
+    given({ push: false });
+    terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
+    expect(addRefusal(TAB)).toBe('Needs push access to rozed-dev/e2e');
+  });
+
+  it('in a glossary’s tab, acts as its account, adds what joins at once, and changes no copy a failed read kept', () => {
     const glossary: GlossaryTab = {
       id: TAB.id,
       kind: 'glossary',
@@ -606,7 +1014,8 @@ describe('why Edit term can’t open', () => {
     // Whoever a pull request's tab acts as, the glossary's tab acts as its own account.
     acting(undefined);
     expect(editRefusal(glossary, 'buckets')).toBe(true);
-    expect(editRefusal(glossary, 'quota')).toBe('Not in the glossary');
+    expect(editRefusal(glossary, 'quota')).toBe('');
+    expect(addRefusal(glossary)).toBe(true);
     const known = terms.get(TAB.id);
     if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
     // As kept, until they're read as that account.
@@ -625,7 +1034,9 @@ describe('why Edit term can’t open', () => {
     });
     expect(editRefusal(glossary, 'bucket')).toBe('The glossary can’t be read');
     terms.set(TAB.id, known);
-    expect(openEdit(glossary.id, 'bucket', 1_000, glossary.login)).toBe(true);
+    expect(openEdit(glossary, 'bucket', 1_000)).toBe(true);
     expect(open()).toMatchObject({ login: 'tess-okafor', key: 'bucket' });
+    expect(openAdd(glossary, '')).toBe(true);
+    expect(open()).toMatchObject({ login: 'tess-okafor', held: 'none', pull: undefined });
   });
 });

@@ -3,7 +3,8 @@
 // held, and "Discard draft" gone, while it saves and while it isn't known whether it did; and a
 // conflict says who changed the term, a git name quoted and not verified, and their other forms
 // where they aren't those written; ⌘⏎ waits for an input method; and a definition that couldn't be
-// read is read again from its note's "Try again".
+// read is read again from its note's "Try again". Add to glossary has a field for its term and says
+// when it joins; and Save pressed while it's dimmed marks what's in its way and goes to it.
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,10 +17,12 @@ import { readDraft, readTerms } from '../background/index.ts';
 import type { EditOutcome, TermNow } from '../contract.ts';
 import {
   changeDefinition,
+  changeName,
   closeEdit,
   editStore,
   editWith,
   forgetDrafts,
+  openAdd,
   openEdit,
   saveEdit,
 } from './edit.ts';
@@ -123,8 +126,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Draws the dialog, open on bucket, and lets what it reads land. */
-async function render(): Promise<void> {
+/** Draws the dialog, open on bucket, or as `opening` opens it, and lets what it reads land. */
+async function render(
+  opening = () => openEdit(TAB, 'bucket', Date.parse('2026-11-28T12:00:00Z')),
+): Promise<void> {
   const host = document.createElement('div');
   host.id = 'root';
   document.body.append(host);
@@ -135,7 +140,7 @@ async function render(): Promise<void> {
   });
   act(() => root.render(<EditTermDialog />));
   await act(async () => {
-    openEdit(TAB.id, 'bucket', Date.parse('2026-11-28T12:00:00Z'));
+    opening();
     await Promise.resolve();
   });
 }
@@ -298,7 +303,7 @@ test('holds the fields, with no “Discard draft”, while it saves and while it
   act(() => changeDefinition('Mine.'));
   act(() => closeEdit(Date.parse('2026-11-28T12:00:00Z')));
   await act(async () => {
-    openEdit(TAB.id, 'bucket', Date.parse('2026-11-28T12:01:00Z'));
+    openEdit(TAB, 'bucket', Date.parse('2026-11-28T12:01:00Z'));
     await Promise.resolve();
   });
   expect(discard()).toHaveLength(1);
@@ -357,4 +362,85 @@ test('says who changed the term meanwhile, a git name quoted and not verified, a
   await landed();
   expect(dialog()?.querySelector('[role="status"]')?.textContent).not.toContain('other forms');
   expect(dialog()?.querySelector('[role="status"]')?.textContent).not.toContain('Also written');
+});
+
+/** A field of the dialog by its label. */
+function labelled(label: string): HTMLInputElement {
+  const found = [...(dialog()?.querySelectorAll('label') ?? [])].find(
+    (each) => each.textContent === label,
+  );
+  const control = found && document.getElementById(found.htmlFor);
+  if (!(control instanceof HTMLInputElement)) throw new Error(`No ${label} field.`);
+  return control;
+}
+
+/** The fields marked as what's in Save's way. */
+function marked(): (Element | null)[] {
+  return [...(dialog()?.querySelectorAll('[aria-invalid="true"]') ?? [])];
+}
+
+/** The segments that say when the term joins, as `name (chosen)`. */
+function joins(): HTMLButtonElement[] {
+  return [...(dialog()?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+}
+
+test('Add to glossary starts in its term, and Add pressed while it’s dimmed marks what’s in its way and goes to the first', async () => {
+  await render(() => openAdd(TAB, ''));
+  await landed();
+  const title = () => dialog()?.querySelector('h2')?.textContent;
+  expect(title()).toBe('Add to glossary');
+  const term = labelled('Term');
+  expect(document.activeElement).toBe(term);
+  expect(heard(save())).toBe('Add');
+  expect(save().getAttribute('aria-description')).toBe('Enter a term');
+  expect(marked()).toEqual([]);
+  act(() => save().click());
+  expect(marked()).toEqual([term, field()]);
+  act(() => changeName('Buckets'));
+  await landed();
+  expect(notes()).toEqual(['“Buckets” is already in the glossary.']);
+  expect(save().getAttribute('aria-description')).toBe('Already in the glossary');
+  act(() => changeName('quota'));
+  await landed();
+  expect(marked()).toEqual([field()]);
+  act(() => save().click());
+  expect(document.activeElement).toBe(field());
+  act(() => changeDefinition('How much a tenant may spend.'));
+  await landed();
+  expect(marked()).toEqual([]);
+  act(() => save().click());
+  await landed();
+  expect(saves).toBe(1);
+  expect(dialog()?.hasAttribute('data-open')).not.toBe(true);
+});
+
+test('draws none of a definition that hides some of its text, and counts what it hides', async () => {
+  await render(() => openAdd(TAB, 'quota'));
+  act(() => changeDefinition(`Who pays.${'\u{E0100}'.repeat(32)}`));
+  await landed();
+  const preview = dialog()?.querySelector('[aria-label="Preview"]');
+  expect(preview?.textContent).toContain('Nothing to preview');
+  expect(dialog()?.textContent).toContain('38 / 400');
+  expect(notes()).toEqual(['A control or invisible character can’t be in a definition']);
+  act(() => save().click());
+  await landed();
+  expect(saves).toBe(0);
+});
+
+test('says when a new term joins, and who sees it, and nothing of it for one the glossary has', async () => {
+  await render(() => openAdd(TAB, 'quota'));
+  // With its term written, it starts in its definition.
+  await landed();
+  expect(document.activeElement).toBe(field());
+  expect(joins().map((each) => each.textContent)).toEqual(['When #80 merges', 'Now']);
+  expect(dialog()?.textContent).toContain(
+    'Readers of #80 see it now. It joins the glossary when #80 merges.',
+  );
+  act(() => joins()[1]?.click());
+  expect(dialog()?.textContent).toContain('Everyone reading rozed-dev/e2e sees it at once.');
+  act(() => closeEdit());
+  await act(async () => void openEdit(TAB, 'bucket'));
+  expect(dialog()?.querySelector('h2')?.textContent).toBe('Edit term');
+  expect(joins()).toEqual([]);
+  expect(dialog()?.querySelector('h3')?.textContent).toBe('bucket');
 });

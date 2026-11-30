@@ -1,24 +1,29 @@
-// Delete term in the window: it opens on a row of the glossary's tab, as the tab's account, and
-// nowhere else; why it can't; and what deleting came to: closed, the term changed since it opened,
-// which comes back for "Delete term" to delete as it is now, a failure with why, and an answer
-// lost, which "Check again" settles, sending nothing.
+// Delete term in the window: it opens on a row of the glossary's tab, as the tab's account, and on
+// one of a term that waits, in its pull request's overview, and nowhere else; why it can't; and
+// what deleting came to: closed, the term changed since it opened, which comes back for "Delete
+// term" to delete as it is now, a failure with why, and an answer lost, which "Check again"
+// settles, sending nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GlossaryTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
-import type { EditBase, EditOutcome, StoreState, TermNow } from '../contract.ts';
+import type { EditOutcome, StoreState, TermNow } from '../contract.ts';
+import { definitionsOf } from './definitions.ts';
 import {
   checkDelete,
   closeDelete,
   confirmDelete,
+  deleteListed,
   deleteReady,
   deleteStore,
   deleteWith,
   forgetDelete,
   leaveDelete,
   openDelete,
+  type DeleteCalls,
   type DeleteOpen,
 } from './remove.ts';
 import { storeStates, terms } from './terms.ts';
@@ -31,16 +36,47 @@ const TAB: GlossaryTab = {
   login: 'tess-okafor',
 };
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
+const PULL: PullTab = { id: 'p1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
 
-/** The tab on screen, as the window has it. */
-const said = vi.hoisted(() => ({ tab: undefined as unknown }));
+/** The tab on screen, as the window has it, and whom {@link PULL} acts as. */
+const said = vi.hoisted((): { tab: { id: string } | undefined; login: string } => ({
+  tab: undefined,
+  login: 'ravi-k',
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  pullOf: () => ({ acting: { kind: 'account', login: said.login }, header: { state: 'open' } }),
+}));
+/** What the overview on screen shows: the definitions' own alone. */
+vi.mock('./hooks.ts', () => ({
+  definitionsNow: (tab: PullTab) =>
+    definitionsOf([], [], terms.get(tab.id), { kind: 'pull', number: 80, state: 'open' }),
 }));
 
-/** The glossary's tab's definitions, bucket's among them, read, and what main says of them. */
-function given(state: Partial<StoreState> = {}): void {
+/** A term that waits, as `terms.json` holds it. */
+function held(term: string, definition: string, aliases: string[] = []) {
+  return {
+    term,
+    definition,
+    ...(aliases.length > 0 ? { aliases } : {}),
+    written: 'human',
+    by: { login: 'elle-kzn' },
+    at: '2026-11-12T09:30:00Z',
+  };
+}
+
+/**
+ * The definitions of the tab on screen, bucket's among them, with `waiting` for #80, read, and what
+ * main says of them.
+ */
+function given(
+  state: Partial<StoreState> = {},
+  { waiting }: { waiting: Record<string, ReturnType<typeof held>> } = {
+    waiting: { lease: held('lease', 'How long a bucket is held.', ['leases']) },
+  },
+): void {
+  const id = said.tab?.id ?? '';
   const read = readTerms(
     new TextEncoder().encode(
       JSON.stringify({
@@ -56,11 +92,12 @@ function given(state: Partial<StoreState> = {}): void {
             at: '2026-11-11T09:30:00Z',
           },
         },
+        waiting: { '#80': waiting },
       }),
     ),
   );
   if (!read.ok) throw new Error(read.problem.message);
-  terms.set(TAB.id, {
+  terms.set(id, {
     kind: 'read',
     repository: REPO,
     terms: {
@@ -74,8 +111,8 @@ function given(state: Partial<StoreState> = {}): void {
     problem: null,
     readable: true,
   });
-  storeStates.set(TAB.id, {
-    id: TAB.id,
+  storeStates.set(id, {
+    id,
     repository: REPO,
     found: { kind: 'file', commit: 'a'.repeat(40), id: 'b'.repeat(40), size: 10 },
     saved: false,
@@ -91,7 +128,7 @@ function given(state: Partial<StoreState> = {}): void {
 const ROW = { kind: 'term', term: 'buckets', row: true } as const;
 
 /** What main is asked, and answers each delete and check with. */
-let asked: { id: string; key: string; term: string; base: EditBase }[];
+let asked: Parameters<DeleteCalls['remove']>[0][];
 let checked: string[];
 let answers: EditOutcome[];
 let undo: () => void;
@@ -104,6 +141,7 @@ function open(): DeleteOpen {
 
 beforeEach(() => {
   said.tab = TAB;
+  said.login = 'ravi-k';
   asked = [];
   checked = [];
   answers = [];
@@ -119,6 +157,7 @@ beforeEach(() => {
       return answers.shift() ?? { kind: 'saved' };
     },
     draft: async ({ definition }) => ({
+      plain: true,
       definition: { ok: true, blocks: [], terms: [definition] },
       aliases: [],
     }),
@@ -154,21 +193,49 @@ describe('Delete term', () => {
         key: 'bucket',
         term: 'bucket',
         base: { definition: 'The tokens a tenant has.', aliases: ['buckets'] },
+        waits: null,
       },
     ]);
     expect(deleteStore.getState().open).toBeUndefined();
   });
 
-  it('isn’t offered outside the glossary’s tab, nor off a row', () => {
+  it('isn’t offered in an overview for the glossary’s own, nor off a row', () => {
     expect(deleteReady({ kind: 'term', term: 'bucket' })).toBe('');
-    said.tab = { id: 'p1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
+    said.tab = PULL;
+    given();
     expect(deleteReady(ROW)).toBe('');
+    expect(deleteListed(ROW)).toBe(false);
     openDelete(ROW);
     expect(deleteStore.getState().open).toBeUndefined();
   });
 
+  it('opens on the row, in its pull request’s overview, of a term that waits, and deletes that', async () => {
+    said.tab = PULL;
+    given();
+    const row = { kind: 'term', term: 'leases', row: true } as const;
+    expect(deleteListed(row)).toBe(true);
+    expect(deleteReady(row)).toBe(true);
+    expect(deleteListed({ kind: 'term', term: 'leases' })).toBe(false);
+    openDelete(row);
+    expect(open()).toMatchObject({ key: 'lease', waits: 80, suggests: false, login: 'ravi-k' });
+    answers.push({ kind: 'refused', why: 'merged', details: null });
+    await confirmDelete();
+    expect(open().step).toMatchObject({ kind: 'failed', reason: '#80 has merged.' });
+    await confirmDelete();
+    const base = { definition: 'How long a bucket is held.', aliases: ['leases'] };
+    const lease = { id: 'p1', as: 'ravi-k', key: 'lease', term: 'lease', base, waits: 80 };
+    expect(asked).toEqual([lease, lease]);
+    // One the glossary has by now would only be suggested.
+    const pail = { kind: 'term', term: 'bucket', row: true } as const;
+    given({}, { waiting: { bucket: held('bucket', 'Another.') } });
+    openDelete(pail);
+    expect(open()).toMatchObject({ key: 'bucket', waits: 80, suggests: true });
+    given({ push: false });
+    expect(deleteReady(row)).toBe('Needs push access to rozed-dev/e2e');
+  });
+
   it('says why it can’t, in the refusals’ words', () => {
-    expect(deleteReady({ ...ROW, term: 'quota' })).toBe('Not in the glossary');
+    expect(deleteReady({ ...ROW, term: 'quota' })).toBe('');
     given({ push: false });
     expect(deleteReady(ROW)).toBe('Needs push access to rozed-dev/e2e');
     terms.set(TAB.id, { kind: 'reading' });
@@ -213,6 +280,15 @@ describe('Delete term', () => {
     leaveDelete('g1');
     expect(open().step).toEqual({ kind: 'working' });
     await deleting;
+  });
+
+  it('names the account it was drawn with, in an overview too, whoever its tab acts as by now', async () => {
+    said.tab = PULL;
+    given();
+    openDelete({ kind: 'term', term: 'leases', row: true });
+    said.login = 'elle-kzn';
+    await confirmDelete();
+    expect(asked).toMatchObject([{ as: 'ravi-k', key: 'lease', waits: 80 }]);
   });
 
   it('says why it failed, and stays open to try again', async () => {

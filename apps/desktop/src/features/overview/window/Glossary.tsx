@@ -72,17 +72,18 @@ import { working, workKey, type Working } from './working.ts';
 /** The command that goes to the Glossary section, from the line under the byline. */
 const GO_GLOSSARY = `${keys.feature}.goGlossary`;
 
+/** Edit term, the term card's first hint. */
+const EDIT = `${termKeys.feature}.edit`;
+
 /** What a term's row and its card's suggestions run: its row's chevron, and "2 suggestions". */
 export const COMMANDS: TermCommands = {
   expand: `${termKeys.feature}.expand`,
   history: `${termKeys.feature}.history`,
+  edit: EDIT,
   accept: `${termKeys.feature}.accept`,
   dismiss: `${termKeys.feature}.dismiss`,
   inGlossary: `${termKeys.feature}.inGlossary`,
 };
-
-/** Edit term, the term card's first hint. */
-const EDIT = 'terms.edit';
 
 /** `g l`, which shows the repo's glossary in its tab, from the Glossary section's foot. */
 const SHOW_GLOSSARY = `${glossaryKeys.feature}.show`;
@@ -192,10 +193,14 @@ function shownWith(
     },
     note,
     menu: termMenu,
-    // Each shown while its command can run: Edit term with push access, History on a term the
-    // glossary holds.
+    // Each shown while its command can run: Edit term, or Add to glossary on a term only the
+    // overview defines, with push access, History on a term the glossary holds.
     hints: (key) => [
-      { command: EDIT, target: { kind: 'term', term: key }, label: 'Edit…' },
+      {
+        command: EDIT,
+        target: { kind: 'term', term: key },
+        label: definitions.of(key)?.kind === 'own' ? 'Add to glossary…' : 'Edit…',
+      },
       { command: COMMANDS.history, target: { kind: 'term', term: key }, label: 'History' },
     ],
     stopIgnoring(key) {
@@ -365,9 +370,9 @@ function shownByline(
 
 /**
  * What the row of `term` shows expanded, besides who it's by: for one that waits, when it joins the
- * glossary, as `pull` merges, and its other names; and for one the repo's definitions hold, its
- * other names, its suggestions, oldest first, and its earlier definitions, newest first, each with
- * who it's by.
+ * glossary, as `pull` merges, and its other names; for one only the overview defines, that it can
+ * be added to the glossary; and for one the repo's definitions hold, its other names, its
+ * suggestions, oldest first, and its earlier definitions, newest first, each with who it's by.
  */
 function detailsOf(
   term: ShownTerm,
@@ -380,6 +385,7 @@ function detailsOf(
   if (!stored) {
     return {
       note: waiting && pull !== undefined ? joinsGlossary(pull) : undefined,
+      adds: term.kind === 'own',
       aliases: waiting?.aliases ?? [],
       suggestions: [],
       capped: false,

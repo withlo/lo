@@ -1,7 +1,8 @@
 // A repo's glossary in the window: `g l`, which shows it in a tab of its own, and in that tab, the
 // keys that move between its terms, expand and collapse the one the keyboard is on, go to its
-// filter and empty it, and go to the next term with a suggestion. Each through what the overview
-// shares, which draws the tab; they go with overviews, as Settings turns them off, and come back.
+// filter and empty it, add a term, and go to the next term with a suggestion. Each through what the
+// overview shares, which draws the tab; they go with overviews, as Settings turns them off, and
+// come back.
 
 import { handlers } from '@lo/ui/commands';
 
@@ -19,6 +20,8 @@ import {
   goToNextSuggestion,
   moveInGlossary,
   moveToGlossaryEnd,
+  newTerm,
+  newTermReady,
   nextSuggestionReady,
   showGlossary,
   turnGlossaryRow,
@@ -47,6 +50,7 @@ export default {
     },
     filter: { run: filterGlossary, enabled: glossaryFilterReady },
     clearFilter: { run: clearGlossaryFilter, enabled: glossaryClearReady },
+    new: { run: newTerm, enabled: newTermReady },
     nextSuggestion: { run: goToNextSuggestion, enabled: nextSuggestionReady },
   }),
   start() {

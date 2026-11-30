@@ -115,10 +115,12 @@ export function ignoredBy(keys: ReadonlySet<string>, names: TermNames): boolean 
  * - `waiting`: the terms that wait for the pull request while it's open;
  * - `terms`: the repository's definitions, as far as the window knows: when they aren't `read`,
  *   every definition shown is the overview's own, and this says why;
- * - `subject`: what the overview is of.
+ * - `subject`: what the overview is of;
+ * - `entry`: the overview's glossary's entry the key names, as it's written, if it has one.
  */
 export interface Definitions {
   of(key: string): ShownTerm | undefined;
+  entry(key: string): GlossaryEntry | undefined;
   marked: ShownTerm[];
   rest: ShownTerm[];
   suggests: number;
@@ -246,6 +248,7 @@ export function definitionsOf(
       // waits, by a name the overview's glossary doesn't list it by.
       return shownFor(key, undefined);
     },
+    entry: (key) => written.get(key),
     marked,
     rest,
     suggests: counted(marked, 'suggestion'),

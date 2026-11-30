@@ -187,6 +187,30 @@ const QUOTE = 60;
 export const UNSAFE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 /**
+ * A character that shows nothing by itself, such as a variation selector or a Hangul filler, though
+ * it's neither a control nor formatting. An emoji's own, U+FE0F right after it or in a keycap, says
+ * to draw it in color, and isn't one.
+ */
+const IGNORABLE =
+  /(?!\uFE0F)\p{Default_Ignorable_Code_Point}|(?<!\p{Extended_Pictographic}|[\d#*](?=\uFE0F\u20E3))\uFE0F/u;
+
+/**
+ * A character drawn as nothing that Unicode doesn't call ignorable, nor white space: the Khitan
+ * small script filler, the braille blank, the object replacement character, Egyptian hieroglyphs'
+ * full and half blanks and the musical null notehead.
+ */
+const BLANK = /[\u{16FE4}\u2800\uFFFC\u{13441}\u{13442}\u{1D159}]/u;
+
+/**
+ * Whether `text` holds a character that no one who reads it sees: one that's {@link UNSAFE}, or that
+ * shows nothing by itself. What a person or an overview gives the repository's definitions never
+ * does, as it would be in them unseen; the store is read though it does.
+ */
+export function hidesText(text: string): boolean {
+  return UNSAFE.test(text) || IGNORABLE.test(text) || BLANK.test(text);
+}
+
+/**
  * `text`, from the overview, as a message may quote it: control characters, invisible formatting
  * and lone surrogates each shown as U+FFFD, so a message can't move a terminal's cursor, reorder
  * what's around it or hide what it says, and cut to a few dozen characters.

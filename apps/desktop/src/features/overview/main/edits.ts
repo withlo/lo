@@ -1,10 +1,11 @@
-// Editing a term of a repository's definitions in main, as a tab's account, deleting one, or
-// accepting or dismissing a suggestion of one: one commit of `terms.json` on the commit
+// Editing a term of a repository's definitions in main, as a tab's account, adding or deleting one,
+// or accepting or dismissing a suggestion of one: one commit of `terms.json` on the commit
 // `refs/lo/terms` holds, written through GitHub's API, and the ref moved to it, only from that
-// commit and only forward (`@lo/github`'s `terms.ts`). Nothing else is ever written: no branch, and
-// no other ref. Each attempt is one turn of writes in the account's queue: whether the account may
-// write, the ref read afresh with `terms.json`, the change made in it in the background process,
-// then a tree, a commit and the move, the queue's spacing apart.
+// commit and only forward (`@lo/github`'s `terms.ts`), or made at it where there's none. Nothing
+// else is ever written: no branch, and no other ref. Each attempt is one turn of writes in the
+// account's queue: whether the account may write, and for a term that waits for a pull request,
+// whether that's open; the ref read afresh with `terms.json`, the change made in it in the
+// background process, then a tree, a commit and the move, the queue's spacing apart.
 //
 // One change of a repository's definitions is written at a time, whoever it's by: another waits for
 // it. A term deleted that's gone already, however it went, is deleted. Where the ref moved
@@ -22,6 +23,7 @@ import {
   saidBy,
   termsAccess,
   termsCommit,
+  termsPull,
   termsRefusal,
   termsTree,
   watchRef,
@@ -83,11 +85,12 @@ type Step = { kind: 'done'; outcome: EditOutcome; reread?: boolean } | { kind: '
 
 /**
  * What's written: a term's edit; the term `key`, written `term`, deleted, with its history and its
- * other names, where it's as `base` says it was as the delete started; or another change to it.
+ * other names, where it's as `base` says it was as the delete started, or with `waits`, the one that
+ * waits for that pull request; or another change to it.
  */
 type Change =
   | { kind: 'edit'; edit: TermEdit }
-  | { kind: 'remove'; key: string; term: string; base: EditBase }
+  | { kind: 'remove'; key: string; term: string; base: EditBase; waits: number | null }
   | { kind: 'change'; key: string; term: string; change: TermChange };
 
 /** What's logged of a change that failed, before the term. */
@@ -134,12 +137,13 @@ export class Edits {
   /**
    * Deletes the term `key`, written `term`, from `repository`'s definitions as `login`, once the
    * edit before it is done, where it's as `base` says it was as the delete started: `saved` where
-   * it's gone already, `changed` with what it is now where it isn't.
+   * it's gone already, `changed` with what it is now where it isn't. With `waits`, the one that
+   * waits for that pull request.
    */
   remove(
     login: string,
     repository: RepoRef,
-    removal: { key: string; term: string; base: EditBase },
+    removal: { key: string; term: string; base: EditBase; waits: number | null },
   ): Promise<EditOutcome> {
     return this.#inTurn(repository, () =>
       this.#edit({ login, repository }, { kind: 'remove', ...removal }),
@@ -232,6 +236,13 @@ export class Edits {
     const access = await termsAccess(client, repository);
     this.#writes.stores.access(acting, repository, access.push);
     if (!access.push) return done({ kind: 'refused', why: 'push', details: null });
+    // A term waits only for a pull request that's open: the workflow takes those of one that merged
+    // once, and drops those of one that closed.
+    const pull = waitingFor(change);
+    if (pull !== undefined) {
+      const is = await termsPull(client, repository, pull);
+      if (is !== 'open') return done({ kind: 'refused', why: is, details: null });
+    }
 
     const read = await this.#read(client, editing);
     if (read.kind === 'unreadable') {
@@ -355,7 +366,12 @@ export class Edits {
     if (change.kind === 'remove') {
       return bytes === null
         ? Promise.resolve({ kind: 'same' })
-        : this.#writes.remove({ bytes, key: change.key, base: change.base });
+        : this.#writes.remove({
+            bytes,
+            key: change.key,
+            base: change.base,
+            waits: change.waits,
+          });
     }
     if (change.kind === 'change') {
       return bytes === null
@@ -367,6 +383,7 @@ export class Edits {
       bytes,
       key: edit.key,
       base: edit.base,
+      waits: edit.waits,
       edit: {
         term: edit.term,
         definition: edit.definition,
@@ -489,15 +506,41 @@ export class Edits {
 }
 
 /**
+ * The pull request `change` is to a term that waits for, which it's made only while that's open. One
+ * that joins now, whatever becomes of its pull request, isn't.
+ */
+function waitingFor(change: Change): number | undefined {
+  switch (change.kind) {
+    case 'edit':
+      return change.edit.waits?.join === 'merge' ? change.edit.waits.pull : undefined;
+    case 'remove':
+      return change.waits ?? undefined;
+    case 'change':
+      return undefined;
+    default:
+      change satisfies never;
+      return undefined;
+  }
+}
+
+/**
  * The commit's message: `Add "bucket"`, `Edit "bucket"`, `Delete "bucket"`, or another change's,
- * as `Accept a suggestion for "bucket"`.
+ * as `Accept a suggestion for "bucket"`; and of a term that waits for a pull request, that it does,
+ * as `Add "bucket", which waits for #264`.
  */
 function messageOf(change: Change): string {
-  if (change.kind === 'remove') return `Delete ${JSON.stringify(change.term)}`;
   if (change.kind === 'change')
     return `${CHANGED[change.change.kind]} ${JSON.stringify(change.term)}`;
-  const { edit } = change;
-  return `${edit.base === null ? 'Add' : 'Edit'} ${JSON.stringify(edit.term)}`;
+  const pull = waitingFor(change);
+  if (change.kind === 'remove') {
+    const what = `Delete ${JSON.stringify(change.term)}`;
+    return pull === undefined ? what : `${what}, which waited for #${pull}`;
+  }
+  const { term, base, waits } = change.edit;
+  const name = JSON.stringify(term);
+  if (waits?.join === 'now') return `Add ${name}, which waited for #${waits.pull}`;
+  const what = `${base === null ? 'Add' : 'Edit'} ${name}`;
+  return pull === undefined ? what : `${what}, which waits for #${pull}`;
 }
 
 function done(outcome: EditOutcome, reread = false): Step {

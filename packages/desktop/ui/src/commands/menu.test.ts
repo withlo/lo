@@ -459,4 +459,34 @@ describe('a right-click menu', () => {
     menuSections(checked, file);
     expect(asked).toEqual([file]);
   });
+
+  it('of text selected lists its own commands, then those of what it’s over', () => {
+    const words = defineCommands('terms', {
+      define: {
+        label: 'Define…',
+        group: 'Review',
+        keys: ['D'],
+        targets: ['selection', 'none'],
+        menu: { on: 'selection', order: 10 },
+      },
+      edit: {
+        label: 'Edit term…',
+        group: 'Review',
+        keys: ['i'],
+        targets: ['term'],
+        menu: { on: 'term', order: 10 },
+      },
+    });
+    const both = new Registry({
+      system: 'mac',
+      commands: handlers(words, { define: run, edit: run }),
+    });
+    const selected = { kind: 'text', text: 'bucket' } as const;
+    const over = (on?: { kind: 'term'; term: string }) =>
+      menuSections(both, { kind: 'selection', selected, ...(on && { on }) }).map((section) =>
+        section.map((item) => item.label),
+      );
+    expect(over({ kind: 'term', term: 'bucket' })).toEqual([['Define…'], ['Edit term…']]);
+    expect(over()).toEqual([['Define…']]);
+  });
 });

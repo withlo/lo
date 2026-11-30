@@ -392,6 +392,17 @@ export function nextSuggestion(): void {
 }
 
 /**
+ * Goes to the row of `key`, a term just added to glossary tab `tab`'s glossary, as a jump does, the
+ * filter cleared where it hides it.
+ */
+export function goToAdded(tab: string, key: string): void {
+  const stored = listable(terms.get(tab))?.terms.get(key);
+  if (!stored) return;
+  if (!matches(stored, filters.get(tab))) filters.set(tab, '');
+  goTo(tab, key);
+}
+
+/**
  * Puts the keyboard on the row of the term `key` in glossary tab `tab` and lands on it, once it's
  * drawn: at once where it is, else as the tab draws it, as after its filter is cleared, or as it's
  * first shown.

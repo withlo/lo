@@ -322,7 +322,33 @@ function draft(definition: string, aliases: string[] = []) {
   return readDraft({ term: 'bucket', definition, aliases });
 }
 
+/** What a term named `name` reads as. */
+function nameRead(name: string) {
+  return readDraft({ term: name, definition: 'D.', aliases: [] }).plain;
+}
+
 describe('overview.draft', () => {
+  it('says whether a name is one a term may have', () => {
+    for (const name of ['', ' ', 'bucket', 'React.createContext', 'C#', 'token bucket']) {
+      expect(nameRead(name)).toBe(true);
+    }
+    const hidden = ['buck\u200bet', 'a\u202eb', 'lease\u3164', 'le\uFE0Fase', 'lease\u{E0100}'];
+    const blank = ['\u2800', 'lease\u2800', 'lease\u{16FE4}', '\uFFFC'];
+    for (const name of [...hidden, ...blank, 'é'.repeat(600)]) {
+      expect(nameRead(name)).toBe(false);
+      expect(draft('D.', [name]).aliases).toMatchObject([{ plain: false }]);
+    }
+  });
+
+  it('says a definition that hides some of its text can’t be in the glossary', () => {
+    const no = { ok: false, what: 'a control or invisible character', why: null };
+    const entities = ['&#xE0041;', '&#x2800;'];
+    for (const hidden of ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\u2800', ...entities]) {
+      expect(draft(`Who pays.${hidden}`).definition).toEqual(no);
+    }
+    expect(draft('Who pays ❤\uFE0F.').definition).toMatchObject({ ok: true });
+  });
+
   it('draws a definition as the store holds it, with the terms it links to, each once', () => {
     expect(
       draft(
@@ -385,8 +411,8 @@ describe('overview.draft', () => {
     expect(
       draft('Tokens.', [' Token  Bucket ', 'buckets', '', 'Bucket', 'BUCKETS']).aliases,
     ).toEqual([
-      { name: 'Token  Bucket', key: 'token bucket' },
-      { name: 'buckets', key: 'buckets' },
+      { name: 'Token  Bucket', key: 'token bucket', plain: true },
+      { name: 'buckets', key: 'buckets', plain: true },
     ]);
   });
 
@@ -456,6 +482,7 @@ describe('overview.edit', () => {
     bytes: store('The tokens a tenant has.'),
     key: 'bucket',
     base: { definition: 'The tokens a tenant has.', aliases: [] },
+    waits: null,
     edit: {
       term: 'bucket',
       definition: 'What a tenant spends from.',
@@ -465,6 +492,15 @@ describe('overview.edit', () => {
     },
     ...rest,
   });
+  /** An edit of `lease`, added to wait for #264, or with `rest`. */
+  const lease = (rest: Partial<EditInput> = {}) =>
+    input({
+      key: 'lease',
+      base: null,
+      waits: { pull: 264, join: 'merge' },
+      edit: { ...input().edit, term: 'Lease' },
+      ...rest,
+    });
 
   it('is made ahead of main’s other jobs, since a save waits on it in the account’s turn', () => {
     expect(runner.jobs.edit?.asked).toBe(true);
@@ -517,6 +553,36 @@ describe('overview.edit', () => {
       kind: 'changed',
       term: null,
     });
+  });
+
+  it('adds one to wait for a pull request, edits it, and has it join now, waiting no more', () => {
+    const added = makeEdit(lease());
+    if (added.kind !== 'edited') throw new Error(`It came to ${added.kind}.`);
+    expect(JSON.parse(added.text)).toMatchObject({
+      terms: { bucket: { definition: 'The tokens a tenant has.' } },
+      waiting: { '#264': { lease: { term: 'Lease', by: { login: 'ravi-k' }, at: AT } } },
+    });
+    const bytes = encoder.encode(added.text);
+    // Added again, as another adds one of the same name.
+    const hers = { ...lease().edit, definition: 'Hers.', login: 'elle-kzn' };
+    expect(makeEdit(lease({ bytes, edit: hers }))).toEqual({
+      kind: 'changed',
+      term: {
+        term: 'Lease',
+        definition: 'What a tenant spends from.',
+        aliases: ['buckets'],
+        written: 'human',
+        by: { login: 'ravi-k' },
+        from: 264,
+        at: AT,
+        waits: true,
+      },
+    });
+    const base = { definition: 'What a tenant spends from.', aliases: ['buckets'] };
+    const joined = makeEdit(lease({ bytes, base, edit: hers, waits: { pull: 264, join: 'now' } }));
+    if (joined.kind !== 'edited') throw new Error(`It came to ${joined.kind}.`);
+    expect(JSON.parse(joined.text).waiting).toBeUndefined();
+    expect(JSON.parse(joined.text).terms.lease).toMatchObject({ definition: 'Hers.', from: 'lo' });
   });
 
   it('says where the file holds the edit already', () => {
@@ -618,6 +684,7 @@ describe('overview.remove', () => {
       bytes: store('The tokens a tenant has.'),
       key: 'bucket',
       base: { definition: 'The tokens a tenant has.', aliases: [] },
+      waits: null,
       edit: {
         term: 'bucket',
         definition: 'D.',
@@ -629,22 +696,52 @@ describe('overview.remove', () => {
     if (edited.kind !== 'edited') throw new Error('Not edited.');
     const bytes = encoder.encode(edited.text);
     const base = { definition: 'D.', aliases: ['buckets'] };
-    const made = makeRemoval({ bytes, key: 'bucket', base });
+    const made = makeRemoval({ bytes, key: 'bucket', base, waits: null });
     expect(made.kind).toBe('edited');
     if (made.kind !== 'edited') return;
     expect(JSON.parse(made.text)).toEqual({ format: 1, terms: {} });
-    expect(makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket', base })).toEqual({
-      kind: 'same',
-    });
+    expect(
+      makeRemoval({ bytes: encoder.encode(made.text), key: 'bucket', base, waits: null }),
+    ).toEqual({ kind: 'same' });
   });
 
   it('deletes nothing of a term changed since the delete started, and says what it is now', () => {
     const bytes = store('The tokens a tenant has.');
     const base = { definition: 'What it was.', aliases: [] };
-    expect(makeRemoval({ bytes, key: 'bucket', base })).toMatchObject({
+    expect(makeRemoval({ bytes, key: 'bucket', base, waits: null })).toMatchObject({
       kind: 'changed',
       term: { term: 'bucket', definition: 'The tokens a tenant has.', aliases: [] },
     });
+  });
+
+  it('deletes one that waits for a pull request, not the store’s of that name', () => {
+    const added = makeEdit({
+      bytes: store('The tokens a tenant has.'),
+      key: 'lease',
+      base: null,
+      waits: { pull: 264, join: 'merge' },
+      edit: {
+        term: 'lease',
+        definition: 'D.',
+        aliases: [],
+        login: 'ravi-k',
+        at: '2026-11-28T12:00:00Z',
+      },
+    });
+    if (added.kind !== 'edited') throw new Error('Not added.');
+    const bytes = encoder.encode(added.text);
+    const removal = { bytes, key: 'lease', waits: 264 };
+    expect(makeRemoval({ ...removal, base: { definition: 'C.', aliases: [] } })).toMatchObject({
+      kind: 'changed',
+      term: { term: 'lease', definition: 'D.', from: 264, waits: true },
+    });
+    const made = makeRemoval({ ...removal, base: { definition: 'D.', aliases: [] } });
+    if (made.kind !== 'edited') throw new Error(`It came to ${made.kind}.`);
+    expect(Object.keys(JSON.parse(made.text))).toEqual(['format', 'terms']);
+    expect(Object.keys(JSON.parse(made.text).terms)).toEqual(['bucket']);
+    expect(
+      makeRemoval({ ...removal, waits: 265, base: { definition: 'D.', aliases: [] } }),
+    ).toEqual({ kind: 'same' });
   });
 
   it('says where the file can’t be read as the store', () => {
@@ -653,6 +750,7 @@ describe('overview.remove', () => {
         bytes: encoder.encode('{"format":2,"terms":{}}'),
         key: 'bucket',
         base: { definition: 'D.', aliases: [] },
+        waits: null,
       }),
     ).toMatchObject({ kind: 'unreadable', problem: { code: expect.any(String) } });
   });

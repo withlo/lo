@@ -32,9 +32,17 @@ export interface MenuItem {
  * do elsewhere; only a handler's `listed` leaves one out, for a target it doesn't apply to. The
  * commands are in sections, which the menu draws a separator between: a new one starts where the
  * key table's group changes, and at a command whose place there is `apart`. A switch says whether
- * it's on.
+ * it's on. Text selected has its own commands, then those of what it's over.
  */
 export function menuSections(registry: Registry, target: Target): MenuItem[][] {
+  const own = sectionsOf(registry, target);
+  return target.kind === 'selection' && target.on !== undefined
+    ? [...own, ...sectionsOf(registry, target.on)]
+    : own;
+}
+
+/** The sections of the commands whose menu is on `target`'s own kind. */
+function sectionsOf(registry: Registry, target: Target): MenuItem[][] {
   const commands = registry
     .commands()
     .flatMap((command) => {

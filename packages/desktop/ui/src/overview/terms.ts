@@ -106,6 +106,8 @@ export interface TermShownDefinition {
 export interface TermShownDetails {
   /** What's said first, of a term that waits: when it joins the glossary. */
   readonly note?: string | undefined;
+  /** Only the overview defines it, so its row offers to add it to the glossary. */
+  readonly adds?: boolean | undefined;
   /** The other names it goes by. */
   readonly aliases: readonly string[];
   /** What merged pull requests offered for it, oldest first. */
@@ -130,6 +132,11 @@ export interface TermCommands {
    * its row. Without it, such a term goes nowhere, and takes no focus.
    */
   readonly inGlossary?: string | undefined;
+  /**
+   * Edit term, which adds a term only the overview defines to the glossary: "Add to glossary…" in
+   * its row, expanded.
+   */
+  readonly edit?: string | undefined;
   /** Accept suggestion and Dismiss suggestion: a suggestion's own buttons, in its term's row. */
   readonly accept?: string | undefined;
   readonly dismiss?: string | undefined;

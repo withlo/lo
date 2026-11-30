@@ -462,6 +462,8 @@ function sampleTarget(kind: TargetKind): Target {
       return { kind, block: 'b' };
     case 'term':
       return { kind, term: 't', block: 'b' };
+    case 'selection':
+      return { kind, selected: { kind: 'text', text: 't' }, on: { kind: 'block', block: 'b' } };
     case 'tab':
       return { kind, tab: 't' };
     case 'row':

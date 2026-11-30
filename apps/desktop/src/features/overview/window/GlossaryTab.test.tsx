@@ -18,9 +18,11 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
 import type { Problem, StoreState } from '../contract.ts';
 import { changeFailures } from './changes.ts';
+import { editStore, forgetDrafts } from './edit.ts';
 import { GlossaryTabView } from './GlossaryTab.tsx';
 import { canFilter, canNextSuggestion } from './glossaries.ts';
 import feature from './index.ts';
+import { newTerm, newTermReady } from './shared.ts';
 import { storeStates, terms, type RepoTerms } from './terms.ts';
 import { workKey } from './working.ts';
 
@@ -65,7 +67,12 @@ let checking: () => Promise<void> = () => Promise.resolve();
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  holdRegistry(createRegistry([...commandsOf(glossaryKeys), ...feature.commands], 'mac'));
+  const glossary = commandsOf(glossaryKeys).map((command) =>
+    command.id === 'glossary.new'
+      ? { ...command, handler: { run: newTerm, enabled: newTermReady } }
+      : command,
+  );
+  holdRegistry(createRegistry([...glossary, ...feature.commands], 'mac'));
   bridge = installBridge({
     'overview.currentStore': () => undefined,
     'overview.retryStore': () => checking(),
@@ -78,6 +85,7 @@ afterEach(() => {
   act(() => {
     terms.set(TAB.id, { kind: 'reading' });
     storeStates.set(TAB.id, undefined);
+    forgetDrafts();
   });
   bridge.calls.length = 0;
   checking = () => Promise.resolve();
@@ -340,10 +348,43 @@ describe('a glossary’s tab', () => {
     expect(canNextSuggestion()).toBe('Overviews are off');
   });
 
-  it('with no glossary yet, still says when it checked, and that a check failed', () => {
+  it('with no glossary yet, still says when it checked, and that a check failed, and adds the first term', () => {
     known({ kind: 'none', repository: REPO, problem: BROKEN }, BROKEN);
     const host = render();
     expect(body(host)?.textContent).toContain('No glossary yet');
+    expect(body(host)?.textContent).toContain(
+      'Add a term here, or from a pull request’s overview.',
+    );
     expect(bar(host)?.textContent).toMatch(/^Checked 4 min agoGlossary/);
+    // Its key works with no list to be in.
+    const root = host.querySelector('[data-lo-glossary-tab]');
+    expect(root?.getAttribute('data-lo-scope')).toBe('glossary');
+    act(() => button(body(host), 'New term…')?.click());
+    expect(editStore.getState().open).toMatchObject({ held: 'none', login: 'rozed-bot' });
+  });
+
+  it('adds a term from its head and its status bar’s last hint, where the account may', () => {
+    known(read());
+    const host = render();
+    expect(host.querySelector('[data-lo-glossary-tab]')?.hasAttribute('data-lo-scope')).toBe(false);
+    const hints = [...(bar(host)?.querySelectorAll('button') ?? [])].map(
+      (each) => each.textContent,
+    );
+    expect(hints.at(-1)).toMatch(/^New term…/);
+    act(() => button(head(host), 'New term…')?.click());
+    expect(editStore.getState().open).toMatchObject({ held: 'none', pull: undefined });
+    act(() => forgetDrafts());
+    known(read(OFFLINE), OFFLINE);
+    expect(button(head(host), 'New term…')?.getAttribute('aria-disabled')).toBe('true');
+    expect(newTermReady()).toBe('Offline');
+  });
+
+  it('with no terms left, says what to do', () => {
+    const none = read();
+    if (none.kind !== 'read') throw new Error('Not read.');
+    known({ ...none, terms: { ...none.terms, terms: new Map(), names: new Map() } });
+    const host = render();
+    expect(body(host)?.textContent).toContain('No terms yet');
+    expect(button(body(host), 'New term…')).toBeDefined();
   });
 });

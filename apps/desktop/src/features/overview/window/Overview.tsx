@@ -47,6 +47,7 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { onStep, stepsChanged } from './blocks.ts';
+import { onSelected, selectedIn, selectionTarget } from './define.ts';
 import { knownOf, type Known, type Standing } from './facts.ts';
 import {
   blockElement,
@@ -345,7 +346,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // What a key acts on: a term with focus, in the text or its row, so the menu key opens the term's
   // menu, and the block it's in for a block's keys; a section's heading with focus on it, its
   // chevron or `⋯`, open or collapsed, so the menu key opens the heading's menu; else the block
-  // with focus.
+  // with focus. With text selected, that text over it.
   useEffect(() => {
     const element = root.current;
     if (!element) return undefined;
@@ -353,13 +354,18 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
       target: () => {
         const drawn = drawnIn(tab.id);
         if (!drawn) return NO_TARGET;
-        const active = document.activeElement;
-        const term = termKeyTarget(drawn, active);
-        if (term) return term;
-        const heading = active ? headTarget(drawn, active) : undefined;
-        if (heading) return heading;
-        const block = focusedBlock(drawn);
-        return (block && targetOf(drawn, block)) ?? NO_TARGET;
+        const atFocus = () => {
+          const active = document.activeElement;
+          const term = termKeyTarget(drawn, active);
+          if (term) return term;
+          const heading = active ? headTarget(drawn, active) : undefined;
+          if (heading) return heading;
+          const block = focusedBlock(drawn);
+          return (block && targetOf(drawn, block)) ?? NO_TARGET;
+        };
+        const box = article.current?.querySelector('.lo-ov__article');
+        const selected = box ? selectedIn(box) : undefined;
+        return selected ? selectionTarget(selected, atFocus()) : atFocus();
       },
     });
   }, [tab.id, waiting]);
@@ -421,17 +427,25 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
   }, [tab.id, beside]);
 
   // A right-click on a block: the block's menu; on a section's heading, the heading's; on a term,
-  // in the text or its row, the term's.
+  // in the text or its row, the term's; on text selected, more of it than a term, that text's, then
+  // whichever of those it's over.
   const menu = useMenuTarget((event) => {
     const drawn = drawnIn(tab.id);
     const box = article.current?.querySelector('.lo-ov__article');
     if (!drawn || !box || !(event.target instanceof Element)) return undefined;
-    const term = termAt(event.target);
-    if (term && box.contains(term.element)) return termTarget(drawn, term);
-    const heading = headTarget(drawn, event.target);
-    if (heading) return heading;
-    const block = blockAround(box, event.target);
-    return block && targetOf(drawn, block);
+    const { target } = event;
+    const term = termAt(target);
+    const within = term && box.contains(term.element) ? term : undefined;
+    const clicked = () => {
+      if (within) return termTarget(drawn, within);
+      const heading = headTarget(drawn, target);
+      if (heading) return heading;
+      const block = blockAround(box, target);
+      return block && targetOf(drawn, block);
+    };
+    const selected = onSelected(box, event, within?.element) ? selectedIn(box) : undefined;
+    if (!selected || selected.kind === 'code') return clicked();
+    return selectionTarget(selected, clicked());
   });
 
   if (waiting) {

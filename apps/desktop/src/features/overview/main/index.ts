@@ -84,13 +84,19 @@ function definitionsOf(id: string): TabStore {
   return store;
 }
 
-/** Who edits tab `id`'s repository's definitions, the tab's account, and which repository that is. */
+/**
+ * Who edits tab `id`'s repository's definitions, the tab's account, and which repository that is;
+ * refused for a term that waits for pull request `waits`, if it does, where that's not the one the
+ * tab shows.
+ */
 function editorOf(
   context: FeatureContext<typeof contract>,
   id: string,
+  waits: number | null = null,
 ): { login: string; repository: RepoRef } {
   const glossary = glossaries?.tab(id);
   if (glossary) {
+    if (waits !== null) throw new IpcError('invalid', 'Terms wait only in a pull request’s tab.');
     return { login: glossary.login, repository: new RepoRef(glossary.owner, glossary.repo) };
   }
   const info = context.use(tabs).pull(id);
@@ -98,6 +104,9 @@ function editorOf(
     throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
   }
   if (info.acting?.kind !== 'account') throw new IpcError('refused', 'Sign in to edit terms');
+  if (waits !== null && waits !== info.number) {
+    throw new IpcError('invalid', 'Terms wait only for the pull request the tab shows.');
+  }
   // A fork's pull request edits its base repository's.
   return {
     login: info.acting.login,
@@ -396,7 +405,7 @@ export default defineFeature(contract, {
       return definitionsOf(id).retry();
     },
     editTerm({ id, as, edit }, context) {
-      const { login, repository } = editorOf(context, id);
+      const { login, repository } = editorOf(context, id, edit.waits?.pull);
       return context
         .use(tabs)
         .sending(id, as, () => keptIn(context).edits.edit(login, repository, edit));
@@ -411,12 +420,12 @@ export default defineFeature(contract, {
       const { login, repository } = editorOf(context, id);
       return keptIn(context).edits.check(login, repository, commit);
     },
-    deleteTerm({ id, as, key, term, base }, context) {
-      const { login, repository } = editorOf(context, id);
+    deleteTerm({ id, as, key, term, base, waits }, context) {
+      const { login, repository } = editorOf(context, id, waits);
       return context
         .use(tabs)
         .sending(id, as, () =>
-          keptIn(context).edits.remove(login, repository, { key, term, base }),
+          keptIn(context).edits.remove(login, repository, { key, term, base, waits }),
         );
     },
     showGlossary: ({ id }, context) => context.use(tabs).open(glossaryFor(context, id)),

@@ -90,12 +90,14 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Collapse term            | `h`, `←`                                                       | In `glossary`; only on a row                                                           | `glossary.close`          |
 | Filter terms…            | `/`, `⌘F`                                                      | In `glossary`                                                                          | `glossary.filter`         |
 | Clear filter             | `⌘⌫`                                                           | In `glossary`                                                                          | `glossary.clearFilter`    |
+| New term…                | `I`                                                            | In `glossary`                                                                          | `glossary.new`            |
 | Next suggestion          | None: its control or the command palette                       | In `glossary`                                                                          | `glossary.nextSuggestion` |
 | Approve and ship…        | `⌘⇧⏎`                                                          | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `merge.ship`              |
 | Go to glossary           | None: its control or the command palette                       | In `overview`                                                                          | `overview.goGlossary`     |
 | Submit review…           | `⌘⏎`                                                           | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `review.submit`           |
 | Convert to GitHub stack… | `g S`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.convert`          |
 | Edit term…               | `i`                                                            | In `overview` and `glossary`                                                           | `terms.edit`              |
+| Define…                  | `D`                                                            | In `overview`                                                                          | `terms.define`            |
 | Accept suggestion        | `a`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.accept`            |
 | Dismiss suggestion       | `x`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.dismiss`           |
 | Show history             | None: its control, its right-click menu or the command palette | In `overview`                                                                          | `terms.history`           |
@@ -103,7 +105,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Show in glossary         | None: its right-click menu or the command palette              | In `overview`                                                                          | `terms.inGlossary`        |
 | Ignore in this repo      | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.ignoreHere`        |
 | Ignore in every repo     | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.ignoreAll`         |
-| Delete term…             | `d d`                                                          | In `glossary`; only on a row                                                           | `terms.remove`            |
+| Delete term…             | `d d`                                                          | In `overview` and `glossary`; only on a row                                            | `terms.remove`            |
 | Mark viewed              | `e`                                                            | In `tree`                                                                              | `tree.markViewed`         |
 
 ## Comments

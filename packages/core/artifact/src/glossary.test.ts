@@ -130,6 +130,21 @@ describe('a glossary entry', () => {
       expect(whyNot(`- **A**: a${character}b.`)).toBe('holds a control or invisible character');
     }
     expect(whyNot('- **A**: a 🧑\u200D💻 b.')).toBe('holds a control or invisible character');
+    // What the store reads, though no one sees it.
+    const ignorable = ['\u{E0100}', '\u034F', '\u3164', '\uFE00', '\uFE0F', '&#xE0041;'];
+    const blank = [
+      '\u2800',
+      '\uFFFC',
+      '\u{13441}',
+      '\u{13442}',
+      '\u{16FE4}',
+      '\u{1D159}',
+      '&#x2800;',
+    ];
+    for (const hidden of [...ignorable, ...blank]) {
+      expect(whyNot(`- **A**: a${hidden}b.`)).toBe('holds a control or invisible character');
+    }
+    expect(whyNot('- **A**: a ❤\uFE0F b, 1\uFE0F\u20E3.')).toBe(undefined);
     const most = `- **A**: ${'a'.repeat(STORE_LIMITS.definition)}`;
     expect(whyNot(most)).toBe(undefined);
     expect(whyNot(`${most}a`)).toBe('is 2,049 bytes');

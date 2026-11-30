@@ -98,6 +98,19 @@ function saying(problem?: string) {
   return <TermRow term="bucket" definition="A pool." problem={problem} />;
 }
 
+/** A row of a term only its overview defines, expanded, with `add` to add it. */
+function addable(add: TermDetails['add']) {
+  return (
+    <TermRow
+      term="bucket"
+      definition="A pool."
+      expand={EXPAND}
+      expanded
+      details={{ byline: byline('now'), add }}
+    />
+  );
+}
+
 describe('TermRow', () => {
   it('draws the term, its tags, its definition and the glossary’s where it suggests another', () => {
     held();
@@ -252,6 +265,22 @@ describe('TermRow', () => {
     expect(shown.firstElementChild?.textContent).toBe('Joins the glossary when #264 merges');
     expect(shown.textContent).toContain('agent-written');
     expect(shown.querySelector('[role="group"]')).toBeNull();
+  });
+
+  it('offers to add one only its overview defines under its byline, handing focus to the term as it’s added', async () => {
+    const ran = held();
+    const host = render(addable({ command: 'terms.edit', target: BUCKET }));
+    const term = host.querySelector<HTMLElement>('.lo-term-row__term')!;
+    const shown = document.getElementById(term.getAttribute('aria-controls')!)!;
+    const button = shown.lastElementChild!.querySelector('button')!;
+    expect(shown.lastElementChild?.textContent).toBe('Add to glossary…');
+    click(button);
+    expect(ran).toEqual([['terms.edit', BUCKET]]);
+    focus(button);
+    rerender(host, addable(undefined));
+    await settle();
+    expect(shown.textContent).not.toContain('Add to glossary…');
+    expect(document.activeElement).toBe(term);
   });
 
   it('shows five earlier definitions, then the rest on asking, and says when there are no more', () => {

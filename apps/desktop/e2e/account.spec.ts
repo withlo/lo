@@ -369,6 +369,31 @@ test('the repo’s merge queue and its glossary say who they act as, and change 
     await expect(button(page)).toHaveAccessibleName('as elle-kzn');
   });
 
+  await test.step('whose terms nothing is written to as the account one of them had', async () => {
+    await show(page, /Glossary/);
+    const tab = page.locator('[data-lo-glossary-tab]');
+    const id = await tab.evaluate((each) => each.getAttribute('data-lo-glossary-tab'));
+    const bucket = {
+      key: 'bucket',
+      term: 'bucket',
+      base: { definition: 'The tokens a tenant has.', aliases: [] },
+    };
+    const edit = { ...bucket, definition: 'Mine.', aliases: [], waits: null };
+    const change = { kind: 'dismiss', suggestion: { from: 80, at: '2026-11-11T09:30:00Z' } };
+    const named = { id, as: 'rozed-bot' };
+    for (const [name, input] of [
+      ['editTerm', { ...named, edit }],
+      ['deleteTerm', { ...named, ...bucket, waits: null }],
+      ['changeTerm', { ...named, key: 'bucket', term: 'bucket', change }],
+    ] as const) {
+      const reply = await page.evaluate(([channel, value]) => window.lo.invoke(channel, value), [
+        `overview.${name}`,
+        input,
+      ] as const);
+      expect(reply).toMatchObject({ ok: false, error: { code: 'account' } });
+    }
+  });
+
   await test.step('from a page that can’t be read, which keeps its head', async () => {
     sight.hidden.add('elle-kzn');
     await show(page, /Glossary/);

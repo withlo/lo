@@ -4302,6 +4302,15 @@ export type TermsAccessQueryVariables = Exact<{
 
 export type TermsAccessQuery = { repository: { id: string, viewerPermission: RepositoryPermission | null } | null };
 
+export type TermsPullQueryVariables = Exact<{
+  owner: string;
+  name: string;
+  number: number;
+}>;
+
+
+export type TermsPullQuery = { repository: { pullRequest: { state: PullRequestState } | null } | null };
+
 export type TimelineQueryVariables = Exact<{
   owner: string;
   name: string;
@@ -7003,6 +7012,15 @@ export const TermsAccessDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<TermsAccessQuery, TermsAccessQueryVariables>;
+export const TermsPullDocument = new TypedDocumentString(`
+    query TermsPull($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<TermsPullQuery, TermsPullQueryVariables>;
 export const TimelineDocument = new TypedDocumentString(`
     query Timeline($owner: String!, $name: String!, $number: Int!, $last: Int!, $before: String) {
   rateLimit {

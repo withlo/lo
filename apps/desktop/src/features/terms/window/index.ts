@@ -1,8 +1,10 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
-// its row, or its row in the repo's glossary's tab. Edit term opens on it; its row expands, with
+// its row, or its row in the repo's glossary's tab. Edit term opens on it, or Add to glossary, on
+// one only the overview defines, and on text selected there; its row expands, with
 // its suggestions to accept or dismiss, and from the text it goes to its row to show its history;
 // from an overview it goes to its row in the glossary's tab; its menu's two switches show it as
-// plain text, in this repo or in every repo; and in the glossary's tab, Delete term deletes it.
+// plain text, in this repo or in every repo; and on its row in the glossary's tab, or that of one
+// that waits for the pull request, Delete term deletes it.
 // Each through what the overview shares; they go with overviews, as Settings turns them off, and
 // come back.
 
@@ -12,6 +14,8 @@ import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import {
   changeTerm,
+  defineText,
+  defineTextReady,
   deleteTerm,
   editTerm,
   followOverviews,
@@ -19,6 +23,7 @@ import {
   isTermIgnored,
   showTermHistory,
   showTermInGlossary,
+  termAdds,
   termDeleteListed,
   termDeleteReady,
   termEditReady,
@@ -43,11 +48,22 @@ function expandName(target: TermTarget): string | undefined {
   return isTermExpanded(target) ? 'Collapse term' : undefined;
 }
 
+/** What Edit term is called on the term `target` names: "Add to glossary…" on one it adds. */
+function editName(target: TermTarget): string | undefined {
+  return termAdds(target) ? 'Add to glossary…' : undefined;
+}
+
 export default {
   commands: handlers(keys, {
     edit: {
       run: editTerm,
       enabled: termEditReady,
+      named: editName,
+      labelled: editName,
+    },
+    define: {
+      run: defineText,
+      enabled: defineTextReady,
     },
     accept: {
       run: (target) => changeTerm(target, 'accept'),

@@ -17,7 +17,7 @@
 
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
-import { MoveTermsDocument, TermsAccessDocument } from './generated/graphql.ts';
+import { MoveTermsDocument, TermsAccessDocument, TermsPullDocument } from './generated/graphql.ts';
 import type { GraphQLError } from './graphql.ts';
 import { Fields } from './json.ts';
 import type { RepoRef } from './refs.ts';
@@ -57,6 +57,39 @@ export async function termsAccess(client: GithubClient, repo: RepoRef): Promise<
     repositoryId: repository.id,
     push: permission === 'WRITE' || permission === 'MAINTAIN' || permission === 'ADMIN',
   };
+}
+
+/** What's become of a pull request, as far as a term that waits for it to merge: a draft is open. */
+export type TermsPull = 'open' | 'merged' | 'closed';
+
+/** What's become of pull request `number` of `repo`, asked now. */
+export async function termsPull(
+  client: GithubClient,
+  repo: RepoRef,
+  number: number,
+): Promise<TermsPull> {
+  const data = await client.graphql(TermsPullDocument, {
+    owner: repo.owner,
+    name: repo.name,
+    number,
+  });
+  const state = data.repository?.pullRequest?.state;
+  switch (state) {
+    case 'OPEN':
+      return 'open';
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case undefined:
+      throw new GithubError({
+        kind: 'notFound',
+        message: `${repo.toString()}#${number} wasn't found`,
+      });
+    default:
+      state satisfies never;
+      throw unexpected(`${repo.toString()}#${number} is in a state Lo doesn't know`);
+  }
 }
 
 /** A tree made to hold `terms.json`: its ID, and the ID of the file's blob. */
@@ -210,7 +243,8 @@ const RULE = /\brules?\b|\bruleset/i;
 
 /**
  * Whether `head`, a commit in `repo`, is `base` or comes after it, as GitHub compares them: the
- * commit a ref holds now, and the one Lo moved it to, whose answer was lost.
+ * commit a ref holds now, and the one Lo moved it to, whose answer was lost. Two with no commit in
+ * common, as two people's first definitions are, GitHub won't compare.
  */
 export async function holds(
   client: GithubClient,
@@ -219,8 +253,23 @@ export async function holds(
   base: string,
 ): Promise<boolean> {
   const path = `/repos/${repo.owner}/${repo.name}/compare/${objectId(base)}...${objectId(head)}?per_page=1`;
-  const status = await client.get(path, (json) => new Fields(json, 'comparison').text('status'));
+  let status: string;
+  try {
+    status = await client.get(path, (json) => new Fields(json, 'comparison').text('status'));
+  } catch (error) {
+    if (isUnrelated(error)) return false;
+    throw error;
+  }
   return status === 'identical' || status === 'ahead';
+}
+
+/** Whether GitHub answered that two commits have none in common, as it says in a 404 of its own. */
+function isUnrelated(error: unknown): boolean {
+  return (
+    error instanceof GithubError &&
+    error.detail.kind === 'notFound' &&
+    error.detail.message.startsWith('No common ancestor')
+  );
 }
 
 /** `sha`, if it's an object's ID as GitHub writes one: 40 hex digits, or 64. */

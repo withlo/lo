@@ -7,7 +7,8 @@
 // the local copy; and never moves what's on screen without the reader: not as banners come and
 // go, as it's checked again, as its code fills in, as a newer one is offered at any width, or as
 // what's above the line being read changes size; shows its terms with the repo's definitions, or
-// says why it can't; and edits one of them. A server in front of the replay server answers for the
+// says why it can't; edits one of them; and adds one, by the text selected or from the glossary's
+// own tab. A server in front of the replay server answers for the
 // overview's ref as each test says: with the overview `testing/fixtures/app.sh` wrote, none, one
 // made here, or a failure; and for the repo's definitions with none, or with those made here,
 // which it writes as GitHub would, moving their ref only from the commit it holds. It fails the
@@ -294,8 +295,9 @@ interface Written {
 
 /**
  * Answers a write of the repo's definitions as GitHub would, as `ref` holds them: a tree of
- * `terms.json`, a commit of one, whether the account may write, or a move of their ref, only from
- * the commit it holds and only forward; false for the rest.
+ * `terms.json`, a commit of one, whether the account may write, whether the pull request a term
+ * waits for is open, or a move of their ref, only from the commit it holds and only forward; false
+ * for the rest.
  */
 async function wroteTerms(
   ref: Ref,
@@ -350,6 +352,10 @@ async function wroteTerms(
     .parse(JSON.parse(body.toString()));
   if (/\bquery TermsAccess\b/.test(asked.query)) {
     json(outgoing, 200, { data: { repository: { id: REPO_ID, viewerPermission: 'ADMIN' } } });
+    return true;
+  }
+  if (/\bquery TermsPull\b/.test(asked.query)) {
+    json(outgoing, 200, { data: { repository: { pullRequest: { state: 'OPEN' } } } });
     return true;
   }
   if (!/\bmutation MoveTerms\b/.test(asked.query)) return false;
@@ -1445,6 +1451,7 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
     // Chosen by key, its block takes focus, with its ring.
     await credit.focus();
     await page.keyboard.press('Shift+F10');
+    await expect(here).toBeVisible();
     // The last two of its rows.
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowUp');
@@ -1621,7 +1628,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(term).toHaveAttribute('aria-expanded', 'false');
   });
 
-  await test.step('a term of the overview’s own says so expanded, and its menu has nothing of the glossary’s', async () => {
+  await test.step('a term of the overview’s own says so expanded, and its menu adds it to the glossary, with nothing else of it', async () => {
     const bucket = row('Bucket');
     await bucket.locator('.lo-term-row__term').click();
     await expect(bucket.locator('.lo-term-row__definition')).toContainText(
@@ -1630,11 +1637,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(bucket.locator('[role="group"]')).toHaveCount(0);
     await bucket.locator('.lo-term-row__term').click();
     await tldr.locator('.lo-term', { hasText: 'bucket' }).click({ button: 'right' });
-    await expect(menu.getByRole('menuitem', { name: /^Edit term…/ })).toContainText(
-      'Not in the glossary',
-    );
-    await expect(menu.getByRole('menuitem', { name: /^Show history/ })).toHaveCount(0);
-    await expect(menu.getByRole('menuitem', { name: /^Show in glossary/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem')).toHaveText([/^Add to glossary…/]);
     await page.keyboard.press('Escape');
   });
 
@@ -1650,7 +1653,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(tldr).toBeFocused();
   });
 
-  await test.step('the card’s History and its suggestion’s link go there too; a term not in the glossary has no foot', async () => {
+  await test.step('the card’s History and its suggestion’s link go there too; a term not in the glossary has only what adds it', async () => {
     await term.click();
     await expect(term).toHaveAttribute('aria-expanded', 'false');
     await intoTldr();
@@ -1660,7 +1663,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await tldr.locator('.lo-term', { hasText: 'bucket' }).hover();
     await expect(card).toContainText('the credits a tenant has to spend.');
     await expect(card).toContainText('Defined in this overview');
-    await expect(card.locator('.lo-hovercard__foot')).toBeHidden();
+    await expect(card.locator('.lo-hovercard__foot')).toHaveText('Add to glossary…');
     await page.mouse.move(0, 0);
     await expect(card).toHaveCount(0);
     await tldr.locator('.lo-term', { hasText: 'tenant' }).hover();
@@ -1791,6 +1794,119 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
     });
     expect(storedOf(ref, 'credit')).toMatchObject({ definition: 'what a request spends.' });
     await expect(row).toContainText(ours);
+  });
+});
+
+/** {@link DEFINING}, whose text has a name nothing defines, as a sentence starts and in one. */
+const NAMING = DEFINING.replace(
+  '\n## Glossary',
+  '*Token bucket* is another name for it: a token bucket never overflows.\n\n## Glossary',
+);
+
+test('adds terms to a repo with no glossary: the text selected, by D and its menu, to join as the pull request merges, which its row edits and deletes; one only the overview defines, now; and by I in the glossary’s tab', async ({
+  page,
+  ref,
+}) => {
+  ref.holds = { kind: 'made', overview: overviewOf({ 'artifact.md': NAMING }) };
+  await open(page);
+  await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
+  await overviewTab(page).click();
+  const shown = overview(page, 'shown');
+  const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
+  const row = (name: string) =>
+    rows.filter({ has: page.locator('.lo-term-row__term', { hasText: new RegExp(`^${name}$`) }) });
+  const add = page.getByRole('dialog', { name: 'Add to glossary' });
+  const save = add.getByRole('button', { name: /^Add/ });
+  const words = shown.locator('.lo-ov__article em', { hasText: 'Token bucket' });
+  const saveKey = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
+  const sent = () => ref.moves?.map(({ message }) => message);
+
+  await test.step('D on the text selected opens on it, as the overview writes it elsewhere, and adds it to wait for #80', async () => {
+    await expect(words).toBeVisible();
+    await words.click();
+    await page.keyboard.press('Shift+D');
+    await expect(page.getByRole('status').filter({ hasText: 'Select the text' })).toBeVisible();
+    await words.selectText();
+    await page.keyboard.press('Shift+D');
+    await expect(add).toBeVisible();
+    await expect(add.getByRole('textbox', { name: 'Term' })).toHaveValue('token bucket');
+    const field = add.getByRole('textbox', { name: 'Definition' });
+    await expect(field).toBeFocused();
+    await expect(add.getByRole('radio', { name: 'When #80 merges' })).toBeChecked();
+    await page.keyboard.press(saveKey);
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await field.fill('what holds the credits a tenant may spend.');
+    await page.keyboard.press(saveKey);
+    await expect(add).toHaveCount(0, { timeout: 20_000 });
+    expect(sent()).toEqual(['Add "token bucket", which waits for #80']);
+    // The first definitions made their ref.
+    expect(ref.moves?.[0]?.from).toBeUndefined();
+    await expect(row('token bucket')).toContainText('Joins at merge');
+    await expect(shown.getByRole('note').filter({ hasText: '1 term joins' })).toBeVisible();
+    await expect(shown.locator('.lo-ov__article em .lo-term')).toBeVisible();
+  });
+
+  await test.step('its selection’s menu offers Define… first, which edits it by now', async () => {
+    const box = await words.boundingBox();
+    const [x, y] = [(box?.x ?? 0) + 4, (box?.y ?? 0) + (box?.height ?? 0) / 2];
+    const line = words.locator('xpath=..');
+    await line.selectText();
+    await page.mouse.click(x + (box?.width ?? 0) + 40, y, { button: 'right' });
+    const items = page.getByRole('menu', { name: 'Selection actions' }).getByRole('menuitem');
+    await expect(items.first()).toHaveText(/^Define…/);
+    await page.keyboard.press('Escape');
+    await words.selectText();
+    await page.keyboard.press('Shift+D');
+    await expect(page.getByRole('dialog', { name: 'Edit term' })).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
+
+  await test.step('i on a term only the overview defines adds it, now, as chosen', async () => {
+    await row('Bucket').locator('.lo-term-row__term').focus();
+    await page.keyboard.press('i');
+    await expect(add.getByRole('textbox', { name: 'Term' })).toHaveValue('Bucket');
+    await expect(add.getByRole('textbox', { name: 'Definition' })).toHaveValue(
+      'the credits a tenant has to spend.',
+    );
+    await add.getByRole('radio', { name: 'Now' }).click();
+    await expect(add).toContainText('Everyone reading rozed-dev/e2e sees it at once.');
+    await save.click();
+    await expect(add).toHaveCount(0, { timeout: 20_000 });
+    expect(sent()?.at(-1)).toBe('Add "Bucket"');
+    expect(storedOf(ref, 'bucket')).toMatchObject({ written: 'human', from: 'lo' });
+  });
+
+  await test.step('d d on the row of one that waits deletes it, once confirmed', async () => {
+    await row('token bucket').locator('.lo-term-row__term').focus();
+    await page.keyboard.press('d');
+    await page.keyboard.press('d');
+    const dialog = page.getByRole('dialog', { name: 'Delete token bucket?' });
+    await expect(dialog).toContainText('It won’t join the glossary when #80 merges.');
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    await expect(row('token bucket')).toHaveCount(0);
+    await expect(row('Bucket').locator('.lo-term-row__term')).toBeFocused();
+    expect(sent()?.at(-1)).toBe('Delete "token bucket", which waited for #80');
+  });
+
+  await test.step('I in the glossary’s tab adds one there, which joins now, and its row is the keyboard’s', async () => {
+    await shown.locator('.lo-glossary__foot').getByRole('button', { name: 'Glossary' }).click();
+    const list = page.getByRole('listbox', { name: 'Terms' });
+    await expect(list).toBeFocused({ timeout: 20_000 });
+    await page.keyboard.press('Shift+I');
+    const term = add.getByRole('textbox', { name: 'Term' });
+    await expect(term).toBeFocused();
+    await expect(add.getByRole('radio')).toHaveCount(0);
+    await term.fill('bucket');
+    await expect(add).toContainText('“bucket” is already in the glossary.');
+    await expect(save).toHaveAttribute('aria-description', 'Already in the glossary');
+    await term.fill('quota');
+    await add.getByRole('textbox', { name: 'Definition' }).fill('how much a tenant may spend.');
+    await page.keyboard.press(saveKey);
+    await expect(add).toHaveCount(0, { timeout: 20_000 });
+    await expect(list.getByRole('option', { selected: true })).toContainText('quota');
+    await expect(list).toBeFocused();
+    expect(sent()?.at(-1)).toBe('Add "quota"');
   });
 });
 

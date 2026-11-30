@@ -3292,6 +3292,7 @@ class View implements DiffView {
       case 'layer':
       case 'block':
       case 'term':
+      case 'selection':
       case 'tab':
       case 'row':
       case 'box':

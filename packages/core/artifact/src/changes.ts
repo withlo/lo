@@ -3,6 +3,7 @@
  * (`edits.ts`): one of its suggestions accepted or dismissed.
  */
 
+import { hidesDefinition } from './definitions.ts';
 import { sameDefinition, termOf, withDefinition } from './edits.ts';
 import type { Store, StoreTerm } from './store.ts';
 
@@ -26,14 +27,16 @@ export type TermChange =
 
 /**
  * What a change to a term came to: `changed`, the store with it; `same`, where the store holds it
- * already, so nothing changes, as a suggestion dismissed elsewhere; or `stale`, where the term
- * isn't as the reader saw it, with the term as it is now: deleted (`undefined`), the suggestion it
- * accepts gone, or its definition changed since.
+ * already, so nothing changes, as a suggestion dismissed elsewhere; `stale`, where the term isn't as
+ * the reader saw it, with the term as it is now: deleted (`undefined`), the suggestion it accepts
+ * gone, or its definition changed since; or `refused`, in a sentence, where a suggestion it accepts
+ * holds what the reader couldn't see ({@link hidesDefinition}).
  */
 export type ChangeResult =
   | { kind: 'changed'; store: Store }
   | { kind: 'same' }
-  | { kind: 'stale'; term: StoreTerm | undefined };
+  | { kind: 'stale'; term: StoreTerm | undefined }
+  | { kind: 'refused'; message: string };
 
 /** Whether `a` and `b` name the same suggestion. */
 function sameSuggestion(a: SuggestionName, b: SuggestionName): boolean {
@@ -64,6 +67,9 @@ export function changeTerm(store: Store, key: string, change: TermChange): Chang
     case 'accept': {
       if (!sameDefinition(current.definition, change.base)) return { kind: 'stale', term: current };
       const offered = current.suggestions[index]!;
+      if (hidesDefinition(offered.definition)) {
+        return { kind: 'refused', message: 'The suggestion holds an invisible character.' };
+      }
       const accepted = withDefinition(store, key, {
         definition: offered.definition,
         written: offered.written,

@@ -35,6 +35,7 @@ import {
   STORE_BYTES,
   TERM_TEXT,
   termChange,
+  termEdit,
   type Entry,
   type TermNow,
 } from './contract.ts';
@@ -186,6 +187,8 @@ export const editInput = z.strictObject({
   key: z.string().min(1).max(TERM_TEXT),
   /** The term as the edit started from it: null for one the definitions didn't hold. */
   base: editBase.nullable(),
+  /** The pull request it waits for, or did, and whether it's to wait or to join now (`termEdit`). */
+  waits: termEdit.shape.waits,
   edit: z.strictObject({
     /** The term as written, which adds it back if it was deleted. */
     term: z.string().min(1).max(TERM_TEXT),
@@ -215,6 +218,8 @@ export const removeInput = z.strictObject({
   bytes: byteArray(STORE_BYTES),
   key: z.string().min(1).max(TERM_TEXT),
   base: editBase,
+  /** The pull request the term waits for, for one that does. */
+  waits: termEdit.shape.waits.unwrap().shape.pull.nullable(),
 });
 export type RemoveInput = z.output<typeof removeInput>;
 
@@ -241,16 +246,18 @@ export type EditMade =
   | { kind: 'tooLarge' };
 
 /**
- * A term's edit being written, as the store would hold it: its definition, as the blocks it draws
- * as and the terms its links name, by their keys, in order, each once, or, where it holds what a
- * definition can't, what that is (`what`, such as "bold text") and, for a link whose address is
- * wrong, why; and its other forms, each once, without the term itself, with the key each goes by.
+ * A term's edit being written, as the store would hold it: whether its name is one a term may have,
+ * `plain` text, all of which is seen; its definition, as the blocks it draws as and the terms its
+ * links name, by their keys, in order, each once, or, where it holds what a definition can't, what
+ * that is (`what`, such as "bold text") and, for a link whose address is wrong, why; and its other
+ * forms, each once, without the term itself, with the key each goes by, and whether it's plain too.
  */
 export interface DraftRead {
+  plain: boolean;
   definition:
     | { ok: true; blocks: OverviewBlock[]; terms: string[] }
     | { ok: false; what: string; why: string | null };
-  aliases: { name: string; key: string }[];
+  aliases: { name: string; key: string; plain: boolean }[];
 }
 
 export const contract = defineJobs('overview', {

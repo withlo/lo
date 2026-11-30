@@ -12,7 +12,7 @@
 // suggestion, Show in glossary and Delete term.
 
 import type { StackTreeOverview } from '@lo/ui';
-import type { Target, TermTarget } from '@lo/ui/commands';
+import type { NoTarget, SelectionTarget, Target, TermTarget } from '@lo/ui/commands';
 import { createElement, type ReactNode } from 'react';
 
 import type { Presence } from '../../../window/slots.tsx';
@@ -26,7 +26,8 @@ import {
 } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
 import { runChange, suggestionReady } from './changes.ts';
-import { accountOf, editRefusal, openEdit } from './edit.ts';
+import { defineReady, defineSelected } from './define.ts';
+import { adds, addRefusal, editRefusal, openAdd, openEdit } from './edit.ts';
 import { Example } from './Example.tsx';
 import { markOf, newestHead, standingOf, type MarkKind } from './facts.ts';
 import { blockAt, drawnIn, onDrawn } from './follow.ts';
@@ -38,6 +39,7 @@ import {
   canShowGlossary,
   clearFilter,
   focusFilter,
+  glossaryOnScreen,
   inGlossaryListed,
   inGlossaryReady,
   move,
@@ -434,9 +436,35 @@ export function termEditReady(target: TermTarget): true | string {
 /** Opens Edit term on the term `target` names, as `terms.edit` does, where it can. */
 export function editTerm(target: TermTarget): void {
   const tab = termsTab();
-  if (tab && editRefusal(tab, target.term) === true) {
-    openEdit(tab.id, target.term, Date.now(), accountOf(tab));
-  }
+  if (tab && editRefusal(tab, target.term) === true) openEdit(tab, target.term);
+}
+
+/** Whether `terms.edit` adds the term `target` names to the glossary: only its overview defines it. */
+export function termAdds(target: TermTarget): boolean {
+  const tab = termsTab();
+  return tab !== undefined && adds(tab, target.term);
+}
+
+/** Whether Define… can open on the text `target` holds selected in an overview, or why not. */
+export function defineTextReady(target: SelectionTarget | NoTarget): true | string {
+  return defineReady(target.kind === 'selection' ? target : undefined);
+}
+
+/** Opens Add to glossary on the text `target` holds selected, or Edit term, where it's a term. */
+export function defineText(target: SelectionTarget | NoTarget): void {
+  defineSelected(target.kind === 'selection' ? target : undefined);
+}
+
+/** Whether New term… can open in the glossary on screen, or why not. */
+export function newTermReady(): true | string {
+  const tab = glossaryOnScreen();
+  return tab ? addRefusal(tab) : 'Open the glossary first';
+}
+
+/** Opens Add to glossary on a new term in the glossary on screen. */
+export function newTerm(): void {
+  const tab = glossaryOnScreen();
+  if (tab) openAdd(tab, '');
 }
 
 /**
@@ -518,14 +546,17 @@ export function showTermInGlossary(target: TermTarget): Promise<void> {
   return showInGlossary(target);
 }
 
-/** Whether Delete term can open on the term `target` names, on its row in the glossary, or why not. */
+/** Whether Delete term can open on the term `target` names, on its row, or why not. */
 export function termDeleteReady(target: TermTarget): true | string {
   return deleteReady(target);
 }
 
-/** Whether a term's menu lists Delete term: in the glossary's tab. */
-export function termDeleteListed(): boolean {
-  return deleteListed();
+/**
+ * Whether a term's menu lists Delete term: in the glossary's tab, and on the row of one that waits
+ * for the pull request whose overview lists it.
+ */
+export function termDeleteListed(target: TermTarget): boolean {
+  return deleteListed(target);
 }
 
 /** Opens Delete term on the term `target` names, which deletes it once confirmed. */

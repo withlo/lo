@@ -4,15 +4,16 @@
 // one edit of a repository at a time; and an answer lost settled by reading the ref.
 
 import { parseStore } from '@lo/artifact';
-import { RepoRef, type GithubClient } from '@lo/github';
+import { RepoRef, Sends, type GithubClient } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Acting } from '../../tab/contract.ts';
 import { makeChange, makeEdit, makeRemoval } from '../background/index.ts';
 import type { StoreState, TermChange, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
-import { database, FakeGithub, overview, WENT_WRONG } from './test/support.ts';
+import { database, FakeGithub, idOf, overview, WENT_WRONG } from './test/support.ts';
 
 const ROZED: Acting = { kind: 'account', login: 'rozed-bot' };
 const E2E = new RepoRef('rozed-dev', 'e2e');
@@ -50,12 +51,13 @@ function bucketEdit(definition: string, more: Partial<TermEdit> = {}): TermEdit 
     base: { definition: 'The tokens a tenant has.', aliases: [] },
     definition,
     aliases: [],
+    waits: null,
     ...more,
   };
 }
 
 /** The definitions in `github`, read and written through `Edits`, with a tab following them. */
-function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
+function editsWith(github: FakeGithub, options: { pausedUntil?: number; guard?: Sends } = {}) {
   const lines: string[] = [];
   const turns: string[] = [];
   const turn = async <T>(request: () => Promise<T>): Promise<T> => {
@@ -71,17 +73,25 @@ function editsWith(github: FakeGithub, options: { pausedUntil?: number } = {}) {
     kept: new KeptStores(database()),
     log: (line) => lines.push(line),
   });
-  const { pausedUntil } = options;
+  const { pausedUntil, guard } = options;
   const edits = new Edits({
-    write: <T>(
-      _login: string,
-      _repository: RepoRef,
+    async write<T>(
+      login: string,
+      repository: RepoRef,
       request: (client: GithubClient, spacing: number) => Promise<T>,
       paused: (until: number) => T,
-    ): Promise<T> =>
-      pausedUntil === undefined
-        ? turn(() => request(github.client, 0))
-        : Promise.resolve(paused(pausedUntil)),
+    ): Promise<T> {
+      if (pausedUntil !== undefined) return paused(pausedUntil);
+      const over = guard?.began(login, [repository]);
+      try {
+        return await turn(() => {
+          guard?.check(login, [repository]);
+          return request(github.client, 0);
+        });
+      } finally {
+        over?.();
+      }
+    },
     read: <T>(_login: string, request: (client: GithubClient) => Promise<T>): Promise<T> =>
       turn(() => request(github.client)),
     make: async (input) => makeEdit(input),
@@ -588,7 +598,7 @@ describe('a change to a term', () => {
 
 /** Deleting `key`, from where it started: `definition`, its first, and `aliases`. */
 function removal(key = 'bucket', definition = 'The tokens a tenant has.', aliases: string[] = []) {
-  return { key, term: key, base: { definition, aliases } };
+  return { key, term: key, base: { definition, aliases }, waits: null };
 }
 
 describe('deleting a term', () => {
@@ -668,6 +678,324 @@ describe('deleting a term', () => {
       details: null,
     });
     expect(github.written).toEqual([]);
+  });
+});
+
+/** An edit of `lease`, added to wait for #264, or with `more`. */
+function leaseEdit(definition: string, more: Partial<TermEdit> = {}): TermEdit {
+  return bucketEdit(definition, {
+    key: 'lease',
+    term: 'Lease',
+    base: null,
+    waits: { pull: 264, join: 'merge' },
+    ...more,
+  });
+}
+
+/** The terms that wait for #264 in `github`, as an object. */
+function waiting(github: FakeGithub) {
+  return Object.fromEntries(heldIn(github).store.waiting.get(264) ?? []);
+}
+
+describe('a term that waits for a pull request', () => {
+  it('is added in one commit on the ref’s, once GitHub says its pull request is open', async () => {
+    const { github, first } = githubWithFirst();
+    const { edits, last, tab, turns } = editsWith(github);
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('How long a bucket is held.'))).toEqual({
+      kind: 'saved',
+    });
+    expect(turns).toEqual([
+      [
+        'graphql TermsAccess',
+        'graphql TermsPull',
+        'rozed-dev/e2e/git/matching-refs/lo/terms',
+        `rozed-dev/e2e/git/trees/${first}`,
+        `rozed-dev/e2e/git/blobs/${idOf(new TextEncoder().encode(FIRST))}`,
+        'rozed-dev/e2e/git/trees',
+        'rozed-dev/e2e/git/commits',
+        'graphql MoveTerms',
+      ].join(' '),
+    ]);
+    expect(github.written).toEqual([
+      { sha: expect.any(String), message: 'Add "Lease", which waits for #264', parents: [first] },
+    ]);
+    expect(waiting(github)).toEqual({
+      lease: {
+        key: 'lease',
+        term: 'Lease',
+        definition: 'How long a bucket is held.',
+        aliases: [],
+        written: 'human',
+        by: { login: 'rozed-bot' },
+        at: '2026-11-28T12:00:00Z',
+      },
+    });
+    expect([...heldIn(github).store.terms.keys()]).toEqual(['bucket', 'tenant']);
+    expect(last()).toMatchObject({ found: { kind: 'file', commit: heldIn(github).commit } });
+    tab.close();
+  });
+
+  it('makes the ref as the first definitions, and another’s first made meanwhile is kept', async () => {
+    const none = new FakeGithub();
+    const { edits } = editsWith(none);
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toEqual({ kind: 'saved' });
+    expect(none.written).toMatchObject([{ parents: [] }]);
+    expect(Object.keys(waiting(none))).toEqual(['lease']);
+
+    const raced = new FakeGithub();
+    let once = true;
+    raced.before.set('graphql MoveTerms', async () => {
+      if (!once) return;
+      once = false;
+      await theirs(raced, { tenant: termOf('tenant', 'Who pays.') });
+    });
+    const racing = editsWith(raced);
+    expect(await racing.edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toEqual({
+      kind: 'saved',
+    });
+    expect([...heldIn(raced).store.terms.keys()]).toEqual(['tenant']);
+    expect(Object.keys(waiting(raced))).toEqual(['lease']);
+    // The first, on nothing, then again on theirs.
+    expect(raced.written.map(({ parents }) => parents.length)).toEqual([0, 0, 1]);
+  });
+
+  it('wasn’t made as the first definitions, where its answer was lost and another’s are there', async () => {
+    const github = new FakeGithub();
+    const { edits } = editsWith(github);
+    const refs = 'rozed-dev/e2e/git/matching-refs/lo/terms';
+    github.answer.set('graphql MoveTerms', async () => {
+      await theirs(github, { tenant: termOf('tenant', 'Who pays.') });
+      throw new TypeError('fetch failed');
+    });
+    const failed = { kind: 'failed', cause: { kind: 'timeout' } };
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toMatchObject(failed);
+    // Nor once Check again reads it, where the ref couldn't be read at first.
+    const again = new FakeGithub();
+    const asked = editsWith(again);
+    again.answer.set('graphql MoveTerms', async () => {
+      await theirs(again, { tenant: termOf('tenant', 'Who pays.') });
+      again.answer.set(refs, () => {
+        throw new TypeError('fetch failed');
+      });
+      throw new TypeError('fetch failed');
+    });
+    const lost = await asked.edits.edit('rozed-bot', E2E, leaseEdit('Mine.'));
+    const commit = again.written.findLast(({ message }) => message.startsWith('Add'))?.sha ?? '';
+    expect(lost).toMatchObject({ kind: 'unconfirmed', commit });
+    again.answer.delete(refs);
+    expect(await asked.edits.check('rozed-bot', E2E, commit)).toMatchObject(failed);
+  });
+
+  it('says why the definitions can’t hold it, of its own pull request', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    const long = await edits.edit('rozed-bot', E2E, leaseEdit('x'.repeat(2_049)));
+    expect(long).toMatchObject({ kind: 'invalid', message: expect.stringContaining('["#264"]') });
+    expect(github.written).toEqual([]);
+  });
+
+  it('writes nothing that hides some of its text', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    const hides = `Who pays.${'\u{E0100}'.repeat(32)}`;
+    for (const edit of [bucketEdit(hides), leaseEdit(hides)]) {
+      expect(await edits.edit('rozed-bot', E2E, edit)).toEqual({
+        kind: 'invalid',
+        message: 'The definition holds an invisible character.',
+      });
+    }
+    expect(github.written).toEqual([]);
+  });
+
+  it('is written for no pull request that merged or closed, before each attempt', async () => {
+    for (const [state, why] of [
+      ['MERGED', 'merged'],
+      ['CLOSED', 'closed'],
+    ] as const) {
+      const { github } = githubWithFirst();
+      github.pulls.set('rozed-dev/e2e#264', state);
+      const { edits, turns } = editsWith(github);
+      const refused = { kind: 'refused', why, details: null };
+      expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toEqual(refused);
+      expect(
+        await edits.remove('rozed-bot', E2E, { ...removal('lease', 'Mine.'), waits: 264 }),
+      ).toEqual(refused);
+      expect(turns).toEqual(Array(2).fill('graphql TermsAccess graphql TermsPull'));
+      expect(github.written).toEqual([]);
+    }
+    // It merges as the first attempt is written, and the workflow moves the ref.
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    github.before.set('graphql MoveTerms', async () => {
+      github.pulls.set('rozed-dev/e2e#264', 'MERGED');
+      await theirs(github, { bucket: termOf('bucket', 'The tokens a tenant has.') });
+    });
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toEqual({
+      kind: 'refused',
+      why: 'merged',
+      details: null,
+    });
+    expect(heldIn(github).store.waiting.size).toBe(0);
+  });
+
+  it('comes back as it is now where another added it, and the glossary’s where that has it', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    await edits.edit('elle-kzn', E2E, leaseEdit('Hers.'));
+    const written = github.written.length;
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toEqual({
+      kind: 'changed',
+      term: {
+        term: 'Lease',
+        definition: 'Hers.',
+        aliases: [],
+        written: 'human',
+        by: { login: 'elle-kzn' },
+        from: 264,
+        at: '2026-11-28T12:00:00Z',
+        waits: true,
+      },
+    });
+    const taken = await edits.edit(
+      'rozed-bot',
+      E2E,
+      leaseEdit('Mine.', { key: 'tenant', term: 'Tenant' }),
+    );
+    expect(taken).toMatchObject({ kind: 'changed', term: { term: 'tenant', from: 80 } });
+    expect(taken.kind === 'changed' && taken.term?.waits).toBe(undefined);
+    expect(github.written).toHaveLength(written);
+
+    // "Save mine", over hers.
+    expect(
+      await edits.edit(
+        'rozed-bot',
+        E2E,
+        leaseEdit('Mine.', { base: { definition: 'Hers.', aliases: [] } }),
+      ),
+    ).toEqual({ kind: 'saved' });
+    expect(waiting(github)['lease']).toMatchObject({ definition: 'Mine.' });
+    expect(github.written.at(-1)?.message).toBe('Edit "Lease", which waits for #264');
+  });
+
+  it('joins now, whatever became of its pull request, waiting no more', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    await edits.edit('elle-kzn', E2E, leaseEdit('Hers.'));
+    github.pulls.set('rozed-dev/e2e#264', 'MERGED');
+    expect(
+      await edits.edit(
+        'rozed-bot',
+        E2E,
+        leaseEdit('Mine.', {
+          base: { definition: 'Hers.', aliases: [] },
+          waits: { pull: 264, join: 'now' },
+        }),
+      ),
+    ).toEqual({ kind: 'saved' });
+    const { store } = heldIn(github);
+    expect(store.waiting.size).toBe(0);
+    expect(store.terms.get('lease')).toMatchObject({ definition: 'Mine.', from: 'lo' });
+    expect(github.written.at(-1)?.message).toBe('Add "Lease", which waited for #264');
+  });
+
+  it('is deleted as the glossary’s are, those and the others that wait as they were', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    await edits.edit('elle-kzn', E2E, leaseEdit('Hers.'));
+    await edits.edit('elle-kzn', E2E, leaseEdit('Another.', { key: 'hold', term: 'Hold' }));
+    const lease = { key: 'lease', term: 'Lease', waits: 264 };
+    expect(
+      await edits.remove('rozed-bot', E2E, {
+        ...lease,
+        base: { definition: 'Older.', aliases: [] },
+      }),
+    ).toMatchObject({ kind: 'changed', term: { definition: 'Hers.', waits: true } });
+    expect(
+      await edits.remove('rozed-bot', E2E, {
+        ...lease,
+        base: { definition: 'Hers.', aliases: [] },
+      }),
+    ).toEqual({ kind: 'saved' });
+    expect(Object.keys(waiting(github))).toEqual(['hold']);
+    expect([...heldIn(github).store.terms.keys()]).toEqual(['bucket', 'tenant']);
+    expect(github.written.at(-1)?.message).toBe('Delete "Lease", which waited for #264');
+    expect(
+      await edits.remove('rozed-bot', E2E, {
+        ...lease,
+        base: { definition: 'Hers.', aliases: [] },
+      }),
+    ).toEqual({ kind: 'saved' });
+  });
+});
+
+/** A tab on {@link E2E} that acts as `acting.login`, and edits sent as what it draws. */
+function tabbed(github: FakeGithub) {
+  const acting = { login: 'rozed-bot' };
+  const guard = new Sends(ACCOUNT_CHANGED);
+  guard.follow(() => [acting.login]);
+  const { edits } = editsWith(github, { guard });
+  /** Sends `send` as `login`, as the tab features' `sending` does: until it's over, nothing switches. */
+  const sending = async <T>(login: string, send: () => Promise<T>): Promise<T> => {
+    const over = guard.begin(login, E2E);
+    try {
+      return await send();
+    } finally {
+      over();
+    }
+  };
+  /** The account a switch would be refused for, as one of its sends is on its way. */
+  const underWay = () => guard.underWay([E2E]);
+  return { acting, guard, edits, sending, underWay };
+}
+
+describe('a repository switched to another account', () => {
+  it('is sent nothing as the account it had, once switched', async () => {
+    const { github, first } = githubWithFirst();
+    const { acting, edits, sending, underWay } = tabbed(github);
+    acting.login = 'elle-kzn';
+    const lease = () => edits.edit('rozed-bot', E2E, leaseEdit('How long a bucket is held.'));
+    await expect(sending('rozed-bot', lease)).rejects.toThrow(ACCOUNT_CHANGED);
+    // Nor however it's asked for: each write asks again.
+    expect(await lease()).toMatchObject({ kind: 'failed' });
+    const tenant = removal('tenant', 'Who pays.');
+    expect(await edits.remove('rozed-bot', E2E, tenant)).toMatchObject({ kind: 'failed' });
+    expect(github.paths()).toEqual([]);
+    expect(github.held('rozed-dev/e2e', TERMS)).toBe(first);
+    expect(underWay()).toBeUndefined();
+  });
+
+  it('isn’t while one is on its way, waiting for another, or made again: it goes whole, as the account it was drawn with', async () => {
+    const { github } = githubWithFirst();
+    const { edits, guard, sending, underWay } = tabbed(github);
+    const seen: (string | undefined)[] = [];
+    let moved = 0;
+    github.before.set('graphql MoveTerms', async () => {
+      seen.push(underWay());
+      // Someone else's, once, so that it's made again.
+      moved += 1;
+      if (moved === 1) {
+        await theirs(github, {
+          bucket: termOf('bucket', 'The tokens a tenant has.'),
+          tenant: termOf('tenant', 'Who pays now.'),
+        });
+      }
+    });
+    const both = [leaseEdit('How long a bucket is held.'), bucketEdit('Mine.')].map((edit) =>
+      sending('rozed-bot', () => edits.edit('rozed-bot', E2E, edit)),
+    );
+    expect(underWay()).toBe('rozed-bot');
+    expect(await Promise.all(both)).toEqual([{ kind: 'saved' }, { kind: 'saved' }]);
+    expect(seen).toEqual(['rozed-bot', 'rozed-bot', 'rozed-bot']);
+    const { store } = heldIn(github);
+    expect(store.terms.get('bucket')?.by).toEqual({ login: 'rozed-bot' });
+    expect(waiting(github).lease?.by).toEqual({ login: 'rozed-bot' });
+    expect(underWay()).toBeUndefined();
+    // While a switch is written, nothing begins.
+    const resume = guard.pause([E2E]);
+    await expect(
+      sending('rozed-bot', () => edits.edit('rozed-bot', E2E, bucketEdit('Again.'))),
+    ).rejects.toThrow(ACCOUNT_CHANGED);
+    resume();
   });
 });
 

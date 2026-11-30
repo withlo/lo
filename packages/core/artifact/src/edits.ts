@@ -6,6 +6,8 @@
  * back. Nothing changes a store in place.
  */
 
+import { hidesDefinition } from './definitions.ts';
+import { hidesText } from './findings.ts';
 import { utf8Length } from './source.ts';
 import {
   parseStore,
@@ -131,8 +133,8 @@ function withSuggestions(store: Store, key: string, suggestions: Suggestion[]): 
  * hold it, however it went; or `changed`, where it isn't as the delete started from it (another
  * definition, or other forms), with what it is now.
  */
-export type RemoveResult =
-  { kind: 'deleted'; store: Store } | { kind: 'same' } | { kind: 'changed'; term: StoreTerm };
+export type RemoveResult<T = StoreTerm> =
+  { kind: 'deleted'; store: Store } | { kind: 'same' } | { kind: 'changed'; term: T };
 
 /**
  * `store` without the term `key`, a term's key, and every name it goes by, its history and
@@ -147,6 +149,22 @@ export function removeTerm(store: Store, key: string, base: NonNullable<EditBase
   terms.delete(key);
   const names = new Map([...store.names].filter(([, owner]) => owner !== key));
   return { kind: 'deleted', store: { ...store, terms, names } };
+}
+
+/**
+ * `store` without the term `key` among those that wait for pull request `pr`, where it's as `base`
+ * says it was as the delete started, as {@link removeTerm} deletes one of the store's own.
+ */
+export function removeWaiting(
+  store: Store,
+  pr: number,
+  key: string,
+  base: NonNullable<EditBase>,
+): RemoveResult<WaitingTerm> {
+  const current = store.waiting.get(pr)?.get(key);
+  if (!current) return { kind: 'same' };
+  if (!isAsBase(current, base)) return { kind: 'changed', term: current };
+  return { kind: 'deleted', store: withoutOneWaiting(store, pr, key) };
 }
 
 /** What adding one waiting term came to, as {@link addWaiting} says. */
@@ -237,6 +255,19 @@ export function withoutWaiting(store: Store, pr: number): Store {
   return { ...store, waiting };
 }
 
+/** `store` without the term `key` among those waiting for pull request `pr`. */
+function withoutOneWaiting(store: Store, pr: number, key: string): Store {
+  const held = new Map(store.waiting.get(pr));
+  if (!held.delete(key)) return store;
+  return withWaiting(store, pr, held);
+}
+
+/** `store` with `held` as the terms waiting for pull request `pr`. */
+function withWaiting(store: Store, pr: number, held: ReadonlyMap<string, WaitingTerm>): Store {
+  if (held.size === 0) return withoutWaiting(store, pr);
+  return { ...store, waiting: new Map(store.waiting).set(pr, held) };
+}
+
 export function termOf(store: Store, key: string): StoreTerm {
   const term = store.terms.get(key);
   if (!term) throw new Error(`The store has no term ${JSON.stringify(key)}.`);
@@ -274,14 +305,21 @@ export type EditBase = { definition: string; aliases: readonly string[] } | null
  * What an edit of a term came to: `edited`, the store with it; `same`, where the store holds it
  * already, so nothing changes; `changed`, where the term isn't as the edit started from it (another
  * definition, other forms, or deleted, `undefined`, or there again), with what it is now; or
- * `refused`, where the store can't hold it, in a sentence: a form that names another term, too
- * many, or a definition its rules refuse.
+ * `refused`, where the store can't hold it, in a sentence: what no one would see in it, a form that
+ * names another term, too many, or a definition its rules refuse.
  */
-export type EditResult =
+export type EditResult<T = StoreTerm> =
   | { kind: 'edited'; store: Store }
   | { kind: 'same' }
-  | { kind: 'changed'; term: StoreTerm | undefined }
+  | { kind: 'changed'; term: T | undefined }
   | { kind: 'refused'; message: string };
+
+/**
+ * A term as an edit of one that waits for a pull request found it: one that waits for it, or the
+ * store's own.
+ */
+export type HeldTerm =
+  { in: 'store'; term: StoreTerm } | { in: 'waiting'; pr: number; term: WaitingTerm };
 
 /**
  * `store` with `edit` of the term `key`, a term's key, made: where the term is as `base` says it
@@ -299,7 +337,9 @@ export function editTerm(store: Store, key: string, base: EditBase, edit: TermEd
   if (base === null ? current !== undefined : !current || !isAsBase(current, base)) {
     return { kind: 'changed', term: current };
   }
-  const refusal = editRefusal(store, key, edit.term, aliases, current === undefined);
+  const refusal =
+    hiddenRefusal(current ? undefined : edit.term, text, aliases) ??
+    editRefusal(store, key, edit.term, aliases, current === undefined);
   if (refusal !== undefined) return { kind: 'refused', message: refusal };
   const given: StoreDefinition = {
     definition: text,
@@ -321,6 +361,97 @@ export function editTerm(store: Store, key: string, base: EditBase, edit: TermEd
 }
 
 /**
+ * `store` with `edit` of the term `key` made among those that wait for pull request `pr`, as
+ * {@link editTerm} makes one of the store's own: from a base of none, it's added to them, unless one
+ * of them, or the store, has it by then. It waits whatever the store gets meanwhile, so an edit of
+ * one that waits is made whether the store has it by now or not.
+ */
+export function editWaiting(
+  store: Store,
+  pr: number,
+  key: string,
+  base: EditBase,
+  edit: TermEdit,
+): EditResult<HeldTerm> {
+  const held = store.waiting.get(pr) ?? new Map<string, WaitingTerm>();
+  const current = held.get(key);
+  const text = edit.definition.trim();
+  const aliases = aliasesOf(edit.term, edit.aliases);
+  if (current && sameDefinition(current.definition, text) && sameNames(current.aliases, aliases)) {
+    return { kind: 'same' };
+  }
+  if (base === null ? current !== undefined : current !== undefined && !isAsBase(current, base)) {
+    return { kind: 'changed', term: current && { in: 'waiting', pr, term: current } };
+  }
+  if (!current) {
+    // Gone since, which its pull request's merge does, as a delete does; or added elsewhere.
+    const own = store.terms.get(key);
+    if (own && sameDefinition(own.definition, text) && sameNames(own.aliases, aliases)) {
+      return { kind: 'same' };
+    }
+    if (own) return { kind: 'changed', term: { in: 'store', term: own } };
+    if (base !== null) return { kind: 'changed', term: undefined };
+  }
+  const refusal =
+    hiddenRefusal(current ? undefined : edit.term, text, aliases) ??
+    waitingRefusal(store, held, key, edit.term, aliases);
+  if (refusal !== undefined) return { kind: 'refused', message: refusal };
+  // An edit of the other forms alone leaves the definition as it is, and whose it is.
+  const kept = current && sameDefinition(current.definition, text) ? current : undefined;
+  const next: WaitingTerm = {
+    key,
+    term: current?.term ?? edit.term,
+    definition: kept?.definition ?? text,
+    aliases,
+    written: 'human',
+    by: kept?.by ?? edit.by,
+    at: kept?.at ?? edit.at,
+  };
+  const refused = waitingTermRefusal(pr, next);
+  if (refused !== undefined) return { kind: 'refused', message: refused };
+  return { kind: 'edited', store: withWaiting(store, pr, new Map(held).set(key, next)) };
+}
+
+/**
+ * `store` with `edit` of the term `key`, one that waits for pull request `pr`, made now, and waiting
+ * no more. One that waits no more by then, as its pull request merged or someone added it, is the
+ * store's, which is edited as {@link editTerm} edits it.
+ */
+export function joinNow(
+  store: Store,
+  pr: number,
+  key: string,
+  base: EditBase,
+  edit: TermEdit,
+): EditResult<HeldTerm> {
+  const waiting = store.waiting.get(pr)?.get(key);
+  if (!waiting) return inStore(editTerm(store, key, base, edit));
+  if (base === null || !isAsBase(waiting, base)) {
+    return { kind: 'changed', term: { in: 'waiting', pr, term: waiting } };
+  }
+  // Its definition left as it is, it's still whoever's it was.
+  const kept = sameDefinition(waiting.definition, edit.definition) ? waiting : undefined;
+  const by = kept ? { by: kept.by, at: kept.at } : { by: edit.by, at: edit.at };
+  return inStore(
+    editTerm(withoutOneWaiting(store, pr, key), key, null, {
+      ...edit,
+      term: waiting.term,
+      definition: kept?.definition ?? edit.definition,
+      ...by,
+    }),
+  );
+}
+
+/** `result`, of an edit of one of the store's own terms. */
+function inStore(result: EditResult): EditResult<HeldTerm> {
+  if (result.kind !== 'changed') return result;
+  return {
+    kind: 'changed',
+    term: result.term && { in: 'store', term: result.term },
+  };
+}
+
+/**
  * Why the store can't hold `term`, by its rules on a term alone: its definition, its forms, who and
  * when. Undefined when it can.
  */
@@ -328,6 +459,33 @@ export function termRefusal(term: StoreTerm): string | undefined {
   const alone: Store = { ...emptyStore(), terms: new Map([[term.key, term]]) };
   const read = parseStore(storeText(alone));
   return read.ok ? undefined : read.problem.message;
+}
+
+/** As {@link termRefusal}, of a term that waits for pull request `pr`. */
+function waitingTermRefusal(pr: number, term: WaitingTerm): string | undefined {
+  const alone: Store = { ...emptyStore(), waiting: new Map([[pr, new Map([[term.key, term]])]]) };
+  const read = parseStore(storeText(alone));
+  return read.ok ? undefined : read.problem.message;
+}
+
+/**
+ * Why nothing written in Lo is put in the store, in a sentence, where no one would see all of it
+ * ({@link hidesText}): a new term's name (`term`), a definition or its other forms.
+ */
+function hiddenRefusal(
+  term: string | undefined,
+  definition: string,
+  aliases: readonly string[],
+): string | undefined {
+  const at =
+    term !== undefined && hidesText(term)
+      ? 'The term'
+      : hidesDefinition(definition)
+        ? 'The definition'
+        : aliases.some(hidesText)
+          ? 'Another form'
+          : undefined;
+  return at && `${at} holds an invisible character.`;
 }
 
 /**
@@ -342,19 +500,62 @@ function editRefusal(
   aliases: readonly string[],
   adds: boolean,
 ): string | undefined {
+  return (
+    aliasesRefusal(aliases, key, (name) => store.names.get(name)) ??
+    (adds ? addRefusal(store, key, term, (name) => store.names.get(name)) : undefined)
+  );
+}
+
+/**
+ * As {@link editRefusal}, of a term among `held`, those that wait for a pull request: a name one of
+ * them goes by, or one of the store's does, as the store has both once it merges.
+ */
+function waitingRefusal(
+  store: Store,
+  held: ReadonlyMap<string, WaitingTerm>,
+  key: string,
+  term: string,
+  aliases: readonly string[],
+): string | undefined {
+  const names = new Map<string, string>();
+  for (const each of held.values()) {
+    for (const name of [each.key, ...each.aliases.map(termKey)]) names.set(name, each.key);
+  }
+  const ownerOf = (name: string) => names.get(name) ?? store.names.get(name);
+  return (
+    aliasesRefusal(aliases, key, ownerOf) ??
+    (held.has(key) ? undefined : addRefusal(store, key, term, ownerOf))
+  );
+}
+
+/** Why a term `key` can't be named by `aliases` too, each a name `ownerOf` says whose is. */
+function aliasesRefusal(
+  aliases: readonly string[],
+  key: string,
+  ownerOf: (name: string) => string | undefined,
+): string | undefined {
   if (aliases.length > STORE_LIMITS.aliases) {
     return `A term has at most ${STORE_LIMITS.aliases} other forms, and this has ${aliases.length}.`;
   }
   for (const alias of aliases) {
-    const owner = store.names.get(termKey(alias));
+    const owner = ownerOf(termKey(alias));
     if (owner !== undefined && owner !== key) {
       return `${JSON.stringify(alias)} names ${JSON.stringify(owner)}, another term.`;
     }
   }
-  if (!adds) return undefined;
+  return undefined;
+}
+
+/** Why `store` can't take another term, `key`, named `term`. */
+function addRefusal(
+  store: Store,
+  key: string,
+  term: string,
+  ownerOf: (name: string) => string | undefined,
+): string | undefined {
   if (termKey(term) !== key)
     return `${JSON.stringify(term)} isn't the term ${JSON.stringify(key)}.`;
-  const owner = store.names.get(key);
+  const owner = ownerOf(key);
   if (owner !== undefined)
     return `${JSON.stringify(term)} names ${JSON.stringify(owner)}, another term.`;
   if (termCount(store) >= STORE_LIMITS.terms) {
@@ -364,7 +565,10 @@ function editRefusal(
 }
 
 /** Whether `term` is as `base` says it was: the same definition, and the same forms. */
-function isAsBase(term: StoreTerm, base: NonNullable<EditBase>): boolean {
+function isAsBase(
+  term: Pick<StoreTerm, 'term' | 'definition' | 'aliases'>,
+  base: NonNullable<EditBase>,
+): boolean {
   return (
     sameDefinition(term.definition, base.definition) &&
     sameNames(term.aliases, aliasesOf(term.term, base.aliases))

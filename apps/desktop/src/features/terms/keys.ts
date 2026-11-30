@@ -1,10 +1,12 @@
 // The keys of what a glossary's term offers, wherever a term is: in an overview's text, its card,
 // its row in the overview's Glossary section, and its row in the repo's glossary's tab: Edit term,
-// first in its menu and in its card's foot. `⏎` on its row expands it, where on the term in the
-// text it goes to the row, and `a` and `x` there accept and dismiss its oldest suggestion. `d d` on
-// its row in the glossary's tab deletes it, once confirmed. Going to its history from the text, to
-// its row in the glossary's tab from an overview, and its menu's switches, which show it as plain
-// text in the repo it's read in or in every repo, have none.
+// first in its menu and in its card's foot, which adds one only the overview defines to the
+// glossary. `D` makes a term of the text selected in an overview. `⏎` on its row expands it, where
+// on the term in the text it goes to the row, and `a` and `x` there accept and dismiss its oldest
+// suggestion. `d d` on its row in the glossary's tab, or on the overview's of one that waits for
+// the pull request, deletes it, once confirmed. Going to its history from the text, to its row in
+// the glossary's tab from an overview, and its menu's switches, which show it as plain text in the
+// repo it's read in or in every repo, have none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -17,7 +19,9 @@ const anywhere: When = { scope: ['overview', 'glossary'] };
 export default defineCommands('terms', {
   /**
    * Edit term, for the term's definition and the other forms it's written as, saved to the repo's
-   * definitions as the tab's account, which takes push access to the repo.
+   * definitions as the tab's account, which takes push access to the repo. The handler names it "Add
+   * to glossary…" on one only the overview defines, which it adds, for when the pull request merges,
+   * or now.
    */
   edit: {
     label: 'Edit term…',
@@ -27,6 +31,18 @@ export default defineCommands('terms', {
     when: anywhere,
     control: 'Edit… in a term’s card',
     menu: { on: 'term', order: 10 },
+  },
+  /**
+   * Add to glossary on the text selected in an overview's prose, or Edit term, where it's a term
+   * already.
+   */
+  define: {
+    label: 'Define…',
+    group: 'Review',
+    keys: ['D'],
+    targets: ['selection', 'none'],
+    when: overview,
+    menu: { on: 'selection', order: 10 },
   },
   /**
    * Makes a suggestion a merged pull request offered the term's definition, under its own byline,
@@ -120,14 +136,15 @@ export default defineCommands('terms', {
   /**
    * Deletes the term from the repo's definitions, with its other names, its suggestions and its
    * earlier definitions, once its dialog is confirmed, as the tab's account: on its row in the
-   * glossary's tab.
+   * glossary's tab; and on the row, in an overview, of one that waits for the pull request, so it
+   * joins none.
    */
   remove: {
     label: 'Delete term…',
     group: 'Review',
     keys: ['d d'],
     targets: ['term'],
-    when: { scope: 'glossary', on: 'row' },
+    when: { scope: ['overview', 'glossary'], on: 'row' },
     // Last, set apart from the switches.
     menu: { on: 'term', order: 90, apart: true },
   },

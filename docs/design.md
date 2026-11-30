@@ -277,17 +277,20 @@ and the whole-file view.
   account read, or changed, is never listed to one GitHub hasn't given it to. One read serves every
   tab of the repo that acts as the same account, and a read that began before a change Lo wrote
   never puts back what that change replaced. What's read is kept for 30 days after its last read, up
-  to 16 MiB of files in all. With a commit of them, Lo asks once whether the account has push access
-  (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
+  to 16 MiB of files in all. With them, or where the repo has none yet, Lo asks once whether the
+  account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a
+  term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the
   ref holds. It moves the ref with GraphQL's `updateRefs`, from that commit only and only by a
   fast-forward: GitHub's REST API moves a ref under `refs/lo/` that isn't a fast-forward, and can't
-  be told which commit it should still hold. One change to a repo's definitions is written at a
-  time. When the ref moved meanwhile, Lo reads it again and makes the change again, three times at
-  most, but never over a term that changed since the change started: that comes back to whoever made
-  it. A move whose answer was lost is settled by reading the ref, never by sending it again.
+  be told which commit it should still hold. A repo's first definitions make the ref, only while
+  there's none. A term is added to wait for a PR, or one that waits is changed, only while the PR is
+  open, which Lo asks right before. One change to a repo's definitions is written at a time. When
+  the ref moved meanwhile, Lo reads it again and makes the change again, three times at most, but
+  never over a term that changed since the change started: that comes back to whoever made it. A
+  move whose answer was lost is settled by reading the ref, never by sending it again.
 - **Sign-in.** Git signs in with the account's token, and your git config is never touched.
 - **Checkouts.** Trusted repos get a checkout at the PR head for language servers. The old side is
   read straight from git.
@@ -653,6 +656,13 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   a stack, the layer on screen's show. A closed PR shows none, and nothing waits on a merged one.
   Where the workflow didn't move them as the PR merged, the line at the overview's top counts those
   that haven't joined yet.
+- **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
+  text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
+  now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or
+  those that wait with it, already have by any name. Nor does it write, or accept as a suggestion,
+  text that no one would see all of: a name, another form or a definition that holds an invisible
+  character. Marks piled on one character count toward a definition's length. One that waits is
+  edited, deleted or made to join now from its row, until the PR merges or closes.
 - **Suggestions.** A term the overview marks changed shows the overview's definition, tagged
   "Suggestion", over the repo's. So does one that waits for the PR, once the repo has it with
   another definition. On an open PR it's while the two differ; on a merged one, while the repo's
@@ -1348,6 +1358,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
+| Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
 | Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                                        |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |

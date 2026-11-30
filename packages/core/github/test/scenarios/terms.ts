@@ -1,8 +1,9 @@
 /**
  * The repository's definitions written as `rozed-bot` on rozed-dev/e2e, as Lo writes them, to
  * `refs/lo/terms`, which rozed-dev/e2e has none of before or after. It writes to GitHub, so it
- * records only with `LO_RECORD_WRITES=1`.
+ * records only with `LO_RECORD_WRITES=1`. And what's read before a term that waits is written.
  *
+ * - `terms_pulls_e2e`: whether #137 is open, #288 and #322, with no write.
  * - `rest_terms_writes_e2e`: who may write them; a tree holding one `terms.json`, a commit of it on
  *   nothing, and the ref made at it; made again, which GitHub refuses; a second tree and two
  *   commits of it on the first; the ref moved to one, then from the first to the other, which it
@@ -21,6 +22,7 @@ import {
   TERMS_REF,
   termsAccess,
   termsCommit,
+  termsPull,
   termsTree,
 } from '../../src/terms.ts';
 import { Token } from '../../src/token.ts';
@@ -49,6 +51,19 @@ export const TERMS_TEXTS = {
 } as const;
 
 export const scenarios: Scenario[] = [
+  {
+    name: 'terms_pulls_e2e',
+    description:
+      "What's become of three pull requests of rozed-dev/e2e: #137, open; #288, merged; and #322, closed.",
+    repo: 'rozed-dev/e2e',
+    async run(fetch, token) {
+      const client = new GithubClient({ fetch, token: new Token(token) });
+      const open = await termsPull(client, E2E, 137);
+      const merged = await termsPull(client, E2E, 288);
+      const closed = await termsPull(client, E2E, 322);
+      return { open, merged, closed };
+    },
+  },
   {
     name: 'rest_terms_writes_e2e',
     description:

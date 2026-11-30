@@ -84,6 +84,25 @@ describe('closing a dialog', () => {
     },
   );
 
+  it('puts focus where it lands where what had it is gone, and back where it isn’t', async () => {
+    const landing = document.createElement('button');
+    document.body.append(landing);
+    const { container, show } = page((open) => (
+      <Dialog open={open} onOpenChange={() => {}} title="Dialog" landing={() => [null, landing]}>
+        <input aria-label="Field" />
+      </Dialog>
+    ));
+    show(true);
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(container));
+    show(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(container));
+    show(true);
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(container));
+    container.remove();
+    show(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(landing));
+  });
+
   it('does not take focus from a dialog that opened again meanwhile', async () => {
     const { container, show } = page(palette);
     show(true);
