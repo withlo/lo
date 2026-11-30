@@ -9,7 +9,7 @@
 # deploy to that environment, so a branch's copy of this file can't publish. npm signs provenance
 # for the package, which links it to this run. Trusted publishing can only publish a package that's
 # on npm already, so until the first version is there the run builds and uploads the tarball,
-# publishes nothing, and says to publish it by hand. AGENTS.md has the steps.
+# publishes nothing, and says to publish it by hand. docs/releasing.md has npm's settings.
 name: publish
 
 on:

@@ -131,4 +131,3 @@ The store that keeps these readings isn't in this package: it's the app's, in ma
 with `tagsVersion`, and each tree's files, and finds a name's definitions across a tree. Main picks
 which files of a tree to read and sends them to the background process as jobs that call `Tagger`;
 it keeps what comes back, and calls `rank` to order a name's definitions for the file asking.
-`AGENTS.md`, under "The syntax index", has the rest.

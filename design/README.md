@@ -544,7 +544,7 @@ A feature that needs set-up adds a step to the welcome flow and a row in Setting
   options differ in how Lo looks, not in what it does. The pictures are `@lo/ui`'s (`ThemePicture`,
   `LayoutPicture`, `ThreadsPicture`), drawn over one `MiniCode`.
 - The welcome's foot stays on screen. In a window too short for a step, the step scrolls under it.
-- The welcome's steps, its buttons and its keys are in `AGENTS.md`, under "The welcome flow".
+- The welcome feature's code has its steps, its buttons and its keys.
 
 ## Offers
 
@@ -612,8 +612,7 @@ that floats.
   tone on its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as
   you type, takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it
   never changes height. Every question Lo asks is a `Dialog` but one: whether to trust a repo is
-  main's own native dialog, since what runs in the window could answer a question the window draws
-  (`AGENTS.md`, "Trust").
+  main's own native dialog, since what runs in the window could answer a question the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.

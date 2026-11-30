@@ -216,14 +216,14 @@ in the Help menu and the command palette opens the welcome again.
 
 Open an [issue](https://github.com/withlo/lo/issues) for a bug or an idea. To change Lo, start with
 [`CONTRIBUTING.md`](CONTRIBUTING.md): it covers setting up, the checks, where code goes and how
-changes land. [`AGENTS.md`](AGENTS.md) holds the working rules in full, and the same rules apply to
-people and to coding agents.
+changes land. [`AGENTS.md`](AGENTS.md) holds the rules, for people and for coding agents alike.
 
 The docs:
 
 - [`docs/design.md`](docs/design.md): what Lo does and how it's built.
 - [`docs/keys.md`](docs/keys.md): every key, and the keymap file.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): setting up, the checks, and how changes land.
+- [`docs/releasing.md`](docs/releasing.md): releasing Lo and publishing the overview checker.
 - [`design/README.md`](design/README.md): the design system's rules.
 - [`brand/README.md`](brand/README.md): the mark, colors, type and motion.
 - [`SECURITY.md`](SECURITY.md): reporting a security problem, and how releases are signed and

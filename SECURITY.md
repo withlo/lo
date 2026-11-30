@@ -50,8 +50,8 @@ most:
 ## How releases are signed and checked
 
 A maintainer pushes a version tag, the `release` workflow builds Lo from it on GitHub's runners and
-drafts a release, and a maintainer reads the draft and publishes it. "Releasing" in
-[`AGENTS.md`](AGENTS.md#releasing) describes the workflow.
+drafts a release, and a maintainer reads the draft and publishes it.
+[`docs/releasing.md`](docs/releasing.md) has the steps.
 
 - **On the Mac,** the `mac` job is the only one that reads the signing secrets. It runs in the
   `release` environment, which releasing requires to be set, in the repository's settings, to wait
