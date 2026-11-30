@@ -1985,7 +1985,7 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     await expect(header.getByRole('heading', { name: 'Glossary' })).toBeVisible();
     await expect(header).toContainText('rozed-dev/e2e · 3 terms · 1 locked');
     await expect(header.getByRole('button', { name: '1 suggestion' })).toBeVisible();
-    await expect(header).toContainText('as rozed-bot');
+    await expect(header.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
     await expect(list).toBeFocused({ timeout: 20_000 });
     await expect(options.locator('.lo-term-row__term')).toHaveText(['Credit', 'Quota', 'Tenant']);
     await expect(selected).toContainText('Credit');

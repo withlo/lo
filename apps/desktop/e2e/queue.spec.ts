@@ -72,7 +72,7 @@ test('`gq` opens the queue of the branch a pull request goes into, those tested 
   await expect(top).toContainText('e4/queued');
   // The queue's own method: its entries squash, though GitHub says the auto-merge is a merge.
   await expect(top).toContainText('Squash · groups of up to 5');
-  await expect(top).toContainText('as rozed-bot');
+  await expect(top.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
   await expect(page).toHaveTitle('rozed-dev/e2e · Merge queue for e4/queued');
 
   expect(await rowKeys(page)).toEqual([slow1, passing, slow2]);
