@@ -65,8 +65,9 @@ export interface TermEarlier {
 /** What a term's row holds expanded. */
 export interface TermDetails {
   /**
-   * What's said first, of a term that waits: "Joins the glossary when #264 merges"; or of one that
-   * didn't join: "Didn’t join the glossary when #264 merged".
+   * What's said first, of a term that waits: "Joins the glossary when #264 merges"; of one that may
+   * have joined: "May have joined the glossary when #264 merged"; or of one that didn't: "Didn’t join
+   * the glossary when #264 merged".
    */
   note?: ReactNode;
   /** Who its definition is by: a `TermByline`. */
@@ -86,7 +87,10 @@ export interface TermDetails {
 export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'title'> {
   /** The term, as its definition names it: "bucket". */
   term: string;
-  /** Its tags, under it: Suggestion, Joins at merge or Not joined yet, and its suggestions. */
+  /**
+   * Its tags, under it: Suggestion, Joins at merge, May have joined or Not joined yet, and its
+   * suggestions.
+   */
   marks?: TermMarks | undefined;
   /** Its definition, as the caller draws it: an overview's own may be several blocks. */
   definition: ReactNode;

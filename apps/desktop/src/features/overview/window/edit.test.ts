@@ -47,6 +47,7 @@ import {
   type EditNote,
   type EditOpen,
 } from './edit.ts';
+import { JOINED_UNKNOWN, OFFLINE } from './says.ts';
 import { storeStates, terms } from './terms.ts';
 
 const TAB: PullTab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
@@ -121,16 +122,16 @@ function given(state: Partial<StoreState> = {}): void {
   });
 }
 
-/**
- * The tab's pull request as the window has it: only who it acts as is read; and how its overview
- * defines `limiter`.
- */
-const said = vi.hoisted(
-  (): { pull: { header: { state: PullState } } | undefined; limiter: string } => ({
-    pull: undefined,
-    limiter: '',
-  }),
-);
+/** What's read of the tab's pull request: who it acts as, how it stands with GitHub and its state. */
+type SaidPull = Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> & {
+  header: { state: PullState };
+};
+
+/** The tab's pull request as the window has it, and how its overview defines `limiter`. */
+const said = vi.hoisted((): { pull: SaidPull | undefined; limiter: string } => ({
+  pull: undefined,
+  limiter: '',
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
@@ -158,13 +159,13 @@ vi.mock('./hooks.ts', () => ({
 
 /** The tab acting as `login`, or as nobody. */
 function acting(login: string | undefined, state: PullState = 'open', reading = false): void {
-  const view: Pick<PullView, 'id' | 'acting' | 'connection' | 'reading'> = {
+  said.pull = {
     id: TAB.id,
     acting: login === undefined ? { kind: 'anonymous' } : { kind: 'account', login },
     connection: { kind: 'live' },
+    header: { state },
     ...(reading ? { reading } : {}),
   };
-  said.pull = { ...view, header: { state } };
 }
 
 /**
@@ -912,11 +913,25 @@ describe('Add to glossary', () => {
     ]);
   });
 
-  it('offers neither, once merged, until it’s known which didn’t join', () => {
+  it('offers neither, once merged, until it’s known whether it joined, and says so, however it’s asked', () => {
     acting('ravi-k', 'merged');
-    expect(editRefusal(TAB, 'leases')).toBe('');
+    const asked = () => [
+      editRefusal(TAB, 'leases'),
+      addRefusal(TAB, 'lease'),
+      waitingChangeable(TAB, 'leases'),
+    ];
+    expect(asked()).toEqual(Array(3).fill(JOINED_UNKNOWN));
     expect(adds(TAB, 'leases')).toBe(false);
     expect(waitsIn(TAB, 'leases')).toBe(false);
+    expect(openEdit(TAB, 'leases')).toBe(false);
+    expect(openAdd(TAB, 'lease')).toBe(false);
+    expect(editStore.getState().open).toBeUndefined();
+    // What the glossary has, and what only the overview defines, are as ever.
+    expect(editRefusal(TAB, 'bucket')).toBe(true);
+    expect(editRefusal(TAB, 'limiter')).toBe(true);
+    // What else is in the way comes first.
+    given({ push: false });
+    expect(asked()).toEqual(Array(3).fill('Needs push access to rozed-dev/e2e'));
   });
 
   it('goes back to asking, as an edit of theirs, where someone added it meanwhile', async () => {
@@ -1096,6 +1111,36 @@ describe('why Edit term can’t open', () => {
     acting('ravi-k');
     terms.set(TAB.id, { kind: 'reading' });
     expect(all()).toEqual(Array(4).fill('Reading glossary…'));
+  });
+
+  it('says the tab is offline as its chip does, though its definitions were last read before that, and keeps the draft', () => {
+    openEdit(TAB, 'bucket', 1_000);
+    changeDefinition('Mine.');
+    closeEdit(1_500);
+    for (const [cause, why] of [
+      ['offline', OFFLINE],
+      ['timeout', 'No response'],
+    ] as const) {
+      acting('ravi-k');
+      said.pull = {
+        ...said.pull!,
+        connection: { kind: 'offline', retryAt: 9_000, cause: { kind: cause }, error: '' },
+      };
+      const asked = [
+        editRefusal(TAB, 'bucket'),
+        editRefusal(TAB, 'leases'),
+        editRefusal(TAB, 'limiter'),
+        addRefusal(TAB),
+        changeRefusal(TAB, 'bucket'),
+        waitingChangeable(TAB, 'leases'),
+      ];
+      expect(asked).toEqual(Array(6).fill(why));
+      expect([openEdit(TAB, 'bucket'), openAdd(TAB, 'quota')]).toEqual([false, false]);
+    }
+    expect(editStore.getState().open).toBeUndefined();
+    acting('ravi-k');
+    expect(openEdit(TAB, 'bucket')).toBe(true);
+    expect(open()).toMatchObject({ definition: 'Mine.', draftAt: 1_500 });
   });
 
   it('adds to a repository with no glossary, which the first term makes', () => {

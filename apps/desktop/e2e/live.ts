@@ -22,7 +22,8 @@ export interface Where {
 
 /**
  * The preload a live run starts Electron with, after Playwright's own: it takes off Chromium's
- * stand-ins for the system's keychain, which Playwright's adds to every Electron it starts.
+ * stand-ins for the system's keychain, which Playwright's adds to every Electron it finds itself,
+ * as it does a live run's.
  */
 export const SYSTEM_KEYCHAIN = fileURLToPath(new URL('keychain.cjs', import.meta.url));
 

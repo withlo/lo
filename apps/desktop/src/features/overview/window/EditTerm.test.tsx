@@ -31,7 +31,11 @@ import { storeStates, terms } from './terms.ts';
 
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
-  pullOf: () => ({ id: 't1', acting: { kind: 'account', login: 'ravi-k' } }),
+  pullOf: () => ({
+    id: 't1',
+    acting: { kind: 'account', login: 'ravi-k' },
+    connection: { kind: 'live' },
+  }),
 }));
 
 const TAB: PullTab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };

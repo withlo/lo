@@ -8,15 +8,17 @@
 // They're read with a tab's overview, while it has one to show, in a turn after the overview's read
 // went through, never ahead of what a view waits on, so nothing the overview shows waits for them:
 // as the tab is shown, if they weren't read in the last 30 s, and every 5 minutes while it's on
-// screen; and as its pull request is found merged, soon after, and once the workflow that moves its
-// terms that waited has had its time. Never sooner than GitHub's `x-poll-interval` asks or a
-// failure's wait; a public pull request opened without an account reads them once. What was read is
-// kept, with the accounts GitHub gave it to, so they show at once the next time, offline too; a
-// glossary lists none of it to an account GitHub didn't give it to, or refused since. The window
-// reads the file in the background process. With a commit of them, whether the account may change
-// them, once, and again as Retry reads them; and what an edit wrote is taken as read (`edits.ts`),
-// which a read that began before it and found a commit it comes after never puts back. Nothing here
-// calls Electron.
+// screen, never sooner than GitHub's `x-poll-interval` asks of polling or a failure's wait. While
+// the tab is on screen, they're also read by themselves, three times at most for a pull request that
+// merged, behind everything else the account asks for: as it's found merged, a minute later, and
+// once the workflow that moves its terms that waited has had its time. Those follow the merge, not
+// an interval, so `x-poll-interval` doesn't hold them, and the next poll counts from them. A public
+// pull request opened without an account reads them once. What was read is kept, with the accounts
+// GitHub gave it to, so they show at once the next time, offline too; a glossary lists none of it to
+// an account GitHub didn't give it to, or refused since. The window reads the file in the background
+// process. With a commit of them, whether the account may change them, once, and again as Retry
+// reads them; and what an edit wrote is taken as read (`edits.ts`), which a read that began before
+// it and found a commit it comes after never puts back. Nothing here calls Electron.
 
 import { STORE_FILE, STORE_REF } from '@lo/artifact';
 import {
@@ -67,6 +69,12 @@ export interface Merged {
 
 /** How far off what GitHub says the time is may be: it says whole seconds, as an answer sets out. */
 const WHOLE_SECONDS = 5_000;
+
+/** The most times the definitions are read by themselves for one pull request that merged. */
+const MERGE_READS = 3;
+
+/** The longest a timer waits, in milliseconds: past it, one is called at once. */
+const TIMER_LIMIT = 2 ** 31 - 1;
 
 /** The least time between reads as a tab is shown, or Lo comes back on screen. */
 export const STORE_SHOWN = 30_000;
@@ -335,8 +343,10 @@ class RepoStore {
   heard: Heard | undefined;
   /** The read under way. */
   reading: Promise<void> | undefined;
-  /** When it was last read through. */
+  /** When it was last read through, or an edit wrote it. */
   readAt: number | undefined;
+  /** When GitHub said what the ref holds, in the last read that went through: no edit's. */
+  askedAt: number | undefined;
   /** How far GitHub's clock was ahead of this computer's then, and what it said the time was. */
   ahead: number | undefined;
   toldAt: number | undefined;
@@ -400,15 +410,15 @@ export class Stores {
   }
 
   /**
-   * When `acting` last read `repository`'s definitions from GitHub, by GitHub's clock, and how far
-   * that was ahead of this computer's then: unknown until a read says.
+   * When `acting` last read `repository`'s definitions from GitHub, by GitHub's clock (`at`) and by
+   * this computer's (`asked`), and how far GitHub's was ahead then: unknown until a read says.
    */
   told(
     acting: Acting | undefined,
     repository: RepoRef,
-  ): { at: number | undefined; ahead: number | undefined } {
-    const { toldAt, ahead } = this.#entry(acting, repository);
-    return { at: toldAt, ahead };
+  ): { at: number | undefined; asked: number | undefined; ahead: number | undefined } {
+    const { toldAt, askedAt, ahead } = this.#entry(acting, repository);
+    return { at: toldAt, asked: askedAt, ahead };
   }
 
   /** What `acting` has of `repository`'s definitions now. */
@@ -494,9 +504,9 @@ export class Stores {
   /**
    * Reads `repository`'s definitions as `acting` if they're due: as a tab is shown (`shown`), if
    * they weren't read in the last 30 s; else every 5 minutes, never sooner than GitHub asked; after
-   * a failure, once its wait is over; and without an account, once. Those last read before `since`
-   * are due as soon as GitHub lets them be. `force` reads them now, as Retry does. Settles once the
-   * read is done, however it went; a read under way is joined.
+   * a failure, once its wait is over; and without an account, once. Those GitHub last gave before
+   * `since` are due whenever they were read, and an edit's write doesn't count. `force` reads them
+   * now, as Retry does. Settles once the read is done, however it went; a read under way is joined.
    */
   read(
     acting: Acting,
@@ -549,6 +559,7 @@ export class Stores {
       entry.saved = false;
       entry.heard = undefined;
       entry.readAt = undefined;
+      entry.askedAt = undefined;
       entry.toldAt = undefined;
       entry.changed();
     }
@@ -582,8 +593,8 @@ export class Stores {
       return (shown && entry.problem.kind !== 'rateLimited') || now >= entry.retryAt;
     }
     if (entry.readAt === undefined) return true;
+    if (since !== undefined && (entry.askedAt === undefined || entry.askedAt < since)) return true;
     const age = now - entry.readAt;
-    if (since !== undefined && entry.readAt < since) return age >= entry.floor;
     return shown ? age >= STORE_SHOWN : age >= Math.max(STORE_EVERY, entry.floor);
   }
 
@@ -632,6 +643,7 @@ export class Stores {
     if (ref.kind !== 'other' && entry.acting?.kind === 'account') {
       if (force || entry.push === undefined) await this.#access(entry, client);
     }
+    entry.askedAt = asked;
     entry.toldAt = entry.ahead === undefined ? undefined : asked + entry.ahead;
   }
 
@@ -819,6 +831,13 @@ export class TabStore {
   #merged: Merged | undefined;
   /** When Lo first had each one the tab showed as merged, by its number. */
   readonly #found = new Map<number, number>();
+  /** For each, when the tab's timer last had them read, as its account, and how many times it has. */
+  readonly #tried = new Map<number, { at: number; times: number }>();
+  /** Whether the tab is on screen, and Lo is. */
+  #onScreen = false;
+  /** Whether they're read with the tab's overview: not before it has one to show. */
+  #reads = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
   #said: string | undefined;
   #closed = false;
 
@@ -841,14 +860,22 @@ export class TabStore {
     const same =
       this.#repository?.equals(repository) === true && askerOf(this.#acting) === askerOf(acting);
     if (same) {
-      this.#send();
+      this.#changed();
       return;
     }
     this.#stop?.();
     this.#acting = acting;
     this.#repository = repository;
-    this.#stop = this.#stores.follow(acting, repository, () => this.#send());
-    this.#send();
+    this.#tried.clear();
+    this.#stop = this.#stores.follow(acting, repository, () => this.#changed());
+    this.#changed();
+  }
+
+  /** Follows whether the tab is on screen, and Lo is: off it, nothing is read for a merge. */
+  show(onScreen: boolean): void {
+    if (this.#closed || onScreen === this.#onScreen) return;
+    this.#onScreen = onScreen;
+    this.#arm();
   }
 
   /**
@@ -859,14 +886,12 @@ export class TabStore {
   read(priority: ReadPriorityNow, shown: boolean): void {
     const [acting, repository] = [this.#acting, this.#repository];
     if (this.#closed || !acting || !repository) return;
+    this.#reads = true;
     const soon = (): ReadPriority => {
       const now = typeof priority === 'function' ? priority() : priority;
       return now === 'background' ? 'background' : 'next';
     };
-    const now = this.#stores.now();
-    const past = this.#wanted().filter((each) => each <= now);
-    const since = past.length === 0 ? undefined : Math.max(...past);
-    void this.#stores.read(acting, repository, { priority: soon, shown, since });
+    void this.#stores.read(acting, repository, { priority: soon, shown, since: this.#since() });
   }
 
   /**
@@ -881,7 +906,8 @@ export class TabStore {
 
   /**
    * When the definitions are wanted read for the pull request that merged, by this computer's clock:
-   * as it's found merged, soon after, and once the workflow has had its time.
+   * as it's found merged, soon after, and once the workflow has had its time. None once a read has
+   * said which terms that waited for it didn't join.
    */
   #wanted(): readonly number[] {
     const found = this.#merged && this.#found.get(this.#merged.number);
@@ -891,6 +917,48 @@ export class TabStore {
     const settles =
       at === undefined || ahead === undefined ? [] : [at + JOINS_WITHIN - ahead + WHOLE_SECONDS];
     return [found, found + JOINS_SOON, ...settles];
+  }
+
+  /** The last time they were wanted read for the pull request that merged, if they have been. */
+  #since(): number | undefined {
+    const now = this.#stores.now();
+    const past = this.#wanted().filter((each) => each <= now);
+    return past.length === 0 ? undefined : Math.max(...past);
+  }
+
+  /**
+   * Reads them by themselves the next time they're wanted for the pull request that merged, while
+   * the tab is on screen: each of those once, {@link MERGE_READS} at most, whatever came of it. One
+   * that fails, or is wanted while the last failure's wait isn't over, is left to the overview's
+   * reads, which retry.
+   */
+  #arm(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    const [acting, repository, merged] = [this.#acting, this.#repository, this.#merged];
+    if (this.#closed || !this.#onScreen || !this.#reads) return;
+    if (acting?.kind !== 'account' || !repository || !merged) return;
+    const tried = this.#tried.get(merged.number) ?? { at: -Infinity, times: 0 };
+    if (tried.times >= MERGE_READS) return;
+    const { asked } = this.#stores.told(acting, repository);
+    const left = this.#wanted().filter(
+      (at) => at > tried.at && (asked === undefined || asked < at),
+    );
+    if (left.length === 0) return;
+    const wait = Math.max(0, Math.min(...left) - this.#stores.now());
+    this.#timer = setTimeout(
+      () => {
+        const now = this.#stores.now();
+        this.#tried.set(merged.number, { at: now, times: tried.times + 1 });
+        const { problem } = this.#stores.state(acting, repository);
+        if (problem === null || now >= problem.retryAt) {
+          const since = this.#since();
+          void this.#stores.read(acting, repository, { priority: 'background', since });
+        }
+        this.#arm();
+      },
+      Math.min(wait, TIMER_LIMIT),
+    );
   }
 
   /**
@@ -944,8 +1012,14 @@ export class TabStore {
 
   close(): void {
     this.#closed = true;
+    clearTimeout(this.#timer);
     this.#stop?.();
     this.#stop = undefined;
+  }
+
+  #changed(): void {
+    this.#send();
+    this.#arm();
   }
 
   #send(): void {

@@ -322,49 +322,184 @@ describe("a repository's definitions", () => {
     tab.close();
   });
 
-  it('is read again as its pull request is found merged, soon after, and once the workflow has had its time, which says what didn’t join', async () => {
+  it('is read by itself as its pull request is found merged, a minute later, and once the workflow has had its time, which says what didn’t join, whatever GitHub asks of polls', async () => {
     // By GitHub's clock, which said when it merged, however far off this computer's is.
     for (const ahead of [0, -2 * 60 * 60_000, 2 * 60 * 60_000]) {
       const github = new FakeGithub();
       github.ahead = ahead;
+      github.pollInterval = '300';
       github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('Bucket') }));
-      const { stores, turns } = storesWith(github);
+      const { stores, turns, priorities } = storesWith(github);
       const { tab, last } = tabOf(stores);
+      tab.show(true);
       tab.read('foreground', true);
       await settle();
       await vi.advanceTimersByTimeAsync(1_000);
       const merged = { number: 80, at: Date.now() + ahead };
       tab.update(ROZED, E2E, { number: 80, at: undefined });
       tab.update(ROZED, E2E, merged);
-      expect(turns).toHaveLength(1);
-      /** Reads them, as the overview's reads do, every 30 s for `ms`. */
-      const pass = async (ms: number) => {
-        for (let left = ms; left > 0; left -= 30_000) {
-          await vi.advanceTimersByTimeAsync(Math.min(left, 30_000));
-          tab.read('background', false);
-          await settle();
-        }
-      };
-      await pass(30_000);
+      await settle();
       expect(turns).toHaveLength(2);
-      await pass(JOINS_SOON);
+      await vi.advanceTimersByTimeAsync(JOINS_SOON - 1);
+      expect(turns).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
       expect(turns).toHaveLength(3);
-      await pass(JOINS_WITHIN - JOINS_SOON - 31_000);
+      await vi.advanceTimersByTimeAsync(JOINS_WITHIN - JOINS_SOON);
       expect(turns).toHaveLength(3);
       expect(last()?.merged).toBeUndefined();
-      await pass(30_000);
+      // GitHub says the time in whole seconds.
+      await vi.advanceTimersByTimeAsync(6_000);
+      await settle();
       expect(turns).toHaveLength(4);
       expect(last()?.merged).toBe(80);
-      // Once, and then as often as ever.
-      await pass(STORE_EVERY - 30_000);
+      // Behind everything else the account asks for, and only the ref, asked with its ETag.
+      expect(priorities.slice(1)).toEqual(['background', 'background', 'background']);
+      expect(new Set(turns.slice(1))).toEqual(
+        new Set(['rozed-dev/e2e/git/matching-refs/lo/terms']),
+      );
+      // Then as often as ever, counted from the last, as the overview's reads come.
+      await vi.advanceTimersByTimeAsync(STORE_EVERY - 2_000);
+      tab.read('background', false);
+      await settle();
       expect(turns).toHaveLength(4);
       // Another layer, not merged; and this one again.
       tab.update(ROZED, E2E);
       expect(last()?.merged).toBeUndefined();
       tab.update(ROZED, E2E, merged);
       expect(last()?.merged).toBe(80);
+      await settle();
+      expect(turns).toHaveLength(4);
       tab.close();
     }
+  });
+
+  it('is read for a merge only while the tab is on screen with an overview to show, as it’s shown again if that was missed, and as an edit has just written it', async () => {
+    const github = new FakeGithub();
+    github.ahead = 0;
+    github.pollInterval = '300';
+    const json = termsJson('Bucket');
+    const store = overview('store', { 'terms.json': json });
+    github.push('rozed-dev/e2e', TERMS, store);
+    const { stores, turns } = storesWith(github);
+    const { tab, last } = tabOf(stores);
+    const merged = { number: 80, at: Date.now() };
+    // No overview to show yet.
+    tab.show(true);
+    tab.update(ROZED, E2E, merged);
+    await vi.advanceTimersByTimeAsync(JOINS_WITHIN);
+    expect(turns).toHaveLength(0);
+    tab.read('foreground', true);
+    await settle();
+    expect(turns).toHaveLength(1);
+    // Off screen, the tab or Lo.
+    const next = { number: 81, at: Date.now() };
+    tab.show(false);
+    tab.update(ROZED, E2E, next);
+    await vi.advanceTimersByTimeAsync(2 * JOINS_WITHIN);
+    expect(turns).toHaveLength(1);
+    expect(last()?.merged).toBeUndefined();
+    tab.show(true);
+    await settle();
+    expect(turns).toHaveLength(2);
+    expect(last()?.merged).toBe(81);
+    await vi.advanceTimersByTimeAsync(2 * JOINS_WITHIN);
+    expect(turns).toHaveLength(2);
+    // An edit's write isn't a read of what the workflow moved.
+    const found = {
+      kind: 'file',
+      commit: store.commit,
+      id: idOf(json),
+      size: json.length,
+    } as const;
+    stores.wrote(ROZED, E2E, found, new TextEncoder().encode(json));
+    tab.update(ROZED, E2E, { number: 82, at: Date.now() });
+    await settle();
+    expect(turns).toHaveLength(3);
+    // Closed, nothing more.
+    tab.close();
+    await vi.advanceTimersByTimeAsync(2 * JOINS_WITHIN);
+    expect(turns).toHaveLength(3);
+  });
+
+  it('is read by itself three times at most for a merge, whatever comes of it, and never ahead of a failure’s wait', async () => {
+    const github = new FakeGithub();
+    github.ahead = 0;
+    github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('Bucket') }));
+    const { stores, turns } = storesWith(github);
+    const { tab, last } = tabOf(stores);
+    tab.show(true);
+    tab.read('foreground', true);
+    await settle();
+    github.answer.set(
+      'rozed-dev/e2e/git/matching-refs/lo/terms',
+      () => new Response('{"message":"Server Error"}', { status: 500 }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    tab.update(ROZED, E2E, { number: 80, at: Date.now() });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(turns).toHaveLength(4);
+    expect(last()?.merged).toBeUndefined();
+    // It's left to the overview's reads, which it's then read with.
+    github.answer.clear();
+    tab.read('background', false);
+    await settle();
+    expect(turns).toHaveLength(5);
+    expect(last()?.merged).toBe(80);
+    // Out of reach, it asks nothing before the overview does.
+    tab.failed({ kind: 'rateLimited', secondary: false, retryAt: Date.now() + 60 * 60_000 });
+    tab.update(ROZED, E2E, { number: 81, at: Date.now() });
+    await vi.advanceTimersByTimeAsync(2 * JOINS_WITHIN);
+    expect(turns).toHaveLength(5);
+    tab.close();
+    // A merge GitHub says is years ahead is wanted read as it's found, and a minute later, alone.
+    const far = tabOf(stores, 't2');
+    await stores.read(ROZED, E2E, { force: true });
+    far.tab.show(true);
+    far.tab.read('background', false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    far.tab.update(ROZED, E2E, { number: 82, at: Date.now() + 3_650 * 24 * 60 * 60_000 });
+    const before = turns.length;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(turns).toHaveLength(before + 2);
+    far.tab.close();
+    // GitHub's clock stopped, so the workflow never has had its time.
+    const stopped = Date.now();
+    Object.defineProperty(github, 'ahead', { get: () => stopped - Date.now() });
+    const { tab: still } = tabOf(stores, 't3');
+    still.show(true);
+    still.read('background', false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const asked = turns.length;
+    still.update(ROZED, E2E, { number: 83, at: stopped });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(turns).toHaveLength(asked + 3);
+    still.close();
+  });
+
+  it('is read as its tab is shown again after a merge, when not read in the last 30 s, whatever GitHub asks of polls', async () => {
+    const github = new FakeGithub();
+    github.ahead = 0;
+    github.pollInterval = '300';
+    github.push('rozed-dev/e2e', TERMS, overview('store', { 'terms.json': termsJson('Bucket') }));
+    const { stores, turns } = storesWith(github);
+    const { tab } = tabOf(stores);
+    tab.update(ROZED, E2E, { number: 80, at: Date.now() });
+    tab.read('foreground', true);
+    await settle();
+    expect(turns).toHaveLength(1);
+    // Wanted a minute after it was found, and 40 s on.
+    for (const read of [2, 3]) {
+      await vi.advanceTimersByTimeAsync(JOINS_SOON + 40_000);
+      tab.read('foreground', true);
+      await settle();
+      expect(turns).toHaveLength(read);
+    }
+    await vi.advanceTimersByTimeAsync(STORE_SHOWN - 1);
+    tab.read('foreground', true);
+    await settle();
+    expect(turns).toHaveLength(3);
+    tab.close();
   });
 
   it('says what didn’t join from any read of one merged long ago, never from what was kept, nor without GitHub’s clock', async () => {

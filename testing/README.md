@@ -430,12 +430,13 @@ tests start.
 
 ## Running the app on GitHub itself
 
-The app's tests (`apps/desktop/e2e/`) start Lo through Playwright, which adds Chromium's stand-ins
-for the system's keychain to every Electron it starts: `--use-mock-keychain` on a Mac, and
-`--password-store=basic` on Linux. Both encrypt with a key every copy of Chromium knows, so a token
-kept with them is as good as plain text, and Lo keeps or reads one with them only in a test run, one
-on `LO_GITHUB`. On GitHub itself, Lo started with a stand-in refuses to sign in, and can't read a
-token it kept with the system's keychain.
+The app's tests (`apps/desktop/e2e/`) each start Lo with Chromium's stand-in for the system's
+keychain (`KEYCHAIN` in `app.ts`): `--use-mock-keychain` on a Mac, and `--password-store=basic` on
+Linux. Playwright's preload adds both as well, but only where it finds Electron itself: a launch
+that names one (`executablePath`) gets neither. Both encrypt with a key every copy of Chromium
+knows, so a token kept with them is as good as plain text, and Lo keeps or reads one with them only
+in a test run, one on `LO_GITHUB`. On GitHub itself, Lo started with a stand-in refuses to sign in,
+and can't read a token it kept with the system's keychain.
 
 A run on GitHub itself is a spec of its own, a `*.live.ts` in `e2e/`, which the suite never runs:
 its config takes only `*.spec.ts`. `nx run desktop:live` builds the app, then runs the live specs

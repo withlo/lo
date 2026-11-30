@@ -54,6 +54,7 @@ describe('TermTags', () => {
   it('says what the pull request does to the term, then how many suggestions it has', () => {
     expect(tags({ mark: 'suggestion', suggestions: 2 })).toEqual(['Suggestion', '2 suggestions']);
     expect(tags({ mark: 'waiting' })).toEqual(['Joins at merge']);
+    expect(tags({ mark: 'unsettled' })).toEqual(['May have joined']);
     expect(tags({ mark: 'late' })).toEqual(['Not joined yet']);
     expect(tags({})).toEqual([]);
     expect(suggestionsCount(1)).toBe('1 suggestion');

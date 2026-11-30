@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { layerOf, type PullState } from '../../tab/contract.ts';
-import { pullOf, usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
+import { pullOf, sendsOff, usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import {
   definitionsOf,
   glossaryOf,
@@ -13,6 +13,7 @@ import {
 } from './definitions.ts';
 import { standingOf, type Standing } from './facts.ts';
 import { ignoredKeys, ignoring, useIgnoredKeys } from './ignored.ts';
+import { OFFLINE } from './says.ts';
 import { repoOf } from './sections.ts';
 import { stackChecked, stackStates, subjects, withLayersShown, type Showing } from './stack.ts';
 import { standingNow } from './standing.ts';
@@ -49,9 +50,15 @@ export function useTerms(tab: string): RepoTerms {
   return useTabState(terms, tab);
 }
 
-/** Whether tab `tab`'s repository's definitions were last read offline. */
-export function useOffline(tab: string): boolean {
-  return useTabState(terms, tab, isOffline);
+/**
+ * Why nothing can be written from tab `tab` for want of GitHub, in a dimmed control's few words: as
+ * its header's chip says, or as its repository's definitions were last read offline. Nothing while
+ * it's as usual.
+ */
+export function useOffline(tab: string): string | undefined {
+  const pull = usePull(tab);
+  const offline = useTabState(terms, tab, isOffline);
+  return sendsOff(pull) ?? (offline ? OFFLINE : undefined);
 }
 
 /**

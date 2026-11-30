@@ -4,7 +4,15 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
-import { appEnvironment, appFolder, dataFolder, electronBinary, expect, test } from './app.ts';
+import {
+  appEnvironment,
+  appFolder,
+  dataFolder,
+  electronBinary,
+  expect,
+  KEYCHAIN,
+  test,
+} from './app.ts';
 
 function rows(path: string, sql: string): unknown[] {
   const database = new DatabaseSync(path, { readOnly: true });
@@ -52,7 +60,7 @@ test("a database a newer Lo wrote isn't opened, and Lo says why", async () => {
   `);
   newer.close();
 
-  const started = promisify(execFile)(electronBinary, [appFolder], {
+  const started = promisify(execFile)(electronBinary, [appFolder, ...KEYCHAIN], {
     env: appEnvironment(folder),
     timeout: 20_000,
   });

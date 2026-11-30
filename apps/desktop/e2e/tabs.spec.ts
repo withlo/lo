@@ -19,6 +19,7 @@ import {
   drawnWindow,
   expect,
   keepMenus,
+  KEYCHAIN,
   test as base,
 } from './app.ts';
 
@@ -799,7 +800,7 @@ async function launch(
   env: Record<string, string> = {},
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
-    args: [appFolder],
+    args: [appFolder, ...KEYCHAIN],
     env: { ...appEnvironment(dataFolder()), ...(await unreachable()), ...env },
     chromiumSandbox: true,
   });

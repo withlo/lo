@@ -192,13 +192,24 @@ describe('liveArgs', () => {
   });
 });
 
+/** What Playwright, as installed, preloads into an Electron it finds itself, as text. */
+function playwrightPreload(): string {
+  // Each package beside the one that needs it, as pnpm lays them out.
+  const test = realpathSync(new URL('../node_modules/@playwright/test', import.meta.url));
+  const playwright = realpathSync(join(test, '..', '..', 'playwright'));
+  const core = realpathSync(join(playwright, '..', 'playwright-core'));
+  return readFileSync(join(core, 'lib', 'server', 'electron', 'loader.js'), 'utf8');
+}
+
 describe('the preload', () => {
-  it('takes off both of the switches Playwright adds for a stand-in keychain', () => {
+  it('takes off each switch for a stand-in keychain that Playwright’s own preload adds, as installed', () => {
     const removed: string[] = [];
     const app = { commandLine: { removeSwitch: (name: string) => removed.push(name) } };
     runInNewContext(readFileSync(SYSTEM_KEYCHAIN, 'utf8'), {
       require: (name: string) => (name === 'electron' ? { app } : undefined),
     });
-    expect(removed).toEqual(['use-mock-keychain', 'password-store']);
+    const added = playwrightPreload().match(/(?<=--)[\w-]*(?:keychain|password)[\w-]*/g) ?? [];
+    expect(new Set(added)).toEqual(new Set(['use-mock-keychain', 'password-store']));
+    expect(new Set(removed)).toEqual(new Set(added));
   });
 });

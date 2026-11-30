@@ -13,7 +13,9 @@ import {
   findingPlace,
   GLOSSARY_READING,
   invalidSummary,
+  JOINED_UNKNOWN,
   joinsGlossary,
+  mayHaveJoined,
   newerDetails,
   NEWER_REASON,
   NO_GLOSSARY,
@@ -221,10 +223,11 @@ describe('what the overview suggests and what waits for its pull request', () =>
       '1 term joined at merge · 1 term hasn’t joined yet',
     );
     expect(line({ late: 2 }, 'merged')).toBe('2 terms haven’t joined yet');
-    // As just before it merged, until it's known whether it joined.
+    // Until it's known whether it did.
     expect(line({ suggests: 1, waits: 1 }, 'merged')).toBe(
-      'Suggested 1 definition · 1 term joins at merge',
+      'Suggested 1 definition · 1 term may have joined at merge',
     );
+    expect(line({ waits: 2 }, 'merged')).toBe('2 terms may have joined at merge');
   });
 
   it('says nothing with neither, and closed without merging', () => {
@@ -299,6 +302,8 @@ describe('why a term can’t offer what the repo’s glossary holds', () => {
     expect(NO_GLOSSARY).toBe('This repo has no glossary');
     expect(NOTHING_ON_TERM).toBe('Nothing to open on a term');
     expect(joinsGlossary(264)).toBe('Joins the glossary when #264 merges');
+    expect(mayHaveJoined(264)).toBe('May have joined the glossary when #264 merged');
+    expect(JOINED_UNKNOWN).toBe('Not known yet whether it joined the glossary');
     expect(didntJoin(264)).toBe('Didn’t join the glossary when #264 merged');
     expect(alreadyIn('bucket')).toBe('“bucket” is already in the glossary.');
   });

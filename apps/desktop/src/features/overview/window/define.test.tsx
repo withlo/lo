@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Connection } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import { defineReady, defineSelected, holdsWords, selectedIn, selectionTarget } from './define.ts';
@@ -14,13 +15,25 @@ import { storeStates, terms } from './terms.ts';
 const TAB: PullTab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 
+/** A tab GitHub gives no answer, as Lo can't reach it. */
+const OFFLINE: Connection = {
+  kind: 'offline',
+  retryAt: null,
+  cause: { kind: 'offline' },
+  error: 'getaddrinfo ENOTFOUND',
+};
+
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => TAB,
-  pullOf: () => ({ acting: { kind: 'account', login: 'ravi-k' }, header: { state: 'open' } }),
+  pullOf: () => ({
+    acting: { kind: 'account', login: 'ravi-k' },
+    header: { state: 'open' },
+    connection: said.offline ? OFFLINE : { kind: 'live' },
+  }),
 }));
-/** The overview's words, as its tree has them. */
-const said = vi.hoisted(() => ({ text: '' }));
+/** The overview's words, as its tree has them, and whether the tab is offline. */
+const said = vi.hoisted(() => ({ text: '', offline: false }));
 vi.mock('./standing.ts', async (original) => ({
   ...(await original<typeof Standing>()),
   standingNow: () => ({
@@ -50,6 +63,7 @@ beforeEach(() => {
     </div>`;
   article = document.querySelector<HTMLElement>('.lo-ov__article')!;
   said.text = '';
+  said.offline = false;
   terms.set(TAB.id, { kind: 'none', repository: REPO, problem: null });
   storeStates.set(TAB.id, undefined);
   forgetDrafts();
@@ -150,6 +164,11 @@ describe('Define…', () => {
     );
     expect(defineReady(selectionTarget({ kind: 'code' }, undefined))).toBe('Not for code');
     expect(defineReady(words('token bucket'))).toBe(true);
+    // As the tab's chip says, though its definitions were last read before that.
+    said.offline = true;
+    expect(defineReady(words('token bucket'))).toBe('Offline');
+    defineSelected(words('token bucket'));
+    expect(editStore.getState().open).toBeUndefined();
     terms.set(TAB.id, { kind: 'reading' });
     expect(defineReady(words('token bucket'))).toBe('Reading glossary…');
   });

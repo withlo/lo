@@ -181,7 +181,8 @@ beforeEach(() => {
   said.pull = {
     id: TAB.id,
     acting: { kind: 'account', login: 'rozed-bot' },
-  } satisfies Pick<PullView, 'id' | 'acting'>;
+    connection: { kind: 'live' },
+  } satisfies Pick<PullView, 'id' | 'acting' | 'connection'>;
   storeStates.set(TAB.id, {
     id: TAB.id,
     repository: REPO,
@@ -464,7 +465,8 @@ describe('as its repository is switched to another account', () => {
     said.pull = {
       id: TAB.id,
       acting: { kind: 'account', login: 'elle-kzn' },
-    } satisfies Pick<PullView, 'id' | 'acting'>;
+      connection: { kind: 'live' },
+    } satisfies Pick<PullView, 'id' | 'acting' | 'connection'>;
     await landed();
     expect(asked).toEqual(['rozed-bot']);
     // It failed as the account it was asked as, whose rows are no longer on screen.

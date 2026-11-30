@@ -31,8 +31,8 @@ export interface TermCardProps extends Omit<ComponentPropsWithRef<'div'>, 'child
   /** The term, as its definition names it: "bucket". */
   term: string;
   /**
-   * Its tag in the head: Suggestion, Joins at merge or Not joined yet. Its suggestions are a link,
-   * not a tag.
+   * Its tag in the head: Suggestion, Joins at merge, May have joined or Not joined yet. Its
+   * suggestions are a link, not a tag.
    */
   marks?: Omit<TermMarks, 'suggestions'> | undefined;
   /**

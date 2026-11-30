@@ -132,6 +132,8 @@ async function readAs<T>(
 function setForeground(context: FeatureContext<typeof contract>, front: boolean): void {
   foreground = front;
   for (const tab of [...followed.values(), ...stacks.values()]) tab.setForeground(front);
+  const { active } = context.use(tabs).list();
+  for (const [id, store] of definitions) store.show(front && id === active);
   followGlossaries(context);
 }
 
@@ -310,6 +312,8 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
   const onScreen = service.list().active === id;
   tab.update(info, onScreen, foreground);
   stacks.get(id)?.update(info, onScreen, foreground);
+  // After the overview's own read, which goes first.
+  store.show(onScreen && foreground);
 }
 
 /** Turns overviews on or off, as the settings file says, through every tab. */
