@@ -65,7 +65,6 @@ const SEVERITIES = {
   'term-unused': 'warning',
   // The glossary's marks, against the repository's definitions.
   'term-not-stored': 'error',
-  'term-stored': 'error',
   'term-differs': 'error',
   'term-unchanged': 'error',
   'store-unread': 'warning',

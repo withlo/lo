@@ -10,4 +10,4 @@ Requests over a quota now wait in a [bucket](term:bucket) instead of failing.
 
 ## Glossary
 
-- **Bucket** (new): the credits a tenant has to spend.
+- **bucket**: the credits a tenant has to spend.

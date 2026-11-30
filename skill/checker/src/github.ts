@@ -1,8 +1,8 @@
 /**
  * What the workflow's commands ask GitHub's REST API, with the workflow's token: a pull request's
- * repositories and whether it merged, and the account a commit's author maps to. Every answer is
- * read for only the fields used, each checked for its shape, so an answer of any other shape is a
- * failure, never a guess.
+ * repositories, and whether it's open, closed or merged, and the account a commit's author maps to.
+ * Every answer is read for only the fields used, each checked for its shape, so an answer of any
+ * other shape is a failure, never a guess.
  */
 
 /** GitHub couldn't be asked, or answered with a failure, and why, in words. */
@@ -23,7 +23,8 @@ export interface PullRequest {
   base: Repository;
   /** The repository its branch is in: the base's, a fork, or undefined once the fork is deleted. */
   head: Repository | undefined;
-  merged: boolean;
+  /** Whether it's open, drafts too, closed without merging, or merged. */
+  state: 'open' | 'closed' | 'merged';
   /** When it merged, as GitHub writes a time: `2026-11-27T10:30:00Z`. */
   mergedAt: string | undefined;
   /** The login of the account that opened it, if GitHub says. */
@@ -153,13 +154,27 @@ function pullOf(answer: unknown, number: number): PullRequest {
   }
   const user = isRecord(answer['user']) ? answer['user']['login'] : undefined;
   const author = typeof user === 'string' && LOGIN.test(user) ? user : undefined;
-  const merged = answer['merged'] === true;
   const at = answer['merged_at'];
   const mergedAt =
     typeof at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(at)
       ? at
       : undefined;
-  return { number, base, head, merged, mergedAt, author };
+  return { number, base, head, state: stateOf(answer, number), mergedAt, author };
+}
+
+/**
+ * Whether the pull request `answer` is of, #`number`, is open, closed or merged. Throws when the
+ * answer's fields don't agree on one: what waits for a pull request is dropped once it's closed, so
+ * one that merged is never taken for closed.
+ */
+function stateOf(answer: Record<string, unknown>, number: number): PullRequest['state'] {
+  const { state, merged, merged_at: at } = answer;
+  if (state === 'open' && merged === false && at === null) return 'open';
+  if (state === 'closed' && merged === false && at === null) return 'closed';
+  if (state === 'closed' && merged === true) return 'merged';
+  throw new GitHubError(
+    `GitHub's answer doesn't say whether #${number} is open, closed or merged.`,
+  );
 }
 
 function repositoryOf(value: unknown): Repository | undefined {

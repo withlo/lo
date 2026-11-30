@@ -111,13 +111,16 @@ Then ask your agent to write a Lo overview for a pull request, such as
 
 The skill runs the checker's other commands itself, by the exact version it was installed with:
 `check` checks an overview as Lo would, against the code at the commit it describes, and its
-glossary's marks against the repository's definitions at `refs/lo/terms`, when it has them. `commit`
-checks it, then writes it as a commit to push to the pull request's ref, or the stack's.
-`transcript --out <folder>` copies the agent's session, Claude Code's or Codex's, as text the skill
-reads. `start <link>` and `done <link>` mark the pull request's overview as being written, in the
-git folder of the clone `--repo` names or in `/tmp`, so the hook starts no other writer for it
-meanwhile, and say whether a push came in that it's to write the overview again for.
-`lo-overview --help` lists every command and option (`npx @withlo/overview --help` runs it).
+glossary against the repository's definitions at `refs/lo/terms`, when it has them. `commit` checks
+it, then writes it as a commit to push to the pull request's ref, or the stack's.
+`transcript --out <folder> --caller <agent>` copies the transcript of the agent that pushed, in
+Claude Code or Codex, as text the skill reads: the hook names the agent and the call it pushed with,
+and only a transcript that holds that call is copied, so a subagent's push never gives the writer
+its session's conversation. It copies none when it can't tell. `start <link>` and `done <link>` mark
+the pull request's overview as being written, in the git folder of the clone `--repo` names or in
+`/tmp`, so the hook starts no other writer for it meanwhile, and say whether a push came in that
+it's to write the overview again for. `lo-overview --help` lists every command and option
+(`npx @withlo/overview --help` runs it).
 
 ## The repository's workflow
 
@@ -126,8 +129,10 @@ requests:
 
 - `keep` copies the overview of a pull request from a fork, and the stack overview it names, to
   `refs/lo/kept/pr/<n>` and `refs/lo/kept/stack/<id>` in the repository, so it outlives the fork.
-- `fold` adds the terms a merged pull request's overview marks `(new)` or `(changed)` to the
-  repository's definitions, at `refs/lo/terms`.
+- `fold` updates the repository's definitions, at `refs/lo/terms`, as a pull request closes. When it
+  merges, the terms people added in Lo to wait for it are added, and each change its overview marks
+  `(changed)` is suggested, for a person to accept or dismiss in Lo. When it closes without merging,
+  the terms that waited for it are dropped. Nothing an overview holds is added or changed by itself.
 
 The workflow runs on `pull_request_target` with a token that can write the repository's contents and
 read its pull requests. It never checks out a pull request or runs its code: it fetches git data
