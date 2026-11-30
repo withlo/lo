@@ -333,7 +333,8 @@ describe('overview.draft', () => {
       expect(nameRead(name)).toBe(true);
     }
     const hidden = ['buck\u200bet', 'a\u202eb', 'lease\u3164', 'le\uFE0Fase', 'lease\u{E0100}'];
-    for (const name of [...hidden, 'é'.repeat(600)]) {
+    const blank = ['\u2800', 'lease\u2800', 'lease\u{16FE4}', '\uFFFC'];
+    for (const name of [...hidden, ...blank, 'é'.repeat(600)]) {
       expect(nameRead(name)).toBe(false);
       expect(draft('D.', [name]).aliases).toMatchObject([{ plain: false }]);
     }
@@ -341,7 +342,8 @@ describe('overview.draft', () => {
 
   it('says a definition that hides some of its text can’t be in the glossary', () => {
     const no = { ok: false, what: 'a control or invisible character', why: null };
-    for (const hidden of ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\uFE00', '&#xE0041;']) {
+    const entities = ['&#xE0041;', '&#x2800;'];
+    for (const hidden of ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\u2800', ...entities]) {
       expect(draft(`Who pays.${hidden}`).definition).toEqual(no);
     }
     expect(draft('Who pays ❤\uFE0F.').definition).toMatchObject({ ok: true });

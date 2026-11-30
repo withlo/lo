@@ -604,6 +604,9 @@ function edited(result: EditResult<unknown>): Store {
   return result.store;
 }
 
+/** What's drawn as nothing, and is neither ignorable nor white space. */
+const BLANKS = ['\u2800', '\uFFFC', '\u{13441}', '\u{13442}', '\u{16FE4}', '\u{1D159}'];
+
 /** What an edit comes to where no one would see all of what it writes. */
 function refused(holds: string) {
   return { kind: 'refused', message: `${holds} holds an invisible character.` };
@@ -752,7 +755,12 @@ describe('editing a term', () => {
       expect(editTerm(store, 'pail', null, term)).toEqual(refused('The definition'));
       expect(editWaiting(store, 9, 'pail', null, term)).toEqual(refused('The definition'));
     }
-    for (const name of ['lease\u3164', 'le\uFE00ase', 'lease\u{E0100}']) {
+    for (const blank of BLANKS) {
+      const text = `Who pays.${blank}`;
+      expect(editTerm(store, 'bucket', BASE, edit(text))).toEqual(refused('The definition'));
+    }
+    const names = ['lease\u3164', 'le\uFE00ase', 'lease\u{E0100}'];
+    for (const name of [...names, ...BLANKS, ...BLANKS.map((blank) => `lease${blank}`)]) {
       const term = { ...edit('A hold.', []), term: name };
       expect(editTerm(store, name, null, term)).toEqual(refused('The term'));
       expect(editWaiting(store, 9, name, null, term)).toEqual(refused('The term'));
@@ -766,10 +774,11 @@ describe('editing a term', () => {
     const hidden = JSON.parse(FULL);
     hidden.terms.bucket.definition = 'Who\u034F pays.';
     hidden.waiting['#7'].lease.definition = 'Who holds\u3164 it.';
+    hidden.terms.bucket.aliases = ['buckets', ...BLANKS];
     const odd = read(JSON.stringify(hidden));
     expect(odd.terms.get('bucket')?.definition).toBe('Who\u034F pays.');
     // Put right by an edit, and never by one that leaves it so.
-    const base = { definition: 'Who\u034F pays.', aliases: ['buckets'] };
+    const base = { definition: 'Who\u034F pays.', aliases: ['buckets', ...BLANKS] };
     expect(editTerm(odd, 'bucket', base, edit('Who pays.')).kind).toBe('edited');
     expect(editTerm(odd, 'bucket', base, edit(base.definition, []))).toEqual(
       refused('The definition'),

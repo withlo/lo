@@ -726,7 +726,7 @@ describe('Add to glossary', () => {
   });
 
   it('adds nothing an overview hides in a definition or a name', async () => {
-    const hidden = ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\uFE00', '&#xE0041;', '\u200B'];
+    const hidden = ['\u{E0100}'.repeat(32), '\u034F', '\u2800', '\uFE00', '&#xE0041;', '\u200B'];
     for (const each of hidden) {
       said.limiter = `Who pays.${each}`;
       openEdit(TAB, 'limiter');
@@ -741,7 +741,7 @@ describe('Add to glossary', () => {
     openEdit(TAB, 'limiter');
     await settle();
     expect(saveOff(open(), notes())).toBeUndefined();
-    for (const name of ['lease\u3164', 'lea\uFE0Fse', 'lease\u{E0100}']) {
+    for (const name of ['lease\u3164', 'lea\uFE0Fse', 'lease\u{E0100}', 'lease\u2800', '\u2800']) {
       openAdd(TAB, name);
       changeDefinition('D.');
       await saveEdit();

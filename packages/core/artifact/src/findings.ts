@@ -195,12 +195,19 @@ const IGNORABLE =
   /(?!\uFE0F)\p{Default_Ignorable_Code_Point}|(?<!\p{Extended_Pictographic}|[\d#*](?=\uFE0F\u20E3))\uFE0F/u;
 
 /**
+ * A character drawn as nothing that Unicode doesn't call ignorable, nor white space: the braille
+ * blank, the object replacement character, Egyptian hieroglyphs' full and half blanks, the Khitan
+ * small script filler and the musical null notehead.
+ */
+const BLANK = /[\u2800\uFFFC\u{13441}\u{13442}\u{16FE4}\u{1D159}]/u;
+
+/**
  * Whether `text` holds a character that no one who reads it sees: one that's {@link UNSAFE}, or that
  * shows nothing by itself. What a person or an overview gives the repository's definitions never
  * does, as it would be in them unseen; the store is read though it does.
  */
 export function hidesText(text: string): boolean {
-  return UNSAFE.test(text) || IGNORABLE.test(text);
+  return UNSAFE.test(text) || IGNORABLE.test(text) || BLANK.test(text);
 }
 
 /**
