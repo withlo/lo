@@ -1,25 +1,34 @@
 /**
- * `fold`: a merged pull request's definitions, into the repository's definitions, the store at
- * `refs/lo/terms`. Its overview is read from the base repository's `refs/lo/pr/<n>`, else its
- * fork's, else the base repository's copy of the fork's, and checked as Lo checks one. Each term
- * its glossary marks `(new)` or `(changed)` is added, or its definition replaced, the one it had
- * kept in its changes; a locked term gets a suggestion instead. Each is written by an agent, by the
- * account the overview's commit maps to, from the pull request, when it merged. A fork's commit may
- * give anyone's address, so for an overview read from the fork or its copy, the account counts only
- * when it's the one that opened the pull request. Otherwise, as when GitHub maps the commit to no
- * account, it's by the commit's git name, which isn't verified. Unmarked entries change nothing. A
- * repository's first merged pull request with a marked term makes the store.
+ * `fold`: what a pull request's merge, or its closing, does to the repository's definitions, the
+ * store at `refs/lo/terms`.
  *
- * The store is pushed fast-forward only. When it moved meanwhile, it's read again and each term
- * folded in again, since each is a change of its own. A pull request is folded once: when the
- * store's last {@link HISTORY} commits hold the one that folded it, nothing is folded again, even
- * when a term it changed was deleted, unlocked or had its suggestion dismissed since. Past those, a
- * term the pull request has changed already, in its definition, its changes or its suggestions, is
- * left as it is.
+ * When it merges, the terms people added that wait for it are added to the store. One the store has
+ * by then, with another definition, becomes a suggestion for that term. When it closes without
+ * merging, they're dropped. They're in the store, which only those with push access write, under
+ * the pull request's number, so nothing it, or its fork, holds can add a term.
+ *
+ * Then a merged pull request's overview is read from the base repository's `refs/lo/pr/<n>`, else
+ * its fork's, else the base repository's copy of the fork's, and checked as Lo checks one. Each term
+ * its glossary marks `(changed)` gets a suggestion, if the store has the term, with another
+ * definition. Each is written by an agent, by the account the overview's commit maps to, from the
+ * pull request, when it merged. A fork's commit may give anyone's address, so for an overview read
+ * from the fork or its copy, the account counts only when it's the one that opened the pull request.
+ * Otherwise, as when GitHub maps the commit to no account, it's by the commit's git name, which
+ * isn't verified. A fork may change its overview at any time, between the merge and this too, and
+ * all it can do so is suggest. Unmarked entries do nothing, and neither does a stack's overview,
+ * which isn't read: only people add a term to the definitions, or change one.
+ *
+ * The store is pushed fast-forward only. When it moved meanwhile, it's read again and the change
+ * made again to what it holds. A repository without one gets none. A pull request's overview is
+ * folded once: when the store's last {@link HISTORY} commits hold the one that folded it, nothing
+ * is suggested again, even when its suggestion was dismissed since. Past those, a term that has the
+ * pull request's suggestion, or that it changed, in its definition or its changes, is left as it
+ * is. Terms that wait are no longer there once they're added, so running it again, as for one that
+ * someone added after the merge, adds only what's left.
  */
 
 import {
-  emptyStore,
+  addWaiting,
   fittedStoreText,
   parseStore,
   readStore,
@@ -27,15 +36,15 @@ import {
   STORE_FILE,
   STORE_LIMITS,
   STORE_REF,
-  storeText,
-  withDefinition,
+  termRefusal,
+  withoutLocks,
+  withoutWaiting,
   withSuggestion,
-  withTerm,
   type Account,
-  type StoreDefinition,
+  type Added,
   type GlossaryEntry,
   type Store,
-  type StoreTerm,
+  type Suggestion,
 } from '@lo/artifact';
 
 import { gitCode } from './code.ts';
@@ -54,7 +63,7 @@ export const ATTEMPTS = 5;
 const COMMITTER = 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>';
 
 export interface FoldOptions extends WorkflowOptions {
-  /** The time now: the store's commit's, and a term's when GitHub doesn't say when it merged. */
+  /** The time now: the store's commit's, and a suggestion's when GitHub doesn't say when it merged. */
   now?: () => Date;
   /** Waits `ms` milliseconds, before the store is read again. */
   pause?: (ms: number) => Promise<void>;
@@ -62,24 +71,69 @@ export interface FoldOptions extends WorkflowOptions {
   beforePush?: () => Promise<void>;
 }
 
-/** What folding one term did. */
-export type Folded =
-  | { kind: 'added' | 'changed' | 'suggested'; name: string }
-  | { kind: 'same' | 'folded' | 'full' | 'refused'; name: string; why?: string };
+/** What suggesting a definition of one term did. */
+export type Suggested =
+  | { kind: 'suggested' | 'same' | 'folded' | 'missing'; name: string }
+  | { kind: 'refused'; name: string; why: string };
 
-/** Folds the definitions of the merged pull request `options` names into the store. */
+/** Makes the changes to the store that the pull request `options` names, as it is now, makes. */
 export async function fold(options: FoldOptions): Promise<void> {
   const { pr, base, log, workspace } = options;
-  const now = options.now ?? (() => new Date());
-  const pause = options.pause ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
   const pull = await pullOf(options);
-  if (!pull.merged) {
-    log.info(`#${pr} hasn't merged, so its definitions aren't added.`);
+  if (pull.state === 'open') {
+    log.info(`#${pr} is open, so it changes nothing in the repository's definitions.`);
     return;
   }
+  if (!(await workspace.list(base.remote, [STORE_REF])).has(STORE_REF)) {
+    log.info(`${base.name} has no definitions, at ${STORE_REF}, so #${pr} changes nothing there.`);
+    return;
+  }
+  switch (pull.state) {
+    case 'closed':
+      await dropWaiting(options);
+      return;
+    case 'merged':
+      // First, and by itself: what a fork's overview holds never keeps the repository's own from it.
+      await mergeWaiting(options);
+      await suggestChanges(options, pull);
+      return;
+    default:
+      pull.state satisfies never;
+      throw new WorkflowError(`#${pr} is ${JSON.stringify(pull.state)}.`);
+  }
+}
+
+/** Drops the terms waiting for the pull request `options` name, which closed without merging. */
+async function dropWaiting(options: FoldOptions): Promise<void> {
+  const { pr } = options;
+  await change(options, `Drop the terms waiting for pull request #${pr}`, async (store) => {
+    const dropped = [...(store.waiting.get(pr)?.values() ?? [])].map(({ term }) =>
+      info(`Dropped ${named(term)}, which waited for #${pr}: it closed without merging.`),
+    );
+    return {
+      next: withoutWaiting(store, pr),
+      lines:
+        dropped.length > 0 ? dropped : [info(`#${pr} closed without merging, and no term waited.`)],
+    };
+  });
+}
+
+/** Adds the terms waiting for the pull request `options` name, which merged. */
+async function mergeWaiting(options: FoldOptions): Promise<void> {
+  const { pr } = options;
+  await change(options, `Add the terms that waited for pull request #${pr}`, async (store) => {
+    const { store: next, added } = addWaiting(store, pr);
+    return { next, lines: added.map((each) => saidOfAdded(each, pr)) };
+  });
+}
+
+/** Suggests the definitions the overview of `pull`, which merged, marks as changed. */
+async function suggestChanges(options: FoldOptions, pull: PullRequest): Promise<void> {
+  const { pr, log, workspace } = options;
+  const now = options.now ?? (() => new Date());
   const source = await overviewOf(options, pull);
   if (!source) {
-    log.info(`#${pr} has no overview, so there are no definitions to add.`);
+    log.info(`#${pr} has no overview, so it suggests no definitions.`);
     return;
   }
   const id = (await workspace.fetch(source.remote, [{ from: source.ref, to: 'overview' }])).get(
@@ -88,7 +142,7 @@ export async function fold(options: FoldOptions): Promise<void> {
   const judged = await judgeOverview(workspace.git, id, { pr });
   if (!judged.ok) {
     log.warning(
-      `#${pr}'s overview, ${source.ref} in ${source.name} at ${id}, isn't one Lo shows, so its definitions aren't added. ${judged.why}`,
+      `#${pr}'s overview, ${source.ref} in ${source.name} at ${id}, isn't one Lo shows, so it suggests no definitions. ${judged.why}`,
     );
     return;
   }
@@ -98,74 +152,101 @@ export async function fold(options: FoldOptions): Promise<void> {
     if (entry.mark === undefined) continue;
     if (entry.definition === undefined || entry.unstorable !== undefined) {
       log.warning(
-        `${named(entry.name)} is marked (${entry.mark}), and its definition ${entry.unstorable ?? 'is more than one paragraph'}, so it isn't added.`,
+        `${named(entry.name)} is marked (${entry.mark}), and its definition ${entry.unstorable ?? 'is more than one paragraph'}, so it isn't suggested.`,
       );
       continue;
     }
     marked.push(entry);
   }
   if (marked.length === 0) {
-    log.info(`#${pr}'s overview marks no term (new) or (changed), so there's nothing to add.`);
+    log.info(`#${pr}'s overview marks no term (changed), so it suggests no definitions.`);
     return;
   }
 
   const by = await authorOf(options, pull, judged.commit, source.forked);
   const at = pull.mergedAt ?? timeOf(now());
-  const given = { by, from: pr, at };
+  await change(options, foldSubject(pr), async (store, tip) => {
+    const earlier = await foldedIn(workspace.git, tip, pr);
+    if (earlier !== undefined) {
+      const text = `${STORE_REF} has #${pr}'s suggestions already, from ${earlier}, so they aren't made again.`;
+      return { next: store, lines: [info(text)] };
+    }
+    const { next, suggested } = suggestInto(store, marked, { written: 'agent', by, from: pr, at });
+    return { next, lines: suggested.map((each) => saidOfSuggested(each, pr)) };
+  });
+}
+
+/** A line for the log. */
+interface Line {
+  kind: 'info' | 'warning';
+  text: string;
+}
+
+function info(text: string): Line {
+  return { kind: 'info', text };
+}
+
+/**
+ * Pushes the store as `make` makes it from what `refs/lo/terms` holds, the commit `tip`, in a
+ * commit named `subject`, and logs what it says of it. Nothing is pushed when it makes the store it
+ * was given. When the ref moved meanwhile, it's read and made again, {@link ATTEMPTS} times in all.
+ */
+async function change(
+  options: FoldOptions,
+  subject: string,
+  make: (store: Store, tip: string) => Promise<{ next: Store; lines: readonly Line[] }>,
+): Promise<void> {
+  const { pr, base, log, workspace } = options;
+  const now = options.now ?? (() => new Date());
+  const pause = options.pause ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms)));
+  const say = (lines: readonly Line[]): void => {
+    for (const { kind, text } of lines) log[kind](text);
+  };
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     if (attempt > 1) await pause(1_000 * attempt + Math.floor(Math.random() * 1_000));
-    const listed = await workspace.list(base.remote, [STORE_REF]);
-    const parent = listed.has(STORE_REF)
-      ? (await workspace.fetch(base.remote, [{ from: STORE_REF, to: 'terms' }])).get(STORE_REF)
-      : undefined;
-    const earlier = parent === undefined ? undefined : await foldedIn(workspace.git, parent, pr);
-    if (earlier !== undefined) {
-      log.info(
-        `${STORE_REF} has #${pr}'s definitions already, from ${earlier}, so they aren't added again.`,
-      );
+    const tip = (await workspace.fetch(base.remote, [{ from: STORE_REF, to: 'terms' }])).get(
+      STORE_REF,
+    )!;
+    const store = await storeAt(workspace.git, tip);
+    const { next, lines } = await make(store, tip);
+    if (next === store) {
+      say(lines);
       return;
     }
-    const store = parent === undefined ? emptyStore() : await storeAt(workspace.git, parent);
-    const { next, folded } = foldInto(store, marked, given);
-    const changed = folded.filter(({ kind }) => isChange(kind));
-    if (changed.length === 0) {
-      for (const each of folded) log.info(said(each, pr));
-      return;
-    }
-    const text = fittedStoreText(next);
+    const text = fittedStoreText(withoutLocks(next));
     if (text === undefined) {
       throw new WorkflowError(
-        `With #${pr}'s definitions, ${STORE_FILE} would be larger than ${STORE_LIMITS.size / 1024 / 1024} MiB, the most the store may be, so they aren't added.`,
+        `With #${pr}'s change, ${STORE_FILE} would be larger than ${STORE_LIMITS.size / 1024 / 1024} MiB, the most the store may be, so it isn't made.`,
       );
     }
     const reread = parseStore(text);
     if (!reread.ok) {
       throw new WorkflowError(
-        `With #${pr}'s definitions, ${STORE_FILE} wouldn't be one Lo reads, so they aren't added: ${reread.problem.message}`,
+        `With #${pr}'s change, ${STORE_FILE} wouldn't be one Lo reads, so it isn't made: ${reread.problem.message}`,
       );
     }
-    const commit = await storeCommit(workspace.git, text, parent, pr, now());
+    const commit = await storeCommit(workspace.git, text, tip, subject, now());
     await options.beforePush?.();
     const pushed = await workspace.push(base.remote, commit, STORE_REF);
     switch (pushed.kind) {
       case 'pushed':
-        for (const each of folded) log.info(said(each, pr));
-        log.info(`Pushed ${commit} to ${STORE_REF}${parent ? `, after ${parent}` : ''}.`);
+        say(lines);
+        log.info(`Pushed ${commit} to ${STORE_REF}, after ${tip}.`);
         return;
       case 'moved':
         log.info(
-          `${STORE_REF} moved as #${pr}'s definitions were added (${pushed.said}), so they're added again to what it holds now.`,
+          `${STORE_REF} moved as #${pr}'s change was made (${pushed.said}), so it's made again to what it holds now.`,
         );
         continue;
       case 'refused':
-        throw new WorkflowError(`${base.name} refused the definitions: ${pushed.said}`);
+        throw new WorkflowError(`${base.name} refused #${pr}'s change: ${pushed.said}`);
       default:
         pushed satisfies never;
         throw new WorkflowError(`Pushing to ${STORE_REF} gave ${JSON.stringify(pushed)}.`);
     }
   }
   throw new WorkflowError(
-    `${STORE_REF} moved each of the ${ATTEMPTS} times #${pr}'s definitions were added, so they aren't. Run the workflow again for #${pr}.`,
+    `${STORE_REF} moved each of the ${ATTEMPTS} times #${pr}'s change was made, so it isn't. Run the workflow again for #${pr}.`,
   );
 }
 
@@ -214,7 +295,7 @@ async function authorOf(
   if (login === undefined) return name;
   if (forked && login.toLowerCase() !== pull.author?.toLowerCase()) {
     log.info(
-      `#${pr}'s overview's commit, from its fork, maps to ${login}, who didn't open #${pr}, so its definitions are by the commit's git name, ${named(name.name)}, which isn't verified.`,
+      `#${pr}'s overview's commit, from its fork, maps to ${login}, who didn't open #${pr}, so its suggestions are by the commit's git name, ${named(name.name)}, which isn't verified.`,
     );
     return name;
   }
@@ -222,8 +303,8 @@ async function authorOf(
 }
 
 /**
- * The commit, among the last {@link HISTORY} of the store's history from `tip`, that folded #`pr`
- * in, if one did.
+ * The commit, among the last {@link HISTORY} of the store's history from `tip`, that folded #`pr`'s
+ * overview in, if one did.
  */
 async function foldedIn(git: Git, tip: string, pr: number): Promise<string | undefined> {
   const listed = await run(git, [
@@ -242,7 +323,7 @@ async function foldedIn(git: Git, tip: string, pr: number): Promise<string | und
   return undefined;
 }
 
-/** The subject of the commit that folds #`pr` into the store. */
+/** The subject of the commit that holds the suggestions from #`pr`'s overview. */
 function foldSubject(pr: number): string {
   return `Definitions from pull request #${pr}`;
 }
@@ -270,7 +351,7 @@ export function gitName(name: string): string {
   return kept.trim() || 'unknown';
 }
 
-/** The store in the commit `id`. Throws when it's one Lo can't read: nothing is added to it. */
+/** The store in the commit `id`. Throws when it's one Lo can't read: nothing changes in it. */
 async function storeAt(git: Git, id: string): Promise<Store> {
   const code = gitCode(git, [STORE_FILE]);
   try {
@@ -280,7 +361,7 @@ async function storeAt(git: Git, id: string): Promise<Store> {
     );
     if (read.ok) return read.store;
     throw new WorkflowError(
-      `The repository's definitions, at ${STORE_REF} (${id}), can't be read, so nothing is added to them: ${read.problem.message}`,
+      `The repository's definitions, at ${STORE_REF} (${id}), can't be read, so nothing changes in them: ${read.problem.message}`,
     );
   } finally {
     code.close();
@@ -288,34 +369,22 @@ async function storeAt(git: Git, id: string): Promise<Store> {
 }
 
 /**
- * `store` with the terms `marked` in an overview's glossary folded in, each as `given` wrote it,
- * and what each one did.
+ * `store` with a suggestion, from `given`, for each term `marked` in an overview's glossary, and
+ * what each one did.
  */
-export function foldInto(
+export function suggestInto(
   store: Store,
   marked: readonly GlossaryEntry[],
-  given: Omit<StoreDefinition, 'definition' | 'written'> & { from: number },
-): { next: Store; folded: Folded[] } {
+  given: Omit<Suggestion, 'definition'>,
+): { next: Store; suggested: Suggested[] } {
   let next = store;
-  const folded: Folded[] = [];
-  for (const { name, key, definition: text } of marked) {
-    if (text === undefined) continue;
-    const definition: StoreDefinition = { definition: text, written: 'agent', ...given };
+  const suggested: Suggested[] = [];
+  for (const { name, key, definition } of marked) {
+    if (definition === undefined) continue;
     const owner = next.names.get(key);
     const current = owner === undefined ? undefined : next.terms.get(owner);
     if (!current) {
-      if (next.terms.size >= STORE_LIMITS.terms) {
-        folded.push({ kind: 'full', name });
-        continue;
-      }
-      const added = withTerm(next, name, definition);
-      const why = refusal(added.terms.get(key)!);
-      if (why !== undefined) {
-        folded.push({ kind: 'refused', name, why });
-        continue;
-      }
-      next = added;
-      folded.push({ kind: 'added', name });
+      suggested.push({ kind: 'missing', name });
       continue;
     }
     if (
@@ -323,63 +392,82 @@ export function foldInto(
       current.changes.some(({ from }) => from === given.from) ||
       current.suggestions.some(({ from }) => from === given.from)
     ) {
-      folded.push({ kind: 'folded', name });
+      suggested.push({ kind: 'folded', name });
       continue;
     }
-    if (sameDefinition(current.definition, text)) {
-      folded.push({ kind: 'same', name });
+    if (sameDefinition(current.definition, definition)) {
+      suggested.push({ kind: 'same', name });
       continue;
     }
-    const changed = current.locked
-      ? withSuggestion(next, current.key, { definition: text, ...given })
-      : withDefinition(next, current.key, definition);
-    const why = refusal(changed.terms.get(current.key)!);
+    const changed = withSuggestion(next, current.key, { definition, ...given });
+    const why = termRefusal(changed.terms.get(current.key)!);
     if (why !== undefined) {
-      folded.push({ kind: 'refused', name, why });
+      suggested.push({ kind: 'refused', name, why });
       continue;
     }
     next = changed;
-    folded.push({ kind: current.locked ? 'suggested' : 'changed', name });
+    suggested.push({ kind: 'suggested', name });
   }
-  return { next, folded };
+  return { next, suggested };
 }
 
-/** Why the store can't hold `term`, as its rules say, or undefined when it can. */
-function refusal(term: StoreTerm): string | undefined {
-  const alone: Store = {
-    format: 1,
-    terms: new Map([[term.key, term]]),
-    names: new Map([[term.key, term.key]]),
-  };
-  const read = parseStore(storeText(alone));
-  return read.ok ? undefined : read.problem.message;
-}
-
-function isChange(kind: Folded['kind']): boolean {
-  return kind === 'added' || kind === 'changed' || kind === 'suggested';
-}
-
-/** What folding a term did, in a sentence. */
-function said(folded: Folded, pr: number): string {
-  const name = named(folded.name);
-  switch (folded.kind) {
-    case 'added':
-      return `Added ${name}, from #${pr}.`;
-    case 'changed':
-      return `Changed ${name}'s definition to #${pr}'s, and kept the one it had in its changes.`;
+/** What adding a term that waited for #`pr` did, in a line. */
+function saidOfAdded(added: Added, pr: number): Line {
+  const name = named(added.name);
+  switch (added.kind) {
+    case 'added': {
+      const without =
+        added.without.length === 0
+          ? ''
+          : `, without ${added.without.map(named).join(', ')}, which another term goes by`;
+      return info(`Added ${name}, which waited for #${pr}${without}.`);
+    }
     case 'suggested':
-      return `${name} is locked, so #${pr}'s definition of it is a suggestion.`;
+      return info(
+        `The definitions have ${as(added)} by now, with another definition, so the one that waited for #${pr} is a suggestion.`,
+      );
     case 'same':
-      return `${name} has #${pr}'s definition already.`;
-    case 'folded':
-      return `${name} has #${pr}'s change already.`;
-    case 'full':
-      return `${name} isn't added: the store holds ${STORE_LIMITS.terms.toLocaleString('en-US')} terms, the most it may.`;
-    case 'refused':
-      return `${name} isn't added: ${folded.why ?? "the store can't hold it."}`;
+      return info(
+        `The definitions have ${as(added)} already, with the definition that waited for #${pr}.`,
+      );
+    case 'dropped':
+      return {
+        kind: 'warning',
+        text: `The definitions have ${as(added)}, with a suggestion from #${pr} already, so the definition that waited for #${pr} is dropped. It's in ${STORE_REF}'s history.`,
+      };
     default:
-      folded satisfies never;
-      return `${name}: ${JSON.stringify(folded)}`;
+      added satisfies never;
+      return info(`${name}: ${JSON.stringify(added)}`);
+  }
+}
+
+/** A term that waited, as the store has it: by its own name, or as another's other form. */
+function as({ name, of }: { name: string; of: string }): string {
+  return name === of ? named(name) : `${named(name)}, as ${named(of)}`;
+}
+
+/** What suggesting a definition of a term did, in a line. */
+function saidOfSuggested(suggested: Suggested, pr: number): Line {
+  const name = named(suggested.name);
+  switch (suggested.kind) {
+    case 'suggested':
+      return info(`Suggested #${pr}'s definition of ${name}.`);
+    case 'same':
+      return info(`${name} has #${pr}'s definition already.`);
+    case 'folded':
+      return info(`${name} has a definition from #${pr} already, suggested or its own.`);
+    case 'missing':
+      return info(
+        `The definitions don't have ${name}, so #${pr}'s definition of it isn't suggested.`,
+      );
+    case 'refused':
+      return {
+        kind: 'warning',
+        text: `#${pr}'s definition of ${name} isn't suggested: ${suggested.why}`,
+      };
+    default:
+      suggested satisfies never;
+      return info(`${name}: ${JSON.stringify(suggested)}`);
   }
 }
 
@@ -394,14 +482,14 @@ function timeOf(date: Date): string {
 }
 
 /**
- * Writes `text` as `terms.json`, the one file of a new commit whose parent is `parent`, if there is
- * one, and returns the commit's id.
+ * Writes `text` as `terms.json`, the one file of a new commit named `subject` whose parent is
+ * `parent`, and returns the commit's id.
  */
 async function storeCommit(
   git: Git,
   text: string,
-  parent: string | undefined,
-  pr: number,
+  parent: string,
+  subject: string,
   date: Date,
 ): Promise<string> {
   const blob = await objectId(
@@ -417,11 +505,11 @@ async function storeCommit(
   const when = `${Math.floor(date.getTime() / 1000)} +0000`;
   const commit = [
     `tree ${tree}`,
-    ...(parent ? [`parent ${parent}`] : []),
+    `parent ${parent}`,
     `author ${COMMITTER} ${when}`,
     `committer ${COMMITTER} ${when}`,
     '',
-    foldSubject(pr),
+    subject,
     '',
   ].join('\n');
   return objectId(git, ['hash-object', '-t', 'commit', '-w', '--stdin'], Buffer.from(commit));

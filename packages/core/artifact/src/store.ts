@@ -1,8 +1,9 @@
 /**
  * The repository's definitions: the store, `terms.json` in the commit at `refs/lo/terms` in a pull
- * request's base repository. It holds the terms the repository's overviews define, each with its
- * current definition, who wrote it and its last changes. The workflow adds a merged pull request's
- * New and Changed terms, and people with push access edit them in Lo; writers only read it.
+ * request's base repository. It holds the repository's terms, each with its current definition, who
+ * wrote it and its last changes, and those waiting for a pull request to merge. People with push
+ * access add, change and delete them in Lo. The workflow adds a pull request's waiting terms when
+ * it merges, and suggests the changes its overview marks; writers only read it.
  *
  * Anyone who can push to the repository can write it, and the checker may read one from anywhere,
  * so it's read under limits: its size is checked before its text is read, reading it takes time in
@@ -29,13 +30,13 @@ export const STORE_FORMAT: number = 1;
 export const STORE_LIMITS = Object.freeze({
   /** The most bytes of UTF-8 in `terms.json`, a byte-order mark aside. */
   size: 2 * 1024 * 1024,
-  /** The most terms. */
+  /** The most terms, those waiting for a pull request to merge included. */
   terms: 5_000,
   /** The most aliases one term has. */
   aliases: 20,
   /** The most of a term's earlier definitions it keeps, newest first. */
   changes: 50,
-  /** The most suggestions a locked term holds, newest first. */
+  /** The most suggestions a term holds, newest first. */
   suggestions: 50,
   /** The most bytes of UTF-8 in a definition. */
   definition: 2_048,
@@ -57,6 +58,11 @@ export interface Store {
   terms: ReadonlyMap<string, StoreTerm>;
   /** Each name a term goes by, its own and its aliases', as keys, to the key of its term. */
   names: ReadonlyMap<string, string>;
+  /**
+   * The terms people added that wait for a pull request to merge, by its number, each by its key.
+   * They aren't among `terms` or `names` until then.
+   */
+  waiting: ReadonlyMap<number, ReadonlyMap<string, WaitingTerm>>;
 }
 
 /** A term in the store, and its definition. */
@@ -76,13 +82,19 @@ export interface StoreTerm {
   written: Written;
   /** Who wrote it. */
   by: Account;
-  /** Where it came from: the pull request whose overview it was in, or `lo`, edited in Lo. */
+  /**
+   * Where it came from: the pull request whose overview suggested it or whose merge it waited for,
+   * or `lo`, written in Lo.
+   */
   from: Origin;
   /** When, as an RFC 3339 time in UTC: `2026-11-27T10:30:00Z`. */
   at: string;
-  /** Who locked it, and when, if it's locked: a merged pull request then only suggests a change. */
+  /**
+   * Who locked it, and when, as earlier versions had it. It means nothing to the workflow, whose
+   * next write leaves it out.
+   */
   locked?: Lock;
-  /** For a locked term, the changes merged pull requests proposed, newest first. */
+  /** The changes merged pull requests suggested, newest first. */
   suggestions: Suggestion[];
   /** Its earlier definitions, newest first: the last {@link STORE_LIMITS.changes}. */
   changes: Change[];
@@ -104,9 +116,22 @@ export interface Lock {
   at: string;
 }
 
-/** A change a merged pull request proposed to a locked term. */
+/**
+ * A term a person added that waits for a pull request to merge: what the store will hold then, but
+ * for where it came from, which is that pull request.
+ */
+export type WaitingTerm = Pick<
+  StoreTerm,
+  'key' | 'term' | 'definition' | 'aliases' | 'written' | 'by' | 'at'
+>;
+
+/**
+ * A change a merged pull request suggested to a term: its overview's, or a person's definition that
+ * waited for it. A pull request suggests one at most to each term.
+ */
 export interface Suggestion {
   definition: string;
+  written: Written;
   by: Account;
   /** The pull request. */
   from: number;
@@ -270,46 +295,91 @@ function read(source: Uint8Array | string): Store {
       `terms.json has the key ${JSON.stringify(quote(repeated.key))} twice in one object, the second time on line ${repeated.line}.`,
     );
   }
-  only(root, ['format', 'terms'], undefined);
+  only(root, ['format', 'terms', 'waiting'], undefined);
   const terms = object(field(root, 'terms', undefined), 'terms', 'terms');
-  const keys = Object.keys(terms);
-  if (keys.length > STORE_LIMITS.terms) {
+  const pulls: { number: number; at: string; held: Fields }[] = [];
+  if (Object.hasOwn(root, 'waiting')) {
+    for (const [name, held] of Object.entries(object(root['waiting'], 'waiting', 'waiting'))) {
+      const at = `waiting${keyed(name)}`;
+      const number = pullOf(name);
+      if (number === undefined) {
+        refuse('shape', at, `${at} is keyed by "#" and a pull request's number, such as "#4797".`);
+      }
+      pulls.push({ number, at, held: object(held, at, at) });
+    }
+  }
+  // Counted together, before any is read, so the terms waiting always have room to be added.
+  const count = pulls.reduce(
+    (sum, { held }) => sum + Object.keys(held).length,
+    Object.keys(terms).length,
+  );
+  if (count > STORE_LIMITS.terms) {
     refuse(
       'too-many',
       'terms',
-      `The store holds ${keys.length.toLocaleString('en-US')} terms, and holds at most ${STORE_LIMITS.terms.toLocaleString('en-US')}.`,
+      `The store holds ${count.toLocaleString('en-US')} terms, those waiting included, and holds at most ${STORE_LIMITS.terms.toLocaleString('en-US')}.`,
     );
   }
 
-  const entries = new Map<string, StoreTerm>();
-  const names = new Map<string, string>();
-  for (const key of keys) {
-    const at = `terms[${JSON.stringify(quote(key))}]`;
-    const entry = termOf(terms[key], at);
+  const entries = entriesOf(terms, 'terms', termOf);
+  const names = namesOf(entries, 'terms');
+  const waiting = new Map<number, ReadonlyMap<string, WaitingTerm>>();
+  for (const { number, at, held } of pulls) {
+    const each = entriesOf(held, at, waitingOf);
+    namesOf(each, at);
+    if (each.size > 0) waiting.set(number, each);
+  }
+  return { format, terms: entries, names, waiting };
+}
+
+/** `key` as a path in `terms.json` names it: `["bucket"]`. */
+function keyed(key: string): string {
+  return `[${JSON.stringify(quote(key))}]`;
+}
+
+/** The entries of `record`, at `at`, each read with `each`, by its key, which it's keyed by. */
+function entriesOf<T extends { key: string }>(
+  record: Fields,
+  at: string,
+  each: (value: unknown, at: string) => T,
+): Map<string, T> {
+  const entries = new Map<string, T>();
+  for (const [key, value] of Object.entries(record)) {
+    const where = `${at}${keyed(key)}`;
+    const entry = each(value, where);
     if (entry.key !== key) {
       refuse(
         'key',
-        at,
-        `${at} is keyed by its term in lower case: ${JSON.stringify(quote(entry.key))}.`,
+        where,
+        `${where} is keyed by its term in lower case: ${JSON.stringify(quote(entry.key))}.`,
       );
     }
     entries.set(key, entry);
-    names.set(key, key);
   }
+  return entries;
+}
+
+/** Each name `entries`, at `at`, go by, to the key of the one that goes by it. */
+function namesOf(
+  entries: ReadonlyMap<string, { aliases: readonly string[] }>,
+  at: string,
+): Map<string, string> {
   // Every term is named before any alias, so an alias that names another term is found whichever
   // comes first.
-  for (const [key, entry] of entries) {
-    for (const [index, alias] of entry.aliases.entries()) {
+  const names = new Map<string, string>();
+  for (const key of entries.keys()) names.set(key, key);
+  for (const [key, { aliases }] of entries) {
+    for (const [index, alias] of aliases.entries()) {
       const name = termKey(alias);
       const owner = names.get(name);
       if (owner !== undefined) {
-        const at = `terms[${JSON.stringify(quote(key))}].aliases[${index}]`;
-        refuse('name-twice', at, `${at} ${twice(name, key, owner)}`);
+        const where = `${at}${keyed(key)}.aliases[${index}]`;
+        refuse('name-twice', where, `${where} ${twice(name, key, owner)}`);
       }
       names.set(name, key);
     }
   }
-  return { format, terms: entries, names };
+  return names;
 }
 
 /** Why an alias whose key is `name`, of the term `key`, names what `owner` already goes by. */
@@ -391,48 +461,40 @@ function tooLarge(): never {
   refuse('too-large', undefined, TOO_LARGE);
 }
 
+/** What a term in the store and one waiting both hold. */
+const DEFINED = ['term', 'definition', 'aliases', 'written', 'by', 'at'] as const;
+
 /** The term at `at`, from its entry, `value`. */
 function termOf(value: unknown, at: string): StoreTerm {
   const entry = object(value, at, at);
-  only(
-    entry,
-    [
-      'term',
-      'definition',
-      'aliases',
-      'written',
-      'by',
-      'from',
-      'at',
-      'locked',
-      'suggestions',
-      'changes',
-    ],
-    at,
-  );
+  only(entry, [...DEFINED, 'from', 'locked', 'suggestions', 'changes'], at);
+  return {
+    ...definedOf(entry, at),
+    from: origin(field(entry, 'from', at), `${at}.from`),
+    ...(Object.hasOwn(entry, 'locked') ? { locked: lock(entry['locked'], `${at}.locked`) } : {}),
+    suggestions: list(entry, 'suggestions', at, STORE_LIMITS.suggestions, suggestion),
+    changes: list(entry, 'changes', at, STORE_LIMITS.changes, change),
+  };
+}
+
+/** The waiting term at `at`, from its entry, `value`. */
+function waitingOf(value: unknown, at: string): WaitingTerm {
+  const entry = object(value, at, at);
+  only(entry, DEFINED, at);
+  return definedOf(entry, at);
+}
+
+/** What `entry`, at `at`, holds of a term, waiting or not. */
+function definedOf(entry: Fields, at: string): WaitingTerm {
   const term = termText(field(entry, 'term', at), `${at}.term`);
-  const aliases = list(entry, 'aliases', at, STORE_LIMITS.aliases, termText);
-  const locked = Object.hasOwn(entry, 'locked') ? lock(entry['locked'], `${at}.locked`) : undefined;
-  // Unlocking a term takes its suggestions too: they wait only while it's locked.
-  if (!locked && Object.hasOwn(entry, 'suggestions')) {
-    refuse(
-      'shape',
-      `${at}.suggestions`,
-      `${at} has suggestions, and isn't locked. Only a locked term holds suggestions.`,
-    );
-  }
   return {
     key: termKey(term),
     term,
     definition: definition(field(entry, 'definition', at), `${at}.definition`),
-    aliases,
+    aliases: list(entry, 'aliases', at, STORE_LIMITS.aliases, termText),
     written: written(field(entry, 'written', at), `${at}.written`),
     by: account(field(entry, 'by', at), `${at}.by`),
-    from: origin(field(entry, 'from', at), `${at}.from`),
     at: time(field(entry, 'at', at), `${at}.at`),
-    ...(locked ? { locked } : {}),
-    suggestions: list(entry, 'suggestions', at, STORE_LIMITS.suggestions, suggestion),
-    changes: list(entry, 'changes', at, STORE_LIMITS.changes, change),
   };
 }
 
@@ -447,9 +509,11 @@ function lock(value: unknown, at: string): Lock {
 
 function suggestion(value: unknown, at: string): Suggestion {
   const each = object(value, at, at);
-  only(each, ['definition', 'by', 'from', 'at'], at);
+  only(each, ['definition', 'written', 'by', 'from', 'at'], at);
   return {
     definition: definition(field(each, 'definition', at), `${at}.definition`),
+    // Earlier versions left it out, and only agents suggested changes.
+    written: Object.hasOwn(each, 'written') ? written(each['written'], `${at}.written`) : 'agent',
     by: account(field(each, 'by', at), `${at}.by`),
     from: pull(field(each, 'from', at), `${at}.from`),
     at: time(field(each, 'at', at), `${at}.at`),

@@ -47,16 +47,15 @@ describe('a glossary entry', () => {
   test('keeps its term, its mark, its line and its definition as written', () => {
     expect(
       glossary(
-        '- **Bucket** (new): the tokens a [tenant](term:tenant) has, *spent* in `take()`.',
+        '- **bucket** (new): the tokens a [tenant](term:tenant) has, *spent* in `take()`.',
         '- **Tenant**: whoever',
         '  pays, and their    keys.',
         '- **Token** (changed): one request.',
       ),
     ).toEqual([
       {
-        name: 'Bucket',
+        name: 'bucket',
         key: 'bucket',
-        mark: 'new',
         line: LINE + 4,
         definition: 'the tokens a [tenant](term:tenant) has, *spent* in `take()`.',
         unstorable: 'holds emphasis',
@@ -202,11 +201,12 @@ describe('a marked term', () => {
   test('whose definition the repository’s definitions can’t hold fails, and still shows', async () => {
     const checked = await check(
       '- **Bucket** (changed): The *tokens*.',
-      '- **Token** (new): One request.',
+      '- **Token** (changed): One request.',
       '',
       '  More.',
-      `- **Map** (new): ${'a'.repeat(STORE_LIMITS.definition + 1)}`,
+      `- **Map** (changed): ${'a'.repeat(STORE_LIMITS.definition + 1)}`,
       '- **Tenant**: Not *marked*, so it may.',
+      '- **lease** (new): Read as *not marked*.',
     );
     expect(checked.findings.map(({ code, line }) => `${code}@${line ?? ''}`)).toEqual([
       `mark-definition@${LINE + 4}`,
@@ -215,7 +215,7 @@ describe('a marked term', () => {
     ]);
     expect(checked.outcome.kind).toBe('shown');
     expect(checked.findings[0]?.message).toBe(
-      '"Bucket" is marked (changed), so its definition goes into the repository\'s definitions, and it holds emphasis. They hold one paragraph of text, inline code and links to code and terms, in at most 2,048 bytes: write it so, or take the mark off.',
+      '"Bucket" is marked (changed), so its definition is suggested for the repository\'s definitions, and it holds emphasis. They hold one paragraph of text, inline code and links to code and terms, in at most 2,048 bytes: write it so, or take the mark off.',
     );
     expect(checked.findings[1]?.message).toContain('and it is more than one paragraph.');
     expect(checked.findings[2]?.message).toContain('and it is 2,049 bytes.');

@@ -3,8 +3,8 @@
  * it, for one person, or in a repository with `--repo`; `check` reads an overview from a folder and
  * checks it as Lo would; `commit` checks it, then writes it as a commit to push to its pull
  * request's or its stack's ref. The skill runs `transcript`, `start` and `done` as it writes. `keep`
- * and `fold` are the repository's overview workflow's: they copy a fork's overview, and add a merged
- * pull request's definitions to the repository's.
+ * and `fold` are the repository's overview workflow's: they copy a fork's overview, and make the
+ * changes a pull request's merge, or its closing, makes to the repository's definitions.
  *
  * `check` and `commit` exit 0 when the overview has no errors (warnings are fine), 1 when it has
  * errors, and 2 when it can't be checked: no git, no repository, the commit its header names isn't
@@ -85,8 +85,9 @@ Commands:
             refs/lo/kept/pr/<number> and refs/lo/kept/stack/<id> in the repository, when it's an
             overview Lo shows and the copy moves forward to it.
   fold      For the repository's workflow: when pull request <number> has merged, add the terms
-            its overview marks (new) or (changed) to the repository's definitions, refs/lo/terms,
-            or, for a locked term, suggest the change.
+            that wait for it to the repository's definitions, refs/lo/terms, and suggest there the
+            changes its overview marks (changed). When it closed without merging, drop the terms
+            that wait for it.
 
             Both run in GitHub Actions, in the repository GITHUB_REPOSITORY names, with the token
             in GITHUB_TOKEN, and fetch nothing but git data, as data.

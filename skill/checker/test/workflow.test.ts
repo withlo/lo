@@ -43,6 +43,13 @@ describe('the workflow', () => {
     expect(SOURCE).not.toMatch(/^\s+pull_request:/m);
   });
 
+  test('runs for a pull request of the repository’s own only as it closes, merged or not', () => {
+    const job = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(SOURCE)![1]!.replace(/\s+/g, ' ').trim();
+    expect(job).toBe(
+      "github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.pull_request.head.repo.full_name != github.repository",
+    );
+  });
+
   test('gives its token only what it needs: refs, and reading pull requests', () => {
     expect(SOURCE).toMatch(/^permissions:\n {2}contents: write\n {2}pull-requests: read\n\n/m);
     expect(SOURCE.match(/permissions:/g)).toHaveLength(1);
@@ -65,7 +72,7 @@ describe('the workflow', () => {
       new Set([
         'github.event.pull_request.number || inputs.pr',
         'github.token',
-        "!cancelled() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged)",
+        "!cancelled() && (github.event_name == 'workflow_dispatch' || github.event.action == 'closed')",
       ]),
     );
   });
@@ -258,6 +265,7 @@ const pause = async (): Promise<void> => {};
 describe('what GitHub says', () => {
   const PULL = {
     number: 5,
+    state: 'closed',
     merged: true,
     merged_at: '2026-11-28T08:00:00Z',
     user: { login: 'forker' },
@@ -265,19 +273,42 @@ describe('what GitHub says', () => {
     head: { repo: { id: 2, full_name: 'them/repo' } },
   };
 
-  test('reads a pull request’s repositories, its author and whether it merged, with the token', async () => {
+  /** The state of #5 when GitHub answers with `answer` besides. */
+  async function stateOf(answer: Record<string, unknown>) {
+    const { fetch } = fetcher(() => ({ status: 200, body: { ...PULL, ...answer } }));
+    return (await gitHubApi('https://api.github.com', 't', fetch).pull('us/repo', 5))?.state;
+  }
+
+  test('reads a pull request’s repositories, its author and that it merged, with the token', async () => {
     const { asked, fetch } = fetcher(() => ({ status: 200, body: PULL }));
     const github = gitHubApi('https://api.github.com/', 'ghs_x', fetch);
     expect(await github.pull('us/repo', 5)).toEqual({
       number: 5,
       base: { id: 1, name: 'us/repo' },
       head: { id: 2, name: 'them/repo' },
-      merged: true,
+      state: 'merged',
       mergedAt: '2026-11-28T08:00:00Z',
       author: 'forker',
     });
     expect(asked[0]!.url).toBe('https://api.github.com/repos/us/repo/pulls/5');
     expect(asked[0]!.authorization).toBe('Bearer ghs_x');
+  });
+
+  test('says whether a pull request is open or closed without merging, and refuses to guess', async () => {
+    expect(await stateOf({ state: 'open', merged: false, merged_at: null })).toBe('open');
+    expect(await stateOf({ state: 'closed', merged: false, merged_at: null })).toBe('closed');
+    for (const answer of [
+      { state: undefined },
+      { state: 'locked' },
+      { merged: undefined },
+      { merged: 'true' },
+      { state: 'open' },
+      // Never closed without merging while anything says it merged.
+      { merged: false },
+      { merged: false, merged_at: undefined },
+    ]) {
+      await expect(stateOf(answer)).rejects.toThrow(GitHubError);
+    }
   });
 
   test('says an author of no login’s shape is none', async () => {

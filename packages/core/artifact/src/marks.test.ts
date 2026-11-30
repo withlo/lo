@@ -61,50 +61,72 @@ function codes(checked: CheckedArtifact): string[] {
 
 const STORED = store({ Bucket: 'The tokens a tenant has.', Tenant: 'Whoever pays.' }, ['tenants']);
 
-describe('marks, against the repository’s definitions', () => {
-  test('pass when each says how its term stands to them', async () => {
+describe('a glossary, against the repository’s definitions', () => {
+  test('passes when each entry is theirs, the overview’s own, or marked as a change', async () => {
     const checked = await check(
       STORED,
       '- **Bucket**: The tokens a',
       '  tenant  has.',
       '- **Tenant** (changed): Whoever pays, and their keys.',
-      '- **Token** (new): One request.',
+      '- **token**: One request.',
+      // As earlier versions marked the overview's own.
+      '- **lease** (new): How long a bucket is held.',
     );
     expect(checked.findings).toEqual([]);
     expect(checked.outcome.kind).toBe('shown');
   });
 
-  test('fail, leaving the overview shown, when one doesn’t', async () => {
+  test('fails, leaving the overview shown, when one isn’t', async () => {
     const checked = await check(
       STORED,
       '- **Bucket**: Tokens.',
       '- **Tenant** (changed): Whoever pays.',
-      '- **Token**: One request.',
-      '- **Tenants** (new): Those who pay.',
-      '- **Map** (changed): A map.',
+      '- **map** (changed): A map.',
     );
     expect(codes(checked)).toEqual([
       `term-differs@${LINE + 4}`,
       `term-unchanged@${LINE + 5}`,
       `term-not-stored@${LINE + 6}`,
-      `term-stored@${LINE + 7}`,
-      `term-not-stored@${LINE + 8}`,
     ]);
     expect(checked.outcome.kind).toBe('shown');
     expect(checked.findings.map(({ message }) => message)).toEqual([
-      "\"Bucket\"'s definition isn't the one in the repository's definitions. Write theirs, or mark it (changed): **Bucket** (changed): definition. Theirs reads: The tokens a tenant has.",
+      "\"Bucket\"'s definition isn't the one in the repository's definitions. Write theirs, or mark it (changed) to suggest yours: **Bucket** (changed): definition. Theirs reads: The tokens a tenant has.",
       '"Tenant" is marked (changed), and its definition is the repository\'s already. Take the mark off.',
-      'The repository\'s definitions don\'t have "Token". Mark it (new): **Token** (new): definition.',
-      '"Tenants" is marked (new), and the repository\'s definitions have it, as another name for "Tenant". Mark it (changed) to change its definition.',
-      '"Map" is marked (changed), and the repository\'s definitions don\'t have it. Mark it (new).',
+      '"map" is marked (changed), and the repository\'s definitions don\'t have it. Take the mark off.',
     ]);
   });
 
-  test('a term marked new that they have with its definition is told to drop the mark', async () => {
-    const checked = await check(STORED, '- **Bucket** (new): The tokens a tenant has.');
-    expect(checked.findings[0]?.message).toBe(
-      '"Bucket" is marked (new), and the repository\'s definitions have it, with this definition. Take the mark off.',
+  test('reads (new), as earlier versions marked one, as no mark', async () => {
+    expect((await check(STORED, '- **Bucket** (new): The tokens a tenant has.')).findings).toEqual(
+      [],
     );
+    const differs = await check(STORED, '- **Tenants** (new): Those who pay.');
+    expect(codes(differs)).toEqual([`term-differs@${LINE + 4}`]);
+  });
+
+  test('refuses a mark in a stack’s overview, which suggests nothing as it merges', async () => {
+    const items = ['- **Bucket** (changed): Tokens.', '- **Tenant**: Those who pay.'];
+    const text = overview(`${links(items)}\n\n## Glossary\n\n${items.join('\n')}\n`).replace(
+      /^pr: /m,
+      'stack: ',
+    );
+    const checked = await checkArtifact(
+      parseArtifact(text),
+      overviewFiles({ 'artifact.md': text }),
+      repository(COMMIT, {}).readCode,
+      { stack: 4797, store: STORED },
+    );
+    expect(checked.outcome.kind).toBe('shown');
+    expect(checked.findings.map(({ code, message }) => [code, message])).toEqual([
+      [
+        'glossary-mark',
+        '"Bucket" is marked (changed) in a stack\'s overview, and only a pull request\'s suggests a definition as it merges. Take the mark off, and mark it in the overview of the layer that changes it.',
+      ],
+      [
+        'term-differs',
+        "\"Tenant\"'s definition isn't the one in the repository's definitions. Write theirs. Theirs reads: Whoever pays.",
+      ],
+    ]);
   });
 
   test('a term not marked, whose definition differs, is shown theirs whole, to copy', async () => {
@@ -112,7 +134,7 @@ describe('marks, against the repository’s definitions', () => {
     expect(long.length).toBeGreaterThan(2000);
     const checked = await check(store({ Bucket: long }, ['buckets']), '- **buckets**: Tokens.');
     expect(checked.findings.map(({ message }) => message)).toEqual([
-      `"buckets"'s definition isn't the one in the repository's definitions, as another name for "Bucket". Write theirs, or mark it (changed): **buckets** (changed): definition. Theirs reads: ${long}`,
+      `"buckets"'s definition isn't the one in the repository's definitions, as another name for "Bucket". Write theirs, or mark it (changed) to suggest yours: **buckets** (changed): definition. Theirs reads: ${long}`,
     ]);
   });
 
@@ -139,7 +161,7 @@ describe('marks, against the repository’s definitions', () => {
     expect(codes(checked)).toEqual(['store-unread']);
     expect(checked.findings[0]?.severity).toBe('warning');
     expect(checked.findings[0]?.message).toBe(
-      `The repository's definitions, at refs/lo/terms, can't be read, so the glossary's marks weren't checked. ${unread.ok ? '' : unread.problem.message}`,
+      `The repository's definitions, at refs/lo/terms, can't be read, so the glossary wasn't checked against them. ${unread.ok ? '' : unread.problem.message}`,
     );
     expect(checked.outcome.kind).toBe('shown');
     // Without a glossary, nothing is checked, so nothing is said.
@@ -154,7 +176,7 @@ describe('marks, against the repository’s definitions', () => {
   });
 
   test('are checked on an invalid overview too', async () => {
-    const checked = await check(STORED, '- **Token**: One request.', '- **Bad**:');
+    const checked = await check(STORED, '- **token** (changed): One request.', '- **Bad**:');
     expect(codes(checked)).toEqual([
       // The line before the glossary links the term the item would have defined.
       `term-undefined@${LINE}`,

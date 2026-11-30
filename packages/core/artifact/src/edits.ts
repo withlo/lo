@@ -1,9 +1,9 @@
 /**
  * Changes to the repository's definitions, the store, each made as a new store: a term added, a
  * term's definition replaced, with the one it had kept first among its changes, a change suggested
- * for a locked term, and a person's edit of a term in Lo, or their deleting it. And the store
- * written as `terms.json`, as {@link parseStore} reads it back. The workflow makes the first three
- * when a pull request merges, and Lo the last two; nothing changes a store in place.
+ * for a term, the terms waiting for a pull request added or dropped, and a person's edit of a term
+ * in Lo, or their deleting it. And the store written as `terms.json`, as {@link parseStore} reads it
+ * back. Nothing changes a store in place.
  */
 
 import { utf8Length } from './source.ts';
@@ -16,6 +16,7 @@ import {
   type Store,
   type StoreTerm,
   type Suggestion,
+  type WaitingTerm,
 } from './store.ts';
 import { termKey } from './targets.ts';
 
@@ -27,7 +28,14 @@ export type StoreDefinition = Change;
 
 /** A store with no terms, as a repository's first one starts. */
 export function emptyStore(): Store {
-  return { format: 1, terms: new Map(), names: new Map() };
+  return { format: 1, terms: new Map(), names: new Map(), waiting: new Map() };
+}
+
+/** How many terms `store` holds, those waiting for a pull request to merge included. */
+export function termCount(store: Store): number {
+  let count = store.terms.size;
+  for (const held of store.waiting.values()) count += held.size;
+  return count;
 }
 
 /**
@@ -44,17 +52,31 @@ function squeezed(text: string): string {
 }
 
 /**
- * `store` with `term`, as written, added, defined as `given`, with no aliases. Throws when a term
- * already goes by its name, its own or an alias's.
+ * `store` with `term`, as written, added, defined as `given` and named by `aliases` too. Throws when
+ * a term already goes by its name, or by one of them.
  */
-export function withTerm(store: Store, term: string, given: StoreDefinition): Store {
+export function withTerm(
+  store: Store,
+  term: string,
+  given: StoreDefinition,
+  aliases: readonly string[] = [],
+): Store {
   const key = termKey(term);
-  if (store.names.has(key)) throw new Error(`The store has a term named ${JSON.stringify(key)}.`);
-  const terms = new Map(store.terms);
-  terms.set(key, { key, term, ...definitionOf(given), aliases: [], suggestions: [], changes: [] });
   const names = new Map(store.names);
-  names.set(key, key);
-  return { format: store.format, terms, names };
+  for (const name of [key, ...aliases.map(termKey)]) {
+    if (names.has(name)) throw new Error(`The store has a term named ${JSON.stringify(name)}.`);
+    names.set(name, key);
+  }
+  const terms = new Map(store.terms);
+  terms.set(key, {
+    key,
+    term,
+    ...definitionOf(given),
+    aliases: [...aliases],
+    suggestions: [],
+    changes: [],
+  });
+  return { ...store, terms, names };
 }
 
 /**
@@ -75,19 +97,18 @@ export function withDefinition(store: Store, key: string, next: StoreDefinition)
 }
 
 /**
- * `store` with `suggestion` first among the suggestions of the locked term `key`, of which it keeps
- * the newest {@link STORE_LIMITS.suggestions}. Throws when there's no such term, or it isn't
- * locked.
+ * `store` with `suggestion` first among the suggestions of the term `key`, of which it keeps the
+ * newest {@link STORE_LIMITS.suggestions}. Throws when there's no such term.
  */
 export function withSuggestion(store: Store, key: string, suggestion: Suggestion): Store {
   const current = termOf(store, key);
-  if (!current.locked) throw new Error(`${JSON.stringify(key)} isn't locked.`);
   const terms = new Map(store.terms);
   terms.set(key, {
     ...current,
     suggestions: [
       {
         definition: suggestion.definition,
+        written: suggestion.written,
         by: suggestion.by,
         from: suggestion.from,
         at: suggestion.at,
@@ -118,7 +139,89 @@ export function removeTerm(store: Store, key: string, base: NonNullable<EditBase
   const terms = new Map(store.terms);
   terms.delete(key);
   const names = new Map([...store.names].filter(([, owner]) => owner !== key));
-  return { kind: 'deleted', store: { format: store.format, terms, names } };
+  return { kind: 'deleted', store: { ...store, terms, names } };
+}
+
+/** What adding one waiting term came to, as {@link addWaiting} says. */
+export type Added = {
+  /** The term as written. */
+  name: string;
+} & (
+  | {
+      /** It's a term of the store's, without the forms, as written, that another goes by. */
+      kind: 'added';
+      without: string[];
+    }
+  | {
+      /**
+       * The store has it, by `of`, its term's name, with another definition, so its own is
+       * suggested.
+       */
+      kind: 'suggested';
+      of: string;
+    }
+  | {
+      /** The store has it, by `of`, with this definition: nothing changes. */
+      kind: 'same';
+      of: string;
+    }
+  | {
+      /**
+       * The store has it, by `of`, with another definition, and the pull request suggests one for
+       * it already, another waiting term's, so this one is dropped.
+       */
+      kind: 'dropped';
+      of: string;
+    }
+);
+
+/**
+ * `store` with the terms waiting for pull request `pr` added to its own, and none of them waiting
+ * any more, as its merge leaves them, and what each came to. A term the store has by then, by its
+ * name or as another's other form, with another definition becomes a suggestion for that term.
+ */
+export function addWaiting(store: Store, pr: number): { store: Store; added: Added[] } {
+  let next = withoutWaiting(store, pr);
+  const added: Added[] = [];
+  for (const waiting of store.waiting.get(pr)?.values() ?? []) {
+    const { key, term: name, definition, written, by, at } = waiting;
+    const given = { definition, written, by, from: pr, at };
+    const owner = next.names.get(key);
+    if (owner === undefined) {
+      const aliases = waiting.aliases.filter((alias) => !next.names.has(termKey(alias)));
+      const without = waiting.aliases.filter((alias) => !aliases.includes(alias));
+      next = withTerm(next, name, given, aliases);
+      added.push({ name, kind: 'added', without });
+      continue;
+    }
+    const current = termOf(next, owner);
+    const of = current.term;
+    if (sameDefinition(current.definition, definition)) {
+      added.push({ name, kind: 'same', of });
+    } else if (current.suggestions.some(({ from }) => from === pr)) {
+      added.push({ name, kind: 'dropped', of });
+    } else {
+      next = withSuggestion(next, owner, given);
+      added.push({ name, kind: 'suggested', of });
+    }
+  }
+  return { store: next, added };
+}
+
+/** `store` with no terms waiting for pull request `pr`: itself, when none are. */
+export function withoutWaiting(store: Store, pr: number): Store {
+  if (!store.waiting.has(pr)) return store;
+  const waiting = new Map(store.waiting);
+  waiting.delete(pr);
+  return { ...store, waiting };
+}
+
+/** `store` with no term locked, since a lock means nothing: itself, when none is. */
+export function withoutLocks(store: Store): Store {
+  if (![...store.terms.values()].some(({ locked }) => locked)) return store;
+  const terms = new Map<string, StoreTerm>();
+  for (const [key, { locked: _, ...term }] of store.terms) terms.set(key, term);
+  return { ...store, terms };
 }
 
 export function termOf(store: Store, key: string): StoreTerm {
@@ -131,8 +234,7 @@ export function termOf(store: Store, key: string): StoreTerm {
  * A person's edit of a term, in Lo: its definition and the other forms that name it, by the account
  * signed in, at a time. A new definition is human-written, from `lo`, and the one it replaces goes
  * first among the term's changes; an edit of the other forms alone leaves the definition as it was,
- * and whose. A locked term takes it too: a lock only turns merged pull requests' changes into
- * suggestions.
+ * and whose.
  */
 export interface TermEdit {
   /** The term as written, which an edit never renames: what adds it back if it was deleted. */
@@ -200,15 +302,19 @@ export function editTerm(store: Store, key: string, base: EditBase, edit: TermEd
       ? store
       : withDefinition(store, key, given);
   const next = withAliases(defined, key, aliases);
-  // The store's own rules, on the term alone: its definition, its forms, who and when.
-  const alone: Store = {
-    format: 1,
-    terms: new Map([[key, next.terms.get(key)!]]),
-    names: new Map([[key, key]]),
-  };
-  const read = parseStore(storeText(alone));
-  if (!read.ok) return { kind: 'refused', message: read.problem.message };
+  const refused = termRefusal(next.terms.get(key)!);
+  if (refused !== undefined) return { kind: 'refused', message: refused };
   return { kind: 'edited', store: next };
+}
+
+/**
+ * Why the store can't hold `term`, by its rules on a term alone: its definition, its forms, who and
+ * when. Undefined when it can.
+ */
+export function termRefusal(term: StoreTerm): string | undefined {
+  const alone: Store = { ...emptyStore(), terms: new Map([[term.key, term]]) };
+  const read = parseStore(storeText(alone));
+  return read.ok ? undefined : read.problem.message;
 }
 
 /**
@@ -238,7 +344,7 @@ function editRefusal(
   const owner = store.names.get(key);
   if (owner !== undefined)
     return `${JSON.stringify(term)} names ${JSON.stringify(owner)}, another term.`;
-  if (store.terms.size >= STORE_LIMITS.terms) {
+  if (termCount(store) >= STORE_LIMITS.terms) {
     return `The store holds ${STORE_LIMITS.terms.toLocaleString('en-US')} terms, the most it may.`;
   }
   return undefined;
@@ -300,17 +406,33 @@ function definitionOf({ definition, written, by, from, at }: StoreDefinition): S
 }
 
 /**
- * `store` as `terms.json`: its terms in the order of their keys, each with its fields in the
- * format's order, aliases, suggestions and changes left out when there are none, and at most
- * `changes` of each term's changes, the newest. Two spaces indent it, and a line break ends it.
+ * `store` as `terms.json`: its terms in the order of their keys, and those waiting in the order of
+ * their pull requests, each with its fields in the format's order, what's left out when there's
+ * none of it, and at most `changes` of each term's changes, the newest. Two spaces indent it, and a
+ * line break ends it.
  */
 export function storeText(store: Store, changes: number = STORE_LIMITS.changes): string {
-  // No prototype, so a term keyed `__proto__` is a key like any other.
-  const terms: Record<string, unknown> = Object.create(null);
-  for (const key of [...store.terms.keys()].toSorted()) {
-    terms[key] = termJson(store.terms.get(key)!, changes);
+  const root: Record<string, unknown> = {
+    format: store.format,
+    terms: entriesJson(store.terms, (term) => termJson(term, changes)),
+  };
+  const waiting: Record<string, unknown> = {};
+  for (const [pr, held] of [...store.waiting].toSorted(([a], [b]) => a - b)) {
+    if (held.size > 0) waiting[originJson(pr)] = entriesJson(held, waitingJson);
   }
-  return `${JSON.stringify({ format: store.format, terms }, null, 2)}\n`;
+  if (Object.keys(waiting).length > 0) root['waiting'] = waiting;
+  return `${JSON.stringify(root, null, 2)}\n`;
+}
+
+/** `entries` in the order of their keys, each written with `each`. */
+function entriesJson<T>(
+  entries: ReadonlyMap<string, T>,
+  each: (entry: T) => unknown,
+): Record<string, unknown> {
+  // No prototype, so a term keyed `__proto__` is a key like any other.
+  const json: Record<string, unknown> = Object.create(null);
+  for (const key of [...entries.keys()].toSorted()) json[key] = each(entries.get(key)!);
+  return json;
 }
 
 /**
@@ -326,6 +448,17 @@ export function fittedStoreText(store: Store): string | undefined {
   }
 }
 
+function waitingJson(term: WaitingTerm): Record<string, unknown> {
+  return {
+    term: term.term,
+    definition: term.definition,
+    ...(term.aliases.length > 0 ? { aliases: term.aliases } : {}),
+    written: term.written,
+    by: accountJson(term.by),
+    at: term.at,
+  };
+}
+
 function termJson(term: StoreTerm, changes: number): Record<string, unknown> {
   return {
     term: term.term,
@@ -336,11 +469,11 @@ function termJson(term: StoreTerm, changes: number): Record<string, unknown> {
     from: originJson(term.from),
     at: term.at,
     ...(term.locked ? { locked: { by: accountJson(term.locked.by), at: term.locked.at } } : {}),
-    // Only a locked term holds suggestions.
-    ...(term.locked && term.suggestions.length > 0
+    ...(term.suggestions.length > 0
       ? {
           suggestions: term.suggestions.map((each) => ({
             definition: each.definition,
+            written: each.written,
             by: accountJson(each.by),
             from: originJson(each.from),
             at: each.at,

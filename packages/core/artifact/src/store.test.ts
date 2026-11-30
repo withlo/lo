@@ -60,11 +60,12 @@ describe('the store', () => {
           ],
         ]),
         names: new Map([['bucket', 'bucket']]),
+        waiting: new Map(),
       },
     });
   });
 
-  test('reads aliases, a lock, suggestions and changes', () => {
+  test('reads aliases, an earlier version’s lock, suggestions and changes', () => {
     const read = parseStore(
       store({
         'token bucket': entry('Token  bucket', {
@@ -76,6 +77,7 @@ describe('the store', () => {
           locked: { by: { login: 'mona-lisa' }, at: AT },
           suggestions: [
             { definition: 'A pool.', by: { login: 'dependabot[bot]' }, from: '#12', at: AT },
+            { definition: 'A.', written: 'human', by: { login: 'mona' }, from: '#9', at: AT },
           ],
           changes: [
             {
@@ -97,7 +99,17 @@ describe('the store', () => {
       written: 'human',
       from: 'lo',
       locked: { by: { login: 'mona-lisa' }, at: AT },
-      suggestions: [{ definition: 'A pool.', by: { login: 'dependabot[bot]' }, from: 12, at: AT }],
+      suggestions: [
+        // Earlier versions left out how it was written: only agents suggested changes.
+        {
+          definition: 'A pool.',
+          written: 'agent',
+          by: { login: 'dependabot[bot]' },
+          from: 12,
+          at: AT,
+        },
+        { definition: 'A.', written: 'human', by: { login: 'mona' }, from: 9, at: AT },
+      ],
       changes: [{ definition: 'Tokens.', by: { name: 'A. Writer' }, from: 4797 }],
     });
     expect(read.ok && [...read.store.names]).toEqual([
@@ -141,6 +153,90 @@ describe('the store', () => {
     const read = parseStore(both);
     expect(!read.ok && read.problem.message).toBe(
       'terms["tank"].aliases[0] names "bucket", another term.',
+    );
+  });
+});
+
+/** A waiting term's entry with what it must hold, and `more`. */
+function waits(term: string, more: Record<string, unknown> = {}): Record<string, unknown> {
+  const { from: _, ...rest } = entry(term, { written: 'human', ...more });
+  return rest;
+}
+
+describe('terms waiting for a pull request', () => {
+  test('are read by its number and their keys, apart from the terms', () => {
+    const read = parseStore(
+      store(
+        { bucket: entry('Bucket') },
+        {
+          waiting: {
+            '#4797': {
+              lease: waits('lease', { aliases: ['leases'], at: '2026-11-29T08:00:00Z' }),
+              // Another's name in the store, which a merge settles.
+              bucket: waits('bucket'),
+            },
+            '#12': { lease: waits('Lease') },
+            '#13': {},
+          },
+        },
+      ),
+    );
+    if (!read.ok) throw new Error(read.problem.message);
+    expect([...read.store.waiting].map(([pr, held]) => [pr, [...held.keys()]])).toEqual([
+      [4797, ['lease', 'bucket']],
+      [12, ['lease']],
+    ]);
+    expect(read.store.waiting.get(4797)!.get('lease')).toEqual({
+      key: 'lease',
+      term: 'lease',
+      definition: 'The lease.',
+      aliases: ['leases'],
+      written: 'human',
+      by: { login: 'octocat' },
+      at: '2026-11-29T08:00:00Z',
+    });
+    expect([...read.store.names]).toEqual([['bucket', 'bucket']]);
+  });
+
+  test.each([
+    ['a list', [], 'shape@waiting'],
+    ['a number alone', { 7: { b: waits('b') } }, 'shape@waiting["7"]'],
+    ['no number', { lo: { b: waits('b') } }, 'shape@waiting["lo"]'],
+    ['a leading zero', { '#07': { b: waits('b') } }, 'shape@waiting["#07"]'],
+    ['pull request 0', { '#0': {} }, 'shape@waiting["#0"]'],
+    ['terms as a list', { '#7': [waits('b')] }, 'shape@waiting["#7"]'],
+    ['a term as a string', { '#7': { b: 'b' } }, 'shape@waiting["#7"]["b"]'],
+    ['where it came from', { '#7': { b: entry('b') } }, 'shape@waiting["#7"]["b"].from'],
+    [
+      'suggestions',
+      { '#7': { b: waits('b', { suggestions: [] }) } },
+      'shape@waiting["#7"]["b"].suggestions',
+    ],
+    ['another key', { '#7': { b: waits('c') } }, 'key@waiting["#7"]["b"]'],
+    [
+      'a definition in bold',
+      { '#7': { b: waits('b', { definition: 'A **b**.' }) } },
+      'shape@waiting["#7"]["b"].definition',
+    ],
+    [
+      'a name two of one pull request’s go by',
+      { '#7': { b: waits('b', { aliases: ['c'] }), c: waits('c') } },
+      'name-twice@waiting["#7"]["b"].aliases[0]',
+    ],
+  ])('are refused: %s', (_what, waiting, found) => {
+    expect(problem(store({}, { waiting }))).toBe(found);
+  });
+
+  test('count among the terms the store holds', () => {
+    const many: Record<string, unknown> = {};
+    for (let i = 1; i < STORE_LIMITS.terms; i++) many[`t${i}`] = entry(`t${i}`);
+    const full = { '#7': { b: waits('b') } };
+    expect(problem(store(many, { waiting: full }))).toBe('read');
+    const past = { ...full, '#8': { b: waits('b') } };
+    expect(problem(store(many, { waiting: past }))).toBe('too-many@terms');
+    const read = parseStore(store(many, { waiting: past }));
+    expect(!read.ok && read.problem.message).toBe(
+      'The store holds 5,001 terms, those waiting included, and holds at most 5,000.',
     );
   });
 });
@@ -244,16 +340,16 @@ describe('what the store refuses', () => {
     [
       'a suggestion from Lo',
       {
-        locked: { by: { login: 'a' }, at: AT },
         suggestions: [{ definition: 'A.', by: { login: 'a' }, from: 'lo', at: AT }],
       },
       'shape@terms["b"].suggestions[0].from',
     ],
     [
-      'suggestions for a term that isn’t locked',
-      { suggestions: [{ definition: 'A.', by: { login: 'a' }, from: '#1', at: AT }] },
-      'shape@terms["b"].suggestions',
+      'a suggestion written by neither',
+      { suggestions: [{ definition: 'A.', written: 'x', by: { login: 'a' }, from: '#1', at: AT }] },
+      'shape@terms["b"].suggestions[0].written',
     ],
+    ['a lock that says nothing', { locked: {} }, 'shape@terms["b"].locked.by'],
     ['a term with a line break', { term: 'b\nc' }, 'shape@terms["b"].term'],
     ['a term with a tab', { term: 'b\tc' }, 'shape@terms["b"].term'],
     ['a term with a carriage return', { term: 'b\rc' }, 'shape@terms["b"].term'],
@@ -319,13 +415,10 @@ describe('what the store refuses', () => {
 
     const suggestion = { definition: 'A.', by: { login: 'a' }, from: '#1', at: AT };
     const suggestions = Array.from({ length: STORE_LIMITS.suggestions + 1 }, () => suggestion);
-    const locked = { by: { login: 'a' }, at: AT };
-    expect(problem(store({ b: entry('b', { locked, suggestions }) }))).toBe(
+    expect(problem(store({ b: entry('b', { suggestions }) }))).toBe(
       'too-many@terms["b"].suggestions',
     );
-    expect(problem(store({ b: entry('b', { locked, suggestions: suggestions.slice(1) }) }))).toBe(
-      'read',
-    );
+    expect(problem(store({ b: entry('b', { suggestions: suggestions.slice(1) }) }))).toBe('read');
   });
 
   test('a definition, a term or a name past its length', () => {

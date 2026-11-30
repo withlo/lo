@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  addWaiting,
   aliasesOf,
   changeTerm,
   editTerm,
@@ -11,14 +12,19 @@ import {
   sameDefinition,
   STORE_LIMITS,
   storeText,
+  termCount,
   withDefinition,
+  withoutLocks,
+  withoutWaiting,
   withSuggestion,
   withTerm,
   type EditBase,
   type EditResult,
   type StoreDefinition,
   type Store,
+  type Suggestion,
   type TermEdit,
+  type WaitingTerm,
 } from './index.ts';
 import { utf8Length } from './source.ts';
 
@@ -30,6 +36,11 @@ function definition(text: string, from: number | 'lo' = 4797, at = AT): StoreDef
   return { definition: text, written: 'agent', by: { login: 'octocat' }, from, at };
 }
 
+/** A suggestion from pull request `from`, by octocat. */
+function suggestion(text: string, from: number): Suggestion {
+  return { definition: text, written: 'agent', by: { login: 'octocat' }, from, at: AT };
+}
+
 /** The store `text` reads as. Throws if it's refused. */
 function read(text: string): Store {
   const got = parseStore(text);
@@ -37,7 +48,10 @@ function read(text: string): Store {
   return got.store;
 }
 
-/** A store of Bucket, with the alias "buckets", locked, with a suggestion and a change. */
+/**
+ * A store of Bucket, with the alias "buckets", locked, with a suggestion and a change, and of Token,
+ * and of Lease, waiting for #7.
+ */
 const FULL = JSON.stringify({
   format: 1,
   terms: {
@@ -70,6 +84,18 @@ const FULL = JSON.stringify({
       by: { login: 'octocat' },
       from: '#4797',
       at: AT,
+    },
+  },
+  waiting: {
+    '#7': {
+      lease: {
+        term: 'Lease',
+        definition: 'How long a bucket is held.',
+        aliases: ['leases'],
+        written: 'human',
+        by: { login: 'mona' },
+        at: LATER,
+      },
     },
   },
 });
@@ -126,8 +152,34 @@ describe('writing the store', () => {
       'from',
       'at',
     ]);
+    expect(Object.keys(JSON.parse(text).waiting['#7'].lease)).toEqual([
+      'term',
+      'definition',
+      'aliases',
+      'written',
+      'by',
+      'at',
+    ]);
     expect(text.startsWith('{\n  "format": 1,\n  "terms": {\n')).toBe(true);
     expect(text.endsWith('}\n')).toBe(true);
+    expect(Object.keys(JSON.parse(storeText(withoutWaiting(read(FULL), 7))))).toEqual([
+      'format',
+      'terms',
+    ]);
+  });
+
+  test('writes the terms waiting in the order of their pull requests', () => {
+    const store = read(FULL);
+    const lease = store.waiting.get(7)!;
+    const waiting: Store['waiting'] = new Map([
+      [12, lease],
+      [100, new Map<string, WaitingTerm>()],
+      [9, lease],
+    ]);
+    expect(Object.keys(JSON.parse(storeText({ ...store, waiting })).waiting)).toEqual([
+      '#9',
+      '#12',
+    ]);
   });
 
   test('writes the same text for the same terms, whatever order they came in', () => {
@@ -190,7 +242,10 @@ describe('changing the store', () => {
     const before = storeText(store);
     withTerm(store, 'Tenant', definition('T.'));
     withDefinition(store, 'token', definition('New.', 5));
-    withSuggestion(store, 'bucket', { definition: 'S.', by: { login: 'x' }, from: 6, at: AT });
+    withSuggestion(store, 'bucket', suggestion('S.', 6));
+    addWaiting(store, 7);
+    withoutWaiting(store, 7);
+    withoutLocks(store);
     expect(storeText(store)).toBe(before);
   });
 
@@ -228,19 +283,14 @@ describe('changing the store', () => {
     expect(changes).toHaveLength(STORE_LIMITS.changes);
     expect(changes[0]!.definition).toBe(`${STORE_LIMITS.changes + 4}.`);
 
-    let locked = read(FULL);
+    let offering = read(FULL);
     for (let n = 1; n <= STORE_LIMITS.suggestions + 5; n++) {
-      locked = withSuggestion(locked, 'bucket', {
-        definition: `${n}.`,
-        by: { login: 'octocat' },
-        from: n,
-        at: AT,
-      });
+      offering = withSuggestion(offering, 'bucket', suggestion(`${n}.`, n));
     }
-    const { suggestions } = locked.terms.get('bucket')!;
+    const { suggestions } = offering.terms.get('bucket')!;
     expect(suggestions).toHaveLength(STORE_LIMITS.suggestions);
     expect(suggestions[0]!.from).toBe(STORE_LIMITS.suggestions + 5);
-    expect(parseStore(storeText(locked)).ok).toBe(true);
+    expect(parseStore(storeText(offering)).ok).toBe(true);
   });
 
   test('deletes a term with every name it goes by, and leaves the rest as they were', () => {
@@ -270,14 +320,150 @@ describe('changing the store', () => {
     expect(removeTerm(store, 'bucket', fewer)).toEqual({ kind: 'changed', term: bucket });
   });
 
-  test('suggests a change only to a locked term', () => {
-    const suggestion = { definition: 'S.', by: { login: 'x' }, from: 6, at: AT };
-    expect(() => withSuggestion(read(FULL), 'token', suggestion)).toThrow("isn't locked");
-    expect(() => withSuggestion(read(FULL), 'tenant', suggestion)).toThrow('no term "tenant"');
+  test('suggests a change to any term, and refuses one the store doesn’t have', () => {
+    const store = withSuggestion(read(FULL), 'token', suggestion('S.', 6));
+    expect(store.terms.get('token')).toMatchObject({
+      definition: 'What a request spends.',
+      suggestions: [{ definition: 'S.', from: 6 }],
+    });
+    expect(read(storeText(store))).toEqual(store);
+    expect(() => withSuggestion(read(FULL), 'tenant', suggestion('S.', 6))).toThrow(
+      'no term "tenant"',
+    );
     expect(() => withDefinition(read(FULL), 'tenant', definition('T.'))).toThrow(
       'no term "tenant"',
     );
   });
+});
+
+describe('terms waiting for a pull request', () => {
+  test('count among the terms a store holds, so each has room once it merges', () => {
+    const store = read(FULL);
+    expect(termCount(store)).toBe(3);
+    const { store: next } = addWaiting(store, 7);
+    expect(next.terms.size).toBe(3);
+    expect(termCount(next)).toBe(3);
+  });
+
+  test('are added as it merges, from it, as written by whoever added them and when', () => {
+    const { store, added } = addWaiting(read(FULL), 7);
+    expect(added).toEqual([{ name: 'Lease', kind: 'added', without: [] }]);
+    expect(store.terms.get('lease')).toEqual({
+      key: 'lease',
+      term: 'Lease',
+      definition: 'How long a bucket is held.',
+      aliases: ['leases'],
+      written: 'human',
+      by: { login: 'mona' },
+      from: 7,
+      at: LATER,
+      suggestions: [],
+      changes: [],
+    });
+    expect(store.names.get('leases')).toBe('lease');
+    expect(store.waiting.size).toBe(0);
+    expect(read(storeText(store))).toEqual(store);
+  });
+
+  test('stay as they are when another merges, or a term is changed', () => {
+    const store = read(FULL);
+    expect(addWaiting(store, 8)).toEqual({ store, added: [] });
+    expect(withoutWaiting(store, 8)).toBe(store);
+    for (const next of [
+      withTerm(store, 'Tenant', definition('T.')),
+      withDefinition(store, 'token', definition('New.', 5)),
+      withSuggestion(store, 'token', suggestion('S.', 6)),
+      withoutLocks(store),
+    ]) {
+      expect(next.waiting).toEqual(store.waiting);
+    }
+  });
+
+  test('become suggestions where the store has them by then with another definition, under any name', () => {
+    const has = withTerm(read(FULL), 'lease', definition('Something else.'));
+    const { store, added } = addWaiting(has, 7);
+    expect(added).toEqual([{ name: 'Lease', kind: 'suggested', of: 'lease' }]);
+    expect(store.terms.get('lease')).toMatchObject({
+      definition: 'Something else.',
+      aliases: [],
+      suggestions: [
+        {
+          definition: 'How long a bucket is held.',
+          written: 'human',
+          by: { login: 'mona' },
+          from: 7,
+          at: LATER,
+        },
+      ],
+    });
+    expect(store.waiting.size).toBe(0);
+    expect(read(storeText(store))).toEqual(store);
+
+    const named = withTerm(read(FULL), 'hold', definition('A hold.'), ['lease']);
+    const other = addWaiting(named, 7);
+    expect(other.added).toEqual([{ name: 'Lease', kind: 'suggested', of: 'hold' }]);
+    expect(other.store.terms.get('hold')!.suggestions).toHaveLength(1);
+  });
+
+  test('change nothing where the store has them by then with the same definition', () => {
+    const has = withTerm(read(FULL), 'lease', definition('How long  a bucket is held.'));
+    const { store, added } = addWaiting(has, 7);
+    expect(added).toEqual([{ name: 'Lease', kind: 'same', of: 'lease' }]);
+    expect(store.terms).toEqual(has.terms);
+    expect(store.waiting.size).toBe(0);
+  });
+
+  test('are added without the forms another term goes by', () => {
+    const has = withTerm(read(FULL), 'leases', definition('Holds.'));
+    const { store, added } = addWaiting(has, 7);
+    expect(added).toEqual([{ name: 'Lease', kind: 'added', without: ['leases'] }]);
+    expect(store.terms.get('lease')!.aliases).toEqual([]);
+    expect(store.names.get('leases')).toBe('leases');
+    expect(read(storeText(store))).toEqual(store);
+  });
+
+  test('suggest one definition at most of each term', () => {
+    const has = withTerm(read(FULL), 'hold', definition('A hold.'), ['lease', 'rental']);
+    const lease = has.waiting.get(7)!.get('lease')!;
+    const held = new Map([
+      ['lease', lease],
+      ['rental', { ...lease, key: 'rental', term: 'rental', definition: 'R.', aliases: [] }],
+    ]);
+    const { store, added } = addWaiting({ ...has, waiting: new Map([[7, held]]) }, 7);
+    expect(added).toEqual([
+      { name: 'Lease', kind: 'suggested', of: 'hold' },
+      { name: 'rental', kind: 'dropped', of: 'hold' },
+    ]);
+    expect(store.terms.get('hold')!.suggestions).toHaveLength(1);
+  });
+
+  test('keep a person from adding more terms than the store holds', () => {
+    let store: Store = { ...emptyStore(), waiting: read(FULL).waiting };
+    for (let term = 1; term < STORE_LIMITS.terms; term++) {
+      store = withTerm(store, `Term ${term}`, definition('A term.'));
+    }
+    const pail: TermEdit = {
+      term: 'pail',
+      definition: 'Mine.',
+      aliases: [],
+      by: { login: 'mona' },
+      at: LATER,
+    };
+    expect(editTerm(store, 'pail', null, pail)).toMatchObject({ kind: 'refused' });
+    expect(editTerm(withoutWaiting(store, 7), 'pail', null, pail).kind).toBe('edited');
+    expect(parseStore(storeText(addWaiting(store, 7).store)).ok).toBe(true);
+  });
+});
+
+test('a store with locks loses them, and nothing else', () => {
+  const store = read(FULL);
+  const unlocked = withoutLocks(store);
+  expect(unlocked.terms.get('bucket')!.locked).toBeUndefined();
+  expect(unlocked.terms.get('bucket')!.suggestions).toHaveLength(1);
+  const { locked: _, ...bucket } = store.terms.get('bucket')!;
+  expect(unlocked).toEqual({ ...store, terms: new Map([...store.terms, ['bucket', bucket]]) });
+  expect(read(storeText(unlocked))).toEqual(unlocked);
+  expect(withoutLocks(unlocked)).toBe(unlocked);
 });
 
 describe('fitting the store in its size', () => {
@@ -336,8 +522,6 @@ describe('editing a term', () => {
       by,
       from: 'lo',
       at: LATER,
-      // A lock stops merged pull requests, not an edit in Lo, and keeps its suggestions.
-      locked: { by: { login: 'mona' }, at: LATER },
       suggestions: [{ definition: 'A tenant’s tokens.' }],
     });
     expect(bucket.changes.map((change) => change.definition)).toEqual([
@@ -470,8 +654,9 @@ test('an edit’s forms lose their spaces at either end, and those that are empt
 });
 
 /** A suggestion pull request `from` offered at `at`. */
-function offered(from: number, at: string) {
-  return { definition: `Offered by pull request ${from}.`, by: { login: 'mona' }, from, at };
+function offered(from: number, at: string): Suggestion {
+  const text = `Offered by pull request ${from}.`;
+  return { definition: text, written: 'agent', by: { login: 'mona' }, from, at };
 }
 
 /** The store a change made, as what's written reads back. */
@@ -559,6 +744,26 @@ describe('changing a term in Lo', () => {
         LATER,
       ),
     ).toEqual({ kind: 'same' });
+  });
+
+  test('accepts a person’s suggestion as human-written', () => {
+    const store = withTerm(emptyStore(), 'bucket', definition('Tokens.'));
+    const theirs: Suggestion = { ...offered(10, AT), written: 'human' };
+    const accepted = changed(
+      changeTerm(
+        withSuggestion(store, 'bucket', theirs),
+        'bucket',
+        { kind: 'accept', suggestion: { from: 10, at: AT }, base: 'Tokens.' },
+        ELLE,
+        LATER,
+      ),
+    );
+    expect(accepted.terms.get('bucket')).toMatchObject({
+      written: 'human',
+      by: { login: 'mona' },
+      from: 10,
+      suggestions: [],
+    });
   });
 
   test('dismisses a suggestion, and one gone already changes nothing', () => {

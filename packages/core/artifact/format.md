@@ -77,7 +77,7 @@ The new burst tests in [limiter.test.ts](code:src/limiter.test.ts) pass, as do t
 
 ## Glossary
 
-- **Bucket**: the tokens a tenant has to spend. Each request takes one, and they come back at the
+- **bucket**: the tokens a tenant has to spend. Each request takes one, and they come back at the
   tenant's quota rate.
 ```
 
@@ -141,7 +141,8 @@ the layers above it use it.
   bottom layer when its overview is first written, kept after that layer merges.
 - **`commit`** is the top layer's head when it's written.
 - **Its tl;dr** says what the stack is for. A section such as "How the layers fit" may follow, and a
-  glossary, as in a pull request's overview.
+  glossary, as in a pull request's overview, but with no [marks](#marks): a stack's overview
+  suggests nothing for the repository's definitions, as no merge is the whole stack's.
 - **Its layers** are listed by Lo, from the stack as it is, so the overview doesn't list them.
 - **Each layer's overview** names it, with `stack: <number>` in its header beside `pr`.
 
@@ -303,23 +304,29 @@ Each tenant gets a [bucket](term:bucket), and its [buckets](term:bucket) refill 
 
 ## Glossary
 
-- **Bucket**: the tokens a tenant has to spend.
+- **bucket**: the tokens a tenant has to spend.
 ```
 
 - **Matching** ignores case and runs of spaces: `[maps](<term:Hash  Map>)` names `**hash map**`. A
   term holds no control or invisible character.
 - **The glossary** is a list whose items each start with the term in bold, then a colon and the
-  definition: `- **Term**: definition`. The term is plain text, without links or formatting, tabs,
+  definition: `- **term**: definition`. The term is plain text, without links or formatting, tabs,
   or spaces at either end.
+- **A term is in lower case,** unless it's a proper noun, such as `Electron`, or a name from code,
+  which keeps its case, such as `React.createContext`. No check tells which it is.
 - **Every term linked is defined,** and two definitions can't differ only in case or spaces. A term
   defined but never linked is a warning.
 
-Only `term:` links mark a term. Other uses of the word are left alone.
+An overview marks a use of a term only with a `term:` link.
+
+An entry for a term the [repository's definitions](#the-repositorys-definitions) don't have is the
+overview's own: it's for this overview's readers, and goes nowhere else unless someone adds it to
+them in Lo. An entry for a term they have is theirs, copied as it is, unless it's marked.
 
 ### Marks
 
-An entry may carry a mark between its term and its colon, which says how it stands to the
-[repository's definitions](#the-repositorys-definitions):
+An entry for a term the repository's definitions have may be marked `(changed)`, between its term
+and its colon, to suggest another definition of it. The entry holds the one it suggests:
 
 ```text
 ## How it works
@@ -328,63 +335,82 @@ A [tenant](term:tenant) spends [tokens](term:token) from its [bucket](term:bucke
 
 ## Glossary
 
-- **Bucket** (new): the tokens a tenant has to spend.
-- **Token** (changed): what a request spends to go through, one each.
-- **Tenant**: an account the quota is counted for.
+- **bucket**: the tokens a tenant has to spend.
+- **token** (changed): what a request spends to go through, one each.
+- **tenant**: an account the quota is counted for.
 ```
 
-- **`(new)`** is a term the repository's definitions don't have. The pull request adds it.
-- **`(changed)`** is one whose definition the pull request changes. Its entry holds the new one.
-- **No mark** is the repository's definition, copied as it is. An unmarked entry changes nothing
-  there.
+When the pull request merges, the definition becomes a suggestion on the term, which someone accepts
+or dismisses in Lo. Until then nothing changes.
 
-A mark is written exactly so: one space after the term, then `(new)` or `(changed)` in lower case,
-then the colon, with no escape or entity in place of any of them.
+The mark is written exactly so: one space after the term, then `(changed)` in lower case, then the
+colon, with no escape or entity in place of any of them. Earlier versions marked a term the
+repository's definitions didn't have `(new)`, which reads as no mark.
 
-The checker checks the marks against the repository's definitions in the clone it runs in, at
-`refs/lo/terms`: an unmarked entry must be there, under its term or an alias, with the same
-definition, but for runs of spaces; a `(new)` one must not be there; and a `(changed)` one must be
-there with another definition. Without that ref, the marks aren't checked against them, and when it
-can't read them, it warns.
+The checker checks the glossary against the repository's definitions in the clone it runs in, at
+`refs/lo/terms`. An unmarked entry whose term is there, under its name or an alias, has the same
+definition, but for runs of spaces. One marked `(changed)` is there with another. In a stack's
+overview, none is marked. Without that ref, the glossary isn't checked against them, and when the
+checker can't read them, it warns.
 
-A marked entry's definition goes into the repository's definitions when the pull request merges, so
-it's held to their rules: one paragraph of at most 2,048 bytes, with no control or invisible
-character, holding only text, inline code, links into the code and links to terms, as Markdown reads
-it on its own. A reference-style link, `[label][ref]`, `[label][]` or `[label]`, is refused, since
-no reference is defined there, and so are a mention, `@octocat`, and a reference to an issue or a
-pull request, `#123`, since GitHub makes links of them: write them as inline code to keep them as
-text. A marked definition that breaks these rules fails the checker, and Lo shows the overview all
-the same.
+A marked entry's definition is suggested for the repository's definitions, so it's held to their
+rules: one paragraph of at most 2,048 bytes, with no control or invisible character, holding only
+text, inline code, links into the code and links to terms, as Markdown reads it on its own. A
+reference-style link, `[label][ref]`, `[label][]` or `[label]`, is refused, since no reference is
+defined there, and so are a mention, `@octocat`, and a reference to an issue or a pull request,
+`#123`, since GitHub makes links of them: write them as inline code to keep them as text. A marked
+definition that breaks these rules fails the checker, and Lo shows the overview all the same.
 
 ## The repository's definitions
 
 A repository keeps the definitions of its terms in one place, so a term reads the same in every
-overview: `terms.json`, the one file in the commit at `refs/lo/terms` in the base repository. When a
-pull request merges, the repository's workflow adds each term its overview marks `(new)` and
-replaces the definition of each it marks `(changed)`. People with push access edit them in Lo. A
-writer only reads it.
+overview: `terms.json`, the one file in the commit at `refs/lo/terms` in the base repository. People
+with push access add, change and delete them in Lo, and only they do. Someone who adds a term may
+have it wait for a pull request to merge. A writer only reads them, and suggests changes to them
+with its overview's marks.
 
 ```json
 {
   "format": 1,
   "terms": {
     "bucket": {
-      "term": "Bucket",
+      "term": "bucket",
       "definition": "The tokens a tenant has to spend. Each request takes one.",
       "aliases": ["buckets"],
-      "written": "agent",
-      "by": { "login": "octocat" },
-      "from": "#4797",
+      "written": "human",
+      "by": { "login": "mona" },
+      "from": "lo",
       "at": "2026-11-27T10:30:00Z",
+      "suggestions": [
+        {
+          "definition": "The tokens a tenant has to spend. Each request takes one or more.",
+          "written": "agent",
+          "by": { "login": "octocat" },
+          "from": "#4797",
+          "at": "2026-11-28T16:00:00Z"
+        }
+      ],
       "changes": [
         {
           "definition": "The tokens a tenant has.",
           "written": "human",
           "by": { "login": "mona" },
-          "from": "lo",
+          "from": "#4790",
           "at": "2026-11-20T09:00:00Z"
         }
       ]
+    }
+  },
+  "waiting": {
+    "#4802": {
+      "lease": {
+        "term": "lease",
+        "definition": "How long a request may hold a [bucket](term:bucket).",
+        "aliases": ["leases"],
+        "written": "human",
+        "by": { "login": "mona" },
+        "at": "2026-11-29T08:15:00Z"
+      }
     }
   }
 }
@@ -393,7 +419,7 @@ writer only reads it.
 `format` is `1`, and `terms` holds each term, keyed by its name as `term:` links name it: in lower
 case, with each run of white space as one space. Each term holds:
 
-- **`term`:** the term as written, such as `"Bucket"`, as a glossary may name it: plain text, with
+- **`term`:** the term as written, such as `"bucket"`, as a glossary may name it: plain text, with
   no tab, line break or other control or invisible character, and no space at either end.
 - **`definition`:** one or two sentences of Markdown on one line, read as part of a paragraph, as a
   glossary entry's is: only text, inline code, links into the code and links to other terms. No
@@ -401,61 +427,84 @@ case, with each run of white space as one space. Each term holds:
   requests, `#123`, or reference-style links, `[label][ref]`, `[label][]` or `[label]`: put a
   backslash before brackets meant as text.
 - **`aliases`:** other forms that name it, such as `"buckets"`, each as plain as a term. Optional.
-- **`written`:** `"agent"`, from an overview, or `"human"`, edited in Lo.
+- **`written`:** `"human"`, by a person, in Lo, or `"agent"`, in an overview.
 - **`by`:** who wrote it: `{ "login": "octocat" }`, a GitHub account, or `{ "name": "A. Writer" }`,
   a commit's git name, which isn't verified: one GitHub couldn't map to an account, or, from a fork,
   one it mapped to an account other than the one that opened the pull request.
-- **`from`:** `"#<number>"`, the pull request whose overview it came from, or `"lo"`, edited in Lo.
+- **`from`:** `"#<number>"`, the pull request whose merge it waited for or whose overview suggested
+  it, or `"lo"`, saved in Lo.
 - **`at`:** when, in UTC, to the second or finer: `"2026-11-27T10:30:00Z"`.
-- **`locked`:** who locked it and when, as `by` and `at`. Optional. A merged pull request then
-  suggests a change rather than making it.
-- **`suggestions`:** for a locked term, the changes merged pull requests proposed, newest first,
-  each with its `definition`, `by`, `from` (a pull request) and `at`. Optional. A term that isn't
-  locked has none: unlocking it settles them.
+- **`suggestions`:** the changes merged pull requests suggested, newest first, each with its
+  `definition`, `written`, `by`, `from` (a pull request, which suggests one at most) and `at`.
+  Optional. One that leaves out `written`, as earlier versions did, is an agent's.
 - **`changes`:** its earlier definitions, newest first, each with its `definition`, `written`, `by`,
   `from` and `at`. Optional. Older ones are in the ref's history.
 
-No two terms go by the same name, their own or an alias's, no object has a key twice, and nothing
-else may be in the file. A `terms.json` that breaks a rule here, or is past a limit, is refused
-whole: Lo then shows each overview's own glossary.
+`waiting` holds the terms that wait for a pull request to merge, keyed by `"#<number>"`, its number
+in the base repository, whatever repository it comes from, then by their names as `terms` is. Each
+holds its `term`, `definition`, `aliases`, `written`, `by` and `at`, as a term does, and nothing
+else. A name among them may be one `terms` holds, or one that waits for another pull request: the
+merge settles it. Optional.
 
-| What                 | At most        |
-| -------------------- | -------------- |
-| `terms.json`         | 2 MiB of UTF-8 |
-| Terms                | 5,000          |
-| A term's aliases     | 20             |
-| A term's suggestions | 50             |
-| A term's changes     | 50             |
-| A definition         | 2,048 bytes    |
-| A term or an alias   | 1,024 bytes    |
-| A git name           | 256 bytes      |
+Earlier versions let someone lock a term. Its `locked`, with who locked it and when, as `by` and
+`at`, is still read. It keeps nothing from being suggested, and the workflow leaves it out of what
+it writes.
 
-### At merge
+No two terms go by the same name, their own or an alias's, and nor do two that wait for the same
+pull request. No object has a key twice, and nothing else may be in the file. A `terms.json` that
+breaks a rule here, or is past a limit, is refused whole: Lo then shows each overview's own
+glossary.
 
-The repository's workflow (`.github/workflows/lo-overview.yml`, which `install --repo` writes) reads
-a merged pull request's overview from the base repository's `refs/lo/pr/<number>`, else its fork's,
-else the base repository's copy of the fork's, and checks it as Lo does. Then, for each term its
-glossary marks:
+| What                          | At most        |
+| ----------------------------- | -------------- |
+| `terms.json`                  | 2 MiB of UTF-8 |
+| Terms, those waiting included | 5,000          |
+| A term's aliases              | 20             |
+| A term's suggestions          | 50             |
+| A term's changes              | 50             |
+| A definition                  | 2,048 bytes    |
+| A term or an alias            | 1,024 bytes    |
+| A git name                    | 256 bytes      |
 
-- **A term the definitions don't have** is added, written by an agent, by the account GitHub maps
-  the overview's commit's author to, or that author's git name when GitHub maps it to none, from the
-  pull request, at the time it merged. A fork's commit may give anyone's address, so for an overview
-  read from the fork or its copy, the account counts only when it opened the pull request: otherwise
-  the term is by the git name.
-- **A term they have** gets the pull request's definition, and the one it had goes first in its
-  `changes`. A locked term gets a suggestion instead, and keeps its definition.
+### When a pull request closes
+
+The repository's workflow (`.github/workflows/lo-overview.yml`, which `install --repo` writes) runs
+as a pull request closes. Where the repository has no `refs/lo/terms`, it does nothing to them: the
+first term someone adds in Lo makes the ref.
+
+When the pull request **merged**, the terms that wait for it are added, under whoever added them,
+from the pull request, with the time they were added, and wait no more:
+
+- **A term the definitions don't have** is added, without any of its aliases that names another.
+- **A term they have by then,** under its name or an alias, with another definition, becomes a
+  suggestion on that term. When two that waited name one term, the second is dropped.
 - **A definition they hold already,** but for runs of spaces, changes nothing.
 
-A pull request is folded once. When one of the last 1,000 commits of `refs/lo/terms` is the one that
-folded it, "Definitions from pull request #<number>", nothing is folded again, even a term deleted,
-unlocked or with its suggestion dismissed since. Past those, a term the pull request changed already
-is left as it is.
+When it **closed without merging,** the terms that wait for it are dropped.
 
-Unmarked terms change nothing. The workflow pushes a new commit, whose parent is the last, without
-forcing it; when `refs/lo/terms` moved meanwhile, it reads it again and adds the terms again. A
-repository's first merged pull request with a marked term makes the store. When every change each
-term keeps would take `terms.json` past 2 MiB, the workflow writes fewer of each term's changes, the
-newest: the rest are in the ref's history.
+Then, when it merged, the workflow reads its overview from the base repository's
+`refs/lo/pr/<number>`, else its fork's, else the base repository's copy of the fork's, and checks it
+as Lo does. Each term its glossary marks `(changed)` gets a suggestion, written by an agent, by the
+account GitHub maps the overview's commit's author to, or that author's git name when GitHub maps it
+to none, from the pull request, at the time it merged. A fork's commit may give anyone's address, so
+for an overview read from the fork or its copy, the account counts only when it opened the pull
+request: otherwise the suggestion is by the git name.
+
+- **A term the definitions don't have,** and **a definition they hold already,** but for runs of
+  spaces, suggest nothing.
+- **A pull request suggests one change at most** to each term. One that waited for it comes first.
+- **A pull request's overview is folded once.** When one of the last 1,000 commits of
+  `refs/lo/terms` is the one that folded it, "Definitions from pull request #<number>", nothing is
+  suggested again, even a suggestion dismissed since. Past those, a term the pull request changed or
+  suggested a change to already is left as it is.
+
+Nothing else an overview holds changes the definitions. A fork may change its overview up to when
+it's read, and can still only suggest. A stack's overview isn't read.
+
+The workflow pushes a new commit, whose parent is the last, without forcing it; when `refs/lo/terms`
+moved meanwhile, it reads it again and makes the change again. When every change each term keeps
+would take `terms.json` past 2 MiB, it writes fewer of each term's changes, the newest: the rest are
+in the ref's history.
 
 ## Copies of a fork's overview
 

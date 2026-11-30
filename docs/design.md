@@ -718,11 +718,18 @@ as data.
 - **`keep`:** for a PR from a fork, copies the fork's overview, and the stack overview it names, to
   `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's one Lo shows.
   A copy only moves forward. Lo reads it when the base repo and the fork have none.
-- **`fold`:** when a PR merges, adds the terms its overview marks new or changed to the repo's
-  definitions, `refs/lo/terms`, or suggests the change for a locked term, once per PR. Each is by
-  the account GitHub maps the overview's commit to. A fork's commit can give anyone's address, so
-  for an overview from a fork, that account counts only when it opened the PR; otherwise the term is
-  by the commit's git name, marked not verified.
+- **`fold`:** updates the repo's definitions, `refs/lo/terms`, as a PR closes. They're people's: no
+  overview adds a term to them, or changes one.
+  - When a PR merges, the terms people added to wait for it join them. One they have by then, with
+    another definition, becomes a suggestion on it; with the same one, nothing changes. When a PR
+    closes without merging, its waiting terms are dropped. They wait in `terms.json`, by the PR's
+    number, in the base repo whatever repo the PR comes from.
+  - Then each term a merged PR's overview marks changed gets a suggestion, for someone to accept or
+    dismiss, once per PR. It's by the account GitHub maps the overview's commit to. A fork's commit
+    can give anyone's address, so for an overview from a fork, that account counts only when it
+    opened the PR; otherwise the suggestion is by the commit's git name, marked not verified. A fork
+    can change its overview until the workflow reads it, and can still only suggest. A stack's
+    overview suggests nothing.
 
 ### Customization
 
@@ -738,7 +745,7 @@ as data.
   skill's defaults: its writing rules (`skill/references/writing.md`) and its five sections. The
   tl;dr is always required, and always first.
 - **Definitions** come from the repo's definitions at `refs/lo/terms`, never from these files, so a
-  term reads the same in every overview.
+  term reads the same in every overview. A term they don't have is the overview's own.
 - **Appearance** isn't customized here. Overviews follow the reader's Lo theme.
 
 ## 9. Code features
