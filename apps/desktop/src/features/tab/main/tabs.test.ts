@@ -885,31 +885,34 @@ describe('a repository’s account', () => {
     expect(known('gone')).toEqual([]);
   });
 
-  it('opens a repository’s next tab as the account its tabs act as, whichever it was asked to', () => {
+  it('is whichever its pull requests’, merge queues’ and glossary’s tabs act as, by any name, the one’s on screen first, each once', () => {
     const { tabs } = tabsOn(database());
-    const first = tabs.open({ ...fd, repo: 'find' }, { login: 'tess' });
-    tabs.remember(first, { repository: 'sharkdp/fd' });
-    tabs.actAs('ravi', tabs.names(first));
-    // Asked for as the account it acted as before, as by a row opened before, or by no one.
-    const login = (number: number, as?: { login: string }) =>
-      tabs.kept(tabs.open({ ...fd, number }, as)).login;
-    expect(login(9, { login: 'tess' })).toBe('ravi');
-    expect(login(10)).toBe('ravi');
-    // Another repository's is as asked.
-    expect(tabs.kept(tabs.open(bat, { login: 'tess' })).login).toBe('tess');
+    const repo = new RepoRef('sharkdp', 'fd');
+    expect(tabs.acting(repo)).toEqual([]);
+    const old = tabs.open({ ...fd, repo: 'find' }, { login: 'tess' });
+    expect(tabs.acting(repo)).toEqual([]);
+    tabs.remember(old, { repository: 'sharkdp/fd' });
+    expect(tabs.acting(repo)).toEqual(['tess']);
+    expect(tabs.acting(new RepoRef('SharkDP', 'Find'))).toEqual(['tess']);
+    const queues = tabs.open(queue('main', 'ravi'));
+    tabs.open(glossary('Tess'));
+    tabs.open({ kind: 'settings' });
+    tabs.open(bat, { login: 'bea' });
+    expect(tabs.acting(repo)).toEqual(['tess', 'ravi']);
+    tabs.select({ id: queues });
+    expect(tabs.acting(repo)).toEqual(['ravi', 'tess']);
+    // One that hasn't an account yet acts as none.
+    tabs.remember(old, { login: null });
+    expect(tabs.acting(repo)).toEqual(['ravi', 'Tess']);
   });
 
-  it('opens a repository’s next tab as the account its merge queues and glossary act as, and, where its tabs act as several, as the one asked for or on screen', () => {
+  it('is none its next tab is opened as by itself: that’s as it’s asked', () => {
     const { tabs } = tabsOn(database());
-    tabs.open(queue('main', 'ravi'));
-    const first = tabs.open(fd, { login: 'tess' });
-    expect(tabs.kept(first).login).toBe('ravi');
-    tabs.remember(first, { login: 'tess' });
-    const open = (number: number, as?: { login: string }) =>
+    tabs.open(fd, { login: 'tess' });
+    const login = (number: number, as?: { login: string }) =>
       tabs.kept(tabs.open({ ...fd, number }, as)).login;
-    expect(open(9, { login: 'Ravi' })).toBe('ravi');
-    tabs.select({ id: first });
-    expect(open(10, { login: 'bea' })).toBe('tess');
+    expect(login(9, { login: 'ravi' })).toBe('ravi');
+    expect(login(10)).toBeUndefined();
   });
 
   it('makes one tab of two that turn out the same: the one on screen, else the first', () => {

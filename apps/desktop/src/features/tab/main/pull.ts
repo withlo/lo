@@ -20,6 +20,7 @@ import {
   PullRef,
   RepoRef,
   TIMELINE,
+  type AccountDecision,
   type Poller,
   type PollEvent,
   type PullRequest,
@@ -32,7 +33,7 @@ import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import { IpcError } from '../../../ipc/contract.ts';
 import { troubleOf, type LocalGit } from '../../../main/git.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
-import type { PullTabInfo } from '../service.ts';
+import { accountOfTabs, type PullTabInfo } from '../service.ts';
 import type {
   Acting,
   Connection,
@@ -98,6 +99,8 @@ export interface PullTabOptions {
   readonly publish: TabPublish;
   /** Keeps what changed of the pull request with the tab. */
   readonly keep: (kept: Kept) => void;
+  /** The accounts the open tabs of `repo` act as, as `TabService.acting` gives them. */
+  readonly acting: (repo: RepoRef) => string[];
   /** Hears that what {@link PullTab.info} says may have changed. */
   readonly changed?: (() => void) | undefined;
   /**
@@ -390,7 +393,8 @@ export class PullTab {
 
   /**
    * Opens the tab as `login`, one of the accounts that can see its repository, and remembers it
-   * for the repository's owner.
+   * for the repository's owner; or, where another tab of the repository answered that already, as
+   * the account that one acts as.
    */
   async choose(login: string): Promise<void> {
     if (this.#closed) return;
@@ -398,6 +402,14 @@ export class PullTab {
     const asked = problem?.kind === 'ask' && problem.logins.some((each) => sameLogin(each, login));
     if (!asked) {
       throw new IpcError('refused', `This tab isn’t asking which account to open it with.`);
+    }
+    const { acting } = this.#options;
+    const { repo } = this.pull;
+    const asking = { repo: this.#found?.repo ?? repo, visible: problem.logins };
+    if (accountOfTabs(acting, repo, acting(repo), asking) !== undefined) {
+      this.retry();
+      await this.#opening;
+      return;
     }
     const turn = this.#turn;
     await this.#options.github.rememberAccountForOwner(this.pull.repo.owner, login);
@@ -698,12 +710,14 @@ export class PullTab {
   }
 
   /**
-   * Works out which account the tab acts as, as opening a link does: the one that can see the
-   * repository, else the one remembered for it, else nobody for a public repository, else asks.
-   * Says why, and returns false, when it can't.
+   * Works out which account the tab acts as, as opening a link does: the one its repository's other
+   * tabs act as, if it can see the repository ({@link accountOfTabs}); else the one that can, else
+   * the one remembered for it, else nobody for a public repository, else asks. Says why, and returns
+   * false, when it can't.
    */
   async #decide(turn: number): Promise<boolean> {
     const { github } = this.#options;
+    const before = this.#options.acting(this.pull.repo);
     try {
       const accounts = await github.accounts();
       if (this.#stale(turn)) return false;
@@ -714,7 +728,11 @@ export class PullTab {
       if (this.#stale(turn)) return false;
       this.#found = found;
       this.#signedOut = signedOutOf(after, found);
-      const decision = decideAccount(found);
+      const theirs = found && accountOfTabs(this.#options.acting, this.pull.repo, before, found);
+      const decision: AccountDecision =
+        theirs === undefined
+          ? decideAccount(found)
+          : { kind: 'open', acting: { kind: 'account', login: theirs } };
       switch (decision.kind) {
         case 'open': {
           this.#acting = decision.acting;

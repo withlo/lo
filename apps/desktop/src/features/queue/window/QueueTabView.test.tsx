@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
+import { explain } from '../../../window/explain.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -108,6 +109,7 @@ function stateOf(read: QueueRead, extra: Partial<QueueState> = {}): QueueState {
       { name: 'e4/queued', count: 3 },
       { name: 'merge/4/base', count: null },
     ],
+    branchesKnown: true,
     read,
     readAt: Date.now(),
     failure: null,
@@ -171,6 +173,8 @@ const QUEUE: QueueRead = {
 
 function render(): HTMLElement {
   const host = document.createElement('div');
+  // Where its details are put in the page.
+  host.id = 'root';
   document.body.append(host);
   const root = createRoot(host);
   act(() => root.render(<QueueTabView tab={TAB} />));
@@ -300,14 +304,51 @@ describe('a merge queue’s tab', () => {
     );
     const host = render();
     expect(host.textContent).toContain('Can’t show the whole queue');
-    expect(host.textContent).toContain('GitHub left part of it out. Retrying in 20 s.');
+    expect(host.textContent).toContain('GitHub left part of it out. Retrying in 20 s');
     expect(host.textContent).not.toContain('No pull requests in the queue');
-    act(() => buttonOf(host.querySelector('main'), 'Try now')?.click());
+    act(() => buttonOf(host.querySelector('[data-lo-page-body]'), 'Try now')?.click());
     await until(() => calls('queue.look').length === 1);
     expect(calls('queue.look')).toEqual([{ id: 'q' }]);
   });
 
-  it('says a branch has no queue, and why a read failed, with GitHub’s words behind Details', async () => {
+  it('says why the last check failed in a red item after when it was checked, the queue left as it is, with GitHub’s words behind Details', async () => {
+    act(() => showQueue(stateOf(QUEUE)));
+    const host = render();
+    expect(host.querySelector('footer [data-ball]')).toBeNull();
+    expect(host.querySelector('footer')?.textContent).not.toContain('rozed-bot');
+    const before = rowsIn(host);
+    act(() =>
+      showQueue(
+        stateOf(QUEUE, {
+          failure: {
+            message: 'HTTP 502',
+            reason: 'GitHub returned an error.',
+            retryAt: Date.now() + 40_000,
+          },
+        }),
+      ),
+    );
+    expect(rowsIn(host)).toEqual(before);
+    expect(host.querySelector('[data-lo-page-body] [role="alert"]')).toBeNull();
+    const bar = host.querySelector('footer');
+    expect(bar?.textContent).toMatch(/^Checked just nowMerge queue/);
+    const item = buttonOf(bar, 'Merge queue');
+    expect(item?.querySelector('[data-ball]')?.getAttribute('data-ball')).toBe('failed');
+    act(() => item?.click());
+    const details = document.body.querySelector('[role="dialog"]');
+    const alert = details?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Can’t check the merge queue');
+    expect(alert?.textContent).toContain('GitHub returned an error. Retrying in 40 s');
+    expect(alert?.textContent).not.toContain('502');
+    expect(buttonOf(details, 'Details')).toBeDefined();
+    act(() => buttonOf(details, 'Try now')?.click());
+    await until(() => calls('queue.look').length === 1);
+    expect(calls('queue.look')).toEqual([{ id: 'q' }]);
+    act(() => showQueue(stateOf(QUEUE)));
+    expect(buttonOf(host.querySelector('footer'), 'Merge queue')).toBeUndefined();
+  });
+
+  it('says GitHub gave no answer in its chip, whatever it shows, and in no item', async () => {
     act(() =>
       showQueue(
         stateOf(
@@ -316,6 +357,7 @@ describe('a merge queue’s tab', () => {
             failure: {
               message: 'getaddrinfo ENOTFOUND api.github.com',
               reason: 'Offline.',
+              cause: { kind: 'offline' },
               retryAt: Date.now() + 40_000,
             },
           },
@@ -326,14 +368,41 @@ describe('a merge queue’s tab', () => {
     expect(host.querySelector('[data-lo-empty] p')?.textContent).toBe(
       'e4/queued has no merge queue',
     );
-    const alert = host.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('Can’t check the merge queue');
-    expect(alert?.textContent).toContain('Offline. Retrying in 40 s.');
-    expect(alert?.textContent).not.toContain('ENOTFOUND');
-    expect(buttonOf(host.querySelector('main'), 'Details')).toBeDefined();
-    act(() => buttonOf(host.querySelector('main'), 'Try now')?.click());
+    expect(host.querySelector('footer [data-ball]')).toBeNull();
+    const chip = buttonOf(host.querySelector('header'), 'Offline');
+    act(() => chip?.click());
+    const details = document.body.querySelector('[role="dialog"]');
+    expect(details?.textContent).toContain('Offline. Retrying in 40 s');
+    act(() => buttonOf(details, 'Try now')?.click());
     await until(() => calls('queue.look').length === 1);
-    expect(calls('queue.look')).toEqual([{ id: 'q' }]);
+  });
+
+  it('keeps its head, and fills its body with why, when the queue was never read', () => {
+    act(() =>
+      showQueue(
+        stateOf(
+          { kind: 'reading' },
+          {
+            readAt: null,
+            failure: {
+              message: 'getaddrinfo ENOTFOUND api.github.com',
+              reason: 'Offline.',
+              cause: { kind: 'offline' },
+              retryAt: null,
+            },
+          },
+        ),
+      ),
+    );
+    const host = render();
+    const header = host.querySelector('header');
+    expect(header?.textContent).toContain('rozed-dev/e2e into');
+    expect(header?.textContent).toContain('as rozed-bot');
+    // Said once, by the problem in the body.
+    expect(buttonOf(header, 'Offline')).toBeUndefined();
+    expect(host.querySelector('footer [data-ball]')).toBeNull();
+    const alert = host.querySelector('[data-lo-page-body] [role="alert"]');
+    expect(alert?.textContent).toContain('Can’t check the merge queue');
   });
 
   it('offers to sign in again when the queue’s account is signed out', () => {
@@ -346,9 +415,82 @@ describe('a merge queue’s tab', () => {
       ),
     );
     const host = render();
-    const alert = host.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('rozed-bot is signed out.');
-    expect(buttonOf(host.querySelector('main'), 'Sign in again')).toBeDefined();
+    act(() => buttonOf(host.querySelector('footer'), 'Merge queue')?.click());
+    const details = document.body.querySelector('[role="dialog"]');
+    expect(details?.textContent).toContain('rozed-bot is signed out.');
+    expect(buttonOf(details, 'Sign in again')).toBeDefined();
+  });
+
+  it('says why GitHub gave no answer by its cause, where main has no words for it', async () => {
+    const failure = {
+      message: 'net::ERR_CERT_AUTHORITY_INVALID',
+      cause: { kind: 'certificate' },
+      retryAt: Date.now() + 40_000,
+    } as const;
+    act(() => showQueue(stateOf(QUEUE, { failure })));
+    const host = render();
+    act(() => host.querySelector<HTMLElement>('header button[aria-haspopup="dialog"]')?.click());
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+      `${explain({ kind: 'certificate' })} Retrying in 40 s`,
+    );
+    act(() => showQueue(stateOf({ kind: 'reading' }, { readAt: null, failure })));
+    expect(host.querySelector('[data-lo-page-body] [role="alert"]')?.textContent).toContain(
+      `${explain({ kind: 'certificate' })} Retrying in 40 s`,
+    );
+  });
+
+  it('holds the switch’s row until its branches are known, and moves nothing it drew as they come or go', () => {
+    const one = [{ name: 'e4/queued', count: 3 }];
+    const two = [...one, { name: 'main', count: 1 }];
+    const host = render();
+    // The row: there with the switch, or held for it, or not there.
+    const row = () => {
+      const head = host.querySelector('header');
+      if (head?.querySelector('[role="tablist"]')) return 'switch';
+      return head?.querySelector('[data-lo-page-tools]') ? 'held' : 'none';
+    };
+    const show = (read: QueueRead, branches: typeof one, branchesKnown: boolean) =>
+      act(() => showQueue(stateOf(read, { branches, branchesKnown, readAt: null })));
+    expect(row()).toBe('held');
+    // Known to be one before anything is read: no row, then nor with what's read.
+    show({ kind: 'reading' }, one, false);
+    expect(row()).toBe('held');
+    show({ kind: 'reading' }, one, true);
+    expect(row()).toBe('none');
+    show(QUEUE, one, true);
+    expect(row()).toBe('none');
+    // Others come by themselves: the table stays where it is.
+    show(QUEUE, two, true);
+    expect(row()).toBe('none');
+    // Read again from nothing, not known till after it's read: held, and the switch comes in it.
+    show({ kind: 'reading' }, one, false);
+    show(QUEUE, one, false);
+    expect(row()).toBe('held');
+    show(QUEUE, two, true);
+    expect(row()).toBe('switch');
+    // Those others go: the row stays.
+    show(QUEUE, one, true);
+    expect(row()).toBe('held');
+    show({ kind: 'none' }, one, true);
+    expect(row()).toBe('none');
+  });
+
+  it('cuts a long branch in its middle, in its facts and in the switch, which still name it whole', () => {
+    const long = 'release/2026-11-a-very-long-branch-name-indeed';
+    act(() =>
+      showQueue(
+        stateOf(QUEUE, {
+          branches: [
+            { name: 'e4/queued', count: 3 },
+            { name: long, count: 1 },
+          ],
+        }),
+      ),
+    );
+    const host = render();
+    const tab = [...host.querySelectorAll('[role="tab"]')][1];
+    expect(tab?.textContent).toMatch(/^release\/20…/);
+    expect(tab?.getAttribute('aria-label')).toBe(`${long} 1`);
   });
 
   it('says more are waiting to join when GitHub listed only some', () => {
@@ -369,8 +511,14 @@ describe('a merge queue’s tab', () => {
 
   it('waits for the queue, asking main what it has, when it has heard nothing yet', () => {
     const host = render();
-    expect(host.querySelector('main')?.getAttribute('aria-busy')).toBe('true');
-    expect(host.querySelector('main [role="status"]')).not.toBeNull();
+    const body = host.querySelector('[data-lo-page-body]');
+    expect(body?.getAttribute('aria-busy')).toBe('true');
+    expect(body?.querySelector('[role="status"]')).not.toBeNull();
+    const header = host.querySelector('header');
+    expect(header?.textContent).toContain('Merge queue');
+    expect(header?.textContent).toContain('as rozed-bot');
+    expect(header?.querySelector('.skeleton')).not.toBeNull();
+    expect(host.querySelector('footer')?.textContent).not.toContain('Checked');
     expect(bridge.calls).toContainEqual(['queue.state', { id: 'q' }]);
   });
 });

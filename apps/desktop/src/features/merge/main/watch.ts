@@ -9,11 +9,14 @@
 // in the pull request's turn among merge writes, and says so; when it can't tell, it says that and
 // reads again; once there's nothing more to watch, the row goes. It watches only what approve and
 // ship turned on: auto-merge someone else turned on, before or after, or turned on again with
-// another method, ends the watch, as does auto-merge GitHub refused to turn on. Nothing here calls
+// another method, ends the watch, as does auto-merge GitHub refused to turn on. Once GitHub doesn't
+// show the account the pull request any more, it reads no more, and says so. Nothing here calls
 // Electron.
 
 import {
+  causeOf,
   describeMergeRefusal,
+  GithubError,
   isOnScreen,
   MERGE_FACTS,
   pullNodeId,
@@ -24,8 +27,10 @@ import {
 } from '@lo/github';
 import { afterPush, mergeSnapshot, type ShippedAutoMerge } from '@lo/review';
 
+import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { Database } from '../../../main/database.ts';
 import type { Confirmed, Method, Watched } from '../contract.ts';
+import { REFUSALS } from '../service.ts';
 import { readsHeldUntil, type AutoAnswer, type MergingPoller, type WatchRead } from './merging.ts';
 import type { Shipped } from './ship.ts';
 
@@ -154,6 +159,15 @@ export interface WatchOptions {
   readonly every?: { readonly front: number; readonly back: number };
 }
 
+/** Turning auto-merge off, as it was sent for the push `head`. */
+interface Turning {
+  readonly head: string;
+  /** Whether GitHub's answer was lost: a read that finds it off settles it. */
+  lost: boolean;
+  /** Whether a read found it off before GitHub's answer said whether Lo turned it off. */
+  off: boolean;
+}
+
 /** A pull request the watch follows. */
 interface Watching {
   row: ShippedRow;
@@ -174,8 +188,10 @@ interface Watching {
   answered: boolean;
   /** When the read last decided on was confirmed, so each is decided once. */
   decided: number | undefined;
-  /** The push Lo turned auto-merge off for, while it waits to hear that it's off. */
-  turning: string | undefined;
+  /** The push Lo sent turning auto-merge off for, while it waits to hear that it's off. */
+  turning: Turning | undefined;
+  /** How many reads in a row GitHub refused the account. */
+  refusals: number;
   /** The push Lo last said it can't tell about, or couldn't turn auto-merge off for. */
   told: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -291,6 +307,7 @@ export class ShipWatch {
       answered,
       decided: undefined,
       turning: undefined,
+      refusals: 0,
       told: undefined,
       timer: undefined,
       unlisten: undefined,
@@ -340,27 +357,58 @@ export class ShipWatch {
     watching.mark = poller.open?.equals(row.pull)
       ? poller.readAfresh(row.pull, MERGE_FACTS)
       : undefined;
+    if (!watching.mark) await this.#ask(watching, poller);
+  }
+
+  /** Reads `watching`'s pull request here, as no tab of its account's does, and decides on it. */
+  async #ask(watching: Watching, poller: WatchPoller): Promise<void> {
     // None while GitHub's rate limit holds reads, which the next turn's is for, and one at a time.
-    if (watching.mark || readsHeldUntil(poller) !== undefined) return;
+    if (readsHeldUntil(poller) !== undefined) return;
     if (watching.asking) {
       watching.again = true;
       return;
     }
+    const { row } = watching;
     const asking = new AbortController();
     watching.asking = asking;
     try {
+      // Before the facts: nothing is waited for between reading them and turning it off by them.
+      watching.pullRequestId ??=
+        poller.pullRequest(row.pull)?.details.id ??
+        (await poller.readOnce((client) => pullNodeId(client, row.pull), asking.signal));
       const facts = await poller.mergeFactsOnce(row.pull, watching.facts, asking.signal);
-      if (!watching.gone && !this.#stopped) this.#decideOn(watching, poller, facts);
+      if (watching.gone || this.#stopped) return;
+      watching.refusals = 0;
+      this.#decideOn(watching, poller, facts);
     } catch (error) {
-      if (!asking.signal.aborted) {
-        this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
-      }
+      if (!asking.signal.aborted) this.#failed(watching, error);
     } finally {
       watching.asking = undefined;
     }
     if (!watching.again) return;
     watching.again = false;
     await this.#read(watching);
+  }
+
+  /**
+   * A read here failed: the next turn's tries again, unless GitHub doesn't show the account the pull
+   * request any more. Then it reads no more, and says so. What's kept of it is for a Lo started
+   * again, as once an organization lets the account in, unless GitHub doesn't have the pull request
+   * for it at all. A signed-out account's reads ask GitHub nothing, and go on once it's signed in.
+   */
+  #failed(watching: Watching, error: unknown): void {
+    const { row } = watching;
+    this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
+    if (!(error instanceof GithubError) || !error.refusesAccess()) {
+      watching.refusals = 0;
+      return;
+    }
+    watching.refusals += 1;
+    if (watching.refusals < REFUSALS) return;
+    const { owner } = row.pull.repo;
+    const cause = githubCause(causeOf(error, { owner, login: row.login }));
+    this.#say(watching, 'cantWatch', row.head, { cause });
+    this.#end(watching, error.detail.kind !== 'notFound');
   }
 
   /** Decides on the last read a tab keeps of `watching`'s pull request, once, if it came after the mark. */
@@ -405,7 +453,7 @@ export class ShipWatch {
       case 'cantTell':
         if (watching.told !== after.head) {
           watching.told = after.head;
-          this.#say(watching, 'cantTell', after.head, null);
+          this.#say(watching, 'cantTell', after.head);
         }
         poller.readMergeFactsAgain(row.pull);
         return;
@@ -414,15 +462,19 @@ export class ShipWatch {
         watching.told = undefined;
         this.#options.store.put(watching.row);
         return;
-      case 'ended':
-        // Off since Lo turned it off for a push: say so.
-        if (after.ended.kind === 'autoMergeOff' && watching.turning !== undefined) {
-          this.#say(watching, 'turnedOff', watching.turning, null);
+      case 'ended': {
+        const { turning } = watching;
+        if (after.ended.kind === 'autoMergeOff' && turning !== undefined) {
+          // Whether Lo turned it off, or someone else just before, GitHub's answer says, once it's in.
+          turning.off = true;
+          if (!turning.lost) return;
+          this.#say(watching, 'turnedOff', turning.head);
         }
         this.#end(watching);
         return;
+      }
       case 'turnOffAutoMerge':
-        void this.#turnOff(watching, poller, facts, after.head);
+        this.#turnOff(watching, poller, facts, after.head);
         return;
       default:
         after satisfies never;
@@ -430,59 +482,53 @@ export class ShipWatch {
   }
 
   /** Turns auto-merge off for the push `head`, as `facts` have it, unless that's under way already. */
-  async #turnOff(
-    watching: Watching,
-    poller: WatchPoller,
-    facts: MergeFacts,
-    head: string,
-  ): Promise<void> {
+  #turnOff(watching: Watching, poller: WatchPoller, facts: MergeFacts, head: string): void {
     if (watching.turning !== undefined) return;
     const { row } = watching;
-    watching.turning = head;
     watching.pullRequestId ??= poller.pullRequest(row.pull)?.details.id;
-    if (watching.pullRequestId === undefined) {
-      // No tab of the account's has it: the next read tries again if GitHub doesn't say.
-      try {
-        watching.pullRequestId = await poller.readOnce((client) => pullNodeId(client, row.pull));
-      } catch (error) {
-        this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
-        watching.turning = undefined;
-        return;
-      }
-      if (watching.gone || this.#stopped) return;
-      if (watching.facts && watching.facts !== facts) {
-        // Read again meanwhile, as when you approve the push: decided on that.
-        watching.turning = undefined;
-        this.#decideOn(watching, poller, watching.facts);
-        return;
-      }
+    const { pullRequestId } = watching;
+    if (pullRequestId === undefined) {
+      // A tab's read, with no details kept beside it: asked for, and decided on what's read after.
+      void this.#ask(watching, poller);
+      return;
     }
-    const read: WatchRead = { facts, pullRequestId: watching.pullRequestId };
+    const turning: Turning = { head, lost: false, off: false };
     const hears = (answer: AutoAnswer) => {
-      if (watching.gone || this.#stopped) return;
-      if (answer === 'lost') return;
+      if (watching.gone || this.#stopped || watching.turning !== turning) return;
+      if (answer === 'lost') {
+        turning.lost = true;
+        if (!turning.off) return;
+        this.#say(watching, 'turnedOff', head);
+        this.#end(watching);
+        return;
+      }
       if ('refused' in answer) {
         watching.turning = undefined;
+        if (turning.off) {
+          // Someone else turned it off first: there's nothing of Lo's to say.
+          this.#end(watching);
+          return;
+        }
         // Said once a push: the next read tries again.
         if (watching.told === head) return;
         watching.told = head;
-        this.#say(
-          watching,
-          'notTurnedOff',
-          head,
-          answer.refused ? `${describeMergeRefusal(answer.refused)}.` : null,
-        );
+        const why = answer.refused ? `${describeMergeRefusal(answer.refused)}.` : null;
+        this.#say(watching, 'notTurnedOff', head, { why });
         return;
       }
       if (answer.autoMerge === undefined) {
-        this.#say(watching, 'turnedOff', head, null);
+        this.#say(watching, 'turnedOff', head);
         this.#end(watching);
         return;
       }
       // Still on, as GitHub answered: the next read decides again.
       watching.turning = undefined;
     };
-    const sent = this.#options.turnOff(row.pull, row.login, poller, hears, read);
+    watching.turning = turning;
+    const sent = this.#options.turnOff(row.pull, row.login, poller, hears, {
+      facts,
+      pullRequestId,
+    });
     if (sent.kind === 'sent') return;
     watching.turning = undefined;
     // Another merge write to it, or one unsettled, or GitHub out of reach: the next read tries again.
@@ -490,11 +536,16 @@ export class ShipWatch {
     if (waits.includes(sent.refusal.kind)) return;
     if (watching.told === head) return;
     watching.told = head;
-    this.#say(watching, 'notTurnedOff', head, sent.refusal.text);
+    this.#say(watching, 'notTurnedOff', head, { why: sent.refusal.text });
   }
 
-  /** Says what the watch did about `head`, a push after the approval it watches. */
-  #say(watching: Watching, kind: Watched['kind'], head: string, why: string | null): void {
+  /** Says what the watch did about `head`, a push after the approval it watches, and why. */
+  #say(
+    watching: Watching,
+    kind: Watched['kind'],
+    head: string,
+    { why = null, cause = null }: { why?: string | null; cause?: Cause | null } = {},
+  ): void {
     const { row } = watching;
     try {
       this.#options.publish({
@@ -507,20 +558,21 @@ export class ShipWatch {
         approved: row.head.toLowerCase(),
         head: head.toLowerCase(),
         why,
+        cause,
       });
     } catch (error) {
       this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
     }
   }
 
-  /** Watches `watching` no more, and forgets its row. */
-  #end(watching: Watching): void {
+  /** Watches `watching` no more, and forgets its row, unless a Lo started again may watch it. */
+  #end(watching: Watching, keep = false): void {
     if (watching.gone) return;
     watching.gone = true;
     this.#quiet(watching);
     const key = keyOf(watching.row.login, watching.row.pull);
     if (this.#watching.get(key) === watching) this.#watching.delete(key);
-    this.#options.store.remove(watching.row.login, watching.row.pull);
+    if (!keep) this.#options.store.remove(watching.row.login, watching.row.pull);
   }
 
   #quiet(watching: Watching): void {

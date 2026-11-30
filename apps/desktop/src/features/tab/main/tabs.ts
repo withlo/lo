@@ -146,6 +146,8 @@ export interface TabList {
    * a repository's.
    */
   names(id: string, also?: readonly RepoRef[]): RepoRef[];
+  /** The accounts the open tabs of `repo` act as, as {@link TabService.acting} gives them. */
+  acting(repo: RepoRef): string[];
   /**
    * Has the tabs of the repository known by `names` act as `login`, which the reader switched it to:
    * its pull requests' keep it as their account, and its merge queues' and its glossary's are
@@ -277,25 +279,6 @@ export function createTabs(options: TabListOptions): TabList {
     return known;
   };
 
-  /**
-   * The account a new tab on a pull request in `repo` acts as: the one the tabs open on `repo` act
-   * as, whichever was `wanted`, since a switch may have come while that was worked out; `wanted` when
-   * none acts as any.
-   */
-  const accountFor = (repo: RepoRef, wanted: string | undefined): string | undefined => {
-    const names = namesLeading([repo]);
-    const acting = state.kept.flatMap((tab) =>
-      tab.kind !== 'settings' &&
-      tab.login !== undefined &&
-      namesOf(tab).some(({ key }) => names.has(key))
-        ? [{ id: tab.id, login: tab.login }]
-        : [],
-    );
-    const same = acting.find(({ login }) => wanted !== undefined && sameLogin(login, wanted));
-    const found = same ?? acting.find(({ id }) => id === state.active) ?? acting[0];
-    return found?.login ?? wanted;
-  };
-
   const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
     const from = state.kept.findIndex((tab) => tab.id === id);
     const moved = state.kept[from];
@@ -328,8 +311,7 @@ export function createTabs(options: TabListOptions): TabList {
           const at = findTab(keys, link) ?? findLayer(keys, link);
           const found = at === undefined ? undefined : pulls[at];
           if (found) return showAt(found.index, found.tab, link.number);
-          const login = accountFor(new RepoRef(link.owner, link.repo), as?.login);
-          return add({ id: newId(), kind: 'pull', ...link, login });
+          return add({ id: newId(), kind: 'pull', ...link, login: as?.login });
         }
         case 'settings': {
           const found = state.kept.find((tab) => tab.kind === 'settings');
@@ -463,6 +445,27 @@ export function createTabs(options: TabListOptions): TabList {
       const asked = state.kept.find((tab) => tab.id === tabOf(id));
       const start = asked ? namesOf(asked) : [];
       return start.length === 0 ? [] : [...namesLeading([...start, ...also]).values()];
+    },
+
+    acting(repo) {
+      const names = namesLeading([repo]);
+      const acting = state.kept.flatMap((tab) =>
+        tab.kind !== 'settings' &&
+        tab.login !== undefined &&
+        namesOf(tab).some(({ key }) => names.has(key))
+          ? [{ login: tab.login, first: tab.id === state.active }]
+          : [],
+      );
+      const ordered = [
+        ...acting.filter(({ first }) => first),
+        ...acting.filter(({ first }) => !first),
+      ];
+      const logins = new Map<string, string>();
+      for (const { login } of ordered) {
+        const key = login.toLowerCase();
+        if (!logins.has(key)) logins.set(key, login);
+      }
+      return [...logins.values()];
     },
 
     actAs(login, names) {

@@ -193,6 +193,8 @@ function setup(options: Setup = {}) {
   let stale = false;
   /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
   let heldReads: (() => void)[] = [];
+  /** What GitHub refuses such reads with, if it does. */
+  let refusing: GithubError | undefined;
   /** How many such reads fail before GitHub answers. */
   let failing = options.readsFail ?? 0;
   /** The read of the merge facts the poller keeps, which goes when its tab closes. */
@@ -280,6 +282,7 @@ function setup(options: Setup = {}) {
         failing -= 1;
         throw new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
       }
+      if (refusing) throw refusing;
       return options.reread ?? cached.value;
     },
     onEvent(listener) {
@@ -461,6 +464,10 @@ function setup(options: Setup = {}) {
       },
       acting: (acting: PullTabInfo['acting']) => {
         view = { ...view, acting };
+      },
+      /** GitHub refuses the account the reads of the merge facts the poller doesn't keep. */
+      refuses: (error: GithubError | undefined) => {
+        refusing = error;
       },
       /** Its repository's account was switched: no run of writes begins as the one before. */
       switched: () => {
@@ -963,6 +970,103 @@ describe('how it ends', () => {
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(run.once()).toBe(3);
       expect(run.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up on a lost answer, and says why, once GitHub doesn’t show the account the pull request any more', async () => {
+    vi.useFakeTimers();
+    try {
+      const refusals = [
+        [
+          { kind: 'notFound', message: 'Not Found' },
+          'It doesn’t exist, or rozed-bot can’t see it.',
+        ],
+        [
+          { kind: 'ssoRequired', message: '', url: undefined },
+          'rozed-dev requires single sign-on.',
+        ],
+        [{ kind: 'unauthorized', message: '' }, 'rozed-bot is signed out.'],
+      ] as const;
+      for (const [detail, text] of refusals) {
+        const run = setup({ submitted: lost });
+        const plan = planOf(await run.merging.plan(ID, SQUASH));
+        run.set.refuses(new GithubError(detail));
+        expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
+        // Its tab acts as another account.
+        run.set.tabRead(false);
+        await vi.advanceTimersByTimeAsync(100);
+        // Once may be a slip.
+        expect(run.once()).toBe(1);
+        expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+        expect(run.published.at(-1)?.state).toMatchObject({ text: 'GitHub didn’t respond.' });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+        expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', text, shows: null });
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        expect(run.once()).toBe(2);
+        // Asked to check again, it's read again, and settles once the account can see it.
+        run.set.refuses(undefined);
+        run.merging.askAgain(plan.key);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(run.published.at(-1)?.state).toMatchObject({
+          kind: 'unknown',
+          text: 'GitHub didn’t respond.',
+          shows: 'open',
+        });
+        expect(run.sent).toHaveLength(1);
+        // Any account may merge it now.
+        run.set.tabRead(true);
+        const again = planOf(await run.merging.plan(ID, SQUASH));
+        expect(await run.merging.confirm(again.key)).toEqual({ kind: 'sent' });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes on reading to settle a lost answer when GitHub refuses the account but once', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
+      run.set.refuses(hidden);
+      await run.merging.confirm(plan.key);
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      run.set.refuses(new GithubError({ kind: 'api', status: 502, message: '', errors: [] }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      run.set.refuses(hidden);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(run.once()).toBe(3);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      run.set.refuses(undefined);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forgets a lost answer it gives up on that the reader dismissed', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      run.set.refuses(new GithubError({ kind: 'notFound', message: 'Not Found' }));
+      await run.merging.confirm(plan.key);
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      run.merging.dismiss(plan.key);
+      const said = run.published.length;
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.merging.list()).toEqual([]);
+      expect(run.published).toHaveLength(said);
     } finally {
       vi.useRealTimers();
     }

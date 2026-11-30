@@ -5,6 +5,7 @@
 
 import {
   GithubClient,
+  GithubError,
   MERGE_FACTS,
   MergeJobs,
   Poller,
@@ -88,6 +89,10 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
   let fetched = 1;
   /** Whether its account has it on screen, so its poller reads it. */
   let open = true;
+  /** Whether its poller keeps its details, its node ID among them. */
+  let details = true;
+  /** What GitHub answers each read that no tab keeps with instead. */
+  let failing: Error | undefined;
   /** What each read of it that no tab keeps was given, and how many are held back. */
   const once: (MergeFacts | undefined)[] = [];
   const held: (() => void)[] = [];
@@ -112,9 +117,10 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
       offline: undefined,
       signedOut: false,
     }),
-    pullRequest: () => (open ? { details: { id: 'PR_138' } } : undefined),
+    pullRequest: () => (open && details ? { details: { id: 'PR_138' } } : undefined),
     async mergeFactsOnce(_pull: PullRef, known?: MergeFacts) {
       once.push(known);
+      if (failing) throw failing;
       const { value } = cached;
       if (holding) await new Promise<void>((resolve) => held.push(resolve));
       return value;
@@ -174,6 +180,14 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     /** Its tab acts as another account: its poller keeps nothing of it. */
     switched: () => {
       open = false;
+    },
+    /** Its poller keeps none of its details. */
+    forget: () => {
+      details = false;
+    },
+    /** GitHub answers each read that no tab keeps with `error`, until it's called without one. */
+    fail: (error?: Error) => {
+      failing = error;
     },
     /** Holds back each read no tab keeps. */
     hold: () => {
@@ -515,45 +529,189 @@ describe('the watch, once the tabs act as another account', () => {
     switched();
     hold();
     keep(watch)(onAnswer());
+    await vi.waitFor(() => expect(ids()).toBe(1));
+    release();
     await vi.waitFor(() => expect(once).toHaveLength(1));
     has(on(NEWER));
     watch.shown(PULL, NEWER);
+    watch.shown(PULL, 'd'.repeat(40));
     expect(once).toHaveLength(1);
     release();
     await vi.waitFor(() => expect(once).toHaveLength(2));
     release();
-    await vi.waitFor(() => expect(ids()).toBe(1));
-    release();
     await vi.waitFor(() => expect(turnedOff).toHaveLength(1));
+    expect(ids()).toBe(1);
   });
 
-  it('sends nothing for a push you approve while GitHub is asked for its node ID', async () => {
-    const { watch, once, ids, turnedOff, store, switched, hold, release, has } = setup();
+  it('asks for its node ID before what it’s turned off by, so someone else’s auto-merge, turned on meanwhile, stays on', async () => {
+    const { watch, once, ids, turnedOff, said, store, switched, hold, release, has } = setup();
     switched();
-    keep(watch)(onAnswer());
-    await vi.waitFor(() => expect(once).toHaveLength(1));
-    has(on(NEWER));
     hold();
-    watch.shown(PULL, NEWER);
-    await vi.waitFor(() => expect(once).toHaveLength(2));
-    release();
+    has(on(NEWER));
+    keep(watch)(onAnswer());
     await vi.waitFor(() => expect(ids()).toBe(1));
-    const yours = {
-      author: 'rozed-bot',
-      state: 'APPROVED',
-      commit: NEWER,
-      authorCanPush: true,
-      onBehalfOf: [],
-    };
-    has(on(NEWER, { reviews: [yours] }));
-    // A turn's read, answered while the node ID isn't.
-    watch.shown(PULL, 'd'.repeat(40));
-    await vi.waitFor(() => expect(once).toHaveLength(3));
-    release(1);
-    await vi.waitFor(() => expect(store.list()).toMatchObject([{ head: NEWER }]));
+    expect(once).toEqual([]);
+    has(on(NEWER, { autoMerge: { method: 'SQUASH', enabledBy: 'mira-chen' } }));
     release();
-    await new Promise((resolve) => setTimeout(resolve));
+    await vi.waitFor(() => expect(once).toHaveLength(1));
+    release();
+    await vi.waitFor(() => expect(store.list()).toEqual([]));
     expect(turnedOff).toEqual([]);
+    expect(said).toEqual([]);
+  });
+
+  it('reads it again once it has the node ID, for a tab’s read with none beside it', async () => {
+    const theirs = { method: 'SQUASH', enabledBy: 'mira-chen' };
+    for (const [autoMerge, sent] of [
+      [theirs, 0],
+      [undefined, 0],
+      [{ method: 'SQUASH', enabledBy: 'rozed-bot' }, 1],
+    ] as const) {
+      const each = setup();
+      each.forget();
+      keep(each.watch)(onAnswer());
+      each.hold();
+      await each.github(on(NEWER));
+      await vi.waitFor(() => expect(each.ids()).toBe(1));
+      expect(each.turnedOff).toEqual([]);
+      each.has(on(NEWER, { autoMerge }));
+      each.release();
+      await vi.waitFor(() => expect(each.once).toHaveLength(1));
+      each.release();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(each.turnedOff).toHaveLength(sent);
+      expect(each.store.list()).toHaveLength(sent);
+      // Lo didn't turn off what someone else did meanwhile, and doesn't say it did.
+      expect(each.said).toEqual([]);
+    }
+  });
+
+  it('says whether Lo turned it off only once GitHub’s answer says, when a read finds it off first', async () => {
+    const off = on(NEWER, { autoMerge: undefined });
+    const ends = [
+      [OFF, 'turnedOff'],
+      ['lost', 'turnedOff'],
+      // Someone else turned it off first: there was nothing left for Lo to turn off.
+      [{ refused: undefined }, undefined],
+    ] as const;
+    for (const [answer, kind] of ends) {
+      const each = setup();
+      keep(each.watch)(onAnswer());
+      await each.github(on(NEWER));
+      expect(each.turnedOff).toHaveLength(1);
+      await each.github(off);
+      expect(each.said).toEqual([]);
+      each.answer(answer);
+      expect(each.said.map((said) => said.kind)).toEqual(kind === undefined ? [] : [kind]);
+      expect(each.store.list()).toEqual([]);
+    }
+    // Its answer lost first, the read that finds it off settles it.
+    const lost = setup();
+    keep(lost.watch)(onAnswer());
+    await lost.github(on(NEWER));
+    lost.answer('lost');
+    expect(lost.said).toEqual([]);
+    await lost.github(off);
+    expect(lost.said).toMatchObject([{ kind: 'turnedOff', head: NEWER }]);
+    expect(lost.store.list()).toEqual([]);
+  });
+
+  it('reads no more, and says so, once GitHub doesn’t show the account the pull request any more', async () => {
+    vi.useFakeTimers();
+    try {
+      const each = setup(database(), on(), 120_000);
+      each.switched();
+      keep(each.watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(each.once).toHaveLength(1);
+      const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
+      each.fail(hidden);
+      await vi.advanceTimersByTimeAsync(120_000);
+      // Once may be a slip, and a read between that GitHub answers, or fails to, says it was.
+      each.fail();
+      await vi.advanceTimersByTimeAsync(120_000);
+      each.fail(hidden);
+      await vi.advanceTimersByTimeAsync(120_000);
+      each.fail(new GithubError({ kind: 'api', status: 502, message: '', errors: [] }));
+      await vi.advanceTimersByTimeAsync(120_000);
+      each.fail(hidden);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.once).toHaveLength(6);
+      expect(each.said).toEqual([]);
+      expect(each.store.list()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(each.said).toMatchObject([
+        {
+          kind: 'cantWatch',
+          login: 'rozed-bot',
+          number: 138,
+          cause: { kind: 'hidden', login: 'rozed-bot' },
+          why: null,
+        },
+      ]);
+      expect(each.store.list()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      each.watch.shown(PULL, NEWER);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(each.once).toHaveLength(7);
+      expect(each.turnedOff).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps it for a Lo started again when an organization doesn’t let the account in', async () => {
+    vi.useFakeTimers();
+    try {
+      const sso = new GithubError({ kind: 'ssoRequired', message: '', url: undefined });
+      const forbidden = new GithubError({ kind: 'api', status: 403, message: '', errors: [] });
+      for (const [error, cause] of [
+        [sso, { kind: 'sso', org: 'rozed-dev' }],
+        [forbidden, { kind: 'github' }],
+      ] as const) {
+        const opened = database();
+        const each = setup(opened, on(), 120_000);
+        each.switched();
+        each.fail(error);
+        keep(each.watch)(onAnswer());
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(each.said).toMatchObject([{ kind: 'cantWatch', cause }]);
+        expect(each.once).toHaveLength(2);
+        expect(each.store.list()).toHaveLength(1);
+        const again = setup(opened, on(NEWER), 120_000);
+        again.switched();
+        again.watch.start();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(again.turnedOff).toHaveLength(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes on while the account is signed out, whose reads ask GitHub nothing, or GitHub can’t be reached', async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, said, store, switched, fail, turnedOff, has } = setup(
+        database(),
+        on(),
+        120_000,
+      );
+      switched();
+      fail(new GithubError({ kind: 'unauthorized', message: 'rozed-bot is signed out' }));
+      keep(watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(600_000);
+      fail(new GithubError({ kind: 'network', failure: 'offline', message: '' }));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(said).toEqual([]);
+      expect(store.list()).toHaveLength(1);
+      fail();
+      has(on(NEWER));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(turnedOff).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads nothing while GitHub’s rate limit holds reads', async () => {

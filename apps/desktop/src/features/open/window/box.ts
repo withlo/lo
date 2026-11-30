@@ -7,7 +7,6 @@ import { createStore } from 'zustand/vanilla';
 import { IpcError } from '../../../ipc/contract.ts';
 import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { contract as accounts } from '../../accounts/contract.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
 import { contract as tabs } from '../../tab/contract.ts';
 import type { Opened, Preview, Refusal } from '../contract.ts';
@@ -160,13 +159,16 @@ export type OpenedHere =
   | { readonly kind: 'refused'; readonly why: Refusal; readonly message: string };
 
 /**
- * Opens `text`, as `login` if given, and closes the box once it has; or says why it didn't. Main
- * opens a pull request in its tab and hands any other web link to the browser.
+ * Opens `text`, as the account `chosen` if given, and closes the box once it has; or says why it
+ * didn't. Main opens a pull request in its tab and hands any other web link to the browser.
  */
-export async function openText(text: string, login?: string): Promise<OpenedHere | undefined> {
+export async function openText(
+  text: string,
+  chosen: { login?: string; remember?: 'owner' | 'repo' } = {},
+): Promise<OpenedHere | undefined> {
   boxStore.setState({ opening: true, error: undefined });
   try {
-    const done = await main().open(login === undefined ? { text } : { text, login });
+    const done = await main().open({ text, ...chosen });
     if (done.kind === 'refused') {
       const reason = refusalReason(done.why);
       const title = isNotPull(done.why) ? 'Not a pull request link' : 'Couldn’t open the link';
@@ -195,18 +197,7 @@ export async function openAs(login: string): Promise<void> {
   const state = boxStore.getState();
   const preview = currentPreview(state);
   if (preview?.kind !== 'pull' || preview.as.kind !== 'ask') return;
-  try {
-    await client(accounts).choose({
-      owner: preview.owner,
-      name: preview.repo,
-      login,
-      remember: preview.as.remember,
-    });
-  } catch (error) {
-    // Opening as the account chosen matters more than remembering it.
-    console.error(`Lo couldn't remember ${login} for ${preview.owner}:`, error);
-  }
-  await openText(state.text, login);
+  await openText(state.text, { login, remember: preview.as.remember });
 }
 
 /** What `⏎` does in the box now: its label, or nothing. */

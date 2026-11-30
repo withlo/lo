@@ -878,6 +878,36 @@ describe('confirming a change to the queue', () => {
     expect(writes.taken.size).toBe(0);
   });
 
+  it('gives a lost change’s turn back once GitHub refuses its account the read twice in a row', async () => {
+    const { acts, watch, poller, writes, state } = setup();
+    poller.dequeued = new Later(() => {
+      watch.view = 'GitHub couldn’t be reached';
+      return Promise.reject(LOST);
+    });
+    await acts.confirm((await planned(acts, 260)).key);
+    await vi.advanceTimersByTimeAsync(0);
+    const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
+    state.open = false;
+    state.readBranch = hidden;
+    acts.drop(TAB.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.reads).toHaveLength(1);
+    // Not in a row.
+    state.readBranch = new Error('GitHub couldn’t be reached.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state.reads).toHaveLength(2);
+    state.readBranch = hidden;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(state.reads).toHaveLength(3);
+    expect(writes.busy(REPO, [260])).toEqual([260]);
+    state.readBranch = new GithubError({ kind: 'unauthorized', message: 'signed out' });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(writes.taken.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(state.reads).toHaveLength(4);
+    expect(poller.sent).toHaveLength(1);
+  });
+
   it('gives the turns back once Lo stops', async () => {
     const { acts, watch, poller, writes } = setup();
     poller.jumped = new Later(() => {

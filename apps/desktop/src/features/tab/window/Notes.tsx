@@ -9,8 +9,8 @@ import {
   Banner,
   BannerDrawn,
   BannerPlaceProvider,
-  Button,
   Collapse,
+  ConnectionDetails,
   CopyFaces,
   CopyStatus,
   Countdown,
@@ -340,44 +340,14 @@ export function useHeaderConnection(
     label: said.label,
     container: container(),
     details: (
-      <>
-        <StatusLine>
-          {reasonOf(said.line, said.retryAt)}
-          {checked !== undefined && <span className="block">Checked {ago(checked, now)}</span>}
-        </StatusLine>
-        {(action || said.details !== undefined) && (
-          <ConnectionActions
-            details={said.details}
-            action={action && { label: action.label, onClick: () => run(tab.id, action.do) }}
-          />
-        )}
-      </>
+      <ConnectionDetails
+        reason={reasonOf(said.line, said.retryAt)}
+        checked={checked === undefined ? undefined : `Checked ${ago(checked, now)}`}
+        action={action && { label: action.label, onClick: () => run(tab.id, action.do) }}
+        details={said.details}
+      />
     ),
   };
-}
-
-/** The chip's details' one button, and what GitHub or the network said, behind Details. */
-function ConnectionActions({
-  action,
-  details,
-}: {
-  action: { label: string; onClick: () => void } | undefined;
-  details: string | undefined;
-}) {
-  const { more, shown } = useDetails(details, 'pt-2');
-  return (
-    <>
-      <StatusActions flush={!action}>
-        {action && (
-          <Button variant="secondary" size="sm" onClick={action.onClick}>
-            {action.label}
-          </Button>
-        )}
-        {more}
-      </StatusActions>
-      {shown}
-    </>
-  );
 }
 
 /**

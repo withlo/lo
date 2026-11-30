@@ -11,7 +11,7 @@
 
 import { z } from 'zod';
 
-import type { Cause } from '../../ipc/cause.ts';
+import { cause, type Cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login as account } from '../accounts/contract.ts';
 import { branchName, pullNumber, tabId } from '../tab/contract.ts';
@@ -181,13 +181,16 @@ export type BranchCount = z.output<typeof branchCount>;
 /**
  * A merge queue's tab as main has it, sent each time it changes: the branch it shows, the branches
  * it can show, what was read of the branch's queue and when, and why the last read failed, with
- * when Lo reads again. `away` says its account is signed out or gone, so nothing is read, and
+ * when Lo reads again. `branchesKnown` says those are all of them Lo will find: it isn't until the
+ * repository's open pull requests and rulesets are read, which takes a pull request's tab of it
+ * that reads as the account. `away` says its account is signed out or gone, so nothing is read, and
  * nothing in the queue is changed, until it's back: `failure.message` then says why.
  */
 export const queueState = z.strictObject({
   id: tabId,
   branch: z.string().min(1),
   branches: z.array(branchCount),
+  branchesKnown: z.boolean(),
   read: queueRead,
   readAt: time.nullable(),
   failure: z
@@ -196,6 +199,8 @@ export const queueState = z.strictObject({
       retryAt: time.nullable(),
       /** Why, in the reader's words, where the cause is known: GitHub's text is `message`. */
       reason: z.string().optional(),
+      /** Why GitHub gave no answer, where it gave none. */
+      cause: cause.optional(),
     })
     .nullable(),
   away: z.boolean(),

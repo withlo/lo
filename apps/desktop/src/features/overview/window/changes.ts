@@ -541,7 +541,7 @@ function rowOnScreen(key: string): boolean {
     `[data-lo-term-row][${TERM_ATTRIBUTE}="${CSS.escape(key)}"]`,
   );
   return [...rows].some((row) => {
-    const scroller = row.closest('.lo-ov, [data-lo-glossary-pane]');
+    const scroller = row.closest('.lo-ov, [data-lo-page-body]');
     if (!scroller || row.closest(`[${IGNORED_ATTRIBUTE}]`)) return false;
     const [box, view] = [row.getBoundingClientRect(), scroller.getBoundingClientRect()];
     return box.height > 0 && box.bottom > view.top && box.top < view.bottom;

@@ -3,6 +3,7 @@
 
 import { expect, it } from 'vitest';
 
+import { explain } from '../../../window/explain.ts';
 import type { RevisionRow } from '../../revisions/contract.ts';
 import type { JobView, Refusal, ShipPlan, ShipStop, ShipView, Watched } from '../contract.ts';
 import {
@@ -417,6 +418,7 @@ it('names who pushed which revision after the approval it watched, in one line a
     approved: HEAD,
     head: NEWER,
     why: null,
+    cause: null,
   };
   expect(watchedWords(watched, revisions, label)).toEqual({
     tone: 'warn',
@@ -439,6 +441,16 @@ it('names who pushed which revision after the approval it watched, in one line a
     detail: undefined,
     action: 'turnOff',
   });
+  const hidden = { kind: 'hidden', login: 'tess-okafor' } as const;
+  expect(
+    watchedWords({ ...watched, kind: 'cantWatch', head: HEAD, cause: hidden }, undefined, label),
+  ).toEqual({
+    tone: 'warn',
+    title: 'Can’t watch auto-merge',
+    detail: explain(hidden),
+    action: 'panel',
+  });
+  expect(watchedWords({ ...watched, kind: 'cantWatch' }, undefined, label).detail).toBeUndefined();
   expect(pushedWords(revisions, NEWER, label, NOW)).toBe('mira-chen pushed r3 2 min ago');
   // A revision Lo has no label for is its commit's short ID.
   expect(pushedWords(undefined, 'c'.repeat(40), label, NOW)).toBe('Someone pushed ccccccc');
