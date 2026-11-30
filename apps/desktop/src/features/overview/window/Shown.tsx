@@ -59,7 +59,7 @@ import { DefinitionsLine, useOverviewTerms } from './Glossary.tsx';
 import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
-import { repoOf, useFolds } from './sections.ts';
+import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
 import { labelOf, staleAgainst } from './stale.ts';
@@ -513,7 +513,10 @@ export function Shown({
             <>
               <Byline tab={tab} commit={commit} described={header.commit} stack={stack} />
               {!stack && <StackNotice tab={tab} named={header.stack} />}
-              <DefinitionsLine definitions={definitions} />
+              <DefinitionsLine
+                definitions={definitions}
+                section={glossaryBlock(parsed.tree) !== undefined}
+              />
             </>
           }
           banner={

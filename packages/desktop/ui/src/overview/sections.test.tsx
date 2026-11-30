@@ -11,9 +11,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 
 import { sections as sectionCommands, testCommands, type Ran } from '../../test/commands.ts';
-import { cleanUp, click, render } from '../../test/dom.ts';
+import { cleanUp, click, render, rerender } from '../../test/dom.ts';
 import { holdRegistry } from '../commands/control.ts';
 import { Registry } from '../commands/registry.ts';
+import { sameGeneration } from '../markdown/index.ts';
 import {
   articleBlocks,
   blockNumber,
@@ -135,6 +136,61 @@ describe('an overview’s sections', () => {
     expect(page.textContent).not.toContain('It was run.');
     expect(page.textContent).toContain('Twice.');
     expect(article(page).lastElementChild?.matches('.lo-section')).toBe(false);
+  });
+
+  it('added after the footnotes are drawn before them, which stay as they are', () => {
+    const tree = parseArtifact(
+      [
+        `---\nformat: 1\npr: 4797\ncommit: ${'a'.repeat(40)}\n---\n`,
+        '## tl;dr\n\nIt waits.[^1]\n',
+        '## Testing\n\nIt was run.\n',
+        '[^1]: As [a queue](https://example.com) does.\n',
+      ].join('\n'),
+    ).tree;
+    const added: OverviewTree = {
+      ...tree,
+      blocks: [
+        ...tree.blocks,
+        {
+          kind: 'heading',
+          level: 2,
+          anchor: 'glossary',
+          children: [{ kind: 'text', value: 'Glossary' }],
+        },
+        { kind: 'glossary', terms: [] },
+      ],
+    };
+    sameGeneration(added, tree);
+    const notes = tree.blocks.length - 1;
+    const sections = sectionsOf(added.blocks);
+    expect(sections.map(({ name, from, to }) => [name, from, to])).toEqual([
+      ['tl;dr', 1, 2],
+      ['Testing', 3, notes],
+      ['Glossary', notes + 2, notes + 3],
+    ]);
+    expect(sectionAt(sections, notes)).toBeUndefined();
+
+    for (const draw of [
+      (made: OverviewTree) => <Folding tree={made} shut={[]} expanded={() => {}} />,
+      (made: OverviewTree) => <OverviewDocument tree={made} />,
+    ]) {
+      release = holdRegistry(
+        new Registry({ system: 'mac', commands: testCommands([], [sectionCommands]) }),
+      );
+      const page = render(draw(tree));
+      const note = page.querySelector<HTMLElement>('li')!;
+      const link = note.querySelector<HTMLElement>('a, [role="link"]')!;
+      act(() => link.focus());
+      rerender(page, draw(added));
+      expect(page.querySelector('li')).toBe(note);
+      expect(document.activeElement).toBe(link);
+      const heading = [...page.querySelectorAll('h2')].find(
+        ({ textContent }) => textContent === 'Glossary',
+      )!;
+      expect(heading.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      cleanUp();
+      release();
+    }
   });
 });
 

@@ -446,10 +446,17 @@ function openPull(repository: RepoName, number: number): void {
 /**
  * The line under the byline of an overview that suggests definitions, or whose pull request has
  * terms that wait for it: what it suggests and what waits, what it suggested and what joined once
- * merged, and "Go to glossary". It comes and goes as the repo's definitions change. A stack's
- * overview follows them as they are now, as an open pull request's does.
+ * merged, and "Go to glossary": the overview's Glossary section (`section`), or with none, as once
+ * its terms that waited have joined, the glossary's tab. It comes and goes as the repo's definitions
+ * change. A stack's overview follows them as they are now, as an open pull request's does.
  */
-export function DefinitionsLine({ definitions }: { definitions: Definitions | undefined }) {
+export function DefinitionsLine({
+  definitions,
+  section,
+}: {
+  definitions: Definitions | undefined;
+  section: boolean;
+}) {
   // Until GitHub has said what state the pull request is in, it's taken as open.
   const { subject } = definitions ?? {};
   const state = subject?.kind === 'stack' ? 'open' : (subject?.state ?? 'open');
@@ -458,7 +465,14 @@ export function DefinitionsLine({ definitions }: { definitions: Definitions | un
     <Collapse open={fact !== undefined}>
       {fact !== undefined && (
         <div className="pt-8">
-          <OverviewLine icon="book-a" action={{ command: GO_GLOSSARY }}>
+          <OverviewLine
+            icon="book-a"
+            action={
+              section
+                ? { command: GO_GLOSSARY }
+                : { command: SHOW_GLOSSARY, label: keys.commands.goGlossary.label }
+            }
+          >
             {fact}
           </OverviewLine>
         </div>
