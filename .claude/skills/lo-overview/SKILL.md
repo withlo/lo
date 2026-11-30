@@ -245,7 +245,7 @@ for, `<lock-clone>`, is `<clone>` when you were given it, else `<local>`; skip t
 step 13, only when you have neither. It holds for 30 minutes:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 start '<link>' --repo '<lock-clone>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 start '<link>' --repo '<lock-clone>')
 ```
 
 If it says it couldn't, go on, and say so when you report. From here on, whatever happens, step 13
@@ -259,7 +259,7 @@ Then, only when you were given `<caller>`, copy the transcript of the agent that
 `<work>/transcript.txt`, that agent's messages and the commands it ran, with their exit codes:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 transcript --out '<work>' --caller '<caller>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 transcript --out '<work>' --caller '<caller>')
 ```
 
 When that agent is a subagent, it copies the subagent's own transcript, never that of the session or
@@ -535,7 +535,7 @@ clone, such as an `.npmrc` or a `node_modules`, can change what it runs. Name yo
 `--repo`:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 check '<work>/overview' --pr '<n>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 check '<work>/overview' --pr '<n>' --repo '<work>/clone')
 ```
 
 The checker's version is pinned to the one that came with this skill, which takes the options these
@@ -551,7 +551,7 @@ as in step 2.
 Then commit the overview:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 commit '<work>/overview' --pr '<n>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 commit '<work>/overview' --pr '<n>' --repo '<work>/clone')
 ```
 
 It checks the overview again, then writes exactly what it checked as a commit in your clone, with
@@ -666,8 +666,8 @@ read it with `git -C '<work>/clone' cat-file blob '<top>:<path>'`. Follow what s
 say of a stack's overview. Read it again as in step 9, then check it and commit it as in step 10:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 check '<work>/stack' --stack '<stack>' --repo '<work>/clone')
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 commit '<work>/stack' --stack '<stack>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 check '<work>/stack' --stack '<stack>' --repo '<work>/clone')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 commit '<work>/stack' --stack '<stack>' --repo '<work>/clone')
 ```
 
 The second prints its commit's id, `<stack-id>`. Push it with step 11's rules, to the base
@@ -703,7 +703,7 @@ the pull request by `<link>`, or, when you stopped before step 2 found it, by `<
 link. Skip this only when you have no `<lock-clone>`, or neither of those:
 
 ```sh
-(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.15 done '<link>' --repo '<lock-clone>')
+(cd '<work>/tools' && npx --prefix '<work>/tools' --yes @withlo/overview@0.1.17 done '<link>' --repo '<lock-clone>')
 ```
 
 If it says it couldn't, say so when you report, and go on.

@@ -65,7 +65,7 @@ jobs:
         run: |
           tools=$(mktemp -d)
           cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@0.1.15 keep --pr "$PR"
+          npx --prefix "$tools" --yes @withlo/overview@0.1.17 keep --pr "$PR"
 
       - name: Update the repository's definitions
         if:
@@ -77,4 +77,4 @@ jobs:
         run: |
           tools=$(mktemp -d)
           cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@0.1.15 fold --pr "$PR"
+          npx --prefix "$tools" --yes @withlo/overview@0.1.17 fold --pr "$PR"
