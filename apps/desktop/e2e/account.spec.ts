@@ -374,7 +374,7 @@ test('the repo’s merge queue and its glossary say who they act as, and change 
     await show(page, /Glossary/);
     const body = page.locator('[data-lo-glossary-tab] [data-lo-page-body]');
     await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+r');
+      await page.keyboard.press('F5');
       await expect(body).toContainText('Can’t show the glossary', { timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await expect(page.locator('[data-lo-glossary-tab] header')).toContainText('rozed-dev/e2e');
