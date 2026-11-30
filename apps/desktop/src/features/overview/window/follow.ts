@@ -94,12 +94,6 @@ export function drawnIn(tab: string): DrawnOverview | undefined {
   return drawn.get(tab);
 }
 
-/** Whether the overview drawn in tab `tab` is seen: on screen, its blocks drawn. */
-export function seenIn(tab: string): boolean {
-  const scroller = drawn.get(tab)?.scroller();
-  return scroller !== undefined && scroller !== null && !scroller.classList.contains('is-drawing');
-}
-
 /** The number Lo gave the tree each tab's overview last showed, whose blocks history can reveal. */
 export const trees = tabState<number | undefined>(() => undefined);
 

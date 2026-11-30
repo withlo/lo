@@ -583,6 +583,24 @@ describe('overview.edit', () => {
     if (joined.kind !== 'edited') throw new Error(`It came to ${joined.kind}.`);
     expect(JSON.parse(joined.text).waiting).toBeUndefined();
     expect(JSON.parse(joined.text).terms.lease).toMatchObject({ definition: 'Hers.', from: 'lo' });
+    // Waiting still, where the store has another by then: over that, as it is, in the one edit, which
+    // drops what waited, the same as the store's or not.
+    const waiting = JSON.parse(added.text).waiting;
+    const both = { ...JSON.parse(joined.text), waiting };
+    const held = encoder.encode(JSON.stringify(both));
+    const now = { pull: 264, join: 'now' } as const;
+    const mine = { ...hers, definition: 'Mine.' };
+    const theirs = { definition: 'Hers.', aliases: both.terms.lease.aliases };
+    expect(makeEdit(lease({ bytes: held, base, edit: mine, waits: now }))).toMatchObject({
+      kind: 'changed',
+      term: { definition: 'Hers.', from: 'lo' },
+    });
+    for (const edit of [mine, hers]) {
+      const over = makeEdit(lease({ bytes: held, base: theirs, edit, waits: now }));
+      if (over.kind !== 'edited') throw new Error(`It came to ${over.kind}.`);
+      expect(JSON.parse(over.text).waiting).toBeUndefined();
+      expect(JSON.parse(over.text).terms.lease.definition).toBe(edit.definition);
+    }
   });
 
   it('says where the file holds the edit already', () => {

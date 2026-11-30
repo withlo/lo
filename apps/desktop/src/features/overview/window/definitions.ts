@@ -114,7 +114,8 @@ export function ignoredBy(keys: ReadonlySet<string>, names: TermNames): boolean 
  * - `marked`: the terms of its glossary it suggests another definition of, and those that wait, or
  *   didn't join, by name, and `rest`, the others, by name, as its Glossary section lists them;
  * - `suggests`: how many definitions it suggests;
- * - `waits`: how many terms wait for the pull request: once it has merged, those that didn't join;
+ * - `waits`: how many terms wait for the pull request to merge, and `late`, how many didn't join as
+ *   it did;
  * - `joined`: how many that waited joined the repository's definitions as it merged;
  * - `waiting`: the terms that wait for the pull request, or didn't join as it merged
  *   ({@link waitingFor});
@@ -130,6 +131,7 @@ export interface Definitions {
   rest: ShownTerm[];
   suggests: number;
   waits: number;
+  late: number;
   joined: number;
   waiting: readonly WaitingTerm[];
   terms: RepoTerms;
@@ -156,6 +158,14 @@ const NOTHING_WAITS: readonly WaitingTerm[] = [];
 /** Of each list of the terms that wait for a pull request, those that didn't join as it merged. */
 const late = new WeakMap<readonly WaitingTerm[], readonly WaitingTerm[]>();
 
+/**
+ * Whether what still waits in `terms` for the pull request `subject` is of, which has merged, didn't
+ * join them, as a read of them since says.
+ */
+export function isLate(terms: RepoTerms, subject: Pick<Subject, 'number' | 'state'>): boolean {
+  return terms.kind === 'read' && subject.state === 'merged' && terms.merged === subject.number;
+}
+
 /** Of `waiting`, the terms that wait in `terms`, those they don't hold as they're written. */
 function notJoined(terms: Terms, waiting: readonly WaitingTerm[]): readonly WaitingTerm[] {
   const kept = late.get(waiting);
@@ -170,9 +180,11 @@ function notJoined(terms: Terms, waiting: readonly WaitingTerm[]): readonly Wait
 }
 
 /**
- * The terms that wait for the pull request `subject` is of, of `terms`: while it's open, and once
- * it has merged, those that didn't join them as it did. None on one closed, or not known yet. The
- * same list for as long as the definitions are the same.
+ * The terms that wait for the pull request `subject` is of, of `terms`: while it's open; once it
+ * has merged, those it was open with, until a read of the definitions says which didn't join
+ * ({@link isLate}), and then those. None on one closed, or not known yet, or merged with definitions
+ * kept from before, which may have had them join since. The same list for as long as the definitions
+ * are the same.
  */
 export function waitingFor(
   terms: RepoTerms,
@@ -180,16 +192,16 @@ export function waitingFor(
 ): readonly WaitingTerm[] {
   const { number, state } = subject;
   if (terms.kind !== 'read' || state === undefined || state === 'closed') return NOTHING_WAITS;
+  if (state === 'merged' && terms.saved) return NOTHING_WAITS;
   const waiting = terms.terms.waiting.get(number) ?? NOTHING_WAITS;
-  return state === 'merged' ? notJoined(terms.terms, waiting) : waiting;
+  return isLate(terms, subject) ? notJoined(terms.terms, waiting) : waiting;
 }
 
 /**
  * The definitions an overview shows: its glossary's items, `glossary`, as its tree holds them, with
  * `entries`, the same as written, which the repository's definitions are compared with; the
- * repository's definitions, `terms`; what the overview is of, `subject`; the terms the reader
- * ignores, `ignored`, by the keys (`entryKey`) of the entries of the list that applies in its repo;
- * and those that wait for the pull request, `waits`, as the overview shows them.
+ * repository's definitions, `terms`; what the overview is of, `subject`; and the terms the reader
+ * ignores, `ignored`, by the keys (`entryKey`) of the entries of the list that applies in its repo.
  */
 export function definitionsOf(
   glossary: readonly Definition[],
@@ -197,10 +209,10 @@ export function definitionsOf(
   terms: RepoTerms,
   subject: Subject,
   ignored: ReadonlySet<string> = NONE,
-  waits: readonly WaitingTerm[] = waitingFor(terms, subject),
 ): Definitions {
   const store = terms.kind === 'read' ? terms.terms : undefined;
-  const merged = subject.state === 'merged';
+  const isSettled = isLate(terms, subject);
+  const waits = waitingFor(terms, subject);
   const written = new Map<string, GlossaryEntry>();
   for (const entry of entries) if (!written.has(entry.key)) written.set(entry.key, entry);
   const waitingBy = new Map<string, WaitingTerm>();
@@ -234,11 +246,11 @@ export function definitionsOf(
       ignored: ignoredBy(ignored, namesOf({ key, name, stored, waiting: held })),
     });
     // What people added from the pull request wins over the overview's own definition of it.
-    if (waiting && !stored) return of(merged ? 'late' : 'waiting', waiting.blocks, waiting);
+    if (waiting && !stored) return of(isSettled ? 'late' : 'waiting', waiting.blocks, waiting);
     if (stored) {
       // Added elsewhere meanwhile: as the pull request merges, it's only suggested, or nothing.
       if (waiting && !sameDefinition(waiting.definition, stored.definition)) {
-        return of(merged ? 'late' : 'suggestion', waiting.blocks, waiting);
+        return of(isSettled ? 'late' : 'suggestion', waiting.blocks, waiting);
       }
       return own && suggests(own, written.get(key), stored, subject)
         ? of('suggestion', own.children)
@@ -279,9 +291,8 @@ export function definitionsOf(
     marked,
     rest,
     suggests: counted(marked, 'suggestion'),
-    waits: merged
-      ? waits.length
-      : waits.filter((each) => store && !storedTerm(store, each.key)).length,
+    waits: isSettled ? 0 : waits.filter((each) => store && !storedTerm(store, each.key)).length,
+    late: isSettled ? waits.length : 0,
     joined: store && subject.kind === 'pull' ? joinedBy(store, subject) : 0,
     waiting: waits,
     terms,

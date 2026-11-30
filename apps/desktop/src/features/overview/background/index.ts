@@ -199,11 +199,34 @@ function editIn(store: Store, input: EditInput, edit: TermEdit): EditResult<Held
   switch (waits.join) {
     case 'merge':
       return editWaiting(store, waits.pull, key, base, edit);
-    case 'now':
-      return joinNow(store, waits.pull, key, base, edit);
+    case 'now': {
+      const made = joinNow(store, waits.pull, key, base, edit);
+      const over = made.kind === 'changed' || made.kind === 'same';
+      return (over ? overOwn(store, waits.pull, input, edit) : undefined) ?? made;
+    }
     default:
       throw new Error(`A term can’t join ${String(waits.join satisfies never)}.`);
   }
+}
+
+/**
+ * `edit` made of the store's own term that `input` names, where the same term waits for pull request
+ * `pull` too, and waits no more; or undefined where it doesn't, or the store's isn't as the edit
+ * started from it.
+ */
+function overOwn(
+  store: Store,
+  pull: number,
+  { key, base }: EditInput,
+  edit: TermEdit,
+): EditResult<HeldTerm> | undefined {
+  const waiting = store.waiting.get(pull)?.get(key);
+  if (!waiting || !store.terms.has(key)) return undefined;
+  const left = removeWaiting(store, pull, key, waiting);
+  if (left.kind !== 'deleted') return undefined;
+  const made = editTerm(left.store, key, base, edit);
+  if (made.kind === 'same') return { kind: 'edited', store: left.store };
+  return made.kind === 'changed' ? undefined : made;
 }
 
 /**

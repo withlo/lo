@@ -217,12 +217,16 @@ export type StoreFound = z.output<typeof storeFound>;
  *   says nothing of it;
  * - `push`: whether the tab's account may change them, which takes push access to the repository:
  *   null until main has asked GitHub, which it does as it reads a commit of them, and without an
- *   account.
+ *   account;
+ * - `merged`: the pull request the tab shows, by its number, once it has merged and GitHub has said
+ *   since what the ref holds, with time for the workflow that moves its terms that waited: what
+ *   still waits for it then didn't join.
  *
  * Main reads them as the tab's account: with a pull request's overview, while it has one to show,
  * in a turn after the overview's read, and for a glossary's tab, in a turn ahead of reads in the
  * background; every 5 minutes while the tab is on screen, and as it's shown if they weren't read in
- * the last 30 s.
+ * the last 30 s; and as its pull request is found merged, a minute later, and once the workflow has
+ * had its time.
  */
 export const storeState = z.strictObject({
   id: tabId,
@@ -233,6 +237,7 @@ export const storeState = z.strictObject({
   problem: problem.nullable(),
   readable: z.boolean().nullable(),
   push: z.boolean().nullable(),
+  merged: z.number().int().positive().optional(),
 });
 export type StoreState = z.output<typeof storeState>;
 
@@ -261,8 +266,9 @@ export type EditBase = z.output<typeof editBase>;
  * its definition and other forms as the edit has them.
  *
  * `waits` is for a term that waits for pull request `pull`, or is to: edited or added to wait for it
- * to `merge`; or one that waited as the edit started, to join the definitions `now`. Null for one of
- * the definitions' own, and one to add to them now.
+ * to `merge`; or one that waited as the edit started, to join the definitions `now`, where they have
+ * it by then, as `base` says, in place of theirs. Null for one of the definitions' own, and one to
+ * add to them now.
  */
 export const termEdit = z.strictObject({
   key: z.string().min(1).max(TERM_TEXT),

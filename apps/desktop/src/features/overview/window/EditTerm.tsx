@@ -207,9 +207,9 @@ function Notes({ id, notes }: { id: string; notes: readonly EditNote[] }) {
   if (notes.length === 0) return null;
   return (
     <ul id={id} aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
-      {notes.map(({ text }) => (
+      {notes.map(({ text, heard }) => (
         <li key={text} className="text-danger text-small">
-          {text}
+          {heard ? <span role="alert">{text}</span> : text}
         </li>
       ))}
     </ul>

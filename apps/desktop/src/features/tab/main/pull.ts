@@ -58,6 +58,7 @@ import {
   rateLimitedUntil,
   readPull,
   signedOutOf,
+  summaryMergedAt,
   withSummary,
   type Opened,
   type ReadAs,
@@ -161,6 +162,8 @@ export class PullTab {
   #poller: Poller | undefined;
   readonly #unsubscribe: (() => void)[] = [];
   #header: Header | undefined;
+  /** When it merged, as the last REST view of it said: its GraphQL details don't. */
+  #mergedAt: number | undefined;
   /**
    * The fork the head is in, `null` when it's in the repository itself, once a read that names it
    * has said: a poll's summary doesn't, so the header's guess from one isn't taken.
@@ -611,6 +614,7 @@ export class PullTab {
       ...(this.#acted.length === 0 ? {} : { acted: this.#acted }),
       head: this.#fork === undefined ? undefined : { fork: this.#forkName(), forked: this.#forked },
       state: this.#header?.state,
+      mergedAt: this.#mergedAt,
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
       latest: this.#started ? this.#latest : undefined,
@@ -833,6 +837,7 @@ export class PullTab {
       this.#keepHeader();
     }
     if (summary) {
+      this.#mergedAt = summaryMergedAt(summary);
       this.#saved ??= {
         head: summary.head.sha,
         base: { branch: summary.base.ref, sha: summary.base.sha },
@@ -906,6 +911,7 @@ export class PullTab {
       this.#anonymousOfflineSince = undefined;
       this.#learnRepository(RepoRef.parse(opened.toOpen.base.repo.full_name));
       this.#header = headerFromOpened(opened);
+      this.#mergedAt = summaryMergedAt(opened.summary);
       this.#learnFork(this.#header, isForked(opened));
       this.#stackSize = opened.toOpen.stack?.size;
       this.#savedAt = Date.now();
@@ -1075,6 +1081,7 @@ export class PullTab {
 
   #takeSummary(summary: PullSummary): void {
     this.#header = withSummary(this.#header, summary);
+    this.#mergedAt = summaryMergedAt(summary);
     this.#keepHeader();
     const base = { branch: summary.base.ref, sha: summary.base.sha };
     // Only once the tab is shown is the head on screen chosen, and the local copy fetched.

@@ -67,10 +67,11 @@ function withTerms(
   return [...blocks, heading, glossary];
 }
 
-/** `standing` with `waiting`, and them in its tree, once it shows ({@link withWaiting}). */
+/** `standing` with `waiting` in its tree once it shows ({@link withWaiting}). */
 export function withWaitingShown(standing: Standing, waiting: readonly WaitingTerm[]): Standing {
-  if (standing.kind !== 'shown' || waiting.length === 0) return standing;
+  if (standing.kind !== 'shown') return standing;
   const tree = withWaiting(standing.parsed.tree, waiting);
-  const { parsed } = standing;
-  return { ...standing, waiting, parsed: tree === parsed.tree ? parsed : { ...parsed, tree } };
+  return tree === standing.parsed.tree
+    ? standing
+    : { ...standing, parsed: { ...standing.parsed, tree } };
 }

@@ -200,7 +200,7 @@ describe('the copy an overview is', () => {
 });
 
 const line = (counts: Partial<LineCounts>, state: PullState) =>
-  definitionsLine({ suggests: 0, waits: 0, joined: 0, ...counts }, state);
+  definitionsLine({ suggests: 0, waits: 0, late: 0, joined: 0, ...counts }, state);
 
 describe('what the overview suggests and what waits for its pull request', () => {
   it('says both while it’s open, each alone where there’s one', () => {
@@ -217,10 +217,14 @@ describe('what the overview suggests and what waits for its pull request', () =>
       'Suggested 3 definitions · 2 terms joined at merge',
     );
     expect(line({ joined: 1 }, 'merged')).toBe('1 term joined at merge');
-    expect(line({ joined: 1, waits: 1 }, 'merged')).toBe(
+    expect(line({ joined: 1, late: 1 }, 'merged')).toBe(
       '1 term joined at merge · 1 term hasn’t joined yet',
     );
-    expect(line({ waits: 2 }, 'merged')).toBe('2 terms haven’t joined yet');
+    expect(line({ late: 2 }, 'merged')).toBe('2 terms haven’t joined yet');
+    // As just before it merged, until it's known whether it joined.
+    expect(line({ suggests: 1, waits: 1 }, 'merged')).toBe(
+      'Suggested 1 definition · 1 term joins at merge',
+    );
   });
 
   it('says nothing with neither, and closed without merging', () => {

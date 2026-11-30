@@ -167,6 +167,20 @@ function acting(login: string | undefined, state: PullState = 'open', reading = 
   said.pull = { ...view, header: { state } };
 }
 
+/**
+ * #80 merged, and the definitions read since say what waited for it, `key`'s term as well as the
+ * one they hold waiting, didn't join.
+ */
+function late(key?: string): void {
+  acting('ravi-k', 'merged');
+  const known = terms.get(TAB.id);
+  if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+  const held = known.terms.waiting.get(80) ?? [];
+  const more = held.slice(0, 1).map((each) => ({ ...each, key: key ?? '', term: key ?? '' }));
+  const waiting = new Map([[80, key === undefined ? held : more]]);
+  terms.set(TAB.id, { ...known, terms: { ...known.terms, waiting }, merged: 80 });
+}
+
 /** What main is asked, and answers each edit and check with. */
 let sent: TermEdit[];
 /** The account each edit named. */
@@ -828,7 +842,7 @@ describe('Add to glossary', () => {
 
   it('adds one that didn’t join as its pull request merged, now, as it waits or edited', async () => {
     const base = { definition: 'How long a bucket is held.', aliases: ['leases'] };
-    acting('ravi-k', 'merged');
+    late();
     expect(adds(TAB, 'leases')).toBe(true);
     openAdd(TAB, 'leases');
     await settle();
@@ -858,8 +872,8 @@ describe('Add to glossary', () => {
     expect(sentAs).toEqual(['ravi-k', 'ravi-k']);
   });
 
-  it('goes back to asking where one that didn’t join changed meanwhile, or joined', async () => {
-    acting('ravi-k', 'merged');
+  it('goes back to asking where one that didn’t join changed meanwhile, or joined, and leaves none waiting', async () => {
+    late();
     const theirs: TermNow = { ...THEIRS, term: 'lease', waits: true };
     answers.push({ kind: 'changed', term: theirs });
     openEdit(TAB, 'lease');
@@ -871,11 +885,31 @@ describe('Add to glossary', () => {
     expect(open().held).toBe('glossary');
     expect(wordsOf(open()).title).toBe('Edit term');
     await saveEdit();
-    expect(sent.map(({ waits }) => waits)).toEqual([
-      { pull: 80, join: 'now' },
-      { pull: 80, join: 'now' },
-      null,
+    // Over the glossary's by then, it's still in the one write, so it doesn't wait for ever.
+    const waits = { pull: 80, join: 'now' };
+    expect(sent.map((edit) => edit.waits)).toEqual([waits, waits, waits]);
+    expect(sent.at(-1)?.base).toEqual({ definition: THEIRS.definition, aliases: THEIRS.aliases });
+  });
+
+  it('edits the glossary’s term that one didn’t join as, which then waits no more', async () => {
+    late('bucket');
+    openEdit(TAB, 'bucket');
+    expect(open()).toMatchObject({ held: 'glossary', late: 80 });
+    expect(wordsOf(open()).title).toBe('Edit term');
+    expect(saveOff(open(), notes())).toBe('Nothing changed');
+    changeDefinition('Mine.');
+    await settle();
+    await saveEdit();
+    expect(sent.map(({ key, waits }) => ({ key, waits }))).toEqual([
+      { key: 'bucket', waits: { pull: 80, join: 'now' } },
     ]);
+  });
+
+  it('offers neither, once merged, until it’s known which didn’t join', () => {
+    acting('ravi-k', 'merged');
+    expect(editRefusal(TAB, 'leases')).toBe('');
+    expect(adds(TAB, 'leases')).toBe(false);
+    expect(waitsIn(TAB, 'leases')).toBe(false);
   });
 
   it('goes back to asking, as an edit of theirs, where someone added it meanwhile', async () => {
@@ -1037,7 +1071,7 @@ describe('why Edit term can’t open', () => {
     acting('rozed-bot', 'closed');
     expect(editRefusal(TAB, 'leases')).toBe('');
     // One that didn't join is added, and can't be deleted: main deletes none once it merged.
-    acting('rozed-bot', 'merged');
+    late();
     expect(editRefusal(TAB, 'leases')).toBe(true);
     expect(waitsIn(TAB, 'leases')).toBe(false);
     expect(waitingChangeable(TAB, 'leases')).toBe('');

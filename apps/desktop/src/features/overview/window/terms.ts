@@ -67,8 +67,9 @@ export type StoreFailure =
  * - `read`: read, as kept from an earlier read (`saved`) or as GitHub last said, at `checkedAt`;
  * - `unreadable`: they can't be used, and why: each overview shows its own definitions.
  *
- * `problem`, beside what's known, says why main's last read failed, as when Lo is offline, and
- * `readable`, whether they're the account's to read, as GitHub last answered it (`StoreState`).
+ * `problem`, beside what's known, says why main's last read failed, as when Lo is offline;
+ * `readable`, whether they're the account's to read, as GitHub last answered it; and `merged`, the
+ * merged pull request whose terms that wait in them didn't join (`StoreState`).
  */
 export type RepoTerms =
   | { kind: 'reading' }
@@ -81,6 +82,7 @@ export type RepoTerms =
       checkedAt: number | null;
       problem: Problem | null;
       readable: boolean | null;
+      merged?: number | undefined;
     }
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
 
@@ -239,6 +241,7 @@ function settle(state: StoreState): void {
             checkedAt: state.checkedAt,
             problem,
             readable: state.readable,
+            merged: state.merged,
           }
         : { kind: 'unreadable', repository, why: read.why },
     );

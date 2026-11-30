@@ -70,6 +70,11 @@ function read(...held: StoredTerm[]): RepoTerms {
   return readWith({}, ...held);
 }
 
+/** `known`, read long enough since pull request #264 merged to say what didn't join. */
+function late(known: RepoTerms): RepoTerms {
+  return known.kind === 'read' ? { ...known, merged: 264 } : known;
+}
+
 /** The repository's definitions, read, holding `held`, with what waits for each pull request. */
 function readWith(waiting: Record<number, WaitingTerm[]>, ...held: StoredTerm[]): RepoTerms {
   const terms: Terms = {
@@ -339,9 +344,24 @@ describe('what waits for the pull request', () => {
     }
   });
 
+  it('waits as it did once it merges, until a read since says which didn’t join, and for nothing kept from before', () => {
+    const terms = readWith({ 264: [bucket] });
+    const other: RepoTerms = terms.kind === 'read' ? { ...terms, merged: 265 } : terms;
+    for (const known of [terms, other]) {
+      const definitions = shown(parsed, known, MERGED);
+      expect(definitions.of('token pool')?.kind).toBe('waiting');
+      expect([definitions.waits, definitions.late]).toEqual([1, 0]);
+      expect(definitions.waiting).toBe(waitingFor(known, OPEN));
+    }
+    const kept: RepoTerms = terms.kind === 'read' ? { ...terms, saved: true, merged: 264 } : terms;
+    const saved = shown(parsed, kept, MERGED);
+    expect(saved.of('bucket')?.kind).toBe('own');
+    expect([saved.waits, saved.late, saved.waiting]).toEqual([0, 0, []]);
+  });
+
   it('shows what didn’t join as it merged, first in the list, by any of its names, and counts it', () => {
     const list = overviewOf('- **Bucket**: The tokens a tenant holds.', '- **Alpha**: A.');
-    const terms = readWith({ 264: [bucket], 265: [waits('Lease', 'How long.')] });
+    const terms = late(readWith({ 264: [bucket], 265: [waits('Lease', 'How long.')] }));
     for (const subject of [MERGED, { ...STACK, state: 'merged' as const }]) {
       const definitions = shown(list, terms, subject);
       expect(definitions.of('token pool')).toMatchObject({
@@ -353,7 +373,8 @@ describe('what waits for the pull request', () => {
       expect(definitions.marked.map(({ name }) => name)).toEqual(['Bucket']);
       expect(addsTerm(definitions.of('bucket')!)).toBe(true);
       expect(definitions.of('lease')).toBeUndefined();
-      expect([definitions.waits, definitions.waiting]).toEqual([1, [bucket]]);
+      expect([definitions.waits, definitions.late]).toEqual([0, 1]);
+      expect(definitions.waiting).toEqual([bucket]);
     }
   });
 
@@ -361,7 +382,7 @@ describe('what waits for the pull request', () => {
     const own = overviewOf('- **Bucket** (changed): The tokens a tenant holds.');
     const lease = waits('Lease', 'How long.');
     const held = [stored('Bucket', 'The tokens.'), stored('Lease', 'How  long.')];
-    const terms = readWith({ 264: [bucket, lease] }, ...held);
+    const terms = late(readWith({ 264: [bucket, lease] }, ...held));
     const definitions = shown(own, terms, MERGED);
     expect(definitions.of('bucket')).toMatchObject({
       kind: 'late',
@@ -371,10 +392,10 @@ describe('what waits for the pull request', () => {
     // The glossary has it: there's nothing to add.
     expect(addsTerm(definitions.of('bucket')!)).toBe(false);
     expect(definitions.of('lease')?.kind).toBe('glossary');
-    expect([definitions.waits, definitions.suggests]).toEqual([1, 0]);
+    expect([definitions.waits, definitions.late, definitions.suggests]).toEqual([0, 1, 0]);
     // The same list for the same definitions, and theirs where it's all of it.
     expect(waitingFor(terms, MERGED)).toBe(definitions.waiting);
-    const alone = readWith({ 264: [bucket] });
+    const alone = late(readWith({ 264: [bucket] }));
     expect(waitingFor(alone, MERGED)).toBe(waitingFor(alone, OPEN));
   });
 

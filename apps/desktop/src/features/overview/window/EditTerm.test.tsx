@@ -411,6 +411,9 @@ test('Add to glossary starts in its term, and Add pressed while it’s dimmed ma
   // Each says so under it, until it holds something.
   expect(notes()).toEqual(['Enter a term', 'Enter a definition']);
   expect(described(term)).toBe(notes()[0]);
+  // Read out, as focus may be in the field already.
+  const alerts = [...(dialog()?.querySelectorAll('[role="alert"]') ?? [])];
+  expect(alerts.map(({ textContent }) => textContent)).toEqual(notes());
   expect(described(field())).toContain(notes()[1]);
   act(() => changeName('Buckets'));
   await landed();

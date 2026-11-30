@@ -197,31 +197,33 @@ export function copyLabel(copy: Copy): string {
 export interface LineCounts {
   readonly suggests: number;
   readonly waits: number;
+  readonly late: number;
   readonly joined: number;
 }
 
 /**
  * The line at the top of an overview: what it suggests, and what waits for its pull request, in
  * state `state`, to merge: "Suggests 3 definitions · 1 term joins at merge"; once it's merged, as
- * done, and what still waits: "Suggested 3 definitions · 2 terms joined at merge". None with
- * neither, and on one closed without merging, which suggests nothing and for which nothing waits.
+ * done, what waits until Lo knows whether it joined, and what didn't: "Suggested 3 definitions · 2
+ * terms joined at merge". None with none of them, and on one closed without merging, which suggests
+ * nothing and for which nothing waits.
  */
 export function definitionsLine(counts: LineCounts, state: PullState): string | undefined {
-  const { suggests, waits, joined } = counts;
+  const { suggests, waits, late, joined } = counts;
   const facts: string[] = [];
+  const waiting = `${counted(waits, 'term')} ${waits === 1 ? 'joins' : 'join'} at merge`;
   switch (state) {
     case 'open':
     case 'draft':
       if (suggests > 0) facts.push(`Suggests ${counted(suggests, 'definition')}`);
-      if (waits > 0) {
-        facts.push(`${counted(waits, 'term')} ${waits === 1 ? 'joins' : 'join'} at merge`);
-      }
+      if (waits > 0) facts.push(waiting);
       break;
     case 'merged':
       if (suggests > 0) facts.push(`Suggested ${counted(suggests, 'definition')}`);
       if (joined > 0) facts.push(`${counted(joined, 'term')} joined at merge`);
-      if (waits > 0) {
-        facts.push(`${counted(waits, 'term')} ${waits === 1 ? 'hasn’t' : 'haven’t'} joined yet`);
+      if (waits > 0) facts.push(waiting);
+      if (late > 0) {
+        facts.push(`${counted(late, 'term')} ${late === 1 ? 'hasn’t' : 'haven’t'} joined yet`);
       }
       break;
     case 'closed':

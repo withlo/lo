@@ -265,21 +265,21 @@ and the whole-file view.
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
   never one larger than the store may be. It reads them for a tab with an overview to show, in a
   turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
-  weren't read in the last 30 s, and every 5 minutes while it's on screen. A glossary's tab, which
-  shows nothing else, reads its repo's as its account in a turn of their own, ahead of reads in the
-  background: as it's shown, if they weren't read in the last 30 s, then every 5 minutes, checked
-  every 30 s, while it's in front and Lo is. While a check fails because GitHub gave no answer,
-  returned an error of its own or reached its rate limit, the tab keeps the terms GitHub gave the
-  account. Refused, as signed out or unable to see the repo, it says why in their place until a
-  check goes through, whatever the next failure is, after a restart too. Terms kept from before Lo
-  started, or before the repo's account was switched, are listed only where GitHub gave them to the
-  account itself and hasn't refused it since: until its first check, and offline. What another
-  account read, or changed, is never listed to one GitHub hasn't given it to. One read serves every
-  tab of the repo that acts as the same account, and a read that began before a change Lo wrote
-  never puts back what that change replaced. What's read is kept for 30 days after its last read, up
-  to 16 MiB of files in all. With them, or where the repo has none yet, Lo asks once whether the
-  account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a
-  term needs.
+  weren't read in the last 30 s, and every 5 minutes while it's on screen, and as it's found merged
+  (section 8). A glossary's tab, which shows nothing else, reads its repo's as its account in a turn
+  of their own, ahead of reads in the background: as it's shown, if they weren't read in the last 30
+  s, then every 5 minutes, checked every 30 s, while it's in front and Lo is. While a check fails
+  because GitHub gave no answer, returned an error of its own or reached its rate limit, the tab
+  keeps the terms GitHub gave the account. Refused, as signed out or unable to see the repo, it says
+  why in their place until a check goes through, whatever the next failure is, after a restart too.
+  Terms kept from before Lo started, or before the repo's account was switched, are listed only
+  where GitHub gave them to the account itself and hasn't refused it since: until its first check,
+  and offline. What another account read, or changed, is never listed to one GitHub hasn't given it
+  to. One read serves every tab of the repo that acts as the same account, and a read that began
+  before a change Lo wrote never puts back what that change replaced. What's read is kept for 30
+  days after its last read, up to 16 MiB of files in all. With them, or where the repo has none yet,
+  Lo asks once whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or
+  `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the
@@ -657,9 +657,12 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 - **Terms that didn't join.** Where the workflow didn't move them as the PR merged, a merged PR
   still shows those that waited, under the tag "Not joined yet", and the line at the overview's top
   counts them. Whoever can push adds one now ("Add to glossary…"), as it is or edited. Where the
-  repo has the term by then, with another definition, that shows under it, and it's edited; with the
-  same one, there's nothing left to join. Those that come while the overview is on screen wait for
-  the reader's next key, click or scroll, so nothing on it moves by itself.
+  repo has the term by then, with another definition, that shows under it, and it's edited there;
+  with the same one, there's nothing left to join. Either way, the edit that settles it drops what
+  waited. Lo says one didn't join only from a read of the definitions with time for the workflow
+  since the merge: it reads them as it finds the PR merged, a minute later and 5 minutes later, or
+  once for one that merged over an hour before. Until then they read as they did as it merged, and
+  can't be changed; kept from before, as offline, they don't show.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or

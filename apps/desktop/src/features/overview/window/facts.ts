@@ -7,7 +7,6 @@ import type { Finding, Header, ParsedArtifact, Sizes } from '@lo/artifact';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { PullView } from '../../tab/contract.ts';
 import type { OverviewCommit, OverviewState, Problem } from '../contract.ts';
-import type { WaitingTerm } from '../jobs.ts';
 import type { CheckedOverview } from './checking.ts';
 import type { PromptKind } from './prompts.ts';
 
@@ -45,11 +44,6 @@ export type Standing =
       header: Header;
       parsed: ParsedArtifact;
       result: Checked;
-      /**
-       * The terms that wait for the pull request on screen, or didn't join as it merged, as it shows
-       * them: none but where it shows some (`withWaitingShown`).
-       */
-      waiting?: readonly WaitingTerm[] | undefined;
     };
 
 /**
