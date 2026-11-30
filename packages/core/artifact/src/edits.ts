@@ -2,8 +2,8 @@
  * Changes to the repository's definitions, the store, each made as a new store: a term added, a
  * term's definition replaced, with the one it had kept first among its changes, a change suggested
  * for a term, the terms waiting for a pull request added or dropped, and a person's edit of a term
- * in Lo, the store's own or one waiting, or their adding or deleting it. And the store written as
- * `terms.json`, as {@link parseStore} reads it back. Nothing changes a store in place.
+ * in Lo, or their deleting it. And the store written as `terms.json`, as {@link parseStore} reads it
+ * back. Nothing changes a store in place.
  */
 
 import { utf8Length } from './source.ts';

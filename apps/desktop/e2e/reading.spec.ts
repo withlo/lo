@@ -1451,6 +1451,7 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
     // Chosen by key, its block takes focus, with its ring.
     await credit.focus();
     await page.keyboard.press('Shift+F10');
+    await expect(here).toBeVisible();
     // The last two of its rows.
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowUp');
@@ -1627,7 +1628,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(term).toHaveAttribute('aria-expanded', 'false');
   });
 
-  await test.step('a term of the overview’s own says so expanded, and its menu has nothing of the glossary’s', async () => {
+  await test.step('a term of the overview’s own says so expanded, and its menu adds it to the glossary, with nothing else of it', async () => {
     const bucket = row('Bucket');
     await bucket.locator('.lo-term-row__term').click();
     await expect(bucket.locator('.lo-term-row__definition')).toContainText(
@@ -1636,11 +1637,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(bucket.locator('[role="group"]')).toHaveCount(0);
     await bucket.locator('.lo-term-row__term').click();
     await tldr.locator('.lo-term', { hasText: 'bucket' }).click({ button: 'right' });
-    await expect(menu.getByRole('menuitem', { name: /^Edit term…/ })).toContainText(
-      'Not in the glossary',
-    );
-    await expect(menu.getByRole('menuitem', { name: /^Show history/ })).toHaveCount(0);
-    await expect(menu.getByRole('menuitem', { name: /^Show in glossary/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem')).toHaveText([/^Add to glossary…/]);
     await page.keyboard.press('Escape');
   });
 
@@ -1656,7 +1653,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(tldr).toBeFocused();
   });
 
-  await test.step('the card’s History and its suggestion’s link go there too; a term not in the glossary has no foot', async () => {
+  await test.step('the card’s History and its suggestion’s link go there too; a term not in the glossary has only what adds it', async () => {
     await term.click();
     await expect(term).toHaveAttribute('aria-expanded', 'false');
     await intoTldr();
@@ -1666,7 +1663,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await tldr.locator('.lo-term', { hasText: 'bucket' }).hover();
     await expect(card).toContainText('the credits a tenant has to spend.');
     await expect(card).toContainText('Defined in this overview');
-    await expect(card.locator('.lo-hovercard__foot')).toBeHidden();
+    await expect(card.locator('.lo-hovercard__foot')).toHaveText('Add to glossary…');
     await page.mouse.move(0, 0);
     await expect(card).toHaveCount(0);
     await tldr.locator('.lo-term', { hasText: 'tenant' }).hover();
