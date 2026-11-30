@@ -1,7 +1,7 @@
 ---
 format: 1
 pr: 389
-commit: 8e59e9bdc35a7dbb401083da9b559323bdd31da6
+commit: 9c0c733911717f0721a21f5270482f371955e751
 ---
 
 ## tl;dr
@@ -34,7 +34,7 @@ not stay. The tab asks through `Choosing` and knows nothing about overviews:
 
 The overview answers from `openings`, its record of how each tab opened:
 
-:::code apps/desktop/src/features/overview/window/opening.ts#L57-L66
+:::code apps/desktop/src/features/overview/window/opening.ts#L61-L70
 :::
 
 A run of a stack's layers shown as one diff has no overview to wait for, so it's never choosing.
@@ -44,19 +44,20 @@ A run of a stack's layers shown as one diff has no overview to wait for, so it's
 The tab notes in `opening` what it opens on as it first renders, and asks that view's `choosing` in
 the same render. So the switch never draws a thumb on Overview that it then takes away.
 :::
-:::step apps/desktop/src/features/tab/window/ViewSwitch.tsx#L46-L56
+:::step apps/desktop/src/features/tab/window/ViewSwitch.tsx#L48-L53
 `inSwitch` leaves out the view that's `choosing`, so no segment is chosen. With the
-[code beside](<term:code beside>), the diff is on screen too, and its segment is the one chosen.
+[code beside](<term:code beside>), the diff is on screen too once it has something to draw, and its
+segment is the one chosen.
 :::
-:::step apps/desktop/src/features/overview/window/Overview.tsx#L425-L434
+:::step apps/desktop/src/features/overview/window/Overview.tsx#L428-L437
 The overview's view draws `MiddlePlaceholder`. It used to pass it an `OverviewSkeleton`, which is
 what showed before Lo knew.
 :::
-:::step apps/desktop/src/features/overview/window/Overview.tsx#L87-L116
+:::step apps/desktop/src/features/overview/window/Overview.tsx#L87-L119
 Once Lo knows there's none to show, or the bound has passed, `decided` is `timeline`. `showInstead`
 puts the timeline in the overview's place, and `handing` is set.
 :::
-:::step apps/desktop/src/features/overview/window/Overview.tsx#L118-L131
+:::step apps/desktop/src/features/overview/window/Overview.tsx#L121-L133
 Until the overview's view is off the screen, it goes on drawing the wait, and `choosing.now()` is
 still true because `handing` is. Then `handing` is cleared.
 :::
@@ -75,6 +76,22 @@ still being chosen:
 at the bound. A click on the segment also
 [gives the view focus](code:apps/desktop/src/features/tab/window/ViewSwitch.tsx#L82-L88).
 
+### Back to an overview picked during the wait
+
+`⌃o` goes back to a place in the tab's history. When that place is the overview itself,
+`overviewPlace()` sends it to the timeline if the tab went there by itself and never showed the
+overview. A reader who picked Overview during the wait did see it, as "Fetching overview…" for
+example, even if none came. So `stay` also sets `picked`, and the place is then the overview:
+
+:::code apps/desktop/src/features/overview/window/opening.ts#L72-L80
+:::
+
+A reader who shows the diff during the wait and then the overview gets `picked` too, from
+[an effect in `useOpening`](code:apps/desktop/src/features/overview/window/Overview.tsx#L96-L105).
+`on` still becomes `timeline` in both cases, so Lo still
+[offers](code:apps/desktop/src/features/overview/window/opening.ts#L82-L88) an overview that comes
+later. The author's agent says that's why it didn't record `on: 'overview'` instead.
+
 ### Checks in the menu and the palette
 
 A view's command isn't
@@ -90,24 +107,19 @@ either changes.
 [one counts](code:packages/desktop/ui/src/SegmentedControl.tsx#L131-L133): it's `aria-current`, and
 a click on it calls `onChange`. So with the code beside, a click on Diff during the wait gives the
 diff focus, though it's the only segment chosen. One on Overview beside a whole file, which did
-nothing before, gives the overview focus. Only [`ViewSwitch`](code:apps/desktop/src/features/tab/window/ViewSwitch.tsx#L81) passes
-`current`.
+nothing before, gives the overview focus. Only
+[`ViewSwitch`](code:apps/desktop/src/features/tab/window/ViewSwitch.tsx#L81) passes `current`.
 
 ## Where to look
 
-- **The new menu check fails on Linux.** CI's `app (3)` failed at
-  [this line](code:apps/desktop/e2e/reading.spec.ts#L751) on both tries. Off macOS,
-  [`barItem()`](code:apps/desktop/e2e/app.ts#L90-L120) waits on a count that
-  [`keepMenus()`](code:apps/desktop/e2e/app.ts#L79-L88) sets up. This test doesn't call
-  `keepMenus()`, so the wait times out. The other tests that call `barItem()` on Linux call it
-  first.
-- **What `openings` records after a pick.** A reader picks Overview during the wait, and there turns
-  out to be none to show, or the bound passes. `hands` is false, but
-  [the effect](code:apps/desktop/src/features/overview/window/Overview.tsx#L104-L116) still sets
-  `on: 'timeline'`, though the tab never went there.
-  [`overviewPlace()`](code:apps/desktop/src/features/overview/window/opening.ts#L74-L76) reads that
-  `on`, so `⌃o` back to the overview's place shows the timeline until an overview has been seen.
-  This comes from reading the code. It wasn't run, and no test covers it.
+- **The design doc and the code beside.** [`docs/design.md`](code:docs/design.md#L642-L643) says no
+  view is chosen in the header during the wait unless the reader chooses one. With the code beside,
+  Diff is chosen while the overview's half waits, as the description says.
+- **`picked` covers only a pick during the wait.** After the tab has gone to the timeline by itself,
+  a reader can pick Overview, find there's none, and go on to the diff. `⌃o` back to the overview's
+  place then shows the timeline, as it did before, because
+  [`seen`](code:apps/desktop/src/features/overview/window/Overview.tsx#L257-L262) and `picked` are
+  both false. This comes from reading the code. It wasn't run, and no test covers it.
 - **`showMiddle()` now counts as the reader's pick.** The callers read for this overview all act on
   a key or a click. One that showed the overview by itself would keep the tab from going to the
   timeline.
@@ -116,44 +128,57 @@ nothing before, gives the overview focus. Only [`ViewSwitch`](code:apps/desktop/
   [`isChoosing()`](code:apps/desktop/src/features/tab/window/shared.ts#L228-L230) and
   [`PullRequestTab`](code:apps/desktop/src/features/tab/window/PullRequestTab.tsx#L216-L217) check
   `openedOn` first. Any new caller has to as well.
+- **Keys during the wait.** `` ` `` goes to Diff, since it steps from the overview's place though no
+  segment is chosen. The author's agent kept that on purpose. With focus in the switch and no
+  segment chosen, [`←` and `→` both choose the first](code:packages/desktop/ui/src/SegmentedControl.tsx#L174-L184),
+  Overview, so the tab stays there. Before, `→` went to Diff. That comes from reading the code, and
+  no test covers it.
 - **An answer just after 300 ms shows the mark briefly.** The author's agent leaves open whether to
   hold the mark back longer here.
-- **`` ` `` during the wait goes to Diff.** It steps from the overview's place, as before, though no
-  segment is chosen. The author's agent kept that on purpose.
 
 ## How it was checked
 
 Nothing was run for this overview.
 
-- **Checks on this commit:** `check`, which lints, type-checks, tests and builds, passes, as do
-  `app (1)`, `app (2)` and `app (4)`, the app's tests on Linux, and the short checks. `app (3)` fails
-  on one test, [`reading.spec.ts:732`](code:apps/desktop/e2e/reading.spec.ts#L732-L762), at the new
-  check that the app menu ticks Overview. It failed on both tries. The other 68 tests in that job
-  passed. `ci-ok` fails with it.
-- **The author's agent says** the checks in `AGENTS.md`'s "Before you push" pass on this commit, and
-  `reading.spec.ts` passes on macOS. It says two of that file's tests fail with the change's source
-  reverted: they find Overview's segment chosen, and its skeleton. The new check that the app menu
-  ticks Overview wasn't run that way.
-- **On an earlier version only:** the author's agent says `pull.spec.ts` passed, and that it watched
-  tabs open frame by frame in dark and light. Both were before the app menu followed the views on
-  screen.
-- **One failure:** the author's agent and the description say `tabs.spec.ts` passes but for a
-  macOS-only test, whose list of menu items lacks Refresh. CI skips it. It wasn't run without the
-  change.
+- **Checks on this commit:** all pass: `check`, which lints, type-checks, tests and builds,
+  `app (1)` to `app (4)`, the app's tests on Linux, and the short checks.
+- **The first commit's failure:** `app (3)` failed there on a new check that the app menu ticks
+  Overview. This commit removes that check. The author's agent says it passed on macOS even without
+  the menu change, since focus moving into the overview refreshes the menu anyway.
+  [PullRequestTab.test.tsx](code:apps/desktop/src/features/tab/window/PullRequestTab.test.tsx#L67-L102)
+  checks instead that the menu is told.
+  [One test in the app](code:apps/desktop/e2e/reading.spec.ts#L956-L964) still checks the tick, after
+  overviews are turned off and on again.
+- **The author's agent says** the checks in `AGENTS.md`'s "Before you push" pass, but for lint, which
+  asked for one function in the new unit test to move. With it moved, it says `desktop:lint`,
+  `desktop:typecheck`, `pnpm format:check` and the overview's and the tab's unit tests pass. It
+  says `reading.spec.ts` and `pull.spec.ts` passed on macOS before that move.
+- **What fails without the change,** it says: two tests in `reading.spec.ts` with the first commit's
+  source reverted, and the new unit tests without the part each is about.
+- **In the app,** it says it picked Overview at about 400 ms, with no overview and an answer after
+  1.8 s, opened a file, and pressed `⌃o`. The tab went back to Overview.
+- **On an earlier version only:** it says it watched tabs open frame by frame in dark and light,
+  before the app menu followed the views on screen. `tabs.spec.ts` passed but for a macOS-only test,
+  whose list of menu items lacks Refresh. CI skips it, and it wasn't run without the change.
 - **Not checked** by the author's agent, it says: a live GitHub, Linux, and a screen reader.
 
 The tests the pull request adds or changes:
 
+- [PullRequestTab.test.tsx](code:apps/desktop/src/features/tab/window/PullRequestTab.test.tsx) is
+  new: in the whole tab, no segment is chosen and the command isn't checked until the tab has
+  chosen.
 - [ViewSwitch.test.tsx](code:apps/desktop/src/features/tab/window/ViewSwitch.test.tsx) is new: the
   segment isn't chosen, and a click on it has the tab stay.
 - [shared.test.tsx](code:apps/desktop/src/features/tab/window/shared.test.tsx#L278-L304) has the
   command unchecked until the tab has chosen.
 - [Overview.test.tsx](code:apps/desktop/src/features/overview/window/Overview.test.tsx#L382-L406)
   has the wait without a skeleton, then
-  [a pick during the wait](code:apps/desktop/src/features/overview/window/Overview.test.tsx#L561-L576).
+  [a pick during the wait](code:apps/desktop/src/features/overview/window/Overview.test.tsx#L561-L579).
+- [opening.test.ts](code:apps/desktop/src/features/overview/window/opening.test.ts#L71-L73) has
+  history's place after a pick during the wait.
 - [SegmentedControl.test.tsx](code:packages/desktop/ui/src/SegmentedControl.test.tsx#L106-L110) has
   the click on the one segment in `current`.
-- [reading.spec.ts](code:apps/desktop/e2e/reading.spec.ts#L2587-L2613) looks at each frame until the
+- [reading.spec.ts](code:apps/desktop/e2e/reading.spec.ts#L2585-L2611) looks at each frame until the
   timeline is on screen, now for the overview's skeleton and a chosen segment too.
 
 ## Glossary
