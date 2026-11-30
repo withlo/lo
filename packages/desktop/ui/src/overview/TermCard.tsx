@@ -30,7 +30,10 @@ export interface TermHint {
 export interface TermCardProps extends Omit<ComponentPropsWithRef<'div'>, 'children' | 'title'> {
   /** The term, as its definition names it: "bucket". */
   term: string;
-  /** Its tag in the head: Suggestion or Joins at merge. Its suggestions are a link, not a tag. */
+  /**
+   * Its tag in the head: Suggestion, Joins at merge or Not joined yet. Its suggestions are a link,
+   * not a tag.
+   */
   marks?: Omit<TermMarks, 'suggestions'> | undefined;
   /**
    * Its definition: the store's whole, or an overview's own first paragraph, as the caller draws
@@ -40,7 +43,7 @@ export interface TermCardProps extends Omit<ComponentPropsWithRef<'div'>, 'child
   definition?: ReactNode;
   /** There's more of an overview's own definition than the card shows: "More in the glossary." */
   more?: boolean | undefined;
-  /** On a Suggestion, the glossary's own definition, under the "In the glossary" tag. */
+  /** On a Suggestion, or one not joined, the glossary's own, under the "In the glossary" tag. */
   stored?: ReactNode;
   /** Who the definition is by, which the card draws as a `TermByline` that takes no focus. */
   byline?: TermBylineShown | undefined;

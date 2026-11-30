@@ -56,7 +56,7 @@ export function useOffline(tab: string): boolean {
 
 /**
  * What the overview tab `tab`'s Overview shows is now, its own or its stack's, with the terms that
- * wait for the pull request on screen in its Glossary section.
+ * wait for the pull request on screen, or didn't join as it merged, in its Glossary section.
  */
 export function useShownStanding(tab: PullTab, showing: Showing): Standing {
   const own = useStanding(tab.id);
@@ -66,7 +66,7 @@ export function useShownStanding(tab: PullTab, showing: Showing): Standing {
   const state = usePull(tab.id)?.header?.state;
   const number = layerOf(tab);
   return useMemo(
-    () => withWaitingShown(standing, waitingFor(read, { kind: 'pull', number, state })),
+    () => withWaitingShown(standing, waitingFor(read, { number, state })),
     [standing, read, number, state],
   );
 }

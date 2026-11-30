@@ -64,11 +64,14 @@ export interface TermEarlier {
 
 /** What a term's row holds expanded. */
 export interface TermDetails {
-  /** What's said first, of a term that waits: "Joins the glossary when #264 merges". */
+  /**
+   * What's said first, of a term that waits: "Joins the glossary when #264 merges"; or of one that
+   * didn't join: "Didn’t join the glossary when #264 merged".
+   */
   note?: ReactNode;
   /** Who its definition is by: a `TermByline`. */
   byline?: ReactNode;
-  /** "Add to glossary…": the command that adds a term only its overview defines. */
+  /** "Add to glossary…": the command that adds a term only its overview defines, or didn't join. */
   add?: Pick<TermHint, 'command' | 'target'> | undefined;
   /** The other names it goes by: "Also written as buckets, token bucket". */
   aliases?: readonly string[] | undefined;
@@ -83,11 +86,11 @@ export interface TermDetails {
 export interface TermRowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'title'> {
   /** The term, as its definition names it: "bucket". */
   term: string;
-  /** Its tags, under it: Suggestion or Joins at merge, and its suggestions. */
+  /** Its tags, under it: Suggestion, Joins at merge or Not joined yet, and its suggestions. */
   marks?: TermMarks | undefined;
   /** Its definition, as the caller draws it: an overview's own may be several blocks. */
   definition: ReactNode;
-  /** On a Suggestion, the glossary's own definition, under the "In the glossary" tag. */
+  /** On a Suggestion, or one not joined, the glossary's own, under the "In the glossary" tag. */
   stored?: ReactNode;
   /** It has a menu, which its `⋯` opens under itself, as a right-click on the row does. */
   menu?: boolean | undefined;
@@ -366,7 +369,7 @@ function Details({
 }
 
 /**
- * "Add to glossary…", on a term only its overview defines. As it goes, the term added, focus on it
+ * "Add to glossary…", on a term the glossary doesn't have. As it goes, the term added, focus on it
  * goes to the term, not to the page.
  */
 function Add({ add }: { add: Pick<TermHint, 'command' | 'target'> }) {

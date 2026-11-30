@@ -283,7 +283,11 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
     definitions.set(id, store);
   }
   // A fork's pull request reads its base repository's.
-  store.update(info.acting, new RepoRef(info.repository.owner, info.repository.name));
+  store.update(
+    info.acting,
+    new RepoRef(info.repository.owner, info.repository.name),
+    info.state === 'merged' ? { number: info.number, at: info.mergedAt } : undefined,
+  );
   let tab = followed.get(id);
   if (!tab) {
     const { blobs, saved } = keptIn(context);

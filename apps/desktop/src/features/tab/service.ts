@@ -44,6 +44,8 @@ export interface PullTabInfo {
     | undefined;
   /** Whether the pull request is open, a draft, merged or closed, once GitHub has said. */
   readonly state: PullState | undefined;
+  /** When it merged, by GitHub's clock, once GitHub's REST view of it has said. */
+  readonly mergedAt?: number | undefined;
   /**
    * How many layers the GitHub stack it's in has, as GitHub answered when it opened: none for one
    * in no GitHub stack, and until GitHub has answered since the tab opened.

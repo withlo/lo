@@ -44,6 +44,12 @@ export function summaryState(summary: PullSummary): PullState {
   return summary.draft ? 'draft' : 'open';
 }
 
+/** When a pull request merged, as its REST summary says it, if it did. */
+export function summaryMergedAt(summary: PullSummary): number | undefined {
+  const at = Date.parse(summary.merged_at ?? '');
+  return Number.isNaN(at) ? undefined : at;
+}
+
 /** A pull request's state, as its GraphQL details say it. */
 export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
   switch (details.state) {

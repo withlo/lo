@@ -19,6 +19,7 @@ import {
   rateLimitedUntil,
   readPull,
   signedOutOf,
+  summaryMergedAt,
   summaryState,
   withSummary,
 } from './reads.ts';
@@ -98,6 +99,10 @@ describe('a pull request’s state', () => {
     expect(summaryState(summary())).toBe('open');
     expect(summaryState(summary({ draft: true }))).toBe('draft');
     expect(summaryState(summary({ state: 'closed' }))).toBe('closed');
+    const at = '2026-11-11T11:00:00Z';
+    expect(summaryMergedAt(summary({ merged_at: at }))).toBe(Date.parse(at));
+    expect(summaryMergedAt(summary({ merged_at: 'soon' }))).toBeUndefined();
+    expect(summaryMergedAt(summary())).toBeUndefined();
     expect(summaryState(summary({ state: 'closed', merged_at: '2026-11-11T11:00:00Z' }))).toBe(
       'merged',
     );

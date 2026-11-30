@@ -9,15 +9,16 @@ import { Tag } from '../Tag.tsx';
 
 /**
  * What a pull request does to a term: suggests another definition of it, or adds it to the glossary
- * as it merges.
+ * as it merges (`waiting`); or that it was to add it, and merged without it joining (`late`).
  */
-export type TermMark = 'suggestion' | 'waiting';
+export type TermMark = 'suggestion' | 'waiting' | 'late';
 
 /** What a term's tags say. */
 export interface TermMarks {
   /**
-   * "Suggestion", on a term the glossary has that the overview defines another way, or "Joins at
-   * merge", on one added from the pull request. Nothing for a term this pull request leaves.
+   * "Suggestion", on a term the glossary has that the overview defines another way; "Joins at
+   * merge", on one added from the pull request; or "Not joined yet", on one added from it that
+   * didn't join as it merged. Nothing for a term this pull request leaves.
    */
   mark?: TermMark | undefined;
   /** How many suggestions merged pull requests left on it: "2 suggestions". */
@@ -40,6 +41,7 @@ export function TermTags({ mark, suggestions = 0 }: TermMarks) {
           Joins at merge
         </Tag>
       )}
+      {mark === 'late' && <Tag>Not joined yet</Tag>}
       {suggestions > 0 && <Tag tone="info">{suggestionsCount(suggestions)}</Tag>}
     </>
   );

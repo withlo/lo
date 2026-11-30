@@ -157,12 +157,20 @@ export class FakeGithub {
   readonly before = new Map<string, () => void | Promise<void>>();
   /** The `x-poll-interval` new answers about refs carry, if any: GitHub's is 300. */
   pollInterval: string | undefined;
+  /** How far its clock is ahead of this computer's, in milliseconds, which its answers then say. */
+  ahead: number | undefined;
   readonly asked: Asked[] = [];
   readonly client: GithubClient;
 
   constructor() {
     this.client = new GithubClient({
-      fetch: (input, init) => this.#respond(new Request(input, init)),
+      fetch: async (input, init) => {
+        const answer = await this.#respond(new Request(input, init));
+        if (this.ahead !== undefined) {
+          answer.headers.set('date', new Date(Date.now() + this.ahead).toUTCString());
+        }
+        return answer;
+      },
       token: new Token('gho_FAKE_OVERVIEW'),
     });
   }

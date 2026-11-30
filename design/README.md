@@ -1174,15 +1174,17 @@ them.
   never change as the names come.
 - Figures use the `fig-*` colors only. `figures.md` is the contract for agents that draw them.
 - A term has one underline, whoever linked or found it, and whoever defined it: its card and its row
-  say which. A neutral tag, "Joins at merge", is one that waits for the pull request, and a blue
-  one, "Suggestion", one defined another way than the glossary's, whose definition is under it,
-  after "In the glossary".
+  say which. A neutral tag, "Joins at merge", is one that waits for the pull request, "Not joined
+  yet" one that didn't join as it merged, and a blue one, "Suggestion", one defined another way than
+  the glossary's. Where the glossary has another definition, it's under them, after "In the
+  glossary".
 - A term's card shows its definition, who it's by and what can be done to it. It takes no focus: the
   term's keys and menu do what its buttons do. History and suggestions open in the term's row.
 - One dialog adds a term and edits one: its definition, its preview and its other forms, with the
   name a field only while it's new. On an open pull request's overview, a new term, or one that
   waits, has "Joins the glossary" under them, a `SegmentedControl` of when, and what each comes to
-  in a line under it.
+  in a line under it. Saved with a field empty, it says under that field what to enter, until it
+  holds something.
 - A term is drawn by `TermRow` wherever it's listed, with one menu. A term the reader ignores is
   plain text, and waits in the "Ignored" group at the list's end.
 - A section's heading folds it. Nothing is hidden: a collapsed section keeps its heading, and the

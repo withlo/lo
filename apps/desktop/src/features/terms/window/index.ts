@@ -1,12 +1,12 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
 // its row, or its row in the repo's glossary's tab. Edit term opens on it, or Add to glossary, on
-// one only the overview defines, and on text selected there; its row expands, with
-// its suggestions to accept or dismiss, and from the text it goes to its row to show its history;
-// from an overview it goes to its row in the glossary's tab; its menu's two switches show it as
-// plain text, in this repo or in every repo; and on its row in the glossary's tab, or that of one
-// that waits for the pull request, Delete term deletes it.
-// Each through what the overview shares; they go with overviews, as Settings turns them off, and
-// come back.
+// one only the overview defines, or that didn't join as the pull request merged, and on text
+// selected there; its row expands, with its suggestions to accept or dismiss, and from the text it
+// goes to its row to show its history; from an overview it goes to its row in the glossary's tab;
+// its menu's two switches show it as plain text, in this repo or in every repo; and on its row in
+// the glossary's tab, or that of one that waits for the pull request, Delete term deletes it. Each
+// through what the overview shares; they go with overviews, as Settings turns them off, and come
+// back.
 
 import { handlers, type TermTarget } from '@lo/ui/commands';
 

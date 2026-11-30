@@ -439,7 +439,7 @@ export function editTerm(target: TermTarget): void {
   if (tab && editRefusal(tab, target.term) === true) openEdit(tab, target.term);
 }
 
-/** Whether `terms.edit` adds the term `target` names to the glossary: only its overview defines it. */
+/** Whether `terms.edit` adds the term `target` names to the glossary, which doesn't have it. */
 export function termAdds(target: TermTarget): boolean {
   const tab = termsTab();
   return tab !== undefined && adds(tab, target.term);

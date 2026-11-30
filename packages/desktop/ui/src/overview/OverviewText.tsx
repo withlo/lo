@@ -13,13 +13,24 @@ import { MentionsContext } from './terms.ts';
 export function OverviewText({ node }: { node: Text }) {
   const found = useContext(MentionsContext).in.get(node);
   if (!found) return textLines(node.value);
+  // Each by where it starts, and a term by which it is, so one stays the one it was, with focus, as
+  // more are found, and no other takes its place.
   const parts: ReactNode[] = [];
+  const plain = (from: number, to: number) => {
+    if (to > from) {
+      parts.push(<Fragment key={`${from}`}>{textLines(node.value.slice(from, to))}</Fragment>);
+    }
+  };
   let from = 0;
   for (const { start, end, key } of found) {
-    if (start > from) parts.push(textLines(node.value.slice(from, start)));
-    parts.push(<Term term={{ kind: 'term', key }}>{textLines(node.value.slice(start, end))}</Term>);
+    plain(from, start);
+    parts.push(
+      <Term key={`${start} ${key}`} term={{ kind: 'term', key }}>
+        {textLines(node.value.slice(start, end))}
+      </Term>,
+    );
     from = end;
   }
-  if (from < node.value.length) parts.push(textLines(node.value.slice(from)));
-  return parts.map((part, at) => <Fragment key={at}>{part}</Fragment>);
+  plain(from, node.value.length);
+  return parts;
 }

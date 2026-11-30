@@ -4,7 +4,8 @@
 // that dim Save, each under the field it's about; and a draft kept from before with "Discard draft".
 // For a term the glossary doesn't have, it's Add to glossary, with a field for the term; and for a
 // new term, or one that waits, on an open pull request, it says when it joins: as that merges, or
-// now. Save pressed while it's dimmed marks the fields in its way, and focuses the first.
+// now. Save pressed while it's dimmed marks the fields in its way, says under each what it lacks, and
+// focuses the first.
 // "Save" (`⌘⏎`) says "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes
 // and focus goes back where it was. A term changed since it opened comes back over the field, theirs
 // as it reads, with its other forms where they aren't those written, and "Save mine"; a failure says
@@ -68,6 +69,7 @@ import {
   saveLabel,
   saveOff,
   saveTried,
+  shownNotes,
   tooLongBy,
   UNCHECKED,
   wordsOf,
@@ -200,14 +202,14 @@ function Unchecked({ busy, save }: { busy: boolean; save: RefObject<HTMLButtonEl
   );
 }
 
-/** The notes about a field, under it, if it has any: what dims Save. */
+/** The notes about a field, under it, if it has any: what dims Save, or what it lacks. */
 function Notes({ id, notes }: { id: string; notes: readonly EditNote[] }) {
   if (notes.length === 0) return null;
   return (
     <ul id={id} aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
-      {notes.map(({ text }) => (
+      {notes.map(({ text, heard }) => (
         <li key={text} className="text-danger text-small">
-          {text}
+          {heard ? <span role="alert">{text}</span> : text}
         </li>
       ))}
     </ul>
@@ -378,7 +380,10 @@ function Body({
       </div>
       <section aria-label="Preview" className="flex flex-col gap-6">
         <h4 className="m-0 label-caps text-fg-muted text-label">Preview</h4>
-        <DefinitionPreview blocks={read?.ok ? read.blocks : []} empty="Nothing to preview" />
+        <DefinitionPreview
+          blocks={read?.ok ? read.blocks : []}
+          empty={over ? 'Too long to preview' : 'Nothing to preview'}
+        />
       </section>
       <div className="flex flex-col gap-6">
         <label htmlFor={`${id}-aliases`} className="text-fg text-ui-strong">
@@ -515,7 +520,7 @@ export function EditTermDialog(): ReactNode {
         <Body
           key={open.session}
           open={open}
-          notes={notes}
+          notes={shownNotes(open, notes)}
           marked={markedFields(open, notes)}
           now={now}
           term={term}

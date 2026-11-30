@@ -374,6 +374,17 @@ function labelled(label: string): HTMLInputElement {
   return control;
 }
 
+/** What the preview shows. */
+function previewed(): string | null | undefined {
+  return dialog()?.querySelector('[aria-label="Preview"]')?.textContent;
+}
+
+/** What describes `element` to a screen reader. */
+function described(element: Element): string {
+  const ids = element.getAttribute('aria-describedby')?.split(' ') ?? [];
+  return ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+}
+
 /** The fields marked as what's in Save's way. */
 function marked(): (Element | null)[] {
   return [...(dialog()?.querySelectorAll('[aria-invalid="true"]') ?? [])];
@@ -394,11 +405,19 @@ test('Add to glossary starts in its term, and Add pressed while it’s dimmed ma
   expect(heard(save())).toBe('Add');
   expect(save().getAttribute('aria-description')).toBe('Enter a term');
   expect(marked()).toEqual([]);
+  expect(notes()).toEqual([]);
   act(() => save().click());
   expect(marked()).toEqual([term, field()]);
+  // Each says so under it, until it holds something.
+  expect(notes()).toEqual(['Enter a term', 'Enter a definition']);
+  expect(described(term)).toBe(notes()[0]);
+  // Read out, as focus may be in the field already.
+  const alerts = [...(dialog()?.querySelectorAll('[role="alert"]') ?? [])];
+  expect(alerts.map(({ textContent }) => textContent)).toEqual(notes());
+  expect(described(field())).toContain(notes()[1]);
   act(() => changeName('Buckets'));
   await landed();
-  expect(notes()).toEqual(['“Buckets” is already in the glossary.']);
+  expect(notes()).toEqual(['“Buckets” is already in the glossary.', 'Enter a definition']);
   expect(save().getAttribute('aria-description')).toBe('Already in the glossary');
   act(() => changeName('quota'));
   await landed();
@@ -408,10 +427,21 @@ test('Add to glossary starts in its term, and Add pressed while it’s dimmed ma
   act(() => changeDefinition('How much a tenant may spend.'));
   await landed();
   expect(marked()).toEqual([]);
+  expect(notes()).toEqual([]);
   act(() => save().click());
   await landed();
   expect(saves).toBe(1);
   expect(dialog()?.hasAttribute('data-open')).not.toBe(true);
+});
+
+test('says a definition past its length is too long to preview, not that there’s none', async () => {
+  await render();
+  act(() => changeDefinition('x'.repeat(412)));
+  await landed();
+  expect(previewed()).toContain('Too long to preview');
+  act(() => changeDefinition(''));
+  await landed();
+  expect(previewed()).toContain('Nothing to preview');
 });
 
 test('draws none of a definition that hides some of its text, and counts what it hides', async () => {

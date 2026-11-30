@@ -15,6 +15,7 @@ import type { EditOutcome, StoreState, TermEdit, TermNow } from '../contract.ts'
 import { definitionsOf } from './definitions.ts';
 import {
   addRefusal,
+  adds,
   changeAliases,
   changeDefinition,
   changeName,
@@ -40,6 +41,8 @@ import {
   saveOff,
   saveTried,
   termDraftsIn,
+  waitingChangeable,
+  waitsIn,
   wordsOf,
   type EditNote,
   type EditOpen,
@@ -164,6 +167,20 @@ function acting(login: string | undefined, state: PullState = 'open', reading = 
   said.pull = { ...view, header: { state } };
 }
 
+/**
+ * #80 merged, and the definitions read since say what waited for it, `key`'s term as well as the
+ * one they hold waiting, didn't join.
+ */
+function late(key?: string): void {
+  acting('ravi-k', 'merged');
+  const known = terms.get(TAB.id);
+  if (known.kind !== 'read') throw new Error('The definitions aren’t read.');
+  const held = known.terms.waiting.get(80) ?? [];
+  const more = held.slice(0, 1).map((each) => ({ ...each, key: key ?? '', term: key ?? '' }));
+  const waiting = new Map([[80, key === undefined ? held : more]]);
+  terms.set(TAB.id, { ...known, terms: { ...known.terms, waiting }, merged: 80 });
+}
+
 /** What main is asked, and answers each edit and check with. */
 let sent: TermEdit[];
 /** The account each edit named. */
@@ -194,6 +211,9 @@ async function sending(): Promise<void> {
   }
   expect(open().step).toEqual({ kind: 'working' });
 }
+
+/** Who added lease, which waits for #80, and when. */
+const WAITS = { by: { login: 'elle-kzn' }, at: '2026-11-12T09:30:00Z' };
 
 /** Bucket as elle-kzn changed it meanwhile, with no other forms. */
 const THEIRS: TermNow = {
@@ -780,7 +800,14 @@ describe('Add to glossary', () => {
     expect(notes()).toEqual([ofAliases('Another form is too long')]);
     changeAliases('pail, buc\u200Bket');
     await settle();
-    expect(notes()).toEqual([ofAliases('Another form has an invisible character')]);
+    // Which one, as it's seen, without what would turn the note around.
+    expect(notes()).toEqual([ofAliases('“buc\u200Bket” has an invisible character')]);
+    changeAliases('a\u202Eb, pail, c\u200Bd');
+    await settle();
+    expect(notes().map(({ text }) => text)).toEqual([
+      '“ab” has an invisible character',
+      '“c\u200Bd” has an invisible character',
+    ]);
     await saveEdit();
     expect(sent).toEqual([]);
   });
@@ -814,6 +841,82 @@ describe('Add to glossary', () => {
       { ...lease, definition: 'How long it’s held.', waits: { pull: 80, join: 'merge' } },
       { ...lease, definition: base.definition, waits: { pull: 80, join: 'now' } },
     ]);
+  });
+
+  it('adds one that didn’t join as its pull request merged, now, as it waits or edited', async () => {
+    const base = { definition: 'How long a bucket is held.', aliases: ['leases'] };
+    late();
+    expect(adds(TAB, 'leases')).toBe(true);
+    openAdd(TAB, 'leases');
+    await settle();
+    expect(open()).toMatchObject({ held: 'late', term: 'lease', start: 'definition' });
+    expect(wordsOf(open()).title).toBe('Add to glossary');
+    expect(saveLabel(open())).toBe('Add');
+    // There's only now, and nothing need be changed.
+    expect(offeredPull(open())).toBeUndefined();
+    expect(saveOff(open(), notes())).toBeUndefined();
+    await saveEdit();
+    openEdit(TAB, 'lease');
+    expect(open().draftAt).toBeUndefined();
+    changeDefinition('How long it’s held.');
+    closeEdit(2_000);
+    openEdit(TAB, 'lease', 3_000);
+    expect(open()).toMatchObject({ definition: 'How long it’s held.', draftAt: 2_000 });
+    discardDraft();
+    expect(open().definition).toBe(base.definition);
+    changeDefinition('How long it’s held.');
+    await saveEdit();
+    const lease = { key: 'lease', term: 'lease', base, aliases: ['leases'] };
+    // Dropped only as it was seen.
+    const waits = { pull: 80, join: 'now', seen: { ...base, ...WAITS } };
+    expect(sent).toEqual([
+      { ...lease, definition: base.definition, waits },
+      { ...lease, definition: 'How long it’s held.', waits },
+    ]);
+    expect(sentAs).toEqual(['ravi-k', 'ravi-k']);
+  });
+
+  it('goes back to asking where one that didn’t join changed meanwhile, or joined, and leaves none waiting', async () => {
+    late();
+    const theirs: TermNow = { ...THEIRS, term: 'lease', waits: true };
+    answers.push({ kind: 'changed', term: theirs });
+    openEdit(TAB, 'lease');
+    await saveEdit();
+    expect(open()).toMatchObject({ held: 'late', base: { definition: theirs.definition } });
+    expect(saveLabel(open())).toBe('Save mine');
+    answers.push({ kind: 'changed', term: { ...THEIRS, term: 'lease' } });
+    await saveEdit();
+    expect(open().held).toBe('glossary');
+    expect(wordsOf(open()).title).toBe('Edit term');
+    await saveEdit();
+    // Over the glossary's by then, it's still in the one write, so it doesn't wait for ever.
+    const waits = { pull: 80, join: 'now' };
+    const { definition, aliases, by, at } = THEIRS;
+    const now = { ...waits, seen: { definition, aliases, by, at } };
+    const before = { definition: 'How long a bucket is held.', aliases: ['leases'], ...WAITS };
+    expect(sent.map((edit) => edit.waits)).toEqual([{ ...waits, seen: before }, now, now]);
+    expect(sent.at(-1)?.base).toEqual({ definition: THEIRS.definition, aliases: THEIRS.aliases });
+  });
+
+  it('edits the glossary’s term that one didn’t join as, which then waits no more', async () => {
+    late('bucket');
+    openEdit(TAB, 'bucket');
+    expect(open()).toMatchObject({ held: 'glossary', late: { pull: 80 } });
+    expect(wordsOf(open()).title).toBe('Edit term');
+    expect(saveOff(open(), notes())).toBe('Nothing changed');
+    changeDefinition('Mine.');
+    await settle();
+    await saveEdit();
+    expect(sent).toMatchObject([
+      { key: 'bucket', waits: { pull: 80, join: 'now', seen: { ...WAITS } } },
+    ]);
+  });
+
+  it('offers neither, once merged, until it’s known which didn’t join', () => {
+    acting('ravi-k', 'merged');
+    expect(editRefusal(TAB, 'leases')).toBe('');
+    expect(adds(TAB, 'leases')).toBe(false);
+    expect(waitsIn(TAB, 'leases')).toBe(false);
   });
 
   it('goes back to asking, as an edit of theirs, where someone added it meanwhile', async () => {
@@ -972,8 +1075,13 @@ describe('why Edit term can’t open', () => {
     expect(changeRefusal(TAB, 'bucket')).toBe(true);
     expect(changeRefusal(TAB, 'leases')).toBe('');
     expect(changeRefusal(TAB, 'limiter')).toBe('');
-    acting('rozed-bot', 'merged');
+    acting('rozed-bot', 'closed');
     expect(editRefusal(TAB, 'leases')).toBe('');
+    // One that didn't join is added, and can't be deleted: main deletes none once it merged.
+    late();
+    expect(editRefusal(TAB, 'leases')).toBe(true);
+    expect(waitsIn(TAB, 'leases')).toBe(false);
+    expect(waitingChangeable(TAB, 'leases')).toBe('');
     const all = () => [
       ...['bucket', 'limiter'].map((name) => editRefusal(TAB, name)),
       addRefusal(TAB),

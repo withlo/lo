@@ -12,7 +12,7 @@ import { withWaitingShown } from './waiting.ts';
 
 /**
  * What the overview tab `tab`'s Overview shows is now, its own or its stack's, with the terms that
- * wait for the pull request on screen in its Glossary section.
+ * wait for the pull request on screen, or didn't join as it merged, in its Glossary section.
  */
 export function standingNow(tab: PullTab): Standing {
   const standing =
@@ -20,6 +20,6 @@ export function standingNow(tab: PullTab): Standing {
       ? withLayersShown(stackStandingOf(tab.id))
       : standingOf(states.get(tab.id), checked.get(tab.id));
   const state = pullOf(tab.id)?.header?.state;
-  const waiting = waitingFor(terms.get(tab.id), { kind: 'pull', number: layerOf(tab), state });
+  const waiting = waitingFor(terms.get(tab.id), { number: layerOf(tab), state });
   return withWaitingShown(standing, waiting);
 }

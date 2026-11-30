@@ -28,6 +28,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { z as zod } from 'zod';
 
 import { promptOf } from '../src/features/overview/window/prompts.ts';
+import { OWN_DEFINITIONS, WAITING_HIDDEN } from '../src/features/overview/window/says.ts';
 import { HOLD_LIMIT } from '../src/features/revisions/contract.ts';
 import {
   appFolder,
@@ -1365,23 +1366,19 @@ test('says what the overview suggests and what waits for its pull request at the
     await page.evaluate((tab) => window.lo.invoke('overview.retryStore', { id: tab }), id);
     const note = glossary.locator('.lo-glossary__note');
     await expect(note).toContainText('Can’t read the repo’s glossary', { timeout: 20_000 });
-    await expect(note).toContainText(
-      'It’s larger than 2 MB. These definitions are this overview’s own.',
-    );
+    await expect(note).toContainText(`It’s larger than 2 MB. ${OWN_DEFINITIONS} ${WAITING_HIDDEN}`);
     await expect(note.getByRole('button', { name: 'Try again' })).toHaveCount(0);
     await expect(line).toHaveCount(0);
     await expect(glossary.locator('[data-lo-marked]')).toHaveCount(0);
     await expect(row('Credit')).toContainText('what a request spends to go through, one each.');
     await expect(row('Lease')).toContainText('how long a bucket is held.');
-    const last = glossary.locator('.lo-glossary__last');
-    await expect(last).toHaveText('Can’t show terms that join at merge');
     // Read again, they show.
     ref.terms = overviewOf({ 'terms.json': DEFINED });
     await page.evaluate((tab) => window.lo.invoke('overview.retryStore', { id: tab }), id);
     await expect(row('Lease')).toContainText('how long a tenant holds a bucket.', {
       timeout: 20_000,
     });
-    await expect(last).toHaveCount(0);
+    await expect(note).toHaveCount(0);
     await expect(row('Tenant')).toContainText('the accounts a quota is counted for.');
   });
 });

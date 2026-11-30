@@ -38,20 +38,23 @@ const TAB: GlossaryTab = {
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 const PULL: PullTab = { id: 'p1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 };
 
-/** The tab on screen, as the window has it, and whom {@link PULL} acts as. */
-const said = vi.hoisted((): { tab: { id: string } | undefined; login: string } => ({
-  tab: undefined,
-  login: 'ravi-k',
-}));
+/** The tab on screen, as the window has it, whom {@link PULL} acts as, and whether it merged. */
+const said = vi.hoisted(
+  (): { tab: { id: string } | undefined; login: string; state: 'open' | 'merged' } => ({
+    tab: undefined,
+    login: 'ravi-k',
+    state: 'open',
+  }),
+);
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
-  pullOf: () => ({ acting: { kind: 'account', login: said.login }, header: { state: 'open' } }),
+  pullOf: () => ({ acting: { kind: 'account', login: said.login }, header: { state: said.state } }),
 }));
 /** What the overview on screen shows: the definitions' own alone. */
 vi.mock('./hooks.ts', () => ({
   definitionsNow: (tab: PullTab) =>
-    definitionsOf([], [], terms.get(tab.id), { kind: 'pull', number: 80, state: 'open' }),
+    definitionsOf([], [], terms.get(tab.id), { kind: 'pull', number: 80, state: said.state }),
 }));
 
 /** A term that waits, as `terms.json` holds it. */
@@ -142,6 +145,7 @@ function open(): DeleteOpen {
 beforeEach(() => {
   said.tab = TAB;
   said.login = 'ravi-k';
+  said.state = 'open';
   asked = [];
   checked = [];
   answers = [];
@@ -232,6 +236,16 @@ describe('Delete term', () => {
     expect(open()).toMatchObject({ key: 'bucket', waits: 80, suggests: true });
     given({ push: false });
     expect(deleteReady(row)).toBe('Needs push access to rozed-dev/e2e');
+  });
+
+  it('isn’t offered for one that didn’t join as its pull request merged', () => {
+    said.tab = PULL;
+    said.state = 'merged';
+    given();
+    const row = { kind: 'term', term: 'leases', row: true } as const;
+    expect(deleteListed(row)).toBe(false);
+    openDelete(row);
+    expect(deleteStore.getState().open).toBeUndefined();
   });
 
   it('says why it can’t, in the refusals’ words', () => {

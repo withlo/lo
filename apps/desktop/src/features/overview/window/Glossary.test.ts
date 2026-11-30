@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTerm, WaitingTerm } from '../jobs.ts';
 import type { ShownTerm } from './definitions.ts';
 import { shownOf } from './Glossary.tsx';
-import { joinsGlossary } from './says.ts';
+import { didntJoin, joinsGlossary } from './says.ts';
 
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 const DAY = 24 * 60 * 60_000;
@@ -116,6 +116,39 @@ describe('what a term shows', () => {
     expect(shown.byline).not.toHaveProperty('written');
     // It has no history: the glossary doesn't hold it.
     expect(shown.details?.earlier).toBeUndefined();
+  });
+
+  it('tags one that didn’t join, says so over who added it, and offers to add what the glossary doesn’t have', () => {
+    const blocks = definitionBlocks('A pool of tokens.') ?? [];
+    const waiting: WaitingTerm = {
+      key: 'bucket',
+      term: 'bucket',
+      definition: 'A pool of tokens.',
+      blocks,
+      aliases: ['token pool'],
+      written: 'human',
+      by: { login: 'elle-kzn' },
+      at: AT,
+    };
+    const held = term({ kind: 'late', blocks, stored: undefined, waiting, byline: undefined });
+    const now = Date.parse(AT) + DAY;
+    expect(shownOf(held, false, now, REPO, undefined, 264)).toMatchObject({
+      source: 'waiting',
+      marks: { mark: 'late', suggestions: 0 },
+      stored: undefined,
+      byline: { by: { login: 'elle-kzn' }, when: '1 d ago' },
+      details: { note: didntJoin(264), adds: true, aliases: ['token pool'] },
+    });
+    // The glossary has another definition of it by now: that's under it, and there's nothing to add.
+    const other = stored();
+    const over = term({ kind: 'late', blocks, stored: other, waiting });
+    expect(shownOf(over, false, now, REPO, undefined, 264)).toMatchObject({
+      marks: { mark: 'late', suggestions: 0 },
+      blocks,
+      stored: other.blocks,
+      byline: { by: { login: 'elle-kzn' }, when: '1 d ago' },
+      details: { note: didntJoin(264), adds: false, earlier: [] },
+    });
   });
 
   it('names who wrote it by name where GitHub matched no account, and no pull request for an edit in Lo', () => {

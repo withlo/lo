@@ -583,6 +583,49 @@ describe('overview.edit', () => {
     if (joined.kind !== 'edited') throw new Error(`It came to ${joined.kind}.`);
     expect(JSON.parse(joined.text).waiting).toBeUndefined();
     expect(JSON.parse(joined.text).terms.lease).toMatchObject({ definition: 'Hers.', from: 'lo' });
+    // Waiting still, where the store has another by then: over that, as it is, in the one edit, which
+    // drops what waited, the same as the store's or not.
+    const waiting = JSON.parse(added.text).waiting;
+    const both = { ...JSON.parse(joined.text), waiting };
+    const held = encoder.encode(JSON.stringify(both));
+    const { by, at } = waiting['#264'].lease;
+    const seen = { ...base, by, at };
+    const now = { pull: 264, join: 'now', seen } as const;
+    const mine = { ...hers, definition: 'Mine.' };
+    const theirs = { definition: 'Hers.', aliases: both.terms.lease.aliases };
+    expect(makeEdit(lease({ bytes: held, base, edit: mine, waits: now }))).toMatchObject({
+      kind: 'changed',
+      term: { definition: 'Hers.', from: 'lo' },
+    });
+    for (const edit of [mine, hers]) {
+      const over = makeEdit(lease({ bytes: held, base: theirs, edit, waits: now }));
+      if (over.kind !== 'edited') throw new Error(`It came to ${over.kind}.`);
+      expect(JSON.parse(over.text).waiting).toBeUndefined();
+      expect(JSON.parse(over.text).terms.lease.definition).toBe(edit.definition);
+      // Never where what waits isn't as the reader saw it, in any of it: it's theirs to see again.
+      for (const changed of [
+        { definition: 'Written since.' },
+        { aliases: [] },
+        { by: { login: 'elle-kzn' } },
+        { by: { name: 'ravi-k' } },
+        { at: '2026-11-28T12:30:00Z' },
+      ]) {
+        const since = {
+          ...both,
+          waiting: { '#264': { lease: { ...waiting['#264'].lease, ...changed } } },
+        };
+        const asked = lease({
+          bytes: encoder.encode(JSON.stringify(since)),
+          base: theirs,
+          edit,
+          waits: now,
+        });
+        expect(makeEdit(asked)).toMatchObject({
+          kind: 'changed',
+          term: { ...changed, waits: true },
+        });
+      }
+    }
   });
 
   it('says where the file holds the edit already', () => {

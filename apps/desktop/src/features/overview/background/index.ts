@@ -43,7 +43,7 @@ import {
 import type { Inline } from '@lo/markdown';
 
 import { defineRunner } from '../../../background/runners.ts';
-import type { TermNow } from '../contract.ts';
+import type { TermNow, WaitingSeen } from '../contract.ts';
 import {
   codeFiles,
   contract,
@@ -199,11 +199,45 @@ function editIn(store: Store, input: EditInput, edit: TermEdit): EditResult<Held
   switch (waits.join) {
     case 'merge':
       return editWaiting(store, waits.pull, key, base, edit);
-    case 'now':
-      return joinNow(store, waits.pull, key, base, edit);
+    case 'now': {
+      const { pull, seen } = waits;
+      const waiting = store.waiting.get(pull)?.get(key);
+      // Changed since the reader saw it: theirs to see, neither joined nor dropped.
+      if (seen && waiting && shownOf(waiting) !== shownOf(seen)) {
+        return { kind: 'changed', term: { in: 'waiting', pr: pull, term: waiting } };
+      }
+      const made = joinNow(store, pull, key, base, edit);
+      const over = seen !== undefined && (made.kind === 'changed' || made.kind === 'same');
+      return (over ? overOwn(store, pull, input, edit) : undefined) ?? made;
+    }
     default:
       throw new Error(`A term can’t join ${String(waits.join satisfies never)}.`);
   }
+}
+
+/** All of a term that waits that a reader sees, to tell one from another. */
+function shownOf({ definition, aliases, by, at }: WaitingSeen | WaitingTerm): string {
+  return JSON.stringify([definition, aliases, 'login' in by ? [by.login] : by.name, at]);
+}
+
+/**
+ * `edit` made of the store's own term that `input` names, where the same term waits for pull request
+ * `pull` too, and waits no more; or undefined where it doesn't, or the store's isn't as the edit
+ * started from it.
+ */
+function overOwn(
+  store: Store,
+  pull: number,
+  { key, base }: EditInput,
+  edit: TermEdit,
+): EditResult<HeldTerm> | undefined {
+  const waiting = store.waiting.get(pull)?.get(key);
+  if (!waiting || !store.terms.has(key)) return undefined;
+  const left = removeWaiting(store, pull, key, waiting);
+  if (left.kind !== 'deleted') return undefined;
+  const made = editTerm(left.store, key, base, edit);
+  if (made.kind === 'same') return { kind: 'edited', store: left.store };
+  return made.kind === 'changed' ? undefined : made;
 }
 
 /**
