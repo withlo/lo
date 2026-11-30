@@ -469,7 +469,7 @@ export function readLayersAgain(id: string, view: StackView | undefined): void {
 
 /**
  * Reads the first line of the descriptions of view `id`'s layers whose overview gives no tl;dr,
- * once each while the view is open, for Layers.
+ * once each while the view is open and its tab acts as one account, for Layers.
  */
 export function readLines(id: string, view: StackView | undefined): void {
   const said = layersSaid.get(id);
@@ -485,6 +485,8 @@ export function readLines(id: string, view: StackView | undefined): void {
   for (const number of wanted) asked.add(number);
   inParts(wanted, (layers) => main().layerLines({ id, layers }))
     .then((lines) => {
+      // Asked for again since, as by another account, or the view is gone.
+      if (linesAsked.get(id) !== asked) return;
       const next = new Map(layersSaid.get(id));
       lines.forEach((line, at) => {
         const number = wanted[at];

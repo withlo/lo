@@ -854,6 +854,22 @@ describe('a run of layers', () => {
     expect(finder.layerAt('t84', head)).toBe(83);
   });
 
+  it('counts no layer’s files as its tab’s own, which are all its layers’', async () => {
+    const found = await recorded('app_stack', E2E);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder } = started(poller);
+    finder.follow([tab(84), tab(84, { id: 'run', run: true })]);
+    await settle();
+    const counted = (id: string) => {
+      const stack = finder.state(id)?.stack;
+      if (stack?.kind !== 'stack') throw new Error(`${id} is in no stack.`);
+      return stack.rows.filter((row) => row.viewed?.source === 'tab').map((row) => row.number);
+    };
+    expect(counted('t84')).toEqual([84]);
+    expect(counted('run')).toEqual([]);
+  });
+
   it('is set no start and offered none: it starts where it was made to', async () => {
     const found = await recorded('app_stack', E2E);
     const poller = new FakePoller();

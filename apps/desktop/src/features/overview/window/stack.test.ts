@@ -429,6 +429,23 @@ describe("what's read of the layers", () => {
     expect(asked('layerOverviews')).toEqual([1, 1, 1]);
   });
 
+  it('takes no description that the account before was reading', async () => {
+    const rows = stackOfRows([row(83, false)]);
+    acting.login = 'rozed-bot';
+    answers.lines = () => ['What rozed-bot reads'];
+    names('reading', 9);
+    followStackOf('reading', rows);
+    readLines('reading', rows);
+    acting.login = 'elle-kzn';
+    followStackOf('reading', rows);
+    await settled();
+    expect(layersSaid.get('reading').get(83)).toMatchObject({ line: undefined });
+    answers.lines = () => ['What elle-kzn reads'];
+    readLines('reading', rows);
+    await settled();
+    expect(layersSaid.get('reading').get(83)).toMatchObject({ line: 'What elle-kzn reads' });
+  });
+
   it('is read again as anything changes while none of them could be read, and no more once one is', async () => {
     const view = stackOfRows([row(82, true), row(83, true)]);
     answers.overviews = (layers) => layers.map(() => ({ kind: 'unread' }));

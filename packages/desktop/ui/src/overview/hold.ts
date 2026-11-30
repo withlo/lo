@@ -309,13 +309,14 @@ export function holdPlace(scroller: HTMLElement): () => void {
 //
 // It takes it too as soon as what's in it shows something in the part cut off (`askToShow`): the
 // cursor of its code going there, by any key, or a thread or a comment box opening on a line there,
-// however it was asked for; or as focus goes there, as by `Tab` to a layer. It does at once, before what opens is placed, so that opens where it
-// belongs and its opener brings it into view as it always does. Something shown as the contents
-// grow, as a box opening again as the block's code comes, keeps them from being cut off: what's
-// asked to be shown counts until two frames on, by when what it grew is laid out and measured. And
-// what the reader changes in it, by a key or the pointer, as a comment box they open on a line, type
-// in or close, changes its height as it would in the diff: it takes its contents' height then,
-// rather than cutting off the lines a box pushes down, or leaving the room one leaves.
+// however it was asked for; or as focus goes there, as by `Tab` to a layer. It does at once, before
+// what opens is placed, so that opens where it belongs and its opener brings it into view as it
+// always does. Something shown as the contents grow, as a box opening again as the block's code
+// comes, keeps them from being cut off: what's asked to be shown counts until two frames on, by
+// when what it grew is laid out and measured. And what the reader changes in it, by a key or the
+// pointer, as a comment box they open on a line, type in or close, changes its height as it would
+// in the diff: it takes its contents' height then, rather than cutting off the lines a box pushes
+// down, or leaving the room one leaves.
 
 /** Whether what `shown` says is shown reaches down past `foot` on the page. */
 function reachesPast(shown: Shown, foot: number): boolean {

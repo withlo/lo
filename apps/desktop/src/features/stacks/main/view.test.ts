@@ -653,6 +653,12 @@ describe('a stack that landed', () => {
         threads: null,
       });
       expect(rowsOf(out.view).every((row) => row.endedAt !== null)).toBe(true);
+      // The layer on screen counts from its tab's files, which layers shown as one diff aren't.
+      const counted = { source: 'tab' };
+      const own = rowsOf(out.view).map((row) => row.viewed);
+      expect(own).toEqual(number === 287 ? [counted, null] : [null, counted]);
+      const run = viewOf(input(found, number, { state: 'merged', run: true, ...landedOf(record) }));
+      expect(rowsOf(run.view).map((row) => row.viewed)).toEqual([null, null]);
       // Nothing of it changes any more, so no layer's state is read.
       expect(out).toMatchObject({ ids: [], left: [] });
       // Where its changes start: the commit its bottom layer is compared with.
