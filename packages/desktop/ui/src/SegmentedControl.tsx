@@ -176,7 +176,11 @@ export function SegmentedControl<T extends string>({
     const step = NEXT.has(event.key) ? 1 : PREVIOUS.has(event.key) ? -1 : 0;
     if (step === 0 || items.length === 0) return;
     event.preventDefault();
-    const at = items.findIndex((item) => item.value === value);
+    // From the one chosen, or while none is, from the one with focus.
+    const { target } = event;
+    const chosen = items.findIndex((item) => item.value === value);
+    const at =
+      chosen >= 0 ? chosen : items.findIndex((item) => buttons.current.get(item.value) === target);
     const next = items[at < 0 ? 0 : (at + step + items.length) % items.length];
     if (next === undefined) return;
     onChange(next.value);

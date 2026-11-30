@@ -111,6 +111,35 @@ describe('SegmentedControl', () => {
   });
 });
 
+describe('a segmented control with none chosen', () => {
+  it('takes focus on its first segment, and an arrow chooses the one before or after that', () => {
+    const chose: string[] = [];
+    const items = [
+      { value: 'overview', label: 'Overview' },
+      { value: 'diff', label: 'Diff' },
+      { value: 'timeline', label: 'Timeline' },
+    ] as const;
+    const host = render(
+      <SegmentedControl
+        label="View"
+        kind="views"
+        items={items}
+        value={undefined}
+        onChange={(view) => chose.push(view)}
+      />,
+    );
+    const first = segment(host, 'Overview');
+    expect(first.tabIndex).toBe(0);
+    expect(segment(host, 'Diff').tabIndex).toBe(-1);
+    act(() => first.focus());
+    press(first, 'ArrowRight');
+    expect(chose).toEqual(['diff']);
+    act(() => first.focus());
+    press(first, 'ArrowLeft');
+    expect(chose).toEqual(['diff', 'timeline']);
+  });
+});
+
 /** The panel with its switch, `waiting` while the files are read. */
 const panel = (onMode: (mode: 'tree' | 'review') => void, waiting: boolean) => (
   <FileTreePanel mode="tree" onMode={onMode} modeKeys={['t']} changedOnly={false} waiting={waiting}>
