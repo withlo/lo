@@ -10,6 +10,7 @@ import {
   currentPreview,
   enterAction,
   LOOK_AFTER,
+  openAs,
   type BoxState,
   openBox,
   submit,
@@ -147,6 +148,18 @@ describe('the open box', () => {
     expect(currentPreview()).toEqual(pull);
     typeText(`${E2E}/files`);
     expect(currentPreview()).toBeUndefined();
+  });
+
+  it('opens as the account chosen, which main remembers once it opens as that one', async () => {
+    const ask: Preview = { ...pull, as: { kind: 'ask', logins: ['a', 'b'], remember: 'repo' } };
+    answering({
+      'open.look': () => ask,
+      'open.open': () => ({ kind: 'tab', id: 't1', choice: 'account' }),
+    });
+    boxStore.setState({ ...holding(E2E, ask), open: true });
+    await openAs('b');
+    expect(bridge.calls).toEqual([['open.open', { text: E2E, login: 'b', remember: 'repo' }]]);
+    expect(boxStore.getState().open).toBe(false);
   });
 
   it('says what ⏎ does for what’s in it', () => {

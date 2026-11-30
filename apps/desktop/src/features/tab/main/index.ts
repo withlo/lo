@@ -174,6 +174,7 @@ export default defineFeature(contract, {
               : openingSchema.parse(opening),
           as === undefined ? undefined : { login: accountLogin.parse(as.login) },
         ),
+      acting: (repo) => tabsOf(context).acting(repo),
       // Checked too: the stack's numbers and branch come from GitHub.
       setLayers: (id, stack) =>
         tabsOf(context).setLayers(id, stack === undefined ? undefined : stackSchema.parse(stack)),
@@ -289,6 +290,7 @@ export default defineFeature(contract, {
       },
       store: {
         kept: (id) => list.kept(id),
+        acting: (repo) => list.acting(repo),
         keep(id, { title, state, login, repository }) {
           if (title !== undefined && state !== undefined) list.describe(id, { title, state });
           if (login !== undefined || repository !== undefined) {

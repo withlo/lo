@@ -214,7 +214,8 @@ and the whole-file view.
   requests and code owner teams) and `workflow` (GitHub refuses to merge a PR that changes
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
-  per owner and remembers the answer.
+  per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
+  account they act as, as long as that one can see it.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 

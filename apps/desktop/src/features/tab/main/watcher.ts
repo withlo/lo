@@ -36,6 +36,8 @@ import {
 export interface TabStore {
   /** What was kept with a view's tab: its account and repository's name, if any. */
   kept(id: string): { login?: string | undefined; repository?: string | undefined };
+  /** The accounts the open tabs of `repo` act as, as `TabService.acting` gives them. */
+  acting(repo: RepoRef): string[];
   keep(id: string, kept: Kept): void;
 }
 
@@ -136,6 +138,7 @@ export class Watcher {
       git: this.#options.git,
       publish: this.#options.publish,
       keep: (change) => this.#options.store.keep(id, change),
+      acting: (repo) => this.#options.store.acting(repo),
       changed: () => this.#changed(id),
       sharing: (ref, poller) => this.#sharing(id, ref, poller),
       log: (line) => this.#options.log(`${name}: ${line}`),
