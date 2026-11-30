@@ -29,7 +29,14 @@ const header = (
     author="rozed-bot"
     head={{ branch: 'app/head', fork: 'someone/e2e' }}
     base={{ branch: 'app/base' }}
-    account={<AccountButton account="rozed-bot" label="Choose account…" onClick={() => {}} />}
+    account={
+      <AccountButton
+        account="rozed-bot"
+        image={undefined}
+        label="Choose account…"
+        onClick={() => {}}
+      />
+    }
     connection={{
       kind: 'offline',
       tone: 'warn',
@@ -106,7 +113,14 @@ describe('PRHeader', () => {
         author={null}
         head={{ branch: 'a' }}
         base={{ branch: 'b' }}
-        account={<AccountButton account={null} label="Choose account…" onClick={() => {}} />}
+        account={
+          <AccountButton
+            account={null}
+            image={undefined}
+            label="Choose account…"
+            onClick={() => {}}
+          />
+        }
       />,
     );
     expect(markup).toContain('Not signed in');
@@ -236,7 +250,14 @@ describe('the parts’ styles', () => {
         {header}
         <PRHeader
           number={1}
-          account={<AccountButton account={null} label="Choose account…" onClick={() => {}} />}
+          account={
+            <AccountButton
+              account={null}
+              image={undefined}
+              label="Choose account…"
+              onClick={() => {}}
+            />
+          }
           connection={{ kind: 'signedOut', tone: 'danger', label: 'Signed out' }}
         />
         <BannerPlaceProvider value={{ more: { count: 1, next: () => {} }, row: { current: null } }}>

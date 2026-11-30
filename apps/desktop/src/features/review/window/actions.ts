@@ -254,10 +254,14 @@ export function closeDialog(): void {
   reviewStore.setState({ dialog: undefined });
 }
 
-/** Whether view `view`'s account has a summary it wrote there and hasn't submitted: 1, or 0. */
-export function summariesIn(view: string): number {
-  const box = summaries.get(view);
-  return box && box.login === loginOf(view) && box.state.text.trim() !== '' ? 1 : 0;
+/**
+ * How many summaries `login`, view `view`'s account, wrote there and hasn't submitted, 1 or 0, as
+ * main keeps it: one the dialog hasn't opened on since Lo started too.
+ */
+export async function summariesIn(view: string, login: string): Promise<number> {
+  // What was typed last is saved first.
+  saveNow();
+  return (await main().kept({ id: view, as: login })) ? 1 : 0;
 }
 
 /**

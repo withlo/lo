@@ -9,13 +9,26 @@ import type { LeftBehind } from './accountWords.ts';
 
 /** What a feature does as a view's repository is switched from account `from` to account `to`. */
 export interface OnSwitch {
-  /** What `from` leaves behind in view `view`, before anything of it goes. */
-  readonly left?: ((view: string) => LeftBehind) | undefined;
+  /**
+   * What `from` leaves behind in view `view`, before anything of it goes: at once, or as main says,
+   * where the window doesn't keep it.
+   */
+  readonly left?: ((view: string, from: string) => Left) | undefined;
+  /** What `from` leaves behind in repository `repo`, in none of its views alone. */
+  readonly leftInRepo?: ((repo: RepoName, from: string) => Left) | undefined;
   /** Before the window knows `view` acts as `to`: what's `from`'s is kept, and goes. */
   readonly leave?: ((view: string, from: string, to: string) => void) | undefined;
   /** Once the window knows it. */
   readonly came?: ((view: string, to: string) => void) | undefined;
 }
+
+/** A repository, by the names on GitHub its tabs are opened with. */
+interface RepoName {
+  readonly owner: string;
+  readonly repo: string;
+}
+
+type Left = LeftBehind | Promise<LeftBehind>;
 
 const listeners = new Set<OnSwitch>();
 
@@ -43,15 +56,11 @@ export function switching(view: PullView, take: () => void): void {
     return;
   }
   const all = [...listeners];
-  const left = all.map((each) => safely(() => each.left?.(view.id)));
   noteLeft({
     view: view.id,
     from,
     to,
-    left: {
-      drafts: left.reduce((sum, each) => sum + (each?.drafts ?? 0), 0),
-      pending: left.reduce((sum, each) => sum + (each?.pending ?? 0), 0),
-    },
+    left: all.flatMap((each) => safely(() => each.left?.(view.id, from)) ?? []),
   });
   for (const each of all) safely(() => each.leave?.(view.id, from, to));
   take();
@@ -68,6 +77,11 @@ function safely<T>(run: () => T): T | undefined {
   }
 }
 
+/** What `from` leaves behind in repository `repo`, in none of its views alone, as it's switched. */
+export function leftInRepo(repo: RepoName, from: string): readonly Left[] {
+  return [...listeners].flatMap((each) => safely(() => each.leftInRepo?.(repo, from)) ?? []);
+}
+
 /** Forgets the views that closed: all but those in `open`. */
 export function forgetClosed(open: ReadonlySet<string>): void {
   for (const id of actedAs.keys()) if (!open.has(id)) actedAs.delete(id);
@@ -78,7 +92,7 @@ export interface ViewSwitch {
   readonly view: string;
   readonly from: string;
   readonly to: string;
-  readonly left: LeftBehind;
+  readonly left: readonly Left[];
 }
 
 let noteLeft: (switched: ViewSwitch) => void = () => undefined;

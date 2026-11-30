@@ -12,6 +12,8 @@ import { Tooltip } from './Tooltip.tsx';
 export interface AccountButtonProps {
   /** The account, or `null` for nobody, as for a public repository read without signing in. */
   account: string | null;
+  /** The address of the account's picture, which is loaded only once it shows. */
+  image: string | undefined;
   /** Its tooltip: "Choose account…". */
   label: string;
   /** Its key, as the system shows each key of it: `['g', 'a']`. */
@@ -42,6 +44,7 @@ const end = cva('col-start-1 row-start-1 inline-flex', {
  */
 export function AccountButton({
   account,
+  image,
   label,
   keys,
   shortcut,
@@ -74,7 +77,7 @@ export function AccountButton({
           ) : account === null ? (
             <Icon name="user-round" size={14} />
           ) : (
-            <Avatar login={account} size="xs" />
+            <Avatar login={account} size="xs" image={image} lazy />
           )}
         </span>
         <span ref={name} data-gives="account" data-fit className="inline-flex items-center gap-6">

@@ -65,17 +65,21 @@ esac
   return program;
 }
 
+/** Where the app fetches people's pictures from GitHub. */
+const PICTURES = '/images/avatars.githubusercontent.com/';
+
 /** GitHub, which hides rozed-dev/e2e from some of the accounts. */
 class Sight {
   readonly hidden = new Set<Account>(['mira-chen']);
 
   /**
    * Its answer to a request at `url` with `token`: as recorded of rozed-bot, whole, whoever asks and
-   * whatever they had of it already.
+   * whatever they had of it already. Each account's picture is rozed-bot's.
    */
   async answer(origin: string, url: string, body: string, token: string | undefined) {
     const login = ACCOUNTS.find((each) => tokenOf(each) === token) ?? 'rozed-bot';
-    const { pathname } = new URL(url, origin);
+    const { pathname, search } = new URL(url, origin);
+    if (pathname.startsWith(PICTURES)) return fetch(`${origin}${PICTURES}rozed-bot${search}`);
     if (this.hidden.has(login) && !pathname.endsWith('/user')) {
       return Response.json({ message: 'Not Found' }, { status: 404 });
     }
@@ -187,6 +191,10 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
     await expect(row(page, 'mira-chen')).toContainText('Can’t see rozed-dev/e2e');
     await expect(row(page, 'mira-chen')).toBeDisabled();
     await expect(row(page, 'elle-kzn')).not.toHaveAttribute('aria-disabled', 'true');
+    const picture = row(page, 'elle-kzn').locator('img');
+    await expect
+      .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
     await page.keyboard.press('Escape');
     await expect(menu(page)).toHaveCount(0);
   });

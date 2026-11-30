@@ -52,7 +52,7 @@ import { contract as settings } from '../../settings/contract.ts';
 import { viewIds, type Connection, type LocalState, type PullView } from '../contract.ts';
 import { CHOOSE } from './Account.tsx';
 import {
-  accountButton,
+  accountsOpener,
   accountsOf,
   askAccounts,
   askedFor,
@@ -99,8 +99,8 @@ export function run(id: string, action: BannerDo): void {
       case 'retry':
         return main().retry({ id });
       case 'accounts': {
-        const button = accountButton(id);
-        if (button) askedFor(id, button);
+        const opener = accountsOpener(id);
+        if (opener) askedFor(id, opener);
         return Promise.resolve();
       }
       case 'reload':
@@ -222,11 +222,6 @@ export function choosable(tab: PullTab): true | string {
   return switchesStore.getState().has(repoKey(tab)) ? '' : true;
 }
 
-/** What opens tab `tab`'s menu of accounts: its header's button, or the one that asks for one. */
-function accountsOpener(tab: PullTab): Element | undefined {
-  return accountButton(tab.id) ?? document.querySelector('[data-lo-accounts] button') ?? undefined;
-}
-
 /**
  * Opens tab `tab`'s menu of accounts; or, where it asks which it opens with, opens its pull request
  * as `row`, the login of an account that can see it, which Lo remembers for the repo's owner, or,
@@ -238,7 +233,7 @@ export function chooseAccount(tab: PullTab, row: string | null): void {
     run(tab.id, { kind: 'choose', login: row });
     return;
   }
-  const opener = accountsOpener(tab);
+  const opener = accountsOpener(tab.id);
   if (opener) askedFor(tab.id, opener);
 }
 

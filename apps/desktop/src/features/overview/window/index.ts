@@ -38,7 +38,7 @@ import { CollapsedRow, IgnoredRow } from './Lists.tsx';
 import { copyPrompt, promptNow } from './copy.ts';
 import { DeleteTermDialog } from './DeleteTerm.tsx';
 import { leaveUnlock } from './changes.ts';
-import { leaveEdit } from './edit.ts';
+import { leaveEdit, termDraftsIn } from './edit.ts';
 import { EditTermDialog } from './EditTerm.tsx';
 import { UnlockTermDialog } from './UnlockTerm.tsx';
 import { blockCode } from './copying.ts';
@@ -559,6 +559,10 @@ export default {
     followMarkers();
     // An account's changes to terms are its own.
     onSwitch({
+      leftInRepo: ({ owner, repo }, from) => ({
+        drafts: termDraftsIn({ owner, name: repo }, from),
+        pending: 0,
+      }),
       leave(view) {
         leaveEdit(view);
         leaveUnlock(view);

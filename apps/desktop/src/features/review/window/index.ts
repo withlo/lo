@@ -68,7 +68,9 @@ export default {
     revisions().subscribe('comparison', takeRevisions);
     main().subscribe('submitted', heard);
     onSwitch({
-      left: (view) => ({ drafts: summariesIn(view), pending: 0 }),
+      async left(view, from) {
+        return { drafts: await summariesIn(view, from), pending: 0 };
+      },
       leave: leaveDialog,
     });
     // What waits to be saved is saved as the window goes.

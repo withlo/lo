@@ -6,7 +6,7 @@ import { pressedByKey } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
-import { remark, saidBy } from '../../../window/commands/notices.tsx';
+import { notify, remark, saidBy } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import { viewIds, type Tab, type TabAccounts } from '../contract.ts';
@@ -22,8 +22,8 @@ import {
 } from './accountWords.ts';
 import { makeTabState } from './kept.ts';
 import { main } from './main.ts';
-import { pullsStore, tabsStore } from './store.ts';
-import { followLeft, type ViewSwitch } from './switched.ts';
+import { activeOf, pullsStore, tabsStore } from './store.ts';
+import { followLeft, leftInRepo, type ViewSwitch } from './switched.ts';
 
 /** The menu of accounts, open under what opened it. */
 export interface AccountMenu {
@@ -76,9 +76,12 @@ export function setAccountButton(id: string, button: HTMLElement | null): void {
   else buttons.delete(id);
 }
 
-/** The button tab `id`'s menu opens from, if it's drawn. */
-export function accountButton(id: string): HTMLElement | undefined {
-  return buttons.get(id);
+/**
+ * What tab `id`'s menu opens from, if it's drawn: its header's button, or the one that asks which
+ * account it opens with, which is drawn only for the tab on screen.
+ */
+export function accountsOpener(id: string): Element | undefined {
+  return buttons.get(id) ?? document.querySelector('[data-lo-accounts] button') ?? undefined;
 }
 
 /** How many menus were asked for: only the newest opens. */
@@ -114,10 +117,13 @@ export function pressAccounts(id: string, event: { detail: number; currentTarget
 /** Whether the pointer presses a button now, whose command opens a menu. */
 let pointed = false;
 
-/** Notes a press of a button that a command's menu opens from, as it's heard on its way to it. */
+/**
+ * Notes a press of a button that a command's menu opens from, as it's heard on its way to it. Noted
+ * until the press is over: microtasks run between what hears it on its way and the button.
+ */
 export function notePress(event: { detail: number }): void {
   pointed = !pressedByKey(event);
-  queueMicrotask(() => {
+  setTimeout(() => {
     pointed = false;
   });
 }
@@ -149,8 +155,8 @@ export function runChosen(chosen: Exclude<AccountChosen, { kind: 'account' }>): 
   else fixAccount(chosen.fix);
 }
 
-/** What each repository's old account left behind in its views, as their switches come. */
-const leaving = new Map<string, { from: string; left: LeftBehind }>();
+/** What each repository's old account left behind, there and in its views, as their switches come. */
+const leaving = new Map<string, { from: string; left: readonly ViewSwitch['left'][number][] }>();
 
 followLeft(({ view, from, to, left }: ViewSwitch) => {
   const tab = tabsStore.getState().tabs.find((each) => viewIds([each]).includes(view));
@@ -158,12 +164,23 @@ followLeft(({ view, from, to, left }: ViewSwitch) => {
   const key = repoKey(tab);
   const asked = switchesStore.getState().get(key);
   if (asked === undefined || !sameLogin(asked, to)) return;
-  const sum = leaving.get(key)?.left ?? { drafts: 0, pending: 0 };
-  leaving.set(key, {
-    from,
-    left: { drafts: sum.drafts + left.drafts, pending: sum.pending + left.pending },
-  });
+  const before = leaving.get(key)?.left ?? leftInRepo(tab, from);
+  leaving.set(key, { from, left: [...before, ...left] });
 });
+
+/** All of `left` together, once main has said what the window doesn't keep. */
+async function allOf(left: readonly ViewSwitch['left'][number][]): Promise<LeftBehind> {
+  const sum = { drafts: 0, pending: 0 };
+  for (const each of await Promise.allSettled(left.map((one) => Promise.resolve(one)))) {
+    if (each.status === 'rejected') {
+      console.error('Lo couldn’t count what stays with an account:', each.reason);
+      continue;
+    }
+    sum.drafts += each.value.drafts;
+    sum.pending += each.value.pending;
+  }
+  return sum;
+}
 
 /** The pull requests' tabs of the repository `key` names. */
 function tabsOfRepo(key: string): Extract<Tab, { kind: 'pull' }>[] {
@@ -171,6 +188,14 @@ function tabsOfRepo(key: string): Extract<Tab, { kind: 'pull' }>[] {
     .getState()
     .tabs.filter((tab) => tab.kind === 'pull')
     .filter((tab) => repoKey(tab) === key);
+}
+
+/** Whether `tab` is of the repository `key` names. */
+function isOf(tab: Tab | undefined, key: string): boolean {
+  return (
+    (tab?.kind === 'pull' || tab?.kind === 'queue' || tab?.kind === 'glossary') &&
+    repoKey(tab) === key
+  );
 }
 
 /** How long a switch main made is waited for in the repository's views, in milliseconds. */
@@ -199,9 +224,30 @@ async function heardOf(key: string, login: string): Promise<void> {
 }
 
 /**
+ * Says why tab `id`'s repository, `repo`, couldn't be switched: under the tab's button while that's
+ * on screen, else in a toast.
+ */
+function sayRefused(
+  id: string,
+  repo: { owner: string; repo: string },
+  refused: SwitchRefused,
+): void {
+  if (activeOf(tabsStore.getState())?.id === id && accountsOpener(id)) {
+    refusals.set(id, refused);
+    return;
+  }
+  const { title, reason = '', details, action } = refused;
+  const run = () => {
+    if (action?.kind === 'again') switchBack(repo, refused.login);
+    else if (action) fixAccount(action);
+  };
+  notify(title, reason, { details, action: action && { label: action.label, onClick: run } });
+}
+
+/**
  * Has tab `id`'s repository, `repo`, act as `login` in every tab of it, as main makes it so. What
- * stays with the account it had is said in a toast, with the way back; why it couldn't be, under
- * the tab's button.
+ * stays with the account it had is said in a toast, with the way back; why it couldn't be, as
+ * {@link sayRefused} says it.
  */
 export async function switchTo(
   id: string,
@@ -216,18 +262,18 @@ export async function switchTo(
   try {
     const came = await main().switchAccount({ id, login });
     if (came.kind !== 'switched') {
-      refusals.set(id, refusedWords(login, came));
+      sayRefused(id, repo, refusedWords(login, came));
       return;
     }
     await heardOf(key, login);
     const gone = leaving.get(key);
-    const words = gone && staysWords(gone.left, gone.from);
+    const words = gone && staysWords(await allOf(gone.left), gone.from);
     if (gone && words !== undefined) {
       const { from } = gone;
       remark(words, { label: 'Switch back', onClick: () => switchBack(repo, from) });
     }
   } catch (error) {
-    refusals.set(id, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));
+    sayRefused(id, repo, refusedWords(login, { kind: 'unasked', said: saidBy(error) }));
   } finally {
     leaving.delete(key);
     const now = new Map(switchesStore.getState());
@@ -236,10 +282,19 @@ export async function switchTo(
   }
 }
 
-/** "Switch back": has `repo` act as `login` again, from a tab of it: the one on screen, if it's one. */
+/**
+ * Has `repo` act as `login` again, as "Switch back" does, or "Try again" of it: from the view on
+ * screen, if it's one of the repository's, else from another tab of it.
+ */
 function switchBack(repo: { owner: string; repo: string }, login: string): void {
-  const { active } = tabsStore.getState();
-  const tabs = tabsOfRepo(repoKey(repo));
-  const tab = tabs.find(({ id }) => id === active) ?? tabs[0];
-  if (tab) void switchTo(tab.id, repo, login);
+  const state = tabsStore.getState();
+  const key = repoKey(repo);
+  const shown = activeOf(state);
+  const tab = isOf(shown, key) ? shown : state.tabs.find((each) => isOf(each, key));
+  if (tab) {
+    void switchTo(tab.id, repo, login);
+    return;
+  }
+  const { title } = refusedWords(login, { kind: 'unasked', said: undefined });
+  notify(title, `No tab of ${repo.owner}/${repo.repo} is open.`);
 }

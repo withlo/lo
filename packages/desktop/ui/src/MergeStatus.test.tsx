@@ -150,7 +150,14 @@ describe('PRHeader’s status', () => {
         author="ravi-k"
         head={{ branch: 'ravi/graphql-cost' }}
         base={{ branch: 'ravi/plan-limits' }}
-        account={<AccountButton account="tess-okafor" label="Choose account…" onClick={() => {}} />}
+        account={
+          <AccountButton
+            account="tess-okafor"
+            image={undefined}
+            label="Choose account…"
+            onClick={() => {}}
+          />
+        }
         connection={{ kind: 'offline', tone: 'warn', label: 'Offline' }}
         status={status}
       >

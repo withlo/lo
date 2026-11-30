@@ -6,9 +6,10 @@ import { findScope, takeKeys } from '@lo/ui/commands';
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 
+import { avatarImage } from '../../../window/images.ts';
 import {
-  accountButton,
   accountsOf,
+  accountsOpener,
   closeAccounts,
   fixAccount,
   menus,
@@ -25,6 +26,17 @@ import { useKept } from './kept.ts';
 
 /** The command that opens the menu of accounts. */
 export const CHOOSE = 'tab.chooseAccount';
+
+/**
+ * How big an account's picture is asked for, in pixels: as big as its picture beside small text, so
+ * what draws both has one to load.
+ */
+const PICTURE = 20;
+
+/** Where account `login`'s picture loads from. */
+function pictureOf(login: string): string | undefined {
+  return avatarImage({ login, type: 'User' }, PICTURE);
+}
 
 /** Where a tab's menu and what's under its button are put in the page: inside `.lo-app`. */
 function container(): HTMLElement | null {
@@ -58,6 +70,7 @@ export function Account({ id, owner, repo, account, asked }: AccountProps) {
         <AccountButton
           ref={keep}
           account={account}
+          image={account === null ? undefined : pictureOf(account)}
           label={control?.label ?? 'Choose account…'}
           keys={control?.keys}
           shortcut={control?.shortcut}
@@ -102,7 +115,10 @@ function AccountsMenu({ id, owner, repo, asked }: Omit<AccountProps, 'account'>)
               section.map((row) =>
                 row.chosen === undefined
                   ? row
-                  : { ...row, picture: <Avatar login={row.label} size="xs" /> },
+                  : {
+                      ...row,
+                      picture: <Avatar login={row.label} size="xs" image={pictureOf(row.label)} />,
+                    },
               ),
             )
           : []
@@ -136,6 +152,8 @@ function Refused({
   again: (login: string) => void;
 }) {
   const open = refused !== undefined;
+  // Found once it's drawn, which may be in the same frame.
+  const anchor = useCallback(() => accountsOpener(id) ?? null, [id]);
   // It takes no focus, so `Esc` is heard wherever focus is, ahead of what it does there.
   useEffect(() => {
     if (!open) return undefined;
@@ -153,7 +171,7 @@ function Refused({
       onOpenChange={(next) => {
         if (!next) refusals.set(id, undefined);
       }}
-      anchor={accountButton(id)}
+      anchor={anchor}
       align="end"
       label={refused?.title}
       scope="dialog"

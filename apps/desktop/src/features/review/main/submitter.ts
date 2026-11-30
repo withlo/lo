@@ -421,6 +421,16 @@ export class Submitter {
   }
 
   /**
+   * Whether a summary of `as`'s is kept on view `id`'s pull request, unsubmitted as far as Lo knows.
+   */
+  kept(id: string, as: string): boolean {
+    const info = this.#options.view(id);
+    if (!info || info.run) return false;
+    const { login, pull } = this.#wrote(id, as);
+    return (this.#options.drafts.summary(login, pull)?.text ?? '').trim() !== '';
+  }
+
+  /**
    * Submits your review of view `id`'s pull request with `event` and the summary `body`, in its
    * turn among the writes to it. Never while one is sent, while Lo looks whether one whose answer
    * was lost was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go.

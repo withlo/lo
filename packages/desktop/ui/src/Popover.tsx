@@ -22,9 +22,9 @@ export interface PopoverProps {
   trigger?: ReactElement<Record<string, unknown>> | undefined;
   /**
    * What it opens beside, for one that something else opens, such as a key: an element of the
-   * page. Focus goes back to where it was.
+   * page, or what finds it once it's drawn. Focus goes back to where it was.
    */
-  anchor?: Element | null | undefined;
+  anchor?: Element | (() => Element | null) | null | undefined;
   /** Which side of that it opens on, unless there's no room. */
   side?: 'top' | 'bottom' | 'left' | 'right' | undefined;
   align?: 'start' | 'center' | 'end' | undefined;

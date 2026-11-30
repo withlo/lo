@@ -113,6 +113,7 @@ function Scene() {
           account={
             <AccountButton
               account="rozed-bot"
+              image={undefined}
               label="Choose account…"
               keys={['g', 'a']}
               onClick={() => {}}

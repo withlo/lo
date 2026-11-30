@@ -45,6 +45,7 @@ export default defineFeature(contract, {
     draft({ id, as, text }) {
       started().draft(id, as, text);
     },
+    kept: ({ id, as }) => started().kept(id, as),
     submit: ({ id, as, event, body }, { use }) =>
       started().keeping(id, as, body, () =>
         use(tabs).sending(id, as, () => started().submit(id, event, body)),

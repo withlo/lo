@@ -8,10 +8,13 @@ import { notices } from '../../../window/commands/notices.tsx';
 import type { PullView, Switched, Tab, TabAccounts } from '../contract.ts';
 import {
   accountsOf,
+  askedFor,
   menus,
+  notePress,
   openAccounts,
   refusals,
   repoKey,
+  setAccountButton,
   switchesStore,
   switchTo,
   takeAccounts,
@@ -58,12 +61,22 @@ function acts(id: string, login: string): void {
 /** The toasts that say so, with their action. */
 const said = () => notices().map(({ title, action }) => [title, action?.label]);
 
-const left = new Map<string, LeftBehind>();
+const left = new Map<string, LeftBehind | Promise<LeftBehind>>();
+/** The drafts each account has of a repository's, in none of its tabs alone. */
+const inRepo = new Map<string, number>();
 let stop: () => void;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  stop = onSwitch({ left: (view) => left.get(view) ?? { drafts: 0, pending: 0 } });
+  stop = onSwitch({
+    left: (view) => left.get(view) ?? { drafts: 0, pending: 0 },
+    leftInRepo: ({ owner, repo }, from) => ({
+      drafts: inRepo.get(`${owner}/${repo} ${from}`) ?? 0,
+      pending: 0,
+    }),
+  });
+  // The header of the tab on screen, which its menu opens from.
+  setAccountButton('a', document.createElement('button'));
   showTabs({
     tabs: [pull('a', 80), pull('b', 81), pull('c', 9, { owner: 'o', repo: 'r' })],
     active: 'a',
@@ -74,12 +87,36 @@ beforeEach(() => {
 afterEach(() => {
   stop();
   left.clear();
+  inRepo.clear();
+  for (const id of ['a', 'b', 'a:82']) setAccountButton(id, null);
   vi.runAllTimers();
   vi.useRealTimers();
   asked.switches.length = 0;
   for (const id of ['a', 'b']) refusals.set(id, undefined);
   showTabs({ tabs: [{ id: 'r', kind: 'recent' }], active: 'r' });
 });
+
+/** Switches the repository from tab `a`, leaving a draft, and answers the toast's "Switch back". */
+async function switchedBack(came: Switched, shown: () => void): Promise<void> {
+  left.set('a', { drafts: 1, pending: 0 });
+  const done = switchTo('a', REPO, 'elle-kzn');
+  acts('a', 'elle-kzn');
+  acts('b', 'elle-kzn');
+  asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+  await done;
+  shown();
+  notices()
+    .find(({ action }) => action?.label === 'Switch back')
+    ?.action?.onClick();
+  asked.answer?.(came);
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+const SENDING: Switched = { kind: 'sending', login: 'elle-kzn' };
+const REFUSED = 'Couldn’t switch to rozed-bot';
+
+/** The toast that says switching back came to nothing. */
+const refusedNote = () => notices().findLast(({ title }) => title === REFUSED);
 
 describe('switching', () => {
   it('asks main once, and is at work in each of the repo’s tabs until they act as the account', async () => {
@@ -122,6 +159,64 @@ describe('switching', () => {
     asked.answer?.({ kind: 'switched', login: 'rozed-bot' });
     acts('b', 'rozed-bot');
     await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it('counts what main keeps, and what’s the repository’s, once over all its tabs', async () => {
+    left.set('a', Promise.resolve({ drafts: 1, pending: 0 }));
+    left.set('b', Promise.reject(new Error('The tab closed.')));
+    inRepo.set('rozed-dev/e2e rozed-bot', 2);
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    const done = switchTo('a', REPO, 'elle-kzn');
+    acts('a', 'elle-kzn');
+    acts('b', 'elle-kzn');
+    asked.answer?.({ kind: 'switched', login: 'elle-kzn' });
+    await done;
+    expect(said()).toEqual([['3 drafts stay with rozed-bot', 'Switch back']]);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  it('says why switching back came to nothing under the button of the layer on screen', async () => {
+    await switchedBack(SENDING, () => {
+      const stack = { layers: [80, 82], root: 'main' };
+      showTabs({
+        tabs: [{ id: 'a', kind: 'pull', ...REPO, number: 80, stack, layer: 82 }, pull('b', 81)],
+        active: 'a',
+      });
+      setAccountButton('a', null);
+      setAccountButton('a:82', document.createElement('button'));
+    });
+    expect(asked.switches.at(-1)).toEqual({ id: 'a:82', login: 'rozed-bot' });
+    expect(refusals.get('a:82')?.title).toBe(REFUSED);
+    expect(refusals.get('a')).toBeUndefined();
+    refusals.set('a:82', undefined);
+  });
+
+  it('says it in a toast where no header that can say it is on screen, which asks again', async () => {
+    await switchedBack(SENDING, () =>
+      showTabs({
+        tabs: [{ id: 'q', kind: 'queue', ...REPO, branch: 'main', login: 'elle-kzn' }],
+        active: 'q',
+      }),
+    );
+    expect(asked.switches.at(-1)).toEqual({ id: 'q', login: 'rozed-bot' });
+    expect(refusedNote()).toMatchObject({
+      body: 'Something is still sending as elle-kzn.',
+      action: { label: 'Try again' },
+    });
+    const before = asked.switches.length;
+    refusedNote()?.action?.onClick();
+    expect(asked.switches).toHaveLength(before + 1);
+    asked.answer?.({ kind: 'switched', login: 'rozed-bot' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  it('says in a toast that no tab is left to switch back from', async () => {
+    await switchedBack(SENDING, () =>
+      showTabs({ tabs: [{ id: 'r', kind: 'recent' }], active: 'r' }),
+    );
+    expect(asked.switches.at(-1)).toEqual({ id: 'a', login: 'elle-kzn' });
+    expect(refusedNote()?.body).toBe('No tab of rozed-dev/e2e is open.');
   });
 
   it('says why it came to nothing under the button, until it’s asked again', async () => {
@@ -185,5 +280,26 @@ describe('the menu', () => {
     await gone;
     expect(menus.get('a')).toBeUndefined();
     second.remove();
+  });
+
+  it('opens by the pointer for a command its press runs, though microtasks run first', async () => {
+    asked.accounts = accounts(5, 'elle-kzn');
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    const opened = async (press?: { detail: number }) => {
+      if (press) notePress(press);
+      // Between what hears a press on its way to the button and the button.
+      await Promise.resolve();
+      askedFor('a', opener);
+      await vi.advanceTimersByTimeAsync(0);
+      const keyed = menus.get('a')?.keyed;
+      menus.set('a', undefined);
+      return keyed;
+    };
+    expect(await opened({ detail: 1 })).toBe(false);
+    expect(await opened({ detail: 0 })).toBe(true);
+    // Once the press is over, the command's key opens it.
+    expect(await opened()).toBe(true);
+    opener.remove();
   });
 });

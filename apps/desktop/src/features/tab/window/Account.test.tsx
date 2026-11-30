@@ -18,9 +18,10 @@ import {
 } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
+import { avatarImage } from '../../../window/images.ts';
 import type { AccountStanding, PullView, Switched, TabAccounts } from '../contract.ts';
 import { Account } from './Account.tsx';
-import { accountsOf, askedFor, menus, refusals, switchesStore } from './accounts.ts';
+import { accountsOf, askedFor, menus, refusals, switchesStore, switchTo } from './accounts.ts';
 import feature from './index.ts';
 import { showPull, showTabs } from './store.ts';
 
@@ -141,6 +142,16 @@ async function click(element: Element | undefined, detail = 1): Promise<void> {
 
 const CAN: AccountStanding = { kind: 'can' };
 
+/** The pictures drawn in `within`, by where each loads from. */
+function pictures(within: Element | undefined): (string | null)[] {
+  return [...(within?.querySelectorAll('img') ?? [])].map((each) => each.getAttribute('src'));
+}
+
+/** Where `login`'s picture loads from. */
+function pictureOf(login: string): string | undefined {
+  return avatarImage({ login, type: 'User' }, 20);
+}
+
 describe('the account in a header', () => {
   it('opens the menu of the repo’s accounts under the button, which switches to the one chosen', async () => {
     says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
@@ -150,6 +161,9 @@ describe('the account in a header', () => {
       'Account for rozed-dev/e2e',
     );
     expect(button().getAttribute('aria-expanded')).toBe('true');
+    // Each with its picture, as the button has its own once its name gives way to it.
+    expect(pictures(row('elle-kzn'))).toEqual([pictureOf('elle-kzn')]);
+    expect(pictures(button())).toEqual([pictureOf('rozed-bot')]);
     expect(
       rows().map((each) => [each.getAttribute('role'), each.getAttribute('aria-checked')]),
     ).toEqual([
@@ -230,6 +244,21 @@ describe('the account in a header', () => {
     await click(row('mira-chen'));
     expect(choose).toHaveBeenCalledOnce();
     expect(main.switches).toEqual([{ id: 'a', login: 'mira-chen' }]);
+  });
+
+  it('says why a switch came to nothing under the button that asks which account it opens with', async () => {
+    const asks = document.createElement('div');
+    asks.setAttribute('data-lo-accounts', '');
+    const choose = asks.appendChild(document.createElement('button'));
+    document.body.append(asks);
+    onTestFinished(() => asks.remove());
+    const placed = vi.spyOn(choose, 'getBoundingClientRect');
+    draw(<Account id="a" owner="rozed-dev" repo="e2e" account={undefined} />);
+    await act(() => switchTo('a', { owner: 'rozed-dev', repo: 'e2e' }, 'mira-chen'));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'Couldn’t switch to mira-chen',
+    );
+    await vi.waitFor(() => expect(placed).toHaveBeenCalled());
   });
 
   it('takes no press while the repo is switched', async () => {

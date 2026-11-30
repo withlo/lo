@@ -18,6 +18,7 @@ function draw(props: Partial<Parameters<typeof AccountButton>[0]> = {}) {
   const node = (more: typeof props = {}) => (
     <AccountButton
       account="rozed-bot"
+      image={undefined}
       label="Choose account…"
       keys={['g', 'a']}
       onClick={onClick}
@@ -89,5 +90,12 @@ describe('AccountButton', () => {
     expect(button().getAttribute('data-squares')).toBe('account');
     expect(button().querySelector('[data-gives="as"]')?.textContent).toBe('as');
     expect(button().querySelector('[data-takes="account"]')?.textContent).toBe('RB');
+  });
+
+  it('loads its picture only as it comes into view, in its name’s place', () => {
+    const { button } = draw({ image: 'lo-image://avatar/rozed-bot' });
+    const picture = button().querySelector('[data-takes="account"] img');
+    expect(picture?.getAttribute('src')).toBe('lo-image://avatar/rozed-bot');
+    expect(picture?.getAttribute('loading')).toBe('lazy');
   });
 });

@@ -167,6 +167,11 @@ export const contract = defineContract('review', {
       reply: reply<void>(),
     },
     /**
+     * Whether a summary `as` wrote on view `id`'s pull request is kept, which it isn't in a view
+     * that can't submit.
+     */
+    kept: { input: z.strictObject({ id: tabId, as: account }), reply: reply<boolean>() },
+    /**
      * Submits your review of view `id`'s pull request, as its account, `as`: your pending review with
      * `event` and `body` as its summary, or a review with no comments. The summary is kept until
      * GitHub takes it. It goes once the last write to the pull request has its answer, and is never

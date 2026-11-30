@@ -145,6 +145,22 @@ export function editWith(using: EditCalls): () => void {
 /** Each term's draft, by its account, repository and key, until the window closes. */
 const drafts = new Map<string, EditDraft>();
 
+/**
+ * How many terms of `repository`'s `login` changed and didn't save, the one the dialog is open on as
+ * it would be left.
+ */
+export function termDraftsIn(repository: RepoName, login: string): number {
+  const of = draftKey({ login, repository, key: '' });
+  const keys = new Set([...drafts.keys()].filter((key) => key.startsWith(of)));
+  const open = openNow();
+  const key = open && draftKey(open);
+  if (open && key?.startsWith(of)) {
+    if (unchanged(open)) keys.delete(key);
+    else keys.add(key);
+  }
+  return keys.size;
+}
+
 /** How many times the dialog has opened, which names each opening. */
 let sessions = 0;
 

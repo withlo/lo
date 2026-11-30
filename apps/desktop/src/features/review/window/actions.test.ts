@@ -111,22 +111,30 @@ afterEach(() => {
   reading.now = {};
 });
 
-test('as the repo is switched to another account, the dialog closes, its summary kept as the account’s that wrote it', () => {
-  answers['review.draft'] = () => undefined;
+test('as the repo is switched to another account, the dialog closes, its summary kept as the account’s that wrote it', async () => {
+  // Main keeps what it's sent, though the dialog hasn't opened on it since Lo started.
+  let kept: unknown = 'Kept from before.';
+  answers['review.kept'] = () => kept !== '';
+  answers['review.draft'] = (input) => {
+    kept = Reflect.get(Object(input), 'text');
+  };
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
+  expect(bridge.calls.at(-1)).toEqual(['review.kept', { id: 'v0', as: 'rozed-bot' }]);
   open(read());
+  typed('');
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(0);
   typed('Ship it soon.');
-  expect(summariesIn('v0')).toBe(1);
+  expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
+  bridge.calls.length = 0;
+  typed('Ship it now.');
   leaveDialog('another');
   expect(reviewStore.getState().dialog).toBeDefined();
   leaveDialog('v0');
   expect(reviewStore.getState().dialog).toBeUndefined();
   const drafts = bridge.calls.filter(([channel]) => channel === 'review.draft');
   expect(drafts.map(([, input]) => input)).toEqual([
-    { id: 'v0', as: 'rozed-bot', text: 'Ship it soon.' },
+    { id: 'v0', as: 'rozed-bot', text: 'Ship it now.' },
   ]);
-  // Submitted, there's none to keep.
-  said('COMMENT');
-  expect(summariesIn('v0')).toBe(0);
 });
 
 test('nothing is submitted until the tab is read as the account its repo was switched to', async () => {
