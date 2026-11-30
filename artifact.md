@@ -1,7 +1,7 @@
 ---
 format: 1
 pr: 393
-commit: 8f38efe01ec3ff5f5d32ce78cec44b9c5461c04a
+commit: 4c4f16b9e9258f18984d056bea0a942a06d5f9d2
 ---
 
 ## tl;dr
@@ -9,9 +9,9 @@ commit: 8f38efe01ec3ff5f5d32ce78cec44b9c5461c04a
 The Glossary's and a merge queue's tabs are now drawn as a [`Page`](term:Page): no header and no
 [sheet](term:sheet), with the title, the account and the controls in a head over one column. Both had
 a pull request's two-row header around a single row, and their status bars repeated the account it
-named. The Glossary now keeps listing terms through GitHub's 5xx errors and the rate limit. For that,
-Lo's main process keeps whether GitHub last gave each account the terms or refused it. The queue's
-head no longer changes height by itself while its table is on screen.
+named. The Glossary now keeps listing its terms through GitHub's 5xx errors and the rate limit, once
+GitHub has given them to the account. The queue's head no longer changes height by itself while its
+table is on screen.
 
 ## How it works
 
@@ -150,27 +150,39 @@ is removed.
   [`ConnectionDetails`](code:apps/desktop/src/features/tab/window/Notes.tsx#L315-L322). The
   description says this removes a gap at their foot.
   [`Input`](code:packages/desktop/ui/src/Input.tsx#L4-L8) has a disabled style.
-- **The last commit merges #390,** which made `Avatar`'s `image` required and `Branch` a flex box. Its
-  one conflict was in [`design/README.md`](code:design/README.md#L922-L936), and both paragraphs are
-  kept. The pull request's own changes are the same as before it.
+- **Skeletons before it's known there's a list.** The merge of #389 brought
+  [a rule](code:design/README.md#L455-L457): show skeletons only once what they stand for is known to
+  come. Its example is a view that may give way to another, which neither page does. But a repository
+  with no definitions goes from 20 skeleton rows to
+  ["No glossary yet"](code:apps/desktop/src/features/overview/window/GlossaryTab.tsx#L658-L663), and a
+  branch with no queue from 16 to
+  [its empty state](code:apps/desktop/src/features/queue/window/QueueTabView.tsx#L328-L338). Before,
+  the Glossary drew eight rows there, and the queue the centred mark.
+- **The last two commits.** One merges #389. Its one conflict was in
+  [`design/README.md`](code:design/README.md#L445-L457): #389's rule is kept whole, and
+  `QueueTableSkeleton` stays in the list above it. The other rewords the `control` of
+  [Next and Previous branch](code:apps/desktop/src/features/queue/keys.ts#L95-L109) and of
+  [Next suggestion](code:apps/desktop/src/features/glossary/keys.ts#L117-L124), with three comments,
+  because neither tab has a header now.
 
 ## How it was checked
 
 - When this was written, 11 checks on this commit had passed, `format` among them. `check` and
-  `app (1)` to `app (4)` were still running.
+  `app (1)` to `app (4)` were still running. On `8f38efe0`, the commit before the merge of #389, the
+  author's agent saw every check pass.
 - The author's agent ran `pnpm nx affected -t lint typecheck test build` on this commit, which passed
-  for 6 projects. It also ran `nx sync:check`, `format:check`, `check:boundaries` and
-  `check:symlinks`, which passed. It says `check:generated` passed too.
-- It ran Playwright's `queue.spec`, `queueact.spec` and `queued.spec` on this commit, and says all 6
-  tests passed, as they did before the merge of #390. `reading.spec`'s 3 glossary tests passed. It
-  says it didn't run the rest of the desktop's Playwright tests.
-- It drove the merge queue on this commit. In the runs the transcript shows, the head was 120 px
-  throughout, and the table's top 166.5 px once it was drawn. It says its other measurements of the
-  queue didn't change either, and that moves were off.
-- The Glossary wasn't measured again after the merge. The description says the switch arriving in its
-  held row is covered by unit tests only.
+  for 6 projects. It also ran `nx sync:check`, `format:check`, `check:boundaries`,
+  `check:generated` and `check:symlinks`, which passed.
+- It ran Playwright's `queue.spec`, `queueact.spec` and `queued.spec` on this commit, and all 6 tests
+  passed. `reading.spec`'s 3 glossary tests passed too. It says it didn't run the rest of the
+  desktop's Playwright tests.
+- It drove the merge queue on `8f38efe0`, and not since. In the runs the transcript shows, the head was
+  120 px throughout, and the table's top 166.5 px once it was drawn. It says moves were off.
+- The Glossary was last measured on an earlier revision, the description says, before the last change
+  to what a refused account lists while it's read again. The description also says the switch
+  arriving in its held row is covered by unit tests only.
 - On an earlier revision, the agent broke 12 of the new rules one at a time, and a test failed for
-  each.
+  each, as the transcript shows.
 - Nothing was run for this overview.
 
 ## Glossary
