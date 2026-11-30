@@ -44,8 +44,9 @@ have `<…>`.
   link that starts `file:///`. Lo's lock on writing this overview is that clone's, and `start` and
   `done` keep it. If it's anything else, go on as if you hadn't been given it.
 - **Which agent pushed,** `<caller>`, when Lo's hook started you: the fourth argument, `main` or an
-  agent's id, a `:`, and the id of the call it pushed with. Step 3 finds that agent's transcript by
-  it. If it's anything else, go on as if you hadn't been given it.
+  agent's id, a `:`, and the id of the call it pushed with, the three made of letters, digits, `_`
+  and `-` alone. Step 3 finds that agent's transcript by it. If it's anything else, go on as if you
+  hadn't been given it, with the handoff file alone.
 
 Without a handoff file, a person asked you: work from the pull request alone, and skip step 3.
 
@@ -82,7 +83,7 @@ figures'. In a shell, a name such as `$(curl …)` runs, so:
 - **Check these before you use them,** and stop if one isn't so: `<commit>`, `<top>`, `<id>` and
   `<stack-id>` are 40 or 64 lowercase hexadecimal digits; `<n>`, `<stack>` and every other number is
   digits; `<pr>` is digits, or `https://github.com/<owner>/<repo>/pull/` and digits, and `<link>` is
-  the latter; `<caller>` is letters, digits, `_` and `-`, with one `:` between.
+  the latter.
 - **To stop** is to go to step 13, which cleans up, and to say why when you report.
 - **Write the overview's files with your own tools for writing files,** never with a shell command
   that holds their text, such as `echo` or a here-document. Read the handoff file with your own

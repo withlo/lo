@@ -13,8 +13,10 @@
  * started first, then `CODEX_THREAD_ID`. `--caller`, which the hook gives, names the agent in it,
  * and the call it pushed with, and the transcript must hold that call, made by that agent: so a
  * subagent's push, in a version that doesn't say whose call it is, is never taken for its session's
- * own. A subagent that's a fork starts from a copy of its session's conversation, so its isn't
- * copied, and neither is a Codex subagent's, which may. Nothing but an id in the shape the agents
+ * own. What a session branched from another says of the other isn't copied, where each line says
+ * so. Where the lines don't, none is: a session forked from another, or moved here; a subagent
+ * that's a fork, which starts from a copy of its session's conversation; and a Codex subagent or
+ * fork. Nor is the summary of a conversation compacted, which may tell of another. Nothing but an id in the shape the agents
  * give them goes into a path, and a transcript that's, or is reached through, a link isn't read.
  * `--from` names a transcript itself, for a person.
  *
@@ -216,29 +218,71 @@ export async function findTranscript(
   return undefined;
 }
 
-/** Whether the transcript `found` holds the call `call`, made by the agent it's of. */
+/**
+ * Whether the transcript `found` holds the call `call`, made by the agent it's of, and nothing it
+ * holds says that it holds another conversation too, with no line of it saying which.
+ */
 async function holdsCall({ path, host, agent }: Found, call: string): Promise<boolean> {
-  /** Whether a Codex rollout is a session's own, as it says first, and not a subagent's. */
-  let own: boolean | undefined;
+  /** The session a Codex rollout says first that it's of. */
+  let session: unknown;
+  let holds = false;
   for await (const line of linesOf(path)) {
-    if (host === 'codex' && own === undefined) {
-      const started = recordIn(line);
-      if (started?.type === 'session_meta') {
-        own = typeof objectOf(started.payload)?.source === 'string';
-      }
-      if (own === false) return false;
-    }
-    if (!line.includes(call)) continue;
+    if (!line.includes(call) && !ORIGINS.some((origin) => line.includes(origin))) continue;
     const record = recordIn(line);
     if (!record) continue;
     if (host === 'codex') {
-      if (own === true && madeInCodex(record, call)) return true;
-    } else if (saidBy(record, agent) && record.type === 'assistant') {
-      const blocks = listOf(objectOf(record.message)?.content).map(objectOf);
-      if (blocks.some((block) => block?.type === 'tool_use' && block.id === call)) return true;
+      if (record.type === 'session_meta') {
+        const started = objectOf(record.payload);
+        session ??= started?.id;
+        if (!isCodexOwn(started) || started?.id !== session) return false;
+      } else if (session !== undefined && madeInCodex(record, call)) holds = true;
+      continue;
     }
+    if (isCopiedIn(record)) return false;
+    if (record.type !== 'assistant' || !saidBy(record, agent)) continue;
+    const blocks = listOf(objectOf(record.message)?.content).map(objectOf);
+    if (blocks.some((block) => block?.type === 'tool_use' && block.id === call)) holds = true;
   }
-  return false;
+  return holds;
+}
+
+/** What a line that says where a conversation came from holds, whichever agent wrote it. */
+const ORIGINS = ['"session_meta"', '"derived-from"', '"requestSessionId"'];
+
+/**
+ * Whether a Codex rollout that starts with `started` is a session's own: not a subagent's, whose
+ * source is an object, nor a fork of another.
+ */
+function isCodexOwn(started: Record<string, unknown> | undefined): boolean {
+  return (
+    typeof started?.id === 'string' &&
+    typeof started.source === 'string' &&
+    (started.forked_from_id ?? null) === null
+  );
+}
+
+/**
+ * How a Claude Code session may come of another and hold none of its conversation, or hold it with
+ * each line of it saying so: `/branch`, a process one of its commands started, and `/clear`.
+ */
+const TOLD_APART = new Set(['branch', 'subprocess', 'clear']);
+
+/**
+ * Whether `record`, a Claude Code transcript's line, says that the conversation was copied from
+ * another session, as `--fork-session` does: a list of the sessions it came of, or an answer that
+ * another session asked for, and that doesn't say it's forked from it.
+ */
+function isCopiedIn(record: Record<string, unknown>): boolean {
+  if (record.type === 'derived-from') {
+    return listOf(record.sessions)
+      .map(objectOf)
+      .some((each) => {
+        if (each?.id !== undefined && each.id === record.sessionId) return false;
+        return !TOLD_APART.has(stringOf(each?.via) ?? '');
+      });
+  }
+  const { requestSessionId: asked, sessionId, forkedFrom } = record;
+  return forkedFrom === undefined && asked !== undefined && asked !== sessionId;
 }
 
 /** Whether `record`, a Codex rollout's line, is the call `call`, as made or as done. */
@@ -256,9 +300,11 @@ function madeInCodex(record: Record<string, unknown>, call: string): boolean {
 
 /**
  * Whether a Claude Code transcript's line is of the subagent `agent`'s own conversation, or with
- * none, of its session's: not of a subagent's, which older versions wrote there too.
+ * none, of its session's: not of a subagent's, which older versions wrote there too, and not copied
+ * from the session it was branched from.
  */
 function saidBy(record: Record<string, unknown>, agent: string | undefined): boolean {
+  if (record.forkedFrom !== undefined) return false;
   return agent === undefined
     ? record.isSidechain !== true
     : record.isSidechain === true && record.agentId === agent;
@@ -385,7 +431,8 @@ class ClaudeReader {
   }
 
   read(line: Record<string, unknown>): Entry[] {
-    if (!saidBy(line, this.agent) || line.isMeta === true) return [];
+    if (!saidBy(line, this.agent)) return [];
+    if (line.isMeta === true || line.isCompactSummary === true) return [];
     const at = stringOf(line.timestamp);
     const message = objectOf(line.message);
     if (line.type === 'user' && message) return this.user(message.content, line.toolUseResult, at);

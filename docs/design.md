@@ -687,8 +687,8 @@ It tells the agent to:
    it, the handoff file that agent wrote and a copy of its transcript. A subagent shares its
    session's id, so the hook names the agent that pushed and its call, and the copy is of the one
    transcript that holds that call: a subagent's own, never its session's. When that can't be told,
-   when the subagent began as a copy of another conversation, or for a Codex subagent, there's no
-   copy.
+   when the agent began as a copy of another conversation whose lines don't say so, or for a Codex
+   subagent, there's no copy.
 3. **Read the instructions** for this repo, from its default branch so no PR changes its own, and
    for this user, if there are any, and the repo's definitions at `refs/lo/terms`.
 4. **Start from the existing artifact** when the PR already has one, since the new one replaces it

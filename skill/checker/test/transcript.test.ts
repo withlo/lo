@@ -254,6 +254,19 @@ function withSubagent(config: string, lines: readonly object[], meta?: object | 
   return path;
 }
 
+/** A call of a session's own agent, `id`, with `more` of its line. */
+function branchCall(id: string, more: object): object {
+  return {
+    ...pushed({ isSidechain: false, agentId: undefined, ...more }),
+    message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] },
+  };
+}
+
+/** What says that the session `b` came of `sessions`. */
+function cameOf(...sessions: object[]): object {
+  return { type: 'derived-from', sessionId: 'b', sessions };
+}
+
 /** What copying `caller`'s transcript does, in the Claude Code session in `config`. */
 function copied(config: string, caller: string): { ran: Ran; copy: string | undefined } {
   const out = fresh();
@@ -331,6 +344,52 @@ describe('transcript, of the agent that pushed', () => {
     });
     expect(copied(config, `${AGENT_ID}:${PUSH}`).ran.status).toBe(0);
     expect(statSync(path).isFile()).toBe(true);
+  });
+
+  test('leaves out what a branched session holds of the one it came from', () => {
+    const config = fresh('config');
+    const old = { sessionId: 'b', forkedFrom: { sessionId: 'a', messageUuid: 'u' } };
+    claudeSession(config, CLAUDE_ID, [
+      cameOf({ id: 'a', via: 'branch' }),
+      { type: 'user', timestamp: at, message: { content: 'The old one.' }, ...old },
+      branchCall('toolu_old', { ...old, requestSessionId: 'a' }),
+      {
+        type: 'user',
+        timestamp: at,
+        sessionId: 'b',
+        isCompactSummary: true,
+        message: { content: 'What the old one said.' },
+      },
+      { type: 'user', timestamp: at, sessionId: 'b', message: { content: 'Push it.' } },
+      branchCall(PUSH, { sessionId: 'b' }),
+    ]);
+    const { ran, copy } = copied(config, `main:${PUSH}`);
+    expect(ran.stderr).toBe('');
+    expect(copy?.split('\n\n').slice(1).join('\n\n')).toBe(
+      `@@ User · ${at}\n  Push it.\n\n@@ Command · no result · ${at}\n  $ ${PUSH}\n\n`,
+    );
+    // A call it only copied is none it made.
+    expect(copied(config, 'main:toolu_old').ran.stderr).toBe(NONE);
+  });
+
+  test('takes none where a session holds another’s conversation, and no line says which', () => {
+    const own = { sessionId: 'b', isSidechain: false, agentId: undefined };
+    const said = { type: 'user', timestamp: at, sessionId: 'b', message: { content: 'Old.' } };
+    const cases: [string, object, number][] = [
+      ['a fork', cameOf({ id: 'a', via: 'fork' }), 2],
+      ['one of several', cameOf({ id: 'b', via: 'resume' }, { id: 'a', via: 'teleport' }), 2],
+      ['a way that isn’t known', cameOf({ id: 'a' }), 2],
+      ['an answer another asked for', pushed({ ...own, requestSessionId: 'a' }), 2],
+      ['its own, resumed', cameOf({ id: 'b', via: 'resume' }, { id: 'a', via: 'subprocess' }), 0],
+      ['an answer it asked for', pushed({ ...own, requestSessionId: 'b' }), 0],
+    ];
+    for (const [name, line, status] of cases) {
+      const config = fresh('config');
+      // Wherever it's said, after the call too.
+      claudeSession(config, CLAUDE_ID, [said, pushed(own), line]);
+      const { ran } = copied(config, `main:${PUSH}`);
+      expect([name, ran.status, ran.stderr]).toEqual([name, status, status === 0 ? '' : NONE]);
+    }
   });
 
   test('reads nothing through a link, out of Claude Code’s folder or in it', () => {
@@ -460,10 +519,23 @@ describe('transcript, of the agent that pushed', () => {
     // What it printed isn't a call it made.
     expect(run('main:call_0').stderr).toBe(NONE);
     expect(run(`${AGENT_ID}:${CODEX_CALL}`).stderr).toBe(NONE);
-    const subagents = text.replace('"source":"exec"', '"source":{"subagent":"review"}');
-    expect(subagents).not.toBe(text);
-    writeFileSync(rollout, subagents);
-    expect(run(`main:${CODEX_CALL}`).stderr).toBe(NONE);
+    const [first = ''] = text.split('\n');
+    const changes: [string, string][] = [
+      // A subagent's, a fork's, or one that doesn't say.
+      [first, first.replace('"source":"exec"', '"source":{"subagent":"review"}')],
+      [first, first.replace('"source":"exec"', `"source":"exec","forked_from_id":"${AGENT_ID}"`)],
+      [first, first.replace('"source":"exec",', '')],
+      [`${first}\n`, ''],
+      // Another's, copied in after its own.
+      [first, `${first}\n${first.replaceAll(CODEX_ID, '019ac5e1-0000-7000-8000-000000000000')}`],
+    ];
+    for (const [was, now] of changes) {
+      expect(text.replace(was, now)).not.toBe(text);
+      writeFileSync(rollout, text.replace(was, now));
+      expect(run(`main:${CODEX_CALL}`).stderr).toBe(NONE);
+    }
+    writeFileSync(rollout, text.replace(first, `${first}\n${first}`));
+    expect(run(`main:${CODEX_CALL}`).status).toBe(0);
   });
 
   test('takes the one that holds the call, when both agents name a session', () => {
