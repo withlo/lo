@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Acting } from '../../tab/contract.ts';
 import { makeChange, makeEdit, makeRemoval } from '../background/index.ts';
-import type { StoreState, TermEdit } from '../contract.ts';
+import type { StoreState, TermChange, TermEdit } from '../contract.ts';
 import { EDIT_AGAIN, Edits, githubTime } from './edits.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
 import { database, FakeGithub, overview, WENT_WRONG } from './test/support.ts';
@@ -518,38 +518,68 @@ describe('an edit of a term', () => {
   });
 });
 
+/** A suggestion for a term from #70, as `terms.json` holds it. */
+function offer(definition: string, at: string) {
+  return { definition, written: 'agent', by: { login: 'elle-kzn' }, from: '#70', at };
+}
+
 describe('a change to a term', () => {
-  it('is written as an edit is: a lock by the account, at GitHub’s time, then unlocked', async () => {
-    const { github, first } = githubWithFirst();
+  /** Definitions with suggestions for Bucket from #70, of two times, read by whoever changes them. */
+  function githubWithOffers() {
+    const github = new FakeGithub();
+    const terms = {
+      bucket: {
+        ...termOf('bucket', 'The tokens a tenant has.'),
+        suggestions: [offer('The newer.', AT), offer('The older.', EARLIER)],
+      },
+    };
+    const made = overview('one', { 'terms.json': storeOf(terms) });
+    github.push('rozed-dev/e2e', TERMS, made);
+    return { github, first: made.commit };
+  }
+  const AT = '2026-11-12T09:30:00Z';
+  const EARLIER = '2026-11-11T09:30:00Z';
+
+  it('is written as an edit is: the suggestion named, of two from one pull request, dismissed, then one accepted', async () => {
+    const { github, first } = githubWithOffers();
     const { edits } = editsWith(github);
-    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', { kind: 'lock' })).toEqual({
+    const change = (asked: TermChange) => edits.change('rozed-bot', E2E, 'bucket', 'bucket', asked);
+    expect(await change({ kind: 'dismiss', suggestion: { from: 70, at: EARLIER } })).toEqual({
       kind: 'saved',
     });
     expect(github.written).toEqual([
-      { sha: expect.any(String), message: 'Lock "bucket"', parents: [first] },
+      { sha: expect.any(String), message: 'Dismiss a suggestion for "bucket"', parents: [first] },
     ]);
-    expect(heldIn(github).store.terms.get('bucket')?.locked).toEqual({
-      by: { login: 'rozed-bot' },
-      at: '2026-11-28T12:00:00Z',
+    expect(
+      heldIn(github)
+        .store.terms.get('bucket')
+        ?.suggestions.map((each) => each.definition),
+    ).toEqual(['The newer.']);
+    expect(
+      await change({
+        kind: 'accept',
+        suggestion: { from: 70, at: AT },
+        base: 'The tokens a tenant has.',
+      }),
+    ).toEqual({ kind: 'saved' });
+    expect(github.written[1]?.message).toBe('Accept a suggestion for "bucket"');
+    expect(heldIn(github).store.terms.get('bucket')).toMatchObject({
+      definition: 'The newer.',
+      suggestions: [],
     });
-    const unlock = { kind: 'unlock' as const, dismissing: [] };
-    expect(await edits.change('rozed-bot', E2E, 'bucket', 'bucket', unlock)).toEqual({
-      kind: 'saved',
-    });
-    expect(github.written[1]?.message).toBe('Unlock "bucket"');
-    expect(heldIn(github).store.terms.get('bucket')?.locked).toBeUndefined();
   });
 
   it('comes back changed, writing nothing, where there’s no term to change', async () => {
     const { github } = githubWithFirst();
     const { edits } = editsWith(github);
-    expect(await edits.change('rozed-bot', E2E, 'quota', 'quota', { kind: 'lock' })).toEqual({
+    const dismiss = { kind: 'dismiss', suggestion: { from: 70, at: AT } } as const;
+    expect(await edits.change('rozed-bot', E2E, 'quota', 'quota', dismiss)).toEqual({
       kind: 'changed',
       term: null,
     });
     const none = new FakeGithub();
     expect(
-      await editsWith(none).edits.change('rozed-bot', E2E, 'bucket', 'bucket', { kind: 'lock' }),
+      await editsWith(none).edits.change('rozed-bot', E2E, 'bucket', 'bucket', dismiss),
     ).toEqual({ kind: 'changed', term: null });
     expect([...github.written, ...none.written]).toEqual([]);
   });

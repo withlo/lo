@@ -1,19 +1,26 @@
 // Which definition an overview shows for each term: the repository's, from its definitions, for
-// every term they hold that the overview doesn't mark, in every overview, old ones too; the
-// overview's own for a term it marks new or changed, which its review reviews; and the overview's
-// own for every term while the repository has none, or Lo can't read them. Only the overview's
-// marks tag a term: an unmarked one is never new or changed, whatever the repository holds. While
-// the pull request is open, a marked term's tag follows the repository's definitions as they are
-// now. A term the reader ignores, by its name or an alias, is still listed, and still counts, but is
-// drawn as plain text. A plain function of the overview, the definitions, the pull request and the
-// terms ignored, tested alone; the views draw what it says.
+// every term they hold; the one that waits for the pull request to merge, which people added from
+// it; the overview's own for a term neither holds, and for one it suggests another definition of,
+// which shows over the repository's; and the overview's own for every term while the repository has
+// none, or Lo can't read them. While the pull request is open, what it suggests follows the
+// repository's definitions as they are now; once it has merged, the suggestions they still hold. A
+// term the reader ignores, by its name or an alias, is still listed, and still counts, but is drawn
+// as plain text. A plain function of the overview, the definitions, the pull request and the terms
+// ignored, tested alone; the views draw what it says.
 
-import type { Account, Definition, GlossaryEntry, Origin, OverviewBlock } from '@lo/artifact';
+import {
+  STORE_LIMITS,
+  type Account,
+  type Definition,
+  type GlossaryEntry,
+  type Origin,
+  type OverviewBlock,
+} from '@lo/artifact';
 
 import type { PullState } from '../../tab/contract.ts';
-import type { StoredTerm } from '../jobs.ts';
+import type { StoredTerm, WaitingTerm } from '../jobs.ts';
 import { entryKey } from '../settings.ts';
-import { storedTerm, type RepoTerms } from './terms.ts';
+import { nameKey, storedTerm, type RepoTerms, type Terms } from './terms.ts';
 
 /** Who wrote a definition, where it came from, and when, as the repository's definitions say. */
 export interface TermByline {
@@ -24,47 +31,39 @@ export interface TermByline {
   at: string;
 }
 
-/** A definition a term had before the one shown, with its byline. */
-export interface Before extends TermByline {
-  definition: string;
-  blocks: OverviewBlock[];
-}
+/**
+ * What a term is in an overview:
+ *
+ * - `glossary`: the repository's definitions hold it;
+ * - `own`: only the overview defines it;
+ * - `waiting`: people added it from the pull request, for when it merges;
+ * - `suggestion`: the repository's definitions hold it, and the overview, or who added it from the
+ *   pull request, defines it another way, which becomes a suggestion as the pull request merges; and
+ *   one the overview marks so, while they're still being read.
+ */
+export type TermKind = 'glossary' | 'own' | 'waiting' | 'suggestion';
 
 /**
  * What an overview shows for a term:
  *
  * - `key`: the key the overview names it by;
  * - `name`: its name as the overview's glossary writes it, else as the repository's definitions do;
- * - `source`: whose definition shows: the repository's current one (`store`), or the overview's own
- *   (`overview`);
+ * - `kind`: what it is there;
  * - `blocks`: the definition that shows, to draw;
- * - `tag`: whether the pull request adds the term (`new`) or changes it (`changed`), for a term
- *   the overview marks: an unmarked term has none. On an open or draft pull request, and a stack's
- *   overview, it follows the repository's definitions as they are now: a marked term they don't
- *   hold is new, one they hold otherwise is changed, and one they hold with the same definition,
- *   which the pull request then changes nothing in, has none, so theirs shows. Merged or closed,
- *   or without definitions Lo can read, it's as the overview marks it, since the merge is what
- *   took it;
- * - `before`: for a changed term, the definition it replaces, when Lo knows it: the repository's
- *   current one, or for a merged pull request, the one its merge replaced, from the term's earlier
- *   definitions;
  * - `stored`: the repository's entry for it, when they hold it, under its name or an alias: who
- *   wrote it, whether it's locked, its suggestions and earlier definitions;
- * - `byline`: who wrote the repository's current definition of it, where what shows for the term
- *   holds that definition: as the definition that shows, as the one a changed term replaces on a
- *   pull request that didn't merge, or as the one a merged pull request's merge brought, while
- *   it's still the current one. None where it would name who wrote a definition nothing shows;
+ *   wrote it, its suggestions and earlier definitions. A suggestion shows its definition too;
+ * - `waiting`: the entry that waits for the pull request, whose definition shows;
+ * - `byline`: who wrote the repository's definition of it, where that shows;
  * - `own`: the overview's own entry, when its glossary defines it;
  * - `ignored`: the reader ignores it, by any name it goes by (`namesOf`): it's plain text.
  */
 export interface ShownTerm {
   key: string;
   name: string;
-  source: 'store' | 'overview';
+  kind: TermKind;
   blocks: OverviewBlock[];
-  tag: 'new' | 'changed' | undefined;
-  before: Before | undefined;
   stored: StoredTerm | undefined;
+  waiting: WaitingTerm | undefined;
   byline: TermByline | undefined;
   own: Definition | undefined;
   ignored: boolean;
@@ -82,15 +81,14 @@ export interface TermNames {
 }
 
 /** The names `term` goes by: its own, and the others. */
-export function namesOf(term: Pick<ShownTerm, 'key' | 'name' | 'stored'>): TermNames {
-  const name = term.stored?.term ?? term.name;
+export function namesOf(
+  term: Pick<ShownTerm, 'key' | 'name' | 'stored'> & Partial<Pick<ShownTerm, 'waiting'>>,
+): TermNames {
+  const held = term.stored ?? term.waiting;
+  const name = held?.term ?? term.name;
   const seen = new Set([entryKey(name)]);
   const also: string[] = [];
-  for (const each of [
-    term.name,
-    term.key,
-    ...(term.stored ? [term.stored.key, ...term.stored.aliases] : []),
-  ]) {
+  for (const each of [term.name, term.key, ...(held ? [held.key, ...held.aliases] : [])]) {
     const key = entryKey(each);
     if (key === '' || seen.has(key)) continue;
     seen.add(key);
@@ -109,9 +107,12 @@ export function ignoredBy(keys: ReadonlySet<string>, names: TermNames): boolean 
  *
  * - `of`: what it shows for the term `key` names, a term in its text or its glossary, or nothing
  *   when neither the overview nor the repository's definitions define it, so it's plain text;
- * - `marked`: the terms of its glossary it adds or changes, by name, and `rest`, the others, by
- *   name, as its Glossary section lists them;
- * - `added`, `changed`: how many it adds and changes, for the line at its top;
+ * - `marked`: the terms of its glossary it suggests another definition of, and those that wait, by
+ *   name, and `rest`, the others, by name, as its Glossary section lists them;
+ * - `suggests`: how many definitions it suggests;
+ * - `waits`: how many terms wait for the pull request: once it has merged, those that still do;
+ * - `joined`: how many that waited joined the repository's definitions as it merged;
+ * - `waiting`: the terms that wait for the pull request while it's open;
  * - `terms`: the repository's definitions, as far as the window knows: when they aren't `read`,
  *   every definition shown is the overview's own, and this says why;
  * - `subject`: what the overview is of.
@@ -120,21 +121,41 @@ export interface Definitions {
   of(key: string): ShownTerm | undefined;
   marked: ShownTerm[];
   rest: ShownTerm[];
-  added: number;
-  changed: number;
+  suggests: number;
+  waits: number;
+  joined: number;
+  waiting: readonly WaitingTerm[];
   terms: RepoTerms;
-  /** What the overview is of. */
   subject: Subject;
 }
 
 /**
- * What an overview is of, for its terms' tags: a pull request, by its number and state, or a
- * stack, whose overview follows the repository's definitions as they are now.
+ * What an overview is of: a pull request, or the stack it's a layer of, each by the pull request on
+ * screen, its number and its state, for the terms that wait for that one; `undefined` until it's
+ * known, when it's taken as open but nothing is taken to wait for it.
  */
-export type Subject = { kind: 'pull'; number: number; state: PullState } | { kind: 'stack' };
+export interface Subject {
+  readonly kind: 'pull' | 'stack';
+  readonly number: number;
+  readonly state: PullState | undefined;
+}
 
 /** No term ignored. */
 const NONE: ReadonlySet<string> = new Set();
+
+/** Nothing that waits, the same list each time. */
+const NOTHING_WAITS: readonly WaitingTerm[] = [];
+
+/**
+ * The terms that wait for the pull request `subject` is of, of `terms`: none but while it's open.
+ * The same list for as long as the definitions are the same.
+ */
+export function waitingFor(terms: RepoTerms, subject: Subject): readonly WaitingTerm[] {
+  if (terms.kind !== 'read' || subject.state === undefined || !isOpen(subject.state)) {
+    return NOTHING_WAITS;
+  }
+  return terms.terms.waiting.get(subject.number) ?? NOTHING_WAITS;
+}
 
 /**
  * The definitions an overview shows: its glossary's items, `glossary`, as its tree holds them, with
@@ -150,89 +171,143 @@ export function definitionsOf(
   ignored: ReadonlySet<string> = NONE,
 ): Definitions {
   const store = terms.kind === 'read' ? terms.terms : undefined;
-  // A mark is moot only while the pull request can still change the definitions.
-  const live = subject.kind === 'stack' || isOpen(subject.state);
   const written = new Map<string, GlossaryEntry>();
   for (const entry of entries) if (!written.has(entry.key)) written.set(entry.key, entry);
+  const waits = waitingFor(terms, subject);
+  const waitingBy = new Map<string, WaitingTerm>();
+  for (const each of waits) {
+    // By the name of the term the definitions hold it as by now, too, where they do.
+    const held = store && storedTerm(store, each.key)?.key;
+    for (const name of [
+      each.key,
+      ...(held === undefined ? [] : [held]),
+      ...each.aliases.map(nameKey),
+    ]) {
+      if (!waitingBy.has(name)) waitingBy.set(name, each);
+    }
+  }
+
+  /** What shows for the term `key` names, that the overview's glossary has as `own`, if it does. */
+  const shownFor = (key: string, own: Definition | undefined): ShownTerm | undefined => {
+    const stored = store && storedTerm(store, key);
+    const waiting = waitingBy.get(key);
+    const name = own?.name ?? stored?.term ?? waiting?.term;
+    if (name === undefined) return undefined;
+    const of = (kind: TermKind, blocks: OverviewBlock[], held?: WaitingTerm): ShownTerm => ({
+      key,
+      name,
+      kind,
+      blocks,
+      stored,
+      waiting: held,
+      byline: stored && bylineOf(stored),
+      own,
+      ignored: ignoredBy(ignored, namesOf({ key, name, stored, waiting: held })),
+    });
+    // What people added from the pull request wins over the overview's own definition of it.
+    if (waiting && !stored) return of('waiting', waiting.blocks, waiting);
+    if (stored) {
+      // Added elsewhere meanwhile: as the pull request merges, it's only suggested, or nothing.
+      if (waiting && !sameDefinition(waiting.definition, stored.definition)) {
+        return of('suggestion', waiting.blocks, waiting);
+      }
+      return own && suggests(own, written.get(key), stored, subject)
+        ? of('suggestion', own.children)
+        : of('glossary', stored.blocks);
+    }
+    if (!own) return undefined;
+    // Marked, it's likely one while they're still read, so its tag and its place needn't change.
+    const likely = terms.kind === 'reading' && own.mark !== undefined && subject.state !== 'closed';
+    return of(likely ? 'suggestion' : 'own', own.children);
+  };
 
   const shown = new Map<string, ShownTerm>();
   for (const own of glossary) {
     if (shown.has(own.key)) continue;
-    const stored = store && storedTerm(store, own.key);
-    const entry = written.get(own.key);
-    const tag = live && store ? tagNow(own.mark, entry, stored) : own.mark;
-    const theirs = tag === undefined && stored !== undefined;
-    shown.set(own.key, {
-      key: own.key,
-      name: own.name,
-      source: theirs ? 'store' : 'overview',
-      blocks: theirs ? stored.blocks : own.children,
-      tag,
-      before: tag === 'changed' && stored ? beforeOf(stored, subject) : undefined,
-      stored,
-      byline: stored && (theirs || current(stored, tag, subject)) ? bylineOf(stored) : undefined,
-      own,
-      ignored: ignoredBy(ignored, namesOf({ key: own.key, name: own.name, stored })),
-    });
+    const term = shownFor(own.key, own);
+    if (term) shown.set(own.key, term);
   }
 
   const marked: ShownTerm[] = [];
   const rest: ShownTerm[] = [];
-  for (const term of shown.values()) (term.tag === undefined ? rest : marked).push(term);
+  for (const term of shown.values()) (isMarked(term) ? marked : rest).push(term);
   marked.sort(byName);
   rest.sort(byName);
 
   return {
     of(key) {
-      const own = shown.get(key);
-      if (own) return own;
-      // A term the text links that only the repository's definitions hold.
-      const stored = store && storedTerm(store, key);
-      return stored && storedShown(stored, ignored, key);
+      const known = shown.get(key);
+      if (known) return known;
+      // A term the text links or mentions that only the repository's definitions hold, or that
+      // waits, by a name the overview's glossary doesn't list it by.
+      return shownFor(key, undefined);
     },
     marked,
     rest,
-    added: counted(marked, 'new'),
-    changed: counted(marked, 'changed'),
+    suggests: counted(marked, 'suggestion'),
+    waits:
+      subject.kind === 'pull' && subject.state === 'merged'
+        ? (store?.waiting.get(subject.number)?.length ?? 0)
+        : waits.filter((each) => store && !storedTerm(store, each.key)).length,
+    joined: store && subject.kind === 'pull' ? joinedBy(store, subject) : 0,
+    waiting: waits,
     terms,
     subject,
   };
 }
 
+/** Whether a term's row goes first in the overview's Glossary section, tagged. */
+export function isMarked(term: Pick<ShownTerm, 'kind'>): boolean {
+  return term.kind === 'waiting' || term.kind === 'suggestion';
+}
+
 /**
- * What shows for `stored`, a term only the repository's definitions hold, as the overview's text
- * names it by `key`, or as their own list does, by its own key: their definition, with who it's by,
- * and no tag; plain text where the reader ignores it by any name it goes by, in `ignored`.
+ * What shows for `stored`, a term only the repository's definitions hold, as their own list does, by
+ * its own key: their definition, with who it's by; plain text where the reader ignores it by any
+ * name it goes by, in `ignored`.
  */
-export function storedShown(
-  stored: StoredTerm,
-  ignored: ReadonlySet<string>,
-  key: string = stored.key,
-): ShownTerm {
+export function storedShown(stored: StoredTerm, ignored: ReadonlySet<string>): ShownTerm {
+  const { key, term: name } = stored;
   return {
     key,
-    name: stored.term,
-    source: 'store',
+    name,
+    kind: 'glossary',
     blocks: stored.blocks,
-    tag: undefined,
-    before: undefined,
     stored,
+    waiting: undefined,
     byline: bylineOf(stored),
     own: undefined,
-    ignored: ignoredBy(ignored, namesOf({ key, name: stored.term, stored })),
+    ignored: ignoredBy(ignored, namesOf({ key, name, stored })),
   };
 }
 
 /**
- * How many terms of `marked` are tagged `tag`: two entries the repository's definitions hold as
- * one term, under its name and an alias, count once.
+ * How many terms of `marked` are `kind`: two entries the repository's definitions hold as one term,
+ * under its name and an alias, count once.
  */
-function counted(marked: readonly ShownTerm[], tag: ShownTerm['tag']): number {
+function counted(marked: readonly ShownTerm[], kind: TermKind): number {
   const terms = new Set<string>();
   for (const term of marked) {
-    if (term.tag === tag) terms.add(term.stored ? `stored ${term.stored.key}` : `own ${term.key}`);
+    if (term.kind === kind)
+      terms.add(term.stored ? `stored ${term.stored.key}` : `own ${term.key}`);
   }
   return terms.size;
+}
+
+/**
+ * How many terms of `store` joined it as the pull request `subject` is of merged: those whose first
+ * definition a person added from it. One whose earlier definitions are as many as are kept may have
+ * had another first.
+ */
+function joinedBy(store: Terms, subject: Subject): number {
+  if (subject.state !== 'merged') return 0;
+  let count = 0;
+  for (const term of store.terms.values()) {
+    if (term.changes.length >= STORE_LIMITS.changes) continue;
+    const { from, written } = term.changes.at(-1) ?? term;
+    if (from === subject.number && written === 'human') count += 1;
+  }
+  return count;
 }
 
 /** The items of an overview's glossary, in the order written: its `## Glossary` section's. */
@@ -263,32 +338,6 @@ export function isOpen(state: PullState): boolean {
   }
 }
 
-/**
- * The tag of a term the overview marks `mark`, written as `entry`, on an open pull request, as the
- * repository's definitions hold it now, `stored`: new where they don't hold it, none where they
- * hold the definition the overview gives it, which makes the mark moot, and changed otherwise.
- */
-function tagNow(
-  mark: Definition['mark'],
-  entry: GlossaryEntry | undefined,
-  stored: StoredTerm | undefined,
-): ShownTerm['tag'] {
-  if (mark === undefined) return undefined;
-  if (stored === undefined) return 'new';
-  return moot(entry, stored) ? undefined : 'changed';
-}
-
-/**
- * Whether what shows for a term the overview tags `tag`, and doesn't show the repository's
- * definition of, still holds their current one, `stored`'s: as the definition a changed term
- * replaces, unless the pull request merged, or as the one a merged pull request's merge brought,
- * which nothing has changed since.
- */
-function current(stored: StoredTerm, tag: ShownTerm['tag'], subject: Subject): boolean {
-  if (subject.kind === 'stack' || subject.state !== 'merged') return tag === 'changed';
-  return stored.from === subject.number;
-}
-
 /** Who wrote the repository's current definition of a term, where from, and when. */
 function bylineOf(stored: StoredTerm): TermByline {
   const { written, by, from, at } = stored;
@@ -296,38 +345,25 @@ function bylineOf(stored: StoredTerm): TermByline {
 }
 
 /**
- * Whether the repository's definitions, as they are now, make a glossary entry's mark moot: they
- * hold its term with the definition the overview gives it.
+ * Whether the overview suggests its definition of `own`, written as `entry`, of a term the
+ * repository's definitions hold, `stored`: it marks it so, and, on an open pull request, they hold
+ * another, or, on one that merged, they still hold its suggestion. One that closed suggests nothing.
  */
-function moot(entry: GlossaryEntry | undefined, stored: StoredTerm | undefined): boolean {
-  const definition = entry?.definition;
+function suggests(
+  own: Definition,
+  entry: GlossaryEntry | undefined,
+  stored: StoredTerm,
+  subject: Subject,
+): boolean {
+  if (own.mark === undefined) return false;
+  if (subject.kind === 'stack' || subject.state === undefined || isOpen(subject.state)) {
+    const definition = entry?.definition;
+    return definition === undefined || !sameDefinition(definition, stored.definition);
+  }
   return (
-    stored !== undefined &&
-    definition !== undefined &&
-    sameDefinition(definition, stored.definition)
+    subject.state === 'merged' &&
+    stored.suggestions.some(({ from, written }) => from === subject.number && written === 'agent')
   );
-}
-
-/**
- * The definition a changed term replaces: for a merged pull request, the one its merge replaced,
- * the earlier definition after the one it brought, or none when the term's earlier definitions no
- * longer list it, as when the term was locked and the change became a suggestion; otherwise the
- * repository's current one.
- */
-function beforeOf(stored: StoredTerm, subject: Subject): Before | undefined {
-  if (subject.kind === 'stack' || subject.state !== 'merged') return drawn(stored);
-  const { number } = subject;
-  if (stored.from === number) return drawn(stored.changes[0]);
-  const at = stored.changes.findIndex(({ from }) => from === number);
-  return at === -1 ? undefined : drawn(stored.changes[at + 1]);
-}
-
-function drawn(
-  definition: (TermByline & { definition: string; blocks: OverviewBlock[] }) | undefined,
-): Before | undefined {
-  if (!definition) return undefined;
-  const { written, by, from, at, blocks } = definition;
-  return { definition: definition.definition, blocks, written, by, from, at };
 }
 
 /**

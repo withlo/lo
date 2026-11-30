@@ -13,15 +13,19 @@ import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { explain } from '../../../window/explain.ts';
+import { layerOf } from '../../tab/contract.ts';
 import { pullOf } from '../../tab/window/shared.ts';
 import type { EditBase, EditOutcome, TermEdit, TermNow } from '../contract.ts';
 import type { DraftRead, StoredTerm } from '../jobs.ts';
+import { waitingFor } from './definitions.ts';
 import type { TermsTab } from './here.ts';
 import { main, overviewJobs } from './main.ts';
-import { storeReason } from './says.ts';
+import { joinsGlossary, NOT_IN_GLOSSARY, OFFLINE, storeReason } from './says.ts';
 import {
   failureOf,
+  isOffline,
   listable,
+  nameKey,
   storedTerm,
   storeStates,
   terms,
@@ -224,7 +228,7 @@ function pullAccount(tab: string): string | undefined {
  * tab's or a glossary's, as the store holds it, where it can be changed now; else why not, as a
  * term's commands that write refuse: without an account, before they're read, where there are none
  * or they can't be read, for a term they don't hold, without push access, offline, and while
- * another change to it is at work, by its verb: "Locking…".
+ * another change to it is at work, by its verb: "Accepting…".
  */
 export function changeable(
   tab: TermsTab,
@@ -238,9 +242,7 @@ export function changeable(
     case 'none':
       return 'This repo has no glossary';
     case 'unreadable':
-      return known.why.kind === 'problem' && known.why.problem.kind === 'offline'
-        ? 'Offline'
-        : 'The glossary can’t be read';
+      return isOffline(known) ? OFFLINE : 'The glossary can’t be read';
     case 'read':
       break;
     default:
@@ -253,19 +255,20 @@ export function changeable(
   }
   const stored = storedTerm(known.terms, name);
   if (!stored) {
-    // A term of the overview's own: a new one joins as its pull request merges.
-    const open =
-      tab.kind === 'pull' &&
-      (tab.state === undefined || tab.state === 'open' || tab.state === 'draft');
-    return open
-      ? `Joins the glossary when #${tab.layer ?? tab.number} merges`
-      : 'Not in the glossary';
+    if (tab.kind !== 'pull') return NOT_IN_GLOSSARY;
+    const number = layerOf(tab);
+    const state = pullOf(tab.id)?.header?.state;
+    const key = nameKey(name);
+    const waits = waitingFor(known, { kind: 'pull', number, state }).some((each) =>
+      [each.key, ...each.aliases.map(nameKey)].includes(key),
+    );
+    return waits ? joinsGlossary(number) : NOT_IN_GLOSSARY;
   }
   const state = storeStates.get(tab.id);
   if (state?.push === false) {
     return `Needs push access to ${known.repository.owner}/${known.repository.name}`;
   }
-  if (known.problem?.kind === 'offline') return 'Offline';
+  if (isOffline(known)) return OFFLINE;
   const working = workingOn(tab.id, stored.key);
   if (working) return working.verb;
   return { stored, repository: known.repository };
@@ -418,13 +421,9 @@ export function discardDraft(): void {
   void readDraft();
 }
 
-/**
- * The keys `names` go by, each once, in order: as `@lo/artifact`'s `termKey` makes them, in lower
- * case with each run of white space as one space.
- */
+/** The keys `names` go by, each once, in order. */
 function keysOf(names: readonly string[]): string[] {
-  const keys = names.map((name) => name.replace(/\s+/g, ' ').trim().toLowerCase());
-  return [...new Set(keys)].toSorted();
+  return [...new Set(names.map(nameKey))].toSorted();
 }
 
 /**

@@ -17,10 +17,12 @@ import type { Setting } from '../../settings/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import { readTerms } from '../background/index.ts';
 import type { Problem, StoreState } from '../contract.ts';
+import { changeFailures } from './changes.ts';
 import { GlossaryTabView } from './GlossaryTab.tsx';
 import { canFilter, canNextSuggestion } from './glossaries.ts';
 import feature from './index.ts';
 import { storeStates, terms, type RepoTerms } from './terms.ts';
+import { workKey } from './working.ts';
 
 const on = vi.hoisted(() => ({ tab: undefined as unknown, overviews: true }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
@@ -109,6 +111,7 @@ function read(problem: Problem | null = null, checkedAt = minutes(4), readable =
       format: parsed.format,
       terms: new Map(parsed.terms.map((term) => [term.key, term])),
       names: new Map(parsed.names),
+      waiting: new Map(parsed.waiting),
     },
     saved: false,
     checkedAt,
@@ -240,6 +243,37 @@ describe('a glossary’s tab', () => {
     expect(button(head(host), 'No response')).toBeDefined();
     act(() => button(head(host), 'No response')?.click());
     expect(button(details(), 'Try again')).toBeDefined();
+  });
+
+  it('dims a row’s Try again offline, as its Edit term… is', () => {
+    known(read());
+    const run = vi.fn<() => void>();
+    act(() =>
+      changeFailures.setState({
+        at: new Map([
+          [
+            workKey(TAB.id, 'bucket'),
+            {
+              title: 'Couldn’t dismiss the suggestion',
+              reason: 'Offline.',
+              details: undefined,
+              action: { label: 'Try again', run },
+              applies: () => true,
+            },
+          ],
+        ]),
+      }),
+    );
+    onTestFinished(() => act(() => changeFailures.setState({ at: new Map() })));
+    const host = render();
+    const again = () => button(body(host)?.querySelector('.lo-term-row__said'), 'Try again')!;
+    act(() => again().click());
+    expect(run).toHaveBeenCalledOnce();
+    known(read(OFFLINE), OFFLINE);
+    expect(again().getAttribute('aria-disabled')).toBe('true');
+    expect(again().getAttribute('aria-description')).toBe('Offline');
+    act(() => again().click());
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it('lists nothing GitHub refused the account, whatever its checks fail for since', () => {

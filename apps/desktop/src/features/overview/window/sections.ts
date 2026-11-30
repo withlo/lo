@@ -35,10 +35,8 @@ import {
   type ScopedValue,
 } from '../settings.ts';
 import { blockId, blockIn } from './blocks.ts';
-import { standingOf } from './facts.ts';
 import { focusedBlock, type DrawnOverview } from './follow.ts';
-import { stackStandingOf, subjectNow, withLayersShown } from './stack.ts';
-import { checked, states } from './store.ts';
+import { standingNow } from './standing.ts';
 
 /** The tl;dr, as a heading in the setting is matched: it never collapses, whatever the setting says. */
 const TLDR = entryKey('tl;dr');
@@ -182,16 +180,9 @@ export function openGlossary(tab: PullTab, overview: DrawnOverview): boolean {
  */
 export function openShown(tab: string, block: number): boolean {
   const pull = activeTab();
-  const standing =
-    subjectNow(tab) === 'stack'
-      ? withLayersShown(stackStandingOf(tab))
-      : standingOf(states.get(tab), checked.get(tab));
-  return (
-    pull?.kind === 'pull' &&
-    pull.id === tab &&
-    standing.kind === 'shown' &&
-    openTo(pull, standing.parsed.tree, block)
-  );
+  if (pull?.kind !== 'pull' || pull.id !== tab) return false;
+  const standing = standingNow(pull);
+  return standing.kind === 'shown' && openTo(pull, standing.parsed.tree, block);
 }
 
 /**

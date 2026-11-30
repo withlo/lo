@@ -39,7 +39,10 @@ import {
   OverviewDocument,
   type OverviewTarget,
   type OverviewTerms,
+  termNames,
+  type TermMark,
   type TermMenu,
+  type TermName,
   type TermShown,
 } from './index.ts';
 
@@ -959,7 +962,7 @@ function defining(...names: string[]): OverviewTree {
 }
 
 /** What an overview shows for its own term `name`, which the reader may ignore. */
-const ownTerm = (name: string, ignored: boolean, mark?: 'new'): TermShown => ({
+const ownTerm = (name: string, ignored: boolean, mark?: TermMark): TermShown => ({
   source: 'overview',
   name,
   blocks: paragraph(`own ${name}.`),
@@ -978,7 +981,7 @@ const names = (rows: Element | null | undefined) =>
   [...(rows?.querySelectorAll('.lo-term-row__term') ?? [])].map((name) => name.textContent);
 
 describe('with the repo’s definitions', () => {
-  it('lists the terms the pull request adds or changes first, by name, then a hairline and the rest', () => {
+  it('lists the terms that wait and those it suggests first, by name, then a hairline and the rest', () => {
     const page = render(
       <OverviewDocument
         tree={defining('weight', 'limit', 'bucket', 'cost', 'lease')}
@@ -986,21 +989,21 @@ describe('with the repo’s definitions', () => {
           limit: {
             source: 'store',
             name: 'limit',
-            blocks: paragraph('the repo’s limit.'),
-            marks: { mark: 'changed', locked: false, suggestions: 0 },
-            before: paragraph('the limit as it was.'),
+            blocks: paragraph('own limit.'),
+            marks: { mark: 'suggestion', suggestions: 0 },
+            stored: paragraph('the repo’s limit.'),
           },
           bucket: {
-            source: 'overview',
+            source: 'waiting',
             name: 'bucket',
-            blocks: paragraph('own bucket.'),
-            marks: { mark: 'new', locked: false, suggestions: 0 },
+            blocks: paragraph('a bucket that waits.'),
+            marks: { mark: 'waiting', suggestions: 0 },
           },
           lease: {
             source: 'store',
             name: 'lease',
             blocks: paragraph('the repo’s lease.'),
-            marks: { locked: true, suggestions: 2 },
+            marks: { suggestions: 2 },
           },
         })}
       />,
@@ -1017,19 +1020,20 @@ describe('with the repo’s definitions', () => {
       [...rowOf(page, name).querySelectorAll('.lo-term-row__head .rounded-xs.text-micro')].map(
         (tag) => tag.textContent,
       );
-    expect(tags('bucket')).toEqual(['New']);
-    expect(tags('limit')).toEqual(['Changed']);
-    expect(tags('lease')).toEqual(['Locked', '2 suggestions']);
+    expect(tags('bucket')).toEqual(['Joins at merge']);
+    expect(tags('limit')).toEqual(['Suggestion']);
+    expect(tags('lease')).toEqual(['2 suggestions']);
     expect(tags('cost')).toEqual([]);
     const definition = (name: string) =>
       rowOf(page, name).querySelector('.lo-term-row__definition')?.textContent;
-    expect(definition('limit')).toBe('the repo’s limit.Before the limit as it was.');
+    expect(definition('bucket')).toBe('a bucket that waits.');
+    expect(definition('limit')).toBe('own limit.In the glossary the repo’s limit.');
     expect(definition('lease')).toBe('the repo’s lease.');
     expect(definition('cost')).toBe('own cost.');
-    expect(rowOf(page, 'limit').querySelector('[data-lo-before] p')).toBeNull();
+    expect(rowOf(page, 'limit').querySelector('[data-lo-stored] p')).toBeNull();
   });
 
-  it('shows the repo’s definition whole in a card, with its tags, the one it replaces and who it’s by', () => {
+  it('shows a suggestion whole in a card, with its tag, the repo’s definition and who that’s by', () => {
     const onOpen = vi.fn<() => void>();
     const page = render(
       <OverviewDocument
@@ -1038,9 +1042,9 @@ describe('with the repo’s definitions', () => {
           limit: {
             source: 'store',
             name: 'limit',
-            blocks: paragraph('the repo’s limit.'),
-            marks: { mark: 'changed', locked: true, suggestions: 2 },
-            before: paragraph('the limit as it was.'),
+            blocks: paragraph('own limit.'),
+            marks: { mark: 'suggestion', suggestions: 2 },
+            stored: paragraph('the repo’s limit.'),
             byline: {
               by: { login: 'ravi-k' },
               written: 'agent',
@@ -1058,10 +1062,10 @@ describe('with the repo’s definitions', () => {
     // Its suggestions are a link of their own, not a tag in the card's head.
     expect(
       [...shown.querySelectorAll('.rounded-xs.text-micro')].map((tag) => tag.textContent),
-    ).toEqual(['Changed', 'Locked', 'Before']);
-    expect(shown.querySelector('.lo-hovercard__body')?.textContent).toBe('the repo’s limit.');
-    expect(shown.querySelector('[data-lo-before]')?.textContent).toBe(
-      'Before the limit as it was.',
+    ).toEqual(['Suggestion', 'In the glossary']);
+    expect(shown.querySelector('.lo-hovercard__body')?.textContent).toBe('own limit.');
+    expect(shown.querySelector('[data-lo-stored]')?.textContent).toBe(
+      'In the glossary the repo’s limit.',
     );
     expect(shown.textContent).toContain('ravi-k · agent-written · #264 · 3 d ago');
     expect(shown.querySelector('.lo-hovercard__more')).toBeNull();
@@ -1094,7 +1098,7 @@ describe('with the repo’s definitions', () => {
             source: 'overview',
             name: 'cost',
             blocks: paragraph('own cost.'),
-            marks: { mark: 'new' },
+            marks: {},
             byline: { reading: true },
           },
         })}
@@ -1178,7 +1182,7 @@ describe('with the repo’s definitions', () => {
     expect(card()?.querySelector('a, .lo-term')).toBeNull();
   });
 
-  it('finds the Glossary section, its heading and the first row the pull request adds or changes', () => {
+  it('finds the Glossary section, its heading and the first row that waits or is suggested', () => {
     const page = render(
       <OverviewDocument
         tree={defining('weight', 'limit')}
@@ -1187,7 +1191,7 @@ describe('with the repo’s definitions', () => {
             source: 'overview',
             name: 'weight',
             blocks: paragraph('own weight.'),
-            marks: { mark: 'new' },
+            marks: { mark: 'suggestion' },
           },
         })}
       />,
@@ -1207,8 +1211,8 @@ describe('with the repo’s definitions', () => {
         tree={defining('weight', 'limit', 'cost')}
         terms={{
           ...shownTerms({
-            weight: ownTerm('weight', true, 'new'),
-            limit: ownTerm('limit', false, 'new'),
+            weight: ownTerm('weight', true, 'suggestion'),
+            limit: ownTerm('limit', false, 'suggestion'),
             cost: ownTerm('cost', true),
           }),
           stopIgnoring,
@@ -1442,7 +1446,7 @@ interface LeaseChange {
 }
 
 /**
- * "lease", which the repo's definitions hold, locked, and "cost", which they don't. With `change`,
+ * "lease", which the repo's definitions hold, and "cost", the overview's own. With `change`,
  * its suggestion has its own Accept and Dismiss.
  */
 function leaseAndCost(open: boolean, change?: LeaseChange): OverviewTerms {
@@ -1452,17 +1456,16 @@ function leaseAndCost(open: boolean, change?: LeaseChange): OverviewTerms {
         source: 'store',
         name: 'lease',
         blocks: paragraph('the repo’s lease.'),
-        marks: { locked: true, suggestions: 1 },
+        marks: { suggestions: 1 },
         byline: by('ravi-k', 264, '3 d ago'),
         details: {
-          locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
           aliases: ['leases', 'lease time'],
           suggestions: [
             {
               key: 's',
               blocks: paragraph('a lease that ends.'),
               byline: by('mona', 270, '1 h ago'),
-              from: 270,
+              name: { from: 270, at: '2026-11-20T09:00:00Z' },
               busy: change?.busy,
             },
           ],
@@ -1487,8 +1490,149 @@ function leaseAndCost(open: boolean, change?: LeaseChange): OverviewTerms {
   };
 }
 
+/** The uses of terms in `page`, as drawn in its text. */
+const uses = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('.lo-term')];
+
+describe('the terms Lo finds in the text', () => {
+  const NAMES: TermName[] = [
+    ['lease', 'lease'],
+    ['leases', 'lease'],
+    ['cost', 'cost'],
+  ];
+  /** The repo's lease, which no overview here lists, and cost, with the names Lo finds them by. */
+  const finding = (over: Partial<OverviewTerms> = {}): OverviewTerms => ({
+    ...shownTerms({
+      lease: {
+        source: 'store',
+        name: 'lease',
+        blocks: paragraph('how long a bucket is held.'),
+        marks: {},
+      },
+      cost: ownTerm('cost', false),
+    }),
+    names: termNames(NAMES),
+    ...over,
+  });
+  const TO_GLOSSARY = { ...TERM_COMMANDS, inGlossary: 'terms.inGlossary' };
+  const BODY = [
+    'What a [cost](term:cost) is, for a lease.',
+    '',
+    'No more of leases.',
+    '',
+    'Nothing here.',
+    '',
+    '## Two',
+    '',
+    '- A **lease** again.',
+    '',
+    '## Glossary',
+    '',
+    '- **cost**: own cost, of a lease.',
+    '',
+  ].join('\n');
+
+  it('are drawn as the writer’s links are, the first in each section, each a stop for Tab in the order read', () => {
+    const page = render(
+      <OverviewDocument tree={overview(BODY)} terms={finding({ commands: TO_GLOSSARY })} />,
+    );
+    const found = uses(page);
+    expect(found.map((use) => use.textContent)).toEqual(['cost', 'lease', 'lease']);
+    expect(new Set(found.map((use) => use.className)).size).toBe(1);
+    expect(found.map((use) => [use.getAttribute('role'), use.tabIndex])).toEqual([
+      ['link', 0],
+      ['link', 0],
+      ['link', 0],
+    ]);
+    // The words around them stay as written.
+    expect(found[0]?.closest('p')?.textContent).toBe('What a cost is, for a lease.');
+  });
+
+  it('are stops for the block keys, as the writer’s are', () => {
+    const page = render(<OverviewDocument tree={overview(BODY)} terms={finding()} />);
+    const stops = [...page.querySelectorAll('[data-lo-block]')].map((block) =>
+      block.getAttribute('data-lo-block'),
+    );
+    // The first paragraph, the list and the glossary; not the one whose section has its mention.
+    expect(stops).toEqual(['2', '6', '8']);
+  });
+
+  it('with no row in the overview, go to the repo’s glossary, and say what they are', () => {
+    const ran: Target[] = [];
+    onTestFinished(
+      holdRegistry(
+        new Registry({
+          system: 'mac',
+          commands: commandsOf(
+            defineCommands('terms', {
+              inGlossary: {
+                label: 'Show in glossary',
+                group: 'Review',
+                keys: [],
+                targets: ['term'],
+              },
+            }),
+          ).map((each) => ({ ...each, handler: { run: (target) => void ran.push(target) } })),
+        }),
+      ),
+    );
+    const follow = vi.fn<() => void>();
+    const page = render(
+      <OverviewDocument
+        tree={overview(BODY)}
+        terms={finding({ commands: TO_GLOSSARY })}
+        onFollow={follow}
+      />,
+    );
+    const [cost, lease] = uses(page);
+    expect(lease?.getAttribute('aria-description')).toBe('how long a bucket is held.');
+    expect(cost?.hasAttribute('aria-description')).toBe(false);
+    focus(lease!);
+    expect(card()?.textContent).toContain('how long a bucket is held.');
+    press(lease!, 'Enter');
+    click(lease!);
+    expect(ran).toEqual([
+      { kind: 'term', term: 'lease' },
+      { kind: 'term', term: 'lease' },
+    ]);
+    expect(follow).not.toHaveBeenCalled();
+    click(cost!);
+    expect(ran).toHaveLength(2);
+    expect(follow).toHaveBeenCalledOnce();
+  });
+
+  it('come once the glossary is read with the words drawn already left as they are', () => {
+    const tree = overview(BODY);
+    const page = render(<OverviewDocument tree={tree} terms={finding({ names: undefined })} />);
+    const before = [...page.querySelectorAll('p, li')];
+    expect(uses(page).map((use) => use.textContent)).toEqual(['cost']);
+    const link = uses(page)[0];
+    rerender(page, <OverviewDocument tree={tree} terms={finding()} />);
+    expect(uses(page).map((use) => use.textContent)).toEqual(['cost', 'lease', 'lease']);
+    expect(uses(page)[0]).toBe(link);
+    expect([...page.querySelectorAll('p, li')]).toEqual(before);
+  });
+
+  it('are plain where the reader ignores them, with nothing for the block keys to stop at', () => {
+    const terms = finding();
+    const lease = { ...terms.of('lease')!, ignored: true };
+    const page = render(
+      <OverviewDocument
+        tree={overview(BODY)}
+        terms={{ ...terms, of: (key) => (key === 'lease' ? lease : terms.of(key)) }}
+      />,
+    );
+    const plain = uses(page).filter((use) => use.textContent === 'lease');
+    expect(plain.map((use) => use.className)).toEqual([
+      'lo-term is-plain move-tint',
+      'lo-term is-plain move-tint',
+    ]);
+    const stops = [...page.querySelectorAll('[data-lo-block]')];
+    expect(stops.map((block) => block.getAttribute('data-lo-block'))).toEqual(['2', '8']);
+  });
+});
+
 describe('a term’s row and card, with what they run', () => {
-  it('expands the row of a term the repo’s definitions hold, by its chevron or its term: who it’s by, its lock, its other names, its suggestions and its earlier definitions', () => {
+  it('expands the row of a term the repo’s definitions hold, by its chevron or its term: who it’s by, its other names, its suggestions and its earlier definitions', () => {
     const ran = heldTerms();
     const page = render(
       <OverviewDocument tree={defining('lease', 'cost')} terms={leaseAndCost(false)} />,
@@ -1513,7 +1657,6 @@ describe('a term’s row and card, with what they run', () => {
     const definition = rowOf(page, 'lease').querySelector('.lo-term-row__definition')!;
     expect(chevron('lease')?.getAttribute('aria-expanded')).toBe('true');
     expect(definition.textContent).toContain('ravi-k · agent-written · #264 · 3 d ago');
-    expect(definition.textContent).toContain('Locked by elle-kzn · 2 d ago');
     expect(definition.textContent).toContain('Also written as leases, lease time');
     const [suggestions, history] = [...definition.querySelectorAll('[role="group"]')];
     expect(suggestions?.textContent).toContain('Suggestionsa lease that ends.');
@@ -1525,7 +1668,7 @@ describe('a term’s row and card, with what they run', () => {
     expect(history?.textContent).toContain('Show 2 more');
   });
 
-  it('gives a suggestion its own Accept and Dismiss, on it by its pull request, busy while at work, and says in the row what failed', () => {
+  it('gives a suggestion its own Accept and Dismiss, on it by its pull request and when, busy while at work, and says in the row what failed', () => {
     const ran = heldTerms();
     const page = render(
       <OverviewDocument tree={defining('lease', 'cost')} terms={leaseAndCost(true, {})} />,
@@ -1542,7 +1685,8 @@ describe('a term’s row and card, with what they run', () => {
     ]);
     click(buttons()[0]!);
     click(buttons()[1]!);
-    const offered = { kind: 'term', term: 'lease', row: true, suggestion: 270 };
+    const suggestion = { from: 270, at: '2026-11-20T09:00:00Z' };
+    const offered = { kind: 'term', term: 'lease', row: true, suggestion };
     expect(ran).toEqual([offered, offered]);
     expect(row().querySelector('.lo-term-row__said')).toBeNull();
 
@@ -1550,11 +1694,13 @@ describe('a term’s row and card, with what they run', () => {
       page,
       <OverviewDocument
         tree={defining('lease', 'cost')}
-        terms={leaseAndCost(true, { busy: 'dismiss', problem: 'Couldn’t lock the term' })}
+        terms={leaseAndCost(true, { busy: 'dismiss', problem: 'Couldn’t dismiss the suggestion' })}
       />,
     );
     expect(buttons().map((button) => button.getAttribute('aria-busy'))).toEqual([null, 'true']);
-    expect(row().querySelector('.lo-term-row__said')?.textContent).toBe('Couldn’t lock the term');
+    expect(row().querySelector('.lo-term-row__said')?.textContent).toBe(
+      'Couldn’t dismiss the suggestion',
+    );
   });
 
   it('gives a term’s card its foot and its suggestions’ link, which run Show history on the term', () => {
@@ -1581,7 +1727,7 @@ describe('a term’s row and card, with what they run', () => {
     expect(document.activeElement).toBe(lease);
     expect(shown.querySelector('.lo-hovercard__foot')).not.toBeNull();
 
-    // Where Show history can't run, its hint is left out, and a term that isn't locked has no link.
+    // Where Show history can't run, its hint is left out, and a term with no suggestions has no link.
     focus(cost!);
     expect(buttons().map((button) => button.textContent)).toEqual([]);
   });

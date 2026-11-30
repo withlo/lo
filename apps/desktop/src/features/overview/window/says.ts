@@ -1,6 +1,6 @@
 // What the overview's view says: who wrote it and when, and whose copy it is; why it can't be shown
 // (its findings by line, its sizes by kind, the format it's in) and why it couldn't be fetched,
-// with when it's fetched again; the terms it adds and changes; why the repo's definitions can't be
+// with when it's fetched again; what it suggests and what waits for its merge; why the repo's definitions can't be
 // used, and why a term's row can't offer what they hold. Plain functions of what main and the check
 // found, so each wording is tested alone.
 
@@ -193,38 +193,44 @@ export function copyLabel(copy: Copy): string {
   }
 }
 
-/**
- * The line at the top of an overview whose glossary adds or changes terms, as a pull request in
- * state `state` does them: "Adds 2 definitions · changes 1", "Changes 3 definitions"; once it's
- * merged, as done: "Added 2 definitions · changed 1"; and closed without merging, as what it
- * would have done, one fact: "Would have added 2 definitions and changed 1". None when it does
- * neither.
- */
-export function definitionsLine(
-  added: number,
-  changed: number,
-  state: PullState,
-): string | undefined {
-  const [adds, changes, changesAlone] = LINE_WORDS[state];
-  if (added > 0 && changed > 0) {
-    return `${adds} ${counted(added, 'definition')}${changes} ${changed.toLocaleString('en-US')}`;
-  }
-  if (added > 0) return `${adds} ${counted(added, 'definition')}`;
-  if (changed > 0) return `${changesAlone} ${counted(changed, 'definition')}`;
-  return undefined;
+/** What the line at an overview's top counts: see `Definitions`. */
+export interface LineCounts {
+  readonly suggests: number;
+  readonly waits: number;
+  readonly joined: number;
 }
 
 /**
- * The line's words, by state: for adding; for changing after it, with what joins the two, `·`
- * between two facts, or "and" within one, for what a closed pull request would have done; and for
- * changing alone.
+ * The line at the top of an overview: what it suggests, and what waits for its pull request, in
+ * state `state`, to merge: "Suggests 3 definitions · 1 term joins at merge"; once it's merged, as
+ * done, and what still waits: "Suggested 3 definitions · 2 terms joined at merge". None with
+ * neither, and on one closed without merging, which suggests nothing and for which nothing waits.
  */
-const LINE_WORDS: Readonly<Record<PullState, readonly [string, string, string]>> = {
-  open: ['Adds', ' · changes', 'Changes'],
-  draft: ['Adds', ' · changes', 'Changes'],
-  merged: ['Added', ' · changed', 'Changed'],
-  closed: ['Would have added', ' and changed', 'Would have changed'],
-};
+export function definitionsLine(counts: LineCounts, state: PullState): string | undefined {
+  const { suggests, waits, joined } = counts;
+  const facts: string[] = [];
+  switch (state) {
+    case 'open':
+    case 'draft':
+      if (suggests > 0) facts.push(`Suggests ${counted(suggests, 'definition')}`);
+      if (waits > 0) {
+        facts.push(`${counted(waits, 'term')} ${waits === 1 ? 'joins' : 'join'} at merge`);
+      }
+      break;
+    case 'merged':
+      if (suggests > 0) facts.push(`Suggested ${counted(suggests, 'definition')}`);
+      if (joined > 0) facts.push(`${counted(joined, 'term')} joined at merge`);
+      if (waits > 0) {
+        facts.push(`${counted(waits, 'term')} ${waits === 1 ? 'hasn’t' : 'haven’t'} joined yet`);
+      }
+      break;
+    case 'closed':
+      break;
+    default:
+      state satisfies never;
+  }
+  return facts.length === 0 ? undefined : facts.join(' · ');
+}
 
 /** The title of the Glossary section's note, when the repo's definitions can't be used. */
 export const STORE_TITLE = 'Can’t read the repo’s glossary';
@@ -232,21 +238,22 @@ export const STORE_TITLE = 'Can’t read the repo’s glossary';
 /** What the note says last: each definition shown is the overview's own. */
 export const OWN_DEFINITIONS = 'These definitions are this overview’s own.';
 
+/** The title of the Glossary section's last note, when the terms that wait can't be read. */
+export const WAITING_TITLE = 'Can’t show terms that join at merge';
+
 /**
- * Why what a term's row offers from the repo's glossary can't be had for it: they're still being
- * read, the repo has none, or they don't hold it, as a term an open pull request adds, which joins
- * it as the pull request merges, or one the overview's own glossary doesn't list, which has no row
- * in it.
+ * Why what a term offers from the repo's glossary can't be had for it: they're still being read, the
+ * repo has none, or they don't hold it.
  */
+export const OFFLINE = 'Offline';
 export const GLOSSARY_READING = 'Reading glossary…';
 export const NO_GLOSSARY = 'This repo has no glossary';
 export const NOT_IN_GLOSSARY = 'Not in the glossary';
-export const NOT_IN_THIS_GLOSSARY = 'Not in this overview’s glossary';
 
 /** Why `⏎` on a term's row's term opens nothing: the row doesn't expand, as in the Ignored group. */
 export const NOTHING_ON_TERM = 'Nothing to open on a term';
 
-/** Why a term pull request `number` adds isn't in the repo's glossary yet. */
+/** What a term that waits for pull request `number` says of it. */
 export function joinsGlossary(number: number): string {
   return `Joins the glossary when #${number} merges`;
 }

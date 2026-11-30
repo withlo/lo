@@ -10,7 +10,8 @@ import { createContext, useContext, type ReactNode, type RefObject } from 'react
 import type { Definition, OverviewBlock } from '@lo/artifact';
 
 import type { Anchors } from '../markdown/index.ts';
-import type { TermBylineFacts, TermBylineShown, TermWriter } from './TermByline.tsx';
+import type { TermBylineFacts, TermBylineShown } from './TermByline.tsx';
+import { NO_MENTIONS, type Mentions, type TermNames } from './mentions.ts';
 import type { TermHint } from './TermCard.tsx';
 import type { TermMarks } from './TermTags.tsx';
 
@@ -57,36 +58,31 @@ const COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 
 /**
  * What an overview shows for one of its terms, as whoever reads the repo's definitions says: whose
- * definition shows, its tags, the definition a Changed term replaces, and who it's by.
+ * definition shows, its tags, the glossary's where it suggests another, and who it's by.
  */
 export interface TermShown {
   /**
-   * Whose definition shows: the repo's (`store`), which its card shows whole, or the overview's
-   * own (`overview`), which its card shows the first paragraph of.
+   * Whose definition shows: the repo's (`store`) or the one that waits for the pull request to merge
+   * (`waiting`), which its card shows whole, or the overview's own (`overview`), which its card shows
+   * the first paragraph of.
    */
-  readonly source: 'store' | 'overview';
+  readonly source: 'store' | 'overview' | 'waiting';
   /** Its name: as the overview's glossary writes it, else as the repo's definitions do. */
   readonly name: string;
   /** The definition that shows. */
   readonly blocks: readonly OverviewBlock[];
-  /** Its tags: New or Changed, Locked, and the suggestions waiting on it. */
+  /** Its tags: Suggestion or Joins at merge, and the suggestions waiting on it. */
   readonly marks: TermMarks;
-  /** On a Changed term, the definition it replaces, where that's known. */
-  readonly before?: readonly OverviewBlock[] | undefined;
-  /**
-   * Who the definition is by, or that the repo's definitions are still being read. None for a term
-   * they don't hold.
-   */
+  /** On a Suggestion, the glossary's own definition. */
+  readonly stored?: readonly OverviewBlock[] | undefined;
+  /** Who the definition is by, or that the repo's definitions are still being read. */
   readonly byline?: TermBylineShown | undefined;
   /**
    * The reader ignores it, in this repo or every repo: it's plain text wherever it's used, with no
    * underline, card or stop for `Tab`, and its row waits in the Glossary section's Ignored group.
    */
   readonly ignored?: boolean | undefined;
-  /**
-   * What its row holds expanded, for a term the repo's definitions hold: its row has a chevron,
-   * and expands. None for one they don't.
-   */
+  /** What its row holds expanded: with it, its row has a chevron, and expands. */
   readonly details?: TermShownDetails | undefined;
 }
 
@@ -98,26 +94,24 @@ export interface TermShownDefinition {
   readonly blocks: readonly OverviewBlock[];
   /** Who it's by. */
   readonly byline: TermBylineFacts;
-  /** It's the term's definition in the glossary now, leading its history: see `TermEarlier`. */
-  readonly now?: boolean | undefined;
-  /** For a suggestion, the pull request that offered it, which its Accept and Dismiss name it by. */
-  readonly from?: number | undefined;
+  /** For a suggestion, the pull request that offered it and when, which name it. */
+  readonly name?: { readonly from: number; readonly at: string } | undefined;
   /** For a suggestion, Accept or Dismiss at work on it, until the store shows it. */
   readonly busy?: 'accept' | 'dismiss' | undefined;
   /** For a suggestion, the one `a` and `x` take, whose buttons give those keys: the oldest. */
   readonly keyed?: boolean | undefined;
 }
 
-/** What a term's row holds expanded, from the repo's definitions, as `TermRow`'s `details` draws. */
+/** What a term's row holds expanded, as `TermRow`'s `details` draws. */
 export interface TermShownDetails {
-  /** Who locked it, as a byline names them, and when, as Lo writes a time past: "2 d ago". */
-  readonly locked?: { readonly by: TermWriter; readonly when: string } | undefined;
+  /** What's said first, of a term that waits: when it joins the glossary. */
+  readonly note?: string | undefined;
   /** The other names it goes by. */
   readonly aliases: readonly string[];
-  /** What merged pull requests offered for it, a locked term, oldest first. */
+  /** What merged pull requests offered for it, oldest first. */
   readonly suggestions: readonly TermShownDefinition[];
-  /** Its earlier definitions, newest first. */
-  readonly earlier: readonly TermShownDefinition[];
+  /** Its earlier definitions, newest first: none for a term the repo's definitions don't hold. */
+  readonly earlier?: readonly TermShownDefinition[] | undefined;
   /** The repo's definitions keep no more of its earlier definitions than these. */
   readonly capped: boolean;
 }
@@ -131,6 +125,11 @@ export interface TermCommands {
   readonly expand: string;
   /** Show history: "2 suggestions" in a term's card. */
   readonly history: string;
+  /**
+   * Show in glossary, which a term with no row in the overview goes to, as a term with one goes to
+   * its row. Without it, such a term goes nowhere, and takes no focus.
+   */
+  readonly inGlossary?: string | undefined;
   /** Accept suggestion and Dismiss suggestion: a suggestion's own buttons, in its term's row. */
   readonly accept?: string | undefined;
   readonly dismiss?: string | undefined;
@@ -164,10 +163,18 @@ export interface OverviewTerms {
    */
   of(key: string): TermShown | undefined;
   /**
+   * The names Lo finds in the overview's text, each drawn as a term, as the writer's links are: the
+   * repo's definitions', and those that wait for the pull request. The same object for as long as
+   * they are.
+   */
+  readonly names?: TermNames | undefined;
+  /**
    * What the Glossary section says under its heading, before its terms: why the repo's
    * definitions can't be used, so each definition is the overview's own.
    */
   readonly note?: ReactNode;
+  /** What it says after them: that those that wait for the pull request can't be shown. */
+  readonly waitingNote?: ReactNode;
   /** The terms' menu. Without it, a term has none, and its card and row no `⋯`. */
   readonly menu?: TermMenu | undefined;
   /**
@@ -198,6 +205,9 @@ export interface OverviewTerms {
 
 /** What marks a term the reader can act on, in the text or as a glossary's row: its key. */
 export const TERM_ATTRIBUTE = 'data-lo-term';
+
+/** The mentions Lo found in the overview's text, which its texts read as they're drawn. */
+export const MentionsContext = createContext<Mentions>(NO_MENTIONS);
 
 /** A term as a key or a right-click finds it in the page. */
 export interface TermAt {

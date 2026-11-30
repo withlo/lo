@@ -24,6 +24,7 @@ import { standingOf, type Standing } from './facts.ts';
 import { main, overviewJobs } from './main.ts';
 import { steady } from './steady.ts';
 import { checked, states } from './store.ts';
+import { freeAnchor } from './waiting.ts';
 
 /** What a view's Overview shows: its layer's own overview, or its stack's. */
 export type Showing = 'pull' | 'stack';
@@ -115,8 +116,8 @@ export function setSubject(id: string, subject: Showing): void {
 
 /** Each stack overview's tree with its Layers section, made once for the tree as parsed. */
 const withLayersOf = new WeakMap<OverviewTree, OverviewTree>();
-/** The block of each tree with Layers that the list of layers is drawn in place of. */
-const layersBlocks = new WeakMap<OverviewTree, OverviewBlock>();
+/** The blocks, one in each tree with Layers, that the list of layers is drawn in place of. */
+const layersBlocks = new WeakSet<OverviewBlock>();
 
 /**
  * `tree`, a stack overview's, with Lo's Layers section after its tl;dr: a heading, "Layers", in the
@@ -127,15 +128,10 @@ export function withLayers(tree: OverviewTree): OverviewTree {
   const made = withLayersOf.get(tree);
   if (made) return made;
   const { blocks } = tree;
-  const anchors = new Set(
-    blocks.flatMap((block) => (block.kind === 'heading' ? [block.anchor] : [])),
-  );
-  let anchor = 'layers';
-  for (let count = 1; anchors.has(anchor); count++) anchor = `layers-${count}`;
   const heading: OverviewBlock = {
     kind: 'heading',
     level: 2,
-    anchor,
+    anchor: freeAnchor(blocks, 'layers'),
     children: [{ kind: 'text', value: 'Layers' }],
   };
   const list: OverviewBlock = { kind: 'paragraph', children: [] };
@@ -151,13 +147,13 @@ export function withLayers(tree: OverviewTree): OverviewTree {
     blocks: [...blocks.slice(0, at), heading, list, ...blocks.slice(at)],
   };
   withLayersOf.set(tree, shown);
-  layersBlocks.set(shown, list);
+  layersBlocks.add(list);
   return shown;
 }
 
 /** The block of `tree`, one {@link withLayers} made, that the list of layers is drawn in place of. */
 export function layersBlockOf(tree: OverviewTree): OverviewBlock | undefined {
-  return layersBlocks.get(tree);
+  return tree.blocks.find((block) => layersBlocks.has(block));
 }
 
 /** `standing`, a stack overview's, with its Layers section in its tree once it shows. */

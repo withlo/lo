@@ -1191,8 +1191,8 @@ const FILLER = Array.from(
 
 /**
  * An overview of #80 whose glossary, between two long sections, marks Credit, which the repo's
- * definitions ({@link DEFINED}) hold otherwise, and Bucket and Lease, which they don't hold, and
- * defines Tenant, which they hold as it does.
+ * definitions ({@link DEFINED}) hold otherwise, defines Bucket and Lease, which they don't hold,
+ * Lease waiting for #80 to merge, and Tenant, which they hold as it does.
  */
 const DEFINING = textOf(
   [
@@ -1208,8 +1208,8 @@ const DEFINING = textOf(
     '',
     '- **Tenant**: the accounts a quota is counted for.',
     '- **Credit** (changed): what a request spends to go through, one each.',
-    '- **Lease** (changed): how long a bucket is held.',
-    '- **Bucket** (changed): the credits a tenant has to spend.',
+    '- **Lease**: how long a bucket is held.',
+    '- **Bucket**: the credits a tenant has to spend.',
     '',
     '## After',
     '',
@@ -1218,7 +1218,10 @@ const DEFINING = textOf(
   ].join('\n'),
 );
 
-/** The repo's definitions as `terms.json` holds them: Credit, as it was, and Tenant. */
+/**
+ * The repo's definitions as `terms.json` holds them: Credit, as it was, and Tenant; and Lease, which
+ * waits for #80 to merge.
+ */
 const DEFINED = JSON.stringify({
   format: 1,
   terms: {
@@ -1239,13 +1242,28 @@ const DEFINED = JSON.stringify({
       at: '2026-11-20T09:00:00Z',
     },
   },
+  waiting: {
+    '#80': {
+      lease: {
+        term: 'Lease',
+        definition: 'how long a tenant holds a bucket.',
+        written: 'human',
+        by: { login: 'elle-kzn' },
+        at: '2026-11-21T09:00:00Z',
+      },
+    },
+  },
 });
 
-test('shows what the pull request does to the repo’s definitions at the top, its terms first, a changed one with what it replaces, and says why they can’t be used when they can’t', async ({
+test('says what the overview suggests and what waits for its pull request at the top, those terms first, a suggestion over the repo’s; underlines the repo’s terms in its text; and says why they can’t be used when they can’t', async ({
   page,
   ref,
 }) => {
-  ref.holds = { kind: 'made', overview: overviewOf({ 'artifact.md': DEFINING }) };
+  const mentioning = DEFINING.replace(
+    '\n## Glossary',
+    'A credit comes back as its lease ends, and no credit is lost.\n\n## Glossary',
+  );
+  ref.holds = { kind: 'made', overview: overviewOf({ 'artifact.md': mentioning }) };
   ref.terms = overviewOf({ 'terms.json': DEFINED });
   const id = await open(page);
   await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
@@ -1255,27 +1273,32 @@ test('shows what the pull request does to the repo’s definitions at the top, i
   const rows = glossary.locator('[data-lo-term-row]');
   const row = (name: string) =>
     rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
+  const line = shown.getByRole('note').filter({ hasText: 'definition' });
 
-  await test.step('says what it adds and changes, and lists those terms first', async () => {
-    const line = shown.getByRole('note').filter({ hasText: 'definitions' });
-    await expect(line).toContainText('Adds 2 definitions · changes 1', { timeout: 20_000 });
+  await test.step('says what it suggests and what waits, and lists those terms first', async () => {
+    await expect(line).toContainText('Suggests 1 definition · 1 term joins at merge', {
+      timeout: 20_000,
+    });
     await expect(rows.locator('.lo-term-row__term')).toHaveText([
-      'Bucket',
       'Credit',
       'Lease',
+      'Bucket',
       'Tenant',
     ]);
-    await expect(glossary.locator('[data-lo-marked]')).toHaveCount(3);
-    await expect(row('Bucket')).toContainText('New');
-    await expect(row('Credit')).toContainText('Changed');
-    await expect(row('Credit').locator('[data-lo-before]')).toHaveText(
-      'Before what a request spends.',
+    await expect(glossary.locator('[data-lo-marked]')).toHaveCount(2);
+    await expect(row('Credit').locator('.lo-term-row__head')).toContainText('Suggestion');
+    await expect(row('Credit').locator('[data-lo-stored]')).toHaveText(
+      'In the glossary what a request spends.',
     );
-    await expect(row('Tenant').locator('.lo-term-row__head')).not.toContainText('New');
+    await expect(row('Lease').locator('.lo-term-row__head')).toContainText('Joins at merge');
+    await expect(row('Lease')).toContainText('how long a tenant holds a bucket.');
+    for (const name of ['Bucket', 'Tenant']) {
+      await expect(row(name).locator('.lo-term-row__head')).toHaveText(name);
+    }
 
     // Go to glossary brings its heading to the top and lands on its first term.
     await line.getByRole('button', { name: 'Go to glossary' }).click();
-    await expect(row('Bucket').locator('.lo-term-row__term')).toBeFocused();
+    await expect(row('Credit').locator('.lo-term-row__term')).toBeFocused();
     const heading = shown.getByRole('heading', { name: 'Glossary', exact: true });
     const view = await middleView(page, 'overview.view').boundingBox();
     await expect
@@ -1293,7 +1316,33 @@ test('shows what the pull request does to the repo’s definitions at the top, i
       .click();
     await expect(rows).toHaveCount(0);
     await line.getByRole('button', { name: 'Go to glossary' }).click();
-    await expect(row('Bucket').locator('.lo-term-row__term')).toBeFocused();
+    await expect(row('Credit').locator('.lo-term-row__term')).toBeFocused();
+  });
+
+  await test.step('what waits says when it joins the glossary, and who added it, in its row', async () => {
+    await row('Lease').locator('.lo-term-row__term').click();
+    const definition = row('Lease').locator('.lo-term-row__definition');
+    await expect(definition).toContainText('Joins the glossary when #80 merges');
+    await expect(definition).toContainText('elle-kzn · ');
+    await expect(definition).not.toContainText('human-written');
+    await row('Bucket').locator('.lo-term-row__term').click();
+    await expect(row('Bucket').locator('.lo-term-row__definition')).toContainText(
+      'Defined in this overview',
+    );
+  });
+
+  await test.step('underlines the repo’s terms and what waits in its text, the first in a section, as it does the writer’s', async () => {
+    const found = shown.locator('p', { hasText: 'A credit comes back' }).locator('.lo-term');
+    await expect(found).toHaveText(['credit', 'lease']);
+    // Tab steps through them, and ⏎ on one goes to its row.
+    await found.first().focus();
+    await page.keyboard.press('Tab');
+    await expect(found.last()).toBeFocused();
+    await expect(page.locator('.lo-hovercard[data-open]')).toContainText(
+      'how long a tenant holds a bucket.',
+    );
+    await page.keyboard.press('Enter');
+    await expect(row('Lease').locator('.lo-term-row__term')).toBeFocused();
   });
 
   await test.step('shows who wrote the repo’s definition in a term’s card', async () => {
@@ -1314,11 +1363,19 @@ test('shows what the pull request does to the repo’s definitions at the top, i
       'It’s larger than 2 MB. These definitions are this overview’s own.',
     );
     await expect(note.getByRole('button', { name: 'Try again' })).toHaveCount(0);
-    // Its own marks tag its terms.
-    await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
-      'Changes 3 definitions',
-    );
-    await expect(row('Credit').locator('[data-lo-before]')).toHaveCount(0);
+    await expect(line).toHaveCount(0);
+    await expect(glossary.locator('[data-lo-marked]')).toHaveCount(0);
+    await expect(row('Credit')).toContainText('what a request spends to go through, one each.');
+    await expect(row('Lease')).toContainText('how long a bucket is held.');
+    const last = glossary.locator('.lo-glossary__last');
+    await expect(last).toHaveText('Can’t show terms that join at merge');
+    // Read again, they show.
+    ref.terms = overviewOf({ 'terms.json': DEFINED });
+    await page.evaluate((tab) => window.lo.invoke('overview.retryStore', { id: tab }), id);
+    await expect(row('Lease')).toContainText('how long a tenant holds a bucket.', {
+      timeout: 20_000,
+    });
+    await expect(last).toHaveCount(0);
     await expect(row('Tenant')).toContainText('the accounts a quota is counted for.');
   });
 });
@@ -1333,8 +1390,8 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
   await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
   await overviewTab(page).click();
   const shown = overview(page, 'shown');
-  const line = shown.getByRole('note').filter({ hasText: 'definitions' });
-  await expect(line).toContainText('Adds 2 definitions · changes 1', { timeout: 20_000 });
+  const line = shown.getByRole('note').filter({ hasText: 'definition' });
+  await expect(line).toContainText('1 term joins at merge', { timeout: 20_000 });
   const glossary = shown.locator('[data-lo-glossary]');
   const listed = glossary.locator('[data-lo-term-row]:not([data-lo-ignored] *)');
   const fold = glossary.locator('[data-lo-ignored-fold]');
@@ -1342,14 +1399,14 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
   const menu = page.getByRole('menu');
   const here = menu.getByRole('menuitemcheckbox', { name: /^Ignore in this repo/ });
   const every = menu.getByRole('menuitemcheckbox', { name: /^Ignore in every repo/ });
-  const bucket = shown.locator('.lo-ov__article p .lo-term', { hasText: 'bucket' });
+  const credit = shown.locator('.lo-ov__article p .lo-term', { hasText: 'credit' });
   /** The row of the term `name` in `rows`. */
   const rowIn = (rows: Locator, name: string) =>
     rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
   const palette = page.getByRole('dialog', { name: 'Command palette' });
 
   await test.step('a term’s menu has the two switches, off', async () => {
-    await bucket.click({ button: 'right' });
+    await credit.click({ button: 'right' });
     await expect(menu.getByRole('menuitemcheckbox')).toHaveText([
       /^Ignore in this repo/,
       /^Ignore in every repo/,
@@ -1360,73 +1417,76 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
 
   await test.step('Ignore in this repo makes it plain text, says so with Undo, and moves its row to the Ignored group', async () => {
     await here.click();
-    await expect(bucket).toHaveClass(/\bis-plain\b/);
-    await expect(bucket).not.toHaveAttribute('role', 'link');
+    await expect(credit).toHaveClass(/\bis-plain\b/);
+    await expect(credit).not.toHaveAttribute('role', 'link');
     // Chosen by the pointer, from a right-click, focus goes to the overview, as a click in it does:
     // no block's ring.
     await expect(shown.locator('.lo-ov')).toBeFocused();
     await expect(shown.locator('.lo-block.is-focused')).toHaveCount(0);
-    await expect.poll(saved).toEqual({ 'overview.ignored': { 'rozed-dev/e2e': ['Bucket'] } });
-    const toast = page.getByRole('status').filter({ hasText: 'Ignored Bucket in rozed-dev/e2e' });
+    await expect.poll(saved).toEqual({ 'overview.ignored': { 'rozed-dev/e2e': ['Credit'] } });
+    const toast = page.getByRole('status').filter({ hasText: 'Ignored Credit in rozed-dev/e2e' });
     await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
-    await expect(bucket).not.toHaveAttribute('tabindex');
+    await expect(credit).not.toHaveAttribute('tabindex');
 
-    await expect(listed.locator('.lo-term-row__term')).toHaveText(['Credit', 'Lease', 'Tenant']);
+    await expect(listed.locator('.lo-term-row__term')).toHaveText(['Lease', 'Bucket', 'Tenant']);
     await expect(fold).toHaveText('Ignored1');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await fold.click();
-    await expect(group.locator('.lo-term-row__term')).toHaveText(['Bucket']);
+    await expect(group.locator('.lo-term-row__term')).toHaveText(['Credit']);
     // It keeps its tag, and still counts.
-    await expect(group).toContainText('New');
-    await expect(line).toContainText('Adds 2 definitions · changes 1');
+    await expect(group).toContainText('Suggestion');
+    await expect(line).toContainText('Suggests 1 definition · 1 term joins at merge');
 
     await toast.getByRole('button', { name: 'Undo' }).click();
-    await expect(bucket).toHaveAttribute('role', 'link');
+    await expect(credit).toHaveAttribute('role', 'link');
     await expect.poll(saved).toEqual({ 'overview.ignored': {} });
     await expect(fold).toHaveCount(0);
 
     // Chosen by key, its block takes focus, with its ring.
-    await bucket.focus();
+    await credit.focus();
     await page.keyboard.press('Shift+F10');
+    // The last two of its rows.
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
     await expect(here).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(bucket).toHaveClass(/\bis-plain\b/);
+    await expect(credit).toHaveClass(/\bis-plain\b/);
     const block = shown
       .locator('[data-lo-block]')
-      .filter({ has: page.locator('.lo-term', { hasText: 'bucket' }) });
+      .filter({ has: page.locator('.lo-term', { hasText: 'credit' }) });
     await expect(block).toBeFocused();
     await expect(block).toHaveClass(/\bis-focused\b/);
     await page
       .getByRole('status')
-      .filter({ hasText: 'Ignored Bucket' })
+      .filter({ hasText: 'Ignored Credit' })
       .getByRole('button', { name: 'Undo' })
       .click();
-    await expect(bucket).toHaveAttribute('role', 'link');
+    await expect(credit).toHaveAttribute('role', 'link');
     await expect.poll(saved).toEqual({ 'overview.ignored': {} });
   });
 
   await test.step('from ⇧F10 and the palette, on the term with focus, which goes on to the next row; Stop ignoring shows it again', async () => {
     await line.getByRole('button', { name: 'Go to glossary' }).click();
-    await expect(rowIn(listed, 'Bucket').locator('.lo-term-row__term')).toBeFocused();
+    await expect(rowIn(listed, 'Credit').locator('.lo-term-row__term')).toBeFocused();
     // ⇧F10 opens its menu too.
     await page.keyboard.press('Shift+F10');
     await expect(here).toHaveAttribute('aria-checked', 'false');
     await page.keyboard.press('Escape');
-    await expect(rowIn(listed, 'Bucket').locator('.lo-term-row__term')).toBeFocused();
+    await expect(rowIn(listed, 'Credit').locator('.lo-term-row__term')).toBeFocused();
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
     await palette.getByRole('combobox', { name: 'Command palette' }).fill('Ignore in this repo');
     await expect(palette.getByRole('option').first()).toHaveText(/^Ignore in this repo/);
     await page.keyboard.press('Enter');
-    await expect.poll(saved).toEqual({ 'overview.ignored': { 'rozed-dev/e2e': ['Bucket'] } });
-    await expect(rowIn(listed, 'Credit').locator('.lo-term-row__term')).toBeFocused();
+    await expect.poll(saved).toEqual({ 'overview.ignored': { 'rozed-dev/e2e': ['Credit'] } });
+    await expect(rowIn(listed, 'Lease').locator('.lo-term-row__term')).toBeFocused();
     await fold.click();
     // Pressed with focus on its row's term, focus follows the term back to the list.
-    await rowIn(group, 'Bucket').locator('.lo-term-row__term').focus();
-    await rowIn(group, 'Bucket').hover();
-    await rowIn(group, 'Bucket').getByRole('button', { name: 'Stop ignoring' }).click();
+    await rowIn(group, 'Credit').locator('.lo-term-row__term').focus();
+    await rowIn(group, 'Credit').hover();
+    await rowIn(group, 'Credit').getByRole('button', { name: 'Stop ignoring' }).click();
     await expect.poll(saved).toEqual({ 'overview.ignored': { '*': [] } });
     await expect(fold).toHaveCount(0);
-    await expect(rowIn(listed, 'Bucket').locator('.lo-term-row__term')).toBeFocused();
+    await expect(rowIn(listed, 'Credit').locator('.lo-term-row__term')).toBeFocused();
   });
 
   await test.step('Ignore in every repo, from a row’s menu, ticks both switches', async () => {
@@ -1458,8 +1518,8 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
 });
 
 /**
- * The repo's definitions with Credit as it was, and Tenant locked, with another name, a suggestion
- * waiting on it and seven earlier definitions.
+ * The repo's definitions with Credit as it was, and Tenant with another name, a suggestion waiting on
+ * it and seven earlier definitions.
  */
 const HISTORY = JSON.stringify({
   format: 1,
@@ -1473,7 +1533,6 @@ const HISTORY = JSON.stringify({
       by: { login: 'mona' },
       from: 'lo',
       at: '2026-11-20T09:00:00Z',
-      locked: { by: { login: 'elle-kzn' }, at: '2026-11-21T09:00:00Z' },
       suggestions: [
         {
           definition: 'who a quota is counted for.',
@@ -1493,7 +1552,7 @@ const HISTORY = JSON.stringify({
   },
 });
 
-test('expands a term’s row by its chevron, its term and ⏎, and goes to it from the text’s menu and the card, with who it’s by, its lock, its other names, its suggestion and its earlier definitions', async ({
+test('expands a term’s row by its chevron, its term and ⏎, and goes to it from the text’s menu and the card, with who it’s by, its other names, its suggestion and its earlier definitions', async ({
   page,
   ref,
 }) => {
@@ -1503,10 +1562,9 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
   await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
   await overviewTab(page).click();
   const shown = overview(page, 'shown');
-  await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
-    'Adds 2 definitions',
-    { timeout: 20_000 },
-  );
+  await expect(shown.locator('.lo-glossary__foot')).toContainText('terms in rozed-dev/e2e', {
+    timeout: 20_000,
+  });
   const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
   const row = (name: string) =>
     rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
@@ -1528,7 +1586,6 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(term).toHaveAttribute('aria-expanded', 'true');
     const definition = tenant.locator('.lo-term-row__definition');
     await expect(definition).toContainText('mona · human-written ·');
-    await expect(definition).toContainText('Locked by elle-kzn ·');
     await expect(definition).toContainText('Also written as tenants');
     await expect(parts.first()).toContainText('Suggestionswho a quota is counted for.');
     await expect(parts.first()).toContainText('octocat · agent-written · #70 ·');
@@ -1564,18 +1621,20 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     await expect(term).toHaveAttribute('aria-expanded', 'false');
   });
 
-  await test.step('a term the glossary doesn’t hold yet has no chevron, and its menu says why', async () => {
+  await test.step('a term of the overview’s own says so expanded, and its menu has nothing of the glossary’s', async () => {
     const bucket = row('Bucket');
-    await bucket.hover();
-    await expect(bucket.locator('.lo-term-row__end button[aria-expanded]')).toHaveCount(0);
-    await bucket.click({ button: 'right' });
-    await expect(menu.getByRole('menuitem', { name: /^Expand term/ })).toHaveAttribute(
-      'aria-disabled',
-      'true',
+    await bucket.locator('.lo-term-row__term').click();
+    await expect(bucket.locator('.lo-term-row__definition')).toContainText(
+      'Defined in this overview',
     );
-    await expect(menu.getByRole('menuitem', { name: /^Expand term/ })).toContainText(
-      'Joins the glossary when #80 merges',
+    await expect(bucket.locator('[role="group"]')).toHaveCount(0);
+    await bucket.locator('.lo-term-row__term').click();
+    await tldr.locator('.lo-term', { hasText: 'bucket' }).click({ button: 'right' });
+    await expect(menu.getByRole('menuitem', { name: /^Edit term…/ })).toContainText(
+      'Not in the glossary',
     );
+    await expect(menu.getByRole('menuitem', { name: /^Show history/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: /^Show in glossary/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
   });
 
@@ -1600,6 +1659,7 @@ test('expands a term’s row by its chevron, its term and ⏎, and goes to it fr
     const button = (name: string) => card.locator('button', { hasText: new RegExp(`^${name}$`) });
     await tldr.locator('.lo-term', { hasText: 'bucket' }).hover();
     await expect(card).toContainText('the credits a tenant has to spend.');
+    await expect(card).toContainText('Defined in this overview');
     await expect(card.locator('.lo-hovercard__foot')).toBeHidden();
     await page.mouse.move(0, 0);
     await expect(card).toHaveCount(0);
@@ -1637,8 +1697,8 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
   await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
   await overviewTab(page).click();
   const shown = overview(page, 'shown');
-  const line = shown.getByRole('note').filter({ hasText: 'definitions' });
-  await expect(line).toContainText('Adds 2 definitions · changes 1', { timeout: 20_000 });
+  const line = shown.getByRole('note').filter({ hasText: 'definition' });
+  await expect(line).toContainText('1 term joins at merge', { timeout: 20_000 });
   const tenant = shown.locator('.lo-ov__article p .lo-term', { hasText: 'tenant' });
   const row = shown
     .locator('[data-lo-glossary] [data-lo-term-row]')
@@ -1735,8 +1795,8 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
 });
 
 /**
- * {@link HISTORY}, Tenant with a second suggestion, the newer, from #72; and Quota, locked with a
- * suggestion, which no overview here uses.
+ * {@link HISTORY}, Tenant with a second suggestion, the newer, from #72; and Quota with a suggestion,
+ * which no overview here uses.
  */
 const OFFERED = JSON.stringify({
   format: 1,
@@ -1761,7 +1821,6 @@ const OFFERED = JSON.stringify({
       by: { login: 'octocat' },
       from: '#66',
       at: '2026-11-19T09:00:00Z',
-      locked: { by: { login: 'elle-kzn' }, at: '2026-11-21T09:00:00Z' },
       suggestions: [
         {
           definition: 'how many credits a tenant may spend in an hour.',
@@ -1774,7 +1833,7 @@ const OFFERED = JSON.stringify({
   },
 });
 
-test('locks a term from its menu and unlocks it, its row tagged as it goes, asking first where that dismisses suggestions, and accepts or dismisses a suggestion in its row, by its own button and by a; and does so in the glossary’s tab', async ({
+test('accepts or dismisses a suggestion in its term’s row, by its own button and by a, and in the glossary’s tab by x, its row at work while it’s written', async ({
   page,
   ref,
 }) => {
@@ -1784,53 +1843,13 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
   await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
   await overviewTab(page).click();
   const shown = overview(page, 'shown');
-  await expect(shown.getByRole('note').filter({ hasText: 'definitions' })).toContainText(
-    'Adds 2 definitions',
-    { timeout: 20_000 },
-  );
+  await expect(shown.locator('.lo-glossary__foot')).toContainText('terms in rozed-dev/e2e', {
+    timeout: 20_000,
+  });
   const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
   const row = (name: string) =>
     rows.filter({ has: page.locator('.lo-term-row__term', { hasText: name }) });
-  const credit = row('Credit').locator('.lo-term-row__term');
-  const tags = row('Credit').locator('.lo-term-row__head');
-  const menu = page.getByRole('menu');
-  const item = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
-  const messages = () => ref.moves?.map(({ message }) => message);
-
-  await test.step('Lock term from a row’s menu is at work while it’s written, then the row is tagged Locked', async () => {
-    const answer = Promise.withResolvers<void>();
-    ref.moving = answer.promise;
-    await credit.click({ button: 'right' });
-    await item('Lock term').click();
-    await credit.click({ button: 'right' });
-    await expect(item('Lock term')).toHaveAttribute('aria-disabled', 'true');
-    await expect(item('Lock term')).toContainText('Locking…');
-    await page.keyboard.press('Escape');
-    answer.resolve();
-    await expect(tags).toContainText('Locked', { timeout: 20_000 });
-    expect(messages()).toEqual(['Lock "Credit"']);
-    expect(storedOf(ref, 'credit')).toMatchObject({ locked: { by: { login: 'rozed-bot' } } });
-  });
-
-  await test.step('its menu then offers Unlock term, which takes the tag away', async () => {
-    await credit.click({ button: 'right' });
-    await expect(item('Lock term')).toHaveCount(0);
-    await item('Unlock term').click();
-    await expect(tags).not.toContainText('Locked', { timeout: 20_000 });
-    expect(messages()).toEqual(['Lock "Credit"', 'Unlock "Credit"']);
-    expect(storedOf(ref, 'credit')).not.toHaveProperty('locked');
-  });
-
-  await test.step('Unlock term… on a term with suggestions asks first, saying how many it dismisses; Esc leaves it locked', async () => {
-    await row('Tenant').locator('.lo-term-row__term').click({ button: 'right' });
-    await item('Unlock term…').click();
-    const dialog = page.getByRole('dialog', { name: 'Unlock Tenant?' });
-    await expect(dialog).toContainText('Its 2 suggestions are dismissed.');
-    await expect(dialog.getByRole('button', { name: /^Unlock term/ })).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    expect(messages()).toHaveLength(2);
-  });
+  const messages = () => ref.moves?.map(({ message }) => message) ?? [];
 
   await test.step('Accept over a definition edited elsewhere says so under the definition, brought into view though only the row’s end was on screen, and Cancel leaves theirs', async () => {
     const tenant = row('Tenant').locator('.lo-term-row__term');
@@ -1856,7 +1875,7 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
     await expect(conflict).toContainText('the accounts one quota covers.');
     await conflict.getByRole('button', { name: 'Cancel' }).click();
     await expect(conflict).toHaveCount(0);
-    expect(messages()).toHaveLength(2);
+    expect(messages()).toEqual([]);
   });
 
   await test.step('a suggestion’s Dismiss takes it from the row, and a on the row’s term accepts the oldest, its definition now', async () => {
@@ -1865,10 +1884,13 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
       .locator('[role="group"]')
       .filter({ hasText: /^Suggestions/ });
     await expect(suggestions).toContainText('the accounts that share a quota.');
-    await suggestions
-      .getByRole('button', { name: /^Dismiss/ })
-      .last()
-      .click();
+    const answer = Promise.withResolvers<void>();
+    ref.moving = answer.promise;
+    const dismiss = suggestions.getByRole('button', { name: /^Dismiss/ }).last();
+    await dismiss.click();
+    await expect(dismiss).toHaveAttribute('aria-busy', 'true');
+    await expect(dismiss).toContainText('Dismissing…');
+    answer.resolve();
     await expect(suggestions).not.toContainText('the accounts that share a quota.', {
       timeout: 20_000,
     });
@@ -1876,7 +1898,7 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
     await tenant.focus();
     await page.keyboard.press('a');
     await expect(suggestions).toHaveCount(0, { timeout: 20_000 });
-    expect(messages()?.slice(2)).toEqual([
+    expect(messages()).toEqual([
       'Dismiss a suggestion for "Tenant"',
       'Accept a suggestion for "Tenant"',
     ]);
@@ -1885,13 +1907,12 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
       written: 'agent',
       by: { login: 'octocat' },
       from: '#70',
-      locked: { by: { login: 'elle-kzn' } },
     });
     // Suggestions are left out of the file where there are none.
     expect(storedOf(ref, 'tenant')).not.toHaveProperty('suggestions');
   });
 
-  await test.step('in the glossary’s tab, a row’s menu locks its term, and x on the keyboard’s row dismisses its suggestion', async () => {
+  await test.step('in the glossary’s tab, x on the keyboard’s row dismisses its suggestion', async () => {
     const tab = page.locator('[data-lo-glossary-tab]');
     const header = tab.locator('header');
     const list = tab.getByRole('listbox', { name: 'Terms' });
@@ -1902,14 +1923,7 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
     await page.keyboard.press('g');
     await page.keyboard.press('l');
     await expect(list).toBeFocused({ timeout: 20_000 });
-    await expect(header).toContainText('3 terms · 2 locked');
-    await option('Credit').locator('.lo-term-row__term').click({ button: 'right' });
-    await item('Lock term').click();
-    // Its row, drawn again as its term changes, tagged.
-    await expect(option('Credit').locator('.lo-term-row__head')).toContainText('Locked', {
-      timeout: 20_000,
-    });
-    await expect(header).toContainText('3 terms · 3 locked');
+    await expect(header).toContainText('3 terms');
     await option('Quota').locator('.lo-term-row__term').click();
     await expect(list).toBeFocused();
     await expect(option('Quota').locator('.lo-term-row__head')).toContainText('1 suggestion');
@@ -1918,7 +1932,7 @@ test('locks a term from its menu and unlocks it, its row tagged as it goes, aski
       timeout: 20_000,
     });
     await expect(header.getByRole('button', { name: /suggestion/ })).toHaveCount(0);
-    expect(messages()?.slice(4)).toEqual(['Lock "Credit"', 'Dismiss a suggestion for "Quota"']);
+    expect(messages().slice(2)).toEqual(['Dismiss a suggestion for "Quota"']);
     expect(storedOf(ref, 'quota')).not.toHaveProperty('suggestions');
   });
 });
@@ -1978,12 +1992,12 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
   const dialog = page.getByRole('dialog', { name: 'Delete Quota?' });
   const menu = page.getByRole('menu');
 
-  await test.step('the foot’s Glossary opens it, its header saying how many terms, locked and suggestions', async () => {
+  await test.step('the foot’s Glossary opens it, its header saying how many terms and suggestions', async () => {
     await foot.getByRole('button', { name: 'Glossary' }).click();
     await expect(strip).toHaveCount(1);
     const header = tab.locator('header');
     await expect(header.getByRole('heading', { name: 'Glossary' })).toBeVisible();
-    await expect(header).toContainText('rozed-dev/e2e · 3 terms · 1 locked');
+    await expect(header).toContainText('rozed-dev/e2e · 3 terms');
     await expect(header.getByRole('button', { name: '1 suggestion' })).toBeVisible();
     await expect(header).toContainText('as rozed-bot');
     await expect(list).toBeFocused({ timeout: 20_000 });
@@ -2009,7 +2023,7 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     await expect(term).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Enter');
     await expect(term).toHaveAttribute('aria-expanded', 'false');
-    // Next suggestion goes to the locked term that has one, expanded.
+    // Next suggestion goes to the term that has one, expanded.
     await tab.locator('header').getByRole('button', { name: '1 suggestion' }).click();
     await expect(selected).toContainText('Tenant');
     await expect(option('Tenant').locator('.lo-term-row__term')).toHaveAttribute(
@@ -2098,7 +2112,7 @@ test('shows the repo’s glossary in a tab of its own, from the Glossary section
     await expect(options.locator('.lo-term-row__term')).toHaveText(['Credit', 'Tenant'], {
       timeout: 20_000,
     });
-    await expect(tab.locator('header')).toContainText('rozed-dev/e2e · 2 terms · 1 locked');
+    await expect(tab.locator('header')).toContainText('rozed-dev/e2e · 2 terms');
     await expect(list).toBeFocused();
     await expect(selected).toContainText('Tenant');
   });
@@ -2153,8 +2167,8 @@ test.describe('with the Glossary in every repo’s list of sections that start c
         .locator('.lo-section-head')
         .filter({ has: page.getByRole('heading', { name, exact: true }) });
     const rows = shown.locator('[data-lo-glossary] [data-lo-term-row]');
-    const bucket = rows
-      .filter({ has: page.locator('.lo-term-row__term', { hasText: 'Bucket' }) })
+    const credit = rows
+      .filter({ has: page.locator('.lo-term-row__term', { hasText: 'Credit' }) })
       .locator('.lo-term-row__term');
     const collapse = async (name: string) => {
       await head(name).getByRole('button', { name: 'Collapse section' }).click();
@@ -2175,10 +2189,10 @@ test.describe('with the Glossary in every repo’s list of sections that start c
     await test.step('Go to glossary’s button expands it, the setting having collapsed it', async () => {
       await expect(head('Glossary')).toHaveAttribute('data-collapsed', '', { timeout: 20_000 });
       await expect(rows).toHaveCount(0);
-      const line = shown.getByRole('note').filter({ hasText: 'definitions' });
+      const line = shown.getByRole('note').filter({ hasText: 'definition' });
       await line.getByRole('button', { name: 'Go to glossary' }).click();
       await expect(head('Glossary')).not.toHaveAttribute('data-collapsed');
-      await expect(bucket).toBeFocused();
+      await expect(credit).toBeFocused();
     });
 
     const paragraph = shown.locator('[data-lo-block]', { hasText: 'Each request is counted' });
@@ -2188,7 +2202,7 @@ test.describe('with the Glossary in every repo’s list of sections that start c
       await expect(paragraph).toBeFocused();
       await run('Go to glossary');
       await expect(head('Glossary')).not.toHaveAttribute('data-collapsed');
-      await expect(bucket).toBeFocused();
+      await expect(credit).toBeFocused();
     });
 
     await test.step('Back from the palette expands the section it goes back into', async () => {

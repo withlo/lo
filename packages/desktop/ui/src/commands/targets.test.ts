@@ -126,7 +126,9 @@ test('a term’s row is on a row for a key with focus on its term, but gives no 
   expect(fit(['row', 'none'], row)).toEqual({ kind: 'none' });
   expect(plainTarget({ ...row, extra: 1 } as Target)).toEqual(row);
   expect(plainTarget(inRow)).toEqual(inRow);
-  const offered = { kind: 'term', term: 'bucket', row: true, suggestion: 70 } as const;
-  expect(plainTarget({ ...offered, extra: 1 } as Target)).toEqual(offered);
+  const suggestion = { from: 70, at: '2026-11-21T09:00:00Z' };
+  const offered = { kind: 'term', term: 'bucket', row: true, suggestion } as const;
+  const more = { ...offered, suggestion: { ...suggestion, extra: 1 }, extra: 1 };
+  expect(plainTarget(more as Target)).toEqual(offered);
   expect(plainTarget(used)).toEqual(used);
 });

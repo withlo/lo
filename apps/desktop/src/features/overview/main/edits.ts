@@ -1,10 +1,10 @@
 // Editing a term of a repository's definitions in main, as a tab's account, deleting one, or
-// making another change to one in Lo, a lock and a suggestion accepted or dismissed: one commit of
-// `terms.json` on the commit `refs/lo/terms` holds, written through GitHub's API, and the ref moved
-// to it, only from that commit and only forward (`@lo/github`'s `terms.ts`). Nothing else is ever
-// written: no branch, and no other ref. Each attempt is one turn of writes in the account's queue:
-// whether the account may write, the ref read afresh with `terms.json`, the change made in it in
-// the background process, then a tree, a commit and the move, the queue's spacing apart.
+// accepting or dismissing a suggestion of one: one commit of `terms.json` on the commit
+// `refs/lo/terms` holds, written through GitHub's API, and the ref moved to it, only from that
+// commit and only forward (`@lo/github`'s `terms.ts`). Nothing else is ever written: no branch, and
+// no other ref. Each attempt is one turn of writes in the account's queue: whether the account may
+// write, the ref read afresh with `terms.json`, the change made in it in the background process,
+// then a tree, a commit and the move, the queue's spacing apart.
 //
 // One change of a repository's definitions is written at a time, whoever it's by: another waits for
 // it. A term deleted that's gone already, however it went, is deleted. Where the ref moved
@@ -98,8 +98,6 @@ const DOING: Readonly<Record<Change['kind'], string>> = {
 
 /** What each change's commit says it does, before the term. */
 const CHANGED: Readonly<Record<TermChange['kind'], string>> = {
-  lock: 'Lock',
-  unlock: 'Unlock',
   accept: 'Accept a suggestion for',
   dismiss: 'Dismiss a suggestion for',
 };
@@ -360,13 +358,7 @@ export class Edits {
     if (change.kind === 'change') {
       return bytes === null
         ? Promise.resolve({ kind: 'changed', term: null })
-        : this.#writes.change({
-            bytes,
-            key: change.key,
-            change: change.change,
-            login: editing.login,
-            at: githubTime(this.#now(), client),
-          });
+        : this.#writes.change({ bytes, key: change.key, change: change.change });
     }
     const { edit } = change;
     return this.#writes.make({
@@ -496,7 +488,7 @@ export class Edits {
 
 /**
  * The commit's message: `Add "bucket"`, `Edit "bucket"`, `Delete "bucket"`, or another change's,
- * as `Lock "bucket"`.
+ * as `Accept a suggestion for "bucket"`.
  */
 function messageOf(change: Change): string {
   if (change.kind === 'remove') return `Delete ${JSON.stringify(change.term)}`;

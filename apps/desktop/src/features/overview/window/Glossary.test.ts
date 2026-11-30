@@ -1,12 +1,13 @@
 // What an overview's document shows for each term with the repo's definitions: the definition, its
-// tags, the one a Changed term replaces, and who it's by, or a wait while they're read.
+// tags, the repo's where it suggests another, and who it's by, or a wait while they're read.
 
 import { definitionBlocks } from '@lo/artifact';
 import { describe, expect, it } from 'vitest';
 
-import type { StoredTerm } from '../jobs.ts';
+import type { StoredTerm, WaitingTerm } from '../jobs.ts';
 import type { ShownTerm } from './definitions.ts';
 import { shownOf } from './Glossary.tsx';
+import { joinsGlossary } from './says.ts';
 
 const REPO = { owner: 'rozed-dev', name: 'e2e' };
 const DAY = 24 * 60 * 60_000;
@@ -36,11 +37,10 @@ function term(more: Partial<ShownTerm> = {}): ShownTerm {
   return {
     key: 'bucket',
     name: 'Bucket',
-    source: 'store',
+    kind: 'glossary',
     blocks: held.blocks,
-    tag: undefined,
-    before: undefined,
     stored: held,
+    waiting: undefined,
     byline: { written: held.written, by: held.by, from: held.from, at: held.at },
     own: undefined,
     ignored: false,
@@ -54,7 +54,7 @@ describe('what a term shows', () => {
     expect(shown).toMatchObject({
       source: 'store',
       name: 'Bucket',
-      marks: { mark: undefined, locked: false, suggestions: 0 },
+      marks: { mark: undefined, suggestions: 0 },
       byline: {
         by: { login: 'ravi-k', image: 'lo-image://avatar/ravi-k?s=40' },
         written: 'agent',
@@ -65,7 +65,7 @@ describe('what a term shows', () => {
     expect(shown.byline).toHaveProperty('pull.onOpen', expect.any(Function));
   });
 
-  it('tags a locked term and its suggestions, and a Changed one with what it replaces', () => {
+  it('tags a term’s suggestions, and one it suggests another definition of, with the repo’s', () => {
     const suggestion = {
       definition: 'A pool.',
       blocks: definitionBlocks('A pool.') ?? [],
@@ -74,21 +74,43 @@ describe('what a term shows', () => {
       from: 270,
       at: AT,
     };
-    const held = stored({
-      locked: { by: { login: 'elle-kzn' }, at: AT },
-      suggestions: [suggestion, suggestion],
+    const held = stored({ suggestions: [suggestion, { ...suggestion, from: 271 }] });
+    const blocks = definitionBlocks('The tokens a tenant holds.') ?? [];
+    const shown = shownOf(term({ kind: 'suggestion', stored: held, blocks }), false, 0, REPO);
+    expect(shown.source).toBe('overview');
+    expect(shown.marks).toEqual({ mark: 'suggestion', suggestions: 2 });
+    expect(shown.blocks).toBe(blocks);
+    expect(shown.stored).toBe(held.blocks);
+    expect(shownOf(term({ stored: held }), false, 0, REPO)).toMatchObject({
+      marks: { mark: undefined, suggestions: 2 },
+      stored: undefined,
     });
-    const before = {
-      definition: 'Old.',
-      blocks: definitionBlocks('Old.') ?? [],
-      written: 'agent' as const,
+  });
+
+  it('tags a term that waits, which has who and when, and when it joins the glossary over them', () => {
+    const blocks = definitionBlocks('A pool of tokens.') ?? [];
+    const waiting: WaitingTerm = {
+      key: 'bucket',
+      term: 'bucket',
+      definition: 'A pool of tokens.',
+      blocks,
+      aliases: ['token pool'],
+      written: 'human',
       by: { login: 'elle-kzn' },
-      from: 200,
       at: AT,
     };
-    const shown = shownOf(term({ stored: held, tag: 'changed', before }), false, 0, REPO);
-    expect(shown.marks).toEqual({ mark: 'changed', locked: true, suggestions: 2 });
-    expect(shown.before).toEqual(before.blocks);
+    const held = term({ kind: 'waiting', blocks, stored: undefined, waiting, byline: undefined });
+    const shown = shownOf(held, false, Date.parse(AT) + DAY, REPO, undefined, 264);
+    expect(shown).toMatchObject({
+      source: 'waiting',
+      marks: { mark: 'waiting', suggestions: 0 },
+      stored: undefined,
+      byline: { by: { login: 'elle-kzn' }, when: '1 d ago' },
+      details: { note: joinsGlossary(264), aliases: ['token pool'], suggestions: [] },
+    });
+    expect(shown.byline).not.toHaveProperty('written');
+    // It has no history: the glossary doesn't hold it.
+    expect(shown.details?.earlier).toBeUndefined();
   });
 
   it('names who wrote it by name where GitHub matched no account, and no pull request for an edit in Lo', () => {
@@ -102,14 +124,22 @@ describe('what a term shows', () => {
     });
   });
 
-  it('has no byline for a definition the repo doesn’t hold, and a wait while they’re read', () => {
-    expect(shownOf(term({ byline: undefined }), false, 0, REPO).byline).toBeUndefined();
-    expect(shownOf(term({ byline: undefined }), true, 0, undefined).byline).toEqual({
-      reading: true,
+  it('says the overview’s own is its own, whose row has that alone, and waits while they’re read', () => {
+    const own = term({ kind: 'own', stored: undefined, byline: undefined });
+    const shown = shownOf(own, false, 0, REPO, undefined, 264);
+    expect(shown).toMatchObject({ source: 'overview', byline: { own: true } });
+    expect(shown.details).toEqual({
+      note: undefined,
+      aliases: [],
+      suggestions: [],
+      capped: false,
     });
+    const reading = shownOf(own, true, 0, undefined);
+    expect(reading.byline).toEqual({ reading: true });
+    expect(reading.details).toBeUndefined();
   });
 
-  it('has what its row holds expanded: its lock, other names, suggestions oldest first, and earlier definitions', () => {
+  it('has what its row holds expanded: its other names, suggestions oldest first, and earlier definitions', () => {
     const at = (days: number) => new Date(Date.parse(AT) - days * DAY).toISOString();
     const suggestion = (from: number, days: number) => ({
       definition: `Offered by ${from}.`,
@@ -128,7 +158,6 @@ describe('what a term shows', () => {
       at: at(days),
     });
     const held = stored({
-      locked: { by: { login: 'elle-kzn' }, at: at(2) },
       aliases: ['buckets', 'token bucket'],
       // The repo's definitions keep the newest first.
       suggestions: [suggestion(272, 1), suggestion(270, 5)],
@@ -136,7 +165,6 @@ describe('what a term shows', () => {
     });
     const details = shownOf(term({ stored: held }), false, Date.parse(AT), REPO).details;
     expect(details).toMatchObject({
-      locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
       aliases: ['buckets', 'token bucket'],
       suggestions: [
         {
@@ -166,64 +194,32 @@ describe('what a term shows', () => {
       capped: false,
     });
     expect(details?.suggestions[0]?.blocks).toEqual(definitionBlocks('Offered by 270.'));
-    expect(details?.earlier[1]?.blocks).toEqual(definitionBlocks('Old by 9 d.'));
-    expect(details?.earlier[1]?.blocks).not.toEqual([]);
+    expect(details?.earlier?.[1]?.blocks).toEqual(definitionBlocks('Old by 9 d.'));
+    expect(details?.earlier?.[1]?.blocks).not.toEqual([]);
 
-    // Each suggestion is named by its pull request, and Dismiss at work on one is busy on it alone.
+    // Each suggestion is named by its pull request and when, and Dismiss at work on one is busy on
+    // it alone.
     const dismissing = shownOf(term({ stored: held }), false, 0, REPO, {
       kind: 'dismiss',
       verb: 'Dismissing…',
-      from: 272,
+      suggestion: { from: 272, at: at(1) },
     }).details;
-    expect(dismissing?.suggestions.map(({ from, busy }) => [from, busy])).toEqual([
-      [270, undefined],
-      [272, 'dismiss'],
+    expect(dismissing?.suggestions.map(({ name, busy }) => [name, busy])).toEqual([
+      [{ from: 270, at: at(5) }, undefined],
+      [{ from: 272, at: at(1) }, 'dismiss'],
     ]);
+    // Of two from one pull request, the one it's on alone.
+    const twice = stored({ suggestions: [suggestion(270, 1), suggestion(270, 5)] });
+    const accepting = shownOf(term({ stored: twice }), false, 0, REPO, {
+      kind: 'accept',
+      verb: 'Accepting…',
+      suggestion: { from: 270, at: at(5) },
+    }).details;
+    expect(accepting?.suggestions.map(({ busy }) => busy)).toEqual(['accept', undefined]);
     // `a` and `x` take the oldest, whose buttons give those keys.
     expect(dismissing?.suggestions.map(({ keyed }) => keyed)).toEqual([true, false]);
-    // Lock term at work on the term leaves its suggestions be.
-    const locking = shownOf(term({ stored: held }), false, 0, REPO, {
-      kind: 'lock',
-      verb: 'Locking…',
-    }).details;
-    expect(locking?.suggestions.map(({ busy }) => busy)).toEqual([undefined, undefined]);
-
     // The repo's definitions keep 50 at most: there may be more.
     const full = stored({ changes: Array.from({ length: 50 }, (_, days) => change(days)) });
     expect(shownOf(term({ stored: full }), false, 0, REPO).details?.capped).toBe(true);
-    // A term they don't hold has nothing to expand.
-    expect(shownOf(term({ stored: undefined }), false, 0, REPO).details).toBeUndefined();
-  });
-
-  it('leads its history with the repo’s definition now where neither the row nor its Before shows it', () => {
-    const changed = stored({
-      locked: { by: { name: 'Elle K' }, at: AT },
-      changes: [
-        {
-          definition: 'The tokens it had.',
-          blocks: definitionBlocks('The tokens it had.') ?? [],
-          written: 'agent',
-          by: { login: 'mona' },
-          from: 250,
-          at: AT,
-        },
-      ],
-    });
-    // A term a merged pull request changed that's changed since: the row has the overview's own
-    // definition, and no byline.
-    const own = term({ source: 'overview', tag: 'changed', stored: changed, byline: undefined });
-    const details = shownOf(own, false, Date.parse(AT) + DAY, REPO).details;
-    expect(details?.earlier.map((each) => each.key)).toEqual(['now', '1']);
-    expect(details?.earlier[0]).toMatchObject({
-      now: true,
-      blocks: changed.blocks,
-      byline: { by: { login: 'ravi-k' }, written: 'agent', pull: { number: 264 }, when: '1 d ago' },
-    });
-    // Who locked it, by the name a commit gives, as a byline names them.
-    expect(details?.locked).toEqual({ by: { name: 'Elle K' }, when: '1 d ago' });
-    // Where the row shows it, with its byline, the history is its earlier definitions alone.
-    const shown = shownOf(term({ stored: changed }), false, 0, REPO).details;
-    expect(shown?.earlier.map((each) => each.key)).toEqual(['1']);
-    expect(shown?.earlier[0]?.now).toBeUndefined();
   });
 });

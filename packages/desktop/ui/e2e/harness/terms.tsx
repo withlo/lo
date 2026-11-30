@@ -87,7 +87,6 @@ const ravi = (when: string, pull?: number) => (
 
 const DETAILS: TermDetails = {
   byline: ravi('3 d ago', 264),
-  locked: { by: { login: 'elle-kzn' }, when: '2 d ago' },
   aliases: ['buckets', 'token bucket'],
   suggestions: [
     {
@@ -131,7 +130,7 @@ function Rows({ narrow = false }: { narrow?: boolean }) {
       <TermRow
         data-term="token"
         term="token"
-        marks={{ mark: 'new' }}
+        marks={{ mark: 'waiting' }}
         definition="One request’s worth of a bucket."
         expand={expand('token')}
         menu
@@ -140,9 +139,9 @@ function Rows({ narrow = false }: { narrow?: boolean }) {
       <TermRow
         data-term="refill"
         term="refill"
-        marks={{ mark: 'changed' }}
+        marks={{ mark: 'suggestion' }}
         definition="Tokens added back to a bucket on a timer, up to its size."
-        before="Tokens added back to a bucket after each request."
+        stored="Tokens added back to a bucket after each request."
         expand={expand('refill')}
         menu
         stop
@@ -151,7 +150,7 @@ function Rows({ narrow = false }: { narrow?: boolean }) {
       <TermRow
         data-term="bucket"
         term="bucket"
-        marks={{ locked: true, suggestions: 2 }}
+        marks={{ suggestions: 2 }}
         definition="A pool of tokens per tenant, which the limiter takes one from for each request."
         expand={expand('bucket')}
         expanded={!narrow}
@@ -240,7 +239,7 @@ function Long() {
       <TermCard
         term={LONG}
         definition={`Lives in ${LONG}, which the limiter reads.`}
-        before={LONG}
+        stored={LONG}
         byline={{ by: { login: 'ravi-k' }, written: 'agent', when: 'now' }}
       />
       <div data-rows="">
@@ -248,7 +247,7 @@ function Long() {
           data-term="long-word"
           term="refill"
           definition={`Lives in ${LONG}.`}
-          before={LONG}
+          stored={LONG}
           expand={expand('long-word')}
           expanded
           details={{
@@ -280,9 +279,9 @@ function Sheet() {
       <Box name="card-full" width={320} ground="bg-bg-chrome">
         <TermCard
           term="bucket"
-          marks={{ mark: 'changed', locked: true }}
+          marks={{ mark: 'suggestion' }}
           definition="A pool of tokens per tenant, which the limiter takes one from for each request."
-          before="A queue of requests waiting for a slot."
+          stored="A queue of requests waiting for a slot."
           byline={{
             by: { login: 'ravi-k' },
             written: 'agent',
@@ -304,7 +303,7 @@ function Sheet() {
       <Box name="card-git" width={320} ground="bg-bg-chrome">
         <TermCard
           term="refill"
-          marks={{ mark: 'new' }}
+          marks={{ mark: 'waiting' }}
           definition="Tokens added back to a bucket on a timer, up to its size."
           byline={{
             by: { name: '"Ravi Kumar" <ravi@example.com> · maintainer' },
@@ -325,7 +324,7 @@ function Sheet() {
         <article className="lo-ov__article lo-prose pb-24">
           <div data-lines="">
             <OverviewLine icon="book-a" action={{ command: 'sections.glossary' }}>
-              Adds 2 definitions · changes 1
+              Suggests 2 definitions · 1 term joins at merge
             </OverviewLine>
             <OverviewLine icon="layers" action={{ command: 'sections.stack' }}>
               Part of a 4-layer stack

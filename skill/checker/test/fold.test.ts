@@ -433,7 +433,7 @@ describe('a merged pull request’s overview', () => {
   });
 
   test('leaves a store’s locks out of what’s written, and they keep nothing from being suggested', async () => {
-    const { overview, run, store, setStore } = setUp();
+    const { base, overview, run, store, setStore } = setUp();
     const locked = { by: { login: 'mona' }, at: '2026-11-21T00:00:00Z' };
     const old = {
       definition: 'A request’s.',
@@ -449,10 +449,8 @@ describe('a merged pull request’s overview', () => {
     );
     overview(TOKEN);
     await run();
-    expect([...store().terms.values()].map(({ key, locked: lock }) => [key, lock])).toEqual([
-      ['tenant', undefined],
-      ['token', undefined],
-    ]);
+    expect([...store().terms.keys()]).toEqual(['tenant', 'token']);
+    expect(git(base, 'cat-file', 'blob', 'refs/lo/terms:terms.json')).not.toContain('locked');
     expect(suggestions(store())).toEqual({
       token: ['What a request spends to go through.', 'A request’s.'],
     });

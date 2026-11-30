@@ -127,7 +127,7 @@ test('a word longer than its column breaks to fit it, in a card, a row and a lay
   for (const selector of [
     '.lo-hovercard',
     '.lo-hovercard__body',
-    '[data-lo-before]',
+    '[data-lo-stored]',
     '.lo-term-row__head',
     '.lo-term-row__definition',
     '.stack-layers button',

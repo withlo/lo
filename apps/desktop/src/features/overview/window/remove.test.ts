@@ -66,6 +66,7 @@ function given(state: Partial<StoreState> = {}): void {
       format: read.format,
       terms: new Map(read.terms.map((term) => [term.key, term])),
       names: new Map(read.names),
+      waiting: new Map(read.waiting),
     },
     saved: false,
     checkedAt: 1,

@@ -4,15 +4,8 @@ import { definitionBlocks, parseArtifact } from '@lo/artifact';
 import { describe, expect, it } from 'vitest';
 
 import type { StoredTerm } from '../jobs.ts';
-import { definitionsOf, glossaryOf, type Subject } from './definitions.ts';
-import {
-  GLOSSARY_READING,
-  joinsGlossary,
-  NO_GLOSSARY,
-  NOT_IN_GLOSSARY,
-  NOTHING_ON_TERM,
-  STORE_TITLE,
-} from './says.ts';
+import { definitionsOf, glossaryOf } from './definitions.ts';
+import { GLOSSARY_READING, NO_GLOSSARY, NOTHING_ON_TERM, STORE_TITLE } from './says.ts';
 import { heldBy, rowReady } from './termRows.ts';
 import type { RepoTerms } from './terms.ts';
 
@@ -45,6 +38,7 @@ const READ: RepoTerms = {
     format: 1,
     terms: new Map([['credit', CREDIT]]),
     names: new Map([['credit', 'credit']]),
+    waiting: new Map(),
   },
   saved: false,
   checkedAt: 0,
@@ -52,63 +46,46 @@ const READ: RepoTerms = {
   readable: true,
 };
 
-/** Whether the glossary holds the term `key` names, with `terms`, in an overview of `subject`. */
-function held(key: string, terms: RepoTerms, subject: Subject): true | string {
-  const definitions = definitionsOf(
-    glossaryOf(PARSED.tree.blocks),
-    PARSED.glossary,
-    terms,
-    subject,
-  );
-  const term = definitions.of(key);
+/** What the overview shows for the term `key` names, with `terms` and the terms `ignored`. */
+function termOf(key: string, terms: RepoTerms, ignored: ReadonlySet<string> = new Set()) {
+  const subject = { kind: 'pull', number: 264, state: 'open' } as const;
+  const glossary = glossaryOf(PARSED.tree.blocks);
+  const term = definitionsOf(glossary, PARSED.glossary, terms, subject, ignored).of(key);
   if (!term) throw new Error(`The overview doesn’t define ${key}.`);
-  return heldBy(definitions, term);
+  return term;
 }
 
-const OPEN: Subject = { kind: 'pull', number: 264, state: 'open' };
+const NONE: RepoTerms = { kind: 'none', repository: REPO, problem: null };
+const UNREADABLE: RepoTerms = { kind: 'unreadable', repository: REPO, why: { kind: 'tooMany' } };
+
+const held = (key: string, terms: RepoTerms) => heldBy(terms, termOf(key, terms));
+
+const ready = (key: string, terms: RepoTerms, ignored?: ReadonlySet<string>) =>
+  rowReady({ term: termOf(key, terms, ignored), terms });
 
 describe('what the repo’s glossary holds of a term', () => {
-  it('holds a term it has', () => {
-    expect(held('credit', READ, OPEN)).toBe(true);
-  });
-
-  it('says a term an open pull request marks that it doesn’t have joins it as it merges, and otherwise isn’t in it', () => {
-    expect(held('bucket', READ, OPEN)).toBe(joinsGlossary(264));
-    expect(held('bucket', READ, { kind: 'pull', number: 264, state: 'draft' })).toBe(
-      joinsGlossary(264),
-    );
-    expect(held('bucket', READ, { kind: 'pull', number: 264, state: 'merged' })).toBe(
-      NOT_IN_GLOSSARY,
-    );
-    expect(held('bucket', READ, { kind: 'stack' })).toBe(NOT_IN_GLOSSARY);
+  it('holds a term it has, and has nothing to say of one it doesn’t', () => {
+    expect(held('credit', READ)).toBe(true);
+    expect(held('bucket', READ)).toBe('');
   });
 
   it('says why while it’s read, missing, or can’t be read', () => {
-    expect(held('credit', { kind: 'reading' }, OPEN)).toBe(GLOSSARY_READING);
-    expect(held('credit', { kind: 'none', repository: REPO, problem: null }, OPEN)).toBe(
-      NO_GLOSSARY,
-    );
-    expect(
-      held('credit', { kind: 'unreadable', repository: REPO, why: { kind: 'tooMany' } }, OPEN),
-    ).toBe(STORE_TITLE);
+    expect(held('credit', { kind: 'reading' })).toBe(GLOSSARY_READING);
+    expect(held('credit', NONE)).toBe(NO_GLOSSARY);
+    expect(held('credit', UNREADABLE)).toBe(STORE_TITLE);
   });
 });
 
-/** Whether Credit's row expands, with the terms `ignored`. */
-function creditReady(ignored: ReadonlySet<string>): true | string {
-  const definitions = definitionsOf(
-    glossaryOf(PARSED.tree.blocks),
-    PARSED.glossary,
-    READ,
-    OPEN,
-    ignored,
-  );
-  return rowReady({ term: definitions.of('credit')!, definitions });
-}
-
 describe('whether a term’s row expands', () => {
-  it('does in the list, and says there’s nothing to open on a term in the Ignored group', () => {
-    expect(creditReady(new Set())).toBe(true);
-    expect(creditReady(new Set(['credit']))).toBe(NOTHING_ON_TERM);
+  it('does in the list, whether the glossary holds it or not, once that’s known', () => {
+    expect(ready('credit', READ)).toBe(true);
+    expect(ready('bucket', READ)).toBe(true);
+    expect(ready('bucket', NONE)).toBe(true);
+    expect(ready('bucket', UNREADABLE)).toBe(true);
+    expect(ready('bucket', { kind: 'reading' })).toBe(GLOSSARY_READING);
+  });
+
+  it('says there’s nothing to open on a term in the Ignored group', () => {
+    expect(ready('credit', READ, new Set(['credit']))).toBe(NOTHING_ON_TERM);
   });
 });

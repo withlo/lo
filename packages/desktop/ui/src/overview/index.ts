@@ -26,6 +26,14 @@ export {
   type OverviewSection,
 } from './sections.ts';
 export {
+  mentionsIn,
+  termNames,
+  type Mention,
+  type Mentions,
+  type TermName,
+  type TermNames,
+} from './mentions.ts';
+export {
   alphabetical,
   TERM_ATTRIBUTE,
   termAt,
@@ -91,7 +99,7 @@ export {
 } from './TermRow.tsx';
 export {
   suggestionsCount,
-  TermBefore,
+  TermStored,
   TermTags,
   type TermMark,
   type TermMarks,

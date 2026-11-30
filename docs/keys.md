@@ -96,8 +96,6 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Submit review…           | `⌘⏎`                                                           | Anywhere but `box`, `dialog`, `palette` and `menu`                                     | `review.submit`           |
 | Convert to GitHub stack… | `g S`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `stacks.convert`          |
 | Edit term…               | `i`                                                            | In `overview` and `glossary`                                                           | `terms.edit`              |
-| Lock term                | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.lock`              |
-| Unlock term              | None: its right-click menu or the command palette              | In `overview` and `glossary`                                                           | `terms.unlock`            |
 | Accept suggestion        | `a`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.accept`            |
 | Dismiss suggestion       | `x`                                                            | In `overview` and `glossary`; only on a row                                            | `terms.dismiss`           |
 | Show history             | None: its control, its right-click menu or the command palette | In `overview`                                                                          | `terms.history`           |
