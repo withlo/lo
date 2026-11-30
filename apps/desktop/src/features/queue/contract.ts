@@ -11,7 +11,7 @@
 
 import { z } from 'zod';
 
-import type { Cause } from '../../ipc/cause.ts';
+import { cause, type Cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { branchName, pullNumber, tabId } from '../tab/contract.ts';
 
@@ -192,6 +192,8 @@ export const queueState = z.strictObject({
       retryAt: time.nullable(),
       /** Why, in the reader's words, where the cause is known: GitHub's text is `message`. */
       reason: z.string().optional(),
+      /** Why GitHub gave no answer, where it gave none. */
+      cause: cause.optional(),
     })
     .nullable(),
   away: z.boolean(),

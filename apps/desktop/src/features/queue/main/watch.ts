@@ -21,8 +21,9 @@ import {
 import { leftSince } from '@lo/review';
 import type { Stacks } from '@lo/stacks';
 
+import type { Cause } from '../../../ipc/cause.ts';
 import { QUEUE_EVERY, type LeftEntry, type QueueState } from '../contract.ts';
-import { causeOf } from './causes.ts';
+import { causeOf, unansweredWhy } from './causes.ts';
 import { countOf, leftOf, readOf, stacksOf, switchBranches, timeOf, type Leaver } from './read.ts';
 
 /** The longest wait between reads of the queue on screen, while they fail. */
@@ -198,6 +199,8 @@ export class QueueWatch {
   #failure: string | undefined;
   /** Why the last read failed, in the reader's words, where its cause is known. */
   #failureReason: string | undefined;
+  /** Why GitHub gave the last read no answer, where it gave none. */
+  #failureCause: Cause | undefined;
   #waiting: QueueWaiting | undefined;
   #waitingFailed = false;
   /** When the read that gave {@link #waiting} was asked for. */
@@ -271,6 +274,7 @@ export class QueueWatch {
                 message: this.#failure,
                 retryAt: this.#queue.retryAt ?? null,
                 ...(this.#failureReason !== undefined && { reason: this.#failureReason }),
+                ...(this.#failureCause !== undefined && { cause: this.#failureCause }),
               },
       away: this.#held !== undefined,
     };
@@ -541,6 +545,7 @@ export class QueueWatch {
       this.#failure = messageOf(read.error);
       const { why } = causeOf(read.error, this.#options.login);
       this.#failureReason = why === '' ? undefined : why;
+      this.#failureCause = unansweredWhy(read.error, this.#options.login);
       wait = this.#queue.failed(now);
     }
     this.#publish();

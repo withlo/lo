@@ -3,13 +3,14 @@
 // branches' counts every 2 minutes backing off to every 10, nothing of a branch it no longer shows,
 // and why each entry Lo saw leave left, read once.
 
-import type {
-  OpenPullRequestList,
-  QueueEntryFacts,
-  QueueRemoval,
-  QueueView,
-  QueueWaiting,
-  TrunkRuleList,
+import {
+  GithubError,
+  type OpenPullRequestList,
+  type QueueEntryFacts,
+  type QueueRemoval,
+  type QueueView,
+  type QueueWaiting,
+  type TrunkRuleList,
 } from '@lo/github';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -61,18 +62,23 @@ function waitingOf(branch: string): QueueWaiting {
 /** A source that answers at once, counting what it's asked, and fails while `failing` is set. */
 function fakeSource(options: { list?: OpenPullRequestList; rules?: TrunkRuleList } = {}) {
   const asked: string[] = [];
-  const state = { failing: false, total: 3, delay: 0 };
+  const state = {
+    failing: false,
+    error: new Error('GitHub couldn’t be reached.'),
+    total: 3,
+    delay: 0,
+  };
   const source: QueueSource = {
     async view(branch) {
       asked.push(`view ${branch}`);
       if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
-      if (state.failing) throw new Error('GitHub couldn’t be reached.');
+      if (state.failing) throw state.error;
       return viewOf(branch, branch === 'main' ? state.total : 1);
     },
     async waiting(branch) {
       asked.push(`waiting ${branch}`);
       if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
-      if (state.failing) throw new Error('GitHub couldn’t be reached.');
+      if (state.failing) throw state.error;
       return waitingOf(branch);
     },
     removal: (number) => Promise.reject(new Error(`#${number} never left the queue.`)),
@@ -188,6 +194,26 @@ describe('a merge queue’s tab', () => {
       await vi.advanceTimersByTimeAsync(wait);
     }
     expect(waits).toEqual([QUEUE_EVERY, 2 * QUEUE_EVERY, 4 * QUEUE_EVERY, QUEUE_MOST, QUEUE_MOST]);
+
+    // GitHub gave no answer, which the window words by its cause; an error of its own is one.
+    const cause = () => watch.state().failure?.cause;
+    expect(cause()).toBeUndefined();
+    state.error = new GithubError({
+      kind: 'network',
+      message: 'getaddrinfo ENOTFOUND',
+      failure: 'offline',
+    });
+    await vi.advanceTimersByTimeAsync(QUEUE_MOST);
+    expect(cause()).toEqual({ kind: 'offline' });
+    state.error = new GithubError({
+      kind: 'api',
+      status: 502,
+      message: 'Server Error',
+      errors: [],
+    });
+    await vi.advanceTimersByTimeAsync(QUEUE_MOST);
+    expect(watch.state().failure).not.toBeNull();
+    expect(cause()).toBeUndefined();
 
     // Once a read succeeds, it's every 20 s again, and the failure goes.
     state.failing = false;

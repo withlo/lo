@@ -73,11 +73,17 @@ export function problemOf(
         wait,
       };
     }
+    const login = acting.kind === 'account' ? acting.login : undefined;
+    const cause = githubCause(causeOf(error, { login, owner }));
+    const message = github.said();
     if (detail.kind === 'network' || detail.kind === 'tokenUnavailable') {
-      const login = acting.kind === 'account' ? acting.login : undefined;
-      const cause = githubCause(causeOf(error, { login, owner }));
-      return { problem: { kind: 'offline', cause, message: github.said(), retryAt }, wait };
+      return { problem: { kind: 'offline', cause, message, retryAt }, wait };
     }
+    // Anything else GitHub refuses, as a repository it has taken down, may be what the account can
+    // no longer read, so it isn't an error of GitHub's own.
+    const refused = detail.kind === 'api' && detail.status < 500;
+    const failed = { kind: 'failed', message, retryAt } as const;
+    return { problem: refused ? failed : { ...failed, cause }, wait };
   }
   return { problem: { kind: 'failed', message: saidBy(error), retryAt }, wait };
 }

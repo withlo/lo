@@ -632,7 +632,7 @@ describe("a repository's definitions", () => {
     one.tab.read('foreground', true);
     await settle();
     const before = two.last();
-    expect(before?.problem).toMatchObject({ kind: 'failed' });
+    expect(before?.problem).toMatchObject({ kind: 'failed', cause: { kind: 'github' } });
     // Another tab's overview read a commit that isn't the one its ID names: that's its own.
     one.tab.failed({ kind: 'failed', message: 'Not the file its ID names.', retryAt: 0 });
     expect(two.last()).toBe(before);

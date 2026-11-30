@@ -2,8 +2,14 @@
 // each cause, and none where the cause isn't known, with what the reader can do about it. GitHub's
 // own text stays out of the reason, behind Details. Nothing here calls Electron or GitHub.
 
-import { describeMergeRefusal, GithubError, type MergeRefusal } from '@lo/github';
+import {
+  describeMergeRefusal,
+  GithubError,
+  causeOf as githubCauseOf,
+  type MergeRefusal,
+} from '@lo/github';
 
+import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { ActWhy } from '../contract.ts';
 
 /** Why GitHub's answer isn't known. */
@@ -89,6 +95,17 @@ export function causeOf(error: unknown, login: string, owner?: string): ActWhy {
     default:
       return { why: '', details };
   }
+}
+
+/**
+ * Why GitHub gave a read as `login` no answer, where `error` says it gave none, as it can't be
+ * reached: the window words it.
+ */
+export function unansweredWhy(error: unknown, login: string): Cause | undefined {
+  if (!(error instanceof GithubError)) return undefined;
+  const { kind } = error.detail;
+  if (kind !== 'network' && kind !== 'tokenUnavailable') return undefined;
+  return githubCause(githubCauseOf(error, { login }));
 }
 
 /** Why GitHub refused a change to the queue, or Lo did before asking it, as `login`. */

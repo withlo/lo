@@ -1,7 +1,7 @@
 // How a merge queue's tab words what main read: each entry's state and times, the entries GitHub
 // tests together as one group, those waiting to join and what they wait for, those Lo saw leave
-// and why, the queue's settings, and how long ago it was read. And the rows the keyboard moves
-// through, in the table's order. Nothing here touches the DOM.
+// and why, and the queue's settings. And the rows the keyboard moves through, in the table's order.
+// Nothing here touches the DOM.
 
 import {
   about,
@@ -272,15 +272,4 @@ export function settingsOf(read: QueueRead | undefined): string | undefined {
     ...(read.nextMerge === null ? [] : [`next merge in ${about(read.nextMerge * 1000)}`]),
   ];
   return parts.length === 0 ? undefined : parts.join(' · ');
-}
-
-/** When the queue was last read from GitHub, as the status bar says it: "Checked 5 min ago". */
-export function updated(readAt: number, now: number): string {
-  return `Checked ${ago(readAt, now)}`;
-}
-
-/** When the queue is read again after a failure, counting down: "Retrying in 40 s.". */
-export function retryIn(retryAt: number | null, now: number): string | undefined {
-  if (retryAt === null) return undefined;
-  return `Retrying in ${duration(retryAt - now, 'up')}.`;
 }

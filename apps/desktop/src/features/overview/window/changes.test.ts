@@ -156,7 +156,7 @@ const EDITED: TermNow = {
  */
 function onScreen({ glossary = false, ignored = false } = {}): void {
   const scroller = document.createElement('div');
-  if (glossary) scroller.setAttribute('data-lo-glossary-pane', '');
+  if (glossary) scroller.setAttribute('data-lo-page-body', '');
   else scroller.className = 'lo-ov';
   const row = document.createElement('div');
   row.setAttribute('data-lo-term-row', '');

@@ -916,8 +916,18 @@ describe('failing', () => {
         () => Response.json({ message: 'Server Error' }, { status: 502 }),
         {
           kind: 'failed',
+          cause: { kind: 'github' },
           // What GitHub said, for Details.
           message: '502 Bad Gateway\nServer Error',
+          retryAt: Date.now() + 5_000,
+        },
+      ],
+      // Refused, which may be what the account can read, so no error of GitHub's own.
+      [
+        () => Response.json({ message: 'Repository access blocked' }, { status: 451 }),
+        {
+          kind: 'failed',
+          message: expect.stringContaining('Repository access blocked'),
           retryAt: Date.now() + 5_000,
         },
       ],

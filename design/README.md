@@ -19,7 +19,9 @@ code editor it started as.
    its key where the key works now, and in its tooltip everywhere else.
 5. **Each view is a sheet.** The overview, diff and timeline sit on the ground (`lo-bg`) with round
    top corners, set into the lighter chrome the way the mark's ball sits in its socket. Two views
-   side by side are two sheets, `lo-sp-8` of chrome apart.
+   side by side are two sheets, `lo-sp-8` of chrome apart. A page that isn't a pull request and has
+   no panels, as the Glossary and a merge queue, is a `Page`: no header and no sheet, the ground
+   from the tab strip down with square corners, its title in its content.
 6. **Show what's true.** Real code, real states, real counts. Don't fake progress, round away errors
    or hide why something can't happen.
 
@@ -441,13 +443,14 @@ changes in the same frame.
   does).
 - `Skeleton` is the `skeleton` utility on a block. Give each the size of what it stands for, and lay
   them out as the content will be, at its heights, with its rows' insets, markers and frames
-  (`TimelineSkeleton`, `ThreadListSkeleton`, `OverviewSkeleton`). Lay out enough to fill the view in
-  a window 1000 px tall, not a screenful's start, and have the view cut them off at its foot: a wait
-  never scrolls. Put them in `Skeletons`, which names the wait to a screen reader and shows nothing
-  for the wait's first 300 ms, then the skeletons in one Swap; a switch to a view showing it holds
-  what that view replaces, as for `Loading`. In a tab's middle, give them to `MiddlePlaceholder` as
-  its `skeleton`, which carries the tab's wait: once GitHub hasn't answered for eight seconds, the
-  mark takes the skeletons' place to say so and offer Cancel, as `Loading` does.
+  (`TimelineSkeleton`, `ThreadListSkeleton`, `OverviewSkeleton`, `QueueTableSkeleton`). Lay out
+  enough to fill the view in a window 1000 px tall, not a screenful's start, and have the view cut
+  them off at its foot: a wait never scrolls. Put them in `Skeletons`, which names the wait to a
+  screen reader and shows nothing for the wait's first 300 ms, then the skeletons in one Swap; a
+  switch to a view showing it holds what that view replaces, as for `Loading`. In a tab's middle,
+  give them to `MiddlePlaceholder` as its `skeleton`, which carries the tab's wait: once GitHub
+  hasn't answered for eight seconds, the mark takes the skeletons' place to say so and offer Cancel,
+  as `Loading` does.
 - A view that shows `Loading` or skeletons sets `aria-busy` on its own box until its content is in,
   so a screen reader waits for the content rather than reading the wait.
 - Pass `busy={false}` to a button that can be busy, not nothing, and its `working` too, so it holds
@@ -783,6 +786,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   every state, a ring and a filled ball too: its details, or what its `onClick` does, as "Overview
   ready" shows the overview. `StatusItem` won't take a ball without one or the other; only a fact
   with no ball, as a count or "Checked 5 min ago", is text.
+- A `Page`'s status bar starts with when it was last checked, as text. After it, so nothing moves as
+  it comes, one red item says the last check failed, even while Lo waits to try again, until a check
+  goes through (`PageStatus`). It's not there while its chip or a `Problem` in its body says why,
+  and no item names the account, which the page's head does. The chip, as in a pull request's
+  header, is for GitHub giving no answer.
 - An item's details are, in order: what it is in one line, where its label doesn't say, as the code
   index's doesn't; one line of state (`StatusLine`); the facts it knows (`StatusFacts`), such as
   what it covers, where it is and when it last ran, never a number it doesn't know; and its actions
@@ -896,7 +904,7 @@ tokens. Their code is the source for how each one looks.
 
 | Group            | Components                                                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Window           | PullRequestTab, TabBar, PRHeader, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                                          |
+| Window           | PullRequestTab, TabBar, PRHeader, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                                    |
 | Panels           | StackTree, FileTree                                                                                                                 |
 | Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input                                     |
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |
@@ -909,6 +917,10 @@ tokens. Their code is the source for how each one looks.
 
 Build new screens from these. If something new is needed, make it from the same tokens and keep it
 to one job.
+
+A `Page`'s head doesn't scroll: title, facts, tools. It shows whatever the body does, so a page that
+can't be read still says what it is and who it's read as. Its one column is `lo-timeline-w` at most,
+centred, and what fills the body, as a `Problem` does, has the tab's whole width.
 
 An `Avatar` with its picture's address is an empty disc on `lo-bg-raised` until the picture has
 loaded, which then fades in over it in one Swap. Its initials show only with no address, or once the

@@ -17,9 +17,10 @@ import { byName, storedShown, type ShownTerm } from './definitions.ts';
 import { termHere, termsTab } from './here.ts';
 import { ignoredKeys, ignoring } from './ignored.ts';
 import { main } from './main.ts';
+import { GLOSSARY_READING, NO_GLOSSARY } from './says.ts';
 import { repoOf } from './sections.ts';
 import { expandedRows } from './termRows.ts';
-import { terms, type RepoTerms, type StoreFailure, type Terms } from './terms.ts';
+import { listable, terms, type RepoTerms, type StoreFailure, type Terms } from './terms.ts';
 
 /** What each glossary's tab filters its terms by, as written in its field. */
 export const filters = tabState<string>(() => '');
@@ -120,16 +121,6 @@ export function nextWithSuggestion(
   const at = from === undefined ? -1 : all.findIndex((term) => term.key === from);
   const after = offered.find((term) => all.indexOf(term) > at);
   return (after ?? offered[0])?.key;
-}
-
-/**
- * The definitions a glossary's tab lists, of what's known of them: none until they're read, nor
- * where the last read failed for more than being offline, when a copy kept from before may no
- * longer be what the account can read.
- */
-export function listable(known: RepoTerms): Terms | undefined {
-  if (known.kind !== 'read') return undefined;
-  return known.problem === null || known.problem.kind === 'offline' ? known.terms : undefined;
 }
 
 /** Why a glossary's tab can't list the definitions, where it can't, read or not. */
@@ -293,7 +284,7 @@ export function moveToEnd(end: 'first' | 'last'): void {
 export function pageRows(): number {
   const list = drawn?.list();
   const row = list?.querySelector<HTMLElement>('[data-lo-term-row]');
-  const pane = list?.closest<HTMLElement>('[data-lo-glossary-pane]');
+  const pane = list?.closest<HTMLElement>('[data-lo-page-body]');
   if (!row || !pane || row.offsetHeight === 0) return 10;
   return Math.max(1, Math.floor(pane.clientHeight / row.offsetHeight) - 1);
 }
@@ -315,11 +306,18 @@ export function focusFilter(): void {
   field.select();
 }
 
-/** Whether the field is there for `/` to go to. */
+/** Whether the field is there for `/` to go to, with terms to filter. */
 export function canFilter(): true | string {
   const tab = glossaryOnScreen();
   if (!tab) return 'Open the glossary first';
-  return drawn?.field() ? true : 'Reading glossary…';
+  return listNow(tab) ? true : whyNoList(tab);
+}
+
+/** Why glossary tab `tab` lists nothing, as what acts on its list refuses. */
+function whyNoList(tab: GlossaryTab): string {
+  const known = terms.get(tab.id);
+  if (known.kind === 'none') return NO_GLOSSARY;
+  return failureOf(known) ? 'The glossary can’t be read' : GLOSSARY_READING;
 }
 
 /** Whether there's a filter for Clear filter to empty, or why not. */
@@ -340,7 +338,7 @@ export function canNextSuggestion(): true | string {
   const tab = glossaryOnScreen();
   if (!tab) return 'Open the glossary first';
   const list = listNow(tab);
-  if (!list) return 'Reading glossary…';
+  if (!list) return whyNoList(tab);
   return list.suggestions > 0 ? true : 'No suggestions';
 }
 

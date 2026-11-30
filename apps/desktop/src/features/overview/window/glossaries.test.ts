@@ -9,14 +9,13 @@ import { readTerms } from '../background/index.ts';
 import {
   cursorIn,
   failureOf,
-  listable,
   listOf,
   matches,
   nextWithSuggestion,
   reachable,
   stepIn,
 } from './glossaries.ts';
-import type { Terms } from './terms.ts';
+import { listable, type Terms } from './terms.ts';
 
 /** A term of `terms.json`, as an agent defined it, with what else `extra` gives it. */
 function agents(name: string, definition: string, extra: Record<string, unknown> = {}) {
@@ -103,7 +102,7 @@ describe('what a glossary’s tab lists', () => {
 });
 
 describe('a copy kept from before', () => {
-  it('is listed offline, and not where the last read failed for anything else, which says why', () => {
+  it('is listed offline, and not where the last read failed for what the account can read, which says why', () => {
     const read = {
       kind: 'read',
       repository: { owner: 'rozed-dev', name: 'e2e' },
@@ -120,10 +119,41 @@ describe('a copy kept from before', () => {
     } as const;
     expect(listable(offline)).toBe(read.terms);
     expect(failureOf(offline)).toBeUndefined();
-    const problem = { kind: 'failed', message: 'Not Found', retryAt: 5 } as const;
+    const problem = {
+      kind: 'failed',
+      cause: { kind: 'hidden', login: 'rozed-bot' },
+      message: 'Not Found',
+      retryAt: 5,
+    } as const;
     const failed = { ...read, problem };
     expect(listable(failed)).toBeUndefined();
     expect(failureOf(failed)).toEqual({ kind: 'problem', problem });
+    const signedOut = {
+      ...read,
+      problem: { kind: 'signedOut', login: 'rozed-bot', retryAt: 5 },
+    } as const;
+    expect(listable(signedOut)).toBeUndefined();
+  });
+
+  it('is listed through an error of GitHub’s own and the rate limit, once GitHub has listed it to the account', () => {
+    const read = {
+      kind: 'read',
+      repository: { owner: 'rozed-dev', name: 'e2e' },
+      terms: terms(),
+      saved: false,
+      checkedAt: 1,
+    } as const;
+    for (const problem of [
+      { kind: 'failed', cause: { kind: 'github' }, message: 'HTTP 502', retryAt: 5 },
+      { kind: 'rateLimited', secondary: false, retryAt: 5 },
+    ] as const) {
+      expect(listable({ ...read, problem })).toBe(read.terms);
+      expect(failureOf({ ...read, problem })).toBeUndefined();
+      // Kept from before Lo started, it may be another account's.
+      const kept = { ...read, problem, saved: true, checkedAt: null };
+      expect(listable(kept)).toBeUndefined();
+      expect(failureOf(kept)).toEqual({ kind: 'problem', problem });
+    }
   });
 });
 

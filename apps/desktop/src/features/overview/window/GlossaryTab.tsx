@@ -1,30 +1,29 @@
-// A repo's glossary's tab: a header with the repo, how many terms its definitions hold and how many
-// are locked, how many suggestions there are, which goes to the next term with one, whether Lo is
-// offline, and the account; one column on the sheet, its field at the top, pinned, which filters
-// the terms as it's typed, then a row for each term by name, which expands as an overview's
-// Glossary section's do, and those the reader ignores in the Ignored group at the end; and a status
-// bar of its own, with when the definitions were last checked and a hint for each of the list's
-// keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard is on is
-// its active descendant, ringed, with its key chips. While the definitions are first read, the field
-// and eight skeleton rows; with none, an empty state; where they can't be used, why.
+// A repo's glossary's tab, a `Page`: its head, with the repo, how many terms its definitions hold
+// and how many are locked, how many suggestions there are, which goes to the next term with one,
+// whether GitHub can't be reached, the account, and the field, which filters the terms as it's typed;
+// under it, a row for each term by name, which expands as an overview's Glossary section's do, and
+// those the reader ignores in the Ignored group at the end; and a status bar of its own, with when
+// the definitions were last checked, why the last check failed where it did, and a hint for each of
+// the list's keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard
+// is on is its active descendant, ringed, with its key chips. While the definitions are first read,
+// skeletons of the facts and the rows; with none, an empty state; where they can't be used, why.
 
 import {
-  ago,
-  ConnectionChip,
+  ConnectionDetails,
   EmptyState,
   HintButton,
   HintRow,
   Input,
   Key,
   LinkButton,
+  Page,
+  PageStatus,
   Problem,
   Skeleton,
   Skeletons,
   StatusBar,
-  StatusItem,
   StatusKeys,
-  StatusLine,
-  Swap,
+  type HeaderConnection,
   type ProblemAction,
 } from '@lo/ui';
 import { keyLabels, setScopeSource, type TermTarget } from '@lo/ui/commands';
@@ -50,9 +49,11 @@ import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { offlineLabel } from '../../../window/explain.ts';
 import { useSetting } from '../../settings/window/shared.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import { showTabOf, tabHolding, useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import type { Problem as ReadProblem } from '../contract.ts';
 import { on } from '../settings.ts';
 import { changeFailures, dropFailure, type ChangeFailure } from './changes.ts';
 import { namesOf, type ShownTerm } from './definitions.ts';
@@ -65,7 +66,6 @@ import {
   groupsOpen,
   landingIn,
   landWhenDrawn,
-  listable,
   listOf,
   putCursor,
   reachable,
@@ -83,10 +83,12 @@ import { repoOf } from './sections.ts';
 import { expandedRows } from './termRows.ts';
 import {
   catchUpTerms,
+  checkTermsAgain,
+  listable,
   readTermsAgain,
+  storeStates,
   terms,
   type RepoName,
-  type RepoTerms,
   type StoreFailure,
 } from './terms.ts';
 import { working, workKey, type Working } from './working.ts';
@@ -111,98 +113,140 @@ function counted(count: number, one: string, many: string): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 }
 
-/** The tab's header: what it shows, its counts, its suggestions, and the account. */
-function Header({
-  tab,
-  known,
-  list,
-}: {
-  tab: GlossaryTab;
-  known: RepoTerms;
-  list: GlossaryList | undefined;
-}) {
+/** What the glossary is of: the repo, and, once its definitions are read, their counts. */
+function GlossaryFacts({ tab, list }: { tab: GlossaryTab; list: GlossaryList | undefined }) {
   const facts = [`${tab.owner}/${tab.repo}`];
   if (list) {
     facts.push(counted(list.count, 'term', 'terms'));
     if (list.locked > 0) facts.push(`${list.locked.toLocaleString('en-US')} locked`);
   }
-  const offline = known.kind === 'read' && known.problem?.kind === 'offline';
   return (
-    <header className="flex h-header-h min-w-0 flex-none items-center gap-12 bg-bg-chrome ps-16 pe-12">
-      <h1 className="m-0 flex-none text-title">Glossary</h1>
-      <span className="min-w-0 truncate text-fg-muted text-small">
-        {withoutBidi(facts.join(' · '))}
-      </span>
+    <div className="flex flex-wrap gap-x-12">
+      <span>{withoutBidi(facts.join(' · '))}</span>
       {list !== undefined && list.suggestions > 0 && (
-        <span className="flex-none">
-          <LinkButton onClick={() => registry().run('glossary.nextSuggestion', { kind: 'none' })}>
-            {counted(list.suggestions, 'suggestion', 'suggestions')}
-          </LinkButton>
-        </span>
+        <LinkButton onClick={() => registry().run('glossary.nextSuggestion', { kind: 'none' })}>
+          {counted(list.suggestions, 'suggestion', 'suggestions')}
+        </LinkButton>
       )}
-      <span className="min-w-8 flex-1" />
-      {offline && (
-        <ConnectionChip connection={{ kind: 'offline', tone: 'warn', label: 'Offline' }} />
-      )}
-      <span className="inline-flex h-control-h flex-none items-center gap-6 px-6 whitespace-nowrap text-fg text-small">
-        <span>
-          <span className="text-fg-muted">as</span> {tab.login}
-        </span>
-      </span>
-    </header>
+    </div>
   );
 }
 
-/** The field at the top of the column, which filters the terms, with its key at its end. */
+/** Where the tab's details are put in the page: inside `.lo-app`. */
+function container(): HTMLElement | null {
+  return document.getElementById('root');
+}
+
+/** "Try again": has main check the definitions again, its button busy until it has. */
+function useCheckAgain(tab: GlossaryTab): ProblemAction {
+  const [trying, setTrying] = useState(false);
+  return {
+    label: 'Try again',
+    busy: trying,
+    working: 'Trying…',
+    onClick: () => {
+      setTrying(true);
+      checkTermsAgain(tab.id)
+        .catch((error: unknown) => console.error("Lo couldn't check the glossary again:", error))
+        .finally(() => setTrying(false));
+    },
+  };
+}
+
+/** What GitHub or the system said of `problem`, for Details, where it said anything. */
+function saidOf(problem: ReadProblem): string | undefined {
+  if (problem.kind === 'signedOut' || problem.kind === 'rateLimited') return undefined;
+  const said = withoutBidi(problem.message);
+  return said === '' ? undefined : said;
+}
+
+/** What the chip opens while GitHub gives no answer, `problem`: why, and Try again. */
+function Offline({ tab, problem }: { tab: GlossaryTab; problem: ReadProblem }) {
+  const again = useCheckAgain(tab);
+  return (
+    <ConnectionDetails
+      reason={withoutBidi(problemReason(problem).cause)}
+      action={readAction(problem, again)}
+      details={saidOf(problem)}
+    />
+  );
+}
+
+/** Why the last check of the definitions failed, `problem`, in the status item's details. */
+function NotChecked({ tab, problem }: { tab: GlossaryTab; problem: ReadProblem }) {
+  const again = useCheckAgain(tab);
+  return (
+    <Problem
+      layout="details"
+      title="Can’t check the glossary"
+      reason={withoutBidi(problemReason(problem).cause)}
+      action={readAction(problem, again)}
+      details={saidOf(problem)}
+    />
+  );
+}
+
+/**
+ * The field in the head, which filters the terms, with its key at its end: dimmed until there are
+ * terms to filter.
+ */
 function Filter({
   tab,
   field,
   list,
+  disabled,
 }: {
   tab: GlossaryTab;
   field: RefObject<HTMLInputElement | null>;
   list: RefObject<HTMLDivElement | null>;
+  disabled: boolean;
 }) {
   const filter = useTabState(filters, tab.id);
   const [focused, setFocused] = useState(false);
   const keys = keyOf('glossary.filter');
   return (
-    <div className="sticky top-0 z-1 bg-bg pt-16 pb-12">
-      <div className="relative">
-        <Input
-          ref={field}
-          type="search"
-          aria-label="Filter terms"
-          placeholder="Filter terms"
-          value={filter}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onChange={(event) => filters.set(tab.id, event.target.value)}
-          onKeyDown={(event) => {
-            // Down from the field, or `⏎`, to the list, on its first row: not as an input method
-            // takes `⏎` to finish what it's composing.
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
-            event.preventDefault();
-            cursors.set(tab.id, undefined);
-            list.current?.focus();
-          }}
-        />
-        {!focused && filter === '' && keys && (
-          <span className="pointer-events-none absolute inset-y-0 end-8 flex items-center">
-            <Key keys={keys} quiet decorative />
-          </span>
-        )}
-      </div>
+    <div
+      // Its key chip dims with it.
+      data-disabled={disabled ? '' : undefined}
+      className={`relative min-w-0 flex-1 ${disabled ? 'text-fg-disabled' : ''}`}
+    >
+      <Input
+        ref={field}
+        type="search"
+        aria-label="Filter terms"
+        placeholder="Filter terms"
+        value={filter}
+        disabled={disabled}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(event) => filters.set(tab.id, event.target.value)}
+        onKeyDown={(event) => {
+          // Down from the field, or `⏎`, to the list, on its first row: not as an input method
+          // takes `⏎` to finish what it's composing.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
+          event.preventDefault();
+          cursors.set(tab.id, undefined);
+          list.current?.focus();
+        }}
+      />
+      {!focused && filter === '' && keys && (
+        <span className="pointer-events-none absolute inset-y-0 end-8 flex items-center">
+          <Key keys={keys} quiet decorative />
+        </span>
+      )}
     </div>
   );
 }
 
-/** Eight rows' skeletons, as the list will lay them out, while the definitions are first read. */
+/** As many terms' rows as fill the page's body in a window 1000 px tall. */
+const SKELETON_ROWS = 20;
+
+/** Rows' skeletons, as the list will lay them out, while the definitions are first read. */
 function RowsSkeleton() {
   return (
     <Skeletons status="Reading glossary…">
-      {Array.from({ length: 8 }, (_, at) => (
+      {Array.from({ length: SKELETON_ROWS }, (_, at) => (
         <div key={at} className="lo-term-row">
           <div className="lo-term-row__grid">
             <div className="lo-term-row__head">
@@ -240,17 +284,13 @@ function Unreadable({ tab, why }: { tab: GlossaryTab; why: StoreFailure }) {
   };
   if (why.kind === 'problem') {
     const { problem } = why;
-    const details =
-      problem.kind === 'blocked' || problem.kind === 'failed' || problem.kind === 'offline'
-        ? withoutBidi(problem.message)
-        : undefined;
     return (
       <Problem
         layout="view"
         title="Can’t show the glossary"
         reason={withoutBidi(problemReason(problem).cause)}
         action={readAction(problem, tryAgain)}
-        details={details === '' ? undefined : details}
+        details={saidOf(problem)}
       />
     );
   }
@@ -447,58 +487,12 @@ function Hints({ tab, cursor }: { tab: GlossaryTab; cursor: string | undefined }
   );
 }
 
-/**
- * The account's item, and when the definitions were last checked: nothing read while overviews
- * are off (`off`).
- */
-function Status({
-  tab,
-  known,
-  now,
-  off,
-}: {
-  tab: GlossaryTab;
-  known: RepoTerms;
-  now: number;
-  off: boolean;
-}) {
-  const checkedAt = known.kind === 'read' ? known.checkedAt : null;
-  const problem =
-    known.kind === 'read' || known.kind === 'none'
-      ? known.problem
-      : known.kind === 'unreadable' && known.why.kind === 'problem'
-        ? known.why.problem
-        : null;
-  return (
-    // Never shrunk: the hints give way to them.
-    <span className="flex flex-none items-center gap-2">
-      <StatusItem
-        ball={problem ? 'warn' : known.kind === 'reading' && !off ? 'working' : 'ready'}
-        container={document.getElementById('root')}
-        details={
-          <StatusLine>
-            {problem
-              ? withoutBidi(problemReason(problem).cause)
-              : off
-                ? `Signed in as ${tab.login}`
-                : known.kind === 'reading'
-                  ? `Reading as ${tab.login}…`
-                  : `Read as ${tab.login}`}
-          </StatusLine>
-        }
-      >
-        {tab.login}
-      </StatusItem>
-      {checkedAt !== null && <StatusItem>{`Checked ${ago(checkedAt, now)}`}</StatusItem>}
-    </span>
-  );
-}
-
 /** A glossary's tab, as its kind draws it. */
 export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
   useKeys();
   const shown = useSetting(on);
   const known = useTabState(terms, tab.id);
+  const state = useTabState(storeStates, tab.id);
   const filter = useTabState(filters, tab.id);
   const open = useTabState(groupsOpen, tab.id);
   const cursor = useTabState(cursors, tab.id);
@@ -605,6 +599,20 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
 
   // Hints for a list that's there, or coming.
   const empty = !shown || known.kind === 'none' || failure !== undefined;
+  const reading = shown && known.kind === 'reading';
+  // Why the last check failed, which the chip says where GitHub gave no answer, and the status item
+  // where it's anything else: neither, while the body is that problem.
+  const failed = shown && failure?.kind !== 'problem' ? (state?.problem ?? undefined) : undefined;
+  const connection: HeaderConnection | undefined =
+    failed?.kind === 'offline'
+      ? {
+          kind: 'offline',
+          tone: 'warn',
+          label: offlineLabel(failed.cause),
+          container: container(),
+          details: <Offline tab={tab} problem={failed} />,
+        }
+      : undefined;
   return (
     <div
       ref={root}
@@ -612,11 +620,33 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       data-lo-glossary-tab={tab.id}
       className="flex h-full min-h-0 flex-col focus-visible:shadow-none"
     >
-      <Header tab={tab} known={known} list={listed} />
-      <main
-        data-lo-glossary-pane=""
-        className="relative min-h-0 flex-1 overflow-auto sheet gutter-both"
-        aria-busy={(shown && known.kind === 'reading') || undefined}
+      <Page
+        title="Glossary"
+        connection={connection}
+        account={
+          <span className="flex-none whitespace-nowrap text-fg text-small">
+            <span className="text-fg-muted">as</span> {tab.login}
+          </span>
+        }
+        facts={<GlossaryFacts tab={tab} list={listed} />}
+        tools={
+          empty ? undefined : (
+            <Filter tab={tab} field={field} list={list} disabled={listed === undefined} />
+          )
+        }
+        shows={
+          !shown
+            ? 'off'
+            : known.kind === 'none'
+              ? 'none'
+              : failure
+                ? 'failed'
+                : reading
+                  ? 'reading'
+                  : 'list'
+        }
+        waiting={reading}
+        fills={empty}
       >
         {!shown ? (
           <EmptyState
@@ -632,48 +662,50 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
           />
         ) : failure ? (
           <Unreadable tab={tab} why={failure} />
+        ) : listed === undefined ? (
+          <RowsSkeleton />
         ) : (
-          // One column, as wide as the timeline's at most, `lo-sp-24` either side of it.
-          <div className="px-24 pb-64">
-            <div className="lo-glossary-tab mx-auto flex w-full max-w-timeline-w flex-col">
-              <Filter tab={tab} field={field} list={list} />
-              <Swap id={known.kind === 'reading' ? 'reading' : 'read'}>
-                {listed === undefined ? (
-                  <RowsSkeleton />
-                ) : (
-                  <div
-                    ref={list}
-                    // One stop for `Tab`: the row the keyboard is on is its active descendant.
-                    tabIndex={0}
-                    role="listbox"
-                    aria-label="Terms"
-                    aria-activedescendant={
-                      current === undefined ? undefined : rowId(tab.id, current)
-                    }
-                    data-lo-scope="glossary"
-                    className="group/list focus-visible:shadow-none"
-                    onMouseDown={(event) => {
-                      const key = keyAt(event.target);
-                      if (key !== undefined) putCursor(tab.id, key);
-                    }}
-                    onFocus={(event) => {
-                      // A click on a term gives it focus: the list keeps it, for its keys.
-                      if (event.target !== event.currentTarget && isTerm(event.target)) {
-                        event.currentTarget.focus({ preventScroll: true });
-                      }
-                    }}
-                    {...menu}
-                  >
-                    <Rows tab={tab} list={listed} cursor={current} now={now} />
-                  </div>
-                )}
-              </Swap>
-            </div>
+          <div
+            ref={list}
+            // One stop for `Tab`: the row the keyboard is on is its active descendant.
+            tabIndex={0}
+            role="listbox"
+            aria-label="Terms"
+            aria-activedescendant={current === undefined ? undefined : rowId(tab.id, current)}
+            data-lo-scope="glossary"
+            className="lo-glossary-tab group/list focus-visible:shadow-none"
+            onMouseDown={(event) => {
+              const key = keyAt(event.target);
+              if (key !== undefined) putCursor(tab.id, key);
+            }}
+            onFocus={(event) => {
+              // A click on a term gives it focus: the list keeps it, for its keys.
+              if (event.target !== event.currentTarget && isTerm(event.target)) {
+                event.currentTarget.focus({ preventScroll: true });
+              }
+            }}
+            {...menu}
+          >
+            <Rows tab={tab} list={listed} cursor={current} now={now} />
           </div>
         )}
-      </main>
+      </Page>
       <StatusBar
-        start={<Status tab={tab} known={known} now={now} off={!shown} />}
+        start={
+          <PageStatus
+            checkedAt={state?.checkedAt ?? null}
+            now={now}
+            failed={
+              failed && failed.kind !== 'offline'
+                ? {
+                    label: 'Glossary',
+                    details: <NotChecked tab={tab} problem={failed} />,
+                    container: container(),
+                  }
+                : undefined
+            }
+          />
+        }
         end={
           empty ? (
             <HeldKeys />

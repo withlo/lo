@@ -75,6 +75,22 @@ export type RepoTerms =
     }
   | { kind: 'unreadable'; repository: RepoName; why: StoreFailure };
 
+/**
+ * The definitions a glossary's tab lists, of what's known of them: none until they're read. Nor any
+ * where the last read failed, when a copy kept from before may no longer be what the account can
+ * read, unless that says nothing of what it can: offline, and, once GitHub has listed them to the
+ * account since Lo started, an error of GitHub's own or the rate limit.
+ */
+export function listable(known: RepoTerms): Terms | undefined {
+  if (known.kind !== 'read') return undefined;
+  const { problem } = known;
+  if (problem === null || problem.kind === 'offline') return known.terms;
+  const passing =
+    problem.kind === 'rateLimited' ||
+    (problem.kind === 'failed' && problem.cause?.kind === 'github');
+  return passing && known.checkedAt !== null ? known.terms : undefined;
+}
+
 /** Each tab's repository's definitions. */
 export const terms = tabState<RepoTerms>(() => ({ kind: 'reading' }));
 
@@ -137,17 +153,23 @@ export function takeStore(state: StoreState): void {
  */
 export async function readTermsAgain(tab: string): Promise<void> {
   const state = storeStates.get(tab);
+  if (!state) return;
   const now = terms.get(tab);
-  if (!state || now.kind !== 'unreadable') return;
-  if (now.why.kind === 'problem') {
-    await main().retryStore({ id: tab });
-    return;
-  }
-  if (now.why.kind === 'failed' && state.found.kind === 'file') {
+  if (now.kind === 'unreadable' && now.why.kind === 'failed' && state.found.kind === 'file') {
     reads.delete(state.found.id);
     settle(state);
     await reads.get(state.found.id)?.promise;
+    return;
   }
+  if (state.problem) await checkTermsAgain(tab);
+}
+
+/**
+ * Has main read tab `tab`'s repository's definitions from GitHub again now, after its last read of
+ * them failed. Settles once that's done.
+ */
+export async function checkTermsAgain(tab: string): Promise<void> {
+  await main().retryStore({ id: tab });
 }
 
 /** Tab `state.id`'s definitions, from what main said of them. */
