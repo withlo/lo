@@ -265,7 +265,7 @@ function methodWords(method: QueueMethod): string {
 }
 
 /**
- * The queue's settings, as the header says them after the branch: "Squash · groups of up to 5 ·
+ * The queue's settings, as the head says them after the branch: "Squash · groups of up to 5 ·
  * next merge in about 6 min". Nothing for what the account may not read, or GitHub didn't
  * estimate. The method is the queue's own: every entry merges with it, those that joined with
  * auto-merge on included.

@@ -10,7 +10,7 @@
 //
 // Each has a control where its target is drawn: a row's menu, from a right-click or its `⋯`, for
 // what changes the row, the hints in the queue's status bar for moving, opening and GitHub, the
-// branch switch in its header, and the merge panel's button for the queue.
+// branch switch in its head, and the merge panel's button for the queue.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -92,17 +92,17 @@ export default defineCommands(
       when: queue,
       menu: { on: 'row', order: 30 },
     },
-    /** Shows the queue of the next branch the header's switch lists, round the end. */
+    /** Shows the queue of the next branch the head's switch lists, round the end. */
     nextBranch: {
       label: 'Next branch',
-      control: 'the branch switch in the merge queue’s header',
+      control: 'the branch switch at the top of the merge queue',
       group: 'Merge',
       keys: ['tab'],
       when: queue,
     },
     previousBranch: {
       label: 'Previous branch',
-      control: 'the branch switch in the merge queue’s header',
+      control: 'the branch switch at the top of the merge queue',
       group: 'Merge',
       keys: ['shift+tab'],
       when: queue,
