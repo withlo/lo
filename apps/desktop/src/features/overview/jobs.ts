@@ -247,17 +247,17 @@ export type EditMade =
 
 /**
  * A term's edit being written, as the store would hold it: whether its name is one a term may have,
- * `long` past the longest, `odd` where it isn't plain text; its definition, as the blocks it draws
- * as and the terms its links name, by their keys, in order, each once, or, where it holds what a
- * definition can't, what that is (`what`, such as "bold text") and, for a link whose address is
- * wrong, why; and its other forms, each once, without the term itself, with the key each goes by.
+ * `plain` text, all of which is seen; its definition, as the blocks it draws as and the terms its
+ * links name, by their keys, in order, each once, or, where it holds what a definition can't, what
+ * that is (`what`, such as "bold text") and, for a link whose address is wrong, why; and its other
+ * forms, each once, without the term itself, with the key each goes by, and whether it's plain too.
  */
 export interface DraftRead {
-  term: 'plain' | 'long' | 'odd';
+  plain: boolean;
   definition:
     | { ok: true; blocks: OverviewBlock[]; terms: string[] }
     | { ok: false; what: string; why: string | null };
-  aliases: { name: string; key: string }[];
+  aliases: { name: string; key: string; plain: boolean }[];
 }
 
 export const contract = defineJobs('overview', {

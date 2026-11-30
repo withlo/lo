@@ -414,6 +414,19 @@ test('Add to glossary starts in its term, and Add pressed while it’s dimmed ma
   expect(dialog()?.hasAttribute('data-open')).not.toBe(true);
 });
 
+test('draws none of a definition that hides some of its text, and counts what it hides', async () => {
+  await render(() => openAdd(TAB, 'quota'));
+  act(() => changeDefinition(`Who pays.${'\u{E0100}'.repeat(32)}`));
+  await landed();
+  const preview = dialog()?.querySelector('[aria-label="Preview"]');
+  expect(preview?.textContent).toContain('Nothing to preview');
+  expect(dialog()?.textContent).toContain('38 / 400');
+  expect(notes()).toEqual(['A control or invisible character can’t be in a definition']);
+  act(() => save().click());
+  await landed();
+  expect(saves).toBe(0);
+});
+
 test('says when a new term joins, and who sees it, and nothing of it for one the glossary has', async () => {
   await render(() => openAdd(TAB, 'quota'));
   // With its term written, it starts in its definition.

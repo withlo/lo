@@ -15,6 +15,8 @@ import {
   editWaiting,
   emptyStore,
   fittedStoreText,
+  hidesDefinition,
+  hidesText,
   joinNow,
   LIMITS,
   notDefinitionText,
@@ -119,24 +121,27 @@ export function readDraft(draft: {
   const aliases = aliasesOf(draft.term, draft.aliases).map((name) => ({
     name,
     key: termKey(name),
+    plain: isPlain(name),
   }));
   return {
-    term: draftTerm(draft.term),
+    // With nothing written yet, nothing's wrong with it.
+    plain: termKey(draft.term) === '' || isPlain(draft.term),
     definition: draftDefinition(draft.definition),
     aliases,
   };
 }
 
-/** Whether `term`, the name of a term being written, is one the store may hold. */
-function draftTerm(term: string): DraftRead['term'] {
-  if (new TextEncoder().encode(term).length > LIMITS.argument) return 'long';
-  // With nothing written yet, nothing's wrong with it.
-  return termKey(term) === '' || readTerm(term).ok ? 'plain' : 'odd';
+/** Whether `name`, a term's, is one the store takes: all of it seen, and no longer than one may be. */
+function isPlain(name: string): boolean {
+  return readTerm(name).ok && !hidesText(name);
 }
+
+/** What a definition can't hold, as one that hides some of its text does. */
+const HIDDEN = { what: 'a control or invisible character', why: undefined };
 
 /** A definition being written, `text`, as the store would hold it. */
 function draftDefinition(text: string): DraftRead['definition'] {
-  const not = notDefinitionText(text);
+  const not = hidesDefinition(text) ? HIDDEN : notDefinitionText(text);
   const blocks = not === undefined ? definitionBlocks(text) : undefined;
   if (blocks === undefined) {
     return { ok: false, what: not?.what ?? 'formatting', why: not?.why ?? null };
@@ -211,6 +216,7 @@ export function makeChange(input: ChangeInput): EditMade {
   const made = changeTerm(read.store, input.key, input.change);
   switch (made.kind) {
     case 'same':
+    case 'refused':
       return made;
     case 'stale': {
       const { term } = made;

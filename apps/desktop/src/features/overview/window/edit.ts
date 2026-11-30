@@ -8,7 +8,7 @@
 // "Save mine"; failed, with why; or not known, which "Check again" settles by reading the store,
 // sending nothing.
 
-import { STORE_LIMITS } from '@lo/artifact';
+import { LIMITS, STORE_LIMITS } from '@lo/artifact';
 import { ago, land, type DialogState } from '@lo/ui';
 import { TERM_ATTRIBUTE } from '@lo/ui/overview';
 import { createStore } from 'zustand/vanilla';
@@ -304,13 +304,24 @@ export function oneParagraph(text: string): string {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+/** The most code points of what a reader counts as one character that Lo counts as one too. */
+const ONE_CHARACTER = 4;
+
+/** What `character`, as a reader counts them, counts as: one, and each code point past the most. */
+function countOf(character: string): number {
+  let points = 0;
+  for (const _ of character) points += 1;
+  return Math.max(1, points - (ONE_CHARACTER - 1));
+}
+
 /**
  * How many characters `text` is, as it's counted against {@link DEFINITION_LIMIT}: as a reader
- * counts them, an emoji or a letter with its accents as one.
+ * counts them, an emoji or a letter with its accents as one, but for marks piled on one, each of
+ * which counts, so that none of it hides behind a character.
  */
 export function charactersIn(text: string): number {
   let count = 0;
-  for (const _ of graphemes.segment(text)) count += 1;
+  for (const { segment } of graphemes.segment(text)) count += countOf(segment);
   return count;
 }
 
@@ -633,8 +644,13 @@ function openOn(tab: TermsTab, found: Editable, now: number): void {
 }
 
 /** Whether the edit as written is within the store's limits, past which it isn't read. */
-function withinLimits(open: Pick<EditOpen, 'definition' | 'aliases'>): boolean {
-  return tooLongBy(open.definition) === 0 && aliasesIn(open.aliases).length <= STORE_LIMITS.aliases;
+function withinLimits(open: TermText): boolean {
+  const forms = aliasesIn(open.aliases);
+  return (
+    tooLongBy(open.definition) === 0 &&
+    forms.length <= STORE_LIMITS.aliases &&
+    ![asName(open.term), ...forms].some(nameTooLong)
+  );
 }
 
 /**
@@ -661,7 +677,11 @@ async function readDraft(again = false): Promise<void> {
   let value: DraftRead | undefined;
   if (withinLimits(open)) {
     try {
-      value = await calls.draft({ term: open.term, definition: open.definition, aliases });
+      value = await calls.draft({
+        term: asName(open.term),
+        definition: open.definition,
+        aliases,
+      });
     } catch (error) {
       console.error('Lo couldn’t read the definition being written:', error);
     }
@@ -842,10 +862,16 @@ export function tooLongBy(text: string): number {
   let bytes = bytesOf(text);
   let cut = 0;
   for (let at = each.length - 1; at >= 0 && bytes > STORE_LIMITS.definition; at -= 1) {
-    bytes -= bytesOf(each[at] ?? '');
-    cut += 1;
+    const last = each[at] ?? '';
+    bytes -= bytesOf(last);
+    cut += countOf(last);
   }
-  return Math.max(each.length - DEFINITION_LIMIT, cut);
+  return Math.max(charactersIn(text) - DEFINITION_LIMIT, cut);
+}
+
+/** Whether `name`, a term's or another form's, is past the bytes of UTF-8 one may be. */
+function nameTooLong(name: string): boolean {
+  return bytesOf(name) > LIMITS.argument;
 }
 
 /**
@@ -903,8 +929,8 @@ export function editNotes(
   const own = keyOf(open);
   if (open.held === 'none') {
     const name = asName(open.term);
-    if (read?.term === 'long') add('term', 'Term is too long');
-    else if (read?.term === 'odd') add('term', 'Term has an invisible character');
+    if (nameTooLong(name)) add('term', 'Term is too long');
+    else if (read?.plain === false) add('term', 'Term has an invisible character');
     if (names?.held.has(own)) add('term', alreadyIn(name), 'Already in the glossary');
     else if (names?.waiting.has(own) && open.pull !== undefined) {
       add('term', `“${name}” ${joinsGlossary(open.pull).replace(/^J/, 'j')}.`, 'Already added');
@@ -920,9 +946,11 @@ export function editNotes(
         : 'Definition is too long',
     );
   }
-  if (aliasesIn(open.aliases).length > STORE_LIMITS.aliases) {
+  const forms = aliasesIn(open.aliases);
+  if (forms.length > STORE_LIMITS.aliases) {
     add('aliases', `At most ${STORE_LIMITS.aliases} other forms`);
   }
+  if (forms.some(nameTooLong)) add('aliases', 'Another form is too long');
   if (open.read === undefined) return notes;
   if (!read) {
     if (notes.length === 0) add('reading', UNCHECKED);
@@ -940,6 +968,9 @@ export function editNotes(
         add('definition', `No term matches “${key}”`);
       }
     }
+  }
+  if (read.aliases.some(({ plain }) => !plain)) {
+    add('aliases', 'Another form has an invisible character');
   }
   for (const alias of read.aliases) {
     const owner = ownerOf(alias.key);

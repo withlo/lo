@@ -604,6 +604,11 @@ function edited(result: EditResult<unknown>): Store {
   return result.store;
 }
 
+/** What an edit comes to where no one would see all of what it writes. */
+function refused(holds: string) {
+  return { kind: 'refused', message: `${holds} holds an invisible character.` };
+}
+
 describe('editing a term', () => {
   const by = { login: 'ravi-k' };
   /** An edit of Bucket, by ravi-k, at `LATER`. */
@@ -728,6 +733,59 @@ describe('editing a term', () => {
       kind: 'refused',
       message: expect.stringMatching(/another term/),
     });
+  });
+
+  test('refuses what no one would see in it, and reads a store that holds some', () => {
+    const store = read(FULL);
+    const definitions = [
+      `Who pays.${'\u{E0100}'.repeat(32)}`,
+      'Who\u034F pays.',
+      'Who pays.\uFE0F',
+      '❤\uFE0F\uFE0F',
+      '1\uFE0F',
+      'Who pays.&#xE0041;',
+      'Who\u200B pays.',
+    ];
+    for (const text of definitions) {
+      const term = { ...edit(text, []), term: 'Pail' };
+      expect(editTerm(store, 'bucket', BASE, edit(text))).toEqual(refused('The definition'));
+      expect(editTerm(store, 'pail', null, term)).toEqual(refused('The definition'));
+      expect(editWaiting(store, 9, 'pail', null, term)).toEqual(refused('The definition'));
+    }
+    for (const name of ['lease\u3164', 'le\uFE00ase', 'lease\u{E0100}']) {
+      const term = { ...edit('A hold.', []), term: name };
+      expect(editTerm(store, name, null, term)).toEqual(refused('The term'));
+      expect(editWaiting(store, 9, name, null, term)).toEqual(refused('The term'));
+      const form = edit('A hold.', [name]);
+      expect(editTerm(store, 'bucket', BASE, form)).toEqual(refused('Another form'));
+    }
+    // An emoji's own, and a keycap's.
+    const shown = 'What ❤\uFE0F costs, in 1\uFE0F\u20E3.';
+    expect(editTerm(store, 'bucket', BASE, edit(shown)).kind).toBe('edited');
+
+    const hidden = JSON.parse(FULL);
+    hidden.terms.bucket.definition = 'Who\u034F pays.';
+    hidden.waiting['#7'].lease.definition = 'Who holds\u3164 it.';
+    const odd = read(JSON.stringify(hidden));
+    expect(odd.terms.get('bucket')?.definition).toBe('Who\u034F pays.');
+    // Put right by an edit, and never by one that leaves it so.
+    const base = { definition: 'Who\u034F pays.', aliases: ['buckets'] };
+    expect(editTerm(odd, 'bucket', base, edit('Who pays.')).kind).toBe('edited');
+    expect(editTerm(odd, 'bucket', base, edit(base.definition, []))).toEqual(
+      refused('The definition'),
+    );
+    expect(
+      joinNow(
+        odd,
+        7,
+        'lease',
+        { definition: 'Who holds\u3164 it.', aliases: ['leases'] },
+        {
+          ...edit('Who holds\u3164 it.', ['leases']),
+          term: 'Lease',
+        },
+      ),
+    ).toEqual(refused('The definition'));
   });
 
   test('adds no term to a store that holds as many as it may', () => {
@@ -994,6 +1052,17 @@ describe('changing a term in Lo', () => {
         base: 'The tokens a tenant has.',
       }),
     ).toEqual({ kind: 'same' });
+  });
+
+  test('accepts no suggestion that hides some of its text, which can be dismissed', () => {
+    const store = withTerm(emptyStore(), 'bucket', definition('Tokens.'));
+    const hides = { ...offered(10, AT), definition: `Tokens.${'\u{E0100}'.repeat(3)}` };
+    const odd = suggested(store, 'bucket', hides);
+    const named = { from: 10, at: AT };
+    expect(
+      changeTerm(odd, 'bucket', { kind: 'accept', suggestion: named, base: 'Tokens.' }),
+    ).toEqual({ kind: 'refused', message: 'The suggestion holds an invisible character.' });
+    expect(changeTerm(odd, 'bucket', { kind: 'dismiss', suggestion: named }).kind).toBe('changed');
   });
 
   test('accepts a person’s suggestion as human-written', () => {

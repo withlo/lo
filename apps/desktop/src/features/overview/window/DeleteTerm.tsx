@@ -1,7 +1,7 @@
 // Delete term, in the tab feature's `tab.dialogs` slot: "Delete bucket?", what deleting it does, for
 // one of the glossary's or one that waits for a pull request, and "Delete term" (`⏎`), which says
-// "Deleting…" while main writes it, when nothing leaves it; deleted, the dialog closes and focus
-// goes back to the glossary's list, or to a row beside where the overview's row was. A term changed
+// "Deleting…" while main writes it, when nothing leaves it, and which a held or repeated key never
+// presses; deleted, the dialog closes and focus goes back to the glossary's list, or to a row beside where the overview's row was. A term changed
 // since it opened comes back over the words, who changed it and theirs as it reads, which "Delete
 // term" then deletes. A failure says why, with "Try again"; an answer lost, "Check again", which
 // only looks.
@@ -9,7 +9,7 @@
 import { Callout, Dialog, Ticks, type DialogAction, type ProblemProps } from '@lo/ui';
 import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import { DefinitionPreview } from '@lo/ui/overview';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { registry } from '../../../window/commands/registry.ts';
@@ -92,6 +92,18 @@ export function DeleteTermDialog(): ReactNode {
     const row = rowIn(tab, key);
     landing.current = row && fromRow(row, key);
   }, [tab, key]);
+  const isOpen = open !== undefined;
+  // A held `⏎`, or the key that opened it, repeats: only a key's first press acts while it's open.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const held = (event: globalThis.KeyboardEvent) => {
+      if (!event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener('keydown', held, true);
+    return () => document.removeEventListener('keydown', held, true);
+  }, [isOpen]);
   const now = useNow(open?.conflict !== undefined, 30_000);
   const unconfirmed = open?.step.kind === 'unconfirmed';
   const action: DialogAction | undefined = open && {
@@ -109,7 +121,7 @@ export function DeleteTermDialog(): ReactNode {
   const term = open ? withoutBidi(open.term) : '';
   return (
     <Dialog
-      open={open !== undefined}
+      open={isOpen}
       onOpenChange={(next) => {
         if (!next) closeDelete();
       }}

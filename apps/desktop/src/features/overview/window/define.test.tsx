@@ -46,6 +46,7 @@ beforeEach(() => {
       <ul><li id="item">A tight item</li><li><p id="loose">A loose one.</p></li></ul>
       <pre id="code">const bucket = 1;</pre>
       <div class="lo-codeblock"><div id="block">take(bucket)</div></div>
+      <p id="broken">A token<br>bucket, <em>by<br></em>tenant.</p>
     </div>`;
   article = document.querySelector<HTMLElement>('.lo-ov__article')!;
   said.text = '';
@@ -84,6 +85,11 @@ describe('what’s selected in an overview', () => {
     expect(selectedIn(article)).toEqual({ kind: 'text', text: 'tokens' });
     select([text('item'), 2], [text('item'), 7]);
     expect(selectedIn(article)).toEqual({ kind: 'text', text: 'tight' });
+    // Across a line's end, and not one past what's selected.
+    select([text('broken'), 2], [text('broken', 2), 6]);
+    expect(selectedIn(article)).toEqual({ kind: 'text', text: 'token bucket' });
+    select([text('broken', 3), 0], [text('broken', 4), 6]);
+    expect(selectedIn(article)).toEqual({ kind: 'text', text: 'by tenant' });
     // A heading's, in its button.
     const heading = article.querySelector('h2 button')!;
     select([heading.firstChild!, 0], [heading.querySelector('em')!.firstChild!, 6]);

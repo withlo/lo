@@ -10,8 +10,8 @@ import { inlineTokens, MAX_NAME } from '@lo/markdown';
 import type { Token } from 'markdown-it';
 
 import { OTHER, unreadLink } from './addresses.ts';
-import { definitionTokens, isPlainTerm, notDefinition } from './definitions.ts';
-import { quote, UNSAFE, type FindingCode, type Findings } from './findings.ts';
+import { definitionTokens, hidesDefinition, isPlainTerm, notDefinition } from './definitions.ts';
+import { quote, type FindingCode, type Findings } from './findings.ts';
 import { LIMITS, MIN_STEPS, MIN_TABS } from './limits.ts';
 import { utf8Length } from './source.ts';
 import { STORE_LIMITS } from './store.ts';
@@ -1227,13 +1227,13 @@ function isPunctuation(unit: number): boolean {
  * Why the repository's definitions can't hold `written`, a glossary item's definition as written,
  * whose tokens in the overview are `children`: too long, holding a control or invisible character,
  * holding what a definition can't, as the overview reads it or as it reads alone, or reading alone
- * other than it does in the overview. Undefined when they can, which is exactly when the store
- * would read it, and show it, as the overview does.
+ * other than it does in the overview. Undefined when they can: the store reads it then, and shows
+ * it as the overview does, all of it.
  */
 function unstorableOf(written: string, children: readonly Token[]): string | undefined {
   const length = utf8Length(written);
   if (length > STORE_LIMITS.definition) return `is ${length.toLocaleString('en-US')} bytes`;
-  if (UNSAFE.test(written)) return 'holds a control or invisible character';
+  if (hidesDefinition(written)) return 'holds a control or invisible character';
   const alone = definitionTokens(written);
   if (alone === undefined) return 'holds formatting nested too deep';
   const not = notDefinition(children) ?? notDefinition(alone);

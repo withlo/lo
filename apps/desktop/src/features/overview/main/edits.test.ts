@@ -760,6 +760,54 @@ describe('a term that waits for a pull request', () => {
     expect(raced.written.map(({ parents }) => parents.length)).toEqual([0, 0, 1]);
   });
 
+  it('wasn’t made as the first definitions, where its answer was lost and another’s are there', async () => {
+    const github = new FakeGithub();
+    const { edits } = editsWith(github);
+    const refs = 'rozed-dev/e2e/git/matching-refs/lo/terms';
+    github.answer.set('graphql MoveTerms', async () => {
+      await theirs(github, { tenant: termOf('tenant', 'Who pays.') });
+      throw new TypeError('fetch failed');
+    });
+    const failed = { kind: 'failed', cause: { kind: 'timeout' } };
+    expect(await edits.edit('rozed-bot', E2E, leaseEdit('Mine.'))).toMatchObject(failed);
+    // Nor once Check again reads it, where the ref couldn't be read at first.
+    const again = new FakeGithub();
+    const asked = editsWith(again);
+    again.answer.set('graphql MoveTerms', async () => {
+      await theirs(again, { tenant: termOf('tenant', 'Who pays.') });
+      again.answer.set(refs, () => {
+        throw new TypeError('fetch failed');
+      });
+      throw new TypeError('fetch failed');
+    });
+    const lost = await asked.edits.edit('rozed-bot', E2E, leaseEdit('Mine.'));
+    const commit = again.written.findLast(({ message }) => message.startsWith('Add'))?.sha ?? '';
+    expect(lost).toMatchObject({ kind: 'unconfirmed', commit });
+    again.answer.delete(refs);
+    expect(await asked.edits.check('rozed-bot', E2E, commit)).toMatchObject(failed);
+  });
+
+  it('says why the definitions can’t hold it, of its own pull request', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    const long = await edits.edit('rozed-bot', E2E, leaseEdit('x'.repeat(2_049)));
+    expect(long).toMatchObject({ kind: 'invalid', message: expect.stringContaining('["#264"]') });
+    expect(github.written).toEqual([]);
+  });
+
+  it('writes nothing that hides some of its text', async () => {
+    const { github } = githubWithFirst();
+    const { edits } = editsWith(github);
+    const hides = `Who pays.${'\u{E0100}'.repeat(32)}`;
+    for (const edit of [bucketEdit(hides), leaseEdit(hides)]) {
+      expect(await edits.edit('rozed-bot', E2E, edit)).toEqual({
+        kind: 'invalid',
+        message: 'The definition holds an invisible character.',
+      });
+    }
+    expect(github.written).toEqual([]);
+  });
+
   it('is written for no pull request that merged or closed, before each attempt', async () => {
     for (const [state, why] of [
       ['MERGED', 'merged'],

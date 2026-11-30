@@ -358,8 +358,10 @@ rules: one paragraph of at most 2,048 bytes, with no control or invisible charac
 text, inline code, links into the code and links to terms, as Markdown reads it on its own. A
 reference-style link, `[label][ref]`, `[label][]` or `[label]`, is refused, since no reference is
 defined there, and so are a mention, `@octocat`, and a reference to an issue or a pull request,
-`#123`, since GitHub makes links of them: write them as inline code to keep them as text. A marked
-definition that breaks these rules fails the checker, and Lo shows the overview all the same.
+`#123`, since GitHub makes links of them: write them as inline code to keep them as text. An
+invisible character is one that shows nothing by itself, such as a zero-width space, a Hangul filler
+or a variation selector other than an emoji's, or an entity for one. A marked definition that breaks
+these rules fails the checker, and Lo shows the overview all the same.
 
 ## The repository's definitions
 

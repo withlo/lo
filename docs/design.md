@@ -657,8 +657,10 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or
-  those that wait with it, already have by any name. One that waits is edited, deleted or made to
-  join now from its row, until the PR merges or closes.
+  those that wait with it, already have by any name. Nor does it write, or accept as a suggestion,
+  text that no one would see all of: a name, another form or a definition that holds an invisible
+  character. Marks piled on one character count toward a definition's length. One that waits is
+  edited, deleted or made to join now from its row, until the PR merges or closes.
 - **Suggestions.** A term the overview marks changed shows the overview's definition, tagged
   "Suggestion", over the repo's. So does one that waits for the PR, once the repo has it with
   another definition. On an open PR it's while the two differ; on a merged one, while the repo's

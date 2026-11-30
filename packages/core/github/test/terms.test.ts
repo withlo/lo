@@ -44,6 +44,14 @@ function madeBy(setup: unknown): Record<'repositoryId' | 'made' | 'edited' | 'ot
   };
 }
 
+/** A client GitHub answers with 404, saying `message`. */
+function answering(message: string): GithubClient {
+  return new GithubClient({
+    fetch: () => Promise.resolve(Response.json({ message, status: '404' }, { status: 404 })),
+    token: new Token('gho_FAKE'),
+  });
+}
+
 /** GitHub's REST API refusing a request with `status`, saying `message`. */
 function api(status: number, message: string): GithubError {
   return new GithubError({ kind: 'api', status, message, errors: [] });
@@ -124,6 +132,15 @@ test('writes, moves and compares as GitHub answered rozed-bot', async () => {
     `GET /repos/rozed-dev/e2e/compare/${edited}...${made}`,
     `GET /repos/rozed-dev/e2e/compare/${other}...${edited}`,
   ]);
+});
+
+test('holds no commit that has none in common with it, as two people’s first definitions do', async () => {
+  const [first, theirs] = ['a'.repeat(40), 'b'.repeat(40)];
+  // What GitHub answered of withlo/lo's main and an overview's commit, on November 30, 2026.
+  const unrelated = answering(`No common ancestor between ${first} and ${theirs}.`);
+  expect(await holds(unrelated, E2E, theirs, first)).toBe(false);
+  // Any other 404 says nothing of it: one for a repository the account can't see.
+  await expect(holds(answering('Not Found'), E2E, theirs, first)).rejects.toThrow('Not Found');
 });
 
 test('says whether a pull request is open, merged or closed, as GitHub answered rozed-bot', async () => {

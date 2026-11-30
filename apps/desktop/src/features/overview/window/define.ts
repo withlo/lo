@@ -52,12 +52,22 @@ function isText(node: Node): node is Text {
   return node.nodeType === Node.TEXT_NODE;
 }
 
-/** The words of `paragraph` that `range` holds, as they read, its footnotes' numbers left out. */
+/**
+ * The words of `paragraph` that `range` holds, as they read, its footnotes' numbers left out, and
+ * each line break in it a space.
+ */
 function wordsIn(range: Range, paragraph: Element): string {
-  const walker = paragraph.ownerDocument.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  const walker = paragraph.ownerDocument.createTreeWalker(
+    paragraph,
+    NodeFilter.SHOW_TEXT + NodeFilter.SHOW_ELEMENT,
+  );
   let words = '';
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!isText(node) || !range.intersectsNode(node)) continue;
+    if (!range.intersectsNode(node)) continue;
+    if (!isText(node)) {
+      if (node.nodeName === 'BR') words += ' ';
+      continue;
+    }
     const part = partIn(range, node);
     // Where all that's selected is in it, as a heading's name in its button is, it's words.
     const set = node.parentElement?.closest(NO_WORDS);

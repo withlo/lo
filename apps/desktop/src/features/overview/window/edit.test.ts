@@ -20,6 +20,7 @@ import {
   changeName,
   changeRefusal,
   changeWhen,
+  charactersIn,
   checkEdit,
   closeEdit,
   discardDraft,
@@ -117,10 +118,16 @@ function given(state: Partial<StoreState> = {}): void {
   });
 }
 
-/** The tab's pull request as the window has it: only who it acts as is read. */
-const said = vi.hoisted((): { pull: { header: { state: PullState } } | undefined } => ({
-  pull: undefined,
-}));
+/**
+ * The tab's pull request as the window has it: only who it acts as is read; and how its overview
+ * defines `limiter`.
+ */
+const said = vi.hoisted(
+  (): { pull: { header: { state: PullState } } | undefined; limiter: string } => ({
+    pull: undefined,
+    limiter: '',
+  }),
+);
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => said.pull,
@@ -135,7 +142,7 @@ vi.mock('./hooks.ts', () => ({
         name: 'limiter',
         key: 'limiter',
         line: 9,
-        definition: 'What holds a [request](term:lease).',
+        definition: said.limiter,
       },
     ];
     return definitionsOf(glossary, entries, terms.get(tab.id), {
@@ -204,6 +211,7 @@ let undo: () => void;
 beforeEach(() => {
   sent = [];
   sentAs = [];
+  said.limiter = 'What holds a [request](term:lease).';
   answers = [];
   checked = [];
   forgetDrafts();
@@ -715,6 +723,66 @@ describe('Add to glossary', () => {
     await saveEdit();
     expect(sent).toEqual([]);
     expect(open().tried).toBe(true);
+  });
+
+  it('adds nothing an overview hides in a definition or a name', async () => {
+    const hidden = ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\uFE00', '&#xE0041;', '\u200B'];
+    for (const each of hidden) {
+      said.limiter = `Who pays.${each}`;
+      openEdit(TAB, 'limiter');
+      await saveEdit();
+      expect(notes()).toEqual([
+        ofDefinition('A control or invisible character can’t be in a definition'),
+      ]);
+      // Nothing drawn that isn't all of it.
+      expect(open().read?.value?.definition.ok).toBe(false);
+    }
+    said.limiter = 'Who pays ❤\uFE0F.';
+    openEdit(TAB, 'limiter');
+    await settle();
+    expect(saveOff(open(), notes())).toBeUndefined();
+    for (const name of ['lease\u3164', 'lea\uFE0Fse', 'lease\u{E0100}']) {
+      openAdd(TAB, name);
+      changeDefinition('D.');
+      await saveEdit();
+      expect(notes()).toEqual([{ about: 'term', text: 'Term has an invisible character' }]);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it('counts what’s piled on a character, so that none of a definition hides behind one', () => {
+    expect(charactersIn('Who pays.')).toBe(9);
+    expect(charactersIn('é👍🏽🇫🇷1\uFE0F\u20E3क्ष')).toBe(5);
+    expect(charactersIn(`e${'\u0334'.repeat(400)}`)).toBe(398);
+    expect(charactersIn(`Who pays.${'\u{E0100}'.repeat(32)}`)).toBe(38);
+    openEdit(TAB, 'bucket');
+    changeDefinition(`e${'\u0334'.repeat(410)}`);
+    expect(saveOff(open(), notes())).toBe('Definition is over 400 characters');
+  });
+
+  it('takes no name or form past a term’s length, and says so without reading it', async () => {
+    const long = 'x'.repeat(2_000);
+    openAdd(TAB, long);
+    changeDefinition('D.');
+    await settle();
+    expect(open().read).toEqual({ for: expect.any(String), value: undefined });
+    expect(notes()).toEqual([{ about: 'term', text: 'Term is too long' }]);
+    // Within its 1,024 bytes of UTF-8, and past them.
+    changeName('é'.repeat(512));
+    await settle();
+    expect(notes()).toEqual([]);
+    changeName('é'.repeat(513));
+    await settle();
+    expect(notes()).toEqual([{ about: 'term', text: 'Term is too long' }]);
+    changeName('quota');
+    changeAliases(`pail, ${long}`);
+    await settle();
+    expect(notes()).toEqual([ofAliases('Another form is too long')]);
+    changeAliases('pail, buc\u200Bket');
+    await settle();
+    expect(notes()).toEqual([ofAliases('Another form has an invisible character')]);
+    await saveEdit();
+    expect(sent).toEqual([]);
   });
 
   it('opens Edit term on a name that’s a term already, the glossary’s or one that waits', () => {

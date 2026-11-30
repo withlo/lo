@@ -157,7 +157,7 @@ beforeEach(() => {
       return answers.shift() ?? { kind: 'saved' };
     },
     draft: async ({ definition }) => ({
-      term: 'plain',
+      plain: true,
       definition: { ok: true, blocks: [], terms: [definition] },
       aliases: [],
     }),

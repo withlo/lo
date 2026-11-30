@@ -324,17 +324,27 @@ function draft(definition: string, aliases: string[] = []) {
 
 /** What a term named `name` reads as. */
 function nameRead(name: string) {
-  return readDraft({ term: name, definition: 'D.', aliases: [] }).term;
+  return readDraft({ term: name, definition: 'D.', aliases: [] }).plain;
 }
 
 describe('overview.draft', () => {
   it('says whether a name is one a term may have', () => {
     for (const name of ['', ' ', 'bucket', 'React.createContext', 'C#', 'token bucket']) {
-      expect(nameRead(name)).toBe('plain');
+      expect(nameRead(name)).toBe(true);
     }
-    expect(nameRead('buck\u200bet')).toBe('odd');
-    expect(nameRead('a\u202eb')).toBe('odd');
-    expect(nameRead('é'.repeat(600))).toBe('long');
+    const hidden = ['buck\u200bet', 'a\u202eb', 'lease\u3164', 'le\uFE0Fase', 'lease\u{E0100}'];
+    for (const name of [...hidden, 'é'.repeat(600)]) {
+      expect(nameRead(name)).toBe(false);
+      expect(draft('D.', [name]).aliases).toMatchObject([{ plain: false }]);
+    }
+  });
+
+  it('says a definition that hides some of its text can’t be in the glossary', () => {
+    const no = { ok: false, what: 'a control or invisible character', why: null };
+    for (const hidden of ['\u{E0100}'.repeat(32), '\u034F', '\u3164', '\uFE00', '&#xE0041;']) {
+      expect(draft(`Who pays.${hidden}`).definition).toEqual(no);
+    }
+    expect(draft('Who pays ❤\uFE0F.').definition).toMatchObject({ ok: true });
   });
 
   it('draws a definition as the store holds it, with the terms it links to, each once', () => {
@@ -399,8 +409,8 @@ describe('overview.draft', () => {
     expect(
       draft('Tokens.', [' Token  Bucket ', 'buckets', '', 'Bucket', 'BUCKETS']).aliases,
     ).toEqual([
-      { name: 'Token  Bucket', key: 'token bucket' },
-      { name: 'buckets', key: 'buckets' },
+      { name: 'Token  Bucket', key: 'token bucket', plain: true },
+      { name: 'buckets', key: 'buckets', plain: true },
     ]);
   });
 

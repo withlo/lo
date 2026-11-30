@@ -617,6 +617,16 @@ describe('what folding leaves as it was', () => {
     expect(repos.ref(base, 'refs/lo/terms')).toBe(before);
   });
 
+  test('a definition that hides some of its text from whoever would accept it, which it says', async () => {
+    const { overview, run, store, setStore } = setUp();
+    setStore(storeJson(STORED_TOKEN));
+    overview(`- **token** (changed): What a request spends.${'\u{E0100}'.repeat(32)}`);
+    expect(await run()).toContain(
+      'warning: "token" is marked (changed), and its definition holds a control or invisible character, so it isn\'t suggested.',
+    );
+    expect(suggestions(store())).toEqual({});
+  });
+
   test('a store Lo can’t read: nothing changes in it', async () => {
     for (const text of ['{ "format": 1, "terms": ', '{ "format": 2, "terms": {} }']) {
       const { base, overview, run, setStore } = setUp();

@@ -209,18 +209,22 @@ export class FakeGithub {
     return this.asked.map(({ path }) => path);
   }
 
-  /** Whether `ancestor` is `commit` or a commit it comes after. */
-  descends(commit: string, ancestor: string): boolean {
+  /** `commit` and the commits it comes after. */
+  #history(commit: string): Set<string> {
     const seen = new Set<string>();
     const left = [commit];
     while (left.length > 0) {
       const each = left.pop() ?? '';
-      if (each === ancestor) return true;
       if (seen.has(each)) continue;
       seen.add(each);
       left.push(...(this.commits.get(each)?.parents ?? []));
     }
-    return false;
+    return seen;
+  }
+
+  /** Whether `ancestor` is `commit` or a commit it comes after. */
+  descends(commit: string, ancestor: string): boolean {
+    return this.#history(commit).has(ancestor);
   }
 
   /** The commit `ref` holds in `repository`, if it holds one. */
@@ -249,6 +253,12 @@ export class FakeGithub {
     );
     if (compared) {
       const [, , base = '', head = ''] = compared;
+      // As GitHub answers two with no commit in common, as two first definitions are.
+      const before = this.#history(head);
+      if (![...this.#history(base)].some((each) => before.has(each))) {
+        const message = `No common ancestor between ${base} and ${head}.`;
+        return Response.json({ message, status: '404' }, { status: 404 });
+      }
       const status =
         base === head
           ? 'identical'

@@ -6,6 +6,8 @@
  * back. Nothing changes a store in place.
  */
 
+import { hidesDefinition } from './definitions.ts';
+import { hidesText } from './findings.ts';
 import { utf8Length } from './source.ts';
 import {
   parseStore,
@@ -303,8 +305,8 @@ export type EditBase = { definition: string; aliases: readonly string[] } | null
  * What an edit of a term came to: `edited`, the store with it; `same`, where the store holds it
  * already, so nothing changes; `changed`, where the term isn't as the edit started from it (another
  * definition, other forms, or deleted, `undefined`, or there again), with what it is now; or
- * `refused`, where the store can't hold it, in a sentence: a form that names another term, too
- * many, or a definition its rules refuse.
+ * `refused`, where the store can't hold it, in a sentence: what no one would see in it, a form that
+ * names another term, too many, or a definition its rules refuse.
  */
 export type EditResult<T = StoreTerm> =
   | { kind: 'edited'; store: Store }
@@ -335,7 +337,9 @@ export function editTerm(store: Store, key: string, base: EditBase, edit: TermEd
   if (base === null ? current !== undefined : !current || !isAsBase(current, base)) {
     return { kind: 'changed', term: current };
   }
-  const refusal = editRefusal(store, key, edit.term, aliases, current === undefined);
+  const refusal =
+    hiddenRefusal(current ? undefined : edit.term, text, aliases) ??
+    editRefusal(store, key, edit.term, aliases, current === undefined);
   if (refusal !== undefined) return { kind: 'refused', message: refusal };
   const given: StoreDefinition = {
     definition: text,
@@ -388,7 +392,9 @@ export function editWaiting(
     if (own) return { kind: 'changed', term: { in: 'store', term: own } };
     if (base !== null) return { kind: 'changed', term: undefined };
   }
-  const refusal = waitingRefusal(store, held, key, edit.term, aliases);
+  const refusal =
+    hiddenRefusal(current ? undefined : edit.term, text, aliases) ??
+    waitingRefusal(store, held, key, edit.term, aliases);
   if (refusal !== undefined) return { kind: 'refused', message: refusal };
   // An edit of the other forms alone leaves the definition as it is, and whose it is.
   const kept = current && sameDefinition(current.definition, text) ? current : undefined;
@@ -401,7 +407,7 @@ export function editWaiting(
     by: kept?.by ?? edit.by,
     at: kept?.at ?? edit.at,
   };
-  const refused = waitingTermRefusal(next);
+  const refused = waitingTermRefusal(pr, next);
   if (refused !== undefined) return { kind: 'refused', message: refused };
   return { kind: 'edited', store: withWaiting(store, pr, new Map(held).set(key, next)) };
 }
@@ -455,11 +461,31 @@ export function termRefusal(term: StoreTerm): string | undefined {
   return read.ok ? undefined : read.problem.message;
 }
 
-/** As {@link termRefusal}, of a term that waits. */
-function waitingTermRefusal(term: WaitingTerm): string | undefined {
-  const alone: Store = { ...emptyStore(), waiting: new Map([[1, new Map([[term.key, term]])]]) };
+/** As {@link termRefusal}, of a term that waits for pull request `pr`. */
+function waitingTermRefusal(pr: number, term: WaitingTerm): string | undefined {
+  const alone: Store = { ...emptyStore(), waiting: new Map([[pr, new Map([[term.key, term]])]]) };
   const read = parseStore(storeText(alone));
   return read.ok ? undefined : read.problem.message;
+}
+
+/**
+ * Why nothing written in Lo is put in the store, in a sentence, where no one would see all of it
+ * ({@link hidesText}): a new term's name (`term`), a definition or its other forms.
+ */
+function hiddenRefusal(
+  term: string | undefined,
+  definition: string,
+  aliases: readonly string[],
+): string | undefined {
+  const at =
+    term !== undefined && hidesText(term)
+      ? 'The term'
+      : hidesDefinition(definition)
+        ? 'The definition'
+        : aliases.some(hidesText)
+          ? 'Another form'
+          : undefined;
+  return at && `${at} holds an invisible character.`;
 }
 
 /**

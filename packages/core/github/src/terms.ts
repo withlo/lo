@@ -243,7 +243,8 @@ const RULE = /\brules?\b|\bruleset/i;
 
 /**
  * Whether `head`, a commit in `repo`, is `base` or comes after it, as GitHub compares them: the
- * commit a ref holds now, and the one Lo moved it to, whose answer was lost.
+ * commit a ref holds now, and the one Lo moved it to, whose answer was lost. Two with no commit in
+ * common, as two people's first definitions are, GitHub won't compare.
  */
 export async function holds(
   client: GithubClient,
@@ -252,8 +253,23 @@ export async function holds(
   base: string,
 ): Promise<boolean> {
   const path = `/repos/${repo.owner}/${repo.name}/compare/${objectId(base)}...${objectId(head)}?per_page=1`;
-  const status = await client.get(path, (json) => new Fields(json, 'comparison').text('status'));
+  let status: string;
+  try {
+    status = await client.get(path, (json) => new Fields(json, 'comparison').text('status'));
+  } catch (error) {
+    if (isUnrelated(error)) return false;
+    throw error;
+  }
   return status === 'identical' || status === 'ahead';
+}
+
+/** Whether GitHub answered that two commits have none in common, as it says in a 404 of its own. */
+function isUnrelated(error: unknown): boolean {
+  return (
+    error instanceof GithubError &&
+    error.detail.kind === 'notFound' &&
+    error.detail.message.startsWith('No common ancestor')
+  );
 }
 
 /** `sha`, if it's an object's ID as GitHub writes one: 40 hex digits, or 64. */

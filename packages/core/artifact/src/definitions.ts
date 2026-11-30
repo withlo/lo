@@ -8,7 +8,7 @@
 import { ANY_REFERENCE, inlineTokens, type Inline } from '@lo/markdown';
 import type { Token } from 'markdown-it';
 
-import { UNSAFE } from './findings.ts';
+import { hidesText, UNSAFE } from './findings.ts';
 import { LIMITS } from './limits.ts';
 import { CODE, readCode, readTerm, TERM } from './targets.ts';
 import type { Overview, OverviewBlock } from './tree.ts';
@@ -99,6 +99,15 @@ export function notDefinitionText(text: string): { what: string; why?: string } 
   if (UNSAFE.test(text)) return { what: 'a control or invisible character' };
   const tokens = definitionTokens(text);
   return tokens === undefined ? { what: 'formatting nested too deep' } : notDefinition(tokens);
+}
+
+/**
+ * Whether `text`, a definition, hides some of its text from whoever reads it ({@link hidesText}), as
+ * it's written, or as it reads, where an entity such as `&#xAD;` is the character it names.
+ */
+export function hidesDefinition(text: string): boolean {
+  if (hidesText(text)) return true;
+  return definitionTokens(text)?.some(({ content }) => hidesText(content)) ?? false;
 }
 
 /**
