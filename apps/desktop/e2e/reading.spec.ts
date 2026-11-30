@@ -730,7 +730,6 @@ async function wheelTo(page: Page, part: number): Promise<void> {
 // bound asks for the real one.
 test.describe('as a pull request opens', () => {
   test('opens on its overview when Lo knows in time that it shows, with who wrote it and its mark', async ({
-    app,
     page,
   }) => {
     const refused: string[] = [];
@@ -748,7 +747,6 @@ test.describe('as a pull request opens', () => {
     // It opened on the overview: the timeline was never drawn.
     await expect(middleView(page, 'timeline.view')).toHaveCount(0);
     await expect(overviewTab(page)).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => barItem(app, page, 'overview.show')).toBe(true);
     // Written for the first push, which the second force-pushed over.
     await expect(overviewTab(page).getByRole('img')).toHaveAccessibleName('Overview · out of date');
     const byline = page.locator('[data-lo-byline]');

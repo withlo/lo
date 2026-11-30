@@ -93,11 +93,14 @@ export function useOpening(tab: string, known: Known, shown: boolean): boolean {
   // Chosen just now: the timeline takes the view's place.
   const hands = here && opened.on === undefined && decided === 'timeline' && shown && !opened.chose;
 
-  // The overview leaves the screen while the tab waits only when the reader shows another view.
+  // The overview leaves the screen while the tab waits only when the reader shows another view, and
+  // is back only when they show it.
   useLayoutEffect(() => {
     const current = openings.get(tab);
-    if (here && !shown && current.on === undefined && !current.chose) {
-      openings.set(tab, { ...current, chose: true });
+    if (!here || current.on !== undefined) return;
+    if (!shown && !current.chose) openings.set(tab, { ...current, chose: true });
+    if (shown && current.chose && !current.picked) {
+      openings.set(tab, { ...current, picked: true });
     }
   }, [tab, here, shown]);
 

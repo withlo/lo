@@ -33,7 +33,7 @@ import { copyPrompt as copyPromptOf } from './copy.ts';
 import { standingOf } from './facts.ts';
 import { revealBlock, setOpener } from './follow.ts';
 import { OverviewMark } from './Mark.tsx';
-import { choosing, openings } from './opening.ts';
+import { choosing, openings, overviewPlace } from './opening.ts';
 import { OverviewView } from './Overview.tsx';
 import { folds, isCollapsed, openShown } from './sections.ts';
 import { blockInOverview, blockKey } from './shared.ts';
@@ -553,7 +553,7 @@ describe('as the tab opens', () => {
     act(() => {
       vi.advanceTimersByTime(HOLD_LIMIT);
     });
-    expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', chose: true });
+    expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', chose: true, picked: true });
     expect(showInstead).not.toHaveBeenCalled();
     expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
   });
@@ -573,6 +573,9 @@ describe('as the tab opens', () => {
     });
     expect(showInstead).not.toHaveBeenCalled();
     expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
+    // Nothing came in time, and it's where the reader was: history's place there is still it.
+    expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', picked: true });
+    expect(overviewPlace(openings.get(tab.id))).toBe('overview');
   });
 
   it('waits for an overview it reads as its skeleton, saying what it reads to a screen reader', async () => {

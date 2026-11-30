@@ -36,6 +36,8 @@ export function openingOf(known: Known, waited: number): Opening {
  *   one that comes later is offered;
  * - `seen`: the overview has been on screen since it showed, so it's no longer offered;
  * - `chose`: the reader picked a middle view while it waited, so it stays where they are;
+ * - `picked`: the one they picked, then or after another, was the overview, so it's a place they've
+ *   been, whether or not there's one to show;
  * - `handing`: it's handing its middle to the timeline, and the overview's view is still on screen.
  */
 export interface Opened {
@@ -43,6 +45,7 @@ export interface Opened {
   readonly on: Exclude<Opening, 'waiting'> | undefined;
   readonly seen: boolean;
   readonly chose: boolean;
+  readonly picked: boolean;
   readonly handing: boolean;
 }
 
@@ -51,6 +54,7 @@ export const openings = tabState<Opened>(() => ({
   on: undefined,
   seen: false,
   chose: false,
+  picked: false,
   handing: false,
 }));
 
@@ -62,17 +66,17 @@ export const choosing: Choosing = {
     return !chose && (on === undefined || handing) && runOf(tab) === undefined;
   },
   subscribe: openings.subscribe,
-  stay: (tab) => openings.update(tab, (was) => ({ ...was, chose: true })),
+  stay: (tab) => openings.update(tab, (was) => ({ ...was, chose: true, picked: true })),
 };
 
 /**
  * Where history's place at the overview itself, at no block, goes in a tab that opened as `opened`:
  * the overview; or the timeline, where the tab went there and has never shown its overview, as
- * when the place was left while the tab still chose. It goes to the view the tab went to, not to one
- * it never did.
+ * when the place was left while the tab still chose, and the reader didn't pick it then. It goes to
+ * the view the tab went to, not to one it never did.
  */
 export function overviewPlace(opened: Opened): 'overview' | 'timeline' {
-  return opened.on === 'timeline' && !opened.seen ? 'timeline' : 'overview';
+  return opened.on === 'timeline' && !opened.seen && !opened.picked ? 'timeline' : 'overview';
 }
 
 /**
