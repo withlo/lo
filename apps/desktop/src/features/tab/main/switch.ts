@@ -17,7 +17,13 @@ export const CHECKED_FOR = 60_000;
 /** The parts of GitHub a switch uses. */
 export type SwitchGithub = Pick<
   GithubAccess,
-  'accounts' | 'poller' | 'repoAs' | 'rememberAccountForRepo' | 'sends' | 'onChange'
+  | 'accounts'
+  | 'poller'
+  | 'repoAs'
+  | 'rememberedForRepo'
+  | 'rememberAccountForRepo'
+  | 'sends'
+  | 'onChange'
 >;
 
 /** The tabs, as a switch changes them. */
@@ -26,7 +32,10 @@ export interface SwitchTabs {
   subject(id: string): TabSubject | undefined;
   /** Every name tab `id`'s repository is known by among the open tabs, and by `also`. */
   names(id: string, also?: readonly RepoRef[]): RepoRef[];
-  /** Has every tab of the repository known by `names` act as `poller`'s account, at once. */
+  /**
+   * Has every tab of the repository known by `names` act as `poller`'s account, at once. Throws, and
+   * changes none of them, where they can't be written.
+   */
   actAs(poller: Poller, names: readonly RepoRef[]): void;
 }
 
@@ -108,7 +117,8 @@ export class Switcher {
 
   /**
    * Switches tab `id`'s repository to `login`, once GitHub says it can see it, unless something is
-   * on its way there: it's remembered, and then each of its tabs acts as it.
+   * on its way there: it's remembered, and then each of its tabs acts as it. Where they can't, none
+   * does, and what was remembered before is again.
    */
   async switch(id: string, login: string): Promise<Switched> {
     const { github, tabs } = this.#options;
@@ -143,9 +153,15 @@ export class Switcher {
     if (begun !== undefined) return { kind: 'sending', login: begun };
     const resume = github.sends.pause(names);
     try {
+      const before = await github.rememberedForRepo(repo);
       await github.rememberAccountForRepo(repo, as);
-      // A tab opened meanwhile may know it by another name.
-      tabs.actAs(poller, tabs.names(id, names));
+      try {
+        // A tab opened meanwhile may know it by another name.
+        tabs.actAs(poller, tabs.names(id, names));
+      } catch (error) {
+        await this.#putBack(repo, before);
+        throw error;
+      }
     } finally {
       resume();
     }
@@ -163,6 +179,16 @@ export class Switcher {
     for (const stop of this.#stop.splice(0)) stop();
     this.#following?.stop();
     this.#following = undefined;
+  }
+
+  /** Remembers `login` for `repo` again, or nobody, as before a switch its tabs couldn't make. */
+  async #putBack(repo: RepoRef, login: string | undefined): Promise<void> {
+    try {
+      await this.#options.github.rememberAccountForRepo(repo, login);
+    } catch (error) {
+      // Why its tabs couldn't is what's said.
+      this.#options.log(`remembering ${repo.toString()}’s account as before: ${String(error)}`);
+    }
   }
 
   /** Asks GitHub whether `login` can see `repo`, unless it's being asked, or was lately. */

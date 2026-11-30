@@ -57,6 +57,11 @@ describe('AccountTable', () => {
     expect(await rows.repoAccount('acme', 'app')).toBeUndefined();
     expect(await rows.ownerAccount('acme')).toBe('a');
 
+    await rows.setRepoAccount('Acme', 'SECRET', undefined);
+    expect(await rows.repoAccount('acme', 'secret')).toBeUndefined();
+    expect(await rows.ownerAccount('acme')).toBe('a');
+
+    await rows.setRepoAccount('acme', 'secret', 'b');
     await rows.delete('b');
     expect(await rows.repoAccount('acme', 'secret')).toBeUndefined();
     expect(await rows.ownerAccount('acme')).toBe('a');

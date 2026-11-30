@@ -27,6 +27,7 @@ import {
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { runFromBar } from '../../../window/commands/bar.ts';
+import { IpcError } from '../../../ipc/contract.ts';
 import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
@@ -82,6 +83,8 @@ import {
   restore,
   restoreBlock,
   SAVE_AFTER,
+  SAVE_AGAIN,
+  saveAll,
   send,
   sendingNow,
   showKeptDrafts,
@@ -709,6 +712,20 @@ function saved(): unknown[] {
     .map((entries) => ['as', 'text'].map((name) => entries.find(([key]) => key === name)?.[1]));
 }
 
+/** Main refuses to save drafts, as while its database can't be written, or takes them again. */
+function refusing(is: boolean): void {
+  answers['comments.draft'] = () => {
+    if (is) throw new IpcError('failed', 'The database is locked.');
+  };
+}
+
+/** The view's repo is switched back to rozed-bot, whose drafts main has as `drafts`. */
+function switchedBack(drafts: DraftRow[]): void {
+  leaveBoxes(VIEW);
+  said.pull = pull();
+  takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
+}
+
 describe('a switch of the repo’s account', () => {
   const ELLE = { acting: { kind: 'account', login: 'elle-kzn' } } as const;
 
@@ -758,6 +775,138 @@ describe('a switch of the repo’s account', () => {
     });
     expect(drawn[1]!.composer.text).toBe('Mine');
     expect(boxIn(drawn[1]!).login).toBe('rozed-bot');
+  });
+
+  test.each([
+    ['as the switch came', false],
+    ['before it, and as it came', true],
+  ])(
+    'keeps what main refused to save %s, for its box as its account is back',
+    async (_, before) => {
+      vi.useFakeTimers();
+      const logged = vi.spyOn(console, 'error').mockReturnValue();
+      const { drawn } = fakeDiff();
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+      drawn[0]!.on.change('Mine');
+      await vi.advanceTimersByTimeAsync(SAVE_AFTER);
+      refusing(true);
+      drawn[0]!.on.change('Mine, and what I typed since');
+      if (before) await vi.advanceTimersByTimeAsync(SAVE_AFTER);
+      switched();
+      takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(logged).toHaveBeenCalledTimes(before ? 2 : 1);
+      logged.mockRestore();
+      // A box of the other's there has none of it.
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+      expect(drawn[1]!.composer.text).toBe('');
+      drawn[1]!.on.close(false);
+      refusing(false);
+      switchedBack([row(onLines(null, 5), 'Mine')]);
+      expect(drawn[2]).toMatchObject({
+        at: { file: 'f0', side: 'new', line: 5 },
+        options: { focus: false },
+      });
+      expect(drawn[2]!.composer.text).toBe('Mine, and what I typed since');
+      expect(boxIn(drawn[2]!).login).toBe('rozed-bot');
+      await vi.advanceTimersByTimeAsync(SAVE_AFTER);
+      expect(saved().at(-1)).toEqual(['rozed-bot', 'Mine, and what I typed since']);
+      // Its box has it: nothing else asks main to save it.
+      const made = saved().length;
+      await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+      expect(saved()).toHaveLength(made);
+    },
+  );
+
+  test('saves as it closes a box what main refused to while it was open', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    vi.useFakeTimers();
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    refusing(true);
+    drawn[0]!.on.change('Mine');
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER);
+    refusing(false);
+    bridge.calls.length = 0;
+    switched();
+    expect(saved()).toEqual([['rozed-bot', 'Mine']]);
+    // Main has it: it isn't asked again.
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toHaveLength(1);
+    logged.mockRestore();
+  });
+
+  test('asks main again to save what it refused, as the account that wrote it, until it does', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    vi.useFakeTimers();
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    refusing(true);
+    drawn[0]!.on.change('Mine');
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toEqual([
+      ['rozed-bot', 'Mine'],
+      ['rozed-bot', 'Mine'],
+    ]);
+    // As the window goes, too.
+    saveAll();
+    expect(saved()).toHaveLength(3);
+    refusing(false);
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toHaveLength(4);
+    // What main has is what comes back.
+    switchedBack([row(onLines(null, 5), 'Mine')]);
+    expect(drawn.at(-1)!.composer.text).toBe('Mine');
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  test('puts what main refused to save in the timeline’s own box, drawn before main’s drafts came', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    vi.useFakeTimers();
+    const place = { kind: 'conversation' } as const;
+    const box = timelineBox(VIEW, place)!;
+    refusing(true);
+    box.rewrite('Mine');
+    switched();
+    takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    leaveBoxes(VIEW);
+    said.pull = pull();
+    const back = timelineBox(VIEW, place)!;
+    refusing(false);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
+    expect(timelineBox(VIEW, place)).toBe(back);
+    expect(back.state.text).toBe('Mine');
+    logged.mockRestore();
+  });
+
+  test('saves nothing of a comment GitHub took since main refused to save it', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    vi.useFakeTimers();
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    refusing(true);
+    drawn[0]!.on.change('Mine');
+    await vi.advanceTimersByTimeAsync(SAVE_AFTER);
+    answers['comments.send'] = () => ({
+      kind: 'sent',
+      pending: false,
+      joined: false,
+      thread: 'T_1',
+      landedOn: null,
+    });
+    await send(boxIn(drawn[0]!), 'now');
+    expect(boxIn(drawn[0]!).state.landing).toBe(true);
+    bridge.calls.length = 0;
+    switched();
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toEqual([]);
+    logged.mockRestore();
   });
 
   test('takes the new account’s drafts main said before the switch, and never the old one’s after it', () => {

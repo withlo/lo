@@ -185,7 +185,7 @@ export class Github implements GithubAccess {
     await (await this.#loaded).rememberAccountForOwner(owner, login);
   }
 
-  async rememberAccountForRepo(repo: RepoRef, login: string): Promise<void> {
+  async rememberAccountForRepo(repo: RepoRef, login: string | undefined): Promise<void> {
     await (await this.#loaded).rememberAccountForRepo(repo, login);
   }
 
