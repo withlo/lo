@@ -106,7 +106,7 @@ describe("a stack's layers' overviews", () => {
 });
 
 describe("a layer's description", () => {
-  it('is its first line with words, read again with its ETag', async () => {
+  it('is its first line with words, past its headings, read again with its ETag', async () => {
     const github = new FakeGithub();
     const etag = 'W/"three"';
     const bodies: Record<string, string | null> = {
@@ -118,11 +118,7 @@ describe("a layer's description", () => {
       github.answer.set(path, () => Response.json({ number: 3, body }, { headers: { etag } }));
     }
     const { reads } = readsOf(github);
-    expect(await reads.lines(ACTING, REPO, [3, 5, 6])).toEqual([
-      'Rate limit GraphQL queries',
-      null,
-      null,
-    ]);
+    expect(await reads.lines(ACTING, REPO, [3, 5, 6])).toEqual(['By cost.', null, null]);
     github.asked.length = 0;
     await reads.lines(ACTING, REPO, [3]);
     expect(github.asked).toEqual([
@@ -142,5 +138,15 @@ describe("a layer's description", () => {
       'diagram Shows the flow',
     );
     expect(firstLine('word '.repeat(100))?.length).toBeLessThanOrEqual(LINE_LIMIT);
+  });
+
+  it('goes past headings, to the first line that says something', () => {
+    expect(firstLine('## Summary\n\nCounts each query.\n')).toBe('Counts each query.');
+    expect(firstLine('<h2>Stack</h2>\n# Summary\n- Counts them.')).toBe('Counts them.');
+    expect(firstLine('Summary\n-------\nCounts them.')).toBe('Counts them.');
+    expect(firstLine('Summary\n=======\n\n> ## Why\n> Teams asked.')).toBe('Teams asked.');
+    // Only headings have words.
+    expect(firstLine('# Counts each query\n\n## Testing\n')).toBe('Counts each query');
+    expect(firstLine('#12 counts each query')).toBe('#12 counts each query');
   });
 });

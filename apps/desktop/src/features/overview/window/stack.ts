@@ -251,9 +251,17 @@ export function startOf(view: StackView | undefined): string | undefined {
   return view?.kind === 'none' ? (view.lone?.start ?? undefined) : undefined;
 }
 
+/**
+ * Whether a layer may have an overview, whose ref is read to find out: not one the stack's tree knows
+ * has none.
+ */
+function mayHaveOverview(row: Row): boolean {
+  return row.overview !== false;
+}
+
 /** What the stack's rows say of their overviews, which changes what's read of them. */
 function keyOf(rows: readonly Row[]): string {
-  return rows.map((row) => `${row.number}:${row.head}:${String(row.overview)}`).join(' ');
+  return rows.map((row) => `${row.number}:${row.head}:${mayHaveOverview(row)}`).join(' ');
 }
 
 /** What a layer says while what its overview says isn't known: nothing of a stack or a tl;dr. */
@@ -298,11 +306,11 @@ function inParts<T>(
 
 /**
  * Reads what view `id`'s layers' overviews say, as `view`, its stack, lists them, unless it's read
- * them already for the stack as it is: each layer whose overview Lo can see. One without is said at
- * once, with no tl;dr. `again` reads them whatever was read before, as the stack's overview is
- * shown and every {@link LAYERS_AGAIN_MS} while the view is on screen, so an overview pushed since
- * is read. When none of them could be read, they're read again as anything changes. A layer whose
- * overview couldn't be read or parsed keeps what it said before.
+ * them already for the stack as it is: each layer that may have one, whether or not the tree knows
+ * yet. One known to have none is said at once, with no tl;dr. `again` reads them whatever was read
+ * before, as the stack's overview is shown and every {@link LAYERS_AGAIN_MS} while the view is on
+ * screen, so an overview pushed since is read. When none of them could be read, they're read again
+ * as anything changes. A layer whose overview couldn't be read or parsed keeps what it said before.
  */
 export function readLayers(id: string, view: StackView | undefined, again = false): void {
   const rows = rowsOf(view);
@@ -314,15 +322,15 @@ export function readLayers(id: string, view: StackView | undefined, again = fals
     return;
   }
   const kept = layersSaid.get(id);
-  // A layer with no overview Lo can see says nothing of one.
+  // A layer with no overview says nothing of one. What any other says isn't known until it's read.
   const said = new Map<number, LayerSaid>();
   for (const row of rows) {
     const known = kept.get(row.number);
-    if (row.overview !== true) said.set(row.number, { ...UNKNOWN, line: known?.line });
+    if (!mayHaveOverview(row)) said.set(row.number, { ...UNKNOWN, line: known?.line });
     else if (known) said.set(row.number, known);
   }
   setSaid(id, said);
-  const reading = rows.filter((row) => row.overview === true).map((row) => row.number);
+  const reading = rows.filter(mayHaveOverview).map((row) => row.number);
   if (reading.length === 0) return;
   inParts(reading, (layers) => main().layerOverviews({ id, layers }))
     .then(async (read) => {

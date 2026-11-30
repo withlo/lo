@@ -790,8 +790,8 @@ export function draw(options: DrawOptions): Drawing {
     followFile(tab.id, loader.ids.keyOf(top.kind === 'line' ? top.at.file : top.file));
     // A place asked for while another middle view was on screen, as `⌃o` back from a whole file
     // asks for the place it left. The cursor already there stays as it is: revealing it again
-    // would scroll it to the screen's edge, moving what's on screen. A file the tree asked for
-    // comes to the top, wherever the cursor is. With code beside a reading view, where the diff
+    // would scroll it to the screen's edge, moving what's on screen. A file the tree or a link asked
+    // for comes to the top, wherever the cursor is. With code beside a reading view, where the diff
     // came in the code's place to show it, the place Lands.
     const waiting = takeReveal(tab.id);
     if (waiting?.top && waiting.target.kind === 'file') toTop(waiting.target.file);

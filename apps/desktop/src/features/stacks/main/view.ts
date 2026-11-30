@@ -59,6 +59,8 @@ export interface Landed {
 export interface ViewInput {
   /** The tab's pull request. */
   readonly number: number;
+  /** Whether the tab shows a run of layers as one diff, whose files aren't its pull request's. */
+  readonly run?: boolean | undefined;
   /** Its repository's name, as the notes name it. */
   readonly repository: string;
   /** Its repository's stacks, or nothing until they're known. */
@@ -297,7 +299,7 @@ function landedRow(
       overview: pull
         ? overviewOf(input.overviews, { number, headInBaseRepo: pull.headInBaseRepo })
         : (kept?.row.overview ?? null),
-      viewed: isOwn ? { source: 'tab' } : null,
+      viewed: isOwn && !input.run ? { source: 'tab' } : null,
       threads: null,
     },
   };
@@ -363,7 +365,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
           ...stateOf(read(number)),
           needsRebase: layer.needsRebase !== undefined,
           overview: overviewOf(input.overviews, layer),
-          viewed: viewedOf(read(number), number === input.number),
+          viewed: viewedOf(read(number), number === input.number && !input.run),
           threads: threadsOf(read(number)),
         },
       },

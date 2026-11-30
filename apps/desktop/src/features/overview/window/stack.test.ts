@@ -3,8 +3,8 @@
 // overview names, if it's the repository's own, else the lowest layer's that names one; what's read
 // of the layers' overviews and descriptions, in requests of at most 100 layers, again on a timer and
 // as anything changes when none could be read; its tree, with Lo's Layers after the tl;dr under an
-// anchor of its own; what a layer's overview's tl;dr says on one line; and what each layer's row in
-// Layers says under its title.
+// anchor of its own; what a layer's overview's tl;dr says on one line; what each layer's row in
+// Layers says under its title; and what Layers says with no layer to list.
 
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +34,7 @@ import {
   type LayerSaid,
 } from './stack.ts';
 import { setStackParts } from './stacked.ts';
-import { noticeText, summaryOf } from './StackParts.tsx';
+import { noticeText, summaryOf, unlistedIn } from './StackParts.tsx';
 import { checked as checkedOverviews, states } from './store.ts';
 
 // Layers' overviews are parsed here, not in the background process.
@@ -200,13 +200,14 @@ describe("a layer's tl;dr", () => {
 
 describe("a layer's row in Layers", () => {
   it('says its tl;dr, else its description, else that it has none, and waits for either', () => {
-    expect(summaryOf(undefined)).toEqual({ kind: 'reading' });
+    expect(summaryOf(undefined)).toEqual({ kind: 'reading', of: 'overview' });
     expect(summaryOf({ stack: 9, tldr: 'It reads.', line: undefined })).toEqual({
       kind: 'tldr',
       text: 'It reads.',
     });
     expect(summaryOf({ stack: undefined, tldr: undefined, line: undefined })).toEqual({
       kind: 'reading',
+      of: 'description',
     });
     expect(summaryOf({ stack: undefined, tldr: undefined, line: 'Counts nodes.' })).toEqual({
       kind: 'description',
@@ -265,6 +266,33 @@ describe("what's read of the layers", () => {
     expect(asked('layerOverviews')).toEqual([2, 2]);
     expect(layersSaid.get('timer').get(82)).toMatchObject({ stack: 9, tldr: 'Layer 82.' });
     expect(layersSaid.get('timer').get(83)).toMatchObject({ stack: 5, tldr: 'Pushed again.' });
+  });
+
+  it('says nothing of a layer whose overview the tree hasn’t found yet, until it’s read', async () => {
+    const before = stackOfRows([row(82, null), row(83, true), row(84, false), row(85, null)]);
+    answers.overviews = (layers) =>
+      layers.map((number) =>
+        // #85's is a fork's, which is never found.
+        number === 85 ? { kind: 'none' } : overviewOf(number, 9, `Layer ${number}.`, 5),
+      );
+    answers.lines = (layers) => layers.map((number) => `Summary of ${number}`);
+    readLayers('unfound', before);
+    // Only the layer known to have none falls back to its description, which is asked for at once.
+    expect([...layersSaid.get('unfound').keys()]).toEqual([84]);
+    readLines('unfound', before);
+    await settled();
+    expect(asked('layerLines')).toEqual([1]);
+    expect(layersSaid.get('unfound').get(82)).toMatchObject({ tldr: 'Layer 82.', line: undefined });
+    expect(layersSaid.get('unfound').get(84)).toMatchObject({ line: 'Summary of 84' });
+    expect(layersSaid.get('unfound').get(85)).toMatchObject({ tldr: undefined });
+    // Found, it isn't read again: it was already.
+    readLayers(
+      'unfound',
+      stackOfRows([row(82, true), row(83, true), row(84, false), row(85, null)]),
+    );
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3]);
+    expect(layersSaid.get('unfound').get(82)).toMatchObject({ tldr: 'Layer 82.' });
   });
 
   it('is read again as anything changes while none of them could be read, and no more once one is', async () => {
@@ -381,6 +409,34 @@ const lone = (more: object = {}): StackView => ({
   },
 });
 
+describe('Layers with no layer to list', () => {
+  it('asks to sign in, waits for the stack, or says why', () => {
+    expect(unlistedIn(STACK, false)).toBeUndefined();
+    expect(unlistedIn(lone(), false)).toBeUndefined();
+    // A tab that acts as nobody reads no stack, whatever it's told meanwhile.
+    expect(unlistedIn({ kind: 'unknown', layers: null }, true)).toEqual({ kind: 'signIn' });
+    expect(unlistedIn(STACK, true)).toBeUndefined();
+    // As many rows as GitHub said there are layers, else as few as a stack has.
+    expect(unlistedIn({ kind: 'unknown', layers: 3 }, false)).toEqual({
+      kind: 'reading',
+      layers: 3,
+    });
+    expect(unlistedIn(undefined, false)).toEqual({ kind: 'reading', layers: 2 });
+    expect(unlistedIn({ kind: 'none', lone: null }, false)).toEqual({ kind: 'reading', layers: 2 });
+    const failed = { kind: 'mergedFailed' as const, text: 'Couldn’t check merged pull requests' };
+    expect(unlistedIn(lone({ row: null, notes: [failed] }), false)).toEqual({
+      kind: 'failed',
+      title: failed.text,
+    });
+    expect(unlistedIn(lone({ row: null }), false)).toEqual({ kind: 'lost', merged: true });
+    const limited = { kind: 'limited' as const, searched: 300 };
+    expect(unlistedIn(lone({ row: null, notes: [limited] }), false)).toEqual({
+      kind: 'lost',
+      merged: false,
+    });
+  });
+});
+
 describe('a layer whose others can’t be found', () => {
   it('is all Layers lists, and where the stack’s changes start', () => {
     expect(rowsOf(lone()).map((each) => each.number)).toEqual([83]);
@@ -402,7 +458,7 @@ describe('a layer whose others can’t be found', () => {
       viewOf: () => undefined,
       onViews: () => () => undefined,
       ask: () => undefined,
-      look: (id) => looked.push(id),
+      look: (id, again) => looked.push(again ? `${id} again` : id),
       showLayer: () => undefined,
       showAt: () => undefined,
     });

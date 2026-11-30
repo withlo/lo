@@ -134,8 +134,8 @@ export function setDrawn(id: string, view: Drawn): () => void {
 }
 
 /**
- * A place to show in a tab's diff once it's drawn, and whether focus goes there too. A file the tree
- * asks for (`top`) comes to the top of the screen, as `Drawn.toTop` puts it.
+ * A place to show in a tab's diff once it's drawn, and whether focus goes there too. A file asked for
+ * (`top`), as the tree does, comes to the top of the screen, as `Drawn.toTop` puts it.
  */
 export interface Reveal {
   readonly target: Target;

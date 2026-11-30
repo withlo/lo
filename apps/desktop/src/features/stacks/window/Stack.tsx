@@ -463,8 +463,11 @@ export function Stack({ tab }: { tab: PullTab }) {
   }, [tab.id]);
   useEffect(() => {
     if (view?.kind !== 'stack') return;
-    keepLastTree({ id: tab.id, number: tab.number, view, overview: hasOverview });
-  }, [tab.id, tab.number, view, hasOverview]);
+    // A run never has the stack overview's row: the layer shown after it has it if the one before did.
+    const before = tab.run && lastTree();
+    const kept = before?.overview && (before.id === tab.id || sameTab(before.id, tab.id));
+    keepLastTree({ id: tab.id, number: tab.number, view, overview: hasOverview || kept === true });
+  }, [tab.id, tab.number, tab.run, view, hasOverview]);
   const drawn = useShownLayer(tab);
 
   // Keys in the tree act on the layer the keyboard is on. A layer shown from the tree keeps the
@@ -592,7 +595,8 @@ export function Stack({ tab }: { tab: PullTab }) {
       <Swap id="tree" className="flex min-h-0 flex-col">
         <StackTree
           layers={rows.map((row) => {
-            const layer = layerOf(row, onScreen, now);
+            // Layers shown as one diff are none of them the view's own: each is as it was read.
+            const layer = layerOf(tab.run ? { ...row, current: false } : row, onScreen, now);
             const run = runs.get(row.number);
             return run === undefined ? layer : { ...layer, run };
           })}

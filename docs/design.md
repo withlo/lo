@@ -417,10 +417,11 @@ When the stack has an overview, its row comes first in the tree, above the base 
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
 stack, puts the stack's overview in the Overview view in place of the layer's own, as a place in the
 tab's history; the header, the diff and the timeline stay the layer's. After its tl;dr, Lo adds
-**Layers**: each layer as the tree draws it, with its overview's tl;dr, else its description's first
-line. Its code blocks show the whole stack's change, and go to all its layers as one diff. Showing a
-layer shows its own overview again. All of it works once the layers have merged, from the commits
-they merged at.
+**Layers**: each layer as the tree draws it, with its overview's tl;dr, else the first line of its
+description that isn't a heading. While the layers or their overviews are read, their place is held,
+so nothing under them moves. Signed out, Layers says to sign in to see the stack. Its code blocks
+show the whole stack's change, and go to all its layers as one diff. Showing a layer shows its own
+overview again. All of it works once the layers have merged, from the commits they merged at.
 
 ### Turning chains into GitHub stacks
 

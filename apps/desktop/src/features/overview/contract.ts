@@ -689,8 +689,9 @@ export const contract = defineContract('overview', {
      */
     layerOverviews: { input: byLayers, reply: reply<LayerOverview[]>() },
     /**
-     * The first line of the descriptions of `layers`, layers of the tab's stack, in that order, as
-     * text on one line: none for one with no words, or one Lo couldn't read now.
+     * The first line that isn't a heading of the descriptions of `layers`, layers of the tab's
+     * stack, in that order, as text on one line: none for one with no words, or one Lo couldn't
+     * read now.
      */
     layerLines: { input: byLayers, reply: reply<(string | null)[]>() },
     /**

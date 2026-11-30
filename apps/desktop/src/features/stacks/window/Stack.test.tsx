@@ -15,7 +15,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
-import { stacks } from './layers.ts';
+import { lastTree, stacks } from './layers.ts';
 import { grewAtTop, layerOf, sectionOf, Stack, topOf, type OnScreen } from './Stack.tsx';
 
 // The views whose stack has an overview, standing in for the overview feature.
@@ -240,11 +240,16 @@ const failed: StackView = lone({
 
 let tabs = 0;
 
-/** The stack of a tab of its own, as `view`, over files in a left panel that lays rows 20 tall. */
-function opened(view: StackView): { tab: PullTab; panel: HTMLElement } {
-  tabs += 1;
-  const id = `stack${tabs}`;
-  const tab: PullTab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 83 };
+/**
+ * The stack of a tab of its own, or of view `id`, as `view`, over files in a left panel that lays
+ * rows 20 tall: of a view that shows `run` as one diff, if given.
+ */
+function opened(
+  view: StackView,
+  run?: PullTab['run'],
+  id = `stack${++tabs}`,
+): { tab: PullTab; panel: HTMLElement } {
+  const tab: PullTab = { kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 83, run };
   stacks.set(id, view);
   const panel = document.createElement('div');
   panel.setAttribute('data-lo-left-scroll', '');
@@ -368,6 +373,30 @@ describe('the section', () => {
     const top = { ...ROW, number: 90 };
     act(() => stacks.set(above.tab.id, { ...grown, rows: [...grown.rows, top] }));
     expect(placed(above.panel)).toEqual(['', 0]);
+  });
+
+  it('keeps what was read of every layer while they show as one diff', () => {
+    const counted = { source: 'layers' as const, viewed: 2, files: 5, complete: true };
+    const rows = treeOf([80]).rows.map((row) => ({ ...row, viewed: counted }));
+    const view = { ...treeOf(), rows: rows.map((row) => ({ ...row, current: row.number === 83 })) };
+    const { panel } = opened(view, { layers: [80, 82, 83], start: 'a'.repeat(40), from: 83 });
+    const top = panel.querySelector('[data-key="83"]');
+    expect(top?.querySelector('[data-overview]')?.getAttribute('data-overview')).toBe('current');
+    expect(top?.textContent).toContain('2 / 5');
+  });
+
+  it('keeps that the stack has an overview through a run of its layers, for the layer after it', () => {
+    const { tab } = opened(treeOf());
+    act(() => overviews.add(tab.id));
+    const run = { layers: [82, 83], start: 'a'.repeat(40), from: 83 };
+    opened(treeOf(), run, `${tab.id}:run`);
+    expect(lastTree()).toMatchObject({ id: `${tab.id}:run`, overview: true });
+    // The run's own tree comes after the one it starts with.
+    act(() => stacks.set(`${tab.id}:run`, treeOf([80])));
+    expect(lastTree()).toMatchObject({ id: `${tab.id}:run`, overview: true });
+    // Of another tab, it's not known.
+    opened(treeOf(), run);
+    expect(lastTree()?.overview).toBe(false);
   });
 
   it('says merged pull requests are being checked in its head, and other notes under its rows', () => {

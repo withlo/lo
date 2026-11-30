@@ -220,14 +220,23 @@ function keep<T>(map: Map<string, T>, key: string, value: T, limit: number): voi
 /** What leads a line of Markdown without being its words: a heading's, a quote's or a list's mark. */
 const LEAD = /^(?:\s*(?:#{1,6}(?=\s)|>|[-*+](?=\s)|\d{1,9}[.)](?=\s)|\[[ xX]\](?=\s)))+/;
 
+/** A line that's a heading, by its mark or its tag: a template's "## Summary". */
+const HEADING = /^[\s>]*(?:#{1,6}\s|<h[1-6][\s>])/i;
+
+/** What's under a line that's a heading, such as `---`. */
+const UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
+
 /**
- * The first line of description `body` that has words, as text on one line: its Markdown's marks
- * left out, a link and an image as their words, an HTML comment, such as a template's, as nothing.
- * At most {@link LINE_LIMIT} characters. None when no line has words.
+ * The first line of description `body` that has words and isn't a heading, as text on one line: its
+ * Markdown's marks left out, a link and an image as their words, an HTML comment, such as a
+ * template's, as nothing. Where only headings have words, the first of them. At most
+ * {@link LINE_LIMIT} characters. None when no line has words.
  */
 export function firstLine(body: string): string | null {
   const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
-  for (const raw of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  let heading: string | undefined;
+  for (const [at, raw] of lines.entries()) {
     const line = raw
       .replace(LEAD, '')
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -237,9 +246,10 @@ export function firstLine(body: string): string | null {
       .trim();
     // A rule, or a table's line under its head, says nothing.
     if (line === '' || /^[-*_=|:\s]+$/.test(line)) continue;
-    return clip(line, LINE_LIMIT);
+    if (!HEADING.test(raw) && !UNDERLINE.test(lines[at + 1] ?? '')) return clip(line, LINE_LIMIT);
+    heading ??= line;
   }
-  return null;
+  return heading === undefined ? null : clip(heading, LINE_LIMIT);
 }
 
 /** The start of `text`, at most `limit` UTF-16 units of it, never splitting a character. */

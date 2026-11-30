@@ -114,7 +114,7 @@ export default {
       ask: (id) => {
         if (stacks.get(id) === undefined) catchUp(id);
       },
-      look: (id) => look(id),
+      look,
       showLayer: (tab, number) => {
         focused.set(tab.id, number);
         void showLayer(tab, number);

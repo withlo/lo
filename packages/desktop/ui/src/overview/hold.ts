@@ -10,8 +10,7 @@
 // document's top, banners included: nothing scrolls it out of sight. A box moving down takes the
 // document with it, but for room above the article it can take back; a box moving up leaves it
 // where it is, by room above it; and what comes in at the top, such as a banner, pushes the rest
-// down. Holding a place in the document starts with that first scroll or jump, or as something comes
-// that isn't to move what's under it (`holdUnder`).
+// down. Holding a place in the document starts with that first scroll or jump.
 //
 // It holds from the first frame the document is seen in, once its blocks have drawn unseen: where
 // it is in that frame is where it starts. A box that moved before then, as a banner went while the
@@ -30,8 +29,6 @@ import { articleBlocks } from './moving.ts';
 
 /** What keeps an overview's place: told as a block in it changes height. */
 interface Place {
-  /** What `element` holds came in above the blocks after it, and isn't drawn yet. */
-  came(element: Element): void;
   /** A block is about to change height by `by`. */
   resizing(by: number): void;
   /** A block changed height. */
@@ -259,24 +256,7 @@ export function holdPlace(scroller: HTMLElement): () => void {
   watch.observe(scroller);
   const article = scroller.querySelector(':scope > article');
   if (article) watch.observe(article);
-  const came = (element: Element) => {
-    started = true;
-    const under = articleBlocks(article ?? scroller).find(
-      (block) =>
-        element.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING &&
-        block.getBoundingClientRect().top >= scroller.getBoundingClientRect().top - 0.5,
-    );
-    if (!under) return;
-    // Where it was without what came, whose gaps count too.
-    const inside = [...element.children].filter((child) => child instanceof HTMLElement);
-    const displays = inside.map((child) => child.style.display);
-    for (const child of inside) child.style.display = 'none';
-    const { top } = under.getBoundingClientRect();
-    inside.forEach((child, at) => (child.style.display = displays[at] ?? ''));
-    reading = { block: under, top };
-    follow();
-  };
-  places.set(scroller, { came, resizing, settle });
+  places.set(scroller, { resizing, settle });
   return () => {
     view.cancelAnimationFrame(first);
     places.delete(scroller);
@@ -288,19 +268,6 @@ export function holdPlace(scroller: HTMLElement): () => void {
     setSlack(0);
     setRoom(0);
   };
-}
-
-/**
- * Keeps what's under `element` in its overview where it is as what `element` holds comes, whole, in
- * the frame it's to be drawn in, even before the reader has scrolled: the scroll takes its height.
- */
-export function holdUnder(element: Element): void {
-  for (let at: Element | null = element; at; at = at.parentElement) {
-    if (at instanceof HTMLElement && places.has(at)) {
-      places.get(at)?.came(element);
-      return;
-    }
-  }
 }
 
 // What keeps a block of an overview from moving what the reader sees as its contents change size by

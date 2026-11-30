@@ -116,6 +116,21 @@ test('under 420 px, a layer’s state goes under its title and an entry’s butt
   expect(await under('scoped-narrow', 'bucket')).toBe(true);
 });
 
+test('a layer’s state that wraps in a wide box starts where its title does', async () => {
+  const page = await open();
+  const layer = box(page, 'layers').locator('button[data-key="82"]');
+  const title = await rect(layer.getByText('Refill buckets on a timer'));
+  const states = layer.locator('.stack-layers-state');
+  // Narrow enough that it doesn't fit beside the title and the number.
+  const width = title.width + (await rect(states)).width;
+  await states.evaluate((element, to) => {
+    element.parentElement!.style.maxWidth = `${to}px`;
+  }, width);
+  const state = await rect(states);
+  expect(state.y).toBeGreaterThan(title.y + title.height / 2);
+  expect(Math.round(state.x - title.x)).toBe(0);
+});
+
 test('a word longer than its column breaks to fit it, in a card, a row and a layer', async () => {
   const page = await open();
   const long = box(page, 'long');

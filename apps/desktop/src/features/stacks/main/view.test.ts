@@ -136,6 +136,13 @@ describe("a tab's stack", () => {
       { source: 'layers', viewed: 0, files: 4, complete: true },
       { source: 'layers', viewed: 0, files: 1, complete: true },
     ]);
+    // Layers shown as one diff are none of them the tab's own files.
+    expect(rowsOf(viewOf({ ...input(found, 4), run: true }).view)[2]?.viewed).toEqual({
+      source: 'layers',
+      viewed: 0,
+      files: 1,
+      complete: true,
+    });
     // The layers' state is read for each row, bottom first.
     expect(ids).toEqual(idsOf(found.list, [2, 3, 4, 6, 5]));
     // Each layer's path up from the bottom, which a run of layers that ends at it follows: e is

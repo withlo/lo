@@ -136,6 +136,23 @@ describe('FileTree', () => {
     expect(html).toMatch(/Review order<\/button><\/div><kbd[^>]*>t<\/kbd>/);
   });
 
+  it('has its count’s line in its head before the count, so the files stay where they are', () => {
+    const head = (viewed?: { viewed: number; total: number }) =>
+      /<h2[^>]*>Files<\/h2><span class="([^"]*)">(.*?)<\/span><\/div>/.exec(
+        renderToStaticMarkup(
+          <FileTreePanel viewed={viewed} mode="tree" changedOnly={false}>
+            {null}
+          </FileTreePanel>,
+        ),
+      );
+    const before = head();
+    const after = head({ viewed: 0, total: 1 });
+    expect(before?.[1]).toContain('min-h-1lh');
+    expect(before?.[1]).toBe(after?.[1]);
+    expect(before?.[2]).toBe('');
+    expect(after?.[2]).toContain('0 / 1');
+  });
+
   it('dims the toolbar while the files are read, saying why, and keeps it reachable', () => {
     const html = renderToStaticMarkup(
       <FileTreePanel mode="tree" changedOnly={false} waiting>
