@@ -34,6 +34,7 @@ import {
 import { main } from './main.ts';
 import {
   bringView,
+  choosingOf,
   INSTEAD,
   keptRight,
   middleIds,
@@ -44,6 +45,7 @@ import {
   rightIds,
   showRightView,
   wentAtOnce,
+  type Choosing,
   type RightKept,
   type ViewKind,
 } from './panels.ts';
@@ -63,7 +65,7 @@ export type {
   Tab,
 } from '../contract.ts';
 export type { ViewEdge } from './layout.ts';
-export type { RightKept, ViewKind } from './panels.ts';
+export type { Choosing, RightKept, ViewKind } from './panels.ts';
 export type { TabsState } from './store.ts';
 
 /**
@@ -151,6 +153,11 @@ export interface MiddleSwitch {
    */
   readonly empty?: ((tab: string) => boolean) | undefined;
   /**
+   * How it says a tab that opened on it hasn't chosen yet whether to stay, where one ever hasn't:
+   * the tab shows nothing of it meanwhile, its segment in the switch not chosen.
+   */
+  readonly choosing?: Choosing | undefined;
+  /**
    * What goes before its name for a tab, such as whether the tab's pull request has an overview.
    * It says what it means itself, to a screen reader too.
    */
@@ -205,12 +212,21 @@ export function waitShown(tab: PullTab): boolean {
  * reading view takes the reading view's place and code the code's, and a view on screen already
  * stays as it is; otherwise it's the one view on screen. Focus stays where it is. Says whether the
  * tab has it. A view that shows something another feature asks for, such as a file whole, calls
- * this to come into sight.
+ * this to come into sight. A tab still choosing whether to stay on it stays.
  */
 export function showMiddle(tab: string, id: string): boolean {
   if (!middleIds.ids.includes(id)) return false;
   if (!viewsShown(tab).includes(id)) bringView(tab, id, besideDrawn());
+  else if (isChoosing(tab, id)) choosingOf(id)?.stay(tab);
   return true;
+}
+
+/**
+ * Whether middle view `id` is on screen in pull request's tab `tab` only until the tab has chosen
+ * whether to stay on it: nothing on screen says it's the view's meanwhile.
+ */
+function isChoosing(tab: string, id: string): boolean {
+  return openedOn(tab) === id && choosingOf(id)?.now(tab) === true;
 }
 
 /**
@@ -382,7 +398,8 @@ export function showingMiddle(id: string): Handler<NoTarget> {
     },
     checked() {
       const tab = pullOnScreen();
-      return typeof tab !== 'string' && viewsShown(tab.id).includes(id);
+      if (typeof tab === 'string' || isChoosing(tab.id, id)) return false;
+      return viewsShown(tab.id).includes(id);
     },
   };
 }

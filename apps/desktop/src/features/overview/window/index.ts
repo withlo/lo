@@ -44,6 +44,7 @@ import { main, tabs } from './main.ts';
 import { standingOf } from './facts.ts';
 import { followMarkers, keepMarkersOnly } from './markers.ts';
 import { OverviewMark } from './Mark.tsx';
+import { choosing } from './opening.ts';
 import { GlossaryTabView } from './GlossaryTab.tsx';
 import { OverviewView } from './Overview.tsx';
 import { InstallCommandRow, OverviewsRow, SkillRow, SkillStep } from './Rows.tsx';
@@ -490,6 +491,7 @@ export default {
       // beside the code: the timeline is.
       empty: (tab) =>
         runOf(tab) !== undefined || standingOf(states.get(tab), checked.get(tab)).kind === 'none',
+      choosing,
       mark: OverviewMark,
       render: ({ tab, shown }) => createElement(OverviewView, { tab, shown }),
       present: overviews,
