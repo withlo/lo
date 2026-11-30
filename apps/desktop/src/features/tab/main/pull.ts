@@ -225,7 +225,7 @@ export class PullTab {
    * begun at another count takes nothing in, however late it comes.
    */
   #turn = 0;
-  /** The accounts it acted as before it was given another ({@link actAs}). */
+  /** The accounts it acted as before it was given another ({@link actAs}), or worked out another. */
   #acted: readonly string[] = [];
   /** Whether it shows what it read as another account, until it's read as the one it acts as now. */
   #reading = false;
@@ -478,10 +478,15 @@ export class PullTab {
 
   /** An account was removed: a tab acting as it works out its account again. */
   accountGone(login: string): void {
-    this.#acted = this.#acted.filter((each) => !sameLogin(each, login));
+    const forget = () => {
+      this.#acted = this.#acted.filter((each) => !sameLogin(each, login));
+    };
+    forget();
     const acting = this.#acting;
     if (acting?.kind !== 'account' || acting.login.toLowerCase() !== login.toLowerCase()) return;
     this.#forgetAccount();
+    // What was typed as it went with it.
+    forget();
     if (this.#started) void this.#open();
     this.#publish();
   }
@@ -541,6 +546,7 @@ export class PullTab {
     this.#reading = false;
     this.#unread = false;
     this.#detach();
+    if (this.#acting?.kind === 'account') this.#keepActed(this.#acting.login);
     this.#acting = undefined;
     this.#options.keep({ login: null });
     this.#local?.close();

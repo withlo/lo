@@ -3,8 +3,9 @@
 // pushes, and unless the base branch's rules want a new approval after a push, the push merges with
 // the approvals already given, yours included. So while Lo runs, it reads each watched pull
 // request's merge facts every 2 minutes, 5 while Lo is off screen, with a tab on it or without, as
-// the account that turned it on, and hands each read that came after auto-merge went on to
-// `@lo/review`'s `afterPush`. On a push that would merge with your approval, Lo turns auto-merge off,
+// the account that turned it on, whoever the tabs act as since, and at once when a tab shows a push
+// it hasn't read; and hands each read that came after auto-merge went on to `@lo/review`'s
+// `afterPush`. On a push that would merge with your approval, Lo turns auto-merge off,
 // in the pull request's turn among merge writes, and says so; when it can't tell, it says that and
 // reads again; once there's nothing more to watch, the row goes. It watches only what approve and
 // ship turned on: auto-merge someone else turned on, before or after, or turned on again with
@@ -15,6 +16,7 @@ import {
   describeMergeRefusal,
   isOnScreen,
   MERGE_FACTS,
+  pullNodeId,
   PullRef,
   type MergeFacts,
   type Poller,
@@ -24,7 +26,7 @@ import { afterPush, mergeSnapshot, type ShippedAutoMerge } from '@lo/review';
 
 import type { Database } from '../../../main/database.ts';
 import type { Confirmed, Method, Watched } from '../contract.ts';
-import type { AutoAnswer, MergingPoller } from './merging.ts';
+import { readsHeldUntil, type AutoAnswer, type MergingPoller, type WatchRead } from './merging.ts';
 import type { Shipped } from './ship.ts';
 
 /**
@@ -129,7 +131,7 @@ export class ShippedStore {
 }
 
 /** What the watch uses of an account's poller: what merging does, and where Lo is. */
-export type WatchPoller = MergingPoller & Pick<Poller, 'presence'>;
+export type WatchPoller = MergingPoller & Pick<Poller, 'presence' | 'open'>;
 
 export interface WatchOptions {
   readonly store: ShippedStore;
@@ -141,6 +143,7 @@ export interface WatchOptions {
     login: string,
     poller: WatchPoller,
     heard: (answer: AutoAnswer) => void,
+    read: WatchRead,
   ) => Exclude<Confirmed, { kind: 'again' }>;
   /** Says what the watch did about a push. */
   readonly publish: (watched: Watched) => void;
@@ -155,8 +158,18 @@ export interface WatchOptions {
 interface Watching {
   row: ShippedRow;
   poller: WatchPoller | undefined;
-  /** What a read must come after to be decided on: the one made once auto-merge went on. */
+  /** What a read a tab keeps must come after to be decided on: one made once auto-merge went on. */
   mark: ReadMark | undefined;
+  /** What was last read of it, whose rules the next read needn't be given again. */
+  facts: MergeFacts | undefined;
+  /** The read under way that no tab keeps, until it's answered or given up. */
+  asking: AbortController | undefined;
+  /** Whether it's to be read again once that's answered, as a push shown meanwhile asks. */
+  again: boolean;
+  /** The pull request's node ID, once it's known. */
+  pullRequestId: string | undefined;
+  /** The head last read of it, or last shown by a tab: each is read once for being new. */
+  head: string;
   /** Whether GitHub's answer to turning it on came, or was lost: until then, nothing is read. */
   answered: boolean;
   /** When the read last decided on was confirmed, so each is decided once. */
@@ -237,6 +250,20 @@ export class ShipWatch {
     };
   }
 
+  /**
+   * A tab shows `pull` at `head`, whichever account it acts as: a push not read yet is read now,
+   * rather than at the next turn.
+   */
+  shown(pull: PullRef, head: string): void {
+    const lower = head.toLowerCase();
+    for (const watching of this.#watching.values()) {
+      if (!watching.row.pull.equals(pull) || !watching.answered || watching.head === lower)
+        continue;
+      watching.head = lower;
+      void this.#read(watching);
+    }
+  }
+
   /** Reads nothing more and sends nothing more. */
   stop(): void {
     this.#stopped = true;
@@ -256,6 +283,11 @@ export class ShipWatch {
       row,
       poller: undefined,
       mark: undefined,
+      facts: undefined,
+      asking: undefined,
+      again: false,
+      pullRequestId: undefined,
+      head: row.head.toLowerCase(),
       answered,
       decided: undefined,
       turning: undefined,
@@ -290,7 +322,11 @@ export class ShipWatch {
     if (watching.poller) void this.#read(watching);
   }
 
-  /** Reads `watching`'s pull request afresh now, then again in a while. */
+  /**
+   * Reads `watching`'s pull request afresh now, then again in a while. The account's poller reads it
+   * itself while that account has it on screen, which the tab shows too; any other, such as one
+   * whose repository's account was switched, or with no tab, is read here.
+   */
   async #read(watching: Watching): Promise<void> {
     const { poller, row } = watching;
     if (!poller || watching.gone || this.#stopped) return;
@@ -300,27 +336,40 @@ export class ShipWatch {
       () => void this.#read(watching),
       isOnScreen(poller.presence) ? every.front : every.back,
     );
-    try {
-      let mark = poller.readAfresh(row.pull, MERGE_FACTS);
-      if (!mark) {
-        // Not kept, as with no tab on it: kept from now, and read.
-        await poller.mergeFacts(row.pull);
-        mark = poller.readAfresh(row.pull, MERGE_FACTS);
-      }
-      // Any mark taken once it was answered will do: what's read after it came after that.
-      watching.mark = mark;
-    } catch (error) {
-      this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
+    // Any mark taken once it was answered will do: what's read after it came after that.
+    watching.mark = poller.open?.equals(row.pull)
+      ? poller.readAfresh(row.pull, MERGE_FACTS)
+      : undefined;
+    // None while GitHub's rate limit holds reads, which the next turn's is for, and one at a time.
+    if (watching.mark || readsHeldUntil(poller) !== undefined) return;
+    if (watching.asking) {
+      watching.again = true;
+      return;
     }
+    const asking = new AbortController();
+    watching.asking = asking;
+    try {
+      const facts = await poller.mergeFactsOnce(row.pull, watching.facts, asking.signal);
+      if (!watching.gone && !this.#stopped) this.#decideOn(watching, poller, facts);
+    } catch (error) {
+      if (!asking.signal.aborted) {
+        this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
+      }
+    } finally {
+      watching.asking = undefined;
+    }
+    if (!watching.again) return;
+    watching.again = false;
+    await this.#read(watching);
   }
 
-  /** Decides on the last read of `watching`'s pull request, once, if it came after the mark. */
+  /** Decides on the last read a tab keeps of `watching`'s pull request, once, if it came after the mark. */
   #decide(watching: Watching): void {
     const { poller, mark, row } = watching;
     if (!poller || !mark || !watching.answered || watching.gone || this.#stopped) return;
     const since = poller.readSince(row.pull, MERGE_FACTS, mark);
     if (since.kind === 'stale') {
-      // Let go of, as when a tab on it closed: the next read keeps it again.
+      // Let go of, as when its tab closed, or its repository's account was switched: read here.
       watching.mark = undefined;
       return;
     }
@@ -333,6 +382,8 @@ export class ShipWatch {
 
   #decideOn(watching: Watching, poller: WatchPoller, facts: MergeFacts): void {
     const { row } = watching;
+    watching.facts = facts;
+    watching.head = facts.pullRequest.head.toLowerCase();
     const snapshot = mergeSnapshot(facts, {
       headOnScreen: row.head,
       preferredMethod: undefined,
@@ -371,19 +422,43 @@ export class ShipWatch {
         this.#end(watching);
         return;
       case 'turnOffAutoMerge':
-        this.#turnOff(watching, poller, after.head);
+        void this.#turnOff(watching, poller, facts, after.head);
         return;
       default:
         after satisfies never;
     }
   }
 
-  /** Turns auto-merge off for the push `head`, unless that's under way already. */
-  #turnOff(watching: Watching, poller: WatchPoller, head: string): void {
+  /** Turns auto-merge off for the push `head`, as `facts` have it, unless that's under way already. */
+  async #turnOff(
+    watching: Watching,
+    poller: WatchPoller,
+    facts: MergeFacts,
+    head: string,
+  ): Promise<void> {
     if (watching.turning !== undefined) return;
     const { row } = watching;
     watching.turning = head;
-    const sent = this.#options.turnOff(row.pull, row.login, poller, (answer) => {
+    watching.pullRequestId ??= poller.pullRequest(row.pull)?.details.id;
+    if (watching.pullRequestId === undefined) {
+      // No tab of the account's has it: the next read tries again if GitHub doesn't say.
+      try {
+        watching.pullRequestId = await poller.readOnce((client) => pullNodeId(client, row.pull));
+      } catch (error) {
+        this.#options.log(`watching ${row.pull.toString()}: ${describe(error)}`);
+        watching.turning = undefined;
+        return;
+      }
+      if (watching.gone || this.#stopped) return;
+      if (watching.facts && watching.facts !== facts) {
+        // Read again meanwhile, as when you approve the push: decided on that.
+        watching.turning = undefined;
+        this.#decideOn(watching, poller, watching.facts);
+        return;
+      }
+    }
+    const read: WatchRead = { facts, pullRequestId: watching.pullRequestId };
+    const hears = (answer: AutoAnswer) => {
       if (watching.gone || this.#stopped) return;
       if (answer === 'lost') return;
       if ('refused' in answer) {
@@ -406,7 +481,8 @@ export class ShipWatch {
       }
       // Still on, as GitHub answered: the next read decides again.
       watching.turning = undefined;
-    });
+    };
+    const sent = this.#options.turnOff(row.pull, row.login, poller, hears, read);
     if (sent.kind === 'sent') return;
     watching.turning = undefined;
     // Another merge write to it, or one unsettled, or GitHub out of reach: the next read tries again.
@@ -450,6 +526,7 @@ export class ShipWatch {
   #quiet(watching: Watching): void {
     clearTimeout(watching.timer);
     watching.timer = undefined;
+    watching.asking?.abort();
     watching.unlisten?.();
     watching.unlisten = undefined;
   }

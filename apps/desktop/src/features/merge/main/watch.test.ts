@@ -4,21 +4,29 @@
 // with its method, and stops once there's nothing more to watch.
 
 import {
+  GithubClient,
   MERGE_FACTS,
+  MergeJobs,
+  Poller,
   PullRef,
+  Sends,
+  Token,
   type Cached,
   type MergeFacts,
   type PollEvent,
   type ReadKind,
   type SinceMark,
 } from '@lo/github';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cassette, graphqlBody, MemoryPollCache, replayFetch, type Json } from '@lo/testing';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { openDatabase, type Database } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Confirmed, Watched } from '../contract.ts';
-import type { AutoAnswer } from './merging.ts';
+import { Merging, type AutoAnswer } from './merging.ts';
 import { factsOf, HEAD } from './test/facts.ts';
+import { MergeTurns } from './turns.ts';
 import { ShippedStore, ShipWatch, type WatchPoller } from './watch.ts';
 
 const NEWER = 'c'.repeat(40);
@@ -75,9 +83,17 @@ afterEach(() => {
   for (const each of watches.splice(0)) each.stop();
 });
 
-function setup(opened: Database = database(), facts: MergeFacts = on()) {
+function setup(opened: Database = database(), facts: MergeFacts = on(), every = 1e9) {
   let cached: Cached<MergeFacts> = { value: facts, fetchedAt: 1 };
   let fetched = 1;
+  /** Whether its account has it on screen, so its poller reads it. */
+  let open = true;
+  /** What each read of it that no tab keeps was given, and how many are held back. */
+  const once: (MergeFacts | undefined)[] = [];
+  const held: (() => void)[] = [];
+  let holding = false;
+  let ids = 0;
+  let paused = false;
   const listeners = new Set<(event: PollEvent) => void>();
   let reads = 0;
   let again = 0;
@@ -88,7 +104,26 @@ function setup(opened: Database = database(), facts: MergeFacts = on()) {
   const poller = {
     login: 'rozed-bot',
     presence: 'front' as const,
-    mergeFacts: () => Promise.resolve(cached),
+    get open() {
+      return open ? PULL : undefined;
+    },
+    status: () => ({
+      rateLimit: paused ? { kind: 'paused', until: 1e12 } : { kind: 'normal' },
+      offline: undefined,
+      signedOut: false,
+    }),
+    pullRequest: () => (open ? { details: { id: 'PR_138' } } : undefined),
+    async mergeFactsOnce(_pull: PullRef, known?: MergeFacts) {
+      once.push(known);
+      const { value } = cached;
+      if (holding) await new Promise<void>((resolve) => held.push(resolve));
+      return value;
+    },
+    async readOnce() {
+      ids += 1;
+      if (holding) await new Promise<void>((resolve) => held.push(resolve));
+      return 'PR_138';
+    },
     readAfresh() {
       reads += 1;
       queueMicrotask(emit);
@@ -115,15 +150,16 @@ function setup(opened: Database = database(), facts: MergeFacts = on()) {
     store,
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are used.
     poller: () => Promise.resolve(poller as unknown as WatchPoller),
-    turnOff(pull, login, _poller, hears) {
+    turnOff(pull, login, _poller, hears, read) {
       turnedOff.push(`${login} ${pull.toString()}`);
+      expect(read).toEqual({ facts: cached.value, pullRequestId: 'PR_138' });
       heard = hears;
       return answer;
     },
     publish: (each) => said.push(each),
     log: () => undefined,
     newKey: () => 'key',
-    every: { front: 1e9, back: 1e9 },
+    every: { front: every, back: every },
   });
   watches.push(watch);
   return {
@@ -133,6 +169,26 @@ function setup(opened: Database = database(), facts: MergeFacts = on()) {
     said,
     reads: () => reads,
     again: () => again,
+    once,
+    ids: () => ids,
+    /** Its tab acts as another account: its poller keeps nothing of it. */
+    switched: () => {
+      open = false;
+    },
+    /** Holds back each read no tab keeps. */
+    hold: () => {
+      holding = true;
+    },
+    /** Lets one of them go, the first unless said. */
+    release: (at = 0) => held.splice(at, 1)[0]?.(),
+    pause: (now: boolean) => {
+      paused = now;
+    },
+    /** GitHub has `next`, which nothing has read yet. */
+    has: (next: MergeFacts) => {
+      fetched += 1;
+      cached = { value: next, fetchedAt: fetched };
+    },
     /** GitHub says `next`, as a read of the pull request, by the watch or a tab, brings it. */
     github: async (next: MergeFacts) => {
       fetched += 1;
@@ -275,6 +331,269 @@ describe('the watch', () => {
       expect.objectContaining({ kind: 'notTurnedOff', why: 'Not allowed.', head: NEWER }),
     ]);
     expect(store.list()).toHaveLength(1);
+  });
+});
+
+/** rozed-dev/e2e#277, as `app_merge_ship_watched` has it: rozed-bot approved it, and then came a push. */
+const WATCHED = new PullRef('rozed-dev', 'e2e', 277);
+const SHIPPED = {
+  head: '7243013b61d35e4c1b8b69b4f1868fbfdd33a0cc',
+  base: 'e4/queued',
+  method: null,
+} as const;
+
+/** The last answer recorded to `operation`, whose body a test may change. */
+function recorded(operation: string): Json {
+  const found = cassette('app_merge_ship_watched').interactions.findLast(
+    ({ interaction }) => interaction.request.operation === operation,
+  );
+  return structuredClone(found!.interaction.response.body!);
+}
+
+/**
+ * The watch over {@link WATCHED}, with merging's own turning off, on rozed-bot's real poller and the
+ * app's real record of what's being sent, while a tab acts as rozed-bot on it. GitHub answers as it
+ * was recorded, with the head rozed-bot approved until `push`.
+ */
+async function realWatch() {
+  const replay = replayFetch('app_merge_ship_watched');
+  const pushed = 'f81c007f901ca6da725764f0306c50585f89799b';
+  let head: string = SHIPPED.head;
+  const operations: string[] = [];
+  const writes: { operation: string; as: string | null }[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const body = request.method === 'POST' ? await request.clone().text() : '';
+    const asked = graphqlBody(new URL(request.url), body);
+    const operation = asked?.operationName;
+    if (operation !== undefined) operations.push(operation);
+    if (asked && /\bmutation\b/.test(asked.query)) {
+      writes.push({ operation: asked.operationName, as: request.headers.get('authorization') });
+    }
+    if (operation === 'MergeSnapshot') {
+      const answer = JSON.stringify(recorded('MergeSnapshot')).replaceAll(pushed, head);
+      return new Response(answer, { headers: { 'content-type': 'application/json' } });
+    }
+    try {
+      return await replay(request);
+    } catch {
+      // What the recording never asked for.
+      return new Response('{"message":"Not Found"}', { status: 404 });
+    }
+  };
+  const client = new GithubClient({
+    fetch,
+    urls: {
+      api: 'https://api.github.com',
+      web: 'https://github.com',
+      uploads: 'https://uploads.github.com',
+    },
+    token: new Token('gho_rozed-bot'),
+  });
+  const sends = new Sends(ACCOUNT_CHANGED);
+  const poller = new Poller({
+    accounts: {
+      client: () => Promise.resolve(client),
+      account: () => ({}),
+      isSignedOut: () => false,
+      onChange: () => () => undefined,
+    },
+    login: 'rozed-bot',
+    cache: new MemoryPollCache(),
+    guard: sends,
+  });
+  onTestFinished(() => poller.stop());
+  let acting = 'rozed-bot';
+  sends.follow(() => [acting]);
+  const jobs = new MergeJobs();
+  onTestFinished(() => jobs.stop());
+  const merging = new Merging({
+    poller: () => Promise.resolve(poller),
+    view: () => undefined,
+    headOnScreen: () => undefined,
+    headContainsBase: () => undefined,
+    method: () => undefined,
+    remember: () => undefined,
+    forest: () => undefined,
+    converting: () => undefined,
+    turns: new MergeTurns(),
+    begin: (login, repo) => sends.begin(login, repo),
+    undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
+    jobs,
+    publish: () => undefined,
+    log: () => undefined,
+  });
+  onTestFinished(() => merging.stop());
+  const said: Watched[] = [];
+  const watch = new ShipWatch({
+    store: new ShippedStore(database()),
+    poller: () => Promise.resolve(poller),
+    turnOff: (...asked) => merging.turnOffWatched(...asked),
+    publish: (each) => said.push(each),
+    log: () => undefined,
+  });
+  watches.push(watch);
+  // As a tab acting as rozed-bot does.
+  await poller.watch(WATCHED);
+  await poller.setOpen(WATCHED);
+  await poller.mergeFacts(WATCHED);
+  return {
+    poller,
+    watch,
+    said,
+    writes,
+    pushed,
+    asked: (operation: string) => operations.filter((each) => each === operation).length,
+    /** As the tab does once it acts as another account. */
+    async switched() {
+      acting = 'elle-kzn';
+      await poller.setOpen(undefined);
+      poller.unwatch(WATCHED);
+    },
+    push: () => {
+      head = pushed;
+    },
+  };
+}
+
+describe('the watch, once the tabs act as another account', () => {
+  it('reads it itself, and turns auto-merge off for a push as the account that turned it on', async () => {
+    const { watch, turnedOff, once, ids, reads, said, switched, has, answer } = setup();
+    switched();
+    keep(watch)(onAnswer());
+    await vi.waitFor(() => expect(once).toEqual([undefined]));
+    expect(reads()).toBe(0);
+    expect(turnedOff).toEqual([]);
+
+    // Another account's tab shows the push.
+    has(on(NEWER));
+    watch.shown(PULL, NEWER);
+    await vi.waitFor(() => expect(turnedOff).toEqual(['rozed-bot rozed-dev/e2e#138']));
+    // What was read before makes rules that didn't change free, and GitHub says its node ID.
+    expect(once).toEqual([undefined, on()]);
+    expect(ids()).toBe(1);
+    answer(OFF);
+    expect(said).toEqual([expect.objectContaining({ kind: 'turnedOff', head: NEWER })]);
+  });
+
+  it('reads it every turn, with no tab on it too', async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, once, turnedOff, switched, has } = setup(database(), on(), 120_000);
+      switched();
+      keep(watch)(onAnswer());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(once).toHaveLength(1);
+      has(on(NEWER));
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(once).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(once).toHaveLength(2);
+      expect(turnedOff).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads nothing more for a head it has read, one shown before GitHub answered, or another pull request', async () => {
+    const { watch, once, switched } = setup();
+    switched();
+    const heard = keep(watch);
+    watch.shown(PULL, NEWER);
+    await vi.waitFor(() => undefined);
+    expect(once).toEqual([]);
+    heard(onAnswer());
+    await vi.waitFor(() => expect(once).toHaveLength(1));
+    watch.shown(PULL, HEAD.toUpperCase());
+    watch.shown(new PullRef('rozed-dev', 'e2e', 139), NEWER);
+    await vi.waitFor(() => undefined);
+    expect(once).toHaveLength(1);
+  });
+
+  it('reads again, one at a time, for a push shown while it reads', async () => {
+    const { watch, once, ids, turnedOff, switched, hold, release, has } = setup();
+    switched();
+    hold();
+    keep(watch)(onAnswer());
+    await vi.waitFor(() => expect(once).toHaveLength(1));
+    has(on(NEWER));
+    watch.shown(PULL, NEWER);
+    expect(once).toHaveLength(1);
+    release();
+    await vi.waitFor(() => expect(once).toHaveLength(2));
+    release();
+    await vi.waitFor(() => expect(ids()).toBe(1));
+    release();
+    await vi.waitFor(() => expect(turnedOff).toHaveLength(1));
+  });
+
+  it('sends nothing for a push you approve while GitHub is asked for its node ID', async () => {
+    const { watch, once, ids, turnedOff, store, switched, hold, release, has } = setup();
+    switched();
+    keep(watch)(onAnswer());
+    await vi.waitFor(() => expect(once).toHaveLength(1));
+    has(on(NEWER));
+    hold();
+    watch.shown(PULL, NEWER);
+    await vi.waitFor(() => expect(once).toHaveLength(2));
+    release();
+    await vi.waitFor(() => expect(ids()).toBe(1));
+    const yours = {
+      author: 'rozed-bot',
+      state: 'APPROVED',
+      commit: NEWER,
+      authorCanPush: true,
+      onBehalfOf: [],
+    };
+    has(on(NEWER, { reviews: [yours] }));
+    // A turn's read, answered while the node ID isn't.
+    watch.shown(PULL, 'd'.repeat(40));
+    await vi.waitFor(() => expect(once).toHaveLength(3));
+    release(1);
+    await vi.waitFor(() => expect(store.list()).toMatchObject([{ head: NEWER }]));
+    release();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(turnedOff).toEqual([]);
+  });
+
+  it('reads nothing while GitHub’s rate limit holds reads', async () => {
+    const { watch, once, switched, pause } = setup();
+    switched();
+    pause(true);
+    keep(watch)(onAnswer());
+    await vi.waitFor(() => undefined);
+    expect(once).toEqual([]);
+    pause(false);
+    watch.shown(PULL, NEWER);
+    await vi.waitFor(() => expect(once).toHaveLength(1));
+  });
+
+  it('on the account’s own poller, turns auto-merge off for a push after the switch', async () => {
+    const real = await realWatch();
+    // On screen as rozed-bot, its poller reads it.
+    await vi.waitFor(() => expect(real.asked('MergeSnapshot')).toBeGreaterThan(0));
+    real.watch.keep({ ...SHIPPED, login: 'rozed-bot', pull: WATCHED })({
+      number: WATCHED.number,
+      head: SHIPPED.head,
+      autoMerge: { method: 'MERGE', enabledBy: 'rozed-bot' },
+      inQueue: false,
+    });
+    const before = real.asked('MergeSnapshot');
+    await vi.waitFor(() => expect(real.asked('MergeSnapshot')).toBeGreaterThan(before));
+
+    // The repository's account is switched: its tabs act as elle-kzn, and rozed-bot's poller is
+    // told nothing more of the pull request, as a tab that stops acting as it does.
+    await real.switched();
+    expect(real.poller.watches(WATCHED)).toBe(false);
+    real.push();
+    real.watch.shown(WATCHED, real.pushed);
+    await vi.waitFor(() => expect(real.said).toMatchObject([{ kind: 'turnedOff' }]), 5000);
+    expect(real.writes).toEqual([
+      { operation: 'DisablePullRequestAutoMerge', as: 'token gho_rozed-bot' },
+    ]);
+    expect(real.said).toMatchObject([
+      { login: 'rozed-bot', approved: SHIPPED.head, head: real.pushed },
+    ]);
   });
 });
 

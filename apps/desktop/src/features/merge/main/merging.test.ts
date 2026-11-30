@@ -134,6 +134,8 @@ interface Setup {
   chainEvery?: number;
   /** Whether its repository's account is being switched: no run of writes begins. */
   switching?: boolean;
+  /** How many reads of the merge facts the poller doesn't keep fail, as offline: none. */
+  readsFail?: number;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -189,10 +191,16 @@ function setup(options: Setup = {}) {
   const signals: (AbortSignal | undefined)[] = [];
   /** Whether the list of open pull requests is older than it's read every, so Lo lists it again. */
   let stale = false;
+  /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
+  let heldReads: (() => void)[] = [];
+  /** How many such reads fail before GitHub answers. */
+  let failing = options.readsFail ?? 0;
   /** The read of the merge facts the poller keeps, which goes when its tab closes. */
   let readId = 1;
   let readKept = true;
   let closed = false;
+  /** How many times the merge facts were read without being kept. */
+  let once = 0;
   /** How many times the merge facts were asked to be read again. */
   let factsReadAgain = 0;
   const results = options.results ?? [answer('merged', { sha: 'd'.repeat(40) })];
@@ -241,7 +249,7 @@ function setup(options: Setup = {}) {
     login: 'rozed-bot',
     mergeFacts: () => Promise.resolve(cached),
     cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
-      if (kind.name !== MERGE_FACTS.name) return undefined;
+      if (kind.name !== MERGE_FACTS.name || !readKept) return undefined;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what MERGE_FACTS reads.
       return cached as Cached<T>;
     },
@@ -263,6 +271,16 @@ function setup(options: Setup = {}) {
     },
     readMergeFactsAgain: () => {
       factsReadAgain += 1;
+    },
+    async mergeFactsOnce(_pull, _known, signal) {
+      once += 1;
+      if (gates.reads) await new Promise<void>((resolve) => heldReads.push(resolve));
+      signal?.throwIfAborted();
+      if (failing > 0) {
+        failing -= 1;
+        throw new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
+      }
+      return options.reread ?? cached.value;
     },
     onEvent(listener) {
       listeners.add(listener);
@@ -301,12 +319,14 @@ function setup(options: Setup = {}) {
     },
     mergeAsyncResult: () => Promise.resolve(results.length > 1 ? results.shift()! : results[0]!),
     pullRequest: () =>
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its node ID is read.
-      ({
-        details: { id: 'PR_138' },
-        fetchedAt: NOW,
-        offlineAge: undefined,
-      }) as unknown as PullRequestAnswer,
+      readKept
+        ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its node ID is read.
+          ({
+            details: { id: 'PR_138' },
+            fetchedAt: NOW,
+            offlineAge: undefined,
+          } as unknown as PullRequestAnswer)
+        : undefined,
     enableAutoMerge(_pull, id, request) {
       auto.push(['on', id, request]);
       return options.autoOn?.() ?? Promise.resolve(autoState(request.method));
@@ -388,6 +408,8 @@ function setup(options: Setup = {}) {
     remembered,
     emit,
     signals,
+    /** How many times the merge facts were read without being kept. */
+    once: () => once,
     /** Holds back each wait at the press until it's let go: the account's poller, a read again, or GitHub's list of open pull requests from a branch. */
     hold: {
       poller: () => {
@@ -413,6 +435,8 @@ function setup(options: Setup = {}) {
       if (gates.reads) {
         gates.reads = false;
         cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
+        for (const go of heldReads) go();
+        heldReads = [];
         emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
       }
     },
@@ -886,24 +910,62 @@ describe('how it ends', () => {
     expect(run.sent).toHaveLength(2);
   });
 
-  it('lets the pull request go once its tab, closed meanwhile, opens again and reads it', async () => {
+  it('lets the pull request go though its account’s tab keeps no read of it, as once its repository’s account is switched', async () => {
     const run = setup({ submitted: lost });
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     run.hold.reads();
     await run.merging.confirm(plan.key);
     await run.ended('unknown');
-    // The tab closes, and its read goes with it, unanswered.
+    // Its tab acts as another account: the poller lets go of its reads, unanswered.
     run.set.tabRead(false);
-    run.release();
-    await moment();
     expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
-
-    // It opens again: the read it keeps is made after the merge ended.
-    run.set.tabRead(true);
+    run.release();
     await vi.waitFor(() => expect(run.turns.busy(PULL.repo, [138])).toEqual([]));
+    expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' });
+    expect(run.sent).toHaveLength(1);
+
+    // Any account may merge it now.
+    run.set.tabRead(true);
     const again = planOf(await run.merging.plan(ID, SQUASH));
     expect(await run.merging.confirm(again.key)).toEqual({ kind: 'sent' });
     expect(run.sent).toHaveLength(2);
+  });
+
+  it('settled once, says what becomes of one still open as its tab reads it', async () => {
+    const run = setup({ submitted: lost, reread: factsOf({ state: 'OPEN' }) });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await vi.waitFor(() =>
+      expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' }),
+    );
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    run.emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
+    expect(run.published.at(-1)?.state.kind).toBe('merged');
+  });
+
+  it('reads again after a wait when the read that would settle a lost answer fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = setup({ submitted: lost, readsFail: 2 });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
+      // Its tab acts as another account.
+      run.set.tabRead(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(run.published.at(-1)?.state.kind).toBe('unknown');
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+      expect(run.once()).toBe(3);
+      // Settled, it's read no more.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(run.once()).toBe(3);
+      expect(run.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sends nothing again after a lost answer, however long Lo goes on', async () => {
@@ -1132,6 +1194,9 @@ describe('auto-merge', () => {
     expect(run.auto).toEqual([]);
   });
 
+  /** What the watch read of it, on a push. */
+  const READ = { facts: factsOf(AUTO_ON), pullRequestId: 'PR_138' };
+
   it('turns off what the watch undoes as the account that turned it on, whoever the tab acts as', async () => {
     let off: ((state: AutoMergeState) => void) | undefined;
     const run = setup({
@@ -1139,9 +1204,12 @@ describe('auto-merge', () => {
       autoOff: () => new Promise((resolve) => (off = resolve)),
     });
     run.set.acting({ kind: 'account', login: 'elle-kzn' });
-    expect(run.merging.turnOffWatched(PULL, 'rozed-bot', run.poller, () => undefined)).toEqual({
-      kind: 'sent',
-    });
+    // Its tab acts as another account, so the poller of the one that turned it on keeps nothing.
+    run.set.tabRead(false);
+    expect(
+      run.merging.turnOffWatched(PULL, 'rozed-bot', run.poller, () => undefined, READ),
+    ).toEqual({ kind: 'sent' });
+    expect(run.auto).toEqual([['off', 'PR_138', undefined]]);
     expect(run.under()).toEqual([{ as: 'undo', login: 'rozed-bot' }]);
     off?.(autoState(undefined));
     await run.ended('autoMergeOff');
@@ -1149,7 +1217,7 @@ describe('auto-merge', () => {
 
     const switching = setup({ facts: factsOf(AUTO_ON), switching: true });
     expect(
-      switching.merging.turnOffWatched(PULL, 'rozed-bot', switching.poller, () => undefined),
+      switching.merging.turnOffWatched(PULL, 'rozed-bot', switching.poller, () => undefined, READ),
     ).toMatchObject({ refusal: { kind: 'busy' } });
     expect(switching.auto).toEqual([]);
   });

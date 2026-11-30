@@ -31,7 +31,7 @@ import {
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
 import { threadRows as threadRowsOf } from './threads.ts';
-import { holdsComment, Writer, type WriterPoller } from './writer.ts';
+import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
 const migrations = Object.fromEntries(
@@ -262,7 +262,12 @@ function fresh() {
   return database;
 }
 
-function writer(fake: ReturnType<typeof poller>, view = info(), database = fresh()) {
+function writer(
+  fake: ReturnType<typeof poller>,
+  view = info(),
+  database = fresh(),
+  unchanged?: WriterOptions['unchanged'],
+) {
   const published: DraftsView[] = [];
   /** The comments said to have joined your pending review, with how many drafts were left then. */
   const joined: { view: JoinedView; drafts: number }[] = [];
@@ -277,6 +282,7 @@ function writer(fake: ReturnType<typeof poller>, view = info(), database = fresh
     log: () => {},
     settleAfter: 10_000,
     readWait: 60_000,
+    unchanged,
   });
   made.follow(view.id);
   const last = () => published.at(-1)?.drafts ?? [];
@@ -491,6 +497,30 @@ describe('sending', () => {
       drafts: [{ text: 'As rozed-bot.' }],
     });
     expect(() => made.save('t1', 'tess-okafor', onLine(), 'x')).toThrow('tess-okafor');
+  });
+
+  test('moves each account’s drafts to the head on screen, once its view acts as it', async () => {
+    const old = 'e'.repeat(40);
+    const view = info();
+    const asked: string[] = [];
+    const { made, drafts } = writer(poller([]), view, fresh(), (_id, from, to, path) => {
+      asked.push(`${from} ${to} ${path}`);
+      return Promise.resolve(true);
+    });
+    const onOld = { ...onLine(), commit: old };
+    const revisions = (login: string) =>
+      drafts.of(login, PULL).map(({ place }) => place.kind === 'thread' && place.commit);
+    drafts.save('rozed-bot', PULL, onOld, 'As rozed-bot.');
+    drafts.save('elle-kzn', PULL, onOld, 'As elle-kzn.');
+    await made.headShown('t1');
+    expect(revisions('rozed-bot')).toEqual([HEAD]);
+    expect(revisions('elle-kzn')).toEqual([old]);
+    Object.assign(view, { acting: { kind: 'account', login: 'elle-kzn' }, acted: ['rozed-bot'] });
+    await made.headShown('t1');
+    expect(revisions('elle-kzn')).toEqual([HEAD]);
+    // Once each, however often it's said.
+    await made.headShown('t1');
+    expect(asked).toHaveLength(2);
   });
 
   test('keeps what it doesn’t send once its view acts as another account, as the one’s that wrote it', async () => {

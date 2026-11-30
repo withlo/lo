@@ -11,7 +11,7 @@
 // the watch over auto-merge it turned on after your approval (`./watch.ts`), kept in
 // `merge_shipped` for a Lo started again.
 
-import { MergeJobs, squashText } from '@lo/github';
+import { MergeJobs, PullRef, squashText } from '@lo/github';
 import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -183,7 +183,8 @@ export default defineFeature(contract, {
     const watching = new ShipWatch({
       store: new ShippedStore(database),
       poller: (login) => use(github).poller(login),
-      turnOff: (pull, login, poller, heard) => made.turnOffWatched(pull, login, poller, heard),
+      turnOff: (pull, login, poller, heard, read) =>
+        made.turnOffWatched(pull, login, poller, heard, read),
       publish: (notice) => publish('watched', notice),
       log,
     });
@@ -215,6 +216,11 @@ export default defineFeature(contract, {
         followed.follow(id);
         inQueue.follow(id);
         shipper.viewChanged(id);
+        const view = service.pull(id);
+        if (view?.latest) {
+          const { owner, name } = view.repository;
+          watching.shown(new PullRef(owner, name, view.number), view.latest);
+        }
       }),
       // The view shown reads its status, the first time it's on screen.
       service.onTabs(({ active }) => {

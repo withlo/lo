@@ -102,6 +102,8 @@ export interface GithubAccess {
    * `tokenUnavailable` for one whose token can't be read just now.
    */
   repoAs(login: string, repo: RepoRef): Promise<RepoRef>;
+  /** The account remembered for one repository, over its owner's, if any is. */
+  rememberedForRepo(repo: RepoRef): Promise<string | undefined>;
   /** Remembers the account to open an owner's repositories with. */
   rememberAccountForOwner(owner: string, login: string): Promise<void>;
   /** Remembers the account to open one repository with, over its owner's. */

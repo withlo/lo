@@ -16,7 +16,8 @@ import { expect, test } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergeStatusView } from '../contract.ts';
-import { backoff, MergeReads, NO_STATUS, type MergePoller } from './reads.ts';
+import { backoff } from './merging.ts';
+import { MergeReads, NO_STATUS, type MergePoller } from './reads.ts';
 import { BASE_TIP, factsOf, HEAD } from './test/facts.ts';
 
 const PULL = new PullRef('rozed-dev', 'e2e', 138);

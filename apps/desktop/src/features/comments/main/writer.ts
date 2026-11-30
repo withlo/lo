@@ -715,9 +715,12 @@ export class Writer {
     const head = this.#options.view(id)?.shown;
     const target = this.#targetOf(id);
     const unchanged = this.#options.unchanged;
-    if (head === undefined || !target || !unchanged || this.#shown.get(id) === head) return;
-    this.#shown.set(id, head);
+    if (head === undefined || !target || !unchanged) return;
     const { login, pull } = target;
+    // Each account's drafts move, as once the view acts as another.
+    const shown = `${login.toLowerCase()}|${head}`;
+    if (this.#shown.get(id) === shown) return;
+    this.#shown.set(id, shown);
     const same = new Set<string>();
     for (const kept of this.#options.drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
