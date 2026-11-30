@@ -27,11 +27,11 @@ export function Facts({ items }: { items: readonly FactItem[] }) {
   );
 }
 
-/** A person as a fact states them: their picture's place, then their login. */
-export function FactPerson({ login }: { login: string }) {
+/** A person as a fact states them: their picture, by its address, then their login. */
+export function FactPerson({ login, image }: { login: string; image: string | undefined }) {
   return (
     <>
-      <Avatar login={login} size="sm" />
+      <Avatar login={login} image={image} size="sm" />
       <span className="min-w-0 truncate">{withoutBidi(login)}</span>
     </>
   );

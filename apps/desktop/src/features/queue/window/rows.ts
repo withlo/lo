@@ -14,6 +14,7 @@ import {
   type WaitingEntry as TableWaiting,
 } from '@lo/ui';
 
+import { avatarImage } from '../../../window/images.ts';
 import type {
   Entry,
   EntryState,
@@ -123,6 +124,11 @@ export function toMerge(seconds: number | null): string {
   return about(seconds * 1000);
 }
 
+/** Where to load the picture of who opened `entry` from: none for an account GitHub deleted. */
+function imageOf({ author, authorType }: Pick<Entry, 'author' | 'authorType'>): string | undefined {
+  return author === null ? undefined : avatarImage({ login: author, type: authorType ?? '' }, 'sm');
+}
+
 function tableEntry(entry: Entry, now: number): TableEntry {
   return {
     key: entryKey(entry.number),
@@ -130,6 +136,7 @@ function tableEntry(entry: Entry, now: number): TableEntry {
     title: entry.title,
     number: entry.number,
     author: entry.author ?? 'Deleted account',
+    authorImage: imageOf(entry),
     state: tableState(entry.state),
     inQueue: inQueue(entry.enqueuedAt, now),
     merges: toMerge(entry.timeToMerge),
@@ -185,6 +192,7 @@ export function waitingOf(waiting: readonly WaitingEntry[]): TableWaiting[] {
     title: entry.title,
     number: entry.number,
     author: entry.author ?? 'Deleted account',
+    authorImage: imageOf(entry),
     yours: entry.yours,
     until: waitsFor(entry),
   }));

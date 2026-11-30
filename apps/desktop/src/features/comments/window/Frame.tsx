@@ -28,7 +28,7 @@ import { createRoot } from 'react-dom/client';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { offlineLabel } from '../../../window/explain.ts';
-import { avatarImage } from '../../../window/images.ts';
+import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { usePull, useRun, useTabState } from '../../tab/window/shared.ts';
 import {
@@ -61,9 +61,6 @@ import {
   whereText,
   type BoxNote,
 } from './writing.ts';
-
-/** How tall the account's avatar is drawn in the head, in pixels: `Avatar`'s small size. */
-const AVATAR = 20;
 
 const modes: Readonly<Record<Mode, { name: string; kind: Mode }>> = {
   normal: { name: 'NORMAL', kind: 'normal' },
@@ -188,7 +185,7 @@ export function useFrom(view: string): CommentBoxHead['account'] {
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   return login === undefined || (accounts?.length ?? 0) < 2
     ? undefined
-    : { login, image: avatarImage({ login, type: 'User' }, AVATAR) };
+    : { login, image: loginImage(login, 'sm') };
 }
 
 function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
@@ -264,7 +261,7 @@ function Sent({ box }: { box: Box }): ReactNode {
     if (sent !== undefined) wroteText(box.view, sent);
   }, [box.view, sent]);
   const login = acting?.kind === 'account' ? acting.login : undefined;
-  const image = login === undefined ? undefined : avatarImage({ login, type: 'User' }, AVATAR);
+  const image = login === undefined ? undefined : loginImage(login, 'sm');
   // Drawn from its first frame once it's sent, as it's who is writing. The timeline draws its own.
   useReadyPicture(box.drawnIn === 'timeline' ? undefined : image);
   if (!sendingNow(state)) return null;

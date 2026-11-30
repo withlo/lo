@@ -42,9 +42,6 @@ import { held } from './threads.ts';
 /** The tag on a thread holding a draft in a box that's closed, in a popover's head. */
 const DRAFT = 'Draft';
 
-/** How tall a comment's avatar is drawn, in pixels: `Avatar`'s small size. */
-const AVATAR = 20;
-
 /** Whether two logins name one account: GitHub's ignore case. */
 function same(a: string | null | undefined, b: string | null | undefined): boolean {
   return a !== null && a !== undefined && a.toLowerCase() === b?.toLowerCase();
@@ -372,7 +369,7 @@ export function ThreadCard({
     image:
       comment.author === null
         ? undefined
-        : avatarImage({ login: comment.author, type: comment.authorType ?? '' }, AVATAR),
+        : avatarImage({ login: comment.author, type: comment.authorType ?? '' }, 'sm'),
     when: ago(Date.parse(comment.createdAt), now),
     byAuthor: same(comment.author, author),
     pending: comment.state === 'PENDING',

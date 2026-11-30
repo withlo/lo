@@ -6,6 +6,9 @@ import { dataFolder, expect, keymapPath, opened, test } from './app.ts';
 
 const mac = process.platform === 'darwin';
 
+/** The command palette's own keys, as this system shows them. */
+const KEYS = mac ? ['⌘⇧P', '⌘K'] : ['Ctrl+Shift+P', 'Ctrl+K'];
+
 /** Opens keyboard shortcuts by its key, from the middle of the window. */
 async function openHelp(page: Page) {
   await page.locator('main[data-lo-middle]').focus();
@@ -25,8 +28,8 @@ function saveByRename(text: string): void {
 test.describe('with a keymap file', () => {
   test.use({
     keymap: [
-      '# Open the palette with the key most apps use.',
-      'bind cmd+k keys.palette',
+      '# Open the palette with another key, and not with its own first one.',
+      'bind cmd+j keys.palette',
       'unbind cmd+shift+p keys.palette',
       'bind x nope.nothing',
       'vim normal Y y$',
@@ -39,7 +42,7 @@ test.describe('with a keymap file', () => {
   }) => {
     const help = await openHelp(page);
     const palette = help.locator('[data-command="keys.palette"] kbd');
-    await expect(palette).toHaveText([mac ? '⌘K' : 'Ctrl+K']);
+    await expect(palette).toHaveText([mac ? '⌘J' : 'Ctrl+J', mac ? '⌘K' : 'Ctrl+K']);
     const alert = help.getByRole('alert');
     await expect(alert).toContainText('Can’t use 1 line of the keymap file');
     await expect(alert).toContainText('Line 4 · No command nope.nothing');
@@ -47,7 +50,7 @@ test.describe('with a keymap file', () => {
     // The remap works: the palette opens on its new key.
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
-    await page.keyboard.press(mac ? 'Meta+K' : 'Control+K');
+    await page.keyboard.press(mac ? 'Meta+J' : 'Control+J');
     const commands = page.getByRole('dialog', { name: 'Command palette' });
     await expect(commands.getByRole('combobox', { name: 'Command palette' })).toBeFocused();
     await page.keyboard.press('Escape');
@@ -55,12 +58,12 @@ test.describe('with a keymap file', () => {
 
     // A new file, saved the way editors save: the keys change, and the error goes.
     await openHelp(page);
-    saveByRename('bind cmd+j keys.palette\n');
-    await expect(palette).toHaveText([mac ? '⌘J' : 'Ctrl+J', mac ? '⌘⇧P' : 'Ctrl+Shift+P']);
+    saveByRename('bind f1 keys.palette\n');
+    await expect(palette).toHaveText(['F1', ...KEYS]);
     await expect(help.getByRole('alert')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
-    await page.keyboard.press(mac ? 'Meta+J' : 'Control+J');
+    await page.keyboard.press('F1');
     await expect(commands.getByRole('combobox', { name: 'Command palette' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(commands).toBeHidden();
@@ -69,7 +72,7 @@ test.describe('with a keymap file', () => {
     await openHelp(page);
     writeFileSync(keymapPath(dataFolder()), '# nothing here\n\n\nbind alt+p keys.nope\n');
     await expect(help.getByRole('alert')).toContainText('Line 4 · No command keys.nope');
-    await expect(palette).toHaveText([mac ? '⌘⇧P' : 'Ctrl+Shift+P']);
+    await expect(palette).toHaveText(KEYS);
   });
 });
 
@@ -105,7 +108,7 @@ test.describe('with no keymap file', () => {
     writeFileSync(path, mine);
     await expect(help.locator('[data-command="keys.palette"] kbd')).toHaveText([
       mac ? '⌘J' : 'Ctrl+J',
-      mac ? '⌘⇧P' : 'Ctrl+Shift+P',
+      ...KEYS,
     ]);
     await openKeymap(help).click();
     await expect.poll(opened).toEqual([realpathSync(path), realpathSync(path)]);
