@@ -1,0 +1,117 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackRecord",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 320,
+      "after": null
+    },
+    "query_sha256": "78fa9c38e1d49e2177263fefb08bd1bd64d2f77d7e80773348cf7db4945a4150"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3919",
+      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1081"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 6,
+          "limit": 5000,
+          "remaining": 3919,
+          "used": 1081,
+          "resetAt": "2026-11-30T10:48:51Z"
+        },
+        "repository": {
+          "nameWithOwner": "rozed-dev/e2e",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequest": {
+            "id": "PR_kwDOVleUfc8AAAABS3wEhw",
+            "number": 320,
+            "state": "MERGED",
+            "isDraft": false,
+            "title": "Fixture L: layer a of landed/1",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "createdAt": "2026-11-30T08:03:37Z",
+            "mergedAt": "2026-11-30T08:04:00Z",
+            "closedAt": "2026-11-30T08:04:00Z",
+            "baseRefName": "landed/1/base",
+            "baseRefOid": "4bc87281f47234fc959197ed593116d7ddcdb4e8",
+            "baseRef": {
+              "refUpdateRule": null
+            },
+            "headRefName": "landed/1/a",
+            "headRefOid": "1f850da7237c3e642ab946887e447d636fb3409a",
+            "isCrossRepository": false,
+            "mergeCommit": {
+              "oid": "2e273c715ee16028e006e4fe0598a63bb823754b",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                  }
+                ]
+              }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "1f850da7237c3e642ab946887e447d636fb3409a",
+                    "parents": {
+                      "nodes": [
+                        {
+                          "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "moves": {
+              "nodes": [
+                {
+                  "__typename": "HeadRefDeletedEvent",
+                  "createdAt": "2026-11-30T08:04:04Z"
+                }
+              ]
+            },
+            "stackEntry": null,
+            "broughtBy": {
+              "nodes": [
+                {
+                  "commit": {
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABS3wEhw"
+                        },
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABS3wN2g"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

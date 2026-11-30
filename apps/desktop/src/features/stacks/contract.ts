@@ -1,10 +1,10 @@
 // The stack a pull request's tab shows: the open pull requests that sit on each other with it, found
 // in main among its repository's open pull requests by base branch, by shared commits, or as a
-// GitHub stack, with each layer's state and what Lo couldn't read. Main works the stack out again as
-// the repository's pull requests change, and sends it on `stack`, with where the layer's diff starts
-// when that came after its diff was drawn, which a banner offers. A run of layers, each sitting on
-// the one before, shows as one diff in a view of its own, which main makes once the window has
-// chosen it.
+// GitHub stack, with those of its layers that merged or closed, as GitHub keeps them, each layer's
+// state and what Lo couldn't read. Main works the stack out again as the repository's pull requests
+// change, and sends it on `stack`, with where the layer's diff starts when that came after its diff
+// was drawn, which a banner offers. A run of layers, each sitting on the one before, shows as one
+// diff in a view of its own, which main makes once the window has chosen it.
 //
 // And converting a chain to a GitHub stack: main plans it and keeps the plan under a key, the window
 // shows it and confirms the key, and main sends the changes, saying how they go on `conversion`.
@@ -19,6 +19,9 @@ const number = z.number().int().min(1);
 
 /** A count of something. */
 const count = z.number().int().nonnegative();
+
+/** A moment, in milliseconds since the Unix epoch. */
+const time = z.number().int().nonnegative();
 
 /** A layer's review decision, as GitHub gives it. */
 export const review = z.enum(['approved', 'changesRequested', 'reviewRequired']);
@@ -62,15 +65,19 @@ export type ThreadCount = z.output<typeof threadCount>;
  * - `title`, `author`, `head` (its head branch): as GitHub gives them, from whoever opened it: text,
  *   never markup. `author` is `null` for an account GitHub deleted, and `authorType` is the type of
  *   account it is, as GitHub names it, which says where its picture is;
- * - `state`: `open` or `draft`, or, for the layer on screen once it merged or closed, `merged` or
- *   `closed`, its row kept where it was;
+ * - `state`: `open`, `draft`, `merged` or `closed`, and `endedAt`, when it merged or closed, once
+ *   that's known. One that did has no review, checks, place in the queue, viewed count or threads,
+ *   and needs no rebase;
  * - `current`: whether it's the layer on screen;
  * - `branch`: whether it's a later layer on the one it sits on, which a branching stack draws a
  *   step in;
  * - `on`: the layer it sits on, when that isn't the row above;
  * - `path`: the layers from the stack's bottom up to it, bottom first, ending with it: a run of
  *   layers that ends at it starts at one of them, and one that starts at it ends at a layer whose
- *   path holds it. Empty for the layer on screen once it merged or closed, which no run holds;
+ *   path holds it;
+ * - `from`: the lowest layer of its path one diff up to it can start at: each layer from there up
+ *   holds the commits of the one it's on, as one GitHub rebased once the layer below it merged
+ *   doesn't, and none from outside the stack, as one updated from its base branch since does;
  * - `review`, `checks`, `queue` (its place in the merge queue, from 1): `null` until the layers'
  *   state is read, or when there's none;
  * - `needsRebase`: whether a layer below it was squash-merged, so it still carries that one's
@@ -88,10 +95,12 @@ export const row = z.strictObject({
   authorType: z.string().max(64).nullable(),
   head: z.string(),
   state: pullState,
+  endedAt: time.nullable(),
   current: z.boolean(),
   branch: z.boolean(),
   on: number.nullable(),
   path: z.array(number),
+  from: number,
   review: review.nullable(),
   checks: checks.nullable(),
   queue: z.number().int().positive().nullable(),
@@ -111,33 +120,60 @@ export type Row = z.output<typeof row>;
  * - `mergedFailed`: looking up merged pull requests failed;
  * - `cycle`: pull requests are based on each other, and Lo put one on its own base;
  * - `start`: the layer on screen couldn't be compared with the layer below it.
+ *
+ * And what it says of layers that merged or closed, which the window words:
+ *
+ * - `limited`: the search for them stopped short, so some may be missing: after `searched` pull
+ *   requests, or `null` for any other of its limits;
+ * - `lost`: the layer on screen's overview names a stack, and no other layer of it can be found.
+ *   `merged` is whether the layer on screen merged.
  */
 export const noteKind = z.enum(['github', 'busy', 'merged', 'mergedFailed', 'cycle', 'start']);
-export type NoteKind = z.output<typeof noteKind>;
 
-export const note = z.strictObject({ kind: noteKind, text: z.string() });
+export const note = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: noteKind, text: z.string() }),
+  z.strictObject({ kind: z.literal('limited'), searched: count.nullable() }),
+  z.strictObject({ kind: z.literal('lost'), merged: z.boolean() }),
+]);
 export type Note = z.output<typeof note>;
+export type NoteKind = Note['kind'];
 
 /**
  * The stack a pull request's tab shows:
  *
- * - `unknown` until its repository's open pull requests and rulesets have been read, and for a
- *   tab that acts as nobody, which no poller reads them for;
+ * - `unknown` until its repository's open pull requests and rulesets have been read, and what GitHub
+ *   keeps of its stack for one that merged or closed or sat on one that did, and for a tab that acts
+ *   as nobody, which no poller reads them for. `layers` is how many layers the GitHub stack it's in
+ *   has, when GitHub said so as the tab opened, `null` otherwise;
  * - `none` when its pull request isn't in a stack: a stack shows when it has two layers or more,
- *   when the pull request is in a GitHub stack, or when it needs a rebase;
- * - `stack`: the root branch its bottom layer sits on; where the stack's changes start, as its bottom
- *   layer's own do (`start`): its base branch's tip, or the commit the layer below it left off at,
- *   `null` when that isn't known, which the diff of the stack's overview's code starts from; whether
- *   every layer is in one GitHub stack (`githubStack`), which its head then says; its rows and its
- *   notes; `offered`, whether Lo offers
- *   to convert it to a GitHub stack at all, over its tree or in its merge panel:
+ *   when the pull request is in a GitHub stack, or when it needs a rebase. `lone` is what shows all
+ *   the same when its overview names a stack, or GitHub did (`layers`, as above): its own row, unless
+ *   that isn't known, the branch it's on, where its changes start, and why no other layer shows;
+ *   `null` unless GitHub was asked what it keeps of its stack;
+ * - `stack`: the root branch its bottom layer sits on; where the stack's changes start (`start`), as
+ *   the lowest layer its top still holds does: its base branch's tip, or the commit the layer below it
+ *   left off at, or for one that merged or closed, the commit GitHub compares it with, `null` when
+ *   that isn't known, which the diff of the stack's overview's code starts from; whether every layer is in one GitHub
+ *   stack (`githubStack`), which its head then says; its rows and its notes; `offered`, whether Lo
+ *   offers to convert it to a GitHub stack at all, over its tree or in its merge panel:
  *   `stacks.offerConvert` on, and the offer not dismissed for one of its layers; and `callout`, the
- *   line the offer over the tree says, while it's offered and Lo could convert the chain through
- *   the layer on screen.
+ *   line the offer over the tree says, while it's offered and Lo could convert the chain through the
+ *   layer on screen.
  */
 export const stackView = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('unknown') }),
-  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.literal('unknown'), layers: number.nullable() }),
+  z.strictObject({
+    kind: z.literal('none'),
+    lone: z
+      .strictObject({
+        root: z.string().nullable(),
+        start: oid.nullable(),
+        layers: number.nullable(),
+        row: row.nullable(),
+        notes: z.array(note),
+      })
+      .nullable(),
+  }),
   z.strictObject({
     kind: z.literal('stack'),
     root: z.string(),
@@ -182,9 +218,6 @@ export type Notice = z.output<typeof notice>;
 
 /** A branch's name, as GitHub gives it: text. */
 const branch = z.string();
-
-/** A moment, in milliseconds since the Unix epoch. */
-const time = z.number().int().nonnegative();
 
 /**
  * What names a plan main keeps for making a chain a GitHub stack: the window confirms it by this,
@@ -403,6 +436,12 @@ export const contract = defineContract('stacks', {
       input: z.strictObject({ id: tabId, commit: oid }),
       reply: reply<number | null>(),
     },
+    /**
+     * Reads what GitHub keeps of the stack of the pull request in tab `id`, whatever its state, as
+     * once its overview names a stack no tree shows; with `again`, reads it and the layers' state
+     * again, as after it failed. `stack` then says what came of it.
+     */
+    look: { input: z.strictObject({ id: tabId, again: z.boolean() }), reply: reply<void>() },
   },
   topics: {
     /** A pull request's tab's stack, each time it changes. */
@@ -411,3 +450,29 @@ export const contract = defineContract('stacks', {
     conversion,
   },
 });
+
+/**
+ * Which order puts the branch a stack overview's writer goes up first: lower layers first at the
+ * first place two paths differ, and of two where one goes on from the other, the longer.
+ */
+function writersOrder(a: readonly number[], b: readonly number[]): number {
+  for (let at = 0; at < Math.min(a.length, b.length); at++) {
+    const [x, y] = [a[at] ?? 0, b[at] ?? 0];
+    if (x !== y) return x - y;
+  }
+  return b.length - a.length;
+}
+
+/**
+ * The one of `layers`, a stack's, the branch its overview's writer goes up ends at: through the
+ * lowest-numbered layer wherever more than one sits on another, to the top.
+ */
+export function writersTop<T extends { readonly path: readonly number[] }>(
+  layers: readonly T[],
+): T | undefined {
+  let first: T | undefined;
+  for (const layer of layers) {
+    if (!first || writersOrder(layer.path, first.path) < 0) first = layer;
+  }
+  return first;
+}

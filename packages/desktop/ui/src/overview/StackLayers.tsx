@@ -9,6 +9,7 @@ import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import { Skeleton } from '../Spinner.tsx';
 import {
+  ballOf,
   FINISHED,
   rail,
   railsOf,
@@ -31,7 +32,7 @@ export type LayerSummary =
 /** One layer of the stack, as its row in a stack overview shows it. */
 export interface StackLayer extends Pick<
   StackTreeLayer,
-  'key' | 'number' | 'title' | 'state' | 'branch' | 'sitsOn'
+  'key' | 'number' | 'title' | 'state' | 'when' | 'branch' | 'sitsOn'
 > {
   /** Shown for an open layer; any other says its state in its place ("Draft", "Merged"). */
   review?: StackReview | undefined;
@@ -45,6 +46,8 @@ export interface StackLayersProps {
   current?: string | undefined;
   /** A layer was clicked, or `⏎` pressed on it: show it, as `stacks.show` does. */
   onShow?: ((key: string) => void) | undefined;
+  /** What it says under the layers, as that the others can't be found. */
+  note?: string | undefined;
 }
 
 const row = cva(
@@ -68,6 +71,7 @@ function State({ layer }: { layer: StackLayer }) {
           <Icon name={STATE_ICONS[layer.state]} size={12} />
         </span>
         {finished.word}
+        {layer.state !== 'draft' && layer.when !== undefined && ` ${layer.when}`}
       </span>
     );
   }
@@ -108,14 +112,14 @@ function Summary({ summary }: { summary: LayerSummary }) {
 }
 
 /**
- * The stack's layers, a row each, at the measure: the rail and ball in a 20 px column (Powder on
- * the layer in the header), the title in `text-ui` 600, its number, its state, and under them its
- * summary. Each row is a button and a stop for `Tab`; a click or `⏎` shows the layer. It draws what
+ * The stack's layers, a row each, at the measure: the rail and ball in a 20 px column, as the tree
+ * draws them, the title in `text-ui` 600, its number, its state, with when it merged or closed, and
+ * under them its summary. Each row is a button and a stop for `Tab`; a click or `⏎` shows the layer. It draws what
  * it's given, as text.
  */
-export function StackLayers({ layers, current, onShow }: StackLayersProps) {
+export function StackLayers({ layers, current, onShow, note }: StackLayersProps) {
   const rails = railsOf(layers);
-  return (
+  const list = (
     <div className="stack-layers" role="list" aria-label="Layers">
       {layers.map((layer, index) => {
         const shape = rails[index];
@@ -140,14 +144,7 @@ export function StackLayers({ layers, current, onShow }: StackLayersProps) {
                   // The bottom layer's rail starts at its ball: nothing's drawn below the list.
                   sprout: (shape?.sprout ?? false) || index === 0,
                   last: shape?.last ?? true,
-                  ball:
-                    layer.state === 'merged'
-                      ? 'merged'
-                      : layer.state === 'closed'
-                        ? 'closed'
-                        : onScreen
-                          ? 'current'
-                          : 'rest',
+                  ball: ballOf(layer, onScreen),
                 })}
               />
               <span className="flex min-w-0 flex-col gap-2 wrap-anywhere">
@@ -165,5 +162,12 @@ export function StackLayers({ layers, current, onShow }: StackLayersProps) {
         );
       })}
     </div>
+  );
+  if (note === undefined) return list;
+  return (
+    <>
+      {list}
+      <p className="m-0 mt-8 text-fg-muted text-small">{note}</p>
+    </>
   );
 }

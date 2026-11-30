@@ -14,7 +14,7 @@ import { topOf } from '../../tab/contract.ts';
 import { useTabState, withoutBidi, type PullTab, type Run } from '../../tab/window/shared.ts';
 import type { StackView } from '../contract.ts';
 import { catchUp, stacks } from './layers.ts';
-import { layersName } from './runs.ts';
+import { layersName, startsOver } from './runs.ts';
 import { leaveRun } from './walk.ts';
 
 /** The first key `id` has now, as this system shows it, if it has one. */
@@ -26,7 +26,7 @@ function keyOf(id: string): string[] | undefined {
 /**
  * What the bar says of `run` from its stack, `view`: the layers' span and each one's title, and the
  * branches its diff goes between: from the head of the layer below its bottom one, or the branch the
- * stack sits on, to its top layer's head. Only numbers until the stack is known. When GitHub
+ * stack sits on where it starts there, to its top layer's head. Only numbers until the stack is known. When GitHub
  * couldn't compare them (`uncompared`), that they can't show as one diff, and that the top layer
  * shows alone.
  */
@@ -58,7 +58,7 @@ export function barOf(
   if (view?.kind !== 'stack' || !bottom || !top) {
     return { layers, name, branches: undefined, problem };
   }
-  const below = bottom.path.at(-2);
+  const below = startsOver(rows, bottom.number);
   const from = below === undefined ? view.root : rowOf(below)?.head;
   if (from === undefined || from === '' || top.head === '') {
     return { layers, name, branches: undefined, problem };

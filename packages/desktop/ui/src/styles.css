@@ -340,6 +340,13 @@
     0 0 / 200% 100%;
   animation: lo-shimmer 1.4s var(--lo-ease-in-out) infinite;
 }
+/* Where text would be that couldn't be read: the same bar, still. */
+@utility skeleton-still {
+  display: block;
+  height: var(--lo-sp-8);
+  border-radius: var(--lo-r-pill);
+  background: var(--lo-hover);
+}
 /* A term's byline while the store is read: a skeleton 120 px wide, about the byline's own. */
 @utility term-byline-wait {
   width: calc(var(--lo-sp-64) + var(--lo-sp-48) + var(--lo-sp-8));
@@ -800,6 +807,7 @@
   &[data-gave-up~='hint'] [data-gives='hint'],
   &[data-gave-up~='labels'] [data-gives='labels'],
   &[data-gave-up~='mark'] [data-gives='mark'],
+  &[data-gave-up~='kind'] [data-gives='kind'],
   &[data-gave-up~='branches'] [data-gives='branches'],
   &[data-gave-up~='detail'] [data-gives='detail']:not([data-heard]),
   &[data-gave-up~='actions'] [data-gives='actions'],
@@ -1491,6 +1499,10 @@
     border-radius: 50%;
     background: var(--stack-ball-fill, var(--stack-ground, var(--lo-bg-chrome)));
     box-shadow: var(--stack-ball-edge, inset 0 0 0 1.5px var(--lo-fg-dim));
+    /* Tint: the halo comes and goes with the row's ground as another layer is shown. */
+    transition-property: background-color, box-shadow;
+    transition-duration: var(--lo-dur-fast);
+    transition-timing-function: var(--lo-ease-out);
   }
 }
 @utility stack-rail-sprout {
@@ -1514,6 +1526,40 @@
 @utility stack-ball-closed {
   --stack-ball-fill: var(--lo-state-closed);
   --stack-ball-edge: none;
+}
+/* A layer that merged or closed, on screen: its state's fill, in the halo of what's on screen. */
+@utility stack-ball-merged-here {
+  --stack-ball-fill: var(--lo-state-merged);
+  --stack-ball-edge: 0 0 0 3px var(--lo-current-strong);
+}
+@utility stack-ball-closed-here {
+  --stack-ball-fill: var(--lo-state-closed);
+  --stack-ball-edge: 0 0 0 3px var(--lo-current-strong);
+}
+
+/* The author of a layer that merged or closed: its picture and a few letters at least, so its meta
+   keeps to one line, and no wider than its name. */
+@utility stack-author-short {
+  flex: 1 1 var(--lo-sp-48);
+  max-width: max-content;
+}
+
+/* A stack's layers while they're read (`StackSkeleton`): a hollow ball set back, and bars where the
+   head's words, a title and a layer's meta will be, its meta as tall as one with a picture. */
+@utility stack-ball-held {
+  --stack-ball-edge: inset 0 0 0 1.5px var(--lo-fg-disabled);
+}
+@utility stack-head-wait {
+  width: calc(var(--lo-sp-48) * 2);
+}
+@utility stack-title-wait {
+  width: 55%;
+}
+@utility stack-meta-wait {
+  height: var(--lo-sp-20);
+}
+@utility stack-meta-bar-wait {
+  width: 30%;
 }
 
 /* A stack overview's list of layers (`StackLayers`), at the measure on the sheet: the tree's rails
@@ -1566,6 +1612,18 @@
       flex-basis: 100%;
       margin-inline-start: calc(var(--lo-sp-8) * -1);
     }
+  }
+}
+
+/* The left panel's box. What comes above its files while they're on screen is one scroll up
+   (`data-lo-held-above`), and only then does it scroll, with no scrollbar: the files have their
+   own. */
+@utility left-scroll {
+  overflow: hidden;
+  scrollbar-width: none;
+  &[data-lo-held-above] {
+    overflow-y: auto;
+    overflow-anchor: none;
   }
 }
 

@@ -726,9 +726,10 @@ that floats.
   it arrives or comes to the front: politely, or assertively for `danger`. A title that changes in
   place isn't said again. The diff under the row keeps its rows still as a banner comes, by
   scrolling, unless that would put the cursor's row out of its top, as the first file's header at
-  the top would go: then it stays at the top and its content moves down with the row. An action that
-  can be busy takes `busy` (`false` at rest) and `working`, as a `Button` does. A banner that offers
-  takes `dismissChoices`, and its Dismiss asks where (see [Offers](#offers)).
+  the top would go: then it stays at the top and its content moves down with the row. A panel does
+  the same: what arrives above what it shows, as a stack's tree, comes with the panel's scroll held.
+  An action that can be busy takes `busy` (`false` at rest) and `working`, as a `Button` does. A
+  banner that offers takes `dismissChoices`, and its Dismiss asks where (see [Offers](#offers)).
 
 Base UI's popup parts (dialog, menu, popover, tooltip, toast and the like) are imported only by
 these pieces. `ui:lint` runs `scripts/check-popups.ts`, which fails on an import anywhere else, so a
@@ -1173,7 +1174,7 @@ them.
   says so with the heading's chevron, pointing right, in its ball's place: `lo-fg-subtle`, or Powder
   while it's the section on screen.
 - The stack overview is a subject of the Overview view, not a layer. Its list of layers is Lo's,
-  drawn live from the stack.
+  drawn live from the stack, with when each merged or closed where its review's word was.
 
 ## Writing
 

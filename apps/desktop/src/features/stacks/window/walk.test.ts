@@ -11,12 +11,21 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
-import { choosing, focused, OVERVIEW_ROW, OVERVIEW_TARGET, runTrouble, stacks } from './layers.ts';
+import {
+  choosing,
+  focused,
+  OVERVIEW_ROW,
+  OVERVIEW_TARGET,
+  runTrouble,
+  stacks,
+  whyAlone,
+} from './layers.ts';
 import {
   back,
   backable,
   branchFor,
   cancel,
+  choosable,
   choose,
   convertible,
   convertTarget,
@@ -102,10 +111,12 @@ function row(number: number, below: number[]): Row {
     authorType: 'User',
     head: `stack/${number}`,
     state: 'open',
+    endedAt: null,
     current: false,
     branch: false,
     on: null,
     path: [...below, number],
+    from: below[0] ?? number,
     review: null,
     checks: null,
     queue: null,
@@ -186,11 +197,11 @@ describe('gS', () => {
 
 describe('- in the file tree', () => {
   it('goes back to the file on screen in the tree for a pull request that isn’t in a stack', () => {
-    const tab = showing(7, { kind: 'none' });
+    const tab = showing(7, { kind: 'none', lone: null });
     goUp();
     expect(tree.goToTree).toHaveBeenCalledWith(tab.id);
     // Nor while Lo is still looking for one.
-    const looking = showing(8, { kind: 'unknown' });
+    const looking = showing(8, { kind: 'unknown', layers: null });
     goUp();
     expect(tree.goToTree).toHaveBeenLastCalledWith(looking.id);
   });
@@ -284,6 +295,32 @@ describe('a stack overview’s code', () => {
     expect(branchFor([...rows, merged], 94)).toEqual([90, 91, 92]);
     expect(branchFor([], undefined)).toEqual([]);
   });
+
+  it('starts at the lowest layer its top still holds', async () => {
+    const rows = [
+      row(324, []),
+      row(325, [324]),
+      { ...row(326, [324, 325]), from: 326 },
+      { ...row(327, [324, 325, 326]), from: 326 },
+    ];
+    expect(branchFor(rows, 327)).toEqual([326, 327]);
+    expect(branchFor(rows, undefined)).toEqual([326, 327]);
+    expect(branchFor(rows, 325)).toEqual([324, 325]);
+    described.layer = 327;
+    const tab = showing(327, { ...STACK, rows });
+    showStackAt(tab, 'src/limits.ts', undefined, COMMIT);
+    await answered();
+    await answered();
+    expect(bridge.calls).toContainEqual(['stacks.run', { id: tab.id, bottom: 326, top: 327 }]);
+    expect(upToNamed({ kind: 'layer', layer: 327 })).toBe('Show layers 3–4');
+    upTo({ kind: 'layer', layer: 327 });
+    await answered();
+    expect(bridge.calls.at(-1)).toEqual(['stacks.run', { id: tab.id, bottom: 326, top: 327 }]);
+    // Alone, it has none under it to show with.
+    expect(upToReady({ kind: 'layer', layer: 326 })).toBe(
+      'One diff can’t show #326 with the layers below it',
+    );
+  });
 });
 
 describe('+ in the stack’s tree', () => {
@@ -340,6 +377,18 @@ describe(']s again before main has answered', () => {
 });
 
 describe('choosing a run of layers', () => {
+  it('says why there’s none to choose where the tree shows one layer alone', () => {
+    for (const note of [
+      { kind: 'lost', merged: true },
+      { kind: 'mergedFailed', text: 'Couldn’t check merged pull requests' },
+    ] as const) {
+      const lone = { root: 'main', start: null, layers: null, row: row(90, []), notes: [note] };
+      showing(90, { kind: 'none', lone });
+      expect(choosable({ kind: 'layer', layer: 90 })).toBe(whyAlone(lone));
+      expect(upToReady({ kind: 'layer', layer: 90 })).toBe(whyAlone(lone));
+    }
+  });
+
   it('starts at a layer, grows along its branch with j and k, and shows on its diff with ⏎', async () => {
     const tab = showing(83, STACK);
     choose({ kind: 'layer', layer: 83 });
