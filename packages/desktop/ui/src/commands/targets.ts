@@ -137,8 +137,8 @@ export interface TermTarget {
    */
   onTerm?: true;
   /**
-   * One of the term's suggestions, by the pull request that offered it and when, which name it: what
-   * its own Accept and Dismiss act on, where `a` and `x` take the oldest.
+   * One of the term's suggestions, by the pull request that offered it and when, which name it:
+   * what its own Accept and Dismiss act on, where `a` and `x` take the oldest.
    */
   suggestion?: { readonly from: number; readonly at: string };
 }

@@ -1,8 +1,8 @@
 // What the overview's view says: who wrote it and when, and whose copy it is; why it can't be shown
 // (its findings by line, its sizes by kind, the format it's in) and why it couldn't be fetched,
-// with when it's fetched again; what it suggests and what waits for its merge; why the repo's definitions can't be
-// used, and why a term's row can't offer what they hold. Plain functions of what main and the check
-// found, so each wording is tested alone.
+// with when it's fetched again; what it suggests and what waits for its merge; why the repo's
+// definitions can't be used, and why a term's row can't offer what they hold. Plain functions of
+// what main and the check found, so each wording is tested alone.
 
 import {
   FORMAT,
@@ -242,8 +242,8 @@ export const OWN_DEFINITIONS = 'These definitions are this overview’s own.';
 export const WAITING_TITLE = 'Can’t show terms that join at merge';
 
 /**
- * Why what a term offers from the repo's glossary can't be had for it: they're still being read, the
- * repo has none, or they don't hold it.
+ * Why what a term offers from the repo's glossary can't be had for it: they're still being read,
+ * the repo has none, or they don't hold it.
  */
 export const OFFLINE = 'Offline';
 export const GLOSSARY_READING = 'Reading glossary…';

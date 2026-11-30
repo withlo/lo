@@ -1219,8 +1219,8 @@ const DEFINING = textOf(
 );
 
 /**
- * The repo's definitions as `terms.json` holds them: Credit, as it was, and Tenant; and Lease, which
- * waits for #80 to merge.
+ * The repo's definitions as `terms.json` holds them: Credit, as it was, and Tenant; and Lease,
+ * which waits for #80 to merge.
  */
 const DEFINED = JSON.stringify({
   format: 1,
@@ -1518,8 +1518,8 @@ test('ignores a term from its menu, in this repo or every repo: plain text at on
 });
 
 /**
- * The repo's definitions with Credit as it was, and Tenant with another name, a suggestion waiting on
- * it and seven earlier definitions.
+ * The repo's definitions with Credit as it was, and Tenant with another name, a suggestion waiting
+ * on it and seven earlier definitions.
  */
 const HISTORY = JSON.stringify({
   format: 1,
@@ -1795,8 +1795,8 @@ test('edits a term of the repo’s definitions from its menu, its card and i, ke
 });
 
 /**
- * {@link HISTORY}, Tenant with a second suggestion, the newer, from #72; and Quota with a suggestion,
- * which no overview here uses.
+ * {@link HISTORY}, Tenant with a second suggestion, the newer, from #72; and Quota with a
+ * suggestion, which no overview here uses.
  */
 const OFFERED = JSON.stringify({
   format: 1,

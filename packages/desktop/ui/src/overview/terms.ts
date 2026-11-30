@@ -62,9 +62,9 @@ const COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
  */
 export interface TermShown {
   /**
-   * Whose definition shows: the repo's (`store`) or the one that waits for the pull request to merge
-   * (`waiting`), which its card shows whole, or the overview's own (`overview`), which its card shows
-   * the first paragraph of.
+   * Whose definition shows: the repo's (`store`) or the one that waits for the pull request to
+   * merge (`waiting`), which its card shows whole, or the overview's own (`overview`), which its
+   * card shows the first paragraph of.
    */
   readonly source: 'store' | 'overview' | 'waiting';
   /** Its name: as the overview's glossary writes it, else as the repo's definitions do. */

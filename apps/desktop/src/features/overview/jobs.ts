@@ -164,9 +164,9 @@ export interface StoredTerm extends Omit<StoreTerm, 'changes' | 'suggestions'>, 
 export interface WaitingTerm extends StoreWaiting, Drawn {}
 
 /**
- * What reading `terms.json` gave: its format, its terms in the order it holds them, each name a term
- * goes by, its own and its aliases', with its term's key, and the terms that wait for each pull
- * request to merge, by its number, in the order the file holds them; or why it can't be used.
+ * What reading `terms.json` gave: its format, its terms in the order it holds them, each name a
+ * term goes by, its own and its aliases', with its term's key, and the terms that wait for each
+ * pull request to merge, by its number, in the order the file holds them; or why it can't be used.
  */
 export type TermsRead =
   | {

@@ -1727,7 +1727,8 @@ describe('a term’s row and card, with what they run', () => {
     expect(document.activeElement).toBe(lease);
     expect(shown.querySelector('.lo-hovercard__foot')).not.toBeNull();
 
-    // Where Show history can't run, its hint is left out, and a term with no suggestions has no link.
+    // Where Show history can't run, its hint is left out, and a term with no suggestions has no
+    // link.
     focus(cost!);
     expect(buttons().map((button) => button.textContent)).toEqual([]);
   });

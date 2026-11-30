@@ -1,7 +1,7 @@
 // The terms that wait for a pull request to merge, in its overview's Glossary section: rows of it,
-// with the overview's own, for those it doesn't list by another name; an overview without the section
-// gets one, last, after which only its footnotes come. Its tree is made again with them, sharing
-// every other block, so what's drawn of those stays as it is as a term is added.
+// with the overview's own, for those it doesn't list by another name; an overview without the
+// section gets one, last, after which only its footnotes come. Its tree is made again with them,
+// sharing every other block, so what's drawn of those stays as it is as a term is added.
 
 import type { Definition, OverviewBlock, OverviewTree } from '@lo/artifact';
 import { sameGeneration } from '@lo/ui/markdown';

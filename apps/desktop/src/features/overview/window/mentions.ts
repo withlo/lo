@@ -25,9 +25,9 @@ function* namesOf(
 }
 
 /**
- * The names Lo finds in an overview's text with `definitions`: the repo's terms', and what waits for
- * its pull request: a name both have is the repo's. Each names the row the overview's glossary has
- * for it, if it has one. None while they aren't read.
+ * The names Lo finds in an overview's text with `definitions`: the repo's terms', and what waits
+ * for its pull request: a name both have is the repo's. Each names the row the overview's glossary
+ * has for it, if it has one. None while they aren't read.
  */
 export function namesIn(definitions: Pick<Definitions, RowsOf>): TermNames | undefined {
   const { terms, waiting } = definitions;

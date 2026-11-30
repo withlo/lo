@@ -161,14 +161,16 @@ describe('which definition shows', () => {
 
   it('is its own while they’re read, one it marks as a suggestion, so it needn’t move once they are', () => {
     const parsed = overviewOf('- **Bucket** (changed): The tokens.', '- **Tenant**: Whoever pays.');
-    for (const subject of [OPEN, STACK, MERGED]) {
+    for (const subject of [OPEN, DRAFT, MERGED]) {
       const definitions = shown(parsed, { kind: 'reading' }, subject);
       expect(definitions.of('bucket')).toMatchObject({ kind: 'suggestion', stored: undefined });
       expect(definitions.of('tenant')?.kind).toBe('own');
       expect(definitions.suggests).toBe(1);
     }
-    // One that closed suggests nothing.
-    expect(shown(parsed, { kind: 'reading' }, CLOSED).of('bucket')?.kind).toBe('own');
+    // One that closed suggests nothing, nor does a stack's.
+    for (const subject of [CLOSED, STACK]) {
+      expect(shown(parsed, { kind: 'reading' }, subject).of('bucket')?.kind).toBe('own');
+    }
   });
 
   it("is the repository's for a term the text links that only they hold, else none", () => {
@@ -233,7 +235,7 @@ describe('a suggestion', () => {
   );
 
   it('is a term the overview marks, open, where theirs is another, over theirs and who that’s by', () => {
-    for (const subject of [OPEN, DRAFT, STACK, { ...OPEN, state: undefined }]) {
+    for (const subject of [OPEN, DRAFT, { ...OPEN, state: undefined }]) {
       const definitions = shown(parsed, terms, subject);
       expect(definitions.of('bucket')).toMatchObject({
         kind: 'suggestion',
@@ -250,7 +252,7 @@ describe('a suggestion', () => {
     }
   });
 
-  it('merged, shows while they still hold it, and closed, not at all', () => {
+  it('merged, shows while they still hold it; closed, or in a stack’s overview, not at all', () => {
     const held = shown(parsed, read(offered(264)), MERGED);
     expect(held.of('bucket')?.kind).toBe('suggestion');
     expect(textOf(held, 'bucket')).toContain('holds.');
@@ -262,7 +264,9 @@ describe('a suggestion', () => {
       expect(textOf(gone, 'bucket')).toContain('has.');
       expect(gone.suggests).toBe(0);
     }
-    expect(shown(parsed, read(offered(264)), CLOSED).of('bucket')?.kind).toBe('glossary');
+    for (const subject of [CLOSED, STACK]) {
+      expect(shown(parsed, read(offered(264)), subject).of('bucket')?.kind).toBe('glossary');
+    }
   });
 
   it('counts once for a term marked under its name and an alias alike', () => {

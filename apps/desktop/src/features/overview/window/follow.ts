@@ -287,8 +287,8 @@ export function glossaryOf(overview: DrawnOverview): GlossaryParts | undefined {
 
 /**
  * Goes to the overview's Glossary section: its heading at the top of the screen, and the first
- * term that waits for the pull request or that it suggests, else its first term, landed on and given focus. The tab's
- * history keeps where the reader was, so `⌃o` comes back.
+ * term that waits for the pull request or that it suggests, else its first term, landed on and
+ * given focus. The tab's history keeps where the reader was, so `⌃o` comes back.
  */
 export function goToGlossary(overview: DrawnOverview): void {
   const glossary = glossaryOf(overview);

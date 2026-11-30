@@ -2,9 +2,9 @@
 // request to merge, by their names and the other forms they're written in, as whole words in any
 // case, the longest first, the first mention in each section. Never in code, a link, a heading or a
 // figure, and not where the writer linked the term: its section has its mention already. Nothing is
-// kept in the tree: what's found is said beside it, by the text it's in, so its blocks stay the same
-// objects as the glossary changes. The work grows with the text alone: names are found through a
-// trie of their words, each as long as a name may be here.
+// kept in the tree: what's found is said beside it, by the text it's in, so its blocks stay the
+// same objects as the glossary changes. The work grows with the text alone: names are found through
+// a trie of their words, each as long as a name may be here.
 
 import type { Overview, OverviewBlock } from '@lo/artifact';
 import type { Block, Inline, Text } from '@lo/markdown';
@@ -303,8 +303,8 @@ function inText(node: Text, before: string, after: string, finding: Finding): vo
 
 /**
  * Whether what's from `start` to `end` in `value`, whose neighbours are `before` and `after`, is
- * whole words by itself: no letter goes on with it, and it isn't a part of a file's name, an address
- * or a name of code.
+ * whole words by itself: no letter goes on with it, and it isn't a part of a file's name, an
+ * address or a name of code.
  */
 function whole(value: string, start: number, end: number, before: string, after: string): boolean {
   const ahead = Array.from(before.slice(-AROUND) + value.slice(Math.max(0, start - AROUND), start));

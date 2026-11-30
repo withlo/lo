@@ -463,8 +463,8 @@ export function inGlossaryReady(target: TermTarget): true | string {
 }
 
 /**
- * Whether a term's menu lists Show in glossary: anywhere but in the glossary's tab, on one the repo's
- * glossary may hold.
+ * Whether a term's menu lists Show in glossary: anywhere but in the glossary's tab, on one the
+ * repo's glossary may hold.
  */
 export function inGlossaryListed(target: TermTarget): boolean {
   if (termsTab()?.kind !== 'pull') return false;

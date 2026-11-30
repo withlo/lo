@@ -1,10 +1,11 @@
 // A repo's glossary's tab, a `Page`: its head, with the repo, how many terms its definitions hold,
 // how many suggestions there are, which goes to the next term with one, whether GitHub can't be
-// reached, the account, and the field, which filters the terms as it's typed; under it, a row for each term by name, which expands as an overview's Glossary section's do, and
-// those the reader ignores in the Ignored group at the end; and a status bar of its own, with when
-// the definitions were last checked, why the last check failed where it did, and a hint for each of
-// the list's keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard
-// is on is its active descendant, ringed, with its key chips. While the definitions are first read,
+// reached, the account, and the field, which filters the terms as it's typed; under it, a row for
+// each term by name, which expands as an overview's Glossary section's do, and those the reader
+// ignores in the Ignored group at the end; and a status bar of its own, with when the definitions
+// were last checked, why the last check failed where it did, and a hint for each of the list's
+// keys, which runs it when clicked. The list is one stop for `Tab`: the row the keyboard is on is
+// its active descendant, ringed, with its key chips. While the definitions are first read,
 // skeletons of the facts and the rows; with none, an empty state; where they can't be used, why.
 
 import {

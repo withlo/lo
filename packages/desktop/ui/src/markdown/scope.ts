@@ -92,8 +92,8 @@ export function generationOf(tree: object): number {
 }
 
 /**
- * Gives `tree`, made from `from` with blocks of its own added, the number of `from`, so what's drawn
- * from the blocks the two share stays as it is.
+ * Gives `tree`, made from `from` with blocks of its own added, the number of `from`, so what's
+ * drawn from the blocks the two share stays as it is.
  */
 export function sameGeneration(tree: object, from: object): void {
   generations.set(tree, generationOf(from));

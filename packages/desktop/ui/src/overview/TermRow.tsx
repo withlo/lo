@@ -1,6 +1,6 @@
 // A term as a glossary lists it, wherever one does: an overview's Glossary section and the repo's
-// glossary. Three columns: the term with its tags under it, its definition (and the glossary's, where
-// it suggests another), and the row's end controls, its `⋯` and the chevron that expands it.
+// glossary. Three columns: the term with its tags under it, its definition (and the glossary's,
+// where it suggests another), and the row's end controls, its `⋯` and the chevron that expands it.
 // Expanded, the definition's column goes on with who it's by, the other names it goes by, the
 // suggestions waiting on it and its earlier definitions. In its own box under 420 px wide it's one
 // column: the term and its tags, the end controls on the term's line, then the definition.

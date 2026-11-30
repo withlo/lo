@@ -1,6 +1,6 @@
 // What's at work on each term of a tab's repository's definitions, besides an edit Edit term is
-// saving: a suggestion accepted or dismissed, as main writes it, until the definitions the tab shows
-// hold it. Every change to the term is refused meanwhile with its verb, "Accepting…", and its
+// saving: a suggestion accepted or dismissed, as main writes it, until the definitions the tab
+// shows hold it. Every change to the term is refused meanwhile with its verb, "Accepting…", and its
 // control says it.
 
 import { createStore } from 'zustand/vanilla';

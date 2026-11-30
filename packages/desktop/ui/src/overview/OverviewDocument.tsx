@@ -421,7 +421,8 @@ export function OverviewDocument({
                           />
                           {section.folds ? (
                             <Collapse
-                              // Opened at once, as something went into it: drawn open from the start.
+                              // Opened at once, as something went into it: drawn open from the
+                              // start.
                               key={folds.opened.get(heading) ?? 0}
                               open={open}
                               className={SECTION_CLASS}

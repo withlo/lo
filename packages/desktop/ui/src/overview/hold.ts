@@ -4,8 +4,8 @@
 // reader reads from changes size, as a code block's does when its code comes, or text's as its
 // face loads, the scroll takes the change: that place is the first of the article's blocks that
 // starts on screen, a section's own among them, and a glossary's rows, so one the reader expands
-// grows down the page wherever the glossary starts. The window's own scroll anchoring is off, so the
-// change is taken once.
+// grows down the page wherever the glossary starts. The window's own scroll anchoring is off, so
+// the change is taken once.
 //
 // Until the reader first scrolls, or jumps somewhere in it, the place they read from is the
 // document's top, banners included: nothing scrolls it out of sight. A box moving down takes the

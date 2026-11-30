@@ -76,17 +76,17 @@ function useMenuOpen(
 }
 
 /**
- * A use of a defined term, the writer's link or one Lo found: a dotted underline, and a card with its
- * definition while the pointer rests on it or it has focus. `⏎`, or a click, goes to its row in the
- * overview's glossary, or with none there, in the repo's; `Esc` closes the card until focus leaves
- * the term or the pointer opens it again. The card never takes focus and holds nothing that can, so
- * `Tab` goes on from the term to whatever follows it: its links take a click, and leave focus where
- * it was. It copies the glossary, whose row holds the definition whole and describes the term to
- * screen readers. With the repo's definitions, it shows what the overview shows for the term: the
- * repo's definition or its own, its tags, the glossary's definition where the overview suggests
- * another, and who it's by. With a menu, the card has its `⋯`, and stays open while
- * the menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term
- * the reader ignores is plain text, its underline gone in a Tint.
+ * A use of a defined term, the writer's link or one Lo found: a dotted underline, and a card with
+ * its definition while the pointer rests on it or it has focus. `⏎`, or a click, goes to its row in
+ * the overview's glossary, or with none there, in the repo's; `Esc` closes the card until focus
+ * leaves the term or the pointer opens it again. The card never takes focus and holds nothing that
+ * can, so `Tab` goes on from the term to whatever follows it: its links take a click, and leave
+ * focus where it was. It copies the glossary, whose row holds the definition whole and describes
+ * the term to screen readers. With the repo's definitions, it shows what the overview shows for the
+ * term: the repo's definition or its own, its tags, the glossary's definition where the overview
+ * suggests another, and who it's by. With a menu, the card has its `⋯`, and stays open while the
+ * menu it opened is; the menu a right-click or the menu key opens on the term closes it. A term the
+ * reader ignores is plain text, its underline gone in a Tint.
  */
 export function Term({ term, children }: { term: TermTarget; children: ReactNode }) {
   const { glossary, container, terms } = useGlossary();
@@ -357,8 +357,8 @@ interface HoverCardProps {
 
 /**
  * A term's card (`TermCard`): its name and tags, its definition, the glossary's where it suggests
- * another, and who it's by. Base UI's preview card places it and closes it on `Esc` or a press elsewhere;
- * unlike a popover, it adds nothing focusable around the term.
+ * another, and who it's by. Base UI's preview card places it and closes it on `Esc` or a press
+ * elsewhere; unlike a popover, it adds nothing focusable around the term.
  */
 function HoverCard({
   open,

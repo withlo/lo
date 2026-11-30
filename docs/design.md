@@ -608,8 +608,8 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 - **Suggestions.** A term the overview marks changed shows the overview's definition, tagged
   "Suggestion", over the repo's. So does one that waits for the PR, once the repo has it with
   another definition. On an open PR it's while the two differ; on a merged one, while the repo's
-  definitions still hold the suggestion. Any term can have suggestions, and whoever can push accepts
-  or dismisses each.
+  definitions still hold the suggestion. A stack's overview suggests nothing. Any term can have
+  suggestions, and whoever can push accepts or dismisses each.
 - **Ignored terms** (`overview.ignored`) are plain text, in the text and in the glossary.
 
 ### Links between the overview and the code

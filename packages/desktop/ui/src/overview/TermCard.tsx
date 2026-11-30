@@ -1,8 +1,8 @@
 // A term's card: what a term in the text shows while the pointer rests on it or it has keyboard
-// focus. Its head (the term, its tags and its `⋯`), its definition, the glossary's where it suggests
-// another, who it's by, its suggestions and a foot of hints. The card takes no focus, and a screen reader never hears
-// it: the term's own keys and menu do everything its buttons do, and the term's row in the glossary
-// holds the same words.
+// focus. Its head (the term, its tags and its `⋯`), its definition, the glossary's where it
+// suggests another, who it's by, its suggestions and a foot of hints. The card takes no focus, and
+// a screen reader never hears it: the term's own keys and menu do everything its buttons do, and
+// the term's row in the glossary holds the same words.
 
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 

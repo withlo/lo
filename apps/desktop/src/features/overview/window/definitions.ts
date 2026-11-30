@@ -38,8 +38,8 @@ export interface TermByline {
  * - `own`: only the overview defines it;
  * - `waiting`: people added it from the pull request, for when it merges;
  * - `suggestion`: the repository's definitions hold it, and the overview, or who added it from the
- *   pull request, defines it another way, which becomes a suggestion as the pull request merges; and
- *   one the overview marks so, while they're still being read.
+ *   pull request, defines it another way, which becomes a suggestion as the pull request merges;
+ *   and one the overview marks so, while they're still being read.
  */
 export type TermKind = 'glossary' | 'own' | 'waiting' | 'suggestion';
 
@@ -217,7 +217,11 @@ export function definitionsOf(
     }
     if (!own) return undefined;
     // Marked, it's likely one while they're still read, so its tag and its place needn't change.
-    const likely = terms.kind === 'reading' && own.mark !== undefined && subject.state !== 'closed';
+    const likely =
+      terms.kind === 'reading' &&
+      subject.kind === 'pull' &&
+      subject.state !== 'closed' &&
+      own.mark !== undefined;
     return of(likely ? 'suggestion' : 'own', own.children);
   };
 
@@ -262,8 +266,8 @@ export function isMarked(term: Pick<ShownTerm, 'kind'>): boolean {
 }
 
 /**
- * What shows for `stored`, a term only the repository's definitions hold, as their own list does, by
- * its own key: their definition, with who it's by; plain text where the reader ignores it by any
+ * What shows for `stored`, a term only the repository's definitions hold, as their own list does,
+ * by its own key: their definition, with who it's by; plain text where the reader ignores it by any
  * name it goes by, in `ignored`.
  */
 export function storedShown(stored: StoredTerm, ignored: ReadonlySet<string>): ShownTerm {
@@ -347,7 +351,8 @@ function bylineOf(stored: StoredTerm): TermByline {
 /**
  * Whether the overview suggests its definition of `own`, written as `entry`, of a term the
  * repository's definitions hold, `stored`: it marks it so, and, on an open pull request, they hold
- * another, or, on one that merged, they still hold its suggestion. One that closed suggests nothing.
+ * another, or, on one that merged, they still hold its suggestion. One that closed suggests
+ * nothing, and nor does a stack's overview, as no merge is the whole stack's.
  */
 function suggests(
   own: Definition,
@@ -355,8 +360,8 @@ function suggests(
   stored: StoredTerm,
   subject: Subject,
 ): boolean {
-  if (own.mark === undefined) return false;
-  if (subject.kind === 'stack' || subject.state === undefined || isOpen(subject.state)) {
+  if (own.mark === undefined || subject.kind === 'stack') return false;
+  if (subject.state === undefined || isOpen(subject.state)) {
     const definition = entry?.definition;
     return definition === undefined || !sameDefinition(definition, stored.definition);
   }

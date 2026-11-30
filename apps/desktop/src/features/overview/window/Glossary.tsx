@@ -1,11 +1,11 @@
 // The repo's definitions in a tab's overview: what each of its terms shows with them, for the
-// document to draw (the definition, its tags, the glossary's where it suggests another, who it's by,
-// whether the reader ignores it, and what its row holds expanded), with the names Lo finds in its
-// text, the term's menu, "Stop ignoring", which rows are expanded and what a row and a card run; the
-// line under the byline that says what the pull request suggests and what waits for its merge, with
-// "Go to glossary"; the note under the Glossary heading when they can't be used; and the section's
-// foot, once they're read: how many terms the repo's glossary holds, and "Glossary", which shows it
-// in its tab.
+// document to draw (the definition, its tags, the glossary's where it suggests another, who it's
+// by, whether the reader ignores it, and what its row holds expanded), with the names Lo finds in
+// its text, the term's menu, "Stop ignoring", which rows are expanded and what a row and a card
+// run; the line under the byline that says what the pull request suggests and what waits for its
+// merge, with "Go to glossary"; the note under the Glossary heading when they can't be used; and
+// the section's foot, once they're read: how many terms the repo's glossary holds, and "Glossary",
+// which shows it in its tab.
 
 import { sameDefinition, STORE_LIMITS, type Account } from '@lo/artifact';
 import {
@@ -163,9 +163,10 @@ interface Changes {
 }
 
 /**
- * What the document shows for each term of tab `tab`'s `definitions`, each worked out once, as asked
- * for, with the terms' menu, "Stop ignoring", which turns off both of a term's switches in `repo`, the rows
- * `expanded`, what a row and a card run, and what `changes` are at work and failed.
+ * What the document shows for each term of tab `tab`'s `definitions`, each worked out once, as
+ * asked for, with the terms' menu, "Stop ignoring", which turns off both of a term's switches in
+ * `repo`, the rows `expanded`, what a row and a card run, and what `changes` are at work and
+ * failed.
  */
 function shownWith(
   tab: string,
@@ -513,9 +514,9 @@ function StoreNote({ tab, why }: { tab: string; why: StoreFailure }) {
 }
 
 /**
- * What the Glossary section of an open pull request's overview says last while the repo's definitions
- * can't be used, which hold what waits for its merge: that it isn't shown, and what to do about it.
- * Why is said at the section's top.
+ * What the Glossary section of an open pull request's overview says last while the repo's
+ * definitions can't be used, which hold what waits for its merge: that it isn't shown, and what to
+ * do about it. Why is said at the section's top.
  */
 function WaitingNote({ tab, why }: { tab: string; why: StoreFailure }) {
   const action = storeAction(why, useReadAgain(tab));

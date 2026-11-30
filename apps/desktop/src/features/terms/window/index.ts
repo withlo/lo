@@ -1,10 +1,10 @@
 // What a glossary's term offers in the window, wherever it is: in an overview's text, its card or
-// its row, or its row in the repo's glossary's tab. Edit term opens on it; its row expands, with its
-// suggestions to accept or dismiss, and from the text it goes to its row to show its history; from
-// an overview it goes to its row in the glossary's tab; its menu's two switches show it as plain
-// text, in this repo or in every repo; and in the glossary's tab, Delete term deletes it. Each
-// through what the overview shares; they go with overviews, as Settings turns them off, and come
-// back.
+// its row, or its row in the repo's glossary's tab. Edit term opens on it; its row expands, with
+// its suggestions to accept or dismiss, and from the text it goes to its row to show its history;
+// from an overview it goes to its row in the glossary's tab; its menu's two switches show it as
+// plain text, in this repo or in every repo; and in the glossary's tab, Delete term deletes it.
+// Each through what the overview shares; they go with overviews, as Settings turns them off, and
+// come back.
 
 import { handlers, type TermTarget } from '@lo/ui/commands';
 

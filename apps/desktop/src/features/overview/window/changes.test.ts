@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // Accept suggestion and Dismiss suggestion in the window: what each sends, with what the reader saw
 // it change, at work until the definitions show it, every change to the term refused meanwhile with
-// its verb; a suggestion's own, of two from one pull request too, or the oldest; and what failed, in
-// the term's row where it's on screen, else in a toast, with "Check again" where GitHub's answer was
-// lost, until it no longer applies; Accept over a definition edited since, a conflict. In a
+// its verb; a suggestion's own, of two from one pull request too, or the oldest; and what failed,
+// in the term's row where it's on screen, else in a toast, with "Check again" where GitHub's answer
+// was lost, until it no longer applies; Accept over a definition edited since, a conflict. In a
 // glossary's tab, as on an overview's row.
 
 import { IGNORED_ATTRIBUTE } from '@lo/ui/overview';

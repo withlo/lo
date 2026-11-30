@@ -1,7 +1,7 @@
-// An overview's Glossary section: a row (`TermRow`) for each term it defines and each that waits for
-// the pull request to merge, those tagged so and those it suggests another definition of first, by
-// name, then a hairline and the rest, by name. With the repo's definitions, each row shows what the
-// overview shows for its term: the repo's definition or the overview's own, its tags, and the
+// An overview's Glossary section: a row (`TermRow`) for each term it defines and each that waits
+// for the pull request to merge, those tagged so and those it suggests another definition of first,
+// by name, then a hairline and the rest, by name. With the repo's definitions, each row shows what
+// the overview shows for its term: the repo's definition or the overview's own, its tags, and the
 // glossary's definition where it suggests another; and under the section's heading, why the repo's
 // definitions can't be used, where they can't. A row expands, by its chevron: who its definition is
 // by, its other names, its suggestions and its earlier definitions. The terms the reader ignores
@@ -263,7 +263,8 @@ export interface GlossaryParts {
   readonly heading: HTMLElement | undefined;
   /**
    * Its first row: the first term the pull request adds or suggests another definition of, else its
-   * first term, of those the reader doesn't ignore; with none, the Ignored group's row, which holds them.
+   * first term, of those the reader doesn't ignore; with none, the Ignored group's row, which holds
+   * them.
    */
   readonly first: HTMLElement | undefined;
   /** That row's term, or the Ignored group's row, which a jump to the row focuses. */

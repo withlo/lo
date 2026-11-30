@@ -88,8 +88,8 @@ export function turnExpanded(target: TermTarget, to?: boolean): void {
 }
 
 /**
- * Whether Show history can act on `target`, a term in the overview's text or its card, or why not: it
- * goes to the term's row, in the overview's Glossary section, or with none there, in the repo's
+ * Whether Show history can act on `target`, a term in the overview's text or its card, or why not:
+ * it goes to the term's row, in the overview's Glossary section, or with none there, in the repo's
  * glossary's tab, and the row shows its history only from the repo's glossary. Its row has Expand
  * term instead, and a term the reader ignores has no card or menu: nothing to say there.
  */

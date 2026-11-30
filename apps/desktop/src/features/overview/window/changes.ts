@@ -281,8 +281,8 @@ function settle(asked: Asked, change: TermChange, outcome: EditOutcome): void {
 /**
  * Says the term isn't as the reader saw it, as main found it (`now`, null where it was deleted).
  * Accept over a definition edited since is a conflict, in the row, whose action accepts over
- * theirs, unless the suggestion is gone too. A term or a suggestion gone, which nothing brings back,
- * is said in a toast.
+ * theirs, unless the suggestion is gone too. A term or a suggestion gone, which nothing brings
+ * back, is said in a toast.
  */
 function stale(asked: Asked, change: TermChange, now: TermNow | null): void {
   const { tab, key } = asked;
