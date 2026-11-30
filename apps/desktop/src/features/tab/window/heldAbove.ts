@@ -5,7 +5,8 @@
 // come inside its own scroller, at the height it has, so its head and the files stay where they are,
 // and its rows do too: they're one scroll up in the tree. Either ends once the reader scrolls to the
 // top, or something there takes focus or a key: then they share the panel as they would have. What
-// came keeps to half the panel either way, as it changes height too.
+// came above also comes into sight as the reader goes to a row of it out of sight, as by stepping to
+// a layer. What came keeps to half the panel either way, as it changes height too.
 
 /** What marks the panel's scroller, whose one child holds what the panel shows. */
 export const LEFT_SCROLL = 'data-lo-left-scroll';
@@ -99,6 +100,15 @@ export function holdAbove(came: HTMLElement, ended: () => void = () => undefined
   sized?.observe(came);
   sized?.observe(panel);
   return end;
+}
+
+/** Whether `row` is in sight in its left panel, none of it past the panel's edges. */
+export function inSight(row: Element): boolean {
+  const panel = row.closest(`[${LEFT_SCROLL}]`);
+  if (!panel) return true;
+  const { top, bottom } = row.getBoundingClientRect();
+  const frame = panel.getBoundingClientRect();
+  return top >= frame.top && bottom <= frame.bottom;
 }
 
 /** What {@link holdRows} holds. */

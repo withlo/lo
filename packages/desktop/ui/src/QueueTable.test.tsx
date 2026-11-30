@@ -7,11 +7,13 @@
 import { act, createRef } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { buildCss } from '../scripts/stylesheet.ts';
 import { missingRules } from '../test/classes.ts';
 import { cleanUp, click, focus, press, render } from '../test/dom.ts';
 import { Button } from './Button.tsx';
 import {
   QueueTable,
+  QueueTableSkeleton,
   type LeftEntry,
   type LeftReason,
   type QueueEntry,
@@ -221,6 +223,30 @@ describe('QueueTable', () => {
     const layers = row(host, '4821');
     expect(layers.textContent).toContain('3 layers');
     expect(layers.textContent).toContain('· stack #4818–#4821');
+  });
+
+  it('gives the pull request more of a narrow table, whose author keeps a few letters', async () => {
+    const host = render(<QueueTable label="Merge queue for main" items={items} />);
+    // The table is the container its rows answer to, and so is what holds its place.
+    expect(host.querySelector('[role="grid"]')?.classList.contains('@container')).toBe(true);
+    vi.useFakeTimers();
+    const wait = render(<QueueTableSkeleton status="Opening merge queue…" />);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    vi.useRealTimers();
+    const held = wait.querySelector('.queue-columns');
+    expect(held?.parentElement?.classList.contains('@container')).toBe(true);
+    const css = (await buildCss(['queue-columns'])).replace(/\s+/g, ' ');
+    expect(css).toContain(
+      '@container (width < 45rem) { grid-template-columns: calc(var(--lo-sp-40) + var(--lo-sp-4)) minmax(0, 1fr) calc(var(--lo-sp-64) + var(--lo-sp-48)) var(--lo-sp-64) calc(var(--lo-sp-64) + var(--lo-sp-24)) calc(var(--lo-sp-64) + var(--lo-sp-32)); }',
+    );
+    const author = [...row(host, '4806').querySelectorAll('span')].find(
+      (each) => each.textContent === 'dee-adeyemi',
+    );
+    expect(author?.className).toContain('min-w-cut');
+    expect(author?.className).toContain('truncate');
+    expect(author?.previousElementSibling?.className).toContain('size-16');
   });
 
   it('tints only the row the keyboard is on', () => {

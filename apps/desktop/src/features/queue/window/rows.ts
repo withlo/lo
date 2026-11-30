@@ -126,7 +126,7 @@ export function toMerge(seconds: number | null): string {
 
 /** Where to load the picture of who opened `entry` from: none for an account GitHub deleted. */
 function imageOf({ author, authorType }: Pick<Entry, 'author' | 'authorType'>): string | undefined {
-  return author === null ? undefined : avatarImage({ login: author, type: authorType ?? '' }, 'sm');
+  return author === null ? undefined : avatarImage({ login: author, type: authorType ?? '' }, 'xs');
 }
 
 function tableEntry(entry: Entry, now: number): TableEntry {

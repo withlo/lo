@@ -6,7 +6,7 @@
 import { act, type MouseEvent } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { buildCss, hasRule } from '../scripts/stylesheet.ts';
+import { buildCss, declarations, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import {
   countText,
@@ -158,7 +158,7 @@ function shape(host: HTMLElement): Record<string, string> {
 
 /** What the head says of layers in `states`. */
 function counted(...states: StackTreeLayer['state'][]): string {
-  return countText(states.map((state) => ({ state })));
+  return countText(states.map((state) => ({ state }))).join('');
 }
 
 /**
@@ -281,6 +281,34 @@ describe('StackTree', () => {
     expect(lone.querySelector('section > div')?.textContent).toBe('Stack');
   });
 
+  it('then gives up how many closed, whole, still heard, and keeps how many landed', async () => {
+    const landed = (['merged', 'closed', 'closed', 'open'] as const).map((state, at) => ({
+      ...LAYERS[at]!,
+      state,
+    }));
+    const host = render(<StackTree {...props({ layers: landed })} />);
+    const head = host.querySelector('section > div');
+    expect(head?.textContent).toBe('StackBranch stack · 1 of 4 merged · 2 closed');
+    const closed = head?.querySelector('[data-gives="closed"]');
+    expect(closed?.textContent).toBe(' · 2 closed');
+    expect(closed?.hasAttribute('data-heard')).toBe(true);
+    // With no room at all, every step goes, the kind before it.
+    expect(head?.getAttribute('data-gave-up') ?? '').toBe('');
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+    rerender(host, <StackTree {...props({ layers: landed, checking: 'Checking…' })} />);
+    expect(head?.getAttribute('data-gave-up')).toBe('drop1 kind closed');
+    // Out of sight, not gone.
+    const css = (await buildCss(['give-up'])).replace(/\s+/g, ' ');
+    expect(css).toMatch(
+      /\[data-gave-up~='closed'\] \[data-gives='closed'\]\[data-heard\] \{ position: absolute;/,
+    );
+    // All of them closed, there's nothing else to say.
+    const all = landed.map((layer) => ({ ...layer, state: 'closed' as const }));
+    const over = render(<StackTree {...props({ layers: all })} />);
+    expect(over.querySelector('section > div')?.textContent).toBe('StackBranch stack · 4 closed');
+    expect(over.querySelector('[data-gives="closed"]')).toBeNull();
+  });
+
   it('keeps its head to one line, cutting its words before its controls', () => {
     const host = render(
       <StackTree {...props({ actions: <button type="button">Next layer</button> })} />,
@@ -331,6 +359,17 @@ describe('StackTree', () => {
       const host = render(<StackTree {...props({ layers: [{ ...first, author }] })} />);
       expect(row(host, 'a').querySelector('img')?.getAttribute('src')).toBe(author.image);
       expect(said(row(host, 'a'))).not.toContain('RK');
+    });
+
+    it('draws the picture inside its line, and holds its row while it’s read as tall as that', async () => {
+      const host = render(<StackTree {...props()} />);
+      const avatar = [...row(host, 'a').querySelectorAll('[aria-hidden="true"]')].find(
+        (each) => each.textContent === 'RK',
+      );
+      expect(avatar?.className).toContain('size-16');
+      const css = await buildCss(['size-16', 'stack-meta-wait']);
+      expect(declarations(css, 'size-16')).toContain('var(--lo-sp-16)');
+      expect(declarations(css, 'stack-meta-wait')).toBe('height: var(--lo-sp-16);');
     });
 
     it('leaves out who opened it for a deleted account', () => {
@@ -1122,6 +1161,13 @@ describe('StackTree', () => {
       expect(shown?.className).toBe('move-swap');
       expect(shown?.textContent).toBe('Checking stack…');
       expect(host.querySelector('.stack-head-wait')).not.toBeNull();
+      // It starts where the head's words do: as far in, past the inset of the rows it's among.
+      const wait = shown?.firstElementChild;
+      const inset = host.querySelector('[data-stack-rows]');
+      expect(host.querySelector('section > div')?.className).toContain('ps-16');
+      expect(inset?.className).toContain('px-6');
+      expect(wait?.className).toContain('-ms-6');
+      expect(wait?.className).toContain('ps-16');
       vi.useRealTimers();
     });
 

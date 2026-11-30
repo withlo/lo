@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react';
 
@@ -53,7 +54,8 @@ export interface ContextMenuItem {
   readonly busy?: boolean | undefined;
   /**
    * What its reason may come to be while the menu is open, longest of all: its second line is there
-   * from the first draw, and as wide, so nothing moves as the reason changes or goes.
+   * from the first draw, and as wide, so nothing moves as the reason changes or goes. One that opens
+   * with no reason has its label in the middle of that room until a reason comes.
    */
   readonly room?: readonly string[] | undefined;
 }
@@ -96,8 +98,9 @@ export interface ContextMenuProps {
   opener?: Element | undefined;
   /**
    * Highlights the first action that can be done now as the menu opens, as a menu opened from the
-   * keyboard does, so `⏎` acts at once: the first action, where none can. A pointer opens it with
-   * nothing highlighted.
+   * keyboard does, so `⏎` acts at once: the first action, where none can. Of several to choose from
+   * (`chosen`), it's the first that can be chosen and isn't in use, else the one in use, and never a
+   * command. A pointer opens it with nothing highlighted.
    */
   highlightFirst?: boolean | undefined;
   /**
@@ -202,12 +205,9 @@ export function ContextMenu({
     if (!shown || !highlightFirst) return undefined;
     const frame = requestAnimationFrame(() => {
       queueMicrotask(() => {
-        const actions = [
+        firstOf([
           ...(popup.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []),
-        ];
-        (
-          actions.find((action) => action.getAttribute('aria-disabled') !== 'true') ?? actions[0]
-        )?.focus();
+        ])?.focus();
       });
     });
     return () => cancelAnimationFrame(frame);
@@ -250,6 +250,7 @@ export function ContextMenu({
                 <Row
                   key={item.id}
                   item={item}
+                  shown={shown}
                   onClick={() => {
                     // Leaving, it has said what was chosen already.
                     if (shown) chosen.current = item.id;
@@ -280,53 +281,98 @@ export function ContextMenu({
   );
 }
 
+/** Whether `action`, a row, can be chosen now. */
+function can(action: HTMLElement): boolean {
+  return action.getAttribute('aria-disabled') !== 'true';
+}
+
+/** What a menu opened from the keyboard highlights of `actions`, its rows (`highlightFirst`). */
+function firstOf(actions: readonly HTMLElement[]): HTMLElement | undefined {
+  const choices = actions.filter((action) => action.getAttribute('role') === 'menuitemradio');
+  if (choices.length === 0) return actions.find(can) ?? actions[0];
+  const inUse = choices.find((action) => action.getAttribute('aria-checked') === 'true');
+  return choices.find((action) => action !== inUse && can(action)) ?? inUse ?? choices[0];
+}
+
+/** Only a fresh press chooses: a held key that opened the menu would choose what it highlights. */
+function dropRepeat(event: KeyboardEvent): void {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+}
+
 /** A row: an action, a switch, or one of several to choose from. */
-function Row({ item, onClick }: { item: ContextMenuItem; onClick: () => void }) {
+function Row({
+  item,
+  shown,
+  onClick,
+}: {
+  item: ContextMenuItem;
+  shown: boolean;
+  onClick: () => void;
+}) {
   const { disabled, room } = item;
   // Two lines, the second under its label, where it has a reason or may come to.
   const reason = Boolean(disabled) || room !== undefined;
+  // One that opened with a reason keeps its label where it is as the reason goes.
+  const opened = useRef({ shown: false, reason: false });
+  if (shown !== opened.current.shown) {
+    opened.current = { shown, reason: shown ? Boolean(disabled) : opened.current.reason };
+  }
+  const middle = room !== undefined && !opened.current.reason && !disabled;
   const own = {
     label: item.label,
     disabled: disabled !== undefined,
     ...keyAria(item.keys, item.shortcut),
     onClick,
+    onKeyDown: dropRepeat,
     className: `${room === undefined ? ITEM : CHANGES} ${item.under === true ? UNDER : ''}`,
   };
+  const beside = keyBox({ reason: reason && !middle });
+  const lines = (
+    <>
+      <span>{item.label}</span>
+      {reason && (
+        <span className={reasonLine({ held: room !== undefined })}>
+          {/* A line, whatever it says now. */}
+          <span className="col-start-1 row-start-1 min-h-1lh">{disabled}</span>
+          {room?.map((each) => (
+            <span key={each} aria-hidden="true" className="invisible col-start-1 row-start-1">
+              {each}
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  );
   const face = (
     <>
       {item.picture !== undefined && (
-        <span className={`${keyBox({ reason })} group-data-disabled:opacity-50`}>
-          {item.picture}
-        </span>
+        <span className={`${beside} group-data-disabled:opacity-50`}>{item.picture}</span>
       )}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span>{item.label}</span>
-        {reason && (
-          <span className={reasonLine({ held: room !== undefined })}>
-            {/* A line, whatever it says now. */}
-            <span className="col-start-1 row-start-1 min-h-1lh">{disabled}</span>
-            {room?.map((each) => (
-              <span key={each} aria-hidden="true" className="invisible col-start-1 row-start-1">
-                {each}
-              </span>
-            ))}
+      {middle ? (
+        <span className="grid min-w-0 flex-1 grid-cols-1 items-center">
+          <span className="col-start-1 row-start-1">{item.label}</span>
+          {/* The room its two lines take. */}
+          <span aria-hidden="true" className="invisible col-start-1 row-start-1 flex flex-col">
+            {lines}
           </span>
-        )}
-      </span>
+        </span>
+      ) : (
+        <span className="flex min-w-0 flex-1 flex-col">{lines}</span>
+      )}
       {item.busy === true && (
-        <span className={keyBox({ reason })}>
+        <span className={beside}>
           <Spinner />
         </span>
       )}
       {(item.checked === true || item.chosen === true) && (
         // On the label's line, before its key, as the palette draws a switch's.
-        <span className={keyBox({ reason })}>
+        <span className={beside}>
           <Icon name="check" size={14} />
         </span>
       )}
       {item.keys && item.keys.length > 0 && (
         // On the label's line, where it is in a row with no reason under it.
-        <span className={keyBox({ reason })}>
+        <span className={beside}>
           <Key
             keys={item.keys}
             decorative

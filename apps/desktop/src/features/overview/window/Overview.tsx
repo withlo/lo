@@ -6,7 +6,8 @@
 // on another view shows it as it is whenever the reader comes to it. A run of a stack's layers on
 // screen as one diff has none, which it says. Once the tab is on it, every wait here is the
 // overview's skeleton, laid out as the overview will be, which the overview takes the place of in
-// one Swap.
+// one Swap. For a reader who picked it while the tab waited, until it's known whether there's one,
+// the wait goes on as the tab's own did, saying what it fetches.
 // While it's on screen the overview's keys act on it (`follow.ts`), and with code beside, the diff
 // follows the block focus lands on to its code. A right-click on a section's heading is on the
 // heading, whose menu folds sections, and one on a term, in the text or its row, is on the term.
@@ -138,6 +139,7 @@ function Body({
   tab,
   subject,
   standing,
+  picked,
   scroller,
   onScreen,
   focused,
@@ -146,6 +148,8 @@ function Body({
   /** Whose overview it is: the layer's own, or its stack's. */
   subject: Showing;
   standing: Standing;
+  /** The reader picked the overview while the tab still found out whether it has one. */
+  picked: boolean;
   scroller: (element: HTMLDivElement | null) => void;
   onScreen: boolean;
   /** The block that has focus, by its number. */
@@ -158,7 +162,12 @@ function Body({
         <MiddlePlaceholder
           tab={tab}
           status={`${standing.kind === 'reading' ? 'Fetching' : 'Checking'} ${subject === 'stack' ? 'stack overview' : 'overview'}…`}
-          skeleton={<OverviewSkeleton />}
+          // Not known to come yet, one the reader picked meanwhile goes on as the tab's own wait.
+          skeleton={
+            picked && subject === 'pull' && standing.kind === 'reading' ? undefined : (
+              <OverviewSkeleton />
+            )
+          }
         />
       );
     case 'none':
@@ -235,6 +244,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const standing = useShownStanding(tab, subject);
   const known = knownOf(ownStanding);
   const waiting = useOpening(tab.id, known, shown);
+  const picked = useTabState(openings, tab.id, (opened) => opened.picked && !opened.seen);
   const root = useRef<HTMLDivElement>(null);
   /** The overview's scrolling article, while one shows: what takes focus. */
   const article = useRef<HTMLDivElement | null>(null);
@@ -449,6 +459,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
           tab={tab}
           subject={subject}
           standing={standing}
+          picked={picked}
           scroller={scroller}
           onScreen={shown}
           focused={focused}

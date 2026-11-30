@@ -6,6 +6,7 @@
 // and showing the timeline in the overview's place are stood in for, so each test says what the tab
 // opened on and sees when the tab hands over to the timeline.
 
+import { LOADING_DELAY_MS } from '@lo/ui';
 import { commandsOf, findScope, listen, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { generationOf } from '@lo/ui/markdown';
 import { sectionsOf } from '@lo/ui/overview';
@@ -569,17 +570,26 @@ describe('as the tab opens', () => {
     expect(waits(view)).toBe(true);
     act(() => choosing.stay(tab.id));
     expect(choosing.now(tab.id)).toBe(false);
-    expect(view.querySelector('[data-lo-overview="reading"] [role="status"]')?.textContent).toBe(
-      'Fetching overview…',
-    );
+    // Whether there's one isn't known: the tab's wait goes on, saying what's read, with no skeleton.
+    const reading = () => view.querySelector('[data-lo-overview="reading"] [role="status"]');
+    act(() => {
+      vi.advanceTimersByTime(LOADING_DELAY_MS);
+    });
+    expect(reading()?.textContent).toContain('Fetching overview…');
+    expect(view.querySelector('.lo-ov-skeleton')).toBeNull();
     act(() => {
       vi.advanceTimersByTime(HOLD_LIMIT);
     });
     expect(showInstead).not.toHaveBeenCalled();
-    expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
+    expect(reading()?.textContent).toContain('Fetching overview…');
+    expect(view.querySelector('.lo-ov-skeleton')).toBeNull();
     // Nothing came in time, and it's where the reader was: history's place there is still it.
     expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', picked: true });
     expect(overviewPlace(openings.get(tab.id))).toBe('overview');
+    // Once there's known to be one, its skeleton says what's coming.
+    act(() => states.set(tab.id, stateOf(tab)));
+    expect(view.querySelector('[data-lo-overview="checking"]')).not.toBeNull();
+    expect(view.querySelector('.lo-ov-skeleton')).not.toBeNull();
   });
 
   it('waits for an overview it reads as its skeleton, saying what it reads to a screen reader', async () => {

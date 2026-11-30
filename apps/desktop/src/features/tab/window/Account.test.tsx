@@ -144,6 +144,24 @@ function esc(target: Element): void {
   });
 }
 
+/** Closes the menu of tab `a`. */
+async function closed(): Promise<void> {
+  await act(async () => {
+    menus.set('a', undefined);
+    await Promise.resolve();
+  });
+}
+
+/** Presses `⏎` where focus is, or holds it down. */
+async function enter(repeat = false): Promise<void> {
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }),
+    );
+    await new Promise((settle) => setTimeout(settle, 0));
+  });
+}
+
 /** Clicks `element`, a pointer's click unless it's a key's, and lets what it starts settle. */
 async function click(element: Element | undefined, detail = 1): Promise<void> {
   await act(async () => {
@@ -153,6 +171,16 @@ async function click(element: Element | undefined, detail = 1): Promise<void> {
 }
 
 const CAN: AccountStanding = { kind: 'can' };
+
+/** An account whose organization requires single sign-on. */
+const SSO = {
+  kind: 'cant',
+  cause: { kind: 'sso', org: 'rozed-dev' },
+  link: {
+    label: 'Authorize on GitHub',
+    url: 'https://github.com/orgs/rozed-dev/sso?authorization_request=A',
+  },
+} satisfies AccountStanding;
 
 /** The pictures drawn in `within`, by where each loads from. */
 function pictures(within: Element | undefined): (string | null)[] {
@@ -192,34 +220,44 @@ describe('the account in a header', () => {
     expect(main.switches).toEqual([]);
   });
 
-  it('opens with its first row that can be chosen highlighted by key, and none by the pointer', async () => {
-    says({ 'elle-kzn': { kind: 'checking' }, 'rozed-bot': CAN });
+  it('opens with the first account it can be switched to highlighted by key, else the one in use, and none by the pointer', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
     header();
     await click(button(), 0);
-    await vi.waitFor(() => expect(highlighted()?.textContent).toContain('rozed-bot'));
-    await act(async () => {
-      menus.set('a', undefined);
-      await Promise.resolve();
-    });
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('elle-kzn'));
+    await closed();
+    // Never what puts one right, which opens a browser.
+    says({ 'elle-kzn': SSO, 'rozed-bot': CAN });
+    await click(button(), 0);
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('rozed-bot'));
+    await closed();
     await click(button());
     expect(highlighted()).toBeUndefined();
   });
 
+  it('switches on a fresh `⏎` alone, not as the one that opened it is held', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    header();
+    await click(button(), 0);
+    await vi.waitFor(() => expect(highlighted()?.textContent).toBe('elle-kzn'));
+    await enter(true);
+    expect(menus.get('a')).toBeDefined();
+    expect(main.switches).toEqual([]);
+    await enter();
+    expect(menus.get('a')).toBeUndefined();
+    expect(main.switches).toEqual([{ id: 'a', login: 'elle-kzn' }]);
+  });
+
   it('opens what puts an account right, and adds one', async () => {
-    const url = 'https://github.com/orgs/rozed-dev/sso?authorization_request=A';
     says({
       'rozed-bot': CAN,
-      'elle-kzn': {
-        kind: 'cant',
-        cause: { kind: 'sso', org: 'rozed-dev' },
-        link: { label: 'Authorize on GitHub', url },
-      },
+      'elle-kzn': SSO,
       'mira-chen': { kind: 'cant', cause: { kind: 'signedOut', login: 'mira-chen' }, link: null },
     });
     header();
     await click(button());
     await click(row('Authorize on GitHub'));
-    expect(main.opened).toEqual([url]);
+    expect(main.opened).toEqual([SSO.link.url]);
     await click(button());
     await click(row('Sign in again'));
     expect(signIns.again).toBe(1);
@@ -311,6 +349,28 @@ describe('the account in a header', () => {
     esc(document.body);
     expect(refusals.get('a')).toBeUndefined();
     stop();
+  });
+
+  it('has the reason across what’s under the button, then the way on, then Details', async () => {
+    says({ 'rozed-bot': CAN, 'elle-kzn': CAN });
+    main.answer = { kind: 'refused', cause: SSO.cause, link: SSO.link, details: 'HTTP 403' };
+    header();
+    await click(button());
+    await click(row('elle-kzn'));
+    const said = document.querySelector('[role="alert"]');
+    expect(said?.textContent).toBe(
+      'Couldn’t switch to elle-kzn rozed-dev requires single sign-on.',
+    );
+    // Red, as it failed, and its buttons under its words, on a row of their own.
+    expect(said?.querySelector('.text-danger')).not.toBeNull();
+    const buttons = said?.nextElementSibling?.querySelectorAll('button');
+    expect([...(buttons ?? [])].map((each) => each.textContent)).toEqual([
+      'Authorize on GitHub',
+      'Details',
+    ]);
+    await click(buttons?.[0]);
+    expect(main.opened).toEqual([SSO.link.url]);
+    expect(refusals.get('a')).toBeUndefined();
   });
 
   it('says under the button why its menu didn’t open, and opens it once it can', async () => {
