@@ -95,6 +95,15 @@ describe('a run of layers being chosen', () => {
       from: '#85',
       code: false,
     });
+    // #84 was rebased off #83 as that landed: a diff from it starts where the stack does.
+    const landed = [row(82, []), row(83, [82]), { ...row(84, [82, 83]), from: 84 }];
+    const top = { ...row(86, [82, 83, 84]), from: 84 };
+    expect(choiceLine([...landed, top], 'stack/root', { anchor: 84, end: 86 })).toEqual({
+      name: 'Layers 3–4',
+      from: 'stack/root',
+      code: true,
+    });
+    expect(choiceLine([...landed, top], 'stack/root', { anchor: 83, end: 84 }).from).toBe('#82');
     expect(spanOf(ROWS, [82, 85])).toBe('1–2');
     expect(spanOf(ROWS, [83])).toBe('2');
     expect(layersName(ROWS, [82, 83, 84])).toBe('Layers 1–3');

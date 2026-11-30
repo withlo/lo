@@ -222,11 +222,15 @@ function count(value: number): boolean {
 /** The most pages of a GitHub stack's layers read: 100 of them. */
 const STACK_PAGES = 4;
 
-/** Pull request `number` of `repo`, with the GitHub stack it's in, whole, or its first 100 layers. */
+/**
+ * Pull request `number` of `repo`, with the GitHub stack it's in, whole, or its first 100 layers: it
+ * `asks` before each request after the first, and goes no further once that says no.
+ */
 export async function ownRecord(
   client: GithubClient,
   repo: RepoRef,
   number: number,
+  asks: () => boolean = () => true,
 ): Promise<OwnRecord> {
   const ask = async (after: string | null) => {
     const { data } = await client.graphqlWithErrors(
@@ -252,7 +256,7 @@ export async function ownRecord(
     }
     const { hasNextPage, endCursor } = page.pageInfo;
     more = hasNextPage;
-    const goesOn = hasNextPage && endCursor !== null && pages < STACK_PAGES;
+    const goesOn = hasNextPage && endCursor !== null && pages < STACK_PAGES && asks();
     page = goesOn ? (await ask(endCursor)).own.stackEntry?.stack?.entries : undefined;
   }
   const brought = (own.broughtBy.nodes ?? []).flatMap(

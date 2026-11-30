@@ -6,7 +6,14 @@
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import type { Handler, NoTarget } from '@lo/ui/commands';
-import { createElement, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  createElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useStore } from 'zustand';
 
 import { defineSlot } from '../../../window/slots.tsx';
@@ -20,7 +27,7 @@ import {
   type Tab,
 } from '../contract.ts';
 import { blocked } from './banners.ts';
-import { holdAbove } from './heldAbove.ts';
+import { holdAbove, holdRows, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
@@ -487,8 +494,8 @@ export { withoutBidi } from '../../../ipc/cause.ts';
  * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
  * takes its place as it would have. It ends as `came` goes.
  *
- * `top` is what `came` shows first. When `grows` says something came above what it was, what's under
- * `came` is held too, and its rows, in `rows`, its scroller, where they don't all fit.
+ * `top` is what `came` shows first. Once that's drawn, when `grows` says something came above what it
+ * was, `came` stays as tall as it was, and its rows stay where they were, in `rows`, its scroller.
  */
 export function useHeldAbove(
   came: RefObject<HTMLElement | null>,
@@ -504,12 +511,17 @@ export function useHeldAbove(
     rows: (came: HTMLElement) => HTMLElement | null;
   },
 ): void {
-  const stop = useRef<(() => void) | undefined>(undefined);
+  const above = useRef<(() => void) | undefined>(undefined);
+  const held = useRef<HeldRows | undefined>(undefined);
   const drawn = useRef({ top, height: 0, rows: 0 });
   useLayoutEffect(() => {
     const element = came.current;
     if (!there || !element) return undefined;
-    if (holds()) stop.current = holdAbove(element);
+    if (holds()) {
+      above.current = holdAbove(element, () => {
+        above.current = undefined;
+      });
+    }
     /** How tall it and its rows are, as they're drawn. */
     const measure = () => {
       drawn.current.height = element.getBoundingClientRect().height;
@@ -520,23 +532,33 @@ export function useHeldAbove(
     sized?.observe(element);
     return () => {
       sized?.disconnect();
-      stop.current?.();
-      stop.current = undefined;
+      above.current?.();
+      held.current?.end();
     };
     // Only as it comes: what it holds is for its own height to say.
   }, [came, there]);
   useLayoutEffect(() => {
     const before = { ...drawn.current };
-    const element = came.current;
     drawn.current.top = top;
+    const element = came.current;
     if (!element || before.top === top || before.height === 0 || !grows(before.top)) return;
-    if (stop.current === undefined) stop.current = holdAbove(element, before.height);
-    const list = rows(element);
-    const grew = element.getBoundingClientRect().height - before.height;
-    const inside = (list?.scrollHeight ?? 0) - before.rows;
-    if (list && inside > grew) list.scrollTop += inside - Math.max(0, grew);
+    // One held out of sight takes what comes in it as it's sized.
+    if (above.current !== undefined) return;
+    const list = () => rows(element);
+    const by = (list()?.scrollHeight ?? 0) - before.rows;
+    held.current ??= holdRows(element, before.height, list, () => {
+      held.current = undefined;
+    });
+    held.current.grew(Math.max(0, by));
     // Only as what it shows first changes.
   }, [came, top]);
+  useLayoutEffect(() => {
+    drawn.current.rows = (came.current && rows(came.current)?.scrollHeight) ?? 0;
+    // The tree takes the place of what held it in a scroller of its own, and brings the layer on
+    // screen into view in an effect, before this one's.
+    held.current?.keep(false);
+  });
+  useEffect(() => held.current?.keep(true));
 }
 
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */

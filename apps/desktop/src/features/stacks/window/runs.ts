@@ -83,9 +83,18 @@ export function layersName(rows: readonly Row[], layers: readonly number[]): str
 }
 
 /**
+ * The layer whose head a diff from layer `bottom` up starts at, the one below it; or none, when that's
+ * the branch the stack sits on, as for one that no longer holds the layer below's commits.
+ */
+export function startsOver(rows: readonly Row[], bottom: number | undefined): number | undefined {
+  const row = rows.find((each) => each.number === bottom);
+  return row === undefined || row.from === row.number ? undefined : row.path.at(-2);
+}
+
+/**
  * What the stack's tree says while `choice` is selected: the layer it started from, while it's one
  * layer; then which layers, and what they're compared with: the layer below the bottom one, or
- * `root`, the branch the stack sits on.
+ * `root`, the branch the stack sits on, where the diff starts there.
  */
 export function choiceLine(
   rows: readonly Row[],
@@ -94,8 +103,7 @@ export function choiceLine(
 ): { readonly name: string | undefined; readonly from: string; readonly code: boolean } {
   const layers = chainIn(rows, choice.anchor, choice.end) ?? [choice.anchor];
   if (layers.length < 2) return { name: undefined, from: `#${choice.anchor}`, code: false };
-  const bottom = rows.find((row) => row.number === layers[0])?.path ?? [];
-  const below = bottom.at(-2);
+  const below = startsOver(rows, layers[0]);
   return {
     name: layersName(rows, layers),
     from: below === undefined ? root : `#${below}`,

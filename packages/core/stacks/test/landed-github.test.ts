@@ -16,13 +16,13 @@ import {
 import { expect, test } from 'vitest';
 
 import {
-  broughtUpToDate,
   holds,
   readStackRecord,
   recordedLinks,
   SETTLES_AFTER,
   STACK_RECORD,
   trunksWith,
+  updatesAlong,
   wholeStack,
   type StackRecord,
 } from '../src/landed.ts';
@@ -162,11 +162,10 @@ test('a layer over one that merged with a merge commit still holds it, as GitHub
   expect(second.roots).toEqual([first.headOid]);
   expect(holds(second, first)).toBe(true);
   expect(holds(third, second)).toBe(true);
-  expect(broughtUpToDate(second, [first])).toBe(false);
-  expect(broughtUpToDate(third, [first, second])).toBe(false);
+  expect([first, second, third].map(updatesAlong())).toEqual([false, false, false]);
 });
 
-test('a read settles once every layer has been merged for an hour', async () => {
+test('a read settles once every layer has been merged or closed for an hour', async () => {
   const fetch = replayFetch('landed_github_stacks');
   const whole = await read(fetch, 288);
   const ended = Math.max(...whole.pulls.map((pull) => pull.endedAt ?? Infinity));
@@ -174,9 +173,11 @@ test('a read settles once every layer has been merged for an hour', async () => 
   expect(STACK_RECORD.settled?.(whole, ended + SETTLES_AFTER)).toBe(true);
   const part = await read(fetch, 326);
   expect(STACK_RECORD.settled?.(part, Infinity)).toBe(false);
-  // A closed layer can open again.
   const closed = await read(fetch, 75);
-  expect(STACK_RECORD.settled?.(closed, Infinity)).toBe(false);
+  expect(closed.pulls.map(({ state }) => state)).toContain('closed');
+  const left = Math.max(...closed.pulls.map((pull) => pull.endedAt ?? Infinity));
+  expect(STACK_RECORD.settled?.(closed, left + SETTLES_AFTER - 1)).toBe(false);
+  expect(STACK_RECORD.settled?.(closed, left + SETTLES_AFTER)).toBe(true);
 });
 
 test('a protection rule on a branch a layer was on makes it a trunk', () => {

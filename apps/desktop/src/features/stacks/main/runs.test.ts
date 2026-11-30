@@ -2,11 +2,12 @@
 // `stack/root`, #83 on #82 by its base branch, #84 on #83 by the commits they share, and #85, a
 // second layer on #82.
 
+import type { RecordedPull } from '@lo/github';
 import { stackPullRequests, stacksOf } from '@lo/stacks';
 import { STACK_PULLS } from '@lo/testing/git';
 import { describe, expect, it } from 'vitest';
 
-import { heldBy, heldFrom, runOf, type Held } from './runs.ts';
+import { apart, heldBy, heldFrom, runOf, type Held } from './runs.ts';
 import { changePull, E2E, recorded, recordOf } from './test/support.ts';
 
 describe('a run of layers', () => {
@@ -62,9 +63,6 @@ describe('a run of layers', () => {
   });
 });
 
-/** The lowest layer one diff up to the top of a path starts at. */
-const from = (held: Held) => (path: readonly number[]) => heldFrom(path, held);
-
 describe('a run of layers that landed', () => {
   const paths = [[287], [287, 288]];
 
@@ -100,7 +98,7 @@ describe('a run of layers that landed', () => {
     });
     // One diff up to it starts at the lowest layer it still holds.
     const held = heldBy(undefined, undefined, pulls);
-    expect([[324], [324, 325], [324, 325, 326], [324, 325, 326, 327]].map(from(held))).toEqual([
+    expect([[324], [324, 325], [324, 325, 326], [324, 325, 326, 327]].map(heldFrom(held))).toEqual([
       324, 324, 326, 326,
     ]);
   });
@@ -112,7 +110,7 @@ describe('a run of layers that landed', () => {
       layers: [330, 331, 332],
       start: pulls.find(({ number }) => number === 330)?.baseOid,
     });
-    expect(chain.map(from(heldBy(undefined, undefined, pulls)))).toEqual([330]);
+    expect(chain.map(heldFrom(heldBy(undefined, undefined, pulls)))).toEqual([330]);
   });
 
   it('says why when a layer was brought up to date, and starts over the one it was not from', async () => {
@@ -123,7 +121,71 @@ describe('a run of layers that landed', () => {
     expect(runOf({ forest: undefined, pulls: later, paths: [[330, 331, 332]] }, 330, 332)).toEqual({
       why: '#332 has newer commits than #330 started from, so one diff can’t show both',
     });
-    expect([[330, 331, 332]].map(from(heldBy(undefined, undefined, later)))).toEqual([332]);
+    expect([[330, 331, 332]].map(heldFrom(heldBy(undefined, undefined, later)))).toEqual([332]);
+  });
+
+  it('starts as low as a run of them can, whatever landed, was rebased or brought up to date', async () => {
+    const [first] = (await recordOf('landed_chains', 331)).pulls;
+    if (!first) throw new Error('not recorded');
+    // The same ones each time.
+    let seed = 7;
+    const upTo = (most: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % most;
+    };
+    for (let round = 0; round < 400; round++) {
+      const open = new Set<number>();
+      const pulls = new Map<number, RecordedPull>();
+      const chains: number[][] = [];
+      for (let number = 1; number <= 7; number++) {
+        const below = chains[upTo(5) === 0 ? upTo(number) : number - 2] ?? [];
+        const under = below.at(-1) ?? 0;
+        chains.push([...below, number]);
+        if (upTo(6) === 0) open.add(number);
+        if (upTo(9) === 0) continue;
+        pulls.set(number, {
+          ...first,
+          number,
+          headOid: `head-${number}`,
+          commits: [...(upTo(5) > 0 ? [`head-${under}`] : []), `head-${number}`],
+          baseOid: 'base',
+          headInBase: false,
+          roots:
+            upTo(9) === 0 ? undefined : ['main-0', ...(upTo(4) === 0 ? [`main-${upTo(3)}`] : [])],
+        });
+      }
+      const held: Held = {
+        open: (number) => open.has(number),
+        pull: (number) => pulls.get(number),
+      };
+      const runs = (path: readonly number[]) =>
+        path.find((_, place) => apart(path.slice(place), held) === undefined);
+      expect(chains.map(heldFrom(held))).toEqual(chains.map(runs));
+    }
+  });
+
+  it('looks at each layer of a stack a few times at most to say where they start', async () => {
+    const [first] = (await recordOf('landed_chains', 331)).pulls;
+    if (!first) throw new Error('not recorded');
+    const layers = Array.from({ length: 100 }, (_, index) => index + 1);
+    let looked = 0;
+    const held: Held = {
+      open: () => false,
+      pull: (number) => {
+        looked += 1;
+        return {
+          ...first,
+          number,
+          headOid: `head-${number}`,
+          commits: [`head-${number - 1}`, `head-${number}`],
+          roots: number === 50 ? ['main-0', 'main-1'] : ['main-0'],
+        };
+      },
+    };
+    const chains = layers.map((number) => layers.slice(0, number));
+    const starts = chains.map(heldFrom(held));
+    expect([starts[48], starts[49], starts[99]]).toEqual([1, 50, 50]);
+    expect(looked).toBeLessThanOrEqual(300);
   });
 
   it('goes by an open layer’s commits only as they were at the head it has now', async () => {

@@ -2,9 +2,9 @@
 // What comes above what the left panel shows, taken by the panel's scroll: with the layout jsdom
 // lacks, a panel 600 tall whose one box holds what came over what was there.
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { holdAbove, LEFT_SCROLL } from './heldAbove.ts';
+import { holdAbove, holdRows, LEFT_SCROLL } from './heldAbove.ts';
 
 const HELD = 'data-lo-held-above';
 
@@ -129,19 +129,96 @@ it('goes on after a press that gives nothing there focus', async () => {
   expect(panel.hasAttribute(HELD)).toBe(false);
 });
 
-it('takes only what one that was there grew by at its top', () => {
-  height = 228;
-  holdAbove(came, 200);
-  expect(inner.style.height).toBe('calc(100% + 28px)');
-  expect(panel.scrollTop).toBe(28);
-  height = 240;
-  for (const each of resized) each();
-  expect(inner.style.height).toBe('calc(100% + 40px)');
-  expect(panel.scrollTop).toBe(40);
+it('says when it’s over', () => {
+  const ended = vi.fn<() => void>();
+  holdAbove(came, ended);
+  scrollTo(40);
+  expect(ended).not.toHaveBeenCalled();
+  scrollTo(0);
+  expect(ended).toHaveBeenCalledOnce();
 });
 
 it('holds nothing outside the left panel', () => {
   document.body.append(came);
   holdAbove(came)();
   expect(came.style.maxHeight).toBe('');
+});
+
+describe('rows that come at the top of what’s there', () => {
+  let ended: ReturnType<typeof vi.fn<() => void>>;
+  let rows: HTMLElement;
+
+  /** Puts `came`'s rows in a scroller of their own. */
+  function draw(): void {
+    rows = document.createElement('div');
+    came.replaceChildren(rows);
+  }
+
+  /** Holds them as `by` came at the top. */
+  function grown(by: number) {
+    const held = holdRows(came, 200, () => rows, ended);
+    held.grew(by);
+    return held;
+  }
+
+  /** The reader scrolls the rows to `top`. */
+  function rowsTo(top: number): void {
+    rows.scrollTop = top;
+    rows.dispatchEvent(new Event('scroll'));
+  }
+
+  beforeEach(() => {
+    ended = vi.fn<() => void>();
+    draw();
+  });
+
+  it('come in their scroller, which the panel doesn’t grow or scroll for', () => {
+    grown(28);
+    expect(rows.scrollTop).toBe(28);
+    expect(came.style.maxHeight).toBe('min(200px, 50%)');
+    expect(panel.scrollTop).toBe(0);
+    expect(inner.style.height).toBe('');
+  });
+
+  it('come on from where the rows are, more than once', () => {
+    rows.scrollTop = 10;
+    const held = grown(28);
+    expect(rows.scrollTop).toBe(38);
+    held.grew(20);
+    expect(rows.scrollTop).toBe(58);
+  });
+
+  it('stay out of sight in a scroller that takes the first one’s place, until it’s settled', () => {
+    const held = grown(28);
+    draw();
+    held.keep(false);
+    expect(rows.scrollTop).toBe(28);
+    // It brings the layer on screen into view as it's drawn.
+    rows.scrollTop = 0;
+    held.keep(true);
+    expect(rows.scrollTop).toBe(28);
+    // What scrolls it later is left alone.
+    rows.scrollTop = 15;
+    held.keep(false);
+    held.keep(true);
+    expect(rows.scrollTop).toBe(15);
+    rowsTo(0);
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it('take their room once the reader scrolls to them, or goes there', () => {
+    grown(28);
+    rowsTo(5);
+    expect(ended).not.toHaveBeenCalled();
+    rowsTo(0);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(came.style.maxHeight).toBe('');
+    grown(28);
+    came.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(came.style.maxHeight).toBe('');
+    grown(28).end();
+    expect(ended).toHaveBeenCalledTimes(3);
+    expect(came.style.maxHeight).toBe('');
+  });
 });

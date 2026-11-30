@@ -197,6 +197,45 @@ test('a GitHub stack of more than a page of layers is read whole, as far as the 
   expect(many.record.limited).toBe('layers');
 });
 
+test('each page of a GitHub stack a layer is in counts as a request', async () => {
+  // Each layer found, one up, is in a GitHub stack of its own, of four pages.
+  const { record, asked } = await read({
+    own: ({ number: own, after }) => {
+      if (typeof own !== 'number' || own === 2) return answered(2, 'a', 'b');
+      const at = typeof after === 'string' ? Number(after) : 0;
+      const entries = {
+        pageInfo: { hasNextPage: true, endCursor: String(at + 1) },
+        nodes: [{ position: 1, pullRequest: onto(own, entry(own)) }],
+      };
+      return onto(own, {
+        stackEntry: { position: 1, stack: { number: own, baseRefName: 'canary', entries } },
+      });
+    },
+    above: ({ branch }): Record<string, Json> => {
+      const [, number] = typeof branch === 'string' ? branch.split('layer-') : [];
+      const next = Number(number ?? 2) + 1;
+      return {
+        repository: {
+          nameWithOwner: 'vercel/next.js',
+          pullRequests: { totalCount: 1, nodes: [onto(next, entry(next))] },
+        },
+      };
+    },
+  });
+  expect(asked).toHaveLength(MAX_REQUESTS);
+  expect(record).toMatchObject({ limited: 'layers', failed: null });
+});
+
+/** #`number` on the layer before it: #3 is on #2. */
+function onto(number: number, more: Variables): Variables {
+  return answered(number, number === 3 ? 'b' : `layer-${number - 1}`, `layer-${number}`, more);
+}
+
+/** It in GitHub stack #`number`. */
+function entry(number: number): Variables {
+  return { stackEntry: { position: 1, stack: { number } } };
+}
+
 test('what a layer’s commits sit on is read for the layers found, whichever way', async () => {
   const onBranch = answered(3, 'b', 'c');
   const { record, asked } = await read({

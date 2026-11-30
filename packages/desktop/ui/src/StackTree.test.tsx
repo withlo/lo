@@ -1156,6 +1156,25 @@ describe('StackTree', () => {
     });
   });
 
+  it('says what’s being checked in its head, where nothing moves as it comes or goes', () => {
+    const host = render(<StackTree {...props()} />);
+    const section = host.querySelector('section');
+    const [head] = [...(section?.children ?? [])].filter((each) => each.querySelector('h2'));
+    const boxes = section?.childElementCount;
+    expect(head?.querySelector('[role="status"]')).toBeNull();
+    rerender(host, <StackTree {...props({ checking: 'Checking merged pull requests…' })} />);
+    expect(head?.querySelector('[role="status"]')?.textContent).toBe(
+      'Checking merged pull requests…',
+    );
+    expect(section?.childElementCount).toBe(boxes);
+    expect(host.querySelector('[role="note"]')).toBeNull();
+    // Too narrow, the head gives up the ring first, which is still heard, and keeps the kind.
+    expect(head?.querySelector('[role="status"]')?.getAttribute('data-gives')).toBe('drop1');
+    expect(head?.querySelector('[role="status"]')?.hasAttribute('data-heard')).toBe(true);
+    rerender(host, <StackTree {...props()} />);
+    expect(head?.querySelector('[role="status"]')).toBeNull();
+  });
+
   it('says the other layers’ branches changed before a merge only of one that merged', () => {
     expect(layersLost(true)).toBe(
       'The other layers can’t be found. Their branches changed before they merged.',

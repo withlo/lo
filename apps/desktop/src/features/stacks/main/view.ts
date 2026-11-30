@@ -309,6 +309,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
   const whole = wholeOf(input);
   const read = (number: number) => input.layers?.layers.find((layer) => layer.number === number);
   const held = heldBy(forest, input.prs, input.landed?.pulls ?? []);
+  const lowest = heldFrom(held);
   const fresh = typeof input.record === 'object' && input.record.fresh;
   const paths = new Map<number, number[]>();
   const left: number[] = [];
@@ -322,7 +323,7 @@ function drawn(input: ViewInput): ViewOutput & { readonly parts: Parts } {
     const before = whole.layers.slice(0, index);
     const place = {
       path,
-      from: heldFrom(path, held) ?? number,
+      from: lowest(path) ?? number,
       branch: parent !== undefined && before.some((each) => each.parent === parent),
       on: parent !== undefined && parent !== before.at(-1)?.number ? parent : null,
     };

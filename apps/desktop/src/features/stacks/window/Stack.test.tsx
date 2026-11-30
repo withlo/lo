@@ -4,6 +4,7 @@
 // others' from what main read. And what the section does as it changes: where focus goes as what
 // failed is read, and the files beside it, held where they are as something comes at its top.
 
+import { STACK_ROWS } from '@lo/ui';
 import { holdRegistry } from '@lo/ui/commands';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -276,6 +277,19 @@ function Files() {
   );
 }
 
+/** How tall what `element` draws is: its rows. */
+function heightOf(element: Element): number {
+  const rows = `[role="treeitem"], .stack-layer, [${STACK_ROWS}] > button`;
+  return element.querySelectorAll(rows).length * 20;
+}
+
+/** How tall the section in `panel` may be, and how far its rows are scrolled. */
+function placed(panel: HTMLElement): unknown[] {
+  const box = panel.querySelector<HTMLElement>('[data-lo-stack]');
+  const rows = panel.querySelector<HTMLElement>(`[${STACK_ROWS}]`);
+  return [box?.style.maxHeight, rows?.scrollTop];
+}
+
 describe('the section', () => {
   beforeAll(() => {
     installBridge({ 'stacks.look': () => undefined, 'stacks.state': () => undefined });
@@ -283,7 +297,10 @@ describe('the section', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return new DOMRect(0, 0, 300, this.querySelectorAll('[role="treeitem"]').length * 20);
+      return new DOMRect(0, 0, 300, heightOf(this));
+    });
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return heightOf(this);
     });
   });
 
@@ -307,20 +324,64 @@ describe('the section', () => {
     expect(document.activeElement).toBe(other.panel.querySelector('[role="tree"]'));
   });
 
-  it('grows out of sight as the stack overview’s row comes, or a layer that landed', () => {
+  it('keeps its height, and its rows their place, as rows come at its top', () => {
     const { tab, panel } = opened(treeOf());
-    expect(panel.scrollTop).toBe(0);
+    expect(placed(panel)).toEqual(['', 0]);
     act(() => overviews.add(tab.id));
-    expect(panel.scrollTop).toBe(20);
+    expect(placed(panel)).toEqual(['min(40px, 50%)', 20]);
+    // More come later.
+    act(() => stacks.set(tab.id, treeOf([80, 81])));
+    expect(placed(panel)).toEqual(['min(40px, 50%)', 60]);
+    expect(panel.scrollTop).toBe(0);
     const landed = opened(treeOf());
     act(() => stacks.set(landed.tab.id, treeOf([80, 81])));
-    expect(landed.panel.scrollTop).toBe(40);
+    expect(placed(landed.panel)).toEqual(['min(40px, 50%)', 40]);
+    // Going to them, as by a key in the tree, ends it.
+    act(() => {
+      landed.panel
+        .querySelector('[role="tree"]')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+    });
+    expect(placed(landed.panel)[0]).toBe('');
+    // They stay out of sight as the tree takes the place of what held it.
+    const waits = opened({ kind: 'unknown', layers: 2 });
+    act(() => overviews.add(waits.tab.id));
+    expect(placed(waits.panel)).toEqual(['min(40px, 50%)', 20]);
+    act(() => stacks.set(waits.tab.id, treeOf()));
+    expect(placed(waits.panel)).toEqual(['min(40px, 50%)', 20]);
+    // One found late that the reader has gone to since.
+    const late = opened({ kind: 'none', lone: null });
+    const one = treeOf([80]);
+    act(() => stacks.set(late.tab.id, { ...one, rows: one.rows.slice(0, 2) }));
+    expect(late.panel.scrollTop).toBe(40);
+    act(() => {
+      late.panel
+        .querySelector('[role="tree"]')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+    });
+    expect(late.panel.scrollTop).toBe(0);
+    act(() => overviews.add(late.tab.id));
+    expect(placed(late.panel)).toEqual(['min(40px, 50%)', 20]);
     // A layer pushed on top comes under the rows there were.
     const above = opened(treeOf());
     const grown = treeOf();
     const top = { ...ROW, number: 90 };
     act(() => stacks.set(above.tab.id, { ...grown, rows: [...grown.rows, top] }));
-    expect(above.panel.scrollTop).toBe(0);
+    expect(placed(above.panel)).toEqual(['', 0]);
+  });
+
+  it('says merged pull requests are being checked in its head, and other notes under its rows', () => {
+    const { tab, panel } = opened(treeOf());
+    const height = () => panel.querySelector('section')?.childElementCount;
+    const before = height();
+    const text = 'Checking merged pull requests…';
+    act(() => stacks.set(tab.id, { ...treeOf(), notes: [{ kind: 'merged', text }] }));
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe(text);
+    expect(panel.querySelector('[role="note"]')).toBeNull();
+    expect(height()).toBe(before);
+    act(() => stacks.set(tab.id, { ...treeOf(), notes: [{ kind: 'limited', searched: 300 }] }));
+    expect(panel.querySelector('[role="status"]')).toBeNull();
+    expect(panel.querySelectorAll('[role="note"]')).toHaveLength(1);
   });
 
   it('knows what came above what it showed first', () => {

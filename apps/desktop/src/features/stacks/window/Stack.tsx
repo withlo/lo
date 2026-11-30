@@ -556,7 +556,11 @@ export function Stack({ tab }: { tab: PullTab }) {
   const on = keyboardLayer(view, keyboard, tab.number);
   const onRow = keyboard === OVERVIEW_ROW && stackOverview !== undefined;
   const said = section.kind === 'tree' ? section.view.notes : section.notes;
-  const notes = said.map((note, index) => noteOf(tab.id, note, index));
+  // One that's still being checked is the head's to say, where it takes no room from what's drawn.
+  const [checking] = said.flatMap((note) => (note.kind === 'merged' ? [note.text] : []));
+  const notes = said.flatMap((note, index) =>
+    note.kind === 'merged' ? [] : [noteOf(tab.id, note, index)],
+  );
   if (trouble !== undefined) {
     notes.unshift({
       key: 'run',
@@ -597,6 +601,7 @@ export function Stack({ tab }: { tab: PullTab }) {
           // The notes say which layers are a GitHub stack where only some are: the head agrees.
           githubPartly={said.some((note) => note.kind === 'github')}
           lone={!stack}
+          checking={checking}
           actions={actions}
           overview={stackOverview}
           focused={onRow ? STACK_OVERVIEW_KEY : on === undefined ? undefined : String(on)}

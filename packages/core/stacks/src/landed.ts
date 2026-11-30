@@ -35,7 +35,7 @@ export const MAX_REQUESTS = 60;
 /** The most pull requests one request reads by their IDs. */
 const IDS_A_REQUEST = 100;
 /**
- * How long after a stack's last layer merged a read of it settles, in milliseconds:
+ * How long after a stack's last layer merged or closed a read of it settles, in milliseconds:
  * GitHub's search takes a while to say what changed.
  */
 export const SETTLES_AFTER = 60 * 60 * 1000;
@@ -62,9 +62,10 @@ export interface StackRecord {
 }
 
 /**
- * What GitHub keeps of a pull request's stack. A stack whose every layer merged changes no more, so
- * it's read once, and not again on the 5-minute refresh; a closed layer can open again. A push, a
- * merge, a close and a retarget of the pull request itself read it again.
+ * What GitHub keeps of a pull request's stack. A stack whose every layer merged or closed is read
+ * once, and not again on the 5-minute refresh. A push, a merge, a close, a retarget and a reopening
+ * of the pull request itself read it again, and the open pull requests say when another layer opens
+ * again.
  */
 export const STACK_RECORD: ReadKind<StackRecord> = {
   name: 'StackRecord',
@@ -72,8 +73,7 @@ export const STACK_RECORD: ReadKind<StackRecord> = {
   complete: (record) => record.failed === null,
   settled: (record, fetchedAt) =>
     record.pulls.every(
-      ({ state, endedAt }) =>
-        state === 'merged' && endedAt !== null && fetchedAt - endedAt >= SETTLES_AFTER,
+      (pull) => isOver(pull) && pull.endedAt !== null && fetchedAt - pull.endedAt >= SETTLES_AFTER,
     ),
 };
 
@@ -240,7 +240,18 @@ export async function readStackRecord(
   trunks: Trunks,
   aside: () => void = () => undefined,
 ): Promise<StackRecord> {
-  const own = await ownRecord(client, repo, number);
+  let requests = 1;
+  let limited: StackLimit | null = null;
+  /** Whether there's a request left, which is counted as made. */
+  const asks = (): boolean => {
+    if (requests >= MAX_REQUESTS) {
+      limited ??= 'layers';
+      return false;
+    }
+    requests += 1;
+    return true;
+  };
+  const own = await ownRecord(client, repo, number, asks);
   const known: Trunks = {
     ...trunks,
     defaultBranch: own.defaultBranch ?? trunks.defaultBranch,
@@ -248,13 +259,13 @@ export async function readStackRecord(
   const read = new Map([[number, own.pull]]);
   const record = (
     pulls: Iterable<RecordedPull>,
-    limited: StackLimit | null = null,
+    stopped: StackLimit | null = null,
     failed: string | null = null,
   ): StackRecord => ({
     number,
     defaultBranch: own.defaultBranch,
     pulls: [...pulls],
-    limited,
+    limited: stopped,
     failed,
   });
   /** Keeps `pull`, with what was read before of what its commits sit on, while it has the same. */
@@ -279,19 +290,8 @@ export async function readStackRecord(
   /** The branches with more pull requests from them than were read. */
   const crowded = new Set<string>();
   let searched = 0;
-  let requests = 1;
-  let limited: StackLimit | null = null;
-  /** Whether there's a request left, which is counted as made. */
-  const asks = (): boolean => {
-    if (requests >= MAX_REQUESTS) {
-      limited ??= 'layers';
-      return false;
-    }
-    requests += 1;
-    return true;
-  };
   /** Where it stopped short, for a stack of `layers`. */
-  const stopped = (layers: readonly RecordedPull[]): StackLimit | null => {
+  const stoppedAt = (layers: readonly RecordedPull[]): StackLimit | null => {
     if (limited !== null) return limited;
     if (layers.length === MAX_LAYERS) return 'layers';
     const links = recordedLinks(layers, known);
@@ -306,7 +306,7 @@ export async function readStackRecord(
     for (;;) {
       const layers = kept();
       const next = layers.filter((pull) => !followed.has(pull.number));
-      if (next.length === 0) return record(layers, stopped(layers));
+      if (next.length === 0) return record(layers, stoppedAt(layers));
       for (const pull of next) followed.add(pull.number);
       // What their commits sit on, as one found on a branch or by searching comes without.
       ids.push(
@@ -345,7 +345,7 @@ export async function readStackRecord(
         if (stack === undefined || stacks.has(stack)) continue;
         stacks.add(stack);
         if (!asks()) break;
-        const entries = (await ownRecord(client, repo, pull.number)).stack?.pulls ?? [];
+        const entries = (await ownRecord(client, repo, pull.number, asks)).stack?.pulls ?? [];
         for (const entry of entries) keep(entry);
       }
 
@@ -384,7 +384,7 @@ export async function readStackRecord(
   } catch (error) {
     if (!(error instanceof GithubError) || error.stopsTheRead()) throw error;
     const layers = kept();
-    return record(layers, stopped(layers), error.message);
+    return record(layers, stoppedAt(layers), error.message);
   }
 }
 
@@ -515,15 +515,19 @@ export function holds(upper: RecordedPull, lower: RecordedPull): boolean {
 }
 
 /**
- * Whether `upper` was brought up to date with commits that none of the layers `below` it has, as its
- * base branch's are, so a diff from where those start would show other pull requests' changes. No,
- * while what any of them sits on isn't known.
+ * Says of each layer of a chain in turn, bottom first, whether it was brought up to date with commits
+ * that none of the layers before it has, as its base branch's are, so a diff from where those start
+ * would show other pull requests' changes. No, while what any of them sits on isn't known.
  */
-export function broughtUpToDate(upper: RecordedPull, below: readonly RecordedPull[]): boolean {
+export function updatesAlong(): (layer: RecordedPull) => boolean {
   const known = new Set<string>();
-  for (const layer of below) {
-    if (!layer.roots) return false;
-    for (const oid of [...layer.commits, layer.headOid, ...layer.roots]) known.add(oid);
-  }
-  return (upper.roots ?? []).some((oid) => !known.has(oid));
+  let first = true;
+  let whole = true;
+  return (layer) => {
+    const updated = whole && !first && (layer.roots ?? []).some((oid) => !known.has(oid));
+    first = false;
+    if (!layer.roots) whole = false;
+    else for (const oid of [...layer.commits, layer.headOid, ...layer.roots]) known.add(oid);
+    return updated;
+  };
 }

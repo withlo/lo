@@ -19,7 +19,7 @@ import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Skeletons, useWaited } from './Loading.tsx';
-import { Skeleton } from './Spinner.tsx';
+import { Skeleton, Spinner } from './Spinner.tsx';
 import { STATE_ICONS, type PullRequestState } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
 import { Tooltip } from './Tooltip.tsx';
@@ -134,6 +134,11 @@ export interface StackTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'ch
    * no count.
    */
   lone?: boolean | undefined;
+  /**
+   * What's still being checked of the stack: "Checking merged pull requests…". The head's ring says
+   * it, where there's room already, so nothing moves as it comes or goes.
+   */
+  checking?: string | undefined;
   /** Controls at the end of the head, such as the arrows that step through the layers. */
   actions?: ReactNode;
   /** The layer the keyboard is on, by key. */
@@ -142,8 +147,8 @@ export interface StackTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'ch
   current?: string | undefined;
   /**
    * The stack's own overview, when it has one: a row of its own first in the tree, above the base
-   * branch, keyed {@link STACK_OVERVIEW_KEY}, which arrives with the Open move. While it's on
-   * screen, it's the row marked current, and the layer on screen keeps only its Powder ball.
+   * branch, keyed {@link STACK_OVERVIEW_KEY}. While it's on screen, it's the row marked current, and
+   * the layer on screen keeps only its Powder ball.
    */
   overview?: StackTreeOverview | undefined;
   /**
@@ -231,8 +236,11 @@ export function countText(layers: readonly Pick<StackTreeLayer, 'state'>[]): str
   return words.join(' · ');
 }
 
-/** What the head gives up when it's too narrow: the stack's kind, which "Stack" beside it still says. */
-const HEAD_STEPS = ['kind'];
+/**
+ * What the head gives up when it's too narrow: the ring of what's being checked, which is still heard,
+ * then the stack's kind, which "Stack" beside it still says.
+ */
+const HEAD_STEPS = ['drop1', 'kind'];
 
 /** Whether a layer is on a branch's own rail: one that starts a branch, or sits above one. */
 function onBranch(layer: Pick<StackTreeLayer, 'branch' | 'sitsOn'>): boolean {
@@ -590,16 +598,19 @@ function useKeptInView(
 }
 
 /**
- * The stack's head: "Stack", what it says of it, at its end, and its controls. One line, which never
- * wraps: what it can't say whole, its tooltip does, as `whole`.
+ * The stack's head: "Stack", a ring while something of it is being checked, what it says of it, at its
+ * end, and its controls. One line, which never wraps: what it can't say whole, its tooltip does, as
+ * `whole`.
  */
 function Head({
   text,
   whole = null,
+  checking,
   actions,
 }: {
   text?: ReactNode;
   whole?: string | null;
+  checking?: string | undefined;
   actions: ReactNode;
 }) {
   const head = useRef<HTMLDivElement>(null);
@@ -610,6 +621,14 @@ function Head({
       className="give-up flex flex-none items-center gap-6 ps-16 pe-8 pt-12 pb-8 whitespace-nowrap"
     >
       <h2 className="flex-none label-caps text-fg-muted text-label">Stack</h2>
+      {checking !== undefined && (
+        <Tooltip label={checking}>
+          <span role="status" data-gives="drop1" data-heard="" className="flex flex-none">
+            <Spinner />
+            <span className="sr-only">{checking}</span>
+          </span>
+        </Tooltip>
+      )}
       <Tooltip label={whole} cut>
         <span data-fit="" className="min-w-0 flex-1 truncate text-end text-fg-muted text-small">
           {text}
@@ -776,6 +795,7 @@ export function StackTree({
   githubStack = false,
   githubPartly = false,
   lone = false,
+  checking,
   actions,
   focused,
   current,
@@ -849,6 +869,7 @@ export function StackTree({
           )
         }
         whole={choosing || lone ? null : `${kind}${count}`}
+        checking={checking}
         actions={actions}
       />
       <Collapse open={hasCallout} className="flex-none">

@@ -4,11 +4,11 @@
 
 import type { RecordedPull } from '@lo/github';
 import {
-  broughtUpToDate,
   chain,
   holds,
   layerOf,
   layerStart,
+  updatesAlong,
   type PullRequest,
   type Stacks,
 } from '@lo/stacks';
@@ -71,39 +71,96 @@ export function heldBy(
   };
 }
 
+/** Why no one diff shows layer `number` with `under`, the one it's on, if none does. */
+function broken(number: number, under: number, held: Held): string | undefined {
+  if (held.open(under)) return undefined;
+  const upper = held.pull(number);
+  const lower = held.pull(under);
+  return upper && lower && !holds(upper, lower)
+    ? `#${number} no longer holds #${under}’s commits, so one diff can’t show both`
+    : undefined;
+}
+
 /**
  * Why no one diff shows `layers`, a chain, bottom first, if none does. A layer rebased after the one
  * below it landed no longer holds that one's commits. And where the bottom one landed, so the diff
  * starts at the commit it was compared with, a layer brought up to date since has other pull
  * requests' changes too. A layer nothing is known of is taken to hold the one below it.
  */
-function apart(layers: readonly number[], held: Held): string | undefined {
+export function apart(layers: readonly number[], held: Held): string | undefined {
   for (const [index, number] of layers.entries()) {
     const under = layers[index - 1];
-    if (under === undefined || held.open(under)) continue;
-    const upper = held.pull(number);
-    const lower = held.pull(under);
-    if (upper && lower && !holds(upper, lower)) {
-      return `#${number} no longer holds #${under}’s commits, so one diff can’t show both`;
-    }
+    const why = under === undefined ? undefined : broken(number, under, held);
+    if (why !== undefined) return why;
   }
   const [bottom] = layers;
   if (bottom === undefined || held.open(bottom)) return undefined;
-  const below: RecordedPull[] = [];
+  const updated = updatesAlong();
   for (const number of layers) {
     const pull = held.pull(number);
     if (!pull) return undefined;
-    if (below.length > 0 && broughtUpToDate(pull, below)) {
+    if (updated(pull)) {
       return `#${number} has newer commits than #${bottom} started from, so one diff can’t show both`;
     }
-    below.push(pull);
   }
   return undefined;
 }
 
-/** The lowest layer of `path`, bottom first, that one diff up to its top can start at. */
-export function heldFrom(path: readonly number[], held: Held): number | undefined {
-  return path.find((_, index) => apart(path.slice(index), held) === undefined);
+/** The places in a path, from its bottom, that one diff up to its top can start at. */
+interface Starts {
+  /** The lowest of those no layer brought up to date rules out, as one whose layer is open. */
+  readonly sure: number;
+  /** The rest, lowest first: until a layer is brought up to date with what none from there up has. */
+  readonly others: readonly number[];
+}
+
+/** No place in a path, as under its bottom layer. */
+const NOWHERE: Starts = { sure: Infinity, others: [] };
+
+/**
+ * Finds the lowest layer of a path, bottom first, that one diff up to its top can start at, as `apart`
+ * says, for paths of one stack. What it finds for a layer is kept for the paths that go on from it, so
+ * each layer is looked at once.
+ */
+export function heldFrom(held: Held): (path: readonly number[]) => number | undefined {
+  const found = new Map<number, Starts>();
+  /** The layers looked at that have each commit, or sit on it. */
+  const having = new Map<string, Set<number>>();
+  /** Where a diff up to `number`, at `place` of `path`, can start, from `below`, up to the one under. */
+  const look = (number: number, place: number, path: readonly number[], below: Starts): Starts => {
+    const under = path[place - 1];
+    const pull = held.pull(number);
+    const roots = pull?.roots;
+    let { sure, others } =
+      under !== undefined && broken(number, under, held) !== undefined ? NOWHERE : below;
+    if (pull && roots) {
+      // From above every layer that has one of its roots, a diff shows it as its own.
+      for (const oid of roots) {
+        const last = path.findLastIndex((each) => having.get(oid)?.has(each));
+        others = others.filter((each) => each <= last);
+      }
+      for (const oid of [...pull.commits, pull.headOid, ...roots]) {
+        const layers = having.get(oid);
+        if (layers) layers.add(number);
+        else having.set(oid, new Set([number]));
+      }
+    } else {
+      // What it sits on isn't known, so from under it, nothing above is known to be brought up to date.
+      sure = Math.min(sure, ...others);
+      others = [];
+    }
+    return held.open(number) || !roots
+      ? { sure: Math.min(sure, place), others }
+      : { sure, others: [...others, place] };
+  };
+  return (path) => {
+    let starts = NOWHERE;
+    for (const [place, number] of path.entries()) {
+      starts = found.get(number) ?? look(number, place, path, starts);
+      found.set(number, starts);
+    }
+    return path[Math.min(starts.sure, ...starts.others)];
+  };
 }
 
 /**

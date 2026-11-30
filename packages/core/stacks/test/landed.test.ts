@@ -7,13 +7,7 @@
 import type { RecordedPull } from '@lo/github';
 import { expect, test } from 'vitest';
 
-import {
-  broughtUpToDate,
-  holds,
-  recordedLinks,
-  wholeStack,
-  type KeptLayer,
-} from '../src/landed.ts';
+import { holds, recordedLinks, updatesAlong, wholeStack, type KeptLayer } from '../src/landed.ts';
 import { findStacks, type Stacks } from '../src/stacks.ts';
 import { NO_TRUNKS, type Trunks } from '../src/trunks.ts';
 import { pr } from './support.ts';
@@ -282,18 +276,23 @@ test('one over a layer whose head is in its base branch holds it, unless it was 
   expect(holds(pull(2, 'main', 'b', { roots: ['main-later'] }), a)).toBe(false);
 });
 
+/** Which of `layers`, bottom first, were brought up to date. */
+function updates(...layers: RecordedPull[]): boolean[] {
+  return layers.map(updatesAlong());
+}
+
 test('a layer brought up to date from its base branch has what no layer below it does', () => {
   const a = merged(pull(1, 'main', 'a', { roots: ['main-tip'] }), 10);
   const b = pull(2, 'main', 'b', { commits: ['a-head', 'b-head'], roots: ['main-tip'] });
-  expect(broughtUpToDate(b, [a])).toBe(false);
-  expect(broughtUpToDate({ ...b, roots: ['main-tip', 'main-later'] }, [a])).toBe(true);
+  expect(updates(a, b)).toEqual([false, false]);
+  expect(updates(a, { ...b, roots: ['main-tip', 'main-later'] })).toEqual([false, true]);
   // The layer below was too, before it merged.
   const later = { ...a, roots: ['main-tip', 'main-later'] };
-  expect(broughtUpToDate({ ...b, roots: ['main-tip', 'main-later'] }, [later])).toBe(false);
+  expect(updates(later, { ...b, roots: ['main-tip', 'main-later'] })).toEqual([false, false]);
   // One on two layers, the upper of which lists only its own commits.
   const c = pull(3, 'b', 'c', { roots: ['main-tip'], commits: ['a-head', 'b-head', 'c-head'] });
-  expect(broughtUpToDate(c, [a, pull(2, 'a', 'b', { roots: ['a-head'] })])).toBe(false);
+  expect(updates(a, pull(2, 'a', 'b', { roots: ['a-head'] }), c)).toEqual([false, false, false]);
   // It isn't known of a layer whose commits weren't all read.
-  expect(broughtUpToDate({ ...b, roots: ['main-later'] }, [pull(1, 'main', 'a')])).toBe(false);
-  expect(broughtUpToDate(pull(2, 'main', 'b'), [a])).toBe(false);
+  expect(updates(pull(1, 'main', 'a'), { ...b, roots: ['main-later'] })).toEqual([false, false]);
+  expect(updates(a, pull(2, 'main', 'b'))).toEqual([false, false]);
 });
