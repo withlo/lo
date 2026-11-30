@@ -63,7 +63,7 @@ import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
 import { labelOf, staleAgainst } from './stale.ts';
-import { layersBlockOf, stackStates, startOf, type Showing } from './stack.ts';
+import { layersBlockOf, namedBy, stackStates, startOf, type Showing } from './stack.ts';
 import { useStackView } from './stacked.ts';
 import { Layers, StackNotice } from './StackParts.tsx';
 import { revisions, states } from './store.ts';
@@ -511,7 +511,7 @@ export function Shown({
           byline={
             <>
               <Byline tab={tab} commit={commit} described={header.commit} stack={stack} />
-              {!stack && <StackNotice tab={tab} named={header.stack} />}
+              {!stack && <StackNotice tab={tab} named={namedBy(standing) ?? undefined} />}
               <DefinitionsLine
                 definitions={definitions}
                 section={glossaryBlock(parsed.tree) !== undefined}

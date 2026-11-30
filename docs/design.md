@@ -724,10 +724,10 @@ reads none.
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so
 nothing you're reading moves: the rest is cut off above "Show whole block", between two lines, never
-through one. It shows whole when you press that, when your cursor goes into the part cut off, and
-when a thread or a comment box opens on a line there, first, so it opens under its line. A comment
-box you open, type in or close anywhere in a block changes its height as in the diff: the lines
-under it move, and none is cut off. Every block and link can be reached and opened from the
+through one. It shows whole when you press that, when your cursor or focus goes into the part cut
+off, and when a thread or a comment box opens on a line there, first, so it opens under its line. A
+comment box you open, type in or close anywhere in a block changes its height as in the diff: the
+lines under it move, and none is cut off. Every block and link can be reached and opened from the
 keyboard.
 
 ### When the PR moves on

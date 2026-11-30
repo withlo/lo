@@ -25,7 +25,7 @@
 // read needs; the room goes once it's off screen, or as what grows later makes it unneeded.
 
 import { KEY_EVENT } from '../commands/index.ts';
-import { ROWS_ATTRIBUTE, SHOW_EVENT, type Shown, shownIn } from '../reveal.ts';
+import { askToShow, ROWS_ATTRIBUTE, SHOW_EVENT, type Shown, shownIn } from '../reveal.ts';
 import { articleBlocks } from './moving.ts';
 
 /** What keeps an overview's place: told as a block in it changes height. */
@@ -309,7 +309,7 @@ export function holdPlace(scroller: HTMLElement): () => void {
 //
 // It takes it too as soon as what's in it shows something in the part cut off (`askToShow`): the
 // cursor of its code going there, by any key, or a thread or a comment box opening on a line there,
-// however it was asked for. It does at once, before what opens is placed, so that opens where it
+// however it was asked for; or as focus goes there, as by `Tab` to a layer. It does at once, before what opens is placed, so that opens where it
 // belongs and its opener brings it into view as it always does. Something shown as the contents
 // grow, as a box opening again as the block's code comes, keeps them from being cut off: what's
 // asked to be shown counts until two frames on, by when what it grew is laid out and measured. And
@@ -356,6 +356,12 @@ function edgeIn(row: Element, foot: number): number | undefined {
     }
   }
   return edge;
+}
+
+/** Shows what focus went to, where that's cut off. Code's cursor says where it is itself. */
+function showFocused({ target }: FocusEvent): void {
+  if (!(target instanceof Element) || target.hasAttribute('contenteditable')) return;
+  askToShow(target, () => target.getBoundingClientRect());
 }
 
 /**
@@ -536,6 +542,7 @@ export function holdHeight(
     frames.add(first);
   };
   box.addEventListener(SHOW_EVENT, show);
+  inner.addEventListener('focusin', showFocused);
 
   return {
     release: () => settle(true),
@@ -545,6 +552,7 @@ export function holdHeight(
       sized.disconnect();
       seen?.disconnect();
       box.removeEventListener(SHOW_EVENT, show);
+      inner.removeEventListener('focusin', showFocused);
       for (const type of inputs) page.removeEventListener(type, onInput, { capture: true });
       for (const frame of frames) page.cancelAnimationFrame(frame);
       frames.clear();

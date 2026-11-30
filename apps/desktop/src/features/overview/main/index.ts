@@ -371,7 +371,7 @@ export default defineFeature(contract, {
       followStack(context, id, stack);
     },
     currentStack: ({ id }) => stacks.get(id)?.state(),
-    layerOverviews({ id, layers }, context) {
+    layerOverviews({ id, layers, found }, context) {
       const info = context.use(tabs).pull(id);
       if (!info || !followed.has(id)) {
         throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -379,7 +379,7 @@ export default defineFeature(contract, {
       // Until the tab knows who it reads as, nothing is read.
       if (!info.acting) return layers.map(() => ({ kind: 'unread' as const }));
       const repo = new RepoRef(info.repository.owner, info.repository.name);
-      return keptIn(context).layers.overviews(info.acting, repo, layers);
+      return keptIn(context).layers.overviews(info.acting, repo, layers, found);
     },
     layerLines({ id, layers }, context) {
       const info = context.use(tabs).pull(id);

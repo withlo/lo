@@ -95,17 +95,19 @@ export class LayerReads {
    * The overviews of pull requests `numbers` in `repo`, in that order, read as `acting`: what each
    * one's ref holds, `artifact.md` at that commit, read whole; none for a pull request whose ref
    * holds no commit; or unread, when it couldn't be read now or the overview is past what's read
-   * of one.
+   * of one. The refs of those `found`, which the stack's tree has read, are read again when what
+   * was kept of them is from before.
    */
   async overviews(
     acting: Acting,
     repo: RepoRef,
     numbers: readonly number[],
+    found: readonly number[] = [],
   ): Promise<LayerOverview[]> {
     const github: Github = (request) => this.#options.github(acting, request, 'background');
     let refs: OverviewRefCommits;
     try {
-      refs = await this.#refsOf(github, acting, repo);
+      refs = await this.#refsOf(github, acting, repo, found);
     } catch (error) {
       this.#log(`reading ${repo.toString()}'s overviews' refs: ${describe(error)}`);
       return numbers.map(() => UNREAD);
@@ -117,15 +119,22 @@ export class LayerReads {
 
   /**
    * What every overview's ref in `repo` holds, as `acting` reads it: as last read, within
-   * {@link REFS_FRESH} of it, or {@link REFS_FRESH_OFF_SCREEN} while Lo is off screen, else read
-   * again, with the ETag of the read before.
+   * {@link REFS_FRESH} of it, or {@link REFS_FRESH_OFF_SCREEN} while Lo is off screen, and holding
+   * those of pull requests `found`, else read again, with the ETag of the read before.
    */
-  #refsOf(github: Github, acting: Acting, repo: RepoRef): Promise<OverviewRefCommits> {
+  #refsOf(
+    github: Github,
+    acting: Acting,
+    repo: RepoRef,
+    found: readonly number[],
+  ): Promise<OverviewRefCommits> {
     const now = this.#options.now?.() ?? Date.now();
     const key = `${acting.kind === 'account' ? acting.login : ''} ${repo.key}`;
     const kept = this.#refs.get(key);
     const fresh = (this.#options.onScreen?.() ?? true) ? REFS_FRESH : REFS_FRESH_OFF_SCREEN;
-    if (kept && now - kept.at < fresh) return Promise.resolve(kept.refs);
+    if (kept && now - kept.at < fresh && found.every((number) => kept.refs.commits.has(number))) {
+      return Promise.resolve(kept.refs);
+    }
     const reading = this.#reading.get(key);
     if (reading) return reading;
     const read = github((client) => overviewRefCommits(client, repo, kept?.refs))
@@ -226,6 +235,14 @@ const HEADING = /^[\s>]*(?:#{1,6}\s|<h[1-6][\s>])/i;
 /** What's under a line that's a heading, such as `---`. */
 const UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
 
+/** A line in a quote or a list, under which a line such as `---` is a rule, or goes on from it. */
+const QUOTED_OR_LISTED = /^\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+
+/** Whether `line` is a heading, over `under`. */
+function isHeading(line: string, under = ''): boolean {
+  return HEADING.test(line) || (UNDERLINE.test(under) && !QUOTED_OR_LISTED.test(line));
+}
+
 /**
  * The first line of description `body` that has words and isn't a heading, as text on one line: its
  * Markdown's marks left out, a link and an image as their words, an HTML comment, such as a
@@ -246,7 +263,7 @@ export function firstLine(body: string): string | null {
       .trim();
     // A rule, or a table's line under its head, says nothing.
     if (line === '' || /^[-*_=|:\s]+$/.test(line)) continue;
-    if (!HEADING.test(raw) && !UNDERLINE.test(lines[at + 1] ?? '')) return clip(line, LINE_LIMIT);
+    if (!isHeading(raw, lines[at + 1])) return clip(line, LINE_LIMIT);
     heading ??= line;
   }
   return heading === undefined ? null : clip(heading, LINE_LIMIT);

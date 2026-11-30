@@ -575,6 +575,39 @@ describe('a block’s height', () => {
     expect(block.cuts).toEqual([true, false, true]);
   });
 
+  it('shows its contents whole at once as focus goes into the part cut off', () => {
+    const block = blockOf(100, { top: 50 });
+    document.body.append(block.box);
+    onTestFinished(() => block.box.remove());
+    // Its foot is at 150 on the page.
+    const focusable = (tag: string, top: number, parent = block.inner) => {
+      const element = document.createElement(tag);
+      element.tabIndex = 0;
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        value: () => new DOMRect(0, top, 600, 40),
+      });
+      parent.append(element);
+      return element;
+    };
+    const above = focusable('button', 100);
+    const across = focusable('button', 130);
+    const code = focusable('div', 200);
+    code.setAttribute('contenteditable', 'false');
+    const under = focusable('button', 400);
+    block.grow(300);
+    // In view, code, whose cursor is what's shown, and the row that offers to show them whole.
+    above.focus();
+    code.focus();
+    focusable('button', 140, block.box).focus();
+    expect(block.height()).toBe(100);
+    across.focus();
+    expect(block.height()).toBe(300);
+    block.grow(500);
+    expect(block.height()).toBe(300);
+    under.focus();
+    expect(block.height()).toBe(500);
+  });
+
   it('takes contents that grow past what was shown in them in the last two frames, uncut', () => {
     const frames = framesOf();
     const block = blockOf(100, { top: 50 });

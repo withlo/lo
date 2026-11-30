@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Row, StackView } from '../../stacks/contract.ts';
+import type { PullView } from '../../tab/contract.ts';
 import type { LayerOverview, OverviewCommit, OverviewSource, OverviewState } from '../contract.ts';
 import type { CheckedOverview } from './checking.ts';
 import type * as Main from './main.ts';
@@ -46,6 +47,26 @@ vi.mock('./main.ts', async (original) => ({
       return { parsed: parseArtifact(new TextDecoder().decode(artifact)) };
     },
   }),
+}));
+
+/** Who the tabs act as, as the stand-in tab feature says. */
+const acting = vi.hoisted(() => ({ login: undefined as string | undefined }));
+
+vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
+  ...(await original()),
+  pullOf: (id): PullView | undefined =>
+    acting.login === undefined
+      ? undefined
+      : {
+          id,
+          loading: false,
+          acting: { kind: 'account', login: acting.login },
+          header: null,
+          connection: { kind: 'live' },
+          problem: null,
+          shown: null,
+          newer: null,
+        },
 }));
 
 /** What main answers for each layer's overview, and for each description's first line. */
@@ -243,6 +264,7 @@ function overviewOf(
 describe("what's read of the layers", () => {
   beforeEach(() => {
     bridge.calls.length = 0;
+    acting.login = undefined;
   });
 
   it("is read again on the timer, and a layer that can't be read now keeps what it said", async () => {
@@ -305,13 +327,106 @@ describe("what's read of the layers", () => {
     followStackOf('alone', stackOfRows([row(82, null), row(83, null)]));
     await settled();
     expect(asked('layerOverviews')).toEqual([]);
-    // Found, it names one, and the rest are read.
+    // Found, one names the stack, and the rest are read.
     followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
     await settled();
     followStackOf('alone', stackOfRows([row(82, true), row(83, null)]));
     await settled();
-    expect(asked('layerOverviews')).toEqual([1, 2]);
+    expect(asked('layerOverviews')).toEqual([1, 1]);
     expect(layersSaid.get('alone').get(83)).toMatchObject({ tldr: 'Layer 83.' });
+  });
+
+  it('is read again as the tree finds one that wasn’t read, and only that one', async () => {
+    const before = stackOfRows([row(82, null), row(83, null), row(84, null)]);
+    const found = stackOfRows([row(82, true), row(83, true), row(84, true)]);
+    answers.overviews = (layers) =>
+      layers.map((number) => {
+        if (number === 82) return overviewOf(82, 9, 'Layer 82.', 7);
+        return { kind: number === 83 ? 'unread' : 'none' };
+      });
+    names('late', 9);
+    followStackOf('late', before);
+    await settled();
+    // Pushed since, or read at last.
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 7));
+    followStackOf('late', found);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3, 2]);
+    expect(bridge.calls.at(-1)?.[1]).toMatchObject({ layers: [83, 84], found: [83, 84] });
+    const tldrs = [82, 83, 84].map((number) => layersSaid.get('late').get(number)?.tldr);
+    expect(tldrs).toEqual(['Layer 82.', 'Layer 83.', 'Layer 84.']);
+    followStackOf('late', found);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3, 2]);
+  });
+
+  it('is read again once the answer comes for one the tree finds while it’s read', async () => {
+    let first = true;
+    answers.overviews = (layers) =>
+      layers.map((number) => {
+        if (first && number === 83) return { kind: 'none' };
+        return overviewOf(number, 9, `Layer ${number}.`, 8);
+      });
+    names('meanwhile', 9);
+    followStackOf('meanwhile', stackOfRows([row(82, null), row(83, null)]));
+    followStackOf('meanwhile', stackOfRows([row(82, true), row(83, true)]));
+    expect(asked('layerOverviews')).toEqual([2]);
+    await Promise.resolve();
+    first = false;
+    await settled();
+    expect(asked('layerOverviews')).toEqual([2, 1]);
+    expect(layersSaid.get('meanwhile').get(83)).toMatchObject({ tldr: 'Layer 83.' });
+  });
+
+  it('takes what’s being read as the tree finds that another layer has none', async () => {
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 9));
+    names('settling', 9);
+    followStackOf('settling', stackOfRows([row(82, null), row(83, null), row(84, null)]));
+    followStackOf('settling', stackOfRows([row(82, true), row(83, null), row(84, false)]));
+    followStackOf('settling', stackOfRows([row(82, true), row(83, true), row(84, false)]));
+    await settled();
+    expect(asked('layerOverviews')).toEqual([3]);
+    const tldrs = [82, 83, 84].map((number) => layersSaid.get('settling').get(number)?.tldr);
+    expect(tldrs).toEqual(['Layer 82.', 'Layer 83.', undefined]);
+  });
+
+  it('is read again as the tab acts as another account, with what the one before read gone', async () => {
+    const rows = stackOfRows([row(82, true), row(83, false)]);
+    answers.overviews = (layers) =>
+      layers.map((number) => overviewOf(number, 9, `Layer ${number}.`, 10));
+    answers.lines = (layers) => layers.map((number) => `Summary of ${number}`);
+    names('switched', 9);
+    followStackOf('switched', rows);
+    // Who it acts as becomes known, as main knew.
+    acting.login = 'rozed-bot';
+    followStackOf('switched', stackOfRows([row(82, true), row(83, false), row(84, false)]));
+    readLines('switched', rows);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1]);
+    expect(layersSaid.get('switched').get(82)).toMatchObject({ tldr: 'Layer 82.' });
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: 'Summary of 83' });
+    // What the account before is still reading isn't taken either.
+    readLayers('switched', rows, true);
+    acting.login = 'elle-kzn';
+    answers.overviews = (layers) => layers.map(() => ({ kind: 'none' }));
+    followStackOf('switched', rows);
+    expect(layersSaid.get('switched').get(82)).toBeUndefined();
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: undefined });
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 1, 1]);
+    expect(layersSaid.get('switched').get(82)).toMatchObject({ tldr: undefined });
+    readLines('switched', rows);
+    await settled();
+    expect(layersSaid.get('switched').get(83)).toMatchObject({ line: 'Summary of 83' });
+    // Not known for a moment, it's still the same one.
+    acting.login = undefined;
+    followStackOf('switched', rows);
+    acting.login = 'elle-kzn';
+    followStackOf('switched', rows);
+    await settled();
+    expect(asked('layerOverviews')).toEqual([1, 1, 1]);
   });
 
   it('is read again as anything changes while none of them could be read, and no more once one is', async () => {

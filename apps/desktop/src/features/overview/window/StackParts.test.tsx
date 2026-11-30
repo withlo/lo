@@ -215,6 +215,20 @@ describe('Layers', () => {
     expect(host.querySelectorAll('.min-h-3lh')).toHaveLength(2);
   });
 
+  it('gives its block focus as the list goes with focus in it', async () => {
+    view = STACK;
+    const host = draw(
+      <div data-lo-block={2} tabIndex={-1}>
+        <Layers tab={tabOf()} />
+      </div>,
+    );
+    host.querySelector<HTMLElement>('[data-key="83"]')?.focus();
+    expect(document.activeElement?.getAttribute('data-key')).toBe('83');
+    says({ kind: 'unknown', layers: 2 });
+    await Promise.resolve();
+    expect(document.activeElement).toBe(host.firstElementChild);
+  });
+
   it('says what failed, with Try again, whose block has focus as it goes', async () => {
     const tab = tabOf();
     const lone = { root: null, start: null, layers: 2, row: null };

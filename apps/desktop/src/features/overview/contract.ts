@@ -570,10 +570,9 @@ const bySubject = z.strictObject({ id: tabId, stack: z.boolean().optional() });
 export const STACK_LIMIT = 2 ** 31 - 1;
 
 /** Layers of the stack a pull request's tab shows, by their numbers. */
-const byLayers = z.strictObject({
-  id: tabId,
-  layers: z.array(z.number().int().positive().max(STACK_LIMIT)).min(1).max(LAYERS_LIMIT),
-});
+const layerNumbers = z.array(z.number().int().positive().max(STACK_LIMIT)).max(LAYERS_LIMIT);
+
+const byLayers = z.strictObject({ id: tabId, layers: layerNumbers.min(1) });
 
 export const contract = defineContract('overview', {
   requests: {
@@ -677,9 +676,13 @@ export const contract = defineContract('overview', {
     /**
      * The overviews of `layers`, layers of the tab's stack, in that order: for the stack's
      * overview each names and its tl;dr. Read in the tab's repository, whose own pull requests
-     * alone are its stack's layers, behind what the reader waits on.
+     * alone are its stack's layers, behind what the reader waits on. Those `found` are the ones the
+     * stack's tree has found an overview of.
      */
-    layerOverviews: { input: byLayers, reply: reply<LayerOverview[]>() },
+    layerOverviews: {
+      input: byLayers.extend({ found: layerNumbers }),
+      reply: reply<LayerOverview[]>(),
+    },
     /**
      * The first line that isn't a heading of the descriptions of `layers`, layers of the tab's
      * stack, in that order, as text on one line: none for one with no words, or one Lo couldn't

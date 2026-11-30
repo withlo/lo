@@ -96,7 +96,7 @@ function NoLayers({ tab, why }: { tab: PullTab; why: Unlisted }) {
   }
 }
 
-/** What takes the list's place with a button in it: its block has focus once it goes with focus in it. */
+/** What Layers shows with a button in it: its block has focus once it goes with focus in it. */
 function useHandOff(): RefObject<HTMLDivElement | null> {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -158,6 +158,7 @@ export function Layers({ tab }: { tab: PullTab }) {
  * shows that layer, as `⏎` in the stack's tree does.
  */
 function Listed({ tab }: { tab: PullTab }) {
+  const box = useHandOff();
   const view = useStackView(tab.id);
   const said = useTabState(layersSaid, tab.id);
   useEffect(() => {
@@ -187,12 +188,14 @@ function Listed({ tab }: { tab: PullTab }) {
   const notes = view?.kind === 'none' ? (view.lone?.notes ?? []) : [];
   const lost = notes.find((note) => note.kind === 'lost');
   return (
-    <StackLayers
-      layers={layers}
-      current={current === undefined ? undefined : String(current.number)}
-      onShow={(key) => showStackLayer(tab, Number(key))}
-      note={lost && layersLost(lost.merged)}
-    />
+    <div ref={box}>
+      <StackLayers
+        layers={layers}
+        current={current === undefined ? undefined : String(current.number)}
+        onShow={(key) => showStackLayer(tab, Number(key))}
+        note={lost && layersLost(lost.merged)}
+      />
+    </div>
   );
 }
 
