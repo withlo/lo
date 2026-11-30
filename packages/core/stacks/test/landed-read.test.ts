@@ -49,7 +49,7 @@ const END = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
 
 /** What a GitHub answers each operation, given what it's asked with. */
 interface Answers {
-  own?: Json;
+  own?: (variables: Variables) => Json;
   below?: (variables: Variables) => Record<string, Json>;
   above?: (variables: Variables) => Record<string, Json>;
 }
@@ -59,7 +59,6 @@ async function read(
   answers: Answers,
 ): Promise<{ record: StackRecord; asked: { operation: string; variables: Variables }[] }> {
   const asked: { operation: string; variables: Variables }[] = [];
-  const own = answers.own ?? answered(2, 'a', 'b');
   const fetch: typeof globalThis.fetch = (_input, init) => {
     const sent: Json = JSON.parse(typeof init?.body === 'string' ? init.body : '');
     if (!isObject(sent) || !isObject(sent['variables'])) throw new Error('not a query');
@@ -67,6 +66,7 @@ async function read(
     const variables = sent['variables'];
     if (typeof operation !== 'string') throw new Error('no operation');
     asked.push({ operation, variables });
+    const own = answers.own?.(variables) ?? answered(2, 'a', 'b');
     const repository = { nameWithOwner: 'vercel/next.js' };
     const data = {
       rateLimit: {
@@ -169,6 +169,32 @@ test('a branch with more pull requests from it than were read may hide the layer
   });
   expect(found.record.pulls.map(({ number }) => number).toSorted((a, b) => a - b)).toEqual([1, 2]);
   expect(found.record.limited).toBeNull();
+});
+
+/** #2 in GitHub stack #9, of `pages` pages of 25 layers: the page after cursor `after`. */
+function stacked(after: Json | undefined, pages: number): Json {
+  const at = typeof after === 'string' ? Number(after) : 0;
+  const entries = {
+    pageInfo: { hasNextPage: at + 1 < pages, endCursor: String(at + 1) },
+    nodes: Array.from({ length: 25 }, (_, index) => ({
+      position: at * 25 + index + 1,
+      pullRequest: answered(at * 25 + index + 1, 'canary', `layer-${at * 25 + index + 1}`),
+    })),
+  };
+  return answered(2, 'canary', 'layer-2', {
+    stackEntry: { position: 2, stack: { number: 9, baseRefName: 'canary', entries } },
+  });
+}
+
+test('a GitHub stack of more than a page of layers is read whole, as far as the most Lo keeps', async () => {
+  const two = await read({ own: ({ after }) => stacked(after, 2) });
+  expect(two.asked).toHaveLength(2);
+  expect(two.record.pulls).toHaveLength(50);
+  expect(two.record.limited).toBeNull();
+  const many = await read({ own: ({ after }) => stacked(after, 9) });
+  expect(many.asked).toHaveLength(4);
+  expect(many.record.pulls).toHaveLength(100);
+  expect(many.record.limited).toBe('layers');
 });
 
 test('what a layer’s commits sit on is read for the layers found, whichever way', async () => {

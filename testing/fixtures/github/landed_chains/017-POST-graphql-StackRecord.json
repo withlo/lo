@@ -6,28 +6,29 @@
     "variables": {
       "owner": "rozed-dev",
       "name": "e2e",
-      "number": 19
+      "number": 19,
+      "after": null
     },
-    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+    "query_sha256": "78fa9c38e1d49e2177263fefb08bd1bd64d2f77d7e80773348cf7db4945a4150"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4683",
-      "x-ratelimit-reset": "1796035731",
+      "x-ratelimit-remaining": "4633",
+      "x-ratelimit-reset": "1796035735",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "317"
+      "x-ratelimit-used": "367"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 24,
+          "cost": 6,
           "limit": 5000,
-          "remaining": 4683,
-          "used": 317,
-          "resetAt": "2026-11-30T10:48:51Z"
+          "remaining": 4633,
+          "used": 367,
+          "resetAt": "2026-11-30T10:48:55Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",

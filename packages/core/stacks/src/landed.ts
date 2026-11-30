@@ -265,7 +265,7 @@ export async function readStackRecord(
   };
   if (own.stack && own.stack.pulls.length > 0) {
     for (const pull of own.stack.pulls) keep(pull);
-    return record(read.values());
+    return record(read.values(), own.stack.more ? 'layers' : null);
   }
   aside();
 

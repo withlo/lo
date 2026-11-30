@@ -87,7 +87,12 @@ export interface OwnRecord {
   readonly repository: string;
   readonly defaultBranch: string | null;
   /** The GitHub stack it's in, if it's in one: its layers by position, the bottom first. */
-  readonly stack: { readonly base: string; readonly pulls: readonly RecordedPull[] } | null;
+  readonly stack: {
+    readonly base: string;
+    readonly pulls: readonly RecordedPull[];
+    /** Whether it has more than were read. */
+    readonly more: boolean;
+  } | null;
   /** The node IDs of the other pull requests that brought in its commits. */
   readonly broughtBy: readonly string[];
 }
@@ -214,35 +219,54 @@ function count(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Pull request `number` of `repo`, with the GitHub stack it's in. */
+/** The most pages of a GitHub stack's layers read: 100 of them. */
+const STACK_PAGES = 4;
+
+/** Pull request `number` of `repo`, with the GitHub stack it's in, whole, or its first 100 layers. */
 export async function ownRecord(
   client: GithubClient,
   repo: RepoRef,
   number: number,
 ): Promise<OwnRecord> {
-  const { data } = await client.graphqlWithErrors(
-    StackRecordDocument,
-    { owner: repo.owner, name: repo.name, number },
-    2,
-  );
-  const own = data.repository?.pullRequest;
-  if (!data.repository || !own) throw notFound(`${repo.toString()}#${number}`);
+  const ask = async (after: string | null) => {
+    const { data } = await client.graphqlWithErrors(
+      StackRecordDocument,
+      { owner: repo.owner, name: repo.name, number, after },
+      2,
+    );
+    const own = data.repository?.pullRequest;
+    if (!data.repository || !own) throw notFound(`${repo.toString()}#${number}`);
+    return { repository: data.repository, own };
+  };
+  const { repository, own } = await ask(null);
   const pull = recordedPull(own);
   const stack = own.stackEntry?.stack;
-  const entries = (stack?.entries.nodes ?? []).flatMap((entry) =>
-    entry?.pullRequest ? [{ position: entry.position, pull: recordedPull(entry.pullRequest) }] : [],
-  );
+  const entries: { position: number; pull: RecordedPull }[] = [];
+  let page = stack?.entries;
+  let more = false;
+  for (let pages = 1; page; pages++) {
+    for (const entry of page.nodes ?? []) {
+      if (entry?.pullRequest) {
+        entries.push({ position: entry.position, pull: recordedPull(entry.pullRequest) });
+      }
+    }
+    const { hasNextPage, endCursor } = page.pageInfo;
+    more = hasNextPage;
+    const goesOn = hasNextPage && endCursor !== null && pages < STACK_PAGES;
+    page = goesOn ? (await ask(endCursor)).own.stackEntry?.stack?.entries : undefined;
+  }
   const brought = (own.broughtBy.nodes ?? []).flatMap(
     (node) => node?.commit.associatedPullRequests?.nodes ?? [],
   );
   return {
     pull,
-    repository: data.repository.nameWithOwner,
-    defaultBranch: data.repository.defaultBranchRef?.name ?? null,
+    repository: repository.nameWithOwner,
+    defaultBranch: repository.defaultBranchRef?.name ?? null,
     stack: stack
       ? {
           base: stack.baseRefName,
           pulls: entries.toSorted((a, b) => a.position - b.position).map((entry) => entry.pull),
+          more,
         }
       : null,
     broughtBy: [...new Set(brought.flatMap((node) => (node ? [node.id] : [])))].filter(

@@ -6,27 +6,28 @@
     "variables": {
       "owner": "rozed-dev",
       "name": "e2e",
-      "number": 288
+      "number": 288,
+      "after": null
     },
-    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+    "query_sha256": "78fa9c38e1d49e2177263fefb08bd1bd64d2f77d7e80773348cf7db4945a4150"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4820",
+      "x-ratelimit-remaining": "3951",
       "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "180"
+      "x-ratelimit-used": "1049"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 24,
+          "cost": 6,
           "limit": 5000,
-          "remaining": 4820,
-          "used": 180,
+          "remaining": 3951,
+          "used": 1049,
           "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
@@ -93,6 +94,10 @@
                 "number": 299,
                 "baseRefName": "merge/11/base",
                 "entries": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": "Mg"
+                  },
                   "nodes": [
                     {
                       "position": 1,

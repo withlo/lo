@@ -6,28 +6,29 @@
     "variables": {
       "owner": "rozed-dev",
       "name": "e2e",
-      "number": 326
+      "number": 326,
+      "after": null
     },
-    "query_sha256": "de06fae1c043776618cc5f24b0bc3d45a4467db8626809ae94847fbe0820bf3b"
+    "query_sha256": "78fa9c38e1d49e2177263fefb08bd1bd64d2f77d7e80773348cf7db4945a4150"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4863",
-      "x-ratelimit-reset": "1796035735",
+      "x-ratelimit-remaining": "3945",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "137"
+      "x-ratelimit-used": "1055"
     },
     "body": {
       "data": {
         "rateLimit": {
-          "cost": 24,
+          "cost": 6,
           "limit": 5000,
-          "remaining": 4863,
-          "used": 137,
-          "resetAt": "2026-11-30T10:48:55Z"
+          "remaining": 3945,
+          "used": 1055,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",
@@ -88,6 +89,10 @@
                 "number": 328,
                 "baseRefName": "landed/2/base",
                 "entries": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": "NA"
+                  },
                   "nodes": [
                     {
                       "position": 1,

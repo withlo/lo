@@ -2991,10 +2991,11 @@ export type StackRecordQueryVariables = Exact<{
   owner: string;
   name: string;
   number: number;
+  after: string | null | undefined;
 }>;
 
 
-export type StackRecordQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { nameWithOwner: string, defaultBranchRef: { name: string } | null, pullRequest: { id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, broughtBy: { nodes: Array<{ commit: { associatedPullRequests: { nodes: Array<{ id: string } | null> | null } | null } } | null> | null }, stackEntry: { position: number, stack: { baseRefName: string, number: number, entries: { nodes: Array<{ position: number, pullRequest: { id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+export type StackRecordQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { nameWithOwner: string, defaultBranchRef: { name: string } | null, pullRequest: { id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, broughtBy: { nodes: Array<{ commit: { associatedPullRequests: { nodes: Array<{ id: string } | null> | null } | null } } | null> | null }, stackEntry: { position: number, stack: { baseRefName: string, number: number, entries: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ position: number, pullRequest: { id: string, number: number, state: PullRequestState, isDraft: boolean, title: string, createdAt: string, mergedAt: string | null, closedAt: string | null, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
                   | { __typename: 'Bot', login: string }
                   | { __typename: 'EnterpriseUserAccount', login: string }
                   | { __typename: 'Mannequin', login: string }
@@ -6602,7 +6603,7 @@ export const StackLayersDocument = new TypedDocumentString(`
 }
     `) as unknown as TypedDocumentString<StackLayersQuery, StackLayersQueryVariables>;
 export const StackRecordDocument = new TypedDocumentString(`
-    query StackRecord($owner: String!, $name: String!, $number: Int!) {
+    query StackRecord($owner: String!, $name: String!, $number: Int!, $after: String) {
   rateLimit {
     cost
     limit
@@ -6632,7 +6633,11 @@ export const StackRecordDocument = new TypedDocumentString(`
       stackEntry {
         stack {
           baseRefName
-          entries(first: 100) {
+          entries(first: 25, after: $after) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
             nodes {
               position
               pullRequest {

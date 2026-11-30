@@ -20,18 +20,18 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4682",
+      "x-ratelimit-remaining": "3906",
       "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "318"
+      "x-ratelimit-used": "1094"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4682,
-          "used": 318,
+          "remaining": 3906,
+          "used": 1094,
           "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {

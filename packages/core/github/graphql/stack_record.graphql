@@ -1,9 +1,9 @@
-# A pull request and the GitHub stack it's in, with every layer, open, merged or closed
+# A pull request and the GitHub stack it's in, with a page of its layers, open, merged and closed
 # (`docs/design.md`, "After a merge"): GitHub keeps a stack's entries once its layers merge. With
 # it, the pull requests that brought in its recent commits, which a layer linked by shared commits
 # still lists once the layer below it merged, and the repository's default branch, which nothing
-# sits on as a layer.
-query StackRecord($owner: String!, $name: String!, $number: Int!) {
+# sits on as a layer. A page of 25 layers costs 6 points, 5 of them for what their commits sit on.
+query StackRecord($owner: String!, $name: String!, $number: Int!, $after: String) {
   rateLimit {
     cost
     limit
@@ -33,7 +33,11 @@ query StackRecord($owner: String!, $name: String!, $number: Int!) {
       stackEntry {
         stack {
           baseRefName
-          entries(first: 100) {
+          entries(first: 25, after: $after) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
             nodes {
               position
               pullRequest {

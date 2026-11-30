@@ -20,19 +20,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4701",
-      "x-ratelimit-reset": "1796035735",
+      "x-ratelimit-remaining": "3752",
+      "x-ratelimit-reset": "1796035731",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "299"
+      "x-ratelimit-used": "1248"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4701,
-          "used": 299,
-          "resetAt": "2026-11-30T10:48:55Z"
+          "remaining": 3752,
+          "used": 1248,
+          "resetAt": "2026-11-30T10:48:51Z"
         },
         "repository": {
           "nameWithOwner": "rozed-dev/e2e",
