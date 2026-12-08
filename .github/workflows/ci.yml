@@ -438,7 +438,7 @@ jobs:
           fi
 
       - if: steps.changed.outputs.run == 'true'
-        uses: Homebrew/actions/setup-homebrew@ceec4e8419bb3c97ce96e9dda7738499ed5f869d # 2026.11.14.1
+        uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
 
       # In a Casks folder, where Homebrew's rules for casks apply, with cask.test.ts's values.
       - name: Render the cask and check its style
