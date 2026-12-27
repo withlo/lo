@@ -17,6 +17,7 @@ import {
 } from '@lo/testing/git';
 import { fakeServer, readReport, type Scenario, type Seen } from '@lo/testing/lsp';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
+import { onItsOwnTurn } from '@lo/testing/turns';
 import {
   _electron as electron,
   expect,
@@ -46,6 +47,10 @@ const DRAW_LIMIT = 60_000;
  * frames take, so a frame that never comes fails as that, saying what waited for it.
  */
 const FRAME_LIMIT = 10_000;
+
+// Every copy of Lo a spec starts, through `startLo` or by itself, since each spec imports this.
+const launchElectron = electron.launch.bind(electron);
+electron.launch = async (options) => onItsOwnTurn(await launchElectron(options));
 
 /** The app's folder. Electron starts the built main process its `package.json` names. */
 export const appFolder = fileURLToPath(new URL('..', import.meta.url));
