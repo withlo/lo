@@ -603,7 +603,7 @@ export class Box {
   rewrite(text: string): Promise<boolean> | undefined {
     this.set({ text, restored: undefined });
     this.saveSoon();
-    if (!gone(this)) return undefined;
+    if (!isGone(this)) return undefined;
     this.saveNow();
     return this.saved;
   }
@@ -710,7 +710,7 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
       },
       (error: unknown) => {
         console.error("Lo couldn't save a comment's draft:", error);
-        if (settle?.(false) === true && gone(box) && !refused(error)) keepUnsaved(box, login);
+        if (settle?.(false) === true && isGone(box) && !refused(error)) keepUnsaved(box, login);
         return false;
       },
     );
@@ -729,7 +729,7 @@ function refused(error: unknown): boolean {
 }
 
 /** Whether box `box` closed with its tab, or as its view's account was switched. */
-function gone(box: Box): boolean {
+function isGone(box: Box): boolean {
   return box.closedOn !== undefined || switchedAway.has(box);
 }
 
@@ -3519,10 +3519,10 @@ function saySaved(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!pull) return;
   for (const box of boxes) box.closedOn = pull;
   const written = boxes.filter(({ state }) => state.text.trim() !== '' && !state.landing);
-  const unsent = written.filter((box) => handing.has(box));
-  for (const box of unsent) toastAway(box, { key: 'closed', tone: 'danger', text: CLOSED_FIRST });
-  const drafts = written.filter((box) => !unsent.includes(box) && !box.state.busy);
-  const kept = [...unsent, ...drafts];
+  const late = written.filter((box) => handing.has(box));
+  for (const box of late) toastAway(box, { key: 'closed', tone: 'danger', text: CLOSED_FIRST });
+  const drafts = written.filter((box) => !late.includes(box) && !box.state.busy);
+  const kept = [...late, ...drafts];
   const last = drafts.findLast((box) => box.open) ?? kept.at(-1);
   if (!last) return;
   void Promise.all(kept.map((box) => box.saved)).then((saved) => {

@@ -556,54 +556,54 @@ describe('a view whose account can’t write to the repository', () => {
   });
 });
 
+/** A box no longer drawn, whose draft is `text`: what it keeps, and says it couldn't attach. */
+function closedWith(text: string, view = 'v1') {
+  const kept = [text];
+  const missed: string[] = [];
+  const box: Attachable = {
+    ...boxWith('', view),
+    composer: undefined,
+    get state() {
+      return { text: kept.at(-1)! };
+    },
+    rewrite(next) {
+      kept.push(next);
+      return Promise.resolve(true);
+    },
+    missed: (title, why) => missed.push(`${title}: ${why}`),
+  };
+  return { box, kept, missed };
+}
+
+/** A file on its way into a box whose tab then closes, leaving its text as its draft. */
+async function left(...files: File[]) {
+  const drawn = boxWith();
+  let text: string | undefined;
+  const kept: string[] = [];
+  const missed: string[] = [];
+  const box: Attachable = {
+    ...drawn,
+    get composer() {
+      return text === undefined ? drawn.composer : undefined;
+    },
+    get state() {
+      return { text: text ?? drawn.text() };
+    },
+    rewrite(next) {
+      text = next;
+      kept.push(next);
+      return Promise.resolve(true);
+    },
+    missed: (title, why) => missed.push(`${title}: ${why}`),
+  };
+  attachFiles(box, files);
+  await settle();
+  text = drawn.text();
+  leaveUploads(box);
+  return { box, draft: text, kept, missed };
+}
+
 describe('a box whose tab closes', () => {
-  /** A box no longer drawn, whose draft is `text`: what it keeps, and says it couldn't attach. */
-  function closedWith(text: string, view = 'v1') {
-    const kept = [text];
-    const missed: string[] = [];
-    const box: Attachable = {
-      ...boxWith('', view),
-      composer: undefined,
-      get state() {
-        return { text: kept.at(-1)! };
-      },
-      rewrite(next) {
-        kept.push(next);
-        return Promise.resolve(true);
-      },
-      missed: (title, why) => missed.push(`${title}: ${why}`),
-    };
-    return { box, kept, missed };
-  }
-
-  /** A file on its way into a box whose tab then closes, leaving its text as its draft. */
-  async function left(...files: File[]) {
-    const drawn = boxWith();
-    let text: string | undefined;
-    const kept: string[] = [];
-    const missed: string[] = [];
-    const box: Attachable = {
-      ...drawn,
-      get composer() {
-        return text === undefined ? drawn.composer : undefined;
-      },
-      get state() {
-        return { text: text ?? drawn.text() };
-      },
-      rewrite(next) {
-        text = next;
-        kept.push(next);
-        return Promise.resolve(true);
-      },
-      missed: (title, why) => missed.push(`${title}: ${why}`),
-    };
-    attachFiles(box, files);
-    await settle();
-    text = drawn.text();
-    leaveUploads(box);
-    return { box, draft: text, kept, missed };
-  }
-
   const uploaded: UploadOutcome = { kind: 'uploaded', markdown: `![x](${ASSET})`, viaGh: false };
 
   test('its file goes into the text of the box its draft opens in next, whatever that says by then', async () => {
@@ -614,7 +614,7 @@ describe('a box whose tab closes', () => {
     expect(running(next.box)).toBe(true);
     expect(running(box)).toBe(false);
     expect(attachingOf(next.box).state.rows).toMatchObject([{ name: 'retry-storm.png' }]);
-    next.box.rewrite(`Rewritten. ${draft.slice('Repro: '.length)}`);
+    void next.box.rewrite(`Rewritten. ${draft.slice('Repro: '.length)}`);
     asked.answers[0]!(uploaded);
     await settle();
     expect(next.kept.at(-1)).toBe(`Rewritten. ![x](${ASSET})`);

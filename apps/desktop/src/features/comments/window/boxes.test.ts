@@ -874,7 +874,7 @@ describe('a switch of the repo’s account', () => {
     const box = timelineBox(VIEW, place)!;
     knowPull(tab());
     refusing(true);
-    box.rewrite('Mine');
+    void box.rewrite('Mine');
     switched();
     takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
     await vi.advanceTimersByTimeAsync(0);
@@ -1216,6 +1216,18 @@ function boxIn(drawn: Drawn): Box {
   return found;
 }
 
+/** `VIEW`'s pull request opens in a tab again, as view `id`, main keeping `drafts` on it. */
+function openedAgain(id: string, drafts: DraftRow[]): Box {
+  const last = VIEW;
+  VIEW = id;
+  said.pull = pull();
+  said.screen = id;
+  knowPull(tab());
+  takeDrafts({ id, login: 'rozed-bot', drafts });
+  VIEW = last;
+  return boxesSeen.findLast((box) => box.view === id)!;
+}
+
 /** A box opened with `c` on a line, with text in it. */
 async function opened() {
   const fake = fakeDiff();
@@ -1302,18 +1314,6 @@ describe('its tab closing', () => {
     await new Promise((resolve) => setTimeout(resolve));
     expect(notices()).toEqual([]);
   });
-
-  /** `VIEW`'s pull request opens in a tab again, as view `id`, main keeping `drafts` on it. */
-  function openedAgain(id: string, drafts: DraftRow[]): Box {
-    const last = VIEW;
-    VIEW = id;
-    said.pull = pull();
-    said.screen = id;
-    knowPull(tab());
-    takeDrafts({ id, login: 'rozed-bot', drafts });
-    VIEW = last;
-    return boxesSeen.findLast((box) => box.view === id)!;
-  }
 
   test('says so where main couldn’t save one, and the text is in its box as the pull request opens again', async () => {
     const logged = vi.spyOn(console, 'error').mockReturnValue();

@@ -293,13 +293,13 @@ function writer(
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
     view(id) {
-      const info = views.get(id);
-      if (info) known.set(id, info);
-      return info;
+      const open = views.get(id);
+      if (open) known.set(id, open);
+      return open;
     },
     written(id, login) {
-      const info = views.get(id) ?? known.get(id);
-      return info && writtenIn(info, login);
+      const open = views.get(id) ?? known.get(id);
+      return open && writtenIn(open, login);
     },
     drafts,
     publish: (each) => published.push(each),
@@ -315,7 +315,7 @@ function writer(
   /** The view's tab closes. */
   const close = () => {
     fake.shown.now = false;
-    for (const id of [...views.keys()]) {
+    for (const id of views.keys()) {
       views.delete(id);
       made.follow(id);
     }
