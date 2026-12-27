@@ -8,6 +8,7 @@
     "./server": "./src/server.ts",
     "./display": "./src/display.ts",
     "./git": "./src/git/index.ts",
+    "./github": "./src/github/index.ts",
     "./lsp": "./lsp/index.ts"
   },
   "scripts": {
