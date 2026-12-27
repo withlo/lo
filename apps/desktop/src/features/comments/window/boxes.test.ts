@@ -28,9 +28,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 
 import { runFromBar } from '../../../window/commands/bar.ts';
 import { IpcError } from '../../../ipc/contract.ts';
-import { notice } from '../../../window/commands/notices.tsx';
+import { notice, notices, withdraw } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
-import { SAVE_AFTER } from '../../../window/saving.ts';
+import { SAVE_AFTER, SAVE_WITHIN } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { DrawnDiff, WritingDiff } from '../../diff/window/shared.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
@@ -75,6 +75,7 @@ import {
   dropStartedEdit,
   lastDiscarded,
   leaveBoxes,
+  leavingFrom,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -1220,6 +1221,158 @@ async function opened() {
   fake.drawn[0]!.on.change('Ship it?');
   return { ...fake, box: boxIn(fake.drawn[0]!) };
 }
+
+describe('its tab closing', () => {
+  // What the tests before closed has said so, and goes.
+  beforeEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    for (const { title, body } of notices()) withdraw(title, body);
+  });
+
+  /** The tab closes, as main says it. */
+  function close(): void {
+    keepBoxesOf(new Set());
+  }
+
+  test('saves what was just typed, says so, and “Open draft” opens the pull request again on it', async () => {
+    const { drawn, box } = await opened();
+    box.saveNow();
+    drawn[0]!.on.change('Ship it, once the tests pass?');
+    close();
+    expect(saved().at(-1)).toEqual(['rozed-bot', 'Ship it, once the tests pass?']);
+    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    expect(notice()).toMatchObject({ body: '', action: { label: 'Open draft' } });
+    answers['comments.openAgain'] = () => 'again';
+    notice()!.action!.onClick();
+    await vi.waitFor(() =>
+      expect(asked('comments.openAgain')).toEqual([{ id: VIEW, as: 'rozed-bot' }]),
+    );
+    expect(notice()?.title).not.toBe('Kept draft on #94');
+    // Main sends the new tab its drafts: this one's box opens with focus.
+    said.pull = pull({ id: 'again' });
+    said.screen = 'again';
+    takeDrafts({
+      id: 'again',
+      login: 'rozed-bot',
+      drafts: [
+        row(onLines(null, 4), 'Another', { restored: true }),
+        row(onLines(null, 5), 'Ship it, once the tests pass?', { restored: true }),
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(
+        drawn.find((each) => each.composer.text.startsWith('Ship') && !each.composer.closed)
+          ?.composer.focused,
+      ).toBeGreaterThan(0),
+    );
+    expect(drawn.find((each) => each.composer.text === 'Another')?.composer.focused ?? 0).toBe(0);
+  });
+
+  test('takes no focus for a draft asked for once the reader has done something since', async () => {
+    const { drawn } = await opened();
+    close();
+    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    answers['comments.openAgain'] = () => 'again';
+    notice()!.action!.onClick();
+    await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
+    press('j');
+    said.pull = pull({ id: 'again' });
+    takeDrafts({ id: 'again', login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
+    restore('again');
+    expect(drawn.at(-1)!.composer.focused).toBe(0);
+  });
+
+  test('counts each draft but one with no text, one closed again says so once, and none says nothing', async () => {
+    const { drawn } = await opened();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 4 } }, 'review');
+    close();
+    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 4 } }, 'review');
+    drawn.at(-1)!.on.change('One');
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    drawn.at(-1)!.on.change('Two');
+    close();
+    await vi.waitFor(() => expect(notice()?.title).toBe('Kept 2 drafts on #94'));
+    expect(notices().filter(({ title }) => title.startsWith('Kept'))).toHaveLength(1);
+    withdraw('Kept 2 drafts on #94', '');
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 6 } }, 'review');
+    close();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(notices()).toEqual([]);
+  });
+
+  test('says so where main couldn’t save one, and “Open draft” saves it before anything opens', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    await opened();
+    refusing(true);
+    close();
+    await vi.waitFor(() => expect(notice()?.title).toBe('Couldn’t save the draft on #94'));
+    expect(notice()).toMatchObject({ tone: 'danger', action: { label: 'Open draft' } });
+    answers['comments.openAgain'] = () => 'again';
+    // Still refused: it says so again, and nothing opens.
+    notice()!.action!.onClick();
+    await vi.waitFor(() => expect(saved()).toHaveLength(2));
+    await vi.waitFor(() => expect(notice()?.title).toBe('Couldn’t save the draft on #94'));
+    expect(asked('comments.openAgain')).toEqual([]);
+    refusing(false);
+    notice()!.action!.onClick();
+    await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
+    expect(saved()).toEqual(Array.from({ length: 3 }, () => ['rozed-bot', 'Ship it?']));
+    logged.mockRestore();
+  });
+
+  test('waits for a comment sent just before, which then goes', async () => {
+    vi.useFakeTimers();
+    trees.slow = true;
+    const { box } = await opened();
+    expect(leavingFrom(VIEW)).toBeUndefined();
+    answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+    void send(box, 'review');
+    const leaving = leavingFrom(VIEW)!.then(() => asked('comments.send').length);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Main has it by the time the tab may close.
+    expect(await leaving).toBe(1);
+    expect(leavingFrom(VIEW)).toBeUndefined();
+    const before = notice();
+    close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notice()).toBe(before);
+  });
+
+  test.each<[string, SendOutcome, string, string]>([
+    [
+      'refused',
+      { kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } },
+      'Couldn’t send the comment on #94',
+      'Validation failed',
+    ],
+    [
+      'whose answer is lost',
+      { kind: 'lost' },
+      'Comment not confirmed on #94',
+      'GitHub didn’t respond.',
+    ],
+  ])('a send %s after it says so, with the way back', async (_, outcome, title, body) => {
+    const { box } = await opened();
+    const { answer, done } = await sendLater(box);
+    close();
+    answer(outcome);
+    await done;
+    expect(notice()).toMatchObject({ title, body, action: { label: 'Open draft' } });
+  });
+});
+
+test('typing that never pauses is saved within a second', async () => {
+  vi.useFakeTimers();
+  const { drawn } = await opened();
+  let text = 'Ship it?';
+  for (let at = 0; at < SAVE_WITHIN; at += 100) {
+    text += '.';
+    drawn[0]!.on.change(text);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(saved()).toHaveLength(1);
+});
 
 describe('a box on a code block', () => {
   test('`c` on a block’s line opens a box under it, on those lines at the head, kept with the block', async () => {

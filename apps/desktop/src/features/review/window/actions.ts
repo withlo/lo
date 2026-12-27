@@ -276,8 +276,8 @@ export async function summariesIn(view: string, login: string): Promise<number> 
 }
 
 /**
- * View `view`'s repo is switched to another account: its dialog closes, its summary kept as a draft
- * of the account that wrote it.
+ * View `view`'s repo is switched to another account, or its tab closed: its dialog closes, its
+ * summary kept as a draft of the account that wrote it.
  */
 export function leaveDialog(view: string): void {
   if (reviewStore.getState().dialog?.view !== view) return;

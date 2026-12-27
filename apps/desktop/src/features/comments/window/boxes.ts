@@ -2640,6 +2640,9 @@ export async function send(box: Box, how: Send): Promise<void> {
         }
         break;
       case 'lost':
+        // Main looks whether it posted, and says so to its view. Once that's closed, the box says
+        // it isn't known, and its draft, opened again, says what main found.
+        if (box.closedOn) box.set({ sending: 'unknown' });
         break;
       default:
         outcome satisfies never;
@@ -3466,10 +3469,11 @@ function withdrawKept(pull: PostPull): void {
 function sayKept(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!pull) return;
   for (const box of boxes) box.closedOn = pull;
-  const drafts = boxes.filter(
+  const drafts = boxes.filter((box) => {
+    const { text, busy, landing } = box.state;
     // One whose send was still waiting as the tab closed doesn't go.
-    (box) => box.state.text.trim() !== '' && (drawing.has(box) || !sendingNow(box.state)),
-  );
+    return text.trim() !== '' && (drawing.has(box) || !(busy || landing));
+  });
   const last = drafts.findLast((box) => box.open) ?? drafts.at(-1);
   if (!last) return;
   void Promise.all(drafts.map((box) => box.saved)).then((saved) => {
