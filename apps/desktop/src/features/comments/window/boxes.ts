@@ -50,7 +50,6 @@ import {
   controlOf,
   type Handler,
   type HeaderTarget,
-  KEY_EVENT,
   type LinesTarget,
   type LineTarget,
   runControl,
@@ -61,6 +60,7 @@ import { Answers } from '../../../window/answers.ts';
 import { announce, notice, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
+import { inputsSoFar } from '../../../window/inputs.ts';
 import { client } from '../../../window/ipc.ts';
 import {
   diffStateOf,
@@ -1071,6 +1071,16 @@ function headerAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
   return file ? { at: { file: file.id } } : undefined;
 }
 
+/**
+ * Whether the reader has a comment box open in view `view`, in its diff or under a code block, which
+ * another revision on screen would shut. The box at the timeline's end is there whatever's written.
+ */
+export function boxOpen(view: string): boolean {
+  return [...(views.get(view)?.values() ?? [])].some(
+    (box) => box.composer !== undefined && box.drawnIn !== 'timeline',
+  );
+}
+
 /** A box the diff took down open as it was drawn again: what opens it as it was there anew. */
 interface Kept {
   /** The box as it was. */
@@ -1079,34 +1089,6 @@ interface Kept {
   readonly focused: boolean;
   /** How much the reader had done as it was taken down: focus comes back with nothing since. */
   readonly inputs: number;
-}
-
-/**
- * What the reader does that moves on from a box the diff took down: a key, a click, the wheel, a
- * command chosen in the app menu. The key listener tells the focused element of a key once it's the
- * reader's input (`KEY_EVENT`), a sequence's only as it ends, and those Lo's commands take go no
- * further; a click in the app menu makes no event in the page, and the command it chose is told of
- * the same way.
- */
-const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
-
-/**
- * How many keys, clicks, wheel turns and app menu commands the reader has made, since Lo first
- * needed to know.
- */
-let inputs = 0;
-let counting = false;
-
-/** How many keys, clicks, wheel turns and app menu commands the reader has made, from now on. */
-export function inputsSoFar(): number {
-  if (!counting) {
-    counting = true;
-    const count = () => {
-      inputs += 1;
-    };
-    for (const type of INPUT) window.addEventListener(type, count, true);
-  }
-  return inputs;
 }
 
 /**
@@ -1150,7 +1132,7 @@ function showKept(
   const focused = document.activeElement;
   const free = !focused || focused === document.body || diff.hasFocus();
   // Keys held for a sequence count once it ends, and focus moved now would end it in the box.
-  const focus = kept.focused && kept.inputs === inputs && free && !registry().isPending();
+  const focus = kept.focused && kept.inputs === inputsSoFar() && free && !registry().isPending();
   const options = {
     focus,
     name: box.id,

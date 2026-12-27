@@ -45,6 +45,7 @@ import {
   isFullSha,
   isRefusal,
   MERGE_FACTS,
+  mergedPullRequests,
   mergeFactsComplete,
   openPullRequest,
   openPullsFromHead,
@@ -126,14 +127,7 @@ import {
   type Taking,
 } from './together.ts';
 import type { MergeTurns } from './turns.ts';
-import {
-  leftToLookUp,
-  placedBy,
-  unmergedIn,
-  where,
-  type OpenFromHead,
-  type Where,
-} from './where.ts';
+import { leftToLookUp, mergedIn, placedBy, where, type OpenFromHead, type Where } from './where.ts';
 
 /** How long what GitHub said of a merge is taken as current at the press: 7 minutes. */
 export const FRESH_FOR = 7 * 60_000;
@@ -1425,7 +1419,8 @@ export class Merging {
 
   /**
    * Where `pull` sits, as `login`'s stacks list has it, with the open pull requests from each
-   * branch its merge goes into read afresh. When the list doesn't hold it where GitHub says, Lo
+   * branch its merge goes into read afresh, and whether a merged one came from its root branch,
+   * where the list's lookups haven't got to it. When the list doesn't hold it where GitHub says, Lo
    * lists the repository's open pull requests again, once, and waits for that.
    */
   async #whereNow(
@@ -1437,6 +1432,33 @@ export class Merging {
   ): Promise<Where> {
     const placed = placedBy(facts);
     const openFrom = new Map<string, OpenFromHead>();
+    const mergedFrom = new Map<string, boolean>();
+    /** Reads what's open from `branch`, and with `merged`, whether anything merged came from it. */
+    const readBranch = async (branch: string, merged: boolean): Promise<void> => {
+      await Promise.all([
+        !openFrom.has(branch) &&
+          poller
+            .readOnce(
+              (client) => openPullsFromHead(client, pull.repo, branch),
+              signal,
+              'foreground',
+            )
+            .then((read) => openFrom.set(branch, read)),
+        merged &&
+          poller
+            .readOnce(
+              (client) => mergedPullRequests(client, pull.repo, [branch]),
+              signal,
+              'foreground',
+            )
+            .then((found) =>
+              mergedFrom.set(
+                branch,
+                found.some((pr) => pr.headRefName === branch && !pr.isCrossRepository),
+              ),
+            ),
+      ]);
+    };
     let listed = false;
     for (;;) {
       const forest = this.#options.forest(pull.repo, login);
@@ -1447,20 +1469,16 @@ export class Merging {
         facts: placed,
         forest,
         openFrom,
-        unmerged: unmergedIn(list?.lookups ?? []),
+        mergedFrom: new Map([...mergedIn(list?.lookups ?? []), ...mergedFrom]),
         toLookUp: () => (list && forest ? leftToLookUp(list, forest.trunks) : undefined),
         now: this.#now(),
       });
       if (found.kind !== 'unknown') return found;
       const { why } = found;
-      if (why.kind === 'unconfirmed' && !openFrom.has(why.branch)) {
+      const unlooked = why.kind === 'unlooked' && !mergedFrom.has(why.branch);
+      if (unlooked || (why.kind === 'unconfirmed' && !openFrom.has(why.branch))) {
         try {
-          const read = await poller.readOnce(
-            (client) => openPullsFromHead(client, pull.repo, why.branch),
-            signal,
-            'foreground',
-          );
-          openFrom.set(why.branch, read);
+          await readBranch(why.branch, unlooked);
         } catch (error) {
           signal?.throwIfAborted();
           this.#options.log(`${pull.toString()}: ${describe(error)}`);

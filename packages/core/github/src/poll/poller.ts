@@ -1661,12 +1661,14 @@ export class Poller {
 
   /**
    * Lists a watched repository's open pull requests again at once, as for a pull request that
-   * opened after the list was read. While Lo doesn't list them, it lists them as soon as it does
-   * again.
+   * opened after the list was read, and goes on with the lookups of merged ones where they stopped
+   * short, whether or not the list changed. While Lo doesn't list them, it lists them as soon as it
+   * does again.
    */
   listAgain(repo: RepoRef): void {
     const state = this.#repos.get(repo.key);
     if (!state) return;
+    state.lookupRetryAt = undefined;
     state.schedule.force();
     this.#wake();
     this.#changed();

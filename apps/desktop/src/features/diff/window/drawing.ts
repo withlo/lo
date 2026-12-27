@@ -42,6 +42,7 @@ import {
 } from '../../tab/window/shared.ts';
 import { followFile } from '../../tree/window/shared.ts';
 import type { Start } from '../contract.ts';
+import { type Nearby, nearby } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
 import { diffFileOf, headerOf, startWith } from './files.ts';
@@ -96,11 +97,19 @@ declare global {
 /**
  * Where a tab's view was when it went: its cursor, what was at the top of the screen, and where
  * the cursor's line was, if it was on screen, which a view of the files in a new order puts back.
+ * `near` has what's around the lines the cursor and the screen's top were on, for a view of a newer
+ * revision to find them by (`carried.ts`).
  */
 export interface Place {
   readonly cursor: Target;
   readonly viewport: Viewport;
   readonly cursorAt?: Viewport | undefined;
+  readonly near?:
+    | {
+        readonly cursor: { readonly spot: Spot; readonly lines: Nearby | undefined } | undefined;
+        readonly top: Nearby | undefined;
+      }
+    | undefined;
 }
 
 /** The line or header `target` is on, if it's on one. */
@@ -317,6 +326,13 @@ export function draw(options: DrawOptions): Drawing {
           : 'shown',
     ]),
   );
+  /** Each file's lines, as the view shows them. */
+  const texts = new Map(files.flatMap(({ id, lines }) => (lines ? [[id, lines] as const] : [])));
+  /** What's around the line `spot` is on, as the view shows it. */
+  const around = (spot: Spot): Nearby | undefined =>
+    spot.kind === 'line'
+      ? nearby(texts.get(spot.at.file)?.[spot.at.side], spot.at.line)
+      : undefined;
   /** Files to change once the reader isn't looking at them, and how. */
   const pending = new Map<string, { change: Change; start: Start }>();
   /**
@@ -372,6 +388,7 @@ export function draw(options: DrawOptions): Drawing {
   /** Gives a file its lines, and then its colors: in the next frame for a file `onScreen`. */
   const setLines = (id: string, shown: Shown, onScreen: boolean) => {
     steady(() => view.setLines(id, shown.lines, shown.diff));
+    texts.set(id, shown.lines);
     // Its colors in a task of their own, so a frame takes a file's lines or its colors. Off
     // screen, they wait for the work before them, such as other files' lines.
     const color = () => setTokens(id, shown.tokens);
@@ -885,10 +902,12 @@ export function draw(options: DrawOptions): Drawing {
       const top = spot && view.probe.spotTop(spot);
       const box = parent.getBoundingClientRect();
       const shown = top !== undefined && top >= box.top && top < box.bottom;
+      const viewport = view.viewport();
       return {
         cursor,
-        viewport: view.viewport(),
+        viewport,
         cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
+        near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
       };
     },
     setShown,

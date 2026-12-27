@@ -141,6 +141,10 @@ export class RevisionsTab {
   #revisions: Revisions | undefined;
   /** Counts builds, so a build that finishes after a newer one started is dropped. */
   #build = 0;
+  /** Whether a build is under way, which says what it comes to once it ends. */
+  #building = false;
+  /** The head the revisions are built to end at, or being built to: GitHub's newest then. */
+  #builtTo: string | undefined;
   /** Whether the revisions were built with the pull request's commits from the local copy. */
   #withCommits = false;
   /** Whether revisions built without the commits have waited for them as long as they may. */
@@ -292,7 +296,8 @@ export class RevisionsTab {
     this.#shownBefore = info.shown;
     // A history kept until GitHub's newest head was its own may be the one now.
     if (this.#candidate && this.#candidate !== this.#history) this.#takeHistory(this.#candidate);
-    if (info.local.kind === 'ready' && this.#revisions && !this.#withCommits) {
+    const pushed = this.#newest() !== this.#builtTo;
+    if (this.#revisions && (pushed || (info.local.kind === 'ready' && !this.#withCommits))) {
       void this.#rebuild();
     }
     this.#advance();
@@ -300,10 +305,22 @@ export class RevisionsTab {
     this.#publish();
   }
 
+  /**
+   * GitHub's newest head, as the tab knows it, which the newest revision has: a push shows as one at
+   * once, though the push history that names it is read after.
+   */
+  #newest(): string | undefined {
+    return this.#info?.latest ?? this.#history?.head;
+  }
+
   /** Heads a poller saw on the pull request: those no revision has yet make them again. */
   heard(pull: PullRef, heads: readonly string[]): void {
     if (this.#closed || this.#pull?.key !== pull.key || !this.#history) return;
-    if (heads.some((head) => this.#revisions?.get(head) === undefined)) void this.#rebuild();
+    if (!heads.some((head) => this.#revisions?.get(head) === undefined)) return;
+    // Once the tab has heard of them too, from the same poll: which of them is the newest.
+    queueMicrotask(() => {
+      if (!this.#closed) void this.#rebuild();
+    });
   }
 
   /**
@@ -511,6 +528,8 @@ export class RevisionsTab {
     this.#status = 'loading';
     this.#revisions = undefined;
     this.#build++;
+    this.#building = false;
+    this.#builtTo = undefined;
     this.#withCommits = false;
     this.#waitedForCommits = false;
     clearTimeout(this.#settleTimer);
@@ -869,6 +888,8 @@ export class RevisionsTab {
     const info = this.#info;
     if (!history || !pull || !info) return;
     const build = ++this.#build;
+    this.#building = true;
+    this.#builtTo = this.#newest();
     let seen: ReturnType<Marks['seen']> = [];
     try {
       seen = this.#options.marks.seen(pull);
@@ -897,11 +918,14 @@ export class RevisionsTab {
       }
     }
     if (build !== this.#build || this.#closed) return;
+    const newest = this.#newest() ?? history.head;
     const revisions = this.#available(
-      buildRevisions(records, commits, history.head, Date.parse(history.openedAt)),
+      buildRevisions(records, commits, newest, Date.parse(history.openedAt)),
       history,
     );
+    this.#building = false;
     this.#revisions = revisions;
+    this.#builtTo = newest;
     this.#withCommits = withCommits;
     if (withCommits) {
       clearTimeout(this.#settleTimer);
@@ -1296,6 +1320,9 @@ export class RevisionsTab {
 
   #publish(): void {
     if (this.#closed) return;
+    // A push just put on screen is said once it has its number, rather than by its commit and then so.
+    const shown = this.#info?.shown;
+    if (this.#building && shown !== undefined && this.#revisions?.get(shown) === undefined) return;
     const view = this.view();
     const said = JSON.stringify(view);
     if (said === this.#said) return;

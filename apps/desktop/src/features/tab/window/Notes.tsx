@@ -76,6 +76,7 @@ import {
 } from './banners.ts';
 import { answerLocalCopies } from './localCopy.ts';
 import { main } from './main.ts';
+import { dismissedNewer, useSaysNewer } from './newer.ts';
 import {
   banners as bannerSlot,
   pullOf,
@@ -466,9 +467,6 @@ export function LimitItem({ connection }: { connection: Connection | undefined }
   );
 }
 
-/** The newer push each tab's reader dismissed, so its banner stays away until a newer one. */
-const dismissedNewer = tabState<string | null>(() => null);
-
 /** Which banner each tab shows, of those it has, by its id: the most urgent, until "+1" moves on. */
 const front = tabState<string | null>(() => null);
 
@@ -528,7 +526,13 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
   const dismissed = useTabState(dismissedNewer, tab.id);
   const chosen = useTabState(front, tab.id);
   const revisions = useRevisions(tab.id);
-  const own = bannersFor(view, dismissed, revisions?.revisions);
+  const says = useSaysNewer(
+    tab.id,
+    view?.newer ?? null,
+    revisions?.revisions,
+    revisions?.status === 'loading' || revisions?.status === 'ready',
+  );
+  const own = says ? bannersFor(view, dismissed, revisions?.revisions) : [];
   const views: readonly BannerView[] = useViews(bannerSlot);
   const drawn = useRef(new Map<string, BannerProps>()).current;
   const row = useRef<HTMLDivElement>(null);

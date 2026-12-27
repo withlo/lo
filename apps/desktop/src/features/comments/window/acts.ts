@@ -21,6 +21,7 @@ import type { HeaderTarget, LineTarget, ThreadTarget } from '@lo/ui/commands';
 
 import { Answers, type Asked } from '../../../window/answers.ts';
 import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { inputsSoFar } from '../../../window/inputs.ts';
 import { diffOnScreen, goToThread, writingDiff } from '../../diff/window/shared.ts';
 import { writingBlockAsked } from '../../overview/window/shared.ts';
 import { activeTab, showTabOf, tabState, type PullTab } from '../../tab/window/shared.ts';
@@ -40,7 +41,6 @@ import {
   hasBox,
   homeInBlock,
   IN_DIFF,
-  inputsSoFar,
   knowPull,
   loginOf,
   noDiff,

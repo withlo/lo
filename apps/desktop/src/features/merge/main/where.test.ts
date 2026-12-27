@@ -27,7 +27,7 @@ import type { OpenPullRequestList } from '@lo/github';
 import {
   leftToLookUp,
   LIST_SLACK,
-  unmergedIn,
+  mergedIn,
   where,
   type OpenFromHead,
   type Placed,
@@ -437,18 +437,30 @@ describe('where a pull request sits is unknown', () => {
     );
   });
 
-  it('while merged pull requests its stack may sit on weren’t looked up', () => {
+  it('until it’s known whether a merged pull request came from its root branch', () => {
     // #30 was squash-merged into b29, #29's branch, and wasn't looked up: #31 sits on its branch.
     const pulls = [pull(29, 'main', 'b29'), pull(31, 'm30', 'c31')];
     const unlooked = repository(pulls, [{ kind: 'mergedPullRequests' }]);
     expect(where(view(31, {}, unlooked))).toEqual({
+      kind: 'unknown',
+      why: { kind: 'unlooked', branch: 'm30' },
+      text: '',
+      listAgain: false,
+    });
+    // Found out, it's sure of its place, whatever the lookups left out elsewhere.
+    expect(where(view(31, { mergedFrom: new Map([['m30', false]]) }, unlooked))).toEqual({
+      kind: 'alone',
+    });
+    // One came from it, so where it sits waits for the list's lookups.
+    const mergedFrom = new Map([['m30', true]]);
+    expect(where(view(31, { mergedFrom }, unlooked))).toEqual({
       kind: 'unknown',
       why: { kind: 'lookups' },
       text: 'Checking stack…',
       listAgain: true,
     });
     // With how many branches are left, which says how long it may take.
-    expect(unsure(where(view(31, { toLookUp: () => 16 }, unlooked))).text).toBe(
+    expect(unsure(where(view(31, { mergedFrom, toLookUp: () => 16 }, unlooked))).text).toBe(
       'Checking stack · 16 branches left',
     );
     // A stack on a trunk sits on no merged pull request's branch.
@@ -462,8 +474,9 @@ describe('where a pull request sits is unknown', () => {
         ],
         [{ kind: 'mergedPullRequests' }],
       );
-    expect(unsure(where(view(71, {}, native('m30')))).why).toEqual({ kind: 'lookups' });
-    expect(unsure(where(view(70, {}, native('m30')))).why).toEqual({ kind: 'lookups' });
+    const onM30 = { kind: 'unlooked', branch: 'm30' };
+    expect(unsure(where(view(71, {}, native('m30')))).why).toEqual(onM30);
+    expect(unsure(where(view(70, {}, native('m30')))).why).toEqual(onM30);
     // On a trunk, it's GitHub's stack.
     const stack97 = { kind: 'githubStack', stack: 97, below: [70] };
     expect(where(view(71, {}, native('main')))).toEqual(stack97);
@@ -474,16 +487,22 @@ describe('where a pull request sits is unknown', () => {
       { branch: 'b29', tip: undefined, found: [], at: NOW },
       { branch: 'm30', tip: undefined, found: [30], at: NOW },
     ];
-    const unmerged = unmergedIn(lookups);
-    expect(where(view(71, { unmerged }, native('m29')))).toEqual(stack97);
-    expect(unsure(where(view(71, { unmerged }, native('m30')))).why).toEqual({ kind: 'lookups' });
-    expect(unsure(where(view(71, { unmerged }, native('m28')))).why).toEqual({ kind: 'lookups' });
-    // A chain waits for every lookup, wherever it sits.
-    const chain = repository(
-      [pull(72, 'm29', 'g72'), pull(73, 'g72', 'g73')],
-      [{ kind: 'mergedPullRequests' }],
-    );
-    expect(unsure(where(view(73, { unmerged }, chain))).why).toEqual({ kind: 'lookups' });
+    const found = { mergedFrom: mergedIn(lookups) };
+    expect(where(view(71, found, native('m29')))).toEqual(stack97);
+    expect(unsure(where(view(71, found, native('m30')))).why).toEqual({ kind: 'lookups' });
+    expect(unsure(where(view(71, found, native('m28')))).why).toEqual({
+      kind: 'unlooked',
+      branch: 'm28',
+    });
+    // A chain waits for every lookup, wherever it sits, on a trunk too.
+    for (const root of ['m29', 'main']) {
+      const chain = repository(
+        [pull(72, root, 'g72'), pull(73, 'g72', 'g73')],
+        [{ kind: 'mergedPullRequests' }],
+      );
+      expect(unsure(where(view(72, found, chain))).why).toEqual({ kind: 'lookups' });
+      expect(unsure(where(view(73, found, chain))).why).toEqual({ kind: 'lookups' });
+    }
     // Rulesets that weren't read only add links, which never makes a layer look alone.
     const unruled = repository(pulls, [{ kind: 'rulesets', why: 'Forbidden' }]);
     expect(where(view(31, {}, unruled))).toEqual({ kind: 'alone' });

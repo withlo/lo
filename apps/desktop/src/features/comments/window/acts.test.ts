@@ -93,6 +93,7 @@ vi.mock('./main.ts', () => ({
     editing: () => Promise.resolve({ kind: 'editing' }),
   }),
 }));
+vi.mock('../../../window/inputs.ts', () => ({ inputsSoFar: () => said.inputs }));
 vi.mock('./boxes.ts', () => ({
   canWrite: () => true,
   claimBriefly: () => {},
@@ -103,7 +104,6 @@ vi.mock('./boxes.ts', () => ({
   },
   hasBox: () => said.hadDraft,
   homeInBlock: () => (said.writesInBlock ? { kind: 'block' } : undefined),
-  inputsSoFar: () => said.inputs,
   knowPull: () => {},
   loginOf: () => said.login,
   noDiff: () => 'Go to the diff first',
