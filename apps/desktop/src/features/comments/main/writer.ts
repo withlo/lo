@@ -25,10 +25,12 @@ import {
   type Cached,
   GithubError,
   PENDING_REVIEW,
+  pendingReview,
   type PendingReviewRead,
   type PollEvent,
   type Poller,
   PullRef,
+  type PullRequest,
   type PullRequestTimeline,
   type ReadKind,
   type ReadMark,
@@ -95,7 +97,6 @@ export type WriterPoller = Pick<
   | 'resolveThread'
   | 'editComment'
   | 'deleteComment'
-  | 'pendingReview'
   | 'pullRequest'
   | 'cachedRead'
   | 'readAfresh'
@@ -515,14 +516,21 @@ export class Writer {
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
+    // Its tab may close before its turn comes, and the poller lets go of the pull request then.
+    const known = this.#detailsOf(target).catch(() => undefined);
     return this.#inTurn(pull, () =>
-      this.#send(target, key, place, text, how).catch((error: unknown): SendOutcome => {
+      this.#send(target, key, place, text, how, known).catch((error: unknown): SendOutcome => {
         this.#options.log(`sending a comment: ${describe(error)}`);
         // It didn't post: what may have came back as lost.
         this.#unsent(target, key, place);
         return { kind: 'refused', refusal: { kind: 'github', message: describe(error) } };
       }),
     );
+  }
+
+  /** What `target`'s account last read of its pull request, while a tab shows it. */
+  async #detailsOf({ login, pull }: Target): Promise<PullRequest | undefined> {
+    return (await this.#options.poller(login)).pullRequest(pull)?.details;
   }
 
   /**
@@ -681,7 +689,7 @@ export class Writer {
     const before = this.#lastWrite.get(key);
     const run = (before ?? Promise.resolve()).then(async () => {
       const poller = await this.#options.poller(login);
-      const review = await this.#reviewRead(poller, pull);
+      const review = await this.#reviewRead(poller, target);
       return write({
         login,
         pull,
@@ -758,6 +766,7 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     how: 'review' | 'now',
+    known: Promise<PullRequest | undefined>,
   ): Promise<SendOutcome> {
     const { login, pull } = target;
     // Discarded while it waited: nothing goes.
@@ -768,9 +777,11 @@ export class Writer {
     this.#sending.set(key, 'sending');
     this.#changed(target);
     const poller = await this.#options.poller(login);
-    if (place.kind === 'conversation') return this.#sendOnPull(target, key, place, text, poller);
-    const details = poller.pullRequest(pull)?.details;
-    const read = await this.#reviewRead(poller, pull);
+    const details = (await this.#detailsOf(target)) ?? (await known);
+    if (place.kind === 'conversation') {
+      return this.#sendOnPull(target, key, place, text, poller, details);
+    }
+    const read = await this.#reviewRead(poller, target);
     if (!details) {
       this.#settled(target, key, null);
       const message = 'Reading pull request…';
@@ -869,9 +880,9 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     poller: WriterPoller,
+    details: PullRequest | undefined,
   ): Promise<SendOutcome> {
     const { login, pull } = target;
-    const details = poller.pullRequest(pull)?.details;
     if (!details) {
       this.#settled(target, key, null);
       const message = 'Reading pull request…';
@@ -1145,35 +1156,33 @@ export class Writer {
   }
 
   /**
-   * Your pending review on `pull`, from which a write is planned: as the poller last read it, or,
-   * after a write to `pull`, as read again after its answer. Nothing when that can't be read.
+   * Your pending review on `pull`, from which a write by account `login` is planned: as the poller
+   * last read it, or, after a write to `pull`, as read again after its answer. That read is made
+   * here: the poller reads again only for the tab on screen, and a write goes on once the reader has
+   * shown another, or closed its own. Nothing when it can't be read.
    */
-  async #reviewRead(poller: WriterPoller, pull: PullRef): Promise<PendingReviewRead | undefined> {
-    if (!this.#written.has(pull.key)) {
-      return (
-        poller.cachedRead<PendingReviewRead>(pull, PENDING_REVIEW)?.value ??
-        (await poller.pendingReview(pull))?.value
-      );
+  async #reviewRead(
+    poller: WriterPoller,
+    { login, pull }: Target,
+  ): Promise<PendingReviewRead | undefined> {
+    const known = this.#written.has(pull.key)
+      ? undefined
+      : poller.cachedRead<PendingReviewRead>(pull, PENDING_REVIEW)?.value;
+    if (known) return known;
+    try {
+      const read = (client: GithubClient) => pendingReview(client, pull, login);
+      return await poller.readOnce(read, undefined, 'foreground');
+    } catch (error) {
+      this.#options.log(`reading your pending review: ${describe(error)}`);
+      return undefined;
     }
-    let mark = poller.readAfresh(pull, PENDING_REVIEW);
-    if (!mark) {
-      // Not kept, as for a pull request no view follows: kept from now.
-      await poller.pendingReview(pull);
-      mark = poller.readAfresh(pull, PENDING_REVIEW);
-    }
-    if (!mark) return undefined;
-    const readWait = this.#options.readWait ?? READ_WAIT;
-    const read = await this.#readAfter(poller, pull, PENDING_REVIEW, mark, this.#now() + readWait);
-    if (typeof read !== 'object') return undefined;
-    this.#written.delete(pull.key);
-    return read.value;
   }
 
   /**
-   * `pull`'s timeline as read afresh after now, as `#reviewRead` reads your pending review: never
-   * what the poller had, which may be from before the write, even from before Lo started. The
-   * poller keeps it, from now if it didn't, and reads it again; only its newest page, joined to what
-   * it had, with when it was made. `again` when no such read came in time, to look again in a while.
+   * `pull`'s timeline as read afresh after now: never what the poller had, which may be from before
+   * the write, even from before Lo started. The poller keeps it, from now if it didn't, and reads it
+   * again; only its newest page, joined to what it had, with when it was made. `again` when no such
+   * read came in time, to look again in a while.
    */
   async #timelineNow(
     poller: WriterPoller,

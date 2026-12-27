@@ -180,7 +180,6 @@ function poller(answers: Answer[]) {
       kind.name === 'Timeline'
         ? { value: timelineOf(timeline.held), fetchedAt: 0 }
         : { value: pending, fetchedAt: 0 },
-    pendingReview: () => Promise.resolve({ value: pending, fetchedAt: 0 }),
     addConversationComment: (_pull: PullRef, pull: string, body: string) =>
       answer({ kind: 'post', pull, body }),
     editComment: (_pull: PullRef, comment: CommentId, body: string) =>

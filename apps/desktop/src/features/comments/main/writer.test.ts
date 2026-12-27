@@ -134,6 +134,9 @@ function node(
   };
 }
 
+/** Your pending review, as GitHub answers a read of it, or none. */
+type ReviewReply = Extract<PendingReviewRead, { kind: 'read' }>['review'];
+
 type Answer = Sent | ReviewWriteRefusal | Error | Promise<Sent | ReviewWriteRefusal> | string;
 
 /**
@@ -173,10 +176,22 @@ function poller(
     kept: false,
     reads: 0,
   };
-  /** A client that answers the threads' query from `threads.now`. */
+  /** What a read of your pending review made now gets, held until it's let go where it's a promise. */
+  const review: { now: ReviewReply | Promise<ReviewReply>; reads: number } = {
+    now: pending.kind === 'read' ? pending.review : undefined,
+    reads: 0,
+  };
+  /** A client that answers the threads' query from `threads.now`, and your pending review's. */
   const client = {
     githubAhead: () => threads.ahead,
-    graphqlWithErrors() {
+    async graphqlWithErrors(_query: unknown, variables: Record<string, unknown>) {
+      // Only your pending review's names whose it is.
+      if ('login' in variables) {
+        review.reads += 1;
+        const now = await review.now;
+        const nodes = now ? [now] : [];
+        return { data: { repository: { pullRequest: { reviews: { nodes } } } }, errors: [] };
+      }
       const { now } = threads;
       if (now instanceof Error) return Promise.reject(now);
       const reviewThreads = {
@@ -190,10 +205,11 @@ function poller(
       });
     },
   };
+  /** Whether a tab shows the pull request, without which the poller has nothing of it. */
+  const shown = { now: true };
   const fake = {
-    pullRequest: () => ({ details: { id: 'PR_94', headRefOid: HEAD } }),
-    cachedRead: () => ({ value: pending, fetchedAt: 0 }),
-    pendingReview: () => Promise.resolve({ value: pending, fetchedAt: 0 }),
+    pullRequest: () => (shown.now ? { details: { id: 'PR_94', headRefOid: HEAD } } : undefined),
+    cachedRead: () => (shown.now ? { value: pending, fetchedAt: 0 } : undefined),
     sendReview(_pull: PullRef, write: ReviewWrite) {
       sent.push(write);
       const answer = answers.shift();
@@ -239,6 +255,8 @@ function poller(
     posted,
     afresh,
     threads,
+    review,
+    shown,
     readAt,
     timeline,
     /** The timeline the poller keeps read again after the mark, as the poller tells it. */
@@ -246,11 +264,6 @@ function poller(
       const value = { items: timeline.items };
       since.set('Timeline', { kind: 'read', read: { value, fetchedAt: Date.now() } });
       told('Timeline');
-    },
-    /** Your pending review read again after the mark, as the poller tells it. */
-    reviewReads(read: PendingReviewRead): void {
-      since.set('PendingReview', { kind: 'read', read: { value: read, fetchedAt: Date.now() } });
-      told('PendingReview');
     },
   };
 }
@@ -272,9 +285,10 @@ function writer(
   /** The comments said to have joined your pending review, with how many drafts were left then. */
   const joined: { view: JoinedView; drafts: number }[] = [];
   const drafts = new DraftStore(database);
+  let open = true;
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
-    view: (id) => (id === view.id ? view : undefined),
+    view: (id) => (open && id === view.id ? view : undefined),
     written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
     publish: (each) => published.push(each),
@@ -287,7 +301,13 @@ function writer(
   });
   made.follow(view.id);
   const last = () => published.at(-1)?.drafts ?? [];
-  return { made, drafts, published, last, database, joined };
+  /** The view's tab closes. */
+  const close = () => {
+    open = false;
+    fake.shown.now = false;
+    made.follow(view.id);
+  };
+  return { made, drafts, published, last, database, joined, close };
 }
 
 afterEach(() => {
@@ -393,20 +413,64 @@ describe('sending', () => {
     expect(last().map((draft) => draft.sending)).toEqual(['sending', 'waiting']);
     // The same draft isn't sent twice meanwhile.
     expect(await made.send('t1', other, 'Two.', 'review')).toMatchObject({ kind: 'refused' });
+    let read!: (review: ReviewReply) => void;
+    fake.review.now = new Promise((resolve) => {
+      read = resolve;
+    });
     answer({ review: 'PRR_1', comment: 'C_1' });
     expect(await one).toMatchObject({ kind: 'sent' });
     // The first started your pending review, which the poller hasn't read since: the next waits
     // for a read made after, rather than starting a second review GitHub would refuse.
-    await vi.waitFor(() => expect(fake.afresh).toEqual(['PendingReview']));
+    await vi.waitFor(() => expect(fake.review.reads).toBe(1));
     expect(fake.sent).toHaveLength(1);
-    fake.reviewReads({
-      kind: 'read',
-      review: { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } },
-    });
+    read({ id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } });
     expect(await two).toMatchObject({ kind: 'sent', pending: true });
     expect(fake.sent.map((write) => write.kind)).toEqual(['startReview', 'addThread']);
     expect(fake.sent[1]).toMatchObject({ variables: { pullRequestReviewId: 'PRR_1' } });
     expect(last()).toEqual([]);
+  });
+
+  test('comments sent just before their tab closes still go, each in its turn', async () => {
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }, 'IC_1']);
+    const { made, drafts, close } = writer(fake);
+    const place = {
+      ...onLine(),
+      lines: { start: null, end: { side: 'RIGHT' as const, number: 9 } },
+    };
+    const sends = [
+      made.send('t1', onLine(), 'One.', 'review'),
+      made.send('t1', place, 'Two.', 'review'),
+      made.send('t1', { kind: 'conversation' }, 'Three.', 'now'),
+    ];
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    close();
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    expect(await Promise.all(sends)).toMatchObject([
+      { kind: 'sent' },
+      { kind: 'sent' },
+      { kind: 'sent' },
+    ]);
+    expect(fake.sent.map((write) => write.kind)).toEqual(['startReview', 'addThread']);
+    expect(fake.posted).toEqual(['PR_94: Three.']);
+    expect(drafts.of('rozed-bot', PULL)).toEqual([]);
+  });
+
+  test('a draft saved once its tab has closed is kept, and there as its pull request opens again', () => {
+    const { made, database, close } = writer(poller([]));
+    made.save('t1', 'rozed-bot', onLine(), 'Typed');
+    close();
+    made.save('t1', 'rozed-bot', onLine(), 'Typed to the end.');
+    made.discard('t1', 'rozed-bot', ON_FILE);
+    const again = writer(poller([]), info({ id: 't2' }), database);
+    expect(again.made.draftsOf('t2').drafts).toMatchObject([{ text: 'Typed to the end.' }]);
+    // Never as an account the tab never acted as, nor for a tab there never was.
+    expect(() => made.save('t1', 'tess-okafor', onLine(), 'x')).toThrow(IpcError);
+    expect(() => made.save('t9', 'rozed-bot', onLine(), 'x')).toThrow('There’s no');
   });
 
   test('text that changed while it was sent stays as the draft', async () => {

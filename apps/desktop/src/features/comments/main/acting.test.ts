@@ -205,7 +205,6 @@ function poller(answers: Answer[]) {
       kind.name === 'ReviewThreads'
         ? { value: threads.held, fetchedAt: 0 }
         : { value: pending, fetchedAt: 0 },
-    pendingReview: () => Promise.resolve({ value: pending, fetchedAt: 0 }),
     sendReview: (_pull: PullRef, write: ReviewWrite) => answer({ kind: 'review', write }),
     resolveThread: (_pull: PullRef, id: string, resolved: boolean) =>
       answer({ kind: 'resolve', thread: id, resolved }),
