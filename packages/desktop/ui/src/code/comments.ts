@@ -273,6 +273,9 @@ export class CommentBox implements BoxHost, KeySource {
             shift: (view) => (this.#typing() ? indentLess(view) : true),
             preventDefault: true,
           },
+          // Where Tab is what holds the box's, as a review's next verdict, these still indent.
+          { key: 'Mod-]', run: indentMore, preventDefault: true },
+          { key: 'Mod-[', run: indentLess, preventDefault: true },
         ]),
       ),
       // The box's own keys, which the keymap file's `vim` lines can't take: its keys run before

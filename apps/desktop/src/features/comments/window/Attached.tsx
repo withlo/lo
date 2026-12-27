@@ -25,8 +25,8 @@ import {
   offNote,
   onUploadsOff,
   pickFiles,
-  PLACEHOLDER_MARK,
   uploadsHold,
+  uploadsIn,
   uploadsOff,
   type UploadsHold,
   whyNoAttach,
@@ -65,7 +65,7 @@ export function useUploads(box: Attachable, keys: readonly string[], text: strin
   // A placeholder whose upload isn't under way goes, as one a draft comes back with after Lo
   // restarts with a file on its way in.
   useEffect(() => {
-    if (text.includes(PLACEHOLDER_MARK)) clearStranded(box);
+    if (uploadsIn(text)) clearStranded(box);
   }, [box, text]);
   const notes = [...(off === undefined ? [] : [offNote(off)]), ...state.notes];
   const why = whyNoAttach(box.view);

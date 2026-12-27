@@ -172,6 +172,8 @@ export interface Turn extends Target {
   readonly poller: WriterPoller;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
+  /** Whether Lo has written to it since Lo started. */
+  readonly wrote: boolean;
   /**
    * Sends `write` with the poller, so the next write in turn plans from your pending review as
    * read after its answer.
@@ -700,6 +702,7 @@ export class Writer {
         pull,
         poller,
         review,
+        wrote: this.#written.has(key),
         send: async (each) => {
           try {
             return await poller.sendReview(pull, each);

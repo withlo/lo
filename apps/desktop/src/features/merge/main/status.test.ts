@@ -48,6 +48,22 @@ test('a clean pull request is ready, with the method remembered, else GitHub’s
   });
 });
 
+/** `author`'s review of the head, in `state`. */
+const by = (author: string, state: string) => ({
+  author,
+  state,
+  commit: HEAD,
+  onBehalfOf: [],
+  authorCanPush: true,
+});
+
+test('it says the account’s own verdict, the one GitHub counts, and what it’s on', () => {
+  expect(stateFor().yours).toBeNull();
+  const reviews = [by('mira-chen', 'CHANGES_REQUESTED'), by('Rozed-Bot', 'APPROVED')];
+  expect(stateFor({ reviews }).yours).toEqual({ event: 'APPROVE', on: HEAD });
+  expect(stateFor({ reviews: [by('rozed-bot', 'DISMISSED')] }).yours).toBeNull();
+});
+
 test('what blocks it comes as the merge rules order it, checks and their runs with it', () => {
   const state = stateFor({
     mergeState: 'BLOCKED',

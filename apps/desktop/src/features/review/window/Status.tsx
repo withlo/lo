@@ -1,18 +1,42 @@
-// Where the mouse submits a review: the header's "Submit review…", beside the merge status, always
-// there, and dimmed with why while the view can't submit; and the status bar's item for your
-// pending review, "3 pending comments", while it holds comments, whose tooltip names the command and
-// its key. Each runs `review.submit`, as its key does.
+// Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
+// request that takes your approval, whose place your verdict takes from the press, "You approved r5",
+// with a ring while GitHub takes a while to answer, or what went wrong; and "Submit review…", always
+// there, and dimmed with why while the view can't submit. And the status bar's item for your pending
+// review, "3 pending comments", while it holds comments, whose tooltip names the command and its
+// key. Each runs its command, as its key does.
 
-import { Button, Key, keyAria, StatusItem } from '@lo/ui';
+import {
+  Button,
+  Icon,
+  Key,
+  keyAria,
+  LOADING_DELAY_MS,
+  Spinner,
+  StatusItem,
+  type IconName,
+} from '@lo/ui';
 import { controlOf, heldRegistry, runControl } from '@lo/ui/commands';
-import { useEffect, useId, useSyncExternalStore } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 
+import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
-import { counted, pendingCount } from './model.ts';
-import { catchUp, pendings } from './store.ts';
+import type { ReviewEventRow } from '../contract.ts';
+import { approvable, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
+import {
+  counted,
+  headOnScreen,
+  ownPull,
+  pendingCount,
+  revisionLabel,
+  SAYS_COMMENTED,
+  standingOf,
+  type Standing,
+} from './model.ts';
+import { catchUp, pendingNow, pendings, revisions, sents, submitting } from './store.ts';
 
-/** The command both run. */
+/** The command that opens the dialog, and the one that opens it on Approve. */
 const SUBMIT = 'review.submit';
+const APPROVE = 'review.approve';
 
 /** How many times the keys have changed, which draws each control again. */
 let changes = 0;
@@ -32,33 +56,174 @@ function useKeymap(): void {
   );
 }
 
-/** The header's button, beside the merge status: dimmed, with why, while the view can't submit. */
-export function SubmitButton({ tab }: { tab: PullTab }) {
+/** The attribute that says a control opens the dialog, on `event`. */
+function opens(event: ReviewEventRow): Record<string, string> {
+  return { [OPENER]: event };
+}
+
+/** Whether `since` is `ms` ago or more, drawing again as it comes to be. */
+function usePast(since: number | undefined, ms: number): boolean {
+  const [now, setNow] = useState(() => Date.now());
+  const left = since === undefined ? undefined : since + ms - now;
+  useEffect(() => {
+    if (left === undefined || left <= 0) return undefined;
+    const timer = setTimeout(() => setNow(Date.now()), left);
+    return () => clearTimeout(timer);
+  }, [left]);
+  return left !== undefined && left <= 0;
+}
+
+/** How your review of what's on screen in view `view` stands, if you gave one, or it's on its way. */
+function useStanding(view: string): Standing | undefined {
+  const sent = useTabState(sents, view);
+  const state = useTabState(submitting, view);
+  const comparison = useTabState(revisions, view);
+  const pull = usePull(view);
+  const read = useYourVerdict(view);
+  const said = usePast(
+    sent?.event === 'COMMENT' && sent.stage === 'done' ? sent.at : undefined,
+    SAYS_COMMENTED,
+  );
+  return standingOf(
+    {
+      sent: said ? undefined : sent,
+      state,
+      on: (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase(),
+      read,
+    },
+    (head) => revisionLabel(comparison, head),
+  );
+}
+
+/** The mark before what the header says of your review, by its verdict or by what went wrong. */
+function markOf({ kind, event }: Standing): { icon: IconName; tone: string } {
+  if (kind === 'failed') return { icon: 'triangle-exclamation-point', tone: 'text-danger' };
+  if (kind === 'unknown') return { icon: 'triangle-exclamation-point', tone: 'text-warning' };
+  switch (event) {
+    case 'APPROVE':
+      return { icon: 'circle-check', tone: 'text-success' };
+    case 'REQUEST_CHANGES':
+      return { icon: 'message-square-x', tone: 'text-danger' };
+    case 'COMMENT':
+    case undefined:
+      return { icon: 'message-square', tone: '' };
+    default:
+      event satisfies never;
+      return { icon: 'message-square', tone: '' };
+  }
+}
+
+/** What the header says of your review: its mark, or a ring once GitHub takes a while, and words. */
+function Said({ standing }: { standing: Standing }) {
+  const [since] = useState(() => Date.now());
+  const slow = usePast(standing.going ? since : undefined, LOADING_DELAY_MS);
+  const { icon, tone } = markOf(standing);
+  return (
+    <>
+      {slow ? (
+        <Spinner />
+      ) : (
+        <span className={`flex flex-none ${tone}`}>
+          <Icon name={icon} size={12} />
+        </span>
+      )}
+      <span data-gives="title" className="flex-none">
+        {standing.text}
+      </span>
+    </>
+  );
+}
+
+/**
+ * The header's buttons, after the merge status: "Approve…", or your verdict in its place, and
+ * "Submit review…", dimmed, with why, while the view can't submit.
+ */
+export function ReviewButtons({ tab }: { tab: PullTab }) {
   // Read for their changes: the account the view acts as, and whether it shows a run of layers.
-  usePull(tab.id);
-  useRun(tab.id);
+  const pull = usePull(tab.id);
+  const run = useRun(tab.id);
+  const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   useKeymap();
+  const standing = useStanding(tab.id);
+  // What the dialog opens with is there before it's asked for.
+  useEffect(() => {
+    if (login !== undefined && !run) readKept(tab.id);
+  }, [tab.id, login, run]);
+  const header = pull?.header;
+  const open = header?.state === 'open' || header?.state === 'draft';
+  const takes = open && login !== undefined && !run && !ownPull(header.author, login);
+  return (
+    <>
+      {/* One button from "Approve…" to your verdict, so focus that came back to it stays. */}
+      {(takes || standing) && (
+        <Opener
+          command={APPROVE}
+          event="APPROVE"
+          standing={standing}
+          onOpen={() => {
+            const at = pullOnScreen();
+            // One that didn't go, or may not have, opens as it was sent.
+            if (standing && standing.kind !== 'yours' && typeof at !== 'string') {
+              openDialog(at, standing.event ?? 'COMMENT');
+            } else if (typeof approvable() !== 'string') {
+              runControl(APPROVE);
+            }
+          }}
+        />
+      )}
+      <Opener command={SUBMIT} event="COMMENT" onOpen={() => runControl(SUBMIT)} />
+    </>
+  );
+}
+
+/** One of the header's buttons: its command's words and key, or what it says in their place. */
+function Opener({
+  command,
+  event,
+  standing,
+  onOpen,
+}: {
+  command: string;
+  event: ReviewEventRow;
+  standing?: Standing | undefined;
+  onOpen: () => void;
+}) {
   const why = useId();
-  const control = controlOf(SUBMIT);
+  const control = controlOf(command);
   if (!control) return null;
-  const off = control.off !== undefined;
+  const off = standing === undefined && control.off !== undefined;
   return (
     <>
       <Button
+        variant={standing ? 'ghost' : 'secondary'}
         aria-disabled={off || undefined}
         aria-describedby={off ? why : undefined}
-        hint={control.off ?? null}
-        {...keyAria(control.keys, control.shortcut)}
+        hint={off ? control.off : standing ? control.label : null}
+        hintKeys={standing ? control.keys : undefined}
+        hintShortcut={standing ? control.shortcut : undefined}
+        {...(standing ? {} : keyAria(control.keys, control.shortcut))}
+        {...opens(event)}
         onClick={() => {
-          if (!off) runControl(SUBMIT);
+          if (!off) onOpen();
         }}
       >
-        {control.label}
-        {control.keys && <Key keys={control.keys} decorative />}
+        {standing ? (
+          <Said key={`${standing.kind} ${standing.going}`} standing={standing} />
+        ) : (
+          <>
+            {control.label}
+            {control.keys && <Key keys={control.keys} decorative />}
+          </>
+        )}
       </Button>
       {off && (
         <span id={why} className="sr-only">
           {control.off}
+        </span>
+      )}
+      {event === 'APPROVE' && (
+        <span role="status" className="sr-only">
+          {standing?.text}
         </span>
       )}
     </>
@@ -67,14 +232,17 @@ export function SubmitButton({ tab }: { tab: PullTab }) {
 
 /** The status bar's item: how many comments your pending review holds, which opens the dialog. */
 export function PendingItem({ tab }: { tab: PullTab }) {
-  const pending = useTabState(pendings, tab.id);
+  useTabState(sents, tab.id);
+  useTabState(submitting, tab.id);
+  const read = useTabState(pendings, tab.id);
+  const pending = pendingNow(tab.id);
   const pull = usePull(tab.id);
   const run = useRun(tab.id);
   useKeymap();
   // A view drawn before main said anything of its pending review asks once.
   useEffect(() => {
-    if (pending === undefined) catchUp(tab.id);
-  }, [pending, tab.id]);
+    if (read === undefined) catchUp(tab.id);
+  }, [read, tab.id]);
   if (pull?.acting?.kind !== 'account' || run || !pending) return null;
   const count = pendingCount(pending);
   if (count === 0) return null;

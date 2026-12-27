@@ -1,88 +1,100 @@
 // @vitest-environment jsdom
-// Submitting from the dialog, as its main button and `⌘⏎` do: nothing goes while GitHub asks Lo to
-// hold off, and once the pause is over, the review goes with its verdict and summary, and the
-// summary's files with it. An approval ends in the dialog, done, with no toast; any other review
-// closes it, and a toast says what it did. Once Lo can't tell whether a review whose answer was lost
-// was submitted, "Check again" only looks. What main says of a review on its way can come after its
-// answer, and changes nothing then.
+// Submitting from the dialog, as its main button and `⌘⏎` do: it closes at the press, and the
+// header says how the review stands from there, or a toast does away from it, its tab closed too.
+// Nothing goes while GitHub asks Lo to hold off, and once Lo can't tell whether a review whose answer
+// was lost was submitted, "Check again" only looks. What main says of a review on its way can come
+// after its answer, and changes nothing then. The dialog opens with what the window has, and the
+// summary main keeps takes its place, or goes before what was typed by then.
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { notices } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { DialogView, ReviewEventRow, Submission } from '../contract.ts';
+import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
 import {
   checkAgain,
+  closeDialog,
+  handingFrom,
   heard,
+  leaveAccount,
   leaveDialog,
   leaveSummary,
+  leftScreen,
   openDialog,
+  readKept,
+  runPrimary,
   stepNow,
+  stepVerdict,
+  subjectOf,
   submit,
   summariesIn,
   summaryBox,
   typed,
 } from './actions.ts';
-import { reviewStore, submitting } from './store.ts';
+import { kepts, pendingNow, pendings, reviewStore, sents, submitting } from './store.ts';
 
-const reading = vi.hoisted(() => ({ now: {} as { reading?: true } }));
+const HEAD = 'a'.repeat(40);
+const TAB: PullTab = { id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
+
+/** The tabs open, and the one on screen. */
+const tabs = vi.hoisted(() => ({ open: [] as { id: string }[], active: undefined as unknown }));
+const view = vi.hoisted(() => ({ now: {} as Record<string, unknown> }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => ({
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
-    ...reading.now,
+    header: { state: 'open', author: 'mira-chen' },
+    shown: 'a'.repeat(40),
+    ...view.now,
   }),
   runOf: () => undefined,
+  tabHolding: (id: string) => tabs.open.find((tab) => tab.id === id),
+  namedIn: (id: string) => tabs.open.find((tab) => tab.id === id),
+  activeTab: () => tabs.active,
 }));
 
-const ended = vi.hoisted(() => [] as unknown[]);
-/** The boxes whose files went on as their tab closed, and those that took files. */
-const moved = vi.hoisted(() => [] as unknown[]);
+const written = vi.hoisted(() => ({
+  ended: [] as unknown[],
+  /** The boxes whose files went on as their tab closed, and those that took files. */
+  moved: [] as unknown[],
+  leaving: undefined as Promise<unknown> | undefined,
+}));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
-  endUploads: (box: unknown) => ended.push(box),
-  leaveUploads: (box: unknown) => moved.push({ left: box }),
-  takeUploads: (box: unknown) => moved.push({ taken: box }),
+  endUploads: (box: unknown) => written.ended.push(box),
+  leaveUploads: (box: unknown) => written.moved.push({ left: box }),
+  takeUploads: (box: unknown) => written.moved.push({ taken: box }),
+  leavingFrom: () => written.leaving,
 }));
 
-const HEAD = 'a'.repeat(40);
 const answers: Record<string, (input: unknown) => unknown> = {};
 const bridge = installBridge(answers);
 
-/** What main read for the dialog on view `v0`: no pending review, on the latest head. */
-function read(overrides: Partial<DialogView> = {}): DialogView {
-  return {
-    login: 'rozed-bot',
-    owner: 'rozed-dev',
-    repo: 'e2e',
-    number: 94,
-    own: false,
-    on: HEAD,
-    head: HEAD,
-    pending: { kind: 'none' },
-    comments: [],
-    summary: null,
-    submitting: null,
-    pausedUntil: null,
-    ...overrides,
-  };
+const NOTHING: KeptReview = {
+  login: 'rozed-bot',
+  summary: null,
+  submitting: null,
+  pausedUntil: null,
+};
+
+/** Main keeps `summary` for the dialog on view `v0`. */
+function keeps(summary: string, more: Partial<KeptReview> = {}): KeptReview {
+  return { ...NOTHING, summary: { text: summary, savedAt: 0, restored: true }, ...more };
 }
 
-function open(view: DialogView, event: ReviewEventRow = 'APPROVE'): void {
-  reviewStore.setState({
-    dialog: {
-      view: 'v0',
-      number: 94,
-      read: view,
-      event,
-      text: 'Ship it.',
-      busy: false,
-      refusal: undefined,
-    },
-  });
+/** The dialog open on view `v0` with `text` typed, all it goes with known. */
+function open(event: ReviewEventRow, text = 'Ship it.', kept: KeptReview = NOTHING): void {
+  answers['review.dialog'] = () => kept;
+  const box = summaryBox('v0');
+  if (!box.known) box.took(kept.summary?.text ?? '');
+  kepts.set('v0', kept);
+  openDialog(TAB, event);
+  if (text !== '') typed(text);
 }
 
 /** The toasts showing, by their words. */
@@ -91,31 +103,233 @@ const toasts = () => notices().map((note) => note.title);
 const sent = () =>
   bridge.calls.filter(([channel]) => channel === 'review.submit').map(([, input]) => input);
 
+/** What main was asked to keep as the summary, in turn. */
+const drafts = () =>
+  bridge.calls.filter(([channel]) => channel === 'review.draft').map(([, input]) => input);
+
+/** Lets main's answers to what was asked come. */
+const answered = () => vi.advanceTimersByTimeAsync(0);
+
 /** What main says of submitting from view `v0`: `state`, with nothing submitted. */
 function standing(state: Submission['state']): Submission {
   return { id: 'v0', repo: 'rozed-dev/e2e', number: 94, state, submitted: null };
 }
 
-/** What main says of a review submitted from view `v0` with `event`, as it does: on its way, then done. */
+/** What main says as it answers a review submitted with `event`: on its way, then done. */
 function said(event: ReviewEventRow): void {
   heard(standing('sending'));
-  heard({ ...standing(null), submitted: { event } });
+  heard({ ...standing(null), submitted: { event, on: HEAD } });
 }
+
+const dialog = () => reviewStore.getState().dialog;
 
 beforeEach(() => {
   vi.useFakeTimers();
   bridge.calls.length = 0;
-  ended.length = 0;
-  moved.length = 0;
-  answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE' });
+  written.ended.length = 0;
+  written.moved.length = 0;
+  written.leaving = undefined;
+  tabs.open = [TAB];
+  tabs.active = TAB;
+  view.now = {};
+  answers['review.submit'] = (input) => ({
+    kind: 'submitted',
+    event: Reflect.get(Object(input), 'event') as unknown,
+  });
   answers['review.check'] = () => true;
+  answers['review.dialog'] = () => NOTHING;
+  pendings.set('v0', { kind: 'none' });
 });
 
-afterEach(() => {
-  vi.useRealTimers();
+afterEach(async () => {
+  await answered();
+  // What was asked is over: a refusal held, or a review, says nothing of the next test's.
   reviewStore.setState({ dialog: undefined });
+  leaveSummary('v0');
   submitting.set('v0', null);
-  reading.now = {};
+  sents.set('v0', undefined);
+  kepts.set('v0', undefined);
+  vi.advanceTimersByTime(60_000);
+  vi.useRealTimers();
+});
+
+test('at the press the dialog closes, the review goes once at the revision on screen, and the header says it', async () => {
+  open('APPROVE');
+  submit();
+  expect(dialog()).toBeUndefined();
+  expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
+  submit();
+  await answered();
+  expect(sent()).toEqual([
+    { id: 'v0', as: 'rozed-bot', on: HEAD, event: 'APPROVE', body: 'Ship it.', unseen: false },
+  ]);
+  expect(sents.get('v0')?.stage).toBe('done');
+  // The summary's files go with it, and its text.
+  expect(written.ended).toEqual([summaryBox('v0')]);
+  expect(summaryBox('v0').state.text).toBe('');
+  said('APPROVE');
+  // Its header is on screen, and says it.
+  expect(toasts()).not.toContain('Approved #94');
+});
+
+test('pressed before your pending review is read, the review goes, and says none of it was shown', async () => {
+  pendings.set('v0', { kind: 'loading' });
+  open('APPROVE');
+  submit();
+  expect(dialog()).toBeUndefined();
+  await answered();
+  expect(sent()).toMatchObject([{ event: 'APPROVE', unseen: true }]);
+  said('APPROVE');
+});
+
+test('away from its header, a toast says what the review did', async () => {
+  open('COMMENT');
+  submit();
+  tabs.active = { id: 'v7', kind: 'recent' };
+  await answered();
+  expect(toasts()).toContain('Commented on #94');
+  said('COMMENT');
+});
+
+test('its tab closed since, the review still goes, and a toast says how it went', async () => {
+  open('REQUEST_CHANGES');
+  submit();
+  tabs.open = [];
+  tabs.active = undefined;
+  await answered();
+  expect(sent()).toHaveLength(1);
+  expect(toasts()).toContain('Requested changes on #94');
+  // Refused, its toast opens it again.
+  tabs.open = [TAB];
+  tabs.active = TAB;
+  answers['review.submit'] = () => ({
+    kind: 'refused',
+    refusal: { kind: 'github', message: 'Archived.' },
+  });
+  said('REQUEST_CHANGES');
+  open('APPROVE');
+  submit();
+  tabs.open = [];
+  tabs.active = undefined;
+  await answered();
+  expect(notices().at(-1)).toMatchObject({
+    title: 'Couldn’t approve #94',
+    body: 'GitHub returned an error.',
+    details: 'Archived.',
+    action: { label: 'Open review' },
+  });
+  heard(standing('sending'));
+  heard(standing(null));
+});
+
+test('a review found or submitted elsewhere says so in the header, and in a toast away from it', () => {
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD } });
+  expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'done' });
+  expect(toasts()).not.toContain('Approved #94');
+  // Another repository's pull request with its number isn't this one.
+  tabs.active = { ...TAB, id: 'v2', repo: 'other' };
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  expect(toasts()).toContain('Approved #94');
+});
+
+test('a review sent right after a comment waits for it, and its tab’s closing for the review', async () => {
+  const first = Promise.withResolvers<void>();
+  written.leaving = first.promise;
+  open('APPROVE');
+  submit();
+  await answered();
+  expect(sent()).toEqual([]);
+  const handed = handingFrom('v0');
+  expect(handed).toBeDefined();
+  first.resolve();
+  await handed;
+  expect(sent()).toHaveLength(1);
+  expect(handingFrom('v0')).toBeUndefined();
+  await answered();
+  said('APPROVE');
+});
+
+test('nothing is submitted until the tab is read as the account its repo was switched to', () => {
+  open('APPROVE');
+  view.now = { reading: true };
+  expect(stepNow()?.off).toBe('Reading as rozed-bot…');
+  submit();
+  expect(sent()).toEqual([]);
+  view.now = {};
+  expect(stepNow()?.off).toBeUndefined();
+});
+
+test('while GitHub asks Lo to hold off nothing goes, and once it’s over the review does', async () => {
+  vi.setSystemTime(1_000);
+  open('APPROVE', 'Ship it.', { ...NOTHING, pausedUntil: 5_000 });
+  submit();
+  expect(sent()).toEqual([]);
+  vi.setSystemTime(5_000);
+  submit();
+  await answered();
+  expect(sent()).toHaveLength(1);
+  said('APPROVE');
+});
+
+test('the pending review goes from the counts at the press, and is back if the review doesn’t go', async () => {
+  const pending: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 2 };
+  pendings.set('v0', pending);
+  answers['review.submit'] = () => ({
+    kind: 'refused',
+    refusal: { kind: 'github', message: 'Unprocessable.' },
+  });
+  open('COMMENT');
+  expect(subjectOf('v0')?.pending).toEqual(pending);
+  submit();
+  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  await answered();
+  expect(pendingNow('v0')).toEqual(pending);
+  heard(standing('sending'));
+  heard(standing(null));
+  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT' });
+  open('COMMENT');
+  submit();
+  await answered();
+  // Until main has read that it's gone.
+  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  said('COMMENT');
+});
+
+test('the dialog opens with the summary main keeps, untouched, or before what was typed by then', async () => {
+  answers['review.dialog'] = () => keeps('From before.');
+  openDialog(TAB, 'COMMENT');
+  // Until Lo knows of one, a press waits.
+  expect(stepNow()).toMatchObject({ busy: true });
+  await answered();
+  expect(dialog()).toMatchObject({ text: 'From before.' });
+  expect(stepNow()?.busy).toBe(false);
+  closeDialog();
+  expect(drafts()).toEqual([]);
+  leaveSummary('v0');
+  openDialog(TAB, 'COMMENT');
+  typed('Typed already.');
+  await answered();
+  expect(dialog()?.text).toBe('From before.\n\nTyped already.');
+  // Both are saved.
+  await vi.advanceTimersByTimeAsync(300);
+  expect(drafts()).toEqual([{ id: 'v0', as: 'rozed-bot', text: 'From before.\n\nTyped already.' }]);
+  // Known, what main says as it opens again takes nothing from what's typed since.
+  closeDialog();
+  openDialog(TAB, 'COMMENT');
+  typed('Typed anew.');
+  await answered();
+  expect(dialog()?.text).toBe('Typed anew.');
+});
+
+test('`⇥` chooses the next verdict, but not once the review is on its way', () => {
+  open('COMMENT');
+  stepVerdict(1);
+  expect(dialog()?.event).toBe('APPROVE');
+  stepVerdict(-1);
+  expect(dialog()?.event).toBe('COMMENT');
+  submitting.set('v0', 'sending');
+  stepVerdict(1);
+  expect(dialog()?.event).toBe('COMMENT');
 });
 
 test('as the repo is switched to another account, the dialog closes, its summary kept as the account’s that wrote it', async () => {
@@ -127,169 +341,153 @@ test('as the repo is switched to another account, the dialog closes, its summary
   };
   expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
   expect(bridge.calls.at(-1)).toEqual(['review.kept', { id: 'v0', as: 'rozed-bot' }]);
-  open(read());
+  open('APPROVE', 'Ship it soon.');
   typed('');
   expect(await summariesIn('v0', 'rozed-bot')).toBe(0);
-  typed('Ship it soon.');
-  expect(await summariesIn('v0', 'rozed-bot')).toBe(1);
   bridge.calls.length = 0;
   typed('Ship it now.');
   leaveDialog('another');
-  expect(reviewStore.getState().dialog).toBeDefined();
-  leaveDialog('v0');
-  expect(reviewStore.getState().dialog).toBeUndefined();
-  const drafts = bridge.calls.filter(([channel]) => channel === 'review.draft');
-  expect(drafts.map(([, input]) => input)).toEqual([
-    { id: 'v0', as: 'rozed-bot', text: 'Ship it now.' },
-  ]);
+  expect(dialog()).toBeDefined();
+  sents.set('v0', { event: 'APPROVE', on: HEAD, pending: undefined, stage: 'done' });
+  leaveAccount('v0');
+  expect(dialog()).toBeUndefined();
+  // What the account sent isn't the next one's.
+  expect(sents.get('v0')).toBeUndefined();
+  expect(drafts()).toEqual([{ id: 'v0', as: 'rozed-bot', text: 'Ship it now.' }]);
 });
 
-test('nothing is submitted until the tab is read as the account its repo was switched to', async () => {
-  reading.now = { reading: true };
-  open(read());
-  expect(stepNow()?.primary.off).toBe('Reading as rozed-bot…');
-  await submit();
-  expect(sent()).toEqual([]);
-  reading.now = {};
-  expect(stepNow()?.primary.off).toBeUndefined();
-});
-
-test('while GitHub asks Lo to hold off, `⌘⏎` sends nothing, and once it’s over the review goes', async () => {
-  vi.setSystemTime(1_000);
-  open(read({ pausedUntil: 5_000 }));
-  await submit();
-  expect(sent()).toEqual([]);
-  vi.setSystemTime(5_000);
-  await submit();
-  expect(sent()).toEqual([{ id: 'v0', as: 'rozed-bot', event: 'APPROVE', body: 'Ship it.' }]);
-  // Approved, the dialog stays to show it's done.
-  expect(stepNow()).toMatchObject({ state: 'done', result: 'Approved #94' });
-  said('APPROVE');
-});
-
-test('once the review is submitted, the files attached to its summary go with it', async () => {
-  open(read());
-  await submit();
-  expect(ended).toEqual([summaryBox('v0')]);
-  // As when main says it was submitted from another view of the pull request.
-  heard({
-    id: 'v1',
-    repo: 'rozed-dev/e2e',
-    number: 94,
-    state: null,
-    submitted: { event: 'APPROVE' },
-  });
-  expect(ended).toEqual([summaryBox('v0'), summaryBox('v1')]);
-  said('APPROVE');
+test('the tabs of a pull request have one summary, so a file attached in one goes into it as another has written it since', async () => {
+  const placed = '![Uploading shot.png…](lo-upload:9f86d081884c7d65)';
+  const other: PullTab = { ...TAB, id: 'v2' };
+  tabs.open = [TAB, other];
+  open('COMMENT', placed);
+  const attached = summaryBox('v0');
+  closeDialog();
+  openDialog(other, 'COMMENT');
+  await answered();
+  expect(dialog()?.text).toBe(placed);
+  typed(`Rewritten. ${placed}`);
+  closeDialog();
+  void attached.rewrite(attached.state.text.replace(placed, 'The file.'));
+  const last = { as: 'rozed-bot', text: 'Rewritten. The file.' };
+  expect(drafts().at(-1)).toEqual({ id: 'v2', ...last });
+  // The last tab it was written in closed, it goes on in the other.
+  leaveSummary('v2');
+  expect(written.moved).toEqual([]);
+  void attached.rewrite(attached.state.text);
+  expect(drafts().at(-1)).toEqual({ id: 'v0', ...last });
 });
 
 test('a file on its way into a closed tab’s summary goes into the one its pull request’s next tab opens', async () => {
   const placed = '![Uploading shot.png…](lo-upload:9f86d081884c7d65)';
-  open(read());
+  open('COMMENT', placed);
   const box = summaryBox('v0');
-  box.heard(placed);
+  tabs.open = [];
   leaveSummary('v0');
-  expect(reviewStore.getState().dialog).toBeUndefined();
-  expect(moved).toEqual([{ left: box }]);
+  expect(dialog()).toBeUndefined();
+  expect(written.moved).toEqual([{ left: box }]);
   // No dialog shows it: what its file changes is saved at once.
   answers['review.draft'] = () => undefined;
   expect(await box.rewrite('![shot](https://example.com/a.png)')).toBe(true);
-  answers['review.dialog'] = () => read({ summary: { text: placed, savedAt: 1, restored: false } });
-  openDialog({ kind: 'pull', id: 'v2', owner: 'rozed-dev', repo: 'e2e', number: 94 });
-  await vi.waitFor(() => expect(reviewStore.getState().dialog?.read).toBeDefined());
+  // Read as the next tab is drawn, it may change before the dialog opens on it.
+  const next: PullTab = { ...TAB, id: 'v2' };
+  tabs.open = [next];
+  answers['review.dialog'] = () => keeps(placed);
+  readKept('v2');
+  await answered();
+  expect(summaryBox('v2').known).toBe(false);
+  openDialog(next, 'COMMENT');
+  await answered();
   expect(summaryBox('v2').state.text).toBe(placed);
-  expect(moved.at(-1)).toEqual({ taken: summaryBox('v2') });
+  expect(written.moved.at(-1)).toEqual({ taken: summaryBox('v2') });
+  leaveSummary('v2');
 });
 
-test('an approval ends in the dialog with no toast, and any other review closes it with one', async () => {
-  vi.setSystemTime(10_000);
-  open(read());
-  await submit();
-  said('APPROVE');
-  expect(stepNow()?.state).toBe('done');
-  expect(toasts()).not.toContain('Approved #94');
-  reviewStore.setState({ dialog: undefined });
-  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT' });
-  open(read(), 'COMMENT');
-  await submit();
-  expect(reviewStore.getState().dialog).toBeUndefined();
-  said('COMMENT');
-  expect(toasts()).toContain('Commented on #94');
-});
-
-test('an approval of a pull request with the same number in another repository leaves this one’s dialog be', async () => {
-  open(read());
-  await submit();
-  expect(stepNow()?.state).toBe('done');
-  heard({
-    id: 'v2',
-    repo: 'rozed-dev/other',
-    number: 94,
-    state: null,
-    submitted: { event: 'APPROVE' },
-  });
-  expect(toasts()).toContain('Approved #94');
-  said('APPROVE');
-});
-
-test('an approval found once the dialog was closed says so in a toast', () => {
-  heard({
-    id: 'v0',
-    repo: 'rozed-dev/e2e',
-    number: 94,
-    state: null,
-    submitted: { event: 'APPROVE' },
-  });
-  expect(toasts()).toContain('Approved #94');
+test('another tab on screen closes the dialog, its summary kept', () => {
+  open('APPROVE');
+  leftScreen({ id: 'v0' });
+  expect(dialog()).toBeDefined();
+  leftScreen({ id: 'v1' });
+  expect(dialog()).toBeUndefined();
+  expect(summaryBox('v0').state.text).toBe('Ship it.');
 });
 
 test('once Lo can’t tell whether it went, nothing is sent again, and "Check again" only looks', async () => {
-  open(read(), 'COMMENT');
-  heard({ id: 'v0', repo: 'rozed-dev/e2e', number: 94, state: 'unknown', submitted: null });
+  open('COMMENT');
+  heard(standing('unknown'));
   expect(stepNow()).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Check again', does: 'check' },
+    label: 'Check again',
+    does: 'check',
     problem: { title: 'Review not confirmed' },
   });
-  await submit();
+  submit();
   expect(sent()).toEqual([]);
-  checkAgain();
+  runPrimary();
   expect(bridge.calls.filter(([channel]) => channel === 'review.check')).toEqual([
     ['review.check', { id: 'v0' }],
   ]);
-  expect(stepNow()?.primary).toMatchObject({ busy: true, working: 'Checking…' });
-  heard({ id: 'v0', repo: 'rozed-dev/e2e', number: 94, state: 'checking', submitted: null });
-  expect(stepNow()?.primary).toMatchObject({ busy: true, working: 'Checking…' });
-  // It's only looking: the dialog can be left meanwhile.
-  expect(stepNow()?.state).toBe('failed');
+  const looks = { label: 'Check again', busy: true, working: 'Checking…' };
+  await answered();
+  expect(stepNow()).toMatchObject(looks);
+  heard(standing('checking'));
+  expect(stepNow()).toMatchObject(looks);
   // Not found: now it can go again.
-  heard({ id: 'v0', repo: 'rozed-dev/e2e', number: 94, state: 'notSubmitted', submitted: null });
-  expect(stepNow()).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Try again', does: 'submit', busy: false },
-  });
+  heard(standing('notSubmitted'));
+  expect(stepNow()).toMatchObject({ label: 'Comment', does: 'submit', busy: false });
   expect(sent()).toEqual([]);
+  // A look main doesn't make leaves the button its own.
+  heard(standing('unknown'));
+  answers['review.check'] = () => false;
+  checkAgain();
+  await answered();
+  expect(stepNow()).toMatchObject({ label: 'Check again', busy: false });
 });
 
-/** Lets main's answers to what was asked come. */
-const answered = () => vi.advanceTimersByTimeAsync(0);
+test('a lost answer that turns out not to have gone is said where the reader is', async () => {
+  answers['review.submit'] = () => ({ kind: 'lost' });
+  open('APPROVE');
+  submit();
+  await answered();
+  expect(sents.get('v0')?.stage).toBe('lost');
+  expect(submitting.get('v0')).toBe('checking');
+  heard(standing('sending'));
+  expect(submitting.get('v0')).toBe('checking');
+  heard(standing('checking'));
+  tabs.active = undefined;
+  heard(standing('notSubmitted'));
+  expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'failed' });
+  expect(notices().at(-1)).toMatchObject({
+    title: 'Couldn’t approve #94',
+    body: 'GitHub didn’t respond.',
+  });
+});
 
 test('a refusal that comes before what main said of the review on its way stays, and that changes nothing', async () => {
   answers['review.submit'] = () => ({
     kind: 'refused',
     refusal: { kind: 'github', message: 'Unprocessable.' },
   });
-  open(read(), 'COMMENT');
-  await submit();
-  const refused = { state: 'failed', primary: { label: 'Try again', busy: false } };
+  open('COMMENT');
+  submit();
+  await answered();
+  openDialog(TAB, 'COMMENT');
+  const refused = {
+    label: 'Comment',
+    busy: false,
+    problem: { title: 'Couldn’t comment on aaaaaaa', details: 'Unprocessable.' },
+  };
+  await answered();
   expect(stepNow()).toMatchObject(refused);
   heard(standing('sending'));
   expect(stepNow()).toMatchObject(refused);
   heard(standing(null));
   expect(stepNow()).toMatchObject(refused);
+  // It says so until the next review goes, whatever's typed: nothing under it moves.
+  typed('Another go.');
+  expect(stepNow()).toMatchObject(refused);
   // From here, what main says is newer: as another view's review on its way.
   heard(standing('sending'));
-  expect(stepNow()?.state).toBe('working');
+  expect(stepNow()?.busy).toBe(true);
 });
 
 test('a refusal main gives at once, having said nothing, holds nothing', async () => {
@@ -297,58 +495,9 @@ test('a refusal main gives at once, having said nothing, holds nothing', async (
     kind: 'refused',
     refusal: { kind: 'busy', why: 'sending' },
   });
-  open(read(), 'COMMENT');
-  await submit();
-  heard(standing('sending'));
-  expect(stepNow()?.state).toBe('working');
-});
-
-test('an answer lost, heard before what main said of the review, shows it looked for at once', async () => {
-  answers['review.submit'] = () => ({ kind: 'lost' });
-  open(read(), 'COMMENT');
-  await submit();
-  const looking = {
-    state: 'failed',
-    primary: { label: 'Check again', busy: true },
-    problem: { title: 'Review not confirmed' },
-  };
-  expect(stepNow()).toMatchObject(looking);
-  heard(standing('sending'));
-  expect(stepNow()).toMatchObject(looking);
-  heard(standing('checking'));
-  expect(stepNow()).toMatchObject(looking);
-  heard(standing('unknown'));
-  expect(stepNow()).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Check again', busy: false },
-  });
-});
-
-test('a review submitted, heard before what main said of it on its way, is never on its way again', async () => {
-  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT' });
-  open(read(), 'COMMENT');
-  await submit();
-  expect(reviewStore.getState().dialog).toBeUndefined();
-  heard(standing('sending'));
-  expect(submitting.get('v0')).toBeNull();
-  heard({ ...standing(null), submitted: { event: 'COMMENT' } });
-  expect(toasts()).toContain('Commented on #94');
-});
-
-test('"Check again" stays at work until main says what its look found, however long after its answer', async () => {
-  open(read(), 'COMMENT');
-  heard(standing('unknown'));
-  checkAgain();
+  open('COMMENT');
+  submit();
   await answered();
-  const busy = { label: 'Check again', busy: true, working: 'Checking…' };
-  expect(stepNow()?.primary).toMatchObject(busy);
-  heard(standing('checking'));
-  expect(stepNow()?.primary).toMatchObject(busy);
-  heard(standing('unknown'));
-  expect(stepNow()?.primary).toMatchObject({ label: 'Check again', busy: false });
-  // A look main doesn't make leaves the button its own.
-  answers['review.check'] = () => false;
-  checkAgain();
-  await answered();
-  expect(stepNow()?.primary).toMatchObject({ label: 'Check again', busy: false });
+  heard(standing('sending'));
+  expect(submitting.get('v0')).toBe('sending');
 });

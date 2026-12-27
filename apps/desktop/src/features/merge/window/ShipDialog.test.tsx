@@ -186,6 +186,7 @@ function readAt(head: string): MergeState {
     unchecked: [],
     base: 'main',
     queue: { required: false, method: null },
+    yours: null,
     approvedBy: [],
     checks: { passed: 0, total: 0 },
     url: 'https://github.com/rozed-dev/e2e/pull/138',

@@ -1,18 +1,25 @@
 import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
-import type { DialogView } from '../contract.ts';
+import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { ReviewEventRow } from '../contract.ts';
 import {
+  nextVerdict,
   otherRevisionOf,
   pausedUntil,
+  pendingComments,
   pendingDetail,
   showFor,
+  standingOf,
   stepOf,
   subtitleOf,
   toastOf,
+  verdictLine,
   verdictsOf,
   type StepInput,
+  type Subject,
 } from './model.ts';
+import type { Sent } from './store.ts';
 
 const R2 = '2'.repeat(40);
 const R3 = '3'.repeat(40);
@@ -20,209 +27,303 @@ const R3 = '3'.repeat(40);
 /** Revisions by their heads, as the comparison names them. */
 const label = (head: string) => (head === R3 ? 'r3' : head === R2 ? 'r2' : head.slice(0, 7));
 
-function dialog(overrides: Partial<DialogView> = {}): DialogView {
-  return {
-    login: 'rozed-bot',
-    owner: 'rozed-dev',
-    repo: 'e2e',
-    number: 4821,
-    own: false,
-    on: R3,
-    head: R3,
-    pending: { kind: 'pending', id: 'PRR_1', commit: R3, comments: 3 },
-    comments: [],
-    summary: null,
-    submitting: null,
-    pausedUntil: null,
-    ...overrides,
-  };
+/** Your pending review, with `comments` on `commit`. */
+function pendingOn(commit: string | null, comments = 1): PendingReviewRow {
+  return { kind: 'pending', id: 'PRR_1', commit, comments };
+}
+
+function subject(overrides: Partial<Subject> = {}): Subject {
+  return { repo: 'e2e', own: false, on: R3, pending: pendingOn(R3, 3), ...overrides };
+}
+
+/** A review sent from here with `event` on r3, on its way unless it says. */
+function sent(event: ReviewEventRow, overrides: Partial<Sent> = {}): Sent {
+  return { event, on: R3, pending: undefined, stage: 'going', ...overrides };
 }
 
 /** The dialog as it asks, with a summary typed, unless it says otherwise. */
 function input(overrides: Partial<StepInput> = {}): StepInput {
   return {
-    read: dialog(),
-    number: 4821,
+    subject: subject(),
+    as: 'rozed-bot',
     event: 'COMMENT',
-    sent: undefined,
     text: 'Reads well.',
-    busy: false,
-    checking: false,
-    refusal: undefined,
-    done: undefined,
+    kept: true,
+    sent: undefined,
     state: null,
+    checking: false,
     blocked: undefined,
     ...overrides,
   };
 }
 
 test('every verdict is offered, and on your own pull request Approve and Request changes say why they can’t be chosen', () => {
-  const theirs = dialog();
-  expect(subtitleOf(theirs, label)).toBe('e2e #4821 · r3');
+  const theirs = subject();
+  expect(subtitleOf(theirs, 4821, label)).toBe('e2e #4821 · r3');
   expect(verdictsOf(theirs, label)).toEqual([
-    {
-      event: 'COMMENT',
-      title: 'Comment',
-      description: 'Feedback without a verdict.',
-      off: undefined,
-    },
-    {
-      event: 'APPROVE',
-      title: 'Approve',
-      description: 'Approves the changes at r3.',
-      off: undefined,
-    },
-    {
-      event: 'REQUEST_CHANGES',
-      title: 'Request changes',
-      description: 'Asks for changes before it merges.',
-      off: undefined,
-    },
+    { value: 'COMMENT', label: 'Comment', off: undefined },
+    { value: 'APPROVE', label: 'Approve', off: undefined },
+    { value: 'REQUEST_CHANGES', label: 'Request changes', off: undefined },
   ]);
-  const mine = dialog({ own: true, pending: { kind: 'none' } });
-  expect(subtitleOf(mine, label)).toBe('e2e #4821 · r3');
+  expect(verdictLine(theirs, 'APPROVE', label)).toBe('Approves the changes at r3.');
+  const mine = subject({ own: true, pending: { kind: 'none' } });
   const own = 'Authors can’t approve their own pull request';
-  expect(verdictsOf(mine, label).map(({ event, off }) => [event, off])).toEqual([
-    ['COMMENT', undefined],
-    ['APPROVE', own],
-    ['REQUEST_CHANGES', 'Authors can’t request changes on their own pull request'],
-  ]);
-  expect(verdictsOf(mine, label)[1]?.description).toBe(own);
-  expect(verdictsOf(mine, label)[2]?.description).toBe(
+  expect(verdictsOf(mine, label).map(({ off }) => off)).toEqual([
+    undefined,
+    own,
     'Authors can’t request changes on their own pull request',
-  );
+  ]);
+  expect(verdictLine(mine, 'APPROVE', label)).toBe(`${own}.`);
+});
+
+/** The verdict after each, or with -1 before it. */
+const round = (of: Subject | undefined, by: 1 | -1) =>
+  (['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as const).map((each) => nextVerdict(of, each, by));
+
+test('`⇥` goes round the verdicts that can be chosen', () => {
+  expect(round(subject(), 1)).toEqual(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
+  expect(round(undefined, -1)).toEqual(['REQUEST_CHANGES', 'COMMENT', 'APPROVE']);
+  // Your own takes a comment alone.
+  expect(round(subject({ own: true }), 1)).toEqual(['COMMENT', 'COMMENT', 'COMMENT']);
 });
 
 test('a pending review on another revision dims Approve and Request changes, with "Show r2" while GitHub has it', () => {
-  const view = dialog({ pending: { kind: 'pending', id: 'PRR_1', commit: R2, comments: 1 } });
-  expect(verdictsOf(view, label).map(({ off }) => off)).toEqual([
+  const other = subject({ pending: pendingOn(R2) });
+  expect(verdictsOf(other, label).map(({ off }) => off)).toEqual([
     undefined,
     'Your pending review is on r2',
     'Your pending review is on r2',
   ]);
-  expect(showFor(view)).toBe(R2);
-  const gone = dialog({ pending: { kind: 'pending', id: 'PRR_1', commit: null, comments: 1 } });
+  expect(showFor(other)).toBe(R2);
+  const gone = subject({ pending: pendingOn(null) });
   expect(verdictsOf(gone, label)[1]?.off).toBe('Its revision is no longer on GitHub');
   expect(showFor(gone)).toBeUndefined();
-  expect(showFor(dialog())).toBeUndefined();
+  expect(showFor(subject())).toBeUndefined();
 });
 
-test('the dialog asks with "Submit review", dimmed with why while what can’t go is known', () => {
-  expect(stepOf(input(), label)).toEqual({
-    state: 'ask',
-    primary: {
-      label: 'Submit review',
-      working: 'Submitting…',
-      busy: false,
-      does: 'submit',
-      off: undefined,
-    },
-    problem: undefined,
-    result: undefined,
-  });
-  expect(stepOf(input({ read: undefined }), label).primary.off).toBe('Reading pending review…');
-  const empty = dialog({ pending: { kind: 'none' } });
-  expect(stepOf(input({ read: empty, text: '  ' }), label).primary.off).toBe(
-    'Write a summary or a comment first',
+test('the main button is named for the verdict, and dimmed with why while what can’t go is known', () => {
+  const labels = (['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as const).map(
+    (event) => stepOf(input({ event }), label).label,
   );
+  expect(labels).toEqual(['Comment', 'Approve', 'Request changes']);
+  expect(stepOf(input(), label)).toMatchObject({ does: 'submit', busy: false, problem: undefined });
+  const none = subject({ pending: { kind: 'none' } });
+  const off = (overrides: Partial<StepInput>) => stepOf(input(overrides), label).off;
+  expect(off({})).toBeUndefined();
+  expect(off({ subject: undefined })).toBe('Reading pull request…');
+  expect(off({ subject: none, text: '  ' })).toBe('Write a summary or a comment first');
   // An approval needs no summary.
-  expect(
-    stepOf(input({ read: empty, text: '', event: 'APPROVE' }), label).primary.off,
-  ).toBeUndefined();
-  expect(stepOf(input({ blocked: 'Offline' }), label).primary.off).toBe('Offline');
-  expect(stepOf(input({ refusal: { kind: 'signIn' } }), label).primary.off).toBe(
-    'Sign in to submit a review',
-  );
-  expect(stepOf(input({ refusal: { kind: 'run' } }), label).primary.off).toBe(
-    'Show a single layer to submit a review',
-  );
-  expect(
-    stepOf(input({ refusal: { kind: 'paused', until: 5_000 } }), label, 1_000).primary.off,
-  ).toBe(`GitHub’s rate limit resets at ${clock(5_000)}`);
-  expect(
-    stepOf(input({ refusal: { kind: 'paused', until: 5_000 } }), label, 5_000).primary.off,
-  ).toBeUndefined();
+  expect(off({ subject: none, text: '', event: 'APPROVE' })).toBeUndefined();
+  expect(off({ blocked: 'Offline' })).toBe('Offline');
   // Whether there's a pending review is main's to read again as it's sent.
-  expect(
-    stepOf(input({ read: dialog({ pending: { kind: 'unknown' } }) }), label).primary.off,
-  ).toBeUndefined();
+  expect(off({ subject: subject({ pending: { kind: 'unknown' } }) })).toBeUndefined();
 });
 
-test('it says "Submitting…" while it goes, and nothing leaves it until GitHub answers', () => {
-  for (const each of [input({ busy: true }), input({ state: 'sending' })]) {
-    expect(stepOf(each, label)).toMatchObject({
-      state: 'working',
-      primary: { label: 'Submit review', working: 'Submitting…', busy: true },
-      problem: undefined,
-    });
+test('until Lo knows of a summary it keeps, a press waits, and goes only if there turns out to be none', () => {
+  const none = subject({ pending: { kind: 'none' } });
+  const asks = (overrides: Partial<StepInput>) => stepOf(input(overrides), label).asks;
+  const early = { subject: none, kept: false };
+  expect(stepOf(input(early), label)).toMatchObject({ busy: true, working: 'Checking…' });
+  // Nor does it say there's nothing to send.
+  expect(stepOf(input({ ...early, text: '' }), label)).toMatchObject({
+    busy: true,
+    off: undefined,
+  });
+  expect(asks(early)).toBe(asks({ subject: none }));
+  for (const other of [
+    {},
+    { ...early, text: 'Reads well!' },
+    { ...early, as: 'mira-chen' },
+    { subject: subject({ pending: { kind: 'none' }, on: R2 }) },
+  ]) {
+    expect(asks(other)).not.toBe(asks(early));
   }
 });
 
-test('what the dialog shows that couldn’t be read says so, with "Try again", which reads it again', () => {
-  expect(stepOf(input({ read: undefined, unread: 'GitHub returned 502' }), label)).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Try again', does: 'read', busy: false },
-    problem: { title: 'Couldn’t read the pending review', details: 'GitHub returned 502' },
+test('a review goes before your pending review is read, but Lo can’t say yet there’s nothing to send', () => {
+  const early = { subject: subject({ pending: { kind: 'loading' } }) };
+  expect(stepOf(input(early), label)).toMatchObject({ busy: false, off: undefined });
+  expect(stepOf(input({ ...early, text: '', event: 'APPROVE' }), label).busy).toBe(false);
+  expect(stepOf(input({ ...early, text: '' }), label)).toMatchObject({
+    busy: true,
+    off: undefined,
   });
 });
 
-test('what went wrong shows above the buttons, with "Try again"', () => {
-  expect(
-    stepOf(input({ refusal: { kind: 'github', message: 'Can not approve your own PR' } }), label),
-  ).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Try again', does: 'submit', busy: false },
+test('on its way, the button says so by its verdict, and a press asks for nothing more', () => {
+  expect(stepOf(input({ sent: sent('APPROVE'), event: 'COMMENT' }), label)).toMatchObject({
+    busy: true,
+    working: 'Approving…',
+    asks: undefined,
+  });
+  // As another view of the pull request sends one.
+  expect(stepOf(input({ state: 'sending' }), label)).toMatchObject({
+    busy: true,
+    working: 'Commenting…',
+  });
+});
+
+test('what went wrong shows until the next review goes, and the button still submits', () => {
+  const failed = (refusal: Sent['refusal']) =>
+    stepOf(input({ sent: sent('APPROVE', { stage: 'failed', refusal }) }), label);
+  expect(failed({ kind: 'github', message: 'Can not approve your own PR' })).toMatchObject({
+    label: 'Comment',
+    does: 'submit',
+    busy: false,
     problem: {
-      title: 'Couldn’t submit the review',
+      title: 'Couldn’t approve r3',
       reason: 'GitHub returned an error.',
       details: 'Can not approve your own PR',
     },
   });
-  expect(stepOf(input({ refusal: { kind: 'pendingUnknown' } }), label)).toMatchObject({
-    state: 'failed',
-    problem: { title: 'Couldn’t submit the review', reason: 'GitHub didn’t respond.' },
+  expect(failed({ kind: 'pendingUnknown' }).problem?.reason).toBe('GitHub didn’t respond.');
+  expect(failed({ kind: 'pendingUnseen', comments: 1 }).problem?.reason).toBe(
+    'It would submit 1 pending comment too.',
+  );
+  expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(
+    'Your pending review is on r2.',
+  );
+  // Its answer lost, and found not to have gone.
+  expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');
+  // One sent before Lo started, whose verdict it doesn't know.
+  expect(stepOf(input({ state: 'notSubmitted' }), label).problem).toEqual({
+    title: 'Couldn’t submit the review',
+    reason: 'GitHub didn’t respond.',
   });
-  // Found not to have gone, it can go again.
-  expect(stepOf(input({ state: 'notSubmitted', sent: 'COMMENT' }), label)).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Try again', does: 'submit' },
-    problem: { title: 'Couldn’t submit the review', reason: 'GitHub didn’t respond.' },
-  });
-});
-
-test('a lost answer is "not confirmed" at once, looked for with "Checking…", and the dialog can be left', () => {
-  expect(stepOf(input({ state: 'checking', sent: 'COMMENT' }), label)).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Check again', working: 'Checking…', busy: true, does: 'check' },
-    problem: { title: 'Review not confirmed', reason: 'GitHub didn’t respond.' },
-  });
-  const unknown = stepOf(input({ state: 'unknown', sent: 'COMMENT' }), label);
-  expect(unknown).toMatchObject({
-    state: 'failed',
-    primary: { label: 'Check again', working: 'Checking…', does: 'check', busy: false },
-    problem: { title: 'Review not confirmed', reason: 'GitHub didn’t respond.' },
-  });
-  // Named by what was sent, whichever verdict is chosen now.
+  const paused = { kind: 'paused' as const, until: 5_000 };
   expect(
-    stepOf(input({ state: 'unknown', sent: 'APPROVE', event: 'COMMENT' }), label).problem?.title,
-  ).toBe('Approval not confirmed');
-  // Asked for, the look keeps what it's about above the button, which works until it says.
-  for (const state of ['unknown', 'checking'] as const) {
-    expect(stepOf(input({ state, sent: 'APPROVE', checking: true }), label)).toMatchObject({
-      state: 'failed',
-      primary: { label: 'Check again', working: 'Checking…', busy: true, does: 'check' },
-      problem: { title: 'Approval not confirmed' },
-    });
-  }
+    stepOf(input({ sent: sent('APPROVE', { stage: 'failed', refusal: paused }) }), label, 1_000)
+      .problem?.reason,
+  ).toBe(`GitHub’s rate limit resets at ${clock(5_000)}.`);
 });
 
-test('an approval ends done, with what it did and "Done"', () => {
-  expect(stepOf(input({ done: 'APPROVE', state: null }), label)).toEqual({
-    state: 'done',
-    primary: { label: 'Done', working: 'Submitting…', busy: false, does: 'close', off: undefined },
-    problem: undefined,
-    result: 'Approved #4821',
+test('a lost answer is "not confirmed" at once, looked for with "Checking…", and named by what was sent', () => {
+  const lost = sent('APPROVE', { stage: 'lost' });
+  const problem = { title: 'Approval not confirmed', reason: 'GitHub didn’t respond.' };
+  const check = { label: 'Check again', working: 'Checking…', does: 'check', asks: undefined };
+  expect(stepOf(input({ state: 'checking', sent: lost }), label)).toMatchObject({
+    ...check,
+    busy: true,
+    problem,
   });
+  expect(stepOf(input({ state: 'unknown', sent: lost }), label)).toMatchObject({
+    ...check,
+    busy: false,
+    problem,
+  });
+  // Asked for, the look keeps what it's about over it, at work until it says.
+  expect(stepOf(input({ state: 'unknown', sent: lost, checking: true }), label)).toMatchObject({
+    ...check,
+    busy: true,
+    problem,
+  });
+  expect(stepOf(input({ state: 'unknown' }), label).problem?.title).toBe('Review not confirmed');
+});
+
+test('the header says your review from the press, then as GitHub has it', () => {
+  const at = 100_000;
+  const read = (yours: ReviewEventRow | null, on = R3, readAt = at) => ({
+    yours: yours === null || yours === 'COMMENT' ? null : { event: yours, on },
+    readAt,
+  });
+  const says = (of: Partial<Parameters<typeof standingOf>[0]>) =>
+    standingOf({ sent: undefined, state: null, on: R3, read: undefined, ...of }, label);
+  expect(says({})).toBeUndefined();
+  expect(says({ read: read(null) })).toBeUndefined();
+  expect(says({ read: read('APPROVE') })).toMatchObject({ text: 'You approved r3', going: false });
+  // A verdict on another revision than the one on screen says nothing of this one.
+  expect(says({ read: read('APPROVE', R2) })).toBeUndefined();
+  expect(says({ sent: sent('REQUEST_CHANGES'), read: read('APPROVE') })).toMatchObject({
+    kind: 'yours',
+    event: 'REQUEST_CHANGES',
+    text: 'You requested changes on r3',
+    going: true,
+  });
+  // GitHub took it, and the merge status read just before or just after doesn't show it yet.
+  const done = sent('APPROVE', { stage: 'done', at });
+  expect(says({ sent: done, read: read(null, R3, at + 1_000) })?.text).toBe('You approved r3');
+  // Read a while later without it, it was dismissed since.
+  expect(says({ sent: done, read: read(null, R3, at + 60_000) })).toBeUndefined();
+  expect(says({ sent: done, on: R2 })).toBeUndefined();
+  expect(says({ sent: sent('APPROVE', { stage: 'failed' }) })).toMatchObject({
+    kind: 'failed',
+    text: 'Couldn’t approve r3',
+  });
+  const lost = sent('APPROVE', { stage: 'lost' });
+  expect(says({ sent: lost, state: 'checking' })).toMatchObject({
+    kind: 'unknown',
+    text: 'Approval not confirmed',
+    going: true,
+  });
+  expect(says({ sent: lost, state: 'unknown' })).toMatchObject({ kind: 'unknown', going: false });
+  expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
+});
+
+/** A comment in a thread, by rozed-bot unless it says. */
+function comment(
+  body: string,
+  state: 'PENDING' | 'SUBMITTED',
+  author = 'rozed-bot',
+): ThreadRow['comments'][number] {
+  return {
+    id: `C_${body}`,
+    author,
+    authorType: 'User',
+    body,
+    state,
+    createdAt: '2026-11-13T10:00:00Z',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+    hidden: null,
+    viewerCanUpdate: true,
+    viewerCanDelete: true,
+    review: null,
+  };
+}
+
+/** A thread on the old side of `path`, at `line`, or on the file. */
+function thread(path: string, line: number | null, comments: ThreadRow['comments']): ThreadRow {
+  return {
+    id: `T_${path}`,
+    path,
+    subject: line === null ? 'FILE' : 'LINE',
+    side: 'LEFT',
+    startSide: null,
+    line,
+    startLine: null,
+    originalLine: line,
+    originalStartLine: null,
+    outdated: false,
+    resolved: false,
+    currentOn: null,
+    writtenOn: null,
+    comments,
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+  };
+}
+
+test('your pending comments are listed with where and their opening, and nobody else’s', () => {
+  const threads = [
+    thread('src/rate-limit.ts', 30, [
+      comment('Why not a retry?', 'SUBMITTED', 'mira-chen'),
+      comment('Thanks, linked is fine.', 'PENDING', 'Rozed-Bot'),
+    ]),
+    thread('config/limits.yaml', null, [
+      comment('\n```suggestion\nlimit: 2000\n```\nOr 2,000?', 'PENDING'),
+    ]),
+  ];
+  expect(pendingComments(threads, 'rozed-bot')).toMatchObject([
+    {
+      file: 'rate-limit.ts',
+      line: 'line 30, removed',
+      reply: true,
+      opening: 'Thanks, linked is fine.',
+    },
+    { file: 'limits.yaml', line: undefined, reply: false, opening: 'limit: 2000' },
+  ]);
+  expect(pendingComments(threads, 'mira-chen')).toEqual([]);
+  expect(pendingComments(threads, undefined)).toEqual([]);
 });
 
 test('the result names the verdict and the pull request', () => {
@@ -249,16 +350,14 @@ test('the banner shows while your pending review is on another revision than the
 });
 
 test('while GitHub asks Lo to hold off, nothing is submitted until the time it gave', () => {
-  expect(pausedUntil(dialog({ pausedUntil: 2_000 }), 1_000)).toBe(2_000);
-  expect(pausedUntil(dialog({ pausedUntil: 2_000 }), 2_000)).toBeUndefined();
-  expect(pausedUntil(dialog(), 1_000)).toBeUndefined();
+  expect(pausedUntil(2_000, 1_000)).toBe(2_000);
+  expect(pausedUntil(2_000, 2_000)).toBeUndefined();
+  expect(pausedUntil(null, 1_000)).toBeUndefined();
 });
 
 test('the palette says how many comments your pending review holds, if any', () => {
-  expect(pendingDetail({ kind: 'pending', id: 'PRR_1', commit: R3, comments: 3 })).toBe(
-    '3 pending',
-  );
-  expect(pendingDetail({ kind: 'pending', id: 'PRR_1', commit: R3, comments: 0 })).toBeUndefined();
+  expect(pendingDetail(pendingOn(R3, 3))).toBe('3 pending');
+  expect(pendingDetail(pendingOn(R3, 0))).toBeUndefined();
   expect(pendingDetail({ kind: 'none' })).toBeUndefined();
   expect(pendingDetail(undefined)).toBeUndefined();
 });

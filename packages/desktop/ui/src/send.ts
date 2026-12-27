@@ -61,11 +61,23 @@ export interface SendState {
 }
 
 export interface Send {
-  /** A fresh press of the key or the button, made at `at`, on the clock events are stamped by. */
-  readonly press: (at: number) => void;
+  /**
+   * A fresh press of the key or the button, made at `at`, on the clock events are stamped by.
+   * `double` for a click that follows another in the same place, as a double click's second does:
+   * it counts only once what it presses has been there a moment ({@link SEEN}).
+   */
+  readonly press: (at: number, double?: boolean) => void;
   /** Whether a press waits for the check. */
   readonly waiting: boolean;
 }
+
+/**
+ * How long what a press does has to have been on screen, in milliseconds, for a click that follows
+ * another in the same place to count. A double click's second comes sooner: it would press what the
+ * first brought up, unseen. A second click made on purpose, where a panel puts its main button
+ * under the first, comes later.
+ */
+export const SEEN = 350;
 
 /** Whether a press that `asked` for something as it was checked asks for what there `is` now. */
 function stands(asked: SendState, is: SendState | undefined): is is SendState {
@@ -83,14 +95,18 @@ function now(): number {
  * for what was there before, never for what came up in its place.
  */
 export function useSend(state: SendState | undefined): Send {
-  /** What's on screen, since when, and what was there before it. */
-  const shown = useRef<{ state: SendState | undefined; since: number; was: SendState | undefined }>(
-    {
-      state: undefined,
-      since: Number.POSITIVE_INFINITY,
-      was: undefined,
-    },
-  );
+  /** What's on screen, since when, and what was there before it; and since when its act was. */
+  const shown = useRef<{
+    state: SendState | undefined;
+    since: number;
+    was: SendState | undefined;
+    act: number;
+  }>({
+    state: undefined,
+    since: Number.POSITIVE_INFINITY,
+    was: undefined,
+    act: Number.POSITIVE_INFINITY,
+  });
   const [waiting, setWaiting] = useState(false);
   /** What a press that waits for the check asked for: read here, not as drawn, so it goes once. */
   const asked = useRef<SendState | undefined>(undefined);
@@ -108,14 +124,19 @@ export function useSend(state: SendState | undefined): Send {
     const { state: before } = shown.current;
     const same =
       before?.what === state?.what && before?.busy === state?.busy && before?.asks === state?.asks;
-    shown.current = same
-      ? { ...shown.current, state }
-      : { state, since: state ? now() : Number.POSITIVE_INFINITY, was: before };
+    if (same) {
+      shown.current = { ...shown.current, state };
+      return;
+    }
+    const since = state ? now() : Number.POSITIVE_INFINITY;
+    const act = state && before?.what === state.what ? shown.current.act : since;
+    shown.current = { state, since, was: before, act };
   });
   useEffect(settle);
   const press = useCallback(
-    (at: number) => {
-      const { state: is, since, was } = shown.current;
+    (at: number, double = false) => {
+      const { state: is, since, was, act } = shown.current;
+      if (double && at - act < SEEN) return;
       const seen = at < since ? was : is;
       if (!is || !seen) return;
       if (seen.busy) {

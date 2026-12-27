@@ -9,10 +9,11 @@
 // with GitHub out of reach, it's back, unfocused, saying so; offline, nothing sends, and it stays
 // until it's discarded. With Vim keys on, a box has Vim's modes, and says which. With the comment
 // pending, `⌘⏎` opens the submit dialog, whose summary is the comment box's, headed "Summary"; on
-// rozed-bot's own pull request Approve and Request changes are dimmed, and "Submit review" submits
-// the review as `app_comments_write` recorded; Approve can be chosen, and goes, on
-// `app_comments_write_others`, derived from it as if someone else had opened the pull request
-// (`testing/src/derivations.ts`), and the dialog stays to show it's done. Beside lines, as Lo
+// rozed-bot's own pull request Approve and Request changes are dimmed, and the review goes as
+// `app_comments_write` recorded, the dialog closing at the press. On `app_comments_write_others`,
+// derived from it as if someone else had opened the pull request (`testing/src/derivations.ts`),
+// `A` opens the dialog on Approve, what's typed right after goes in it, and the header says the
+// approval; so does a second click in the same place as the first. Beside lines, as Lo
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
 // typed, its draft is whole, and the note that says so opens it.
@@ -258,6 +259,11 @@ async function openSubmit(page: Page): Promise<Locator> {
   return dialog;
 }
 
+/** Your review as the header says it, in the place of what approves. */
+function yours(page: Page): Locator {
+  return page.locator('header [data-review-opens="APPROVE"]');
+}
+
 test.describe('between lines, with a write recorded', () => {
   test.use({ cassette: 'app_comments_write', settings: DIFF_FIRST_BETWEEN });
 
@@ -276,13 +282,14 @@ test.describe('between lines, with a write recorded', () => {
       for (const name of [/^Approve/, /^Request changes/]) {
         await expect(dialog.getByRole('radio', { name })).toHaveAttribute('aria-disabled', 'true');
       }
-      await expect(dialog.getByRole('button', { name: /^Submit review/ })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: /^Comment/ })).toBeVisible();
+      await expect(page.locator('header').getByRole('button', { name: /^Approve/ })).toHaveCount(0);
     });
-    await test.step('the summary typed, `⌘⏎` submits the review, and the comment is no longer pending', async () => {
+    await test.step('the summary typed, `⌘⏎` submits the review, the header says so, and the comment is no longer pending', async () => {
       await page.keyboard.type(SUMMARY);
       await page.keyboard.press(`${cmd}+Enter`);
-      await expect(toast(page, 'Commented on #94')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('submit-review')).toBeHidden();
+      await expect(yours(page)).toHaveText(/^You commented on r\d+$/);
       await expect(thread).not.toContainText('Pending', { timeout: 20_000 });
     });
   });
@@ -320,27 +327,30 @@ test.describe('beside lines, with a write recorded', () => {
 test.describe('as if someone else had opened the pull request', () => {
   test.use({ cassette: 'app_comments_write_others' });
 
-  test('the submit dialog offers every verdict, and an approval ends in it, done', async ({
+  test('`A` opens the submit dialog on Approve, takes what’s typed right after, and the header says the approval at the press', async ({
     page,
   }) => {
     await addComment(page);
-    const dialog = await openSubmit(page);
-    await expect(dialog.getByRole('radio')).toHaveText([
-      /^Comment/,
-      /^Approve/,
-      /^Request changes/,
-    ]);
+    await expect(
+      page.getByRole('button', { name: '1 pending comment', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Shift+A');
     await page.keyboard.type(SUMMARY);
-    await dialog.getByRole('radio', { name: /Approve/ }).click();
-    await dialog.getByRole('button', { name: /^Submit review/ }).click();
-    // The dialog stays to say what it did, with "Done", and no toast says it again.
-    await expect(dialog.getByRole('status').filter({ hasText: 'Approved #94' })).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(dialog.getByRole('button', { name: /^Done/ })).toBeVisible();
-    await expect(page.locator('.toast', { hasText: 'Approved #94' })).toHaveCount(0);
+    const dialog = page.getByTestId('submit-review');
+    await expect(dialog.getByRole('textbox', { name: 'Summary' })).toHaveText(SUMMARY);
+    await expect(dialog.getByRole('radio', { name: 'Approve' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: /^Request changes/ })).toBeVisible();
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(dialog).toBeHidden();
+    await expect(yours(page)).toHaveText(/^You approved r\d+$/);
+    // Its comment goes with it, and the count of them with that.
+    await expect(page.getByRole('button', { name: /pending comment/ })).toHaveCount(0);
+    await expect(page.locator('.toast')).toHaveCount(0);
   });
 });
 

@@ -154,6 +154,68 @@ it('drops a press made while it’s checked once what it was for has changed', a
   }
 });
 
+it('takes a click that follows another in the same place only once the button has been there a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  render(merge());
+  await settle();
+  /** The second click of a pair, `ms` after the button came. */
+  const again = (ms: number) => {
+    clock.mockReturnValue(1_000 + ms);
+    act(() => {
+      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+  };
+  // A double click on what opened it.
+  again(120);
+  expect(run).not.toHaveBeenCalled();
+  // A second click made on purpose.
+  again(400);
+  expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
+it('steps to the next choice with `⇥` from anywhere in it, and back with `⇧⇥`', async () => {
+  const step = vi.fn<(by: 1 | -1) => void>();
+  render(
+    <Dialog open onOpenChange={leave} title="Review" onStep={step}>
+      <input aria-label="Summary" />
+    </Dialog>,
+  );
+  await settle();
+  const field = popup().querySelector('input')!;
+  expect(press(field, 'Tab').defaultPrevented).toBe(true);
+  press(field, 'Tab', { shiftKey: true });
+  press(field, 'Tab', { ctrlKey: true });
+  expect(step.mock.calls).toEqual([[1], [-1]]);
+});
+
+it('hangs from the control it’s over, its buttons in its head over it, and the view behind it live', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.getBoundingClientRect = () => new DOMRect(700, 40, 100, 28);
+  Object.defineProperty(document.documentElement, 'clientWidth', { value: 1_000 });
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={opener}
+      title="Review"
+      action={{ label: 'Approve', onRun: run }}
+    >
+      <p>Summary</p>
+    </Dialog>,
+  );
+  await settle();
+  const place = popup().parentElement!;
+  // The main button's top and end are the control's: 12 px of room round it.
+  expect([place.style.paddingTop, place.style.paddingRight]).toEqual(['28px', '188px']);
+  const first = popup().firstElementChild!;
+  expect(first.contains(main())).toBe(true);
+  expect(document.querySelector('.move-scrim')).toBeNull();
+  expect(popup().getAttribute('aria-modal')).toBeNull();
+  Reflect.deleteProperty(document.documentElement, 'clientWidth');
+});
+
 it('takes a press heard late for what was on screen as it was made', async () => {
   const host = render(merge({ busy: true, asks: 'r5 into main' }));
   await settle();

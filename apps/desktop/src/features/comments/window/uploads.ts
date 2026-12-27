@@ -275,8 +275,10 @@ export function holdText(hold: UploadsHold | undefined, uploading: string): stri
   return hold === undefined ? undefined : uploading;
 }
 
-/** What every placeholder's address starts with. */
-export const PLACEHOLDER_MARK = 'lo-upload:';
+/** Whether `text` holds a file's placeholder, whole or partly edited. */
+export function uploadsIn(text: string): boolean {
+  return text.includes('lo-upload:');
+}
 
 /**
  * What marks a placeholder Lo wrote, whole or partly edited: its address, which holds a token made

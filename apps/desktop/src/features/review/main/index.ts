@@ -1,10 +1,9 @@
-// The review feature in main: the submit dialog's view of a pull request, read as it opens; its
-// summary, kept through the comments feature's drafts; and submitting your review, in its turn
-// among the comments feature's writes to the pull request (`./submitter.ts`). When GitHub's answer
-// is lost, your latest reviews are read afresh (`YourReviews`) to find out whether it was
-// submitted, with GitHub's clock as that answer gives it, and again when the reader asks. Other
-// features approve the same way, through `review.submissions`, as approve and ship does before it
-// merges.
+// The review feature in main: the submit dialog's summary, kept through the comments feature's
+// drafts; and submitting your review, in its turn among the comments feature's writes to the pull
+// request (`./submitter.ts`). When GitHub's answer is lost, your latest reviews are read afresh
+// (`YourReviews`) to find out whether it was submitted, with GitHub's clock as that answer gives
+// it, and again when the reader asks. Other features approve the same way, through
+// `review.submissions`, as approve and ship does before it merges.
 
 import { YourReviewsDocument } from '@lo/github';
 
@@ -41,14 +40,14 @@ export default defineFeature(contract, {
     }),
   ],
   handlers: {
-    dialog: ({ id }) => started().dialog(id),
+    dialog: ({ id, opens }) => started().dialog(id, opens),
     draft({ id, as, text }) {
       started().draft(id, as, text);
     },
     kept: ({ id, as }) => started().kept(id, as),
-    submit: ({ id, as, event, body }, { use }) =>
+    submit: ({ id, as, on, event, body, unseen }, { use }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () => started().submit(id, event, body)),
+        use(tabs).sending(id, as, () => started().submit(id, on, event, body, unseen)),
       ),
     check: ({ id }) => started().check(id),
   },
@@ -80,7 +79,15 @@ export default defineFeature(contract, {
         return {
           reviews: nodes.flatMap((node): ReviewNode[] =>
             node
-              ? [{ id: node.id, state: node.state, body: node.body, submittedAt: node.submittedAt }]
+              ? [
+                  {
+                    id: node.id,
+                    state: node.state,
+                    body: node.body,
+                    submittedAt: node.submittedAt,
+                    commit: node.commit?.oid ?? null,
+                  },
+                ]
               : [],
           ),
           ahead: read.ahead,

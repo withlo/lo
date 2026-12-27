@@ -26,6 +26,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     unchecked: [],
     base: 'e4/queued',
     queue: { required: true, method: 'SQUASH' },
+    yours: null,
     approvedBy: [],
     checks: { passed: 0, total: 1 },
     url: 'https://github.com/rozed-dev/e2e/pull/261',

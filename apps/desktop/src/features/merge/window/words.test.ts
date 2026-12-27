@@ -68,6 +68,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     unchecked: [],
     base: 'main',
     queue: { required: false, method: null },
+    yours: null,
     approvedBy: [],
     checks: { passed: 0, total: 0 },
     url: PULL_PAGE,

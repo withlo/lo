@@ -1,10 +1,13 @@
 // What the merge feature's window offers the others: asking to turn auto-merge on for a pull request
 // from outside its merge panel, as the merge queue's `a` does for one that left the queue, through
-// the panel's own confirmation, so the same checks guard it.
+// the panel's own confirmation, so the same checks guard it; and the account's own verdict on a pull
+// request, as its merge status has it.
+
+import { useStore } from 'zustand';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
-import type { MergeView } from '../contract.ts';
+import type { MergeView, YourVerdict } from '../contract.ts';
 import { openPanel, panelTrouble } from './actions.ts';
 import { autoMergeFromPanel } from './merging.ts';
 import { shipping, statuses } from './store.ts';
@@ -95,6 +98,17 @@ export function askAutoMerge(id: string, number: number): () => void {
   }, AUTO_MERGE_WAIT);
   look();
   return stop;
+}
+
+/** Your verdict on view `view`'s pull request, as GitHub counts it, and when Lo last read it. */
+export function useYourVerdict(
+  view: string,
+): { readonly yours: YourVerdict | null; readonly readAt: number } | undefined {
+  const state = useStore(statuses, ({ views }) => {
+    const now = views.get(view);
+    return now?.kind === 'known' ? now.state : undefined;
+  });
+  return state && { yours: state.yours, readAt: state.readAt };
 }
 
 /**

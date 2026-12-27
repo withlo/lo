@@ -77,9 +77,10 @@ export interface ButtonProps
   /**
    * The widest thing it says while busy, for a button whose `working` changes as its work goes on,
    * or whose label does: "Trusting…" for one that says "Waiting…" first. It holds that room, with
-   * the ring's, from before its press, so nothing it comes to say changes its width.
+   * the ring's, from before its press, so nothing it comes to say changes its width. Where its label
+   * is wider with its key than its words are with the ring, give the words with the key.
    */
-  widest?: string | undefined;
+  widest?: ReactNode;
   /**
    * Where what it says sits in the room it holds for what it says while busy: in the middle, or
    * at the `end`, for a button at the end of a row, whose label then ends where the row does
@@ -183,7 +184,7 @@ export function Button({
           </span>
           {widest !== undefined && (
             <span className={face({ size: size ?? 'md', shown: false, align })} aria-hidden="true">
-              <span className="size-12 flex-none" />
+              {typeof widest === 'string' && <span className="size-12 flex-none" />}
               {widest}
             </span>
           )}
