@@ -25,9 +25,9 @@ function keyOf(id: string): string[] | undefined {
 /**
  * The switch between a pull request's middle views, in the header: each that has a label, with its
  * mark, and the one on screen, `shown`, chosen, the views `onScreen` beside it covered with it. A
- * click on a view on screen gives it focus; on another, it comes into sight in its place, with
- * focus where it was in it. The one that's `choosing` isn't chosen, though it's on screen, and a click on it has the tab stay there.
- * Nothing while fewer than two have one.
+ * click on a view on screen gives it focus; on another, it comes into sight in its place, with focus
+ * where it was in it. The one that's `choosing` isn't chosen, though it's on screen, and a click on
+ * it has the tab stay there. Nothing while fewer than two have one.
  */
 export function ViewSwitch({
   tab,

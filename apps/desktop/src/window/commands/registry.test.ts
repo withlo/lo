@@ -5,10 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canEscape,
   escapeToMiddle,
+  focusAgain,
   focusMiddle,
   focusMiddleIn,
   here,
   inCodeOf,
+  keysToFront,
+  returnToMiddle,
   setMiddle,
   type Middle,
 } from './registry.ts';
@@ -177,5 +180,94 @@ describe('two middle views side by side', () => {
     expect(focusMiddleIn(code.box)).toBe(true);
     expect(document.activeElement).toBe(code.box);
     expect(here()?.view).toBe('diff');
+  });
+});
+
+describe('focus that comes back to a view', () => {
+  /** A view on screen with a box in it, on screen too unless scrolled to `top`, and a panel. */
+  function writing(top = 0) {
+    const reading = drawn('overview');
+    const box = document.createElement('div');
+    box.setAttribute('data-lo-scope', 'box');
+    box.tabIndex = -1;
+    reading.box.append(box);
+    const at = (y: number) => () => new DOMRect(0, y, 100, 100);
+    reading.box.getBoundingClientRect = at(0);
+    box.getBoundingClientRect = at(top);
+    const panel = document.createElement('button');
+    document.body.append(panel);
+    taken.push(setMiddle(reading.middle));
+    return { ...reading, writing: box, panel };
+  }
+
+  it('is where it was in it, as a panel closes, and then the view’s own on Esc', () => {
+    const view = writing();
+    view.writing.focus();
+    view.panel.focus();
+    returnToMiddle();
+    expect(document.activeElement).toBe(view.writing);
+    view.panel.focus();
+    escapeToMiddle();
+    expect(document.activeElement).toBe(view.writing);
+    escapeToMiddle();
+    expect(document.activeElement).toBe(view.box);
+  });
+
+  it('is where the view puts it once what had it is gone, or was clicked away from', () => {
+    const view = writing();
+    view.writing.focus();
+    view.panel.focus();
+    view.writing.remove();
+    returnToMiddle();
+    expect(document.activeElement).toBe(view.box);
+    view.box.append(view.writing);
+    view.writing.focus();
+    // A click on nothing in the view takes focus from the box, as the browser does.
+    view.writing.blur();
+    view.box.click();
+    const own = vi.fn<() => void>();
+    focusAgain(view.box, own);
+    expect(own).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('is there for a key pressed on the window around it, but not in a box scrolled out of sight', () => {
+    const near = writing();
+    near.writing.focus();
+    near.panel.focus();
+    keysToFront();
+    expect(document.activeElement).toBe(near.writing);
+    const far = writing(200);
+    far.writing.focus();
+    far.panel.focus();
+    keysToFront();
+    expect(document.activeElement).toBe(far.box);
+  });
+
+  it('goes to a popup that’s open and lost it, for any key, and Esc goes nowhere else', () => {
+    const view = writing();
+    view.writing.focus();
+    view.panel.focus();
+    keysToFront(true);
+    expect(document.activeElement).toBe(view.panel);
+    const popup = (inert: boolean) => {
+      const element = document.createElement('div');
+      element.setAttribute('data-lo-over', '');
+      element.toggleAttribute('inert', inert);
+      const list = document.createElement('div');
+      list.setAttribute('data-lo-scope', 'dialog');
+      list.tabIndex = -1;
+      element.append(list);
+      document.body.append(element);
+      return list;
+    };
+    const open = popup(false);
+    // The newest is leaving, and takes nothing.
+    popup(true);
+    keysToFront();
+    expect(document.activeElement).toBe(open);
+    view.panel.focus();
+    keysToFront(true);
+    expect(document.activeElement).toBe(open);
   });
 });

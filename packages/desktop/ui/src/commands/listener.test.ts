@@ -580,6 +580,151 @@ describe('a sequence started with focus nowhere in particular', () => {
   });
 });
 
+describe('a key pressed in no view', () => {
+  /** What asked for the view in front, by whether `Esc` did. */
+  let asked: boolean[];
+
+  /** Listens with a view in front, which `into` gives focus to. */
+  function listenWith(into: () => void): void {
+    stop();
+    asked = [];
+    stop = listen(window, registry, {
+      front: (escape) => {
+        asked.push(escape);
+        into();
+      },
+    });
+  }
+
+  beforeEach(() => {
+    listenWith(focusRow);
+  });
+
+  test('goes to the view in front, from a control of the window’s or from nothing', () => {
+    widget('row');
+    expect(press('plain', 'e').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(element('row'));
+    expect(ran).toEqual([['diff.markViewed', { kind: 'file', file: 'a.ts' }]]);
+    pressNowhere('e');
+    expect(ids()).toEqual(['diff.markViewed', 'diff.markViewed']);
+    // One that means nothing there is the view's own to see.
+    pressNowhere('q');
+    expect(log).toEqual(['row q']);
+    expect(asked).toEqual([false, false, false]);
+  });
+
+  test('starts a sequence of the view’s, whose next key goes on with it', () => {
+    press('plain', 'z');
+    expect(ran).toEqual([]);
+    press('row', 'R', { shiftKey: true });
+    expect(ids()).toEqual(['tree.openAll']);
+    expect(asked).toEqual([false]);
+  });
+
+  test('goes on being held, so it runs no command it wouldn’t there', () => {
+    const held = press('plain', 'e', { repeat: true });
+    expect(document.activeElement).toBe(element('row'));
+    expect(ran).toEqual([]);
+    expect(held.defaultPrevented).toBe(true);
+  });
+
+  test('is seen once, by the view and not by the control it was pressed on', () => {
+    widget('plain');
+    widget('row');
+    const heard: string[] = [];
+    const hear = (event: Event) => heard.push((event.target as Element).id);
+    document.addEventListener(KEY_EVENT, hear);
+    press('plain', 'q');
+    document.removeEventListener(KEY_EVENT, hear);
+    expect(log).toEqual(['row q']);
+    expect(heard).toEqual(['row']);
+  });
+
+  test('leaves a control its own keys', () => {
+    for (const key of ['Enter', ' ', 'Tab']) press('plain', key);
+    press('plain', 'F10', { shiftKey: true });
+    expect(asked).toEqual([]);
+    expect(document.activeElement).toBe(element('plain'));
+    // A switch moves between its segments by the arrows, which a plain button has no use for.
+    element('plain').setAttribute('role', 'radio');
+    press('plain', 'ArrowRight');
+    expect(asked).toEqual([]);
+    element('plain').removeAttribute('role');
+    press('plain', 'ArrowDown');
+    expect(asked).toEqual([false]);
+  });
+
+  test('stays in a text field of the window’s, and in a view', () => {
+    press('loose', 'e');
+    press('name', 'e');
+    press('row', 'e');
+    expect(asked).toEqual([]);
+    expect(ids()).toEqual(['diff.markViewed']);
+  });
+
+  test('runs a chord for anywhere with focus where it is, and one of the view’s there', () => {
+    press('plain', 'w', { metaKey: true });
+    expect(ids()).toEqual(['tab.close']);
+    expect(asked).toEqual([]);
+    listenWith(() => element('text').focus());
+    press('plain', 'v', { metaKey: true, shiftKey: true });
+    expect(ids()).toEqual(['tab.close', 'review.preview']);
+    expect(asked).toEqual([false]);
+  });
+
+  test('leaves what’s selected to be copied', () => {
+    const text = document.createElement('p');
+    text.textContent = 'Lo 1.2.3';
+    document.body.append(text);
+    element('plain').focus();
+    document.getSelection()?.selectAllChildren(text);
+    press('plain', 'c', { metaKey: true });
+    expect(asked).toEqual([]);
+    document.getSelection()?.removeAllRanges();
+    press('plain', 'c', { metaKey: true });
+    expect(asked).toEqual([false]);
+  });
+
+  test('asks for `Esc` by itself, and runs it where it was with nothing to take it', () => {
+    listenWith(() => undefined);
+    press('plain', 'Escape');
+    expect(asked).toEqual([true]);
+    expect(document.activeElement).toBe(element('plain'));
+  });
+
+  test('is the window’s with no view to take it', () => {
+    listenWith(() => undefined);
+    widget('plain');
+    expect(press('plain', 'q').defaultPrevented).toBe(false);
+    expect(log).toEqual(['plain q']);
+    press('plain', '?');
+    expect(ids()).toEqual(['keys.help']);
+  });
+});
+
+describe('a press on the window around the views', () => {
+  function pressOn(target: Element): boolean {
+    return target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  }
+
+  test('leaves focus where it is on a bar or a control, and not in text or a view', () => {
+    const { body } = document;
+    const bar = document.createElement('div');
+    bar.style.userSelect = 'none';
+    bar.append(element('plain'), element('loose'), element('tree'));
+    body.append(bar);
+    // jsdom inherits no `user-select`, as a browser does through a button's own style.
+    element('plain').style.userSelect = 'none';
+    expect(pressOn(bar)).toBe(false);
+    expect(pressOn(element('plain'))).toBe(false);
+    expect(pressOn(element('loose'))).toBe(true);
+    expect(pressOn(element('row'))).toBe(true);
+    const words = document.createElement('p');
+    body.append(words);
+    expect(pressOn(words)).toBe(true);
+  });
+});
+
 describe('keyboard layouts', () => {
   test('Linux’s Alt with a letter runs nothing the letter alone would', () => {
     listenAs('linux');

@@ -451,7 +451,7 @@ export default {
         void checkUploads(view);
       },
     });
-    // A comment being written as its tab is left has focus again as the tab is back.
+    // A comment being written as its view is left has focus again as the view is back.
     onFront((left, came) => {
       if (left !== undefined) noteFocusIn(left);
       if (came !== undefined) focusAgainIn(came);

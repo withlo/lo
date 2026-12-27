@@ -190,9 +190,9 @@ mark isn't an icon.
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
   in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something. A button that takes focus by itself, as a dialog's main button does when the dialog
-  opens, shows its hint under the pointer only (`hintOn="hover"`, or `on="hover"` on `Tooltip`), so
-  nothing opens with a tooltip already over it.
+  something. Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
+  focus, as a dialog's main button has it when the dialog opens and a trigger when its popover
+  closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
   with no key and no reason, has none: under the pointer it reads as a second copy of the control.
   Its hint is `null` while its words show, as `CommandButton`'s is for a command with no key, and a
@@ -588,12 +588,12 @@ the control or panel it belongs to, and the reader can dismiss it, here or every
 ## Floating pieces
 
 Everything that floats over the window is one of these, from `packages/desktop/ui`. Each comes and
-goes with its move, takes focus as it mounts, and gives it back as it's asked to close, only while
-focus is still its own: focus that moved into a dialog or popup that opened in its place stays
-there. `onClosed` fires then, while it fades, and it keeps what it showed until it's gone, so a
-caller can clear its state at once. While it fades it takes no clicks and no focus: a caller that
-focuses something in it then, as one that follows its main button from step to step does a frame or
-two later, leaves focus where it went back.
+goes with its move, takes focus as it mounts, and gives it back to what had it as it's asked to
+close, only while focus is still its own: focus that moved into a dialog or popup that opened in its
+place stays there. `onClosed` fires then, while it fades, and it keeps what it showed until it's
+gone, so a caller can clear its state at once. While it fades it takes no clicks and no focus: a
+caller that focuses something in it then, as one that follows its main button from step to step does
+a frame or two later, leaves focus where it went back.
 
 They sit in layers, lowest first: a dialog or the palette (`z-dialog`), then a popover or menu
 (`z-popover`), which can open from a dialog, then toasts (`z-toast`), then tooltips (`z-tooltip`),

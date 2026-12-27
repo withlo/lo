@@ -3318,10 +3318,10 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
   saveAgainSoon();
 }
 
-/** The box focus was in, in each view, as its tab was last left. */
+/** The box focus was in, in each view, as it was last left. */
 const leftIn = tabState<Box | undefined>(() => undefined);
 
-/** Notes which of view `view`'s boxes has focus, as its tab is left. */
+/** Notes which of view `view`'s boxes has focus, as it's left. */
 export function noteFocusIn(view: string): void {
   leftIn.set(
     view,
@@ -3330,9 +3330,9 @@ export function noteFocusIn(view: string): void {
 }
 
 /**
- * Has the box focus was in as view `view`'s tab was left take it again as it's drawn, as the tab is
- * back, however much the reader did in others since, so they go on writing where they were. One
- * that closed meanwhile, as one sent does, takes nothing.
+ * Has the box focus was in as view `view` was left take it again as it's drawn, now the view is back,
+ * however much the reader did in others since, so they go on writing where they were. One that
+ * closed meanwhile, as one sent does, takes nothing.
  */
 export function focusAgainIn(view: string): void {
   const box = leftIn.get(view);

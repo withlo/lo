@@ -1091,10 +1091,11 @@ trust.
 
 ### Threads panel
 
-The right panel. `⌘⇧\` or the toggle in the tab's header opens and closes it for the whole window,
-and opening it puts focus in its list. Opening or closing it leaves the line at the top of the diff
-where it is. The toggle counts the unresolved threads. Its edge sizes it as the left panel's does,
-between 280 and 560 px, 340 by default.
+The right panel. `⌘⇧\` or the toggle in the tab's header opens and closes it for the whole window.
+The key puts focus in its list, unless something is being typed, and a click on the toggle leaves
+focus in the view. Opening or closing it leaves the line at the top of the diff where it is. The
+toggle counts the unresolved threads. Its edge sizes it as the left panel's does, between 280 and
+560 px, 340 by default.
 
 The window keeps its layout, each panel open or not and its width, from tab to tab and when Lo
 restarts, and opens where it was, as big, maximized or full screen if it was, or on the display that

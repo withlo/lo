@@ -255,21 +255,25 @@ export function toggleRight(by: 'key' | 'button'): void {
   togglePanel('threads');
 }
 
-/** The scope focus was in, in a panel of each tab, as the tab was last left: none in the middle. */
+/** The scope focus was in, in a panel of each view, as its tab was last left: none in the middle. */
 const leftIn = makeTabState<string | undefined>(() => undefined);
 
 /** That of the tab coming to the front, until it's drawn and has it again. */
 let coming: string | undefined;
 
-/** Keeps which panel's list has focus in each tab as it's left, to have it again as it's back. */
+/**
+ * Keeps which panel's list has focus in each tab as it's left, to have it again as it's back. A
+ * layer chosen in one is gone to, so its view has focus, as that of the one before has on the way
+ * back.
+ */
 export function keepPanelFocus(): () => void {
-  return onFront((left, came) => {
+  return onFront((left, came, tab) => {
     if (left !== undefined) {
       const focused = document.activeElement;
-      const panel = focused?.closest(`${LEFT}, ${RIGHT}`);
+      const panel = tab && focused?.closest(`${LEFT}, ${RIGHT}`);
       leftIn.set(left, panel ? findScope(focused).name : undefined);
     }
-    coming = came === undefined ? undefined : leftIn.get(came);
+    coming = tab && came !== undefined ? leftIn.get(came) : undefined;
   });
 }
 

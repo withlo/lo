@@ -7,6 +7,7 @@ import { Dialog } from './Dialog.tsx';
 import { KeyHelp } from './KeyHelp.tsx';
 import { MergePanel } from './MergePanel.tsx';
 import { Palette } from './Palette.tsx';
+import { Popover } from './Popover.tsx';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -129,6 +130,47 @@ describe('closing a dialog', () => {
     item.focus();
     show(false);
     expect(document.activeElement).toBe(container);
+  });
+});
+
+describe('closing a popover its own control opens', () => {
+  const popover = (open: boolean) => (
+    <Popover
+      open={open}
+      onOpenChange={() => {}}
+      trigger={<button>Account</button>}
+      label="Account"
+      scope="menu"
+    >
+      <button>Sign out</button>
+    </Popover>
+  );
+
+  /** Opens and closes it, and says what has focus then. */
+  async function after(show: (open: boolean) => void): Promise<Element | null> {
+    show(true);
+    await vi.waitFor(() =>
+      expect(document.activeElement?.closest('[data-lo-scope="menu"]')).toBeTruthy(),
+    );
+    show(false);
+    return document.activeElement;
+  }
+
+  it('gives focus back to the view it was in, which a click on the control left it in', async () => {
+    const { container, show } = page(popover);
+    expect(await after(show)).toBe(container);
+  });
+
+  it('gives it back to the control a key pressed, or where nothing had it', async () => {
+    const { show } = page(popover);
+    const control = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent === 'Account',
+    )!;
+    control.focus();
+    expect(await after(show)).toBe(control);
+    control.blur();
+    expect(document.activeElement).toBe(document.body);
+    expect(await after(show)).toBe(control);
   });
 });
 
