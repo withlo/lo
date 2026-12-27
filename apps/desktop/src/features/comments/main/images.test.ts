@@ -15,6 +15,7 @@ import {
   type ImageLimits,
 } from './images.ts';
 import { BotPictures } from './bots.ts';
+import { Signatures } from './signatures.ts';
 
 /** Stand-in tokens, shaped like one: octocat's, and hubot's. */
 const TOKEN = 'gho_FAKEVIEWTOKENFAKEVIEWTOKENFAKEVIEWTOK';
@@ -33,7 +34,8 @@ const ATTACHMENT = `https://github.com/user-attachments/assets/${ID}`;
 const ANOTHER = 'https://github.com/user-attachments/assets/1b0e7c2a-5d4f-4e8a-9c3b-6f2d1a0e9b87';
 const SIGNED = `https://${ATTACHMENT_STORE}/1/a.png?X-Amz-Signature=abc&X-Amz-Expires=300`;
 const CAMO = 'https://camo.githubusercontent.com/abc/68747470733a2f2f652e636f6d2f612e706e67';
-const PRIVATE = 'https://private-user-images.githubusercontent.com/1/2-a.png';
+/** The same attachment's address as GitHub signs it in a post's HTML. */
+const JWT = `https://private-user-images.githubusercontent.com/1/761278237-${ID}.png?jwt=eyJ.a.b`;
 
 /** The start of a PNG `width` by `height` pixels: its signature and its `IHDR` chunk. */
 function png(width = 2, height = 2): Uint8Array<ArrayBuffer> {
@@ -86,6 +88,8 @@ function images(
   options: {
     tokens?: Readonly<Record<string, string | undefined>>;
     limits?: Partial<ImageLimits>;
+    /** The addresses GitHub signed for posts' attachments: none without it. */
+    signatures?: Signatures;
     /** Where GitHub says each bot's avatar is, by its slug: a bot it has none for, it says nothing. */
     bots?: (login: string) => Promise<string | undefined>;
   } = {},
@@ -123,7 +127,9 @@ function images(
       const token = tokens[login];
       return Promise.resolve(token === undefined ? undefined : new Token(token));
     },
-    limits: options.limits,
+    signatures: options.signatures,
+    // Nothing is asked for again unless a test says when.
+    limits: { waits: [], ...options.limits },
     botPicture: bots === undefined ? undefined : (login) => bots.picture(login),
     botMissing: (login, address) => missing.push([login, address.href]),
   });
@@ -410,16 +416,12 @@ describe('Images', () => {
     expect(sent.map(({ authorization }) => authorization)).toEqual([null]);
   });
 
-  it('fetches proxied and signed images without the token', async () => {
+  it('fetches proxied images, and attachments up to May 2023, without the token', async () => {
     const { loader, sent, read } = images(() => image(png()));
-    for (const address of [
-      CAMO,
-      `${PRIVATE}?jwt=eyJx`,
-      'https://user-images.githubusercontent.com/1/a.png',
-    ]) {
+    for (const address of [CAMO, 'https://user-images.githubusercontent.com/1/a.png']) {
       await loader.load(post(address));
     }
-    expect(sent.map(({ authorization }) => authorization)).toEqual([null, null, null]);
+    expect(sent.map(({ authorization }) => authorization)).toEqual([null, null]);
     expect(read).toEqual([]);
   });
 
@@ -687,25 +689,63 @@ describe('Images', () => {
     );
   });
 
-  it('keeps a signed image by its whole address, so no other signature, or none, finds it', async () => {
-    const signed = `${PRIVATE}?jwt=eyJ.real`;
-    const { loader, sent } = images((url) =>
-      url === signed ? image(png()) : new Response('Not Found', { status: 404 }),
+  it('fetches an attachment from the address signed for it, in one request without the token', async () => {
+    const signatures = new Signatures();
+    signatures.take('octocat', `<img src="${JWT}">`);
+    const { loader, sent, read } = images(() => image(png()), { signatures });
+    const first = await loader.load(post(ATTACHMENT));
+    expect(sent.map(({ url, authorization }) => [url, authorization])).toEqual([[JWT, null]]);
+    expect(read).toEqual([]);
+    // Signed anew, it's the same image, and another account has no signature of octocat's.
+    signatures.take('octocat', `<img src="${JWT}2">`);
+    expect(await loader.load(post(`${ATTACHMENT}#again`, 'tab-2'))).toBe(first);
+    await loader.load(post(ATTACHMENT, 'tab-3'));
+    expect(sent.slice(1).map(({ url }) => url)).toEqual([ATTACHMENT]);
+  });
+
+  it('fetches an attachment from its lasting address once its signature isn’t taken, and drops that', async () => {
+    const signatures = new Signatures();
+    signatures.take('octocat', `<img src="${JWT}">`);
+    const { loader, sent } = images(
+      (url, one) => (url === JWT ? new Response('', { status: 404 }) : attachment(url, one)),
+      { signatures },
     );
-    const first = await loader.load(post(signed));
-    for (const address of [`${PRIVATE}?jwt=eyJ.fake`, PRIVATE, `${PRIVATE}?jwt=`]) {
-      expect(await refusal(loader.load(post(address)))).toMatchObject({ reason: 'failed' });
-    }
-    expect(await loader.load(post(`${signed}#again`))).toBe(first);
-    expect(sent.map(({ url }) => url)).toEqual([
-      signed,
-      `${PRIVATE}?jwt=eyJ.fake`,
-      PRIVATE,
-      `${PRIVATE}?jwt=`,
+    await loader.load(post(ATTACHMENT));
+    expect(sent.map(({ url, authorization }) => [url, authorization])).toEqual([
+      [JWT, null],
+      [ATTACHMENT, `token ${TOKEN}`],
+      [SIGNED, null],
     ]);
-    expect(keyOf(post(signed), 'octocat')).toBe(`post @octocat ${signed}`);
-    expect(keyOf(post(signed), 'Octocat')).toBe(keyOf(post(signed), 'octocat'));
-    expect(keyOf(post(signed))).toBe(`post nobody ${signed}`);
+    expect(signatures.find('octocat', ATTACHMENT)).toBeUndefined();
+  });
+
+  it('asks a host that can’t answer now again, after each wait, and then says it failed', async () => {
+    const answers: (Response | 'down')[] = ['down', new Response(null, { status: 503 })];
+    const { loader, sent } = images(
+      () => {
+        const answer = answers.shift();
+        if (answer === 'down') return Promise.reject(new TypeError('fetch failed'));
+        return answer ?? image(png());
+      },
+      { limits: { waits: [1, 1] } },
+    );
+    expect(await loader.load(post(CAMO))).toMatchObject({ type: 'png' });
+    expect(sent).toHaveLength(3);
+    answers.push('down', 'down', new Response(null, { status: 502 }));
+    expect(await refusal(loader.load(post(`${CAMO}2`)))).toMatchObject({ reason: 'failed' });
+    expect(sent).toHaveLength(6);
+    // One that says it has nothing there, or serves something else, is asked once.
+    answers.push(new Response(null, { status: 404 }), new Response('text'));
+    expect(await refusal(loader.load(post(`${CAMO}3`)))).toMatchObject({ reason: 'failed' });
+    expect(await refusal(loader.load(post(`${CAMO}4`)))).toMatchObject({ reason: 'unsafe' });
+    expect(sent).toHaveLength(8);
+    expect(IMAGE_LIMITS.waits).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  it('keeps an image by its account and its address, and an avatar by its login and size', () => {
+    expect(keyOf(post(`${ATTACHMENT}#again`), 'octocat')).toBe(`post @octocat ${ATTACHMENT}`);
+    expect(keyOf(post(ATTACHMENT), 'Octocat')).toBe(keyOf(post(ATTACHMENT), 'octocat'));
+    expect(keyOf(post(ATTACHMENT))).toBe(`post nobody ${ATTACHMENT}`);
     expect(keyOf(avatar('Rozed-Bot'))).toBe(keyOf(avatar('rozed-bot')));
     expect(keyOf(avatar('rozed-bot', 40))).not.toBe(keyOf(avatar('rozed-bot', 56)));
     // A bot's slug can be a person's login: their pictures are kept apart.

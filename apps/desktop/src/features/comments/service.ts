@@ -21,10 +21,7 @@ export interface BodiesOptions {
   readonly description: boolean;
 }
 
-/**
- * The HTML GitHub renders for posts, read for the posts someone is waiting on and never kept: its
- * images' addresses are signed for a few minutes, so every read brings new ones.
- */
+/** The HTML GitHub renders for posts, read for the posts someone is waiting on. */
 export interface BodiesService {
   /**
    * The HTML of the posts on view `id`'s pull request named by `posts`, by node ID, and of its

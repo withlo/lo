@@ -221,7 +221,7 @@ describe('the timeline', () => {
         '![ref][r] !![bang](file:///etc/passwd) [![inner](javascript:x)](https://example.com)\n\n' +
         '[r]: data:image/png;base64,AAAA',
     );
-    expect(collect(made, 'image').map((image) => image.url)).toEqual([PNG, PNG, shot, signed, old]);
+    expect(collect(made, 'image').map((image) => image.url)).toEqual([PNG, PNG, shot, PNG, old]);
     const second = made.blocks[1];
     expect(second?.kind === 'paragraph' && second.children).toEqual([
       text('data '),

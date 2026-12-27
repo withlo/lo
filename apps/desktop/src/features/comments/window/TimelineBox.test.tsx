@@ -72,7 +72,7 @@ vi.mock('./main.ts', async (original) => ({
   ...(await original<typeof Main>()),
   commentsJobs: () => ({
     render: (): Promise<Rendered> =>
-      Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] }, images: false }),
+      Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
   }),
 }));
 

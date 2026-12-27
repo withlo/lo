@@ -573,7 +573,7 @@ export const contract = defineContract('comments', {
     /**
      * The HTML GitHub renders for the posts on view `id`'s pull request named by `posts`, and for
      * its description when `description` is set, read as the view's account at the front of its
-     * queue. Main never keeps it: its images' addresses are signed afresh on every read. Fails as
+     * queue, with each attachment at its lasting address. Main keeps none of it. Fails as
      * `missing` for no such view, as `refused` for one that acts as nobody or shows a run of a
      * stack's layers, and as `failed`, with why, when GitHub couldn't be read.
      */
