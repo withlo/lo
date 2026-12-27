@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
+    "app": "node e2e/app/bench.ts",
     "bench": "node bench/bench.ts",
     "build": "electron-vite build",
     "e2e": "playwright test --config e2e/playwright.config.ts",
@@ -50,6 +51,13 @@
       "bench": {
         "dependsOn": [
           "build",
+          "fetch"
+        ],
+        "cache": false
+      },
+      "app": {
+        "dependsOn": [
+          "desktop:build",
           "fetch"
         ],
         "cache": false
