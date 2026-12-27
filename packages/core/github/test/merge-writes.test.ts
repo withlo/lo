@@ -962,9 +962,9 @@ test('a merge or auto merge goes only into the branch it was confirmed for', asy
   expect(requests(turningOn.fetch)).toEqual(checkedFirst(47));
 
   // A GitHub stack's bottom layer goes into the stack's base.
-  const moved = stack(48, true, [[47, false]]);
-  moved.base.ref = 'release';
-  const layer = replaying([stackLookup(47, [moved]), pullRead(47, 'release')]);
+  const rebased = stack(48, true, [[47, false]]);
+  rebased.base.ref = 'release';
+  const layer = replaying([stackLookup(47, [rebased]), pullRead(47, 'release')]);
   expect(refusal(await attempt(mergeAsync(layer.client, pull, request)))).toEqual({
     refusal: 'baseChanged',
     now: 'release',
@@ -985,29 +985,27 @@ test('a merge or auto merge goes only into the branch it was confirmed for', asy
   ).toEqual({ refusal: 'baseChangedMidway' });
 });
 
+/** The open pull requests from `feat/base`, as a merge into it asks for them. */
+function fromBase(pulls: Json): Interaction {
+  const path = '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100';
+  return rest('GET', path, undefined, 200, pulls);
+}
+
 test('a merge off a trunk isnt sent into a branch another pull request is open from', async () => {
   const pull = new PullRef('rozed-dev', 'e2e', 47);
   const base = 'feat/base';
   const request = requested(directMerge(head(47), { branch: base, trunk: false }, 'SQUASH'));
-  const from = (pulls: Json): Interaction =>
-    rest(
-      'GET',
-      '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100',
-      undefined,
-      200,
-      pulls,
-    );
   const before = [stackLookup(47, []), pullRead(47, base)];
   const below = asRecord(pullRead(46).response.body);
   const opened = { ...below, state: 'open', head: { ...asRecord(below['head']), ref: base } };
-  const { client, fetch } = replaying([...before, from([opened])]);
+  const { client, fetch } = replaying([...before, fromBase([opened])]);
   expect(refusal(await attempt(mergeAsync(client, pull, request)))).toEqual({
     refusal: 'onAnother',
     pr: 46,
   });
   expect(requests(fetch).filter((sent) => sent.startsWith('PUT'))).toEqual([]);
   // None is: it goes.
-  const free = replaying([...before, from([]), takenMerge(47)]);
+  const free = replaying([...before, fromBase([]), takenMerge(47)]);
   const sent = await attempt(mergeAsync(free.client, pull, request));
   expect(submittedOf(sent).kind).toBe('accepted');
 });
