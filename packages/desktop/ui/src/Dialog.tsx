@@ -283,7 +283,7 @@ export function Dialog(props: DialogProps) {
             // frame or two on, would leave focus on nothing once it's gone.
             inert={!open}
             data-lo-scope="dialog"
-            data-lo-modal=""
+            data-lo-over=""
             data-testid={testId}
             onKeyDown={onKeyDown}
             className={popup({ size: size ?? 'md', tall: tall === true })}

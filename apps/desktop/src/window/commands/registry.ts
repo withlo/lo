@@ -5,6 +5,7 @@ import {
   findScope,
   isKeySource,
   Registry,
+  SCOPE_ATTRIBUTE,
   textKind,
   type Command,
   type Entry,
@@ -187,7 +188,7 @@ export function setMiddle(view: Middle): () => void {
  * back to it.
  */
 export function escapeToMiddle(): void {
-  if (toModal() || escapeInMiddle()) return;
+  if (escapeInMiddle()) return;
   const view = middle();
   // From elsewhere, back to where it was in the view; from somewhere in it, to the view itself.
   if (view?.root?.()?.contains(document.activeElement)) view.focus();
@@ -244,27 +245,31 @@ export function returnToMiddle(): void {
   focusAgain(middle()?.root?.(), focusMiddle);
 }
 
-/** A dialog, the palette or a menu: what takes every key while it's open. */
-const MODAL = '[data-lo-modal]';
+/** What `@lo/ui` marks a dialog, a menu or a popover with that takes the keys while it's open. */
+const OVER = '[data-lo-over]';
 
 /**
- * Gives focus back to a dialog or a menu that's open and lost it, so no key acts on what's under
- * it. Says whether one is open.
+ * Gives focus back to a dialog, a menu or a popover that's open and lost it, so no key acts on
+ * what's under it, and `Esc` closes it. Says whether one is open.
  */
-function toModal(): boolean {
-  const open = [...document.querySelectorAll<HTMLElement>(MODAL)];
+function toPopup(): boolean {
+  const open = [...document.querySelectorAll<HTMLElement>(OVER)];
   const top = open.findLast((each) => each.closest('[inert]') === null);
-  top?.focus({ preventScroll: true });
+  // Its keys may be those of a list in it.
+  const scope = `[${SCOPE_ATTRIBUTE}]`;
+  const keys = top?.matches(scope) ? top : top?.querySelector<HTMLElement>(scope);
+  (keys ?? top)?.focus({ preventScroll: true });
   return top !== undefined;
 }
 
 /**
  * Gives focus to what's in front for a key pressed in no view, on one of the window's own controls
- * or on nothing: a dialog or a menu that's open, or the middle view, where focus was in it, while
- * that's on screen, or the view itself.
+ * or on nothing: a dialog, a menu or a popover that's open, or the middle view, where focus was in
+ * it, while that's on screen, or the view itself. `Esc` is for a popup alone: it goes back to the
+ * view by its own command.
  */
-export function keysToFront(): void {
-  if (toModal()) return;
+export function keysToFront(escape = false): void {
+  if (toPopup() || escape) return;
   const view = middle();
   if (!view) return;
   const root = view.root?.();

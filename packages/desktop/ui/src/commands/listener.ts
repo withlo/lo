@@ -51,11 +51,11 @@ export interface ListenOptions {
   /** Where that report goes: `console.error` unless given. */
   readonly report?: ((message: string) => void) | undefined;
   /**
-   * Gives focus to the view in front, for a key pressed in no view's scope: on one of the window's
-   * own controls, or on nothing. It leaves focus alone while nothing in front can take the key, as
-   * under a dialog.
+   * Gives focus to the view in front, or to a popup that's open over it, for a key pressed in no
+   * view's scope: on one of the window's own controls, or on nothing. For `Esc`, which goes back to
+   * the view by a command, only to a popup, to close it.
    */
-  readonly front?: (() => void) | undefined;
+  readonly front?: ((escape: boolean) => void) | undefined;
 }
 
 /** The keys a control does something with itself: a press of it. */
@@ -75,13 +75,13 @@ const STEPS: ReadonlySet<string> = new Set([
 const SEGMENT = 'button[role="tab"], button[role="radio"]';
 
 /**
- * Whether `event`, a key pressed on `element` in the `window` scope, is for the view in front: any
- * key but those the control it's on takes itself, `Tab`, `Esc`, which goes back to the view by a
- * command, and copying what's selected, which stays selected.
+ * Whether `event`, a key pressed on `element` in the `window` scope, is for what's in front: any key
+ * but those the control it's on takes itself, `Tab`, and copying what's selected, which stays
+ * selected.
  */
-function forTheView(element: Element | null, event: KeyboardEvent): boolean {
+function forTheFront(element: Element | null, event: KeyboardEvent): boolean {
   if (findScope(element).name !== 'window' || textKind(element) !== undefined) return false;
-  if (event.key === 'Tab' || event.key === 'Escape' || composing(event)) return false;
+  if (event.key === 'Tab' || composing(event)) return false;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
     const selected = element?.ownerDocument.getSelection();
     if (selected && !selected.isCollapsed) return false;
@@ -187,16 +187,16 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
   };
 
   /**
-   * Presses `event`'s key in the view in front, which takes focus, where it was pressed in no view
-   * and is for that one. Says whether it did.
+   * Presses `event`'s key in what's in front, which takes focus, where it was pressed in no view and
+   * is for that one. Says whether it did.
    */
   const toFront = (
     element: Element | null,
     event: KeyboardEvent,
     strokes: readonly Stroke[],
   ): boolean => {
-    if (!options.front || strokes.length === 0 || !forTheView(element, event)) return false;
-    options.front();
+    if (!options.front || strokes.length === 0 || !forTheFront(element, event)) return false;
+    options.front(event.key === 'Escape');
     const front = win.document.activeElement;
     if (!front || findScope(front).name === 'window') return false;
     event.stopImmediatePropagation();

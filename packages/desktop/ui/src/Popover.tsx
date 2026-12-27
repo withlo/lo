@@ -135,6 +135,7 @@ export function Popover({
             inert={!open}
             aria-label={held.label}
             data-lo-scope={scope}
+            data-lo-over={takeFocus ? '' : undefined}
             className={`move-pop rounded-md bg-bg-overlay text-fg shadow-pop outline-none text-ui ${className ?? ''}`}
           >
             {held.children}
