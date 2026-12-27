@@ -516,11 +516,14 @@ describe('the tab’s banner', () => {
     ];
     // Not yet among the revisions, as before it's loaded.
     expect(bannersFor(newer)).toEqual(outOfDate);
+    // GitHub doesn't say who pushed it: it's shown by its number.
+    expect(bannersFor(newer, null, [{ head: HEAD, number: 5, pusher: null }])).toEqual([
+      { ...outOfDate[0], actions: [{ label: 'Show r5', do: { kind: 'reload' } }] },
+    ]);
     expect(bannersFor(newer, null, [{ head: FIRST, number: 4, pusher: 'mira-chen' }])).toEqual(
       outOfDate,
     );
-    // GitHub doesn't say who pushed it, or it has no number.
-    expect(bannersFor(newer, null, [{ head: HEAD, number: 5, pusher: null }])).toEqual(outOfDate);
+    // It has no number.
     expect(bannersFor(newer, null, [{ head: HEAD, number: null, pusher: 'ravi-k' }])).toEqual(
       outOfDate,
     );

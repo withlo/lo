@@ -1,5 +1,6 @@
 // The reader's refresh from the window: main reads the tab on screen again, by its view on screen,
-// while its mark in the strip turns, for 400 ms at least; asking again meanwhile asks nothing more.
+// while its mark in the strip turns, for 400 ms at least; asking again meanwhile asks nothing more. A
+// newer push it finds goes on screen only while the reader is where they were, with no box open.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,11 +10,17 @@ import { pullsStore, showTabs } from './store.ts';
 
 const seen = vi.hoisted(() => ({
   refresh: vi.fn<(input: { id: string; front?: string[] }) => Promise<void>>(),
+  reload: vi.fn<(input: { id: string }) => Promise<void>>(),
   shown: [] as string[],
+  inputs: 0,
+  writing: false,
 }));
 
-vi.mock('./main.ts', () => ({ main: () => ({ refresh: seen.refresh }) }));
+vi.mock('./main.ts', () => ({ main: () => ({ refresh: seen.refresh, reload: seen.reload }) }));
 vi.mock('./shared.ts', () => ({ viewsShown: () => seen.shown }));
+vi.mock('./newer.ts', () => ({ dismissedNewer: { set: () => undefined } }));
+vi.mock('../../../window/inputs.ts', () => ({ inputsSoFar: () => seen.inputs }));
+vi.mock('../../comments/window/shared.ts', () => ({ writingIn: () => seen.writing }));
 
 const stack: Tab = {
   id: 'a',
@@ -34,21 +41,43 @@ const queue: Tab = {
   login: 'rozed-bot',
 };
 
-/** `tab` on screen, its view on screen standing with GitHub as `connection` says. */
-function onScreen(tab: Tab, connection: Connection = { kind: 'live' }): void {
+/**
+ * `tab` on screen, its view on screen standing with GitHub as `connection` says, with a `newer` push
+ * than the one it shows, if there's one.
+ */
+function onScreen(
+  tab: Tab,
+  connection: Connection = { kind: 'live' },
+  newer: string | null = null,
+): void {
   showTabs({ tabs: [tab, { id: 'r', kind: 'recent' }], active: tab.id });
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the connection is read.
-  const view = { id: 'a:83', connection } as PullView;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
+  const view = { id: 'a:83', connection, newer } as PullView;
   pullsStore.setState({ views: new Map([['a:83', view]]) });
+}
+
+/** Refreshes, its read ending once the function it returns is called. */
+function reading() {
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  seen.refresh.mockReturnValue(promise);
+  const done = refresh();
+  return async () => {
+    resolve(undefined);
+    await vi.advanceTimersByTimeAsync(MARKED_MS);
+    await done;
+  };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
+  seen.reload.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   vi.useRealTimers();
   seen.shown = [];
+  seen.inputs = 0;
+  seen.writing = false;
   refreshingStore.setState({ ids: new Set() });
   vi.clearAllMocks();
 });
@@ -85,7 +114,6 @@ describe('refreshing the tab on screen', () => {
     });
     expect(refreshingStore.getState().ids).toEqual(new Set(['a']));
     // Asked again meanwhile, nothing more is asked, and nothing is said.
-    expect(refreshable()).toBe('');
     await refresh();
     expect(seen.refresh).toHaveBeenCalledOnce();
     // An answer slower than that stops it as it comes in.
@@ -107,8 +135,6 @@ describe('refreshing the tab on screen', () => {
     });
     await vi.advanceTimersByTimeAsync(MARKED_MS - 1);
     expect(refreshingStore.getState().ids).toEqual(new Set(['a']));
-    // Pressed again meanwhile, nothing more is asked.
-    expect(refreshable()).toBe('');
     await vi.advanceTimersByTimeAsync(1);
     expect(done).toBe(true);
     expect(refreshingStore.getState().ids).toEqual(new Set());
@@ -126,5 +152,59 @@ describe('refreshing the tab on screen', () => {
     expect(refreshingStore.getState().ids).toEqual(new Set());
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
+  });
+
+  describe('with a newer push', () => {
+    const HEAD = 'a'.repeat(40);
+
+    it('shows one Lo knows of at the press, and one it hears of as soon as it does', async () => {
+      onScreen(stack, { kind: 'live' }, HEAD);
+      await reading()();
+      expect(seen.reload).toHaveBeenCalledExactlyOnceWith({ id: 'a:83' });
+      seen.reload.mockClear();
+
+      onScreen(stack);
+      const read = reading();
+      expect(seen.reload).not.toHaveBeenCalled();
+      onScreen(stack, { kind: 'live' }, HEAD);
+      expect(seen.reload).toHaveBeenCalledExactlyOnceWith({ id: 'a:83' });
+      await read();
+      expect(seen.reload).toHaveBeenCalledOnce();
+      // One that comes later comes by itself.
+      onScreen(stack, { kind: 'live' }, 'b'.repeat(40));
+      expect(seen.reload).toHaveBeenCalledOnce();
+    });
+
+    it('asks main for the newest as the read ends, when the window has heard of none', async () => {
+      onScreen(stack);
+      await reading()();
+      expect(seen.reload).toHaveBeenCalledExactlyOnceWith({ id: 'a:83' });
+    });
+
+    it('changes nothing on screen once the reader has done anything since, unless they ask again', async () => {
+      onScreen(stack);
+      const read = reading();
+      seen.inputs += 1;
+      onScreen(stack, { kind: 'live' }, HEAD);
+      expect(seen.reload).not.toHaveBeenCalled();
+      await refresh();
+      onScreen(stack, { kind: 'live' }, HEAD);
+      expect(seen.reload).toHaveBeenCalledOnce();
+      await read();
+    });
+
+    it('changes nothing on screen while a comment box is open, or the tab isn’t on screen', async () => {
+      onScreen(stack, { kind: 'live' }, HEAD);
+      seen.writing = true;
+      await reading()();
+      expect(seen.reload).not.toHaveBeenCalled();
+
+      seen.writing = false;
+      onScreen(stack);
+      const read = reading();
+      showTabs({ tabs: [stack, { id: 'r', kind: 'recent' }], active: 'r' });
+      await read();
+      expect(seen.reload).not.toHaveBeenCalled();
+    });
   });
 });
