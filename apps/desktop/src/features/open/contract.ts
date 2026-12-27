@@ -142,20 +142,11 @@ export const preview = z.discriminatedUnion('kind', [
 export type Preview = z.output<typeof preview>;
 
 /**
- * What opening a link did: opened a pull request in a tab, which it shows, and how its account
- * was chosen; handed a link Lo doesn't show to the browser; or nothing, and why.
+ * What opening a link did: opened a pull request in a tab, which it shows; handed a link Lo doesn't
+ * show to the browser; or nothing, and why.
  */
 export const opened = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('tab'),
-    id: z.string(),
-    /**
-     * How the account was chosen: the one that can see the repository (`account`), several can and
-     * the tab asks (`ask`), the one remembered for it can't check it just now, as the tab says
-     * (`unavailable`), or none can, so it opens without signing in (`none`).
-     */
-    choice: z.enum(['account', 'ask', 'unavailable', 'none']),
-  }),
+  z.strictObject({ kind: z.literal('tab'), id: z.string() }),
   z.strictObject({ kind: z.literal('browser') }),
   z.strictObject({ kind: z.literal('refused'), why: refusal }),
 ]);
@@ -205,16 +196,14 @@ export const contract = defineContract('open', {
     /** What the open box shows for `text`. Nothing opens. */
     look: { input: z.strictObject({ text: linkText }), reply: reply<Preview>() },
     /**
-     * Opens `text`: a pull request in a tab, as `login` when that account can see it and as the
-     * account Lo chooses otherwise, or the one its repository's open tabs act as; any other `https`
-     * link in the browser. With `remember`, `login` is the reader's choice, remembered for its owner,
-     * or for its repository alone, once it opens as that account.
+     * Opens `text`: a pull request in a tab, at once, as the account Lo chooses, or the one the
+     * reader `chose`, remembered for its owner, or for its repository alone; any other `https` link
+     * in the browser.
      */
     open: {
       input: z.strictObject({
         text: linkText,
-        login: login.optional(),
-        remember: z.enum(['owner', 'repo']).optional(),
+        chose: z.strictObject({ login, remember: z.enum(['owner', 'repo']) }).optional(),
       }),
       reply: reply<Opened>(),
     },

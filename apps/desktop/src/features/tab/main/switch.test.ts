@@ -95,7 +95,7 @@ function switching() {
       asked.push(`${login} ${repo.toString()}`);
       return (answers.get(login) ?? (() => Promise.resolve(repo)))();
     },
-    rememberedForRepo: (repo: RepoRef) => Promise.resolve(kept.get(repo.key)),
+    remembered: (repo: RepoRef) => Promise.resolve({ repo: kept.get(repo.key) }),
     rememberAccountForRepo: async (repo: RepoRef, login: string | undefined) => {
       remembered.push(`${repo.toString()} ${login}`);
       await remember();
