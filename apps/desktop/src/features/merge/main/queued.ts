@@ -383,6 +383,7 @@ export class QueueReads {
         const view = await poller.readOnce(
           (client) => queueView(client, watched.pull.repo, base),
           watched.abort.signal,
+          'next',
         );
         read = {
           place: placeOf(view, watched.pull.number, watched.login),
@@ -459,6 +460,7 @@ export class QueueReads {
       const removal = await poller.readOnce(
         (client) => queueRemoval(client, watched.pull),
         watched.abort.signal,
+        'next',
       );
       if (!ongoing()) return;
       if (leftSince(removal, leaving.since)) {

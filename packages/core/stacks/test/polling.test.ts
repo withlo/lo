@@ -181,7 +181,7 @@ function merged(base: string, head: string, number: number): Json {
   };
 }
 
-test('each lookup takes a turn in the queue', async () => {
+test('lookups go one after another, and a write waits for none', async () => {
   // PR #1 targets `b`, which merged into `a`, which merged into `main`: two lookups.
   const r = recorded();
   const interactions = recorded();
@@ -203,9 +203,9 @@ test('each lookup takes a turn in the queue', async () => {
   const t = await polling('lookups_yield', interactions, 1000);
   void t.poller.setOpen(PULL);
   await t.run();
-  // The open PR's poll takes 0–3 s, the repository's 3–5 s, its rulesets 5–6 s, and the first
-  // lookup 6–7 s. A comment sent then goes before the second lookup.
-  await t.runUntil(6);
+  // The repository's poll takes 0–2 s, its rulesets 2–3 s, and the lookups 3–5 s. A comment sent
+  // meanwhile waits for neither.
+  await t.runUntil(3.5);
   const write = t.poller.write(PULL, (client) =>
     client.write(
       'POST',

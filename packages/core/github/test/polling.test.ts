@@ -54,13 +54,13 @@ test('the first poll fetches everything and later ones only ask', async () => {
       [0, 'TrunkRules'],
     ),
   );
-  expect(t.events()).toEqual([
-    'summary #1: feat: stack layer A',
+  expect(t.events().toSorted()).toEqual([
     'check #1',
     'details #1: feat: stack layer A',
-    'summary #2: feat: stack layer B',
-    'rulesets of rozed-dev/playground',
     'open PRs of rozed-dev/playground: 2',
+    'rulesets of rozed-dev/playground',
+    'summary #1: feat: stack layer A',
+    'summary #2: feat: stack layer B',
   ]);
 
   // The open PR every 20 s: a free conditional GET and the 1-point check. Everything else every
@@ -71,7 +71,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
     expected.push([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
   }
   expected.push([120, 'GET /pulls/2 (since)'], [120, 'GET /pulls?state=open&per_page=100 (etag)']);
-  expect(t.requests()).toEqual(expected);
+  expect(t.requests()).toEqual(log(...expected));
   expect(t.events()).toEqual([]);
 
   // The open PR is asked about changes since GitHub last updated it.
@@ -411,21 +411,18 @@ test('opening a pr while its watched poll is in flight polls it at once', async 
   void t.poller.setOpen(pr(2));
   await t.run();
   await t.runUntil(openedAt + 5);
-  // As soon as the watched GET is back: the open PR's poll, with its details.
+  // The open PR's poll asks for its check now, and its GET is the watched one under way; then its
+  // details.
   expect(t.requests().filter(([, what]) => !what.includes('/pulls?'))).toEqual(
-    log(
-      [openedAt + 1, 'GET /pulls/2 (since)'],
-      [openedAt + 2, 'PullRequestCheck'],
-      [openedAt + 3, 'PullRequest'],
-    ),
+    log([openedAt, 'PullRequestCheck'], [openedAt + 1, 'PullRequest']),
   );
   expect(t.events()).toEqual(['check #2', 'details #2: layer B']);
 });
 
 /**
  * A tab opening a pull request reads it itself, for what its local copy is fetched by: its first
- * poll waits for that read, with nothing going before it, and takes the summary from it, so the
- * pull request is read once. The next poll asks again as ever.
+ * poll takes the summary from that read, so the pull request is read once, and asks for its check
+ * meanwhile. The next poll asks again as ever.
  */
 test('the summary a tab read as it opened a pr is its first polls', async () => {
   const t = await Polling.start('opened_read', recorded(), { delay: 1000 });
@@ -439,12 +436,11 @@ test('the summary a tab read as it opened a pr is its first polls', async () => 
   void t.poller.setOpen(pr(1), reading.promise);
   await t.run();
   await t.runUntil(4);
-  // Nothing goes before it, the repository's poll included.
-  expect(t.requests()).toEqual([]);
+  expect(asked()).toEqual(['PullRequestCheck']);
   reading.resolve(readPullSummary(at(recorded(), 0).response.body));
   await t.run();
   await t.runUntil(8);
-  expect(asked()).toEqual(['PullRequestCheck', 'PullRequest']);
+  expect(asked()).toEqual(['PullRequest']);
   expect(t.events().filter((event) => event.endsWith('#1') || event.includes('#1:'))).toEqual([
     'summary #1: feat: stack layer A',
     'check #1',
@@ -467,11 +463,11 @@ test('a tabs read of a pr opened that failed leaves the first poll to read it', 
   void t.poller.setOpen(pr(1), reading.promise);
   await t.run();
   await t.runUntil(2);
-  expect(t.requests()).toEqual([]);
+  expect(asked()).toEqual(['PullRequestCheck']);
   reading.resolve(undefined);
   await t.run();
   await t.runUntil(8);
-  expect(asked()).toEqual(['GET /pulls/1', 'PullRequestCheck', 'PullRequest']);
+  expect(asked()).toEqual(['GET /pulls/1', 'PullRequest']);
 });
 
 /**
@@ -498,12 +494,12 @@ test('the summary a tab read stands in for a polls GET only for a few seconds', 
 
 /** One poll of everything at `secs`: the open PR, the other PR and the repository. */
 function everything(secs: number): Logged[] {
-  return [
+  return log(
     [secs, 'GET /pulls/1 (since)'],
     [secs, 'PullRequestCheck'],
     [secs, 'GET /pulls/2 (since)'],
     [secs, 'GET /pulls?state=open&per_page=100 (etag)'],
-  ];
+  );
 }
 
 test('in the background everything polls every five minutes', async () => {
@@ -576,11 +572,9 @@ test('the open pr polls most often in front and less often behind another window
   t.poller.setPresence('shown');
   await t.run();
   await t.runUntil(220);
-  expect(t.requests()).toEqual([
-    ...openPolls(200),
-    [200, 'GET /pulls?state=open&per_page=100 (etag)'],
-    ...openPolls(220),
-  ]);
+  expect(t.requests()).toEqual(
+    log(...openPolls(200, 220), [200, 'GET /pulls?state=open&per_page=100 (etag)']),
+  );
 });
 
 test('reopening shows the cache at once and its first poll is free', async () => {
@@ -776,8 +770,10 @@ test("a repository's open pull requests are stamped when their read starts", asy
   void t.poller.watch(pr(2));
   void t.poller.setOpen(pr(1));
   await t.runUntil(10);
-  expect(t.requests().slice(-3)).toEqual(
-    log([0, 'GET /pulls?state=open&per_page=100'], [0, 'OpenPullRequests'], [2, 'TrunkRules']),
+  expect(t.requests()).toEqual(
+    expect.arrayContaining(
+      log([0, 'GET /pulls?state=open&per_page=100'], [0, 'OpenPullRequests'], [2, 'TrunkRules']),
+    ),
   );
   // Their pages took 2 s and the rulesets 5 s more: the list is as old as the start of its read.
   expect(t.poller.openPullRequests(PLAYGROUND)?.fetchedAt).toBe(wall(0));

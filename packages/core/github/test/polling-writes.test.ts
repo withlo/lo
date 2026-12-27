@@ -7,11 +7,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   answer,
   at,
+  askedSince,
   comment,
+  hold,
   idOf,
+  lastModified,
   log,
   object,
-  oneAtATime,
   outcome,
   PLAYGROUND,
   Polling,
@@ -20,6 +22,7 @@ import {
   type PollingOptions,
   QUIET,
   recorded,
+  updated,
   useFakeClock,
   wall,
   withBody,
@@ -28,7 +31,7 @@ import { GithubError } from '../src/errors.ts';
 import { unchecked } from '../src/json.ts';
 import { directMerge, isRefusal, type MergeRequest } from '../src/merge-writes.ts';
 import type { WriteGuard } from '../src/poll/poller.ts';
-import { PENDING_REVIEW, REVIEW_THREADS, TIMELINE } from '../src/poll/reads.ts';
+import { PENDING_REVIEW, REVIEW_THREADS, TIMELINE, type ReadKind } from '../src/poll/reads.ts';
 import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite } from '../src/review-writes.ts';
 import type { ReviewThread, ReviewThreadList } from '../src/threads.ts';
@@ -40,85 +43,93 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test('a write waits for the poll in flight and the previous write', async () => {
+test('a write waits for no poll, only for the previous write and the second after it', async () => {
   const r = recorded();
   const t = await Polling.start('write', [...recorded(), comment(r)], { delay: 1000 });
   void t.poller.setOpen(pr(1));
-  await t.run();
-  await t.runUntil(1);
+  const release = await hold(t.poller, 5);
+  await t.runUntil(0.5);
   const first = postComment(t.poller);
-  await t.run();
   const second = postComment(t.poller);
-  await t.run();
   await t.runUntil(20);
   expect(idOf(await t.finish(first))).toBe(1);
   expect(idOf(await t.finish(second))).toBe(1);
+  release();
 
-  const requests = t.requests();
-  // Each request takes a second, and none overlaps another.
-  expect(requests).toSatisfy(oneAtATime);
-  const posts = requests
-    .filter(([, what]) => what.startsWith('POST /issues'))
-    .map(([secs]) => secs);
-  // The first waits for the open PR's poll (0–3 s); the second starts a second after the first
-  // finished.
-  expect(posts).toHaveLength(2);
-  expect(posts[0]).toBeGreaterThanOrEqual(3);
-  expect(posts[1]).toBeGreaterThanOrEqual((posts[0] ?? 0) + 2);
+  const posts = t.requests().filter(([, what]) => what.startsWith('POST /issues'));
+  // Sent at 0.5 s, and a second after the first ended.
+  expect(posts.map(([secs]) => secs)).toEqual([0, 2]);
 });
 
-test('a poll that comes due while a write holds the queue waits', async () => {
+/**
+ * A poll under way as a write goes may have read things as they were before it, and answer after
+ * it: what it says is dropped, and the poll the write asked for reads them again.
+ */
+test('what a poll read before a write isn’t kept once the write has gone', async () => {
   const r = recorded();
-  const t = await Polling.start('poll_waits_for_write', [...recorded(), comment(r)], {
-    delay: 1000,
+  const titled = (title: string) =>
+    updated(askedSince(at(r, 0), lastModified(at(r, 0))), (body) => {
+      body['title'] = title;
+    });
+  const interactions = [
+    ...recorded().filter((_, index) => index !== 6),
+    titled('before'),
+    titled('after'),
+    comment(r),
+  ];
+  const t = await Polling.start('write_over_poll', interactions, {
+    delay: (what) => (what === 'GET /pulls/1 (since)' ? 3000 : 1000),
   });
   void t.poller.setOpen(pr(1));
   await t.run();
   await t.runUntil(21);
-  t.requests();
-  // The second write holds the queue through its second of spacing, while the open PR's next poll
-  // comes due.
-  const first = postComment(t.poller);
-  await t.run();
-  const second = postComment(t.poller);
-  await t.run();
+  t.events();
+  // The poll due at 21 s takes until 24, and the write goes from 22 to 23.
+  await t.runUntil(22);
+  await t.finish(postComment(t.poller));
   await t.runUntil(30);
-  await t.finish(first);
-  await t.finish(second);
-  const requests = t.requests();
-  expect(requests).toSatisfy(oneAtATime);
-  expect(requests.filter(([, what]) => what.startsWith('POST'))).toHaveLength(2);
+  const summaries = t.events().filter((event) => event.startsWith('summary'));
+  expect(summaries).toEqual(['summary #1: after']);
 });
 
-test('a waiting write goes before the polls that come due', async () => {
+/** A read kept for the pull request, as a view shows it, that a write to it changes. */
+test('what a read under way read before a write isn’t put in place of what’s shown', async () => {
   const r = recorded();
-  const t = await Polling.start('write_before_polls', [...recorded(), comment(r)], {
-    delay: 1000,
-  });
-  void t.poller.watch(pr(2));
+  const t = await Polling.start('write_over_read', [...recorded(), comment(r)], { delay: 1000 });
+  const kind: ReadKind<string> = { name: 'Shown', watched: [] };
+  /** What GitHub has, which each run reads as it starts and answers 2 s later. */
+  let there = 'first';
+  const request = async () => {
+    const read = there;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return read;
+  };
   void t.poller.setOpen(pr(1));
-  await t.run();
-  await t.runUntil(1);
-  // Sent while the open PR's poll is in flight, with the other PR and the repository due.
-  const write = postComment(t.poller);
-  await t.run();
-  await t.runUntil(15);
+  void t.poller.readCached(pr(1), kind, request);
+  await t.runUntil(6);
+  expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('first');
+  there = 'before';
+  t.poller.readAfresh(pr(1), kind);
+  await t.runUntil(6.5);
+  const write = t.poller.writeChanging(
+    [pr(1)],
+    (client) =>
+      client.write(
+        'POST',
+        '/repos/rozed-dev/playground/issues/1/comments',
+        '{"body":"hi"}',
+        (json) => json,
+      ),
+    { again: () => [{ name: kind.name, afresh: false }] },
+  );
+  there = 'after';
   await t.finish(write);
-  const requests = t.requests();
-  expect(requests.map(([, what]) => what)).toEqual([
-    'GET /pulls/1',
-    'PullRequestCheck',
-    'PullRequest',
-    'POST /issues/1/comments',
-    'GET /pulls/2',
-    // The comment was on PR #1, so it's fetched again.
-    'GET /pulls/1 (since)',
-    'PullRequestCheck',
-    'PullRequest',
-    'GET /pulls?state=open&per_page=100',
-    'OpenPullRequests',
-    'TrunkRules',
-  ]);
+  const seen = new Set<string | undefined>();
+  for (let secs = 7.5; secs < 12; secs += 0.5) {
+    await t.runUntil(secs);
+    seen.add(t.poller.cachedRead(pr(1), kind)?.value);
+  }
+  expect([...seen]).toEqual(['first', 'after']);
 });
 
 test('a write fetches what it changed again', async () => {
@@ -227,8 +238,7 @@ test('a repository poll that read its list before a stack write doesnt keep it',
   );
   void t.poller.watch(pr(2));
   await t.run();
-  // The repository's poll reads its open pull requests (1–3 s); the write is asked for while it
-  // does, and goes before the poll's rulesets.
+  // The repository's poll reads its open pull requests (1–3 s); the write goes while it does.
   await t.runUntil(2);
   const write = t.poller.createStack(PLAYGROUND, [1, 2]);
   await t.run();
@@ -239,12 +249,12 @@ test('a repository poll that read its list before a stack write doesnt keep it',
       [0, 'GET /pulls/2'],
       [1, 'GET /pulls?state=open&per_page=100'],
       [2, 'OpenPullRequests'],
-      [3, 'POST /stacks'],
-      [4, 'TrunkRules'],
-      [5, 'GET /pulls/2 (since)'],
+      [2, 'POST /stacks'],
+      [3, 'TrunkRules'],
+      [4, 'GET /pulls/2 (since)'],
       // Not asked with the ETags the poll read before the write, which GitHub would answer `304`.
-      [6, 'GET /pulls?state=open&per_page=100'],
-      [7, 'OpenPullRequests'],
+      [5, 'GET /pulls?state=open&per_page=100'],
+      [6, 'OpenPullRequests'],
     ),
   );
   // Only the list read after the write is kept and sent.
@@ -270,8 +280,7 @@ test('a repository poll chosen before a stack write doesnt keep what it reads', 
   t.requests();
   const before = t.poller.openPullRequests(PLAYGROUND)?.value;
   // At the next round, while #2's poll is in flight (121–122 s), the repository's list is asked for
-  // again, and the write is asked for. The write takes the queue once #2's poll is done; the
-  // repository's poll is chosen then, with the ETags it read before, and waits for the write.
+  // again, and the write goes. The repository's poll follows #2's, with the ETags it read before.
   await t.runUntil(121.5);
   t.poller.listAgain(PLAYGROUND);
   const write = t.poller.createStack(PLAYGROUND, [1, 2]);
@@ -281,12 +290,12 @@ test('a repository poll chosen before a stack write doesnt keep what it reads', 
   expect(t.requests()).toEqual(
     log(
       [121, 'GET /pulls/2 (since)'],
-      [122, 'POST /stacks'],
+      [121, 'POST /stacks'],
       // GitHub's REST pages are the same, so its `304` says nothing about the stack.
-      [123, 'GET /pulls?state=open&per_page=100 (etag)'],
-      [124, 'GET /pulls/2 (since)'],
-      [125, 'GET /pulls?state=open&per_page=100'],
-      [126, 'OpenPullRequests'],
+      [122, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [123, 'GET /pulls/2 (since)'],
+      [124, 'GET /pulls?state=open&per_page=100'],
+      [125, 'OpenPullRequests'],
     ),
   );
   expect(before?.pullRequests[0]?.title).not.toBe('Stacked');
@@ -383,7 +392,7 @@ test('a write finishes when its caller stops waiting', async () => {
   await t.runUntil(11);
   // It finished: what it changed is fetched again.
   expect(t.requests()).toEqual(
-    log([7, 'GET /pulls/1 (since)'], [8, 'PullRequestCheck'], [9, 'PullRequest']),
+    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [8, 'PullRequest']),
   );
   expect((await write).ok).toBe(true);
 });
@@ -669,16 +678,18 @@ test('writes waiting behind a poll github answers with a secondary limit are hel
   );
   void t.poller.setOpen(pr(1));
   await t.run();
-  // While the open PR's poll is in flight (0–1 s), a comment Lo refuses while paused and a write
-  // that waits out a pause are asked for. GitHub's answer asks for a minute from 1 s.
+  // While the open PR's poll is in flight (0–1 s) and a write of 2 s is, a comment Lo refuses while
+  // paused and a write that waits out a pause are asked for. GitHub's answer to the poll asks for a
+  // minute from 1 s.
   await t.runUntil(0.5);
+  const under = t.poller.write(pr(1), () => new Promise((resolve) => setTimeout(resolve, 2000)));
   const conversation = t.poller.addConversationComment(pr(1), 'PR_1', 'hi');
   const plain = postComment(t.poller);
-  await t.run();
+  await t.finish(under);
   expect(await t.finish(conversation)).toEqual({ refusal: 'paused', until: wall(61) });
   expect(t.poller.writesHeldUntil()).toBe(wall(61));
   await t.runUntil(60);
-  expect(t.requests()).toEqual(log([0, 'GET /pulls/1']));
+  expect(t.requests().map(([secs]) => secs)).toEqual([0, 0, 0]);
   expect(idOf(await t.finish(plain))).toBe(1);
   // It waited for the pause to end, then went once, between the polls that came due with it.
   const posted = t.requests().filter(([, what]) => what.startsWith('POST'));

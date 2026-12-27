@@ -235,6 +235,17 @@ and the whole-file view.
   refs.
 - **Client.** Lo makes both through its own small client on `fetch`, typed from GitHub's published
   REST description and GraphQL schema, with one client per account.
+- **Requests at once.** What the reader waits on goes first, and at once. Each account has a queue
+  that keeps up to eight requests under way: one write, and seven reads. Writes go one at a time, at
+  least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
+  looking for go first; then the rest of what the tab on screen shows, which leaves three places
+  free for the first kind; then, one at a time, what nobody waits for, such as the other tabs' polls
+  and a repo's lists. A read moves up or down as its tab is shown or hidden, one several parts of Lo
+  ask for at once is asked once, and a closed tab's are cancelled. A read that began before a write
+  to its PR finished never replaces what's on screen. The queue stays well under GitHub's limits:
+  100 requests at once, and 60 seconds of GraphQL's own time in a minute. Once GraphQL has taken 20
+  seconds of the last minute, reads nobody waits for hold off, at 40 so does the rest of the tab,
+  and at 60 requests go one at a time, as they do for 10 minutes after GitHub asks Lo to slow down.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
   else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
@@ -247,9 +258,9 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack's list included; a merge queue's tab reads its queue, and a glossary's tab its repo's
   definitions. A push it finds goes on screen at the reader's file and line, unless a comment box is
-  open or they've done anything since: then it waits in its banner. Its requests wait their turn and
-  for the rate limit as polls do, and the tab's mark in the strip turns until they're in, and for
-  400 ms at least, so a quick answer still shows it.
+  open or they've done anything since: then it waits in its banner. Its requests wait for the rate
+  limit as polls do, and the tab's mark in the strip turns until they're in, and for 400 ms at
+  least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -260,32 +271,31 @@ and the whole-file view.
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
   wrote it, and keeps them so an overview shows at once, offline too, and before a tab opened again
-  knows which account it acts as. As a tab opens, these reads go ahead of polls, in one turn of the
-  account's queue: the ref, the tree, the text, the first figures it names and the commit. The code
-  an overview shows comes from the local copy.
+  knows which account it acts as. As a tab opens, these reads go ahead of polls, one after another:
+  the ref, the tree, the text, the first figures it names and the commit. The code an overview shows
+  comes from the local copy.
 - **The repo's definitions come the same way.** Lo watches `refs/lo/terms` in the base repo with
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
-  never one larger than the store may be. It reads them for a tab with an overview to show, in a
-  turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
-  weren't read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub
-  asks of polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for
-  it as they were last read, it reads them by themselves, three times at most, behind the account's
-  other requests (section 8): those follow the merge, not an interval, so that wait doesn't hold
-  them, and the next poll counts from them. Where none waits, the poll is all there is. A glossary's
-  tab, which shows nothing else, reads its repo's as its account in a turn of their own, ahead of
-  reads in the background: as it's shown, if they weren't read in the last 30 s, then every 5
-  minutes, checked every 30 s, while it's in front and Lo is. While a check fails because GitHub
-  gave no answer, returned an error of its own or reached its rate limit, the tab keeps the terms
-  GitHub gave the account. Refused, as signed out or unable to see the repo, it says why in their
-  place until a check goes through, whatever the next failure is, after a restart too. Terms kept
-  from before Lo started, or before the repo's account was switched, are listed only where GitHub
-  gave them to the account itself and hasn't refused it since: until its first check, and offline.
-  What another account read, or changed, is never listed to one GitHub hasn't given it to. One read
-  serves every tab of the repo that acts as the same account, and a read that began before a change
-  Lo wrote never puts back what that change replaced. What's read is kept for 30 days after its last
-  read, up to 16 MiB of files in all. With them, or where the repo has none yet, Lo asks once
-  whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a
-  change to a term needs.
+  never one larger than the store may be. It reads them for a tab with an overview to show, after
+  the overview's read, so the overview never waits for them: as the tab is shown, if they weren't
+  read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub asks of
+  polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for it as
+  they were last read, it reads them by themselves, three times at most, behind the account's other
+  requests (section 8): those follow the merge, not an interval, so that wait doesn't hold them, and
+  the next poll counts from them. Where none waits, the poll is all there is. A glossary's tab,
+  which shows nothing else, reads its repo's as its account, ahead of reads in the background: as
+  it's shown, if they weren't read in the last 30 s, then every 5 minutes, checked every 30 s, while
+  it's in front and Lo is. While a check fails because GitHub gave no answer, returned an error of
+  its own or reached its rate limit, the tab keeps the terms GitHub gave the account. Refused, as
+  signed out or unable to see the repo, it says why in their place until a check goes through,
+  whatever the next failure is, after a restart too. Terms kept from before Lo started, or before
+  the repo's account was switched, are listed only where GitHub gave them to the account itself and
+  hasn't refused it since: until its first check, and offline. What another account read, or
+  changed, is never listed to one GitHub hasn't given it to. One read serves every tab of the repo
+  that acts as the same account, and a read that began before a change Lo wrote never puts back what
+  that change replaced. What's read is kept for 30 days after its last read, up to 16 MiB of files
+  in all. With them, or where the repo has none yet, Lo asks once whether the account has push
+  access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the

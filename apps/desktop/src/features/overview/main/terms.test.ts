@@ -1,5 +1,5 @@
 // The repositories' definitions in main: `refs/lo/terms` watched with an ETag, and for a commit not
-// read yet, the top of its tree and `terms.json`, in one turn; never a file past the store's limit;
+// read yet, the top of its tree and `terms.json`; never a file past the store's limit;
 // one read for every tab of a repository acting as one account; read with the tab's overview, on
 // its own cadence; and kept, so they show at once the next time. With a commit, whether the account
 // may change them; and what an edit wrote, taken as read for every account.
@@ -119,7 +119,7 @@ afterEach(() => {
 });
 
 describe("a repository's definitions", () => {
-  it('reads the ref, the top of its commit and terms.json in one turn, then asks with the ETag', async () => {
+  it('reads the ref, the top of its commit and terms.json, then asks with the ETag', async () => {
     const github = new FakeGithub();
     const json = termsJson('Bucket');
     const store = overview('store', { 'terms.json': json });

@@ -114,18 +114,20 @@ function editorOf(
   };
 }
 
-/** Runs `request` as `acting`, in its account's queue as `priority` says, or as nobody. */
+/**
+ * Runs `request` as `acting`, in its account's queue as `priority` says, as the rest of what a tab
+ * on screen shows unless it's given, or as nobody.
+ */
 async function readAs<T>(
   context: FeatureContext<typeof contract>,
   acting: Acting,
   request: (client: GithubClient) => Promise<T>,
-  priority?: ReadPriorityNow,
+  priority: ReadPriorityNow = 'next',
 ): Promise<T> {
   const access = context.use(github);
   if (acting.kind === 'anonymous') return request(access.anonymous);
-  const client = await access.client(acting.login);
   const poller = await access.poller(acting.login);
-  return poller.queue.read(() => request(client), undefined, priority);
+  return poller.readOnce(request, undefined, priority);
 }
 
 /** Lo came back on screen, or went off it. */

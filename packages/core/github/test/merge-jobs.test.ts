@@ -41,6 +41,7 @@ import {
   text,
   type Pr,
 } from './support/merge-jobs.ts';
+import { hold } from './support/polling.ts';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
@@ -671,8 +672,9 @@ test('a merge still waiting for its turn when the jobs stop is never sent', asyn
     recorded.merged,
   ]);
   const pull = recorded.pull();
-  // A read holds the account's queue for 5 seconds.
-  const holding = harness.poller.queue.read(
+  // Another write holds the queue's one place for them for 5 seconds.
+  const before = harness.poller.write(
+    pull,
     () => new Promise<void>((resolve) => setTimeout(resolve, 5000)),
   );
 
@@ -681,11 +683,11 @@ test('a merge still waiting for its turn when the jobs stop is never sent', asyn
   expect(harness.poller.hasUnfinishedWrites()).toBe(true);
   harness.jobs.stop();
   expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
-  await settle();
-  // It left the queue: neither the stack lookup nor the merge is sent once the queue is free.
+  // It left the queue: neither the stack lookup nor the merge is sent once the other is done.
+  await harness.runUntil(5);
+  await before;
   expect(harness.poller.hasUnfinishedWrites()).toBe(false);
   await harness.runUntil(10);
-  await holding;
   expect(harness.requests()).toEqual([]);
   expect(harness.state(pull)).toEqual({
     kind: 'done',
@@ -758,15 +760,13 @@ test('a question about a merge waiting for its turn when the jobs stop is never 
   const pull = recorded.pull();
 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();
-  // A read holds the account's queue from half a second to 5 s, so the question at 1 s waits.
+  // Reads hold every place for reads from half a second on, so the question at 1 s waits.
   await vi.advanceTimersByTimeAsync(500);
-  const holding = harness.poller.queue.read(
-    () => new Promise<void>((resolve) => setTimeout(resolve, 4500)),
-  );
+  const release = await hold(harness.poller, 7);
   await harness.runUntil(2);
   harness.jobs.stop();
+  release();
   await harness.runUntil(10);
-  await holding;
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],

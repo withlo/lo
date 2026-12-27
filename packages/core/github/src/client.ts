@@ -12,7 +12,7 @@ import {
 } from './errors.ts';
 import { decodeGraphQL, isBelow, type GraphQLError, type GraphQLResponse } from './graphql.ts';
 import { unchecked, type Read } from './json.ts';
-import { abandoned } from './poll/queue.ts';
+import { abandoned, untilGivenUp } from './poll/queue.ts';
 import { RateLimits } from './rate-limit.ts';
 import type { Token } from './token.ts';
 import { parseScopes, type AuthenticatedUser, type User } from './user.ts';
@@ -74,10 +74,11 @@ export interface StoredAnswer {
 export type OnUnauthorized = (refused: Token) => Promise<Token | undefined>;
 
 /**
- * What a client waits for before each request, and holds until its answer is read: a turn in the
- * account's request queue. It returns the function that ends the turn.
+ * What a client waits for before each request, and holds until its answer is read: a place in the
+ * account's request queue. It's told whether GraphQL answers the request, and resolves with the
+ * function that gives the place up.
  */
-export type RequestGate = () => Promise<() => void>;
+export type RequestGate = (graphql: boolean) => Promise<() => void>;
 
 /**
  * Hears how much of a request's body has been sent: `sent` bytes of `total`. A `fetch` that can
@@ -227,6 +228,8 @@ export interface SendOptions {
 interface Shared {
   token: Token | undefined;
   state: ClientState;
+  /** The reads under way that whoever asks for the same meanwhile waits on too, by what they ask. */
+  readonly under: Map<string, Asked<unknown>>;
   /** GitHub's latest refusals for the rate limit, oldest first ({@link GithubClient.rateLimited}). */
   limited: HeardLimit[];
   /** GitHub's latest run of writes turned away as content sent too fast ({@link GithubClient.tooFast}). */
@@ -276,13 +279,15 @@ export class GithubClient {
   readonly #userAgent: string;
   readonly #answerStart: number;
   readonly #gate: RequestGate | undefined;
+  readonly #signal: AbortSignal | undefined;
 
-  constructor(options: ClientOptions, shared?: Shared, gate?: RequestGate) {
+  constructor(options: ClientOptions, shared?: Shared, gate?: RequestGate, signal?: AbortSignal) {
     this.urls = { ...GITHUB_URLS, ...options.urls };
     this.#fetch = options.fetch;
     this.#shared = shared ?? {
       token: options.token,
       state: { rateLimits: new RateLimits(), sso: undefined },
+      under: new Map(),
       limited: [],
       tooFast: undefined,
       githubAhead: undefined,
@@ -293,14 +298,16 @@ export class GithubClient {
     this.#userAgent = options.userAgent ?? USER_AGENT;
     this.#answerStart = options.answerStartMs ?? ANSWER_START_MS;
     this.#gate = gate;
+    this.#signal = signal;
   }
 
   /**
-   * This client, waiting at `gate` before each request. It shares the token and rate limits.
-   * Never use one gated by an account's queue inside that queue's turn: its requests would wait
-   * for the turn being held, forever.
+   * This client, waiting at `gate` before each request, and giving each up through `signal`, as
+   * {@link SendOptions.signal} says. It shares the token and rate limits. Never use one gated by an
+   * account's queue for a write in that queue: its requests would wait for the place the write
+   * holds, forever.
    */
-  gated(gate: RequestGate): GithubClient {
+  gated(gate: RequestGate, signal?: AbortSignal): GithubClient {
     return new GithubClient(
       {
         fetch: this.#fetch,
@@ -313,6 +320,7 @@ export class GithubClient {
       },
       this.#shared,
       gate,
+      signal,
     );
   }
 
@@ -452,16 +460,23 @@ export class GithubClient {
     options: SendOptions,
     inspect: (response: RestResponse) => T,
   ): Promise<T> {
-    return this.#held(token, method, path, options, (response) => {
-      const ok =
-        (response.status >= 200 && response.status < 300) ||
-        response.status === 304 ||
-        (options.answers ?? []).includes(response.status);
-      if (ok) return inspect(response);
-      const error = GithubError.fromResponse(response.status, response.headers, response.text());
-      this.#heard(error);
-      throw error;
-    });
+    return this.#held(
+      token,
+      method,
+      path,
+      options,
+      (response) => {
+        const ok =
+          (response.status >= 200 && response.status < 300) ||
+          response.status === 304 ||
+          (options.answers ?? []).includes(response.status);
+        if (ok) return inspect(response);
+        const error = GithubError.fromResponse(response.status, response.headers, response.text());
+        this.#heard(error);
+        throw error;
+      },
+      sameRead(method, this.url(path), options),
+    );
   }
 
   /**
@@ -480,7 +495,8 @@ export class GithubClient {
   /**
    * {@link GithubClient.sendUnchecked}, running `inspect` on the answer while the request still
    * holds its gate, so what the answer says about the rate limit is recorded before the next
-   * request goes.
+   * request goes. A read under way that asks the `same` ({@link sameRead}) answers this one too,
+   * unless a write has ended since it was sent: its answer may be from before the write.
    */
   async #held<T>(
     token: Token | undefined,
@@ -488,34 +504,67 @@ export class GithubClient {
     path: string,
     options: SendOptions,
     inspect: (response: RestResponse) => T,
+    same?: string,
   ): Promise<T> {
-    let url = this.url(path);
+    const url = this.url(path);
+    const signal = eitherOf(options.signal, this.#signal);
+    if (signal?.aborted) throw abandoned(signal);
+    const { under } = this.#shared;
+    /** The one under way that asks the same with the same token, if any, which answers this one too. */
+    const going = () => {
+      const read = same === undefined ? undefined : under.get(same);
+      return read?.isWanted() && read.token === token ? unchecked<Asked<T>>(read) : undefined;
+    };
+    const already = going();
+    if (already) return already.answer(signal);
+    const release = this.#gate ? await this.#gate(url === this.url('/graphql')) : undefined;
+    // Someone may have asked the same while this waited.
+    const meanwhile = going();
+    if (meanwhile || signal?.aborted) {
+      release?.();
+      if (meanwhile) return meanwhile.answer(signal);
+      throw abandoned(signal);
+    }
+    const asked = new Asked<T>(token, async (given) => {
+      try {
+        return inspect(await this.#followed(token, method, url, { ...options, signal: given }));
+      } finally {
+        if (isWrite(method, options)) under.clear();
+        else if (same !== undefined && under.get(same) === asked) under.delete(same);
+        release?.();
+      }
+    });
+    if (same !== undefined) under.set(same, asked);
+    return asked.answer(signal);
+  }
+
+  /** Sends a request to `url` and on to wherever GitHub redirects it, to where the token may go. */
+  async #followed(
+    token: Token | undefined,
+    method: string,
+    url: string,
+    options: SendOptions,
+  ): Promise<RestResponse> {
+    let at = url;
     let currentMethod = method;
     let body = options.body;
-    const { signal } = options;
-    if (signal?.aborted) throw abandoned(signal);
-    const release = this.#gate ? await this.#gate() : undefined;
-    try {
-      for (let redirects = 0; ; redirects++) {
-        if (signal?.aborted) throw abandoned(signal);
-        const response = await this.#exchange(token, currentMethod, url, body, options);
-        const location = response.header('location');
-        const redirected = [301, 302, 303, 307, 308].includes(response.status);
-        const follow = options.followRedirects ?? true;
-        if (!follow || !redirected || location === undefined || redirects === MAX_REDIRECTS) {
-          return inspect(response);
-        }
-        url = this.url(new URL(location, url).href);
-        if (
-          response.status === 303 ||
-          ((response.status === 301 || response.status === 302) && currentMethod === 'POST')
-        ) {
-          currentMethod = 'GET';
-          body = undefined;
-        }
+    for (let redirects = 0; ; redirects++) {
+      if (options.signal?.aborted) throw abandoned(options.signal);
+      const response = await this.#exchange(token, currentMethod, at, body, options);
+      const location = response.header('location');
+      const redirected = [301, 302, 303, 307, 308].includes(response.status);
+      const follow = options.followRedirects ?? true;
+      if (!follow || !redirected || location === undefined || redirects === MAX_REDIRECTS) {
+        return response;
       }
-    } finally {
-      release?.();
+      at = this.url(new URL(location, at).href);
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && currentMethod === 'POST')
+      ) {
+        currentMethod = 'GET';
+        body = undefined;
+      }
     }
   }
 
@@ -556,8 +605,8 @@ export class GithubClient {
     let bytes: Uint8Array;
     const given = options.signal;
     // Given up on when the whole answer takes too long, or, for a request with no wait of its own,
-    // when the answer hasn't begun in time: an answer lost either way, so the request's turn in
-    // the queue ends, and a write that timed out may still have been done.
+    // when the answer hasn't begun in time: an answer lost either way, so the request's place
+    // in the queue is free, and a write that timed out may still have been done.
     const late = new AbortController();
     let lateWhy: string | undefined;
     const limit = (ms: number, what: string) =>
@@ -579,7 +628,7 @@ export class GithubClient {
       signal: given ? AbortSignal.any([late.signal, given]) : late.signal,
       uploadProgress: options.uploadProgress,
       answerBegan: began,
-      once: method !== 'GET' && method !== 'HEAD' && (options.once ?? true),
+      once: isWrite(method, options),
     };
     try {
       response = await this.#fetch(url, init);
@@ -804,6 +853,67 @@ export class GithubClient {
       scopes: parseScopes(response.header('x-oauth-scopes')),
     };
   }
+}
+
+/** Whether a request is a write, as {@link SendOptions.once} says. */
+function isWrite(method: string, options: SendOptions): boolean {
+  return method !== 'GET' && method !== 'HEAD' && (options.once ?? true);
+}
+
+/**
+ * What a read of `url` asks GitHub and how it's answered, which every read that asks the same has
+ * too: nothing for a write, or a read sent as another token than the client's.
+ */
+function sameRead(method: string, url: string, options: SendOptions): string | undefined {
+  const { token, body, accept, condition, answers, timeoutMs, followRedirects } = options;
+  if (isWrite(method, options) || token !== undefined || body instanceof Uint8Array) {
+    return undefined;
+  }
+  return JSON.stringify([
+    method,
+    url,
+    body,
+    accept,
+    condition,
+    answers,
+    timeoutMs,
+    followRedirects,
+  ]);
+}
+
+/** A request under way, and whoever waits on its answer: it's cancelled once they've all given up. */
+class Asked<T> {
+  /** What it's sent with: GitHub refusing it says nothing of a newer one. */
+  readonly token: Token | undefined;
+  readonly #answer: Promise<T>;
+  readonly #cancel = new AbortController();
+  #waiting = 0;
+
+  constructor(token: Token | undefined, request: (signal: AbortSignal) => Promise<T>) {
+    this.token = token;
+    this.#answer = request(this.#cancel.signal);
+  }
+
+  /** Whether someone waits on it still, so it goes on. */
+  isWanted(): boolean {
+    return this.#waiting > 0;
+  }
+
+  /** What it answers, or the reason `signal` gives once it gives up first. */
+  async answer(signal: AbortSignal | undefined): Promise<T> {
+    this.#waiting += 1;
+    try {
+      return await untilGivenUp(this.#answer, signal);
+    } finally {
+      this.#waiting -= 1;
+      if (this.#waiting === 0) this.#cancel.abort(signal?.reason);
+    }
+  }
+}
+
+/** A signal that gives up once either does. */
+function eitherOf(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSignal | undefined {
+  return a && b ? AbortSignal.any([a, b]) : (a ?? b);
 }
 
 /** Whether `value` can be a header's value: no line breaks, no NUL, and nothing past Latin-1. */

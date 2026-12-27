@@ -11,13 +11,13 @@ import {
   STACK_LAYERS,
   Token,
   type Cached,
-  type GoAside,
   type ListSchedule,
   type OpenPullRequestList,
   type OverviewRefNumbers,
   type PollStatus,
   type PushHistory,
   type ReadKind,
+  type ReadPriorityNow,
   type RepoRef,
   type StackLayerList,
   type TrunkRuleList,
@@ -68,13 +68,13 @@ class FakePoller implements FinderPoller {
   readonly overviewRequests: ((
     client: GithubClient,
     known: OverviewRefNumbers | undefined,
-    aside: GoAside,
   ) => Promise<unknown>)[] = [];
+  /** The priority of each read of a stack's record, in the same order as `recordsAsked`. */
+  readonly recordFirsts: ReadPriorityNow[] = [];
   /** How each read of a stack's record asks GitHub, in the same order as `recordsAsked`. */
   readonly recordRequests: ((
     client: GithubClient,
     known: StackRecord | undefined,
-    aside: GoAside,
   ) => Promise<unknown>)[] = [];
   /** Each read of layers asked for: the pull request it's for, and the layers' node IDs. */
   readonly asked: [string, string[]][] = [];
@@ -110,13 +110,15 @@ class FakePoller implements FinderPoller {
   readCached<T>(
     pull: PullRef,
     kind: ReadKind<T>,
-    request: (client: GithubClient, known: T | undefined, aside: GoAside) => Promise<T>,
+    request: (client: GithubClient, known: T | undefined) => Promise<T>,
+    first: ReadPriorityNow = 'next',
   ): Promise<Cached<T> | undefined> {
     if (kind.name === STACK_RECORD.name) {
       this.recordsAsked.push(pull.toString());
+      this.recordFirsts.push(first);
       this.recordRequests.push(
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the kind asked for is this.
-        request as (client: GithubClient, known: unknown, aside: GoAside) => Promise<T>,
+        request as (client: GithubClient, known: unknown) => Promise<T>,
       );
       return Promise.resolve(this.cachedRead(pull, kind));
     }
@@ -124,7 +126,7 @@ class FakePoller implements FinderPoller {
     this.overviewsAsked.push(pull.toString());
     this.overviewRequests.push(
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the kind asked for is this.
-      request as (client: GithubClient, known: unknown, aside: GoAside) => Promise<T>,
+      request as (client: GithubClient, known: unknown) => Promise<T>,
     );
     return Promise.resolve(this.cachedRead(pull, kind));
   }
@@ -371,7 +373,7 @@ describe('the stacks tabs show', () => {
       },
       token: new Token('gho_FAKE'),
     });
-    expect(await poller.overviewRequests.at(-1)?.(client, undefined, () => {})).toEqual({
+    expect(await poller.overviewRequests.at(-1)?.(client, undefined)).toEqual({
       numbers: [3],
       etag: 'W/"refs"',
     });
@@ -1245,18 +1247,30 @@ describe('what GitHub keeps of a stack', () => {
     expect(poller.afresh).toEqual(['rozed-dev/e2e#7', 'rozed-dev/e2e#7']);
   });
 
-  it('is searched for in the background, so the polls that are due go between its pages', async () => {
+  it('is searched for in the background once its first request is answered', async () => {
     const poller = new FakePoller();
     const { finder } = started(poller);
     finder.follow([tab(331, { state: 'merged', onScreen: true })]);
     await settle();
+    const first = poller.recordFirsts.at(-1);
+    const priorities: (string | undefined)[] = [];
+    const replay = replayFetch('landed_chains');
     const client = new GithubClient({
-      fetch: replayFetch('landed_chains'),
+      fetch: (input, init) => {
+        priorities.push(typeof first === 'function' ? first() : first);
+        return replay(input, init);
+      },
       token: new Token('gho_FAKE'),
     });
-    const rests: unknown[] = [];
-    await poller.recordRequests.at(-1)?.(client, undefined, (rest) => rests.push(rest));
-    expect(new Set(rests)).toEqual(new Set(['background']));
+    const read = () => poller.recordRequests.at(-1)?.(client, undefined);
+    await read();
+    expect(priorities[0]).toBe('next');
+    expect(priorities.length).toBeGreaterThan(1);
+    expect(new Set(priorities.slice(1))).toEqual(new Set(['background']));
+    // Read again, its first request is waited on as before.
+    const before = priorities.length;
+    await read();
+    expect(priorities[before]).toBe('next');
   });
 
   it('goes on being read for the other views of its pull request as one closes', async () => {

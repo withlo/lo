@@ -82,6 +82,26 @@ export interface ReplayGithubOptions {
   readonly fetch?: typeof globalThis.fetch;
   /** An account's own `fetch`, by login, where it isn't {@link fetch}. */
   readonly fetches?: Readonly<Record<string, typeof globalThis.fetch>>;
+  /** What each read outside its polls that an account's poller makes waits for, and fails as. */
+  readonly beforeRead?: () => Promise<void>;
+}
+
+/**
+ * The cassette's replay, which holds what GitHub answers about a pull request it doesn't have over
+ * REST alone, with what it answers over GraphQL.
+ */
+function replaying(cassette: string): typeof globalThis.fetch {
+  const replay = replayFetch(cassette);
+  return (input, init) => {
+    if (typeof init?.body !== 'string' || !/"number":9999\b/.test(init.body)) {
+      return replay(input, init);
+    }
+    const message = 'Could not resolve to a PullRequest with the number of 9999.';
+    const error = { type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message };
+    return Promise.resolve(
+      Response.json({ data: { repository: { pullRequest: null } }, errors: [error] }),
+    );
+  };
 }
 
 /**
@@ -90,7 +110,7 @@ export interface ReplayGithubOptions {
  * GitHub, as `Accounts` asks it, and owners' choices are remembered in `remembered`.
  */
 export function replayGithub(cassette: string, options: ReplayGithubOptions = {}) {
-  const fetch = options.fetch ?? replayFetch(cassette);
+  const fetch = options.fetch ?? replaying(cassette);
   const logins = [...(options.logins ?? ['rozed-bot'])];
   const cache = options.cache ?? new MemoryPollCache();
   const remembered = new Map<string, string>();
@@ -138,6 +158,13 @@ export function replayGithub(cassette: string, options: ReplayGithubOptions = {}
                 stop();
               };
             };
+          }
+          if (property === 'readOnce') {
+            const readOnce: Poller['readOnce'] = async (...read) => {
+              await options.beforeRead?.();
+              return target.readOnce(...read);
+            };
+            return readOnce;
           }
           const value: unknown = Reflect.get(target, property, target);
           return typeof value === 'function' ? value.bind(target) : value;

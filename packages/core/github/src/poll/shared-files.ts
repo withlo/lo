@@ -4,7 +4,7 @@
 import type { RequestGate } from '../client.ts';
 import type { PullFiles, ReadFiles } from '../files.ts';
 import type { PullRef } from '../refs.ts';
-import type { ReadPriority, ReadPriorityNow, RequestQueue } from './queue.ts';
+import { priorityNow, soonest, type ReadPriorityNow, type RequestQueue } from './queue.ts';
 
 /** How long a pull request's files are kept once read, for another feature that asks for them. */
 export const PULL_FILES_KEPT_FOR = 30_000;
@@ -15,9 +15,8 @@ export interface FilesAsker {
   readonly wanted: () => boolean;
   /**
    * How soon they want the files now: the pages go in the queue as the soonest of those who still
-   * want them says, ahead of the reads someone waits on while one wants them `foreground`, as the
-   * diff on screen does, or right after those, ahead of polls, while one wants them `next`, as the
-   * Files panel beside another view does.
+   * want them says, as the diff on screen does (`foreground`), or the Files panel beside another
+   * view (`next`).
    */
   readonly priority?: ReadPriorityNow | undefined;
 }
@@ -43,14 +42,12 @@ export type FilesRead = (pull: PullRef, limits: ReadFiles, gate: RequestGate) =>
 export class SharedPullFiles {
   readonly #read: FilesRead;
   readonly #queue: RequestQueue | undefined;
-  readonly #over: (() => void) | undefined;
   readonly #reads = new Map<string, Shared>();
 
-  /** Reads with `read`, each page in its turn in `queue`, calling `over` as each read ends. */
-  constructor(read: FilesRead, queue?: RequestQueue, over?: () => void) {
+  /** Reads with `read`, each page in its turn in `queue`. */
+  constructor(read: FilesRead, queue?: RequestQueue) {
     this.#read = read;
     this.#queue = queue;
-    this.#over = over;
   }
 
   /** `pull`'s files at `head`, within `limits`, for `asker`. */
@@ -64,17 +61,11 @@ export class SharedPullFiles {
     const askers = new Set([asker]);
     const wanting = () => [...askers].filter((each) => each.wanted());
     // As soon as the soonest of those who still want them wants them.
-    const priority = (): ReadPriority => {
-      const wanted = new Set(
-        wanting().map((each) =>
-          each.priority === undefined ? 'background' : priorityNow(each.priority),
-        ),
-      );
-      return wanted.has('foreground') ? 'foreground' : wanted.has('next') ? 'next' : 'background';
-    };
-    const turn = this.#queue?.gate(priority);
-    const gate: RequestGate = async () => {
-      const release = turn ? await turn() : () => {};
+    const turn = this.#queue?.gate(() =>
+      soonest(wanting().map((each) => priorityNow(each.priority ?? 'background'))),
+    );
+    const gate: RequestGate = async (graphql) => {
+      const release = turn ? await turn(graphql) : () => {};
       if (wanting().length === 0) {
         release();
         throw new FilesUnwanted(pull);
@@ -82,50 +73,13 @@ export class SharedPullFiles {
       return release;
     };
     const files = this.#read(pull, limits, gate);
-    const entry: Shared = { files, askers, priority, reading: true };
+    const entry: Shared = { files, askers };
     this.#reads.set(key, entry);
     const forget = () => {
       if (this.#reads.get(key) === entry) this.#reads.delete(key);
     };
-    // Once it's over, the reads that gave way to it may go.
-    const over = () => {
-      entry.reading = false;
-      this.#queue?.recheck();
-      this.#over?.();
-    };
-    files.then(
-      () => {
-        over();
-        setTimeout(forget, PULL_FILES_KEPT_FOR);
-      },
-      () => {
-        over();
-        forget();
-      },
-    );
+    files.then(() => setTimeout(forget, PULL_FILES_KEPT_FOR), forget);
     return files;
-  }
-
-  /**
-   * Whether a read is under way that someone waits on, which frees the queue between its pages:
-   * the queue's background reads give way to it ({@link RequestQueue.giveWayWhile}).
-   */
-  leads(): boolean {
-    for (const shared of this.#reads.values()) {
-      if (shared.reading && shared.priority() === 'foreground') return true;
-    }
-    return false;
-  }
-
-  /**
-   * Whether a read is under way that someone wants soon, `foreground` or `next`: polls, which hold
-   * the queue for many requests, wait for it rather than start between its pages.
-   */
-  wanted(): boolean {
-    for (const shared of this.#reads.values()) {
-      if (shared.reading && shared.priority() !== 'background') return true;
-    }
-    return false;
   }
 }
 
@@ -133,12 +87,4 @@ export class SharedPullFiles {
 interface Shared {
   readonly files: Promise<PullFiles>;
   readonly askers: Set<FilesAsker>;
-  /** Its priority in the queue now. */
-  readonly priority: () => ReadPriority;
-  /** Whether it's under way. */
-  reading: boolean;
-}
-
-function priorityNow(priority: ReadPriorityNow): ReadPriority {
-  return typeof priority === 'function' ? priority() : priority;
 }

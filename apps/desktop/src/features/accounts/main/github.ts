@@ -163,14 +163,13 @@ export class Github implements GithubAccess {
   async accountForRepo(repo: RepoRef): Promise<RepoAccount> {
     const accounts = await this.#loaded;
     return accounts.accountForRepo(repo, (login) =>
-      this.#pollers.get(login.toLowerCase())?.queue.gate(),
+      this.#pollers.get(login.toLowerCase())?.gate('foreground'),
     );
   }
 
   async repoAs(login: string, repo: RepoRef): Promise<RepoRef> {
     const accounts = await this.#loaded;
-    const queue = this.#pollers.get(login.toLowerCase())?.queue;
-    return accounts.repoAs(login, repo, queue?.gate('foreground'));
+    return accounts.repoAs(login, repo, this.#pollers.get(login.toLowerCase())?.gate('foreground'));
   }
 
   async ghToken(login: string): Promise<Token | undefined> {

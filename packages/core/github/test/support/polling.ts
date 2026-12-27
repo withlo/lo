@@ -338,9 +338,9 @@ export class Polling {
     return watched;
   }
 
-  /** The requests sent since the last call. */
+  /** The requests sent since the last call, as {@link log} orders them. */
   requests(): Logged[] {
-    return this.http.log.splice(0);
+    return log(...this.http.log.splice(0));
   }
 
   /** The events sent since the last call, briefly. */
@@ -386,9 +386,12 @@ export function outcome<T>(promise: Promise<T>): Promise<Outcome<T>> {
   );
 }
 
-/** `entries`, as the requests log holds them. */
+/**
+ * `entries` by the second they were sent in, and by name in each: several go at once, so which of
+ * them went first says nothing.
+ */
 export function log(...entries: Logged[]): Logged[] {
-  return entries;
+  return entries.toSorted(([a, one], [b, other]) => a - b || (one < other ? -1 : 1));
 }
 
 /**
@@ -596,10 +599,14 @@ export function idOf(answered: unknown): unknown {
     : undefined;
 }
 
-/** Fails unless each request was sent after the one before it finished, when each takes a second. */
-export function oneAtATime(requests: readonly Logged[]): boolean {
-  return requests.every((request, index) => {
-    const before = requests[index - 1];
-    return before === undefined || request[0] > before[0];
-  });
+/**
+ * Takes `places` of the places reads have in `poller`'s queue, as requests someone at the screen
+ * waits on do, until the function it resolves with is called.
+ */
+export async function hold(poller: Poller, places: number): Promise<() => void> {
+  const taking = Array.from({ length: places }, () => poller.gate('foreground')(false));
+  const held = await Promise.all(taking);
+  return () => {
+    for (const done of held) done();
+  };
 }

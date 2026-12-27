@@ -21,7 +21,7 @@ const LIMITS: ReadFiles = { maxPages: 3, keepRequests: 0 };
 function pagesRead(pages: number, log: string[]) {
   return async (_pull: PullRef, _limits: ReadFiles, gate: RequestGate): Promise<PullFiles> => {
     for (let page = 1; page <= pages; page++) {
-      const release = await gate();
+      const release = await gate(false);
       try {
         log.push(`files ${page}`);
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -74,21 +74,24 @@ test('a pull requests files go ahead of background reads while someone who wants
   const log: string[] = [];
   const queue = new RequestQueue(0);
   const shared = new SharedPullFiles(pagesRead(2, log), queue);
-  queue.giveWayWhile(() => shared.leads());
-  const background = (name: string) =>
-    queue.read(async () => {
-      log.push(name);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    });
-  void background('a');
-  void background('b');
+  const background = async (name: string) => {
+    const done = await queue.gate('background')(false);
+    log.push(name);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    done();
+  };
+  for (const name of ['a', 'b', 'c']) void background(name);
   let onScreen = false;
   void shared.read(PULL, 'abc', LIMITS, {
     wanted: () => true,
     priority: () => (onScreen ? 'foreground' : 'background'),
   });
-  // Its tab comes on screen while the first read runs.
+  await vi.advanceTimersByTimeAsync(200);
+  expect(log).toEqual(['a']);
+  // Its tab comes on screen, which the next request to come or go finds.
   onScreen = true;
   await vi.advanceTimersByTimeAsync(1000);
-  expect(log).toEqual(['a', 'files 1', 'files 2', 'b']);
+  expect(log.toSorted()).toEqual(['a', 'b', 'c', 'files 1', 'files 2']);
+  // Both pages go while the second is read, and neither waits for the third.
+  expect(log.at(-1)).toBe('c');
 });

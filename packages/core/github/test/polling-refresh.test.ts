@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
   at,
+  hold,
   log,
   LOGIN,
   Polling,
@@ -14,6 +15,7 @@ import {
   repoAnswers,
   useFakeClock,
   type Delay,
+  type Logged,
 } from './support/polling.ts';
 import { GithubError } from '../src/errors.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
@@ -94,27 +96,25 @@ test('a refresh polls the open pull request at once, with its details and reads,
   expect(t.requests()).toEqual(log([25, 'GET /pulls/1 (since)'], [25, 'PullRequestCheck']));
 });
 
-test('a refresh runs the reads of what’s on screen first, in the order it’s given, then the rest by name', async () => {
+test('a refresh runs the reads of what’s on screen before the rest', async () => {
   const { t } = await opened();
-  const order: string[] = [];
+  const ran: string[] = [];
   const read = (name: string) =>
     t.poller.readCached(pr(1), { name, watched: PUSH_HISTORY_WATCHED }, () => {
-      order.push(name);
+      ran.push(name);
       return Promise.resolve(1);
     });
-  void read('Alpha');
-  void read('Zulu');
+  for (const name of ['Alpha', 'Beta', 'Zulu']) void read(name);
   await t.run();
-  expect(order).toEqual(['Alpha', 'Zulu']);
-  order.length = 0;
-  const refresh = t.poller.refresh(pr(1), { first: ['Zulu', 'Counted'] });
+  ran.length = 0;
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  const refresh = t.poller.refresh(pr(1), { first: ['Zulu', 'Beta'] });
   await t.run();
-  await refresh;
-  expect(order).toEqual(['Zulu', 'Alpha']);
-  // The next is in the order of their names again.
-  order.length = 0;
-  await t.finish(t.poller.refresh(pr(1)));
-  expect(order).toEqual(['Alpha', 'Zulu']);
+  expect(ran.toSorted()).toEqual(['Beta', 'Zulu']);
+  release();
+  await t.finish(refresh);
+  expect(ran.at(-1)).toBe('Alpha');
 });
 
 test('a refresh reads the repository’s open pull requests too once its reads are in, when asked', async () => {
@@ -142,9 +142,11 @@ test('a refresh asked for during a poll polls again once that one is done', asyn
   const state = settling(t.poller.refresh(pr(1)));
   await t.runUntil(25);
   expect(state.done).toBe(false);
-  expect(t.requests()).toEqual(log([24, 'GET /pulls/1 (since)'], [24, 'PullRequestCheck']));
+  expect(t.requests()).toEqual(
+    log([24, 'GET /pulls/1 (since)'], [24, 'PullRequestCheck'], [24, 'PullRequest']),
+  );
   await t.runUntil(27);
-  expect(t.requests()).toEqual(log([26, 'PullRequest']));
+  expect(t.requests()).toEqual([]);
   expect(runs.count).toBe(2);
   expect(state.done).toBe(true);
 });
@@ -158,18 +160,23 @@ test('a refresh settles once a read that fails has been tried', async () => {
   expect(state.done).toBe(true);
 });
 
+/** The open pull request's poll, tried at `secs`. */
+function triedAt(secs: number): Logged[] {
+  return log([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
+}
+
 test('a refresh tries at once while GitHub is out of reach, and settles as that fails', async () => {
   const { t, runs } = await opened();
   t.http.offline = true;
   await t.runUntil(20);
-  expect(t.requests()).toEqual(log([20, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(20));
   expect(t.status().offline).toBeDefined();
   // The backoff is still to run.
   await t.runUntil(21);
   expect(t.requests()).toEqual([]);
   const state = settling(t.poller.refresh(pr(1)));
   await t.run();
-  expect(t.requests()).toEqual(log([21, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(21));
   // The reads wait out the backoff.
   expect(runs.count).toBe(1);
   expect(state.done).toBe(true);
@@ -179,7 +186,7 @@ test('a refresh that fails while GitHub is out of reach doesn’t put Lo’s own
   const { t } = await opened();
   t.http.offline = true;
   await t.runUntil(20);
-  expect(t.requests()).toEqual(log([20, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(20));
   const retryAt = t.status().offline?.retryAt;
   for (const second of [21, 22, 23, 24]) {
     await t.runUntil(second);
@@ -187,20 +194,13 @@ test('a refresh that fails while GitHub is out of reach doesn’t put Lo’s own
     await t.run();
     expect(state.done).toBe(true);
   }
-  expect(t.requests()).toEqual(
-    log(
-      [21, 'GET /pulls/1 (since)'],
-      [22, 'GET /pulls/1 (since)'],
-      [23, 'GET /pulls/1 (since)'],
-      [24, 'GET /pulls/1 (since)'],
-    ),
-  );
+  expect(t.requests()).toEqual([21, 22, 23, 24].flatMap(triedAt));
   expect(t.status().offline?.retryAt).toBe(retryAt);
   // Lo's own next try is still 20 s after the first failure.
   await t.runUntil(39);
   expect(t.requests()).toEqual([]);
   await t.runUntil(40);
-  expect(t.requests()).toEqual(log([40, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(40));
 });
 
 test('a refresh asked for while a read loads from the cache runs it once that’s loaded', async () => {

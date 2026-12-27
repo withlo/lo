@@ -280,6 +280,50 @@ test('a secondary limit waits as long as github asks then backs off', async () =
   );
 });
 
+test('requests refused together are one refusal, then go one at a time, what the screen shows first', async () => {
+  const r = recorded();
+  const refused = answer(
+    at(r, 0),
+    403,
+    [['retry-after', '60']],
+    '{"message":"You have exceeded a secondary rate limit."}',
+  ).response;
+  const check = { ...at(r, 1), response: refused };
+  const interactions = [{ ...at(r, 0), response: refused }, check, ...recorded()];
+  const t = await Polling.start('secondary_together', interactions, { delay: 1000 });
+  void t.poller.watch(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(60);
+  // The poll of #1 was refused twice, and #2's, under way too, wasn't.
+  const together = [
+    [0, 'GET /pulls/1'],
+    [0, 'GET /pulls/2'],
+    [0, 'PullRequestCheck'],
+  ] as const;
+  expect(t.requests()).toEqual(together);
+  expect(t.status().rateLimit).toEqual({
+    kind: 'paused',
+    until: wall(61),
+    reason: { kind: 'secondary' },
+  });
+  await t.runUntil(80);
+  expect(t.requests()).toEqual([
+    [61, 'GET /pulls/1'],
+    [62, 'PullRequestCheck'],
+    [63, 'GET /pulls?state=open&per_page=100'],
+    [64, 'PullRequest'],
+    [65, 'OpenPullRequests'],
+    [66, 'TrunkRules'],
+  ]);
+  // Ten minutes after the pause, several go at once again.
+  await t.runUntil(700);
+  t.requests();
+  void t.poller.setOpen(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  expect(t.requests().length).toBeGreaterThan(1);
+});
+
 test('a secondary limits wait is timed from the refusal whatever the wall clock says', async () => {
   const r = recorded();
   const message = '{"message":"You have exceeded a secondary rate limit."}';
@@ -417,13 +461,11 @@ test('offline it backs off and answers from the cache with its age', async () =>
   await t.runUntil(900);
   expect(t.requests()).toEqual(
     log(
-      [0, 'GET /pulls/1'],
-      [20, 'GET /pulls/1'],
-      [60, 'GET /pulls/1'],
-      [140, 'GET /pulls/1'],
-      [300, 'GET /pulls/1'],
-      [600, 'GET /pulls/1'],
-      [900, 'GET /pulls/1'],
+      [0, 'GET /pulls?state=open&per_page=100'],
+      ...[0, 20, 60, 140, 300, 600, 900].flatMap((secs): Logged[] => [
+        [secs, 'GET /pulls/1'],
+        [secs, 'PullRequestCheck'],
+      ]),
     ),
   );
   expect(t.status().offline?.retryAt).toBe(wall(1200));
@@ -444,6 +486,20 @@ test('offline it backs off and answers from the cache with its age', async () =>
   expect(t.status()).toEqual(QUIET);
   const current = t.poller.pullRequest(pr(1));
   expect([current?.fetchedAt, current?.offlineAge]).toEqual([wall(1200), undefined]);
+});
+
+test('requests under way together as the network goes are one failure, and then one poll tries', async () => {
+  const t = await Polling.start('offline_together', recorded(), { delay: 1000 });
+  for (const number of [2, 3, 4]) void t.poller.watch(pr(number));
+  void t.poller.setOpen(pr(1));
+  t.http.offline = true;
+  await t.runUntil(5);
+  // All of them failed: the first wait, not one doubled by each.
+  expect(t.requests().length).toBeGreaterThan(1);
+  expect(t.status().offline?.retryAt).toBe(wall(21));
+  await t.runUntil(22);
+  expect(t.requests()).toEqual(log([21, 'GET /pulls/1'], [21, 'PullRequestCheck']));
+  expect(t.status().offline?.retryAt).toBe(wall(62));
 });
 
 test('a request GitHub never answers backs off as no answer in time, not as no connection', async () => {
@@ -520,8 +576,8 @@ test('opening a pr while offline tries at once', async () => {
 });
 
 /**
- * A read someone on screen waits on goes ahead of what's due, but never of a poll that's tried at
- * once, as coming back to the foreground forces one, whatever the backoff: it waits for that poll.
+ * Coming back to the foreground tries the open pull request at once, whatever the backoff, which a
+ * read someone on screen waits on waits out: it goes once that answers.
  */
 test('coming back to the foreground while offline tries at once, a read waited on or not', async () => {
   const t = await Polling.start('offline_waited', recorded());
@@ -555,6 +611,11 @@ test('coming back to the foreground while offline tries at once, a read waited o
   expect(runs).toBe(1);
 });
 
+/** The open pull request's poll, #1's, tried at `secs`. */
+function triedAt(secs: number): Logged[] {
+  return log([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
+}
+
 /**
  * #1 open, polled at 0 s, then out of reach from 10 s: the poll at 20 s fails, and Lo's own next
  * try is at 40 s.
@@ -586,16 +647,18 @@ test('switching tabs while offline tries each at once, and doesn’t put Lo’s 
   expect(t.requests()).toEqual(
     log(
       [22, 'GET /pulls/2'],
-      [24, 'GET /pulls/1 (since)'],
+      [22, 'PullRequestCheck'],
+      ...triedAt(24),
       [26, 'GET /pulls/2'],
-      [28, 'GET /pulls/1 (since)'],
+      [26, 'PullRequestCheck'],
+      ...triedAt(28),
     ),
   );
   expect(t.status().offline?.retryAt).toBe(wall(40));
   await t.runUntil(39);
   expect(t.requests()).toEqual([]);
   await t.runUntil(40);
-  expect(t.requests()).toEqual(log([40, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(40));
 });
 
 test('coming back on screen while offline tries at once, and doesn’t put Lo’s own next try off', async () => {
@@ -606,19 +669,12 @@ test('coming back on screen while offline tries at once, and doesn’t put Lo’
     t.poller.setPresence('front');
     await t.run();
   }
-  expect(t.requests()).toEqual(
-    log(
-      [22, 'GET /pulls/1 (since)'],
-      [24, 'GET /pulls/1 (since)'],
-      [26, 'GET /pulls/1 (since)'],
-      [28, 'GET /pulls/1 (since)'],
-    ),
-  );
+  expect(t.requests()).toEqual([22, 24, 26, 28].flatMap(triedAt));
   expect(t.status().offline?.retryAt).toBe(wall(40));
   await t.runUntil(39);
   expect(t.requests()).toEqual([]);
   await t.runUntil(40);
-  expect(t.requests()).toEqual(log([40, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(40));
 });
 
 test('coming back on screen once Lo’s own next try is due is that try, and nothing more goes', async () => {
@@ -630,12 +686,12 @@ test('coming back on screen once Lo’s own next try is due is that try, and not
   t.poller.setPresence('front');
   await t.run();
   // It's the try that was due: it counts, the next waits twice as long, and none follows at once.
-  expect(t.requests()).toEqual(log([100, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(100));
   expect(t.status().offline?.retryAt).toBe(wall(140));
   await t.runUntil(139);
   expect(t.requests()).toEqual([]);
   await t.runUntil(140);
-  expect(t.requests()).toEqual(log([140, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(140));
 });
 
 const BAD_CREDENTIALS =

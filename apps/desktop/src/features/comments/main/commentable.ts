@@ -133,8 +133,11 @@ export class CommentableReads {
     let listing = this.#listed.get(key);
     if (!listing) {
       listing = poller
-        .readOnce((client) =>
-          readPullFiles(client, pull, { maxPages: MAX_PAGES, keepRequests: KEEP_REQUESTS }),
+        .readOnce(
+          (client) =>
+            readPullFiles(client, pull, { maxPages: MAX_PAGES, keepRequests: KEEP_REQUESTS }),
+          undefined,
+          'next',
         )
         .then((read) => {
           // GitHub listed them at another head: a push since.

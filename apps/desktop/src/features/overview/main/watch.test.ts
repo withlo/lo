@@ -5,7 +5,7 @@
 // shown at once the next time, offline too.
 
 import { ARTIFACT_READ, LIMITS, SIZE_ONLY } from '@lo/artifact';
-import { GithubClient, RequestQueue, Token, type ReadPriority } from '@lo/github';
+import { GithubClient, Token, type ReadPriority } from '@lo/github';
 import { cassette, Replay, replayFetch } from '@lo/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -329,7 +329,7 @@ describe('watching', () => {
     other.tab.close();
   });
 
-  it('reads what a tab opening waits for in one turn, ahead of background reads; its polls behind them', async () => {
+  it('reads what a tab waits for ahead of the rest, and its polls with the rest of what’s on screen', async () => {
     const github = new FakeGithub();
     const made = overview('order', {
       'artifact.md': artifactText(5, '## tl;dr\n\n:::figure figures/a.svg\nA figure.\n:::\n'),
@@ -338,100 +338,69 @@ describe('watching', () => {
       'figures/c.svg': '<svg viewBox="0 0 3 3"/>',
     });
     github.push('rozed-dev/e2e', 5, made);
-    // The account's queue, and each turn in it: its priority and what it asked GitHub.
-    const queue = new RequestQueue(0);
-    const turns: string[] = [];
+    // Each request as it goes: its priority then and what it asks GitHub.
+    const went: string[] = [];
+    /** What each request waits for before it goes. */
+    let held = Promise.resolve();
     const db = database();
     const tab = new OverviewTab({
       id: 't1',
       reads: {
-        github: (_acting, request, priority) =>
-          queue.read(
-            async () => {
-              const before = github.asked.length;
-              try {
-                return await request(github.client);
-              } finally {
-                const asked = github.paths().slice(before);
-                const kinds = asked.map((path) => path.replace(/^[^/]+\/[^/]+\/(git\/)?/, ''));
-                const now = typeof priority === 'function' ? priority() : priority;
-                turns.push(`${now} ${kinds.map((kind) => kind.split('/')[0]).join(' ')}`);
-              }
-            },
-            undefined,
-            priority,
-          ),
+        github: async (_acting, request, priority) => {
+          await held;
+          const before = github.asked.length;
+          const answered = request(github.client);
+          const [path = ''] = github.paths().slice(before);
+          const kind = path.replace(/^[^/]+\/[^/]+\/(git\/)?/, '').split('/')[0];
+          went.push(`${typeof priority === 'function' ? priority() : priority} ${kind}`);
+          return answered;
+        },
         blobs: new Blobs(db),
         saved: new SavedRefs(db),
       },
       publish: () => {},
       log: () => {},
     });
-    /** A poll in the queue, held until let go. */
-    const poll = (name: string) => {
-      let letGo!: () => void;
-      const held = new Promise<void>((resolve) => (letGo = resolve));
-      void queue.read(async () => {
-        await held;
-        turns.push(name);
-      });
-      return letGo;
-    };
 
-    // The tab opens while a poll holds the queue, and another waits.
-    const first = poll('poll a');
-    poll('poll b')();
+    // The ref, the listing by the commit, the text, the figure it names first and the byline.
     tab.update(info(), true, true);
     await settle();
-    expect(turns).toEqual([]);
-    first();
-    await settle();
-    // The poll under way finishes first; then the ref, the listing by the commit, the text, the
-    // figure it names first and the byline in one turn, before the poll that waited.
-    expect(turns).toEqual([
-      'poll a',
-      'foreground matching-refs trees blobs blobs commits',
-      'poll b',
+    expect(went).toEqual([
+      'foreground matching-refs',
+      'foreground trees',
+      'foreground blobs',
+      'foreground blobs',
+      'foreground commits',
     ]);
     expect(github.paths()[3]).toBe(`rozed-dev/e2e/git/blobs/${idOf('<svg viewBox="0 0 1 1"/>')}`);
 
-    // The figures the window asks for on screen go ahead of polls waiting too.
-    const third = poll('poll c');
-    poll('poll d')();
-    const figure = tab.files(made.commit, ['figures/b.svg']);
-    await settle();
-    third();
-    await figure;
-    await settle();
-    expect(turns.slice(3)).toEqual(['poll c', 'foreground blobs', 'poll d']);
+    // The figures the window asks for on screen are waited on too.
+    went.length = 0;
+    await tab.files(made.commit, ['figures/b.svg']);
+    expect(went).toEqual(['foreground blobs']);
 
-    // The tab's own polls of the ref don't, nor do the figures of a tab that isn't on screen.
+    // The tab's own polls of the ref aren't, and those of a tab nobody sees go behind everything,
+    // as do its figures.
+    went.length = 0;
     await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
     await settle();
-    expect(turns.at(-1)).toBe('background matching-refs');
+    expect(went).toEqual(['next matching-refs']);
     tab.update(info(), false, true);
     await tab.files(made.commit, ['figures/c.svg']);
-    expect(turns.at(-1)).toBe('background blobs');
+    expect(went.at(-1)).toBe('background blobs');
 
-    // Shown while a poll holds the queue, hidden, and shown again: the read it waits for goes
-    // ahead of the polls waiting, and so does the read after it, which the poll first in line
-    // goes before, as it takes the queue between the two.
-    const fifth = poll('poll e');
+    // Hidden as its read waits to go, and shown again: the read goes as someone waits for it, and
+    // so does the one after it.
+    went.length = 0;
+    let letGo!: () => void;
+    held = new Promise<void>((resolve) => (letGo = resolve));
     tab.update(info(), true, true);
     await settle();
     tab.update(info(), false, true);
     tab.update(info(), true, true);
-    poll('poll f')();
-    poll('poll g')();
-    fifth();
+    letGo();
     await settle();
-    expect(turns.slice(-5)).toEqual([
-      'poll e',
-      'foreground matching-refs',
-      'poll f',
-      'foreground matching-refs',
-      'poll g',
-    ]);
+    expect(went).toEqual(['foreground matching-refs', 'foreground matching-refs']);
     tab.close();
   });
 
@@ -471,7 +440,7 @@ describe('watching', () => {
     tab.close();
   });
 
-  it('never waits, in the turn it holds, on a fetch queued behind that turn', async () => {
+  it('fetches a text it reads and the window asks for meanwhile once', async () => {
     // What was kept of the overview is on screen, but not its text, which the store let go of; a
     // newer push changed only its figure, so it has the same text.
     const text = artifactText(5);
@@ -489,12 +458,16 @@ describe('watching', () => {
     github.push('rozed-dev/e2e', 5, newer);
     const db = database();
     new SavedRefs(db).set({ repository: 'rozed-dev/e2e', number: 5 }, shown);
-    const queue = new RequestQueue(0);
+    const blob = `rozed-dev/e2e/git/blobs/${idOf(text)}`;
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
     const tab = new OverviewTab({
       id: 't1',
       reads: {
-        github: (_acting, request, priority) =>
-          queue.read(() => request(github.client), undefined, priority),
+        github: async (_acting, request) => {
+          await held;
+          return request(github.client);
+        },
         blobs: new Blobs(db),
         saved: new SavedRefs(db),
       },
@@ -502,23 +475,14 @@ describe('watching', () => {
       log: () => {},
     });
 
-    // A poll holds the queue as the tab is shown, which queues the ref's read; then the window
-    // asks for the kept overview's text, which queues its fetch behind that read.
-    let letGo!: () => void;
-    const held = new Promise<void>((resolve) => (letGo = resolve));
-    void queue.read(() => held);
     tab.update(info(), true, true);
     const read = tab.files(shown.id, ['artifact.md']);
     await settle();
     letGo();
     await settle();
-    // The ref's turn fetched the newer push's text itself, and the fetch behind it found it kept.
     expect(tab.state().newer?.id).toBe(newer.commit);
     await expect(read).resolves.toMatchObject([{ kind: 'file', size: text.length }]);
-    const blob = `rozed-dev/e2e/git/blobs/${idOf(text)}`;
     expect(github.paths().filter((path) => path === blob)).toHaveLength(1);
-    // The account's queue goes on.
-    await expect(queue.read(async () => 'next')).resolves.toBe('next');
     tab.close();
   });
 
@@ -1505,7 +1469,7 @@ describe('copies', () => {
     expect(reads).toEqual([{ priority: 'foreground', shown: true }]);
     await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
     await settle();
-    expect(reads.at(-1)).toEqual({ priority: 'background', shown: false });
+    expect(reads.at(-1)).toEqual({ priority: 'next', shown: false });
     tab.close();
   });
 
