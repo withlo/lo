@@ -666,7 +666,31 @@ const ATTACHMENT =
 const postImage = (view: string, address: string) =>
   `lo-image://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}`;
 
-/** Lo as rozed-bot, on a GitHub that answers for #80 and for the images `images_e2e` recorded. */
+/**
+ * SVG files a post's images may lead to, on GitHub's image host. Each says it's 20 by 10; the first
+ * would say otherwise if its script ran, and draw more if it loaded anything.
+ */
+const SVGS = {
+  hostile: `<script>document.documentElement.setAttribute('width', '40')</script>
+    <style>@import url(https://example.com/a.css); rect { fill: url(https://example.com/a.svg#a) }</style>
+    <rect width="20" height="10" onload="document.documentElement.remove()"/>
+    <image href="https://example.com/a.png" width="20" height="10"/>
+    <use href="https://example.com/a.svg#a"/>`,
+  html: '<foreignObject width="20" height="10"><p xmlns="http://www.w3.org/1999/xhtml">a</p></foreignObject>',
+  // Ten of ten of ten, eight times over: no window ever finishes drawing it.
+  endless: Array.from(
+    { length: 9 },
+    (_, at) =>
+      `<g id="g${at}">${at === 0 ? '<rect/>' : `<use href="#g${at - 1}"/>`.repeat(10)}</g>`,
+  ).join(''),
+  deep: `${'<g>'.repeat(5000)}${'</g>'.repeat(5000)}`,
+};
+const svgAt = (name: string) => `https://camo.githubusercontent.com/${name}`;
+
+/**
+ * Lo as rozed-bot, on a GitHub that answers for #80, for the images `images_e2e` recorded, and for
+ * {@link SVGS}.
+ */
 const onGithub = test.extend<{ github: ReplayServer }>({
   // Playwright reads a fixture's dependencies from its first parameter, which must be a pattern.
   // oxlint-disable-next-line no-empty-pattern
@@ -674,6 +698,13 @@ const onGithub = test.extend<{ github: ReplayServer }>({
     const interactions = ['app_e2e', 'images_e2e'].flatMap((name) =>
       cassette(name).interactions.map(({ interaction }) => interaction),
     );
+    for (const [name, inside] of Object.entries(SVGS)) {
+      const body_text = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">${inside}</svg>`;
+      interactions.push({
+        request: { method: 'GET', url: svgAt(name) },
+        response: { status: 200, headers: { 'content-type': 'image/svg+xml' }, body_text },
+      });
+    }
     const server = await serveReplay(new Replay('app_e2e with images_e2e', interactions));
     await use(server);
     await server.close();
@@ -745,6 +776,24 @@ onGithub(
       'github.com nobody',
       `github.com token ${TOKEN}`,
     ]);
+  },
+);
+
+onGithub(
+  'an SVG runs and loads nothing, and holds no HTML and no more than a window can draw',
+  async ({ page }) => {
+    const asked: string[] = [];
+    page.on('request', (request) => asked.push(request.url()));
+    const addresses = Object.keys(SVGS).map((name) => postImage('nobody', svgAt(name)));
+    expect(await loaded(page, addresses)).toEqual(['20x10', 'refused', 'refused', 'refused']);
+    await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      document.createElement('canvas').getContext('2d')?.drawImage(image, 0, 0);
+    }, addresses[0]!);
+    // Neither read nor drawn has it asked for anything, by its script, its styles or what it names.
+    expect(asked.filter((url) => !url.startsWith('lo-image://post/'))).toEqual([]);
   },
 );
 

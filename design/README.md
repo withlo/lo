@@ -1162,6 +1162,10 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
 
+**An image that can't be shown** leaves its words in its place, or `image-off` when it has none. In
+a link, as a badge is, they're part of that link; elsewhere, they're one to the image itself. It's
+tried again once the network is back.
+
 ## Overviews
 
 - The overview is a document: an outline on the left, the article at reading measure, wide blocks

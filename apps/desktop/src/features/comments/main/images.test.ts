@@ -53,6 +53,10 @@ function png(width = 2, height = 2): Uint8Array<ArrayBuffer> {
   return new Uint8Array(Buffer.concat([signature, length, chunk, check]));
 }
 
+/** `bytes`, a PNG's, as an address that holds it. */
+const dataOf = (bytes: Uint8Array) =>
+  `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+
 /** A GIF of one frame, `width` by `height`. */
 function gif(width = 3, height = 1): Uint8Array<ArrayBuffer> {
   const bytes = Buffer.alloc(25);
@@ -67,6 +71,9 @@ function gif(width = 3, height = 1): Uint8Array<ArrayBuffer> {
 
 const image = (bytes: Uint8Array<ArrayBuffer>, type = 'image/png') =>
   new Response(bytes, { headers: { 'content-type': type } });
+/** An SVG file of `inside`, as a host sends it. */
+const drawing = (inside: string) =>
+  image(new Uint8Array(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${inside}</svg>`)));
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location } });
 
@@ -181,7 +188,7 @@ describe('Images', () => {
       {
         url: 'https://avatars.githubusercontent.com/rozed-bot?s=56',
         authorization: null,
-        accept: 'image/png, image/jpeg, image/gif, image/webp',
+        accept: 'image/png, image/jpeg, image/gif, image/webp, image/svg+xml',
       },
     ]);
     expect(read).toEqual([]);
@@ -554,7 +561,6 @@ describe('Images', () => {
   });
 
   it.each([
-    ['an SVG', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
     ['a page', '<!doctype html><title>Sign in</title>'],
     ['a video', '\0\0\0\x18ftypmp42'],
     ['nothing', ''],
@@ -563,8 +569,28 @@ describe('Images', () => {
     expect(await refusal(loader.load(post(CAMO)))).toEqual({
       reason: 'unsafe',
       message:
-        'camo.githubusercontent.com served something other than a PNG, JPEG, GIF or WebP image',
+        'camo.githubusercontent.com served something other than a PNG, JPEG, GIF, WebP or SVG image',
     });
+  });
+
+  it('serves a post’s SVG that costs little to draw, and no avatar’s', async () => {
+    const { loader } = images((url) => {
+      if (url.endsWith('/html')) return drawing('<foreignObject><p>x</p></foreignObject>');
+      if (url.endsWith('/large')) return drawing(`<image href="${dataOf(png(16_385, 1))}"/>`);
+      return drawing(`<image href="${dataOf(png())}"/>`);
+    });
+    expect(await loader.load(post(`${CAMO}/badge`))).toMatchObject({
+      type: 'svg',
+      contentType: 'image/svg+xml',
+    });
+    const refused = async (asked: ImageAsked) => (await refusal(loader.load(asked))).message;
+    expect(await refused(post(`${CAMO}/html`))).toBe(
+      'camo.githubusercontent.com served an SVG that holds HTML',
+    );
+    expect(await refused(post(`${CAMO}/large`))).toContain(
+      'served an SVG that holds an image of 16385 by 1 pixels',
+    );
+    expect(await refused(avatar('octocat'))).toContain('something other than a PNG');
   });
 
   it('refuses an image whose header is damaged', async () => {
