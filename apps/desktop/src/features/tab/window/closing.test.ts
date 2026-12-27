@@ -53,6 +53,22 @@ it('waits for what any view of the tab has on its way, then closes that tab', as
   stop();
 });
 
+it('closes the next tab too, pressed again while the first one waits', async () => {
+  showTabs({ tabs: [stack, recent], active: 'a' });
+  let done!: () => void;
+  const stop = onClosing((view) =>
+    view === 'a:83' ? new Promise<void>((resolve) => (done = resolve)) : undefined,
+  );
+  const presses = [closeTab(), closeTab(), closeTab('a')];
+  await Promise.resolve();
+  expect(seen.close).not.toHaveBeenCalled();
+  done();
+  await Promise.all(presses);
+  // The one that waited, then whichever main shows by then.
+  expect(seen.close.mock.calls).toEqual([[{ id: 'a' }], [{}]]);
+  stop();
+});
+
 it('closes a tab whose comment couldn’t be handed over', async () => {
   showTabs({ tabs: [stack], active: 'a' });
   const stop = onClosing((view) => (view === 'a:83' ? Promise.reject(new Error('no')) : undefined));

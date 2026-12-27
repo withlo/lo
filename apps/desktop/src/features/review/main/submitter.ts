@@ -412,10 +412,14 @@ export class Submitter {
 
   /**
    * Keeps `text` as the summary on view `id`'s pull request of the account that wrote it, `as`, as
-   * typed: blank removes it.
+   * typed: blank removes it. Refused where another view has written it since this one closed: what's
+   * there is newer.
    */
   draft(id: string, as: string, text: string): void {
     const target = this.#wrote(id, as);
+    if (!this.#options.drafts.writesSummary(target.login, target.pull, id)) {
+      throw new IpcError('refused', 'It was written in another tab since.');
+    }
     const key = keyOf(target);
     // What's typed after it wasn't submitted says nothing more of it.
     if (this.#submitting.get(key) === 'notSubmitted') this.#settled(target, null, null);
@@ -449,6 +453,7 @@ export class Submitter {
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
     }
+    this.#options.drafts.writesSummary(login, pull, id);
     this.#options.drafts.saveSummary(login, pull, body);
     this.#settled(target, 'sending', null);
     try {

@@ -19,6 +19,9 @@ export function onClosing(leaving: Leaving): () => void {
   };
 }
 
+/** Each tab that closes once what's on its way from it has reached main, by its id. */
+const closing = new Map<string, Promise<void>>();
+
 /**
  * Closes tab `id`, or without one the tab on screen: as main has it, so two quick presses close two
  * tabs. At once, unless something of it is still on its way to main.
@@ -26,14 +29,24 @@ export function onClosing(leaving: Leaving): () => void {
 export async function closeTab(id?: string): Promise<void> {
   const { tabs, active } = tabsStore.getState();
   const tab = tabs.find((each) => each.id === (id ?? active));
+  const going = tab && closing.get(tab.id);
+  if (going) {
+    await going;
+    // Pressed again while the tab on screen waits to go: it's the next one's.
+    if (id === undefined) await main().close({});
+    return;
+  }
   const waits = (tab ? viewIds([tab]) : []).flatMap((view) =>
     [...listeners].flatMap((leaving) => leaving(view) ?? []),
   );
-  if (tab && waits.length > 0) {
-    await Promise.allSettled(waits);
-    // Another tab may be on screen by now.
-    await main().close({ id: tab.id });
+  if (!tab || waits.length === 0) {
+    await main().close(id === undefined ? {} : { id });
     return;
   }
-  await main().close(id === undefined ? {} : { id });
+  const goes = Promise.allSettled(waits)
+    // Another tab may be on screen by now.
+    .then(() => main().close({ id: tab.id }))
+    .finally(() => closing.delete(tab.id));
+  closing.set(tab.id, goes);
+  await goes;
 }

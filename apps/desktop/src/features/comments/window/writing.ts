@@ -524,6 +524,9 @@ export function couldntSaveOn(number: number): string {
   return `Couldn’t save the draft on #${number}`;
 }
 
+/** Why a comment sent as its tab closed didn't go. */
+export const CLOSED_FIRST = 'Its tab closed first.';
+
 /** What a note's button opens a draft's closed tab again with, and the draft in it. */
 export const OPEN_DRAFT = 'Open draft';
 

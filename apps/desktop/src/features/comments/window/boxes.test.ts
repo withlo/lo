@@ -65,6 +65,7 @@ import {
   keepBoxesOf,
   keptAway,
   keptCount,
+  knowPull,
   keptOpen,
   LAND_WAIT,
   landBoxes,
@@ -871,6 +872,7 @@ describe('a switch of the repo’s account', () => {
     vi.useFakeTimers();
     const place = { kind: 'conversation' } as const;
     const box = timelineBox(VIEW, place)!;
+    knowPull(tab());
     refusing(true);
     box.rewrite('Mine');
     switched();
@@ -1301,24 +1303,125 @@ describe('its tab closing', () => {
     expect(notices()).toEqual([]);
   });
 
-  test('says so where main couldn’t save one, and “Open draft” saves it before anything opens', async () => {
+  /** `VIEW`'s pull request opens in a tab again, as view `id`, main keeping `drafts` on it. */
+  function openedAgain(id: string, drafts: DraftRow[]): Box {
+    const last = VIEW;
+    VIEW = id;
+    said.pull = pull();
+    said.screen = id;
+    knowPull(tab());
+    takeDrafts({ id, login: 'rozed-bot', drafts });
+    VIEW = last;
+    return boxesSeen.findLast((box) => box.view === id)!;
+  }
+
+  test('says so where main couldn’t save one, and the text is in its box as the pull request opens again', async () => {
     const logged = vi.spyOn(console, 'error').mockReturnValue();
-    await opened();
+    const { drawn, box } = await opened();
+    box.saveNow();
     refusing(true);
+    drawn[0]!.on.change('Ship it, once the tests pass?');
     close();
     await vi.waitFor(() => expect(notice()?.title).toBe('Couldn’t save the draft on #94'));
     expect(notice()).toMatchObject({ tone: 'danger', action: { label: 'Open draft' } });
     answers['comments.openAgain'] = () => 'again';
-    // Still refused: it says so again, and nothing opens.
-    notice()!.action!.onClick();
-    await vi.waitFor(() => expect(saved()).toHaveLength(2));
-    await vi.waitFor(() => expect(notice()?.title).toBe('Couldn’t save the draft on #94'));
-    expect(asked('comments.openAgain')).toEqual([]);
-    refusing(false);
     notice()!.action!.onClick();
     await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
-    expect(saved()).toEqual(Array.from({ length: 3 }, () => ['rozed-bot', 'Ship it?']));
+    refusing(false);
+    // Main has it as it was before.
+    const again = openedAgain('again', [row(onLines(null, 5), 'Ship it?', { restored: true })]);
+    expect(again.composer?.text).toBe('Ship it, once the tests pass?');
+    // What's typed from here is what's saved: the closed box's text never comes over it.
+    again.composer!.replace(0, 7, 'Sent');
+    again.saveNow();
+    const all = saved();
+    expect(all.at(-1)).toEqual(['rozed-bot', 'Sent, once the tests pass?']);
     logged.mockRestore();
+  });
+
+  test('asks main again for what it couldn’t save, and takes back that it couldn’t once it has', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    vi.useFakeTimers();
+    await opened();
+    refusing(true);
+    close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notice()?.title).toBe('Couldn’t save the draft on #94');
+    refusing(false);
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toHaveLength(2);
+    expect(notices().map(({ title }) => title)).not.toContain('Couldn’t save the draft on #94');
+    await vi.advanceTimersByTimeAsync(SAVE_AGAIN);
+    expect(saved()).toHaveLength(2);
+    logged.mockRestore();
+  });
+
+  test('a file still uploading goes into the draft as it stands once the tab is open again, or nowhere once it’s discarded', async () => {
+    const uploads: ((outcome: UploadOutcome) => void)[] = [];
+    answers['comments.attachable'] = () => ({ kind: 'open', login: 'rozed-bot' });
+    answers['comments.cancelUpload'] = () => undefined;
+    answers['comments.upload'] = () =>
+      new Promise<UploadOutcome>((resolve) => void uploads.push(resolve));
+    const { drawn, box } = await opened();
+    const { composer } = drawn[0]!;
+    composer.replace(0, 0, 'Ship it?');
+    composer.insert = (text) => composer.replace(0, 0, `${text}\n`);
+    drawn[0]!.on.files?.([png()]);
+    await vi.waitFor(() => expect(uploads).toHaveLength(1));
+    const draft = box.state.text;
+    expect(draft).toMatch(/^!\[Uploading shot\.png…\]\(lo-upload:\w+\)\nShip it\?$/);
+    close();
+    // The diff went with its tab.
+    box.composer = undefined;
+    const again = openedAgain('again', [row(onLines(null, 5), draft, { restored: true })]);
+    again.composer!.replace(draft.indexOf('Ship'), draft.length, 'Written again.');
+    await send(again, 'review');
+    expect(asked('comments.send')).toEqual([]);
+    const before = saved().length;
+    uploads[0]!({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false });
+    await vi.waitFor(() =>
+      expect(again.composer?.text).toBe('![shot](https://example.com/a.png)\nWritten again.'),
+    );
+    again.saveNow();
+    expect(saved().slice(before)).toEqual([
+      ['rozed-bot', '![shot](https://example.com/a.png)\nWritten again.'],
+    ]);
+    act(again, 'discard');
+    expect(saved()).toHaveLength(before + 1);
+  });
+
+  test('says a comment sent that waited for its lines longer than its tab did wasn’t sent, with the way back', async () => {
+    vi.useFakeTimers();
+    const block = fakeBlock();
+    answers['comments.commentable'] = () => ({
+      kind: 'diff',
+      hunks: [{ old: 1, new: 1, kinds: ' '.repeat(20) }],
+    });
+    await onBlock(block.writing, { from: 5, to: 5 }, sameAtHead({ side: 'new', from: 5, to: 5 }));
+    const drawn = block.drawn.at(-1)!;
+    drawn.composer.move = () => true;
+    drawn.composer.replace(0, 0, 'Look here');
+    overview.cold = true;
+    overview.held = [];
+    void changingLines('lineBelow').run({ kind: 'lines', box: drawn.options!.name! });
+    void send(boxIn(drawn), 'review');
+    let left = false;
+    void leavingFrom(VIEW)!.then(() => (left = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(left).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(left).toBe(true);
+    close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notice()).toMatchObject({
+      title: 'Couldn’t send the comment on #94',
+      body: 'Its tab closed first.',
+      action: { label: 'Open draft' },
+    });
+    expect(notices().filter(({ title }) => title.startsWith('Saved'))).toEqual([]);
+    expect(saved().at(-1)).toEqual(['rozed-bot', 'Look here']);
+    overview.cold = false;
+    overview.held = undefined;
   });
 
   test('waits for a comment sent just before, which then goes', async () => {

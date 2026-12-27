@@ -11,14 +11,21 @@ import type { Composer } from '@lo/ui/code';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
-import { announce, refuse } from '../../../window/commands/notices.tsx';
+import { announce, notify, refuse } from '../../../window/commands/notices.tsx';
 import { savesIn } from '../../../window/saving.ts';
-import { type Attachable, endUploads, uploadsHold } from '../../comments/window/shared.ts';
+import {
+  type Attachable,
+  endUploads,
+  leaveUploads,
+  takeUploads,
+  uploadsHold,
+} from '../../comments/window/shared.ts';
 import { shipShowing } from '../../merge/window/shared.ts';
 import {
+  activeTab,
+  namedIn,
   pullOf,
   runOf,
-  activeTab,
   sendsOff,
   tabState,
   type PullTab,
@@ -52,7 +59,8 @@ export const UPLOADING = 'A file is still uploading';
 
 /**
  * A view's summary as a comment box files are attached to: it outlives the dialog, so a file still
- * uploading as the dialog closes takes its place in the summary kept.
+ * uploading as the dialog closes takes its place in the summary kept, as it does once the tab has
+ * closed, or in the summary of the pull request's next tab.
  */
 class SummaryBox implements Attachable {
   readonly id: string;
@@ -61,10 +69,13 @@ class SummaryBox implements Attachable {
   readonly login: string | undefined;
   /** The summary's editor, while the dialog shows it. */
   composer: Composer | undefined;
+  /** The pull request's number, for what's said once its tab has closed. */
+  readonly #number: number | undefined;
   #text = '';
 
   constructor(view: string) {
     this.view = view;
+    this.#number = namedIn(view)?.number;
     this.login = loginOf(view);
     this.id = `lo-summary-${view}`;
   }
@@ -78,11 +89,18 @@ class SummaryBox implements Attachable {
     this.#text = text;
   }
 
-  rewrite(text: string): void {
+  rewrite(text: string): Promise<boolean> | undefined {
     this.#text = text;
     const { dialog } = reviewStore.getState();
-    if (dialog?.view === this.view && summaries.get(this.view) === this) typed(text);
-    else save(this.view, this.login, text);
+    if (dialog?.view !== this.view || summaries.get(this.view) !== this) {
+      return save(this.view, this.login, text);
+    }
+    typed(text);
+    return undefined;
+  }
+
+  missed(title: string, why: string, details: string | undefined): void {
+    notify(this.#number === undefined ? title : `${title} on #${this.#number}`, why, { details });
   }
 }
 
@@ -176,7 +194,11 @@ function readDialog(view: string): void {
         state: read.submitting,
         submitted: null,
       });
-      changeDialog(view, { read, text: read.summary?.text ?? '', unread: undefined });
+      const text = read.summary?.text ?? '';
+      changeDialog(view, { read, text, unread: undefined });
+      const box = summaryBox(view);
+      box.heard(text);
+      takeUploads(box);
     })
     .catch((error: unknown) => {
       if (!open()) return;
@@ -214,12 +236,16 @@ let saving:
     }
   | undefined;
 
-/** Saves the summary on view `view` of `as`, which wrote it, now. */
-function save(view: string, as: string | undefined, text: string): void {
-  if (as === undefined) return;
-  main()
-    .draft({ id: view, as, text })
-    .catch((error: unknown) => console.error("Lo couldn't save the review's summary:", error));
+/** Saves the summary on view `view` of `as`, which wrote it, now. Answers whether main has it. */
+async function save(view: string, as: string | undefined, text: string): Promise<boolean> {
+  if (as === undefined) return false;
+  try {
+    await main().draft({ id: view, as, text });
+    return true;
+  } catch (error) {
+    console.error("Lo couldn't save the review's summary:", error);
+    return false;
+  }
 }
 
 /** The summary was typed in: it's saved in a moment ({@link savesIn}). */
@@ -240,7 +266,7 @@ export function typed(text: string): void {
     timer: setTimeout(
       () => {
         saving = undefined;
-        save(view, as, text);
+        void save(view, as, text);
       },
       savesIn(since, now),
     ),
@@ -254,7 +280,7 @@ export function saveNow(): void {
   const { view, as } = saving;
   saving = undefined;
   const { dialog } = reviewStore.getState();
-  if (dialog?.view === view) save(view, as, dialog.text);
+  if (dialog?.view === view) void save(view, as, dialog.text);
 }
 
 /** Closes the dialog, keeping its summary. */
@@ -283,6 +309,14 @@ export function leaveDialog(view: string): void {
   if (reviewStore.getState().dialog?.view !== view) return;
   saveNow();
   reviewStore.setState({ dialog: undefined });
+}
+
+/** View `view`'s tab closed: its dialog closes too, and its summary's files go on into the draft. */
+export function leaveSummary(view: string): void {
+  leaveDialog(view);
+  const box = summaries.get(view);
+  if (box) leaveUploads(box);
+  summaries.delete(view);
 }
 
 /** Chooses verdict `event`. */

@@ -26,6 +26,7 @@ export function summaries(store: () => DraftStore): DraftsService {
     saveSummary(login, pull, text) {
       store().save(login, pull, SUMMARY, text);
     },
+    writesSummary: (login, pull, view) => store().writes(login, pull, SUMMARY, view),
     markSummarySent(login, pull, sent, at) {
       store().markSent(login, pull, SUMMARY, sent, at, true);
       // A blank summary is kept only while it's marked sent: unmarked, it goes.

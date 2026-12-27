@@ -12,7 +12,7 @@
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
 import { parseOid } from '@lo/git';
-import { attachmentTarget, sameLogin } from '@lo/github';
+import { attachmentTarget } from '@lo/github';
 import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
@@ -29,6 +29,7 @@ import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { bodies, drafts, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
+import { openAgain } from './again.ts';
 import { readBodies } from './bodies.ts';
 import { askGitHub, BotPictures, BotTable } from './bots.ts';
 import { CommentableReads } from './commentable.ts';
@@ -109,16 +110,7 @@ export default defineFeature(contract, {
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
-    openAgain({ id, as }, { use }) {
-      const { login, pull } = started(writer).wrote(id, as);
-      const { owner, name } = pull.repo;
-      const acting = use(tabs).acting(pull.repo);
-      const theirs = acting.length === 0 || acting.some((each) => sameLogin(each, login));
-      return use(tabs).open(
-        { kind: 'pull', owner, repo: name, number: pull.number },
-        theirs ? { login } : undefined,
-      );
-    },
+    openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, commit, path, previous }) =>
       started(commentable).read(id, commit, path, previous),
     send: ({ id, as, place, text, how }, { use }) =>
@@ -132,8 +124,12 @@ export default defineFeature(contract, {
       started(writer).checkAct(id, node);
     },
     attachable: ({ id }) => started(uploads).check(id),
-    upload: ({ id, as, upload, name, bytes }, { use }) =>
-      use(tabs).sending(id, as, () => started(uploads).upload(id, upload, name, bytes)),
+    upload({ id, as, upload, name, bytes }, { use }) {
+      // Its tab may close before a file's turn comes: it goes into the draft all the same.
+      const closed = use(tabs).pull(id) ? undefined : use(tabs).written(id, as);
+      const send = () => started(uploads).upload(id, upload, name, bytes, closed);
+      return closed ? send() : use(tabs).sending(id, as, send);
+    },
     cancelUpload({ id, upload }) {
       started(uploads).cancel(id, upload);
     },

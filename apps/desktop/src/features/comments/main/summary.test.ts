@@ -36,6 +36,19 @@ test('a blank summary is kept only while a review sent with it may be on GitHub,
   expect(again.markedSummaries()).toEqual([]);
 });
 
+test('a closed view writes a summary only while no other has since', () => {
+  const database = openDatabase(':memory:');
+  migrate(database, migrations);
+  const store = new DraftStore(database);
+  const drafts = summaries(() => store);
+  expect(drafts.writesSummary('rozed-bot', PULL, 't1')).toBe(true);
+  store.follow('t1', false);
+  expect(drafts.writesSummary('rozed-bot', PULL, 't1')).toBe(true);
+  expect(drafts.writesSummary('rozed-bot', PULL, 't2')).toBe(true);
+  expect(drafts.writesSummary('rozed-bot', PULL, 't1')).toBe(false);
+  expect(drafts.writesSummary('elle-kzn', PULL, 't1')).toBe(true);
+});
+
 test('a summary with text stays once its review wasn’t submitted, and is restored', () => {
   const database = openDatabase(':memory:');
   migrate(database, migrations);

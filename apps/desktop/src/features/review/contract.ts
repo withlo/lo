@@ -160,7 +160,8 @@ export const contract = defineContract('review', {
     /**
      * Keeps `text` as the summary on view `id`'s pull request, for the account that wrote it, `as`,
      * which the view acts as, or did: blank text removes it. A view whose tab has closed keeps it
-     * too. Fails as `missing` for no such view, and as `refused` for one that can't submit.
+     * too, unless another view has written it since. Fails as `missing` for no such view, and as
+     * `refused` for that, or for one that can't submit.
      */
     draft: {
       input: z.strictObject({ id: tabId, as: account, text: z.string().max(BODY_LIMIT) }),

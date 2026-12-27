@@ -277,19 +277,30 @@ function fresh() {
 
 function writer(
   fake: ReturnType<typeof poller>,
-  view = info(),
+  /** The view open, or the views, by their ids, which the test opens and closes. */
+  view: PullTabInfo | Map<string, PullTabInfo> = info(),
   database = fresh(),
   unchanged?: WriterOptions['unchanged'],
 ) {
+  const views = view instanceof Map ? view : new Map([[view.id, view]]);
+  /** Each view there has been. */
+  const known = new Map(views);
+  const [first] = views.keys();
   const published: DraftsView[] = [];
   /** The comments said to have joined your pending review, with how many drafts were left then. */
   const joined: { view: JoinedView; drafts: number }[] = [];
   const drafts = new DraftStore(database);
-  let open = true;
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
-    view: (id) => (open && id === view.id ? view : undefined),
-    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
+    view(id) {
+      const info = views.get(id);
+      if (info) known.set(id, info);
+      return info;
+    },
+    written(id, login) {
+      const info = views.get(id) ?? known.get(id);
+      return info && writtenIn(info, login);
+    },
     drafts,
     publish: (each) => published.push(each),
     publishJoined: (each) =>
@@ -299,13 +310,15 @@ function writer(
     readWait: 60_000,
     unchanged,
   });
-  made.follow(view.id);
+  if (first !== undefined) made.follow(first);
   const last = () => published.at(-1)?.drafts ?? [];
   /** The view's tab closes. */
   const close = () => {
-    open = false;
     fake.shown.now = false;
-    made.follow(view.id);
+    for (const id of [...views.keys()]) {
+      views.delete(id);
+      made.follow(id);
+    }
   };
   return { made, drafts, published, last, database, joined, close };
 }
@@ -471,6 +484,74 @@ describe('sending', () => {
     // Never as an account the tab never acted as, nor for a tab there never was.
     expect(() => made.save('t1', 'tess-okafor', onLine(), 'x')).toThrow(IpcError);
     expect(() => made.save('t9', 'rozed-bot', onLine(), 'x')).toThrow('There’s no');
+  });
+
+  test('a closed tab’s older text never replaces what another wrote since, nor brings back what it sent or discarded', async () => {
+    const old = { ...onLine(), commit: 'e'.repeat(40) };
+    const other = { kind: 'conversation' } as const;
+    const views = new Map([['t1', info()]]);
+    const { made, drafts } = writer(poller(['IC_1']), views, fresh(), () => Promise.resolve(true));
+    const texts = () => drafts.of('rozed-bot', PULL).map(({ text }) => text);
+    for (const place of [onLine(), ON_FILE, other, old]) {
+      made.save('t1', 'rozed-bot', place, 'Old.');
+    }
+    views.delete('t1');
+    made.follow('t1');
+    // Nothing is newer yet.
+    made.save('t1', 'rozed-bot', old, 'Older.');
+    views.set('t2', info({ id: 't2' }));
+    made.follow('t2');
+    made.save('t2', 'rozed-bot', onLine(), 'New.');
+    made.discard('t2', 'rozed-bot', ON_FILE);
+    expect(await made.send('t2', other, 'Sent.', 'now')).toMatchObject({ kind: 'sent' });
+    drafts.take('rozed-bot', PULL, onLine());
+    // Moved to the head on screen, the place it was written at is no longer its own.
+    await made.headShown('t2');
+    expect(texts()).toEqual(['Older.']);
+    for (const place of [onLine(), ON_FILE, other, old]) {
+      expect(() => made.save('t1', 'rozed-bot', place, 'Old.')).toThrow('in another tab since');
+      expect(() => made.discard('t1', 'rozed-bot', place)).toThrow('in another tab since');
+    }
+    expect(texts()).toEqual(['Older.']);
+    // Nor does it hold back one open.
+    made.save('t2', 'rozed-bot', ON_FILE, 'Again.');
+    expect(texts()).toContain('Again.');
+  });
+
+  test('a comment waiting its turn goes on the head a newer push loads, its draft with it', async () => {
+    const old = { ...onLine(), commit: 'e'.repeat(40) };
+    const next = { ...old, lines: { start: null, end: { side: 'RIGHT' as const, number: 9 } } };
+    const third = { ...old, lines: null };
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }]);
+    const view = info({ shown: old.commit });
+    const { made, drafts, last } = writer(fake, new Map([['t1', view]]), fresh(), () =>
+      Promise.resolve(true),
+    );
+    const one = made.send('t1', onLine(), 'One.', 'review');
+    const two = made.send('t1', next, 'Two.', 'review');
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    // Waiting, it stays where it's sent from as the push loads, and one written meanwhile moves.
+    made.save('t1', 'rozed-bot', third, 'Three.');
+    Object.assign(view, { shown: HEAD });
+    await made.headShown('t1');
+    expect(last()).toHaveLength(3);
+    expect(last()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: 'One.', sending: 'sending' }),
+        expect.objectContaining({ text: 'Two.', sending: 'waiting', place: next }),
+        expect.objectContaining({ text: 'Three.', place: { ...third, commit: HEAD } }),
+      ]),
+    );
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    expect(await Promise.all([one, two])).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
+    // GitHub takes it on the head alone, and its draft goes.
+    expect(fake.sent[1]).toMatchObject({ kind: 'addThread', head: HEAD });
+    expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['Three.']);
   });
 
   test('text that changed while it was sent stays as the draft', async () => {

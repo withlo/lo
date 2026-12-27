@@ -1498,8 +1498,11 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   unfocused, saying when the draft was saved, with a button to discard it. When a tab closes with
   drafts in it, a toast says they're saved ("Saved draft on #41", "Saved 2 drafts on #41"), or that
   Lo couldn't save one, and its "Open draft" opens the PR again as the same account, with the draft
-  that was open on screen and focused. A comment sent just before its tab closes, or before another
-  comes on screen, still goes. If it fails or can't be confirmed after that, the toast names the PR.
+  that was open on screen and focused. A file still uploading as the tab closes goes into the draft
+  as it stands once it's uploaded, in the PR's next tab too. Only the tab a draft was last written
+  in changes it, so an older one never brings back what was sent or discarded. A comment sent just
+  before its tab closes, or before another comes on screen, still goes. If it fails, doesn't go in
+  time or can't be confirmed after that, the toast names the PR.
 - **Rate limit used up.** The header says so, and its details say when it resets. Polling pauses
   until then, and so does writing, as it does for a minute when GitHub turns a comment away as sent
   too fast. A comment, review or merge asked for meanwhile isn't sent, and says when it can be. A

@@ -608,8 +608,8 @@ export const contract = defineContract('comments', {
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A view whose tab has closed keeps it too: what was typed last can come as the
-     * tab goes. Fails as `missing` for no such view, and as `refused` for an account it never acted
-     * as.
+     * tab goes, unless another view has written it since. Fails as `missing` for no such view, and as
+     * `refused` for that, or for an account it never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -678,7 +678,8 @@ export const contract = defineContract('comments', {
      * Uploads `bytes`, the file `name` attached to a comment on view `id`'s pull request, to its
      * repository as its account, once main has checked its kind, size and first bytes again; the
      * window prepared it from its own `File`. One goes at a time for each account, and `uploads`
-     * says how far it has gone, as `upload`. Never sent again by itself.
+     * says how far it has gone, as `upload`. A view whose tab has closed uploads too: its draft
+     * stays. Never sent again by itself.
      */
     upload: {
       input: z.strictObject({

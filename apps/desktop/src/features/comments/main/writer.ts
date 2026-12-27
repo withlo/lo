@@ -74,6 +74,7 @@ import type {
   SendRefusal,
   Sending,
   ThreadCommentRow,
+  ThreadPlaceRow,
   ThreadRow,
 } from '../contract.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
@@ -85,7 +86,7 @@ import {
   pullCommentRow,
   readPullComment,
 } from './conversation.ts';
-import { type DraftStore, type Kept, placeJson } from './drafts.ts';
+import { type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
 import { threadRows } from './threads.ts';
 
 /** What the writer uses of an account's poller. */
@@ -412,7 +413,9 @@ export class Writer {
    */
   follow(id: string): void {
     if (this.#stopped) return;
-    if (!this.#options.view(id)) {
+    const open = this.#options.view(id) !== undefined;
+    this.#options.drafts.follow(id, open);
+    if (!open) {
       this.#views.delete(id);
       return;
     }
@@ -436,7 +439,7 @@ export class Writer {
   /**
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
-   * or none.
+   * or none. Refused where another view has written it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -445,7 +448,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
   ): void {
-    const { login, pull } = this.wrote(id, as);
+    const { login, pull } = this.#writes(id, as, place);
     const key = this.#key({ login, pull }, place);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
@@ -477,7 +480,7 @@ export class Writer {
    * whatever Lo was looking for of it on GitHub, it stops.
    */
   discard(id: string, as: string, place: DraftPlaceRow): void {
-    const target = this.wrote(id, as);
+    const target = this.#writes(id, as, place);
     const key = this.#key(target, place);
     const had = this.#sending.delete(key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
@@ -512,6 +515,7 @@ export class Writer {
     }
     // From here the drafts say it's on its way, then that it isn't, before any answer: the
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
+    this.#options.drafts.writes(target.login, target.pull, place, id);
     this.#options.drafts.save(target.login, target.pull, place, text);
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
@@ -519,7 +523,7 @@ export class Writer {
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const known = this.#detailsOf(target).catch(() => undefined);
     return this.#inTurn(pull, () =>
-      this.#send(target, key, place, text, how, known).catch((error: unknown): SendOutcome => {
+      this.#send(id, target, key, place, text, how, known).catch((error: unknown): SendOutcome => {
         this.#options.log(`sending a comment: ${describe(error)}`);
         // It didn't post: what may have came back as lost.
         this.#unsent(target, key, place);
@@ -595,6 +599,7 @@ export class Writer {
       return Promise.resolve({ kind: 'refused', refusal: { kind: 'busy' } });
     }
     // As for a comment, the refusals above come before the drafts say anything.
+    this.#options.drafts.writes(login, pull, place, id);
     this.#options.drafts.save(login, pull, place, text);
     this.#sending.set(key, this.#lastWrite.has(pull.key) ? 'waiting' : 'sending');
     this.#changed(target);
@@ -719,7 +724,8 @@ export class Writer {
   /**
    * View `id`'s head on screen may have changed, as when the reader loads a newer push: its new
    * threads' drafts written on older revisions move to it where their file is the same there, and
-   * the rest stay on the revision they were written on.
+   * the rest stay on the revision they were written on. One on its way to GitHub stays too: its send
+   * is of the draft where it is.
    */
   async headShown(id: string): Promise<void> {
     const head = this.#options.view(id)?.shown;
@@ -736,15 +742,35 @@ export class Writer {
       // A reply or an edit is wherever its thread is.
       if (kept.place.kind !== 'thread') continue;
       const { commit, path } = kept.place;
-      if (commit === head || kept.sent !== null) continue;
+      if (commit === head || kept.sent !== null || this.#onItsWay(target, kept.place)) continue;
       const moves = await unchanged(id, commit, head, path).catch(() => false);
       if (moves) same.add(`${commit}|${path}`);
     }
     if (same.size === 0 || this.#stopped) return;
-    const moved = this.#options.drafts.moveToLatest(login, pull, head, (place) =>
-      same.has(`${place.commit}|${place.path}`) ? { ...place, commit: head } : undefined,
-    );
+    const moved = this.#options.drafts.moveToLatest(login, pull, head, id, (place) => {
+      const row = rowPlace(place);
+      // Sent while its file was looked at.
+      if (!row || this.#onItsWay(target, row)) return undefined;
+      return same.has(`${place.commit}|${place.path}`) ? { ...place, commit: head } : undefined;
+    });
     if (moved) this.#changed(target);
+  }
+
+  /** Whether the draft at `place` is being sent, or waits its turn to be. */
+  #onItsWay(target: Target, place: DraftPlaceRow): boolean {
+    const stands = this.#sending.get(this.#key(target, place));
+    return stands === 'waiting' || stands === 'sending';
+  }
+
+  /**
+   * The revision a new thread at `place`, written in view `id`, goes on: where it was written, or
+   * `head`, the pull request's latest, once the view shows that with its file the same there, as when
+   * the reader loads a newer push while the comment waits its turn.
+   */
+  async #goesOn(id: string, { commit, path }: ThreadPlaceRow, head: string): Promise<string> {
+    if (commit === head || this.#options.view(id)?.shown !== head) return commit;
+    const same = await this.#options.unchanged?.(id, commit, head, path).catch(() => false);
+    return same === true ? head : commit;
   }
 
   /** Forgets every draft of `login`, as the account is removed. */
@@ -761,6 +787,7 @@ export class Writer {
   }
 
   async #send(
+    id: string,
     target: Target,
     key: string,
     place: DraftPlaceRow,
@@ -791,7 +818,7 @@ export class Writer {
     const head = details.headRefOid;
     if (place.kind === 'edit') throw new Error('An edit is sent with `edit`.');
     // A reply has no lines, so it goes from any revision.
-    const on = place.kind === 'thread' ? place.commit : head;
+    const on = place.kind === 'thread' ? await this.#goesOn(id, place, head) : head;
     if (
       place.kind === 'reply' &&
       threadsOf(poller, pull)?.get(place.thread)?.viewerCanReply === false
@@ -1468,6 +1495,16 @@ export class Writer {
     if (written) return written;
     this.#writing(id);
     throw new IpcError('refused', `This tab never acted as ${as}.`);
+  }
+
+  /**
+   * {@link Writer.wrote}, as the view writes the draft at `place`: refused where another view has
+   * written it since this one closed.
+   */
+  #writes(id: string, as: string, place: DraftPlaceRow): Written {
+    const written = this.wrote(id, as);
+    if (this.#options.drafts.writes(written.login, written.pull, place, id)) return written;
+    throw new IpcError('refused', 'It was written in another tab since.');
   }
 
   /** {@link Writer.#targetOf}, or the refusal of a view that can't write. */

@@ -95,6 +95,11 @@ export interface DraftsService {
   /** Keeps `text` as the summary: blank text removes it, unless it's marked sent. */
   saveSummary(login: string, pull: PullRef, text: string): void;
   /**
+   * View `view` is to save the summary, or submit it: says whether it may. One that has closed may
+   * only while no other view has since.
+   */
+  writesSummary(login: string, pull: PullRef, view: string): boolean;
+  /**
    * Marks the summary sent, `sent` the text sent, at `at`, even a blank one, so the mark outlasts
    * a restart; `null` settles it.
    */
