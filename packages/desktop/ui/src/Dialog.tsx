@@ -2,9 +2,9 @@ import { Dialog as Base } from '@base-ui/react/dialog';
 import { cva } from 'class-variance-authority';
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -15,6 +15,7 @@ import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
 import { Problem, ProblemTone, type ProblemProps } from './Problem.tsx';
 import { useReturnFocus } from './returnFocus.ts';
+import { isSend, pressesAgain, sendKey, useSend } from './send.ts';
 
 /** How wide a dialog is: `sm` for a question, `md` for a form, `lg` for something to read. */
 export type DialogSize = 'sm' | 'md' | 'lg';
@@ -26,26 +27,18 @@ export type DialogSize = 'sm' | 'md' | 'lg';
  */
 export type DialogState = 'ask' | 'working' | 'done' | 'failed';
 
-/** What a dialog does: its one main button. */
+/** What a dialog does: its one main button, which `⌘⏎` presses from anywhere in it. */
 export interface DialogAction {
   /** The action and what it acts on: "Merge #264", never "OK" or "Confirm". */
   label: string;
   /** What the button says while it's being done, the verb alone: "Merging…". */
   working?: string | undefined;
   onRun: () => void;
-  /** The key that runs it, as the system shows it: `['⏎']`. */
-  keys?: readonly string[] | undefined;
-  /**
-   * That key as `aria-keyshortcuts` says it, `Meta+Enter` (`ariaShortcut` gives it), which a
-   * screen reader hears in place of the key caps.
-   */
-  shortcut?: string | undefined;
-  /** `danger` for what destroys or refuses. */
+  /** `danger` for what destroys or refuses, as every delete does. */
   tone?: 'primary' | 'danger' | undefined;
   /**
    * Why it can't be run yet, in a few words with no full stop: "Getting code". The button is
-   * greyed and does nothing, with the reason as its tooltip and said to a screen reader. It keeps
-   * focus, so `⏎` runs it the moment it can.
+   * greyed and does nothing, with the reason as its tooltip and said to a screen reader.
    */
   disabled?: string | undefined;
   /** The button was pressed while it's `disabled`, for a form that marks what's in its way. */
@@ -72,6 +65,15 @@ export interface DialogAction {
    * that leaves still leaves. While `state` is `working` it's busy whatever this says.
    */
   busy?: boolean | undefined;
+  /**
+   * What a press sends, as the dialog says it: the account, the method, the branch, the revision
+   * and what goes with it, as one string. With it, a press made while it's checked (`busy`) counts:
+   * the button says `pressed`, and it runs as the check ends if this still says the same. If it
+   * doesn't, nothing runs, and the dialog shows what changed and waits for another press.
+   */
+  asks?: string | undefined;
+  /** What the button says once it's pressed while it's checked: "Merging…". */
+  pressed?: string | undefined;
   /**
    * The widest of what it may say, for a button whose label changes from step to step, "Merge #264"
    * to "Check again": it holds that room from its first draw, so it never changes width.
@@ -119,12 +121,8 @@ export interface DialogProps {
   problem?: Omit<ProblemProps, 'layout' | 'action'> | undefined;
   /** The start of the foot it draws: what it acts as, such as the account. */
   note?: ReactNode;
-  /** The key on the button that leaves, as the system shows it: `['Esc']`. */
-  leaveKeys?: readonly string[] | undefined;
   /** Another button in the foot it draws, before the one that leaves: what comes next. */
   other?: DialogOther | undefined;
-  /** The main button of the foot it draws, for a caller that gives it focus as it moves on. */
-  mainRef?: RefObject<HTMLButtonElement | null> | undefined;
   /**
    * Why it can't be left while its `state` is `working`, in a few words with no full stop: "The
    * account check can’t be stopped". It's the tooltip of Cancel, which is dimmed then. "Wait for
@@ -136,13 +134,8 @@ export interface DialogProps {
    * what it acts as on the left, then a {@link DialogSpacer}, then its buttons, each with its key.
    */
   foot?: ReactNode;
-  /**
-   * What has focus once it opens. Without one it's the main button of the foot the dialog draws,
-   * or what Base UI chooses.
-   */
+  /** What has focus once it opens, such as its field. Without one it's the dialog itself. */
   initialFocus?: RefObject<HTMLElement | null> | undefined;
-  /** A key pressed anywhere in it, before the control with focus gets it. */
-  onKeyDown?: ((event: KeyboardEvent<HTMLDivElement>) => void) | undefined;
   /** Where the dialog is put in the page: an element inside `.lo-app`. */
   container?: HTMLElement | null | undefined;
   /**
@@ -174,23 +167,18 @@ const popup = cva(
 
 /**
  * A focused decision over a dimmed window, such as signing in. It says exactly what will happen
- * before anything does. `⏎` confirms and `Esc` cancels: show both on its buttons. Never stack two.
+ * before anything does. Never stack two.
+ *
+ * With an `action` it has the keys itself, and draws them on its buttons: `⌘⏎` presses the main
+ * button from anywhere in it, and `Esc` the one that leaves. Only a fresh press counts, never a key
+ * held down, and only for what was on screen as it was made. Plain `⏎` presses nothing, but a
+ * button the reader moved focus to.
  *
  * Its top edge stays where it is: a step taller than the last grows downward. It comes and goes
  * with the Sheet move, and gives focus back the moment it's asked to close.
  */
 export function Dialog(props: DialogProps) {
-  const {
-    open,
-    onOpenChange,
-    initialFocus,
-    onKeyDown,
-    container,
-    landing,
-    onClosed,
-    testId,
-    mainRef,
-  } = props;
+  const { open, onOpenChange, initialFocus, container, landing, onClosed, testId } = props;
   // What it shows stays as it was while it leaves.
   const {
     title,
@@ -202,7 +190,6 @@ export function Dialog(props: DialogProps) {
     action,
     problem,
     note,
-    leaveKeys,
     stays,
     foot,
     other,
@@ -214,51 +201,72 @@ export function Dialog(props: DialogProps) {
     if (landing) handOffFocus([panel.current], landing);
     onClosed?.();
   });
-  const main = useRef<HTMLButtonElement>(null);
-  // The caller's ref follows the main button too.
-  const setMain = useCallback(
-    (element: HTMLButtonElement | null) => {
-      main.current = element;
-      if (mainRef) mainRef.current = element;
-    },
-    [mainRef],
-  );
-  const leave = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const focus = initialFocus ?? (action !== undefined && foot === undefined ? main : undefined);
-  // What `focus` names has focus as the dialog mounts, not a frame on, and without scrolling its
-  // body. Without it, Base UI chooses where focus goes.
-  const takeFocus = useTakeFocus(focus);
+  // What `initialFocus` names, or the panel itself, has focus as the dialog mounts, not a frame on,
+  // and without scrolling its body.
+  const takeFocus = useTakeFocus(initialFocus);
   const grow = useGrow(body);
   const mounted = useCallback(
     (element: HTMLDivElement | null) => {
       panel.current = element;
       grow(element);
-      if (focus) takeFocus(element);
+      takeFocus(element);
     },
-    [grow, takeFocus, focus],
+    [grow, takeFocus],
   );
-  // A control that had focus can go with a step, as a Copy button does once there's nothing left
-  // to copy, or the main button after a failure with nothing to do again. The main button takes
-  // focus then, or else the button that leaves, before the browser drops it on the panel: it's
-  // what `⏎` presses next.
   // The main button comes and goes with the state, or with `again` in a failure that stays one.
   const drawn = action !== undefined && !(state === 'failed' && action.again === null);
   // Whether what it sent went isn't known: nothing is known to have failed.
   const unsure = state === 'failed' && action?.unconfirmed === true;
+  // A control that had focus can go with a step, as a Copy button does once there's nothing left
+  // to copy, or the main button after a failure with nothing to do again. The panel takes focus
+  // then, so the dialog's keys go on working.
   useLayoutEffect(() => {
     const at = panel.current;
-    const to = main.current ?? leave.current;
-    if (!open || !at || !to) return;
+    if (!open || !at) return;
     const active = at.ownerDocument.activeElement;
     // Gone from the page with what had it, focus is on the page's body.
-    const gone = active === null || active === at || active === at.ownerDocument.body;
+    const gone = active === null || active === at.ownerDocument.body;
     const hidden =
       active instanceof HTMLElement &&
       at.contains(active) &&
       !(active.checkVisibility?.({ visibilityProperty: true }) ?? true);
-    if (gone || hidden) to.focus({ preventScroll: true });
+    if (gone || hidden) at.focus({ preventScroll: true });
   }, [state, open, drawn]);
+  const busy = state === 'working' || action?.busy === true;
+  const done = state === 'done';
+  const send = useSend(
+    open && action !== undefined && drawn && foot === undefined
+      ? {
+          what: `${state ?? 'ask'} ${mainLabel(action, state)}`,
+          busy: !done && busy,
+          asks: action.asks,
+          run: () => {
+            if (done) onOpenChange(false);
+            else if (action.disabled === undefined) action.onRun();
+            else action.onRefused?.();
+          },
+        }
+      : undefined,
+  );
+  const { press } = send;
+  useEffect(() => {
+    if (!open) return undefined;
+    // Before what has focus in it hears the key, such as an editor, which has its own for `⌘⏎`. A
+    // menu or a popover over it has its own keys.
+    const onKey = (event: KeyboardEvent) => {
+      const { target } = event;
+      const inside = target instanceof Node && panel.current?.contains(target) === true;
+      if (!inside && target !== document.body) return;
+      const sends = isSend(event);
+      if (!sends && !pressesAgain(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (sends && !event.repeat) press(event.timeStamp);
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [open, press]);
   return (
     <Base.Root
       open={open}
@@ -276,15 +284,14 @@ export function Dialog(props: DialogProps) {
         <Base.Viewport className="fixed inset-0 z-dialog flex items-start justify-center px-16 pt-dialog-top pb-16">
           <Base.Popup
             ref={mounted}
-            // Base UI would focus it again a frame on, scrolling the body to it.
-            initialFocus={focus === undefined ? undefined : skip}
+            // Base UI would move focus again a frame on, scrolling the body to it.
+            initialFocus={skip}
             finalFocus={false}
             // Leaving, it takes no focus: a caller that focuses something in it as it closes, a
             // frame or two on, would leave focus on nothing once it's gone.
             inert={!open}
             data-lo-scope="dialog"
             data-testid={testId}
-            onKeyDown={onKeyDown}
             className={popup({ size: size ?? 'md', tall: tall === true })}
           >
             <div className="flex flex-none items-start gap-12 px-20 pt-16 pb-4">
@@ -320,21 +327,21 @@ export function Dialog(props: DialogProps) {
                   {other && <Button onClick={other.onRun}>{other.label}</Button>}
                   {state !== 'done' && (
                     <Button
-                      ref={leave}
                       // Dimmed while it works, with why as its tooltip.
                       disabled={state === 'working'}
                       hint={state === 'working' ? (stays ?? WAIT) : null}
                       onClick={() => onOpenChange(false)}
                     >
                       {state === 'failed' ? 'Close' : 'Cancel'}
-                      {leaveKeys && <Key keys={leaveKeys} decorative />}
+                      <Key keys={LEAVE} decorative />
                     </Button>
                   )}
                   <MainButton
                     action={action}
                     state={state}
-                    buttonRef={setMain}
-                    onDone={() => onOpenChange(false)}
+                    busy={busy}
+                    waiting={send.waiting}
+                    onPress={press}
                   />
                 </Foot>
               )
@@ -346,54 +353,58 @@ export function Dialog(props: DialogProps) {
   );
 }
 
+/** What the main button says while it can be pressed. */
+function mainLabel(action: DialogAction, state: DialogState | undefined): string {
+  if (state === 'done') return 'Done';
+  return state === 'failed' ? (action.again ?? 'Try again') : action.label;
+}
+
 /**
  * The main button of the foot a dialog draws: the action, busy while it works, after a failure what
  * it says to do again, if anything, and "Done" once it has worked, which closes it. It's one
  * element through all of them, so focus stays on it. Its fill is its `tone` only while it can be
- * pressed for its action or does it: "Try again" and "Done" are the main button's own.
+ * pressed for its action or does it: "Try again" and "Done" are the main button's own. A click
+ * leaves focus where it was, so plain `⏎` never presses it again.
  */
 function MainButton({
   action,
   state,
-  buttonRef,
-  onDone,
+  busy,
+  waiting,
+  onPress,
 }: {
   action: DialogAction;
   state: DialogState | undefined;
-  buttonRef: (element: HTMLButtonElement | null) => void;
-  onDone: () => void;
+  busy: boolean;
+  /** Pressed while it's checked, it goes as the check ends. */
+  waiting: boolean;
+  onPress: (at: number) => void;
 }) {
   const failed = state === 'failed';
   const done = state === 'done';
   if (failed && action.again === null) return null;
   // Done, a hint that says nothing, as the button had when it could run.
   const off = done ? undefined : action.disabled;
+  const { keys, shortcut } = sendKey();
   return (
     <Button
-      ref={buttonRef}
       variant={failed || done ? 'primary' : (action.tone ?? 'primary')}
-      busy={done ? undefined : state === 'working' || action.busy === true}
-      working={done ? undefined : action.working}
+      busy={done ? undefined : busy}
+      working={done ? undefined : waiting ? (action.pressed ?? action.working) : action.working}
       widest={action.widest}
       aria-disabled={off === undefined ? undefined : true}
       aria-description={off}
-      aria-keyshortcuts={action.shortcut}
+      aria-keyshortcuts={shortcut}
       hint={off ?? null}
-      // Focus is put here as the dialog opens, and the reason isn't shown for that.
-      hintOn="hover"
-      onClick={(event) => {
-        if (done) {
-          onDone();
-          return;
-        }
+      onMouseDown={(event) => event.preventDefault()}
+      // Before the button, which drops a click while it's busy.
+      onClickCapture={(event) => {
         // Not a double click's second, which would press what came up in its place unseen.
-        if (event.detail > 1 || state === 'working' || action.busy === true) return;
-        if (off === undefined) action.onRun();
-        else action.onRefused?.();
+        if (event.detail <= 1) onPress(event.timeStamp);
       }}
     >
-      {done ? 'Done' : failed ? (action.again ?? 'Try again') : action.label}
-      {action.keys && <Key keys={action.keys} decorative />}
+      {mainLabel(action, state)}
+      <Key keys={keys} decorative />
     </Button>
   );
 }
@@ -405,6 +416,9 @@ function Foot({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+/** The key that leaves, as every system shows it. */
+const LEAVE = ['Esc'];
 
 /** Cancel's tooltip while what a dialog sent waits, unless it says why it can't be left. */
 const WAIT = 'Wait for GitHub to answer';

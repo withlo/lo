@@ -8,11 +8,11 @@
 // "Done" the one button. A merge that landed has the mark's kiss beside its line.
 //
 // A GitHub stack's merge lists every layer that merges, with where each stands, then how far GitHub
-// got with each; a chain's, each base branch Lo moves, in order, then how each went. `⏎` confirms
-// and `Esc` goes back to the panel. A held key confirms nothing, and nor does the press that opened
-// it: only a fresh press of `⏎` once the plan shows. Auto-merge's says what GitHub waits for before
-// it merges; a merge past the rules lists what it bypasses, and goes only with the pull request's
-// number typed, in a field that empties each time Lo asks again.
+// got with each; a chain's, each base branch Lo moves, in order, then how each went. `Esc` goes back
+// to the panel. A press made while Lo checks waits for the plan, and goes if it's what the dialog
+// showed as it was made. Auto-merge's says what GitHub waits for before it merges; a merge past the
+// rules lists what it bypasses, and goes only with the pull request's number typed, in a field that
+// empties each time Lo asks again.
 
 import {
   Branch,
@@ -31,11 +31,9 @@ import {
   type StepItem,
   type StepState,
 } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { loginImage } from '../../../window/images.ts';
 import { pullOf, usePull, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
@@ -80,17 +78,6 @@ import {
   OUT_OF_DATE,
 } from './words.ts';
 
-/** A key written in Lo's notation, such as `enter`, as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
-
 /** The dialog's main button, as it is now. */
 interface Primary {
   /** What it says: its action's name, or after a failure what it does then, "Try again". */
@@ -129,14 +116,12 @@ interface Shown {
    * what isn't known is looked for; `done` once it's done.
    */
   readonly state: DialogState;
-  /** Its main button, `⏎`: busy while it works; none after a failure with nothing to do again. */
+  /** Its main button: busy while it works; none after a failure with nothing to do again. */
   readonly primary: Primary | undefined;
   /** Another button, before the one that leaves, for what comes next: "Open #265". */
   readonly next?: { readonly label: string; readonly run: () => void } | undefined;
-  /** Whether focus goes to the field to type in, not the main button. */
+  /** Whether there's a number to type, in the field that takes focus as it comes up. */
   readonly typing?: boolean;
-  /** What focus follows: its main button moves to it when this changes. */
-  readonly step: string;
 }
 
 /** What `plan` names, as the dialog states it. */
@@ -437,7 +422,6 @@ interface Field {
   /** It was pressed: main checks it again and sends it. */
   readonly sent: boolean;
   readonly onChange: (value: string) => void;
-  readonly onConfirm: () => void;
   readonly inputRef: RefObject<HTMLInputElement | null>;
 }
 
@@ -465,7 +449,6 @@ function planBody(plan: MergePlan, job: JobView | undefined, field?: Field): Rea
           word={String(plan.number)}
           value={field?.typed ?? String(plan.number)}
           onChange={field?.onChange ?? (() => undefined)}
-          onConfirm={field?.onConfirm}
           inputRef={field?.inputRef}
           // Sent, the number stays as it was typed, and nothing typed changes it.
           readOnly={field === undefined || field.sent}
@@ -582,14 +565,13 @@ function confirmShown(
   const typed = dialog.typed ?? '';
   return {
     title: confirmTitle(plan),
-    step: `confirm ${plan.key}`,
     // Pressed, main checks it again before anything is sent: until it's sent, Cancel stops it.
     state: 'ask',
     primary: {
       label: confirmLabel(plan),
       run: confirmMerge,
       busy: dialog.sending,
-      working: CHECKING,
+      working: confirmWorking(plan),
       off: override && typed !== String(plan.number) ? `Type ${plan.number} first` : undefined,
     },
     typing: override && !dialog.sending,
@@ -597,7 +579,6 @@ function confirmShown(
       typed,
       sent: dialog.sending,
       onChange: typeNumber,
-      onConfirm: confirmMerge,
       inputRef: field,
     }),
     line: noteLine(dialog.note),
@@ -614,7 +595,6 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
     title,
     body,
     line,
-    step: 'sent',
     state: 'working',
     primary: atWork(plan),
   };
@@ -628,7 +608,6 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
       title,
       body,
       line,
-      step: `done ${plan.key}`,
       state: 'done',
       // The kiss is for what landed: a queue entry and auto-merge are still to merge.
       done: { line: done, landed: job.state.kind === 'merged' },
@@ -641,7 +620,6 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
   const failed = (problem: Trouble, primary: Primary | undefined): Shown => ({
     title,
     body,
-    step: `failed ${plan.key} ${state.kind} ${chain?.phase ?? ''}`,
     state: 'failed',
     problem,
     primary,
@@ -658,7 +636,6 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
       title,
       body,
       line,
-      step: `queued ${plan.key}`,
       state: 'done',
       done: { line: `Added #${job.number} to merge queue`, landed: false },
       primary: { label: 'Done', run: leaveDialog, busy: false },
@@ -674,7 +651,6 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
     case 'pending':
       return {
         ...working,
-        step: 'pending',
         line: (
           <>
             {line}
@@ -730,7 +706,6 @@ function shownOf(
       if (failed?.again === true) {
         return {
           title: dialog.title,
-          step: 'planning',
           state: 'ask',
           primary: checkingNow,
           body,
@@ -741,7 +716,6 @@ function shownOf(
       if (failed?.again === false) {
         return {
           title: dialog.title,
-          step: 'refused',
           state: 'failed',
           primary: undefined,
           problem: {
@@ -756,7 +730,6 @@ function shownOf(
       if (failed !== undefined) {
         return {
           title: dialog.title,
-          step: 'unplanned',
           state: 'failed',
           primary: { label: 'Try again', run: planAgain, busy: false },
           problem: {
@@ -769,8 +742,6 @@ function shownOf(
       }
       return {
         title: dialog.title,
-        // There from the start, so focus is on it, not on Cancel, when the plan comes.
-        step: 'planning',
         state: 'ask',
         primary: checkingNow,
         body,
@@ -796,7 +767,6 @@ function shownOf(
       const trouble = troubleOf(plan, refusal, unsettled ? unconfirmed : failedTitle(plan), said);
       return {
         title: confirmTitle(plan),
-        step: `refused ${plan.key}`,
         state: 'failed',
         primary: unsettled
           ? checkAgain(plan.key, () => askAgainBack(plan))
@@ -832,12 +802,21 @@ function DoneRow({ line, landed }: { line: string; landed: boolean }) {
   );
 }
 
-/** What takes `⏎` for itself: a button, a link or a field. */
-const CONTROLS = 'button, a[href], input, textarea, select, [role="button"]';
-
-/** When a key that has just gone down would have gone down, on the clock events are stamped by. */
-function stampNow(): number {
-  return new Event('lo-now').timeStamp;
+/**
+ * What a press sends, as the dialog says it, while it asks: the merge as the panel had it, and as
+ * main then planned it. Not where the plan says more than the panel did, such as the layers that go
+ * with it, what auto-merge waits for, the rules it bypasses, or what changed since it last asked:
+ * that takes a press of its own.
+ */
+function asksOf(dialog: MergeDialog): string | undefined {
+  if (dialog.kind === 'planning') {
+    const { sketch, ask } = dialog;
+    return sketch && JSON.stringify([sketch, ask.message]);
+  }
+  if (dialog.kind !== 'confirm' || dialog.sending || dialog.note !== undefined) return undefined;
+  const { plan } = dialog;
+  if (plan.together !== null || plan.named !== null) return undefined;
+  return JSON.stringify([sketchOf(plan), plan.message]);
 }
 
 /** The plan a dialog is about, once there's one. */
@@ -856,65 +835,31 @@ export function MergeConfirm() {
   const id = dialog ? (dialog.kind === 'planning' ? dialog.id : dialog.plan.id) : '';
   usePull(id);
   useReplan(dialog);
-  const button = useRef<HTMLButtonElement>(null);
   // Where a merge past the rules asks for its number.
   const field = useRef<HTMLInputElement>(null);
-  /** When what the dialog shows now came up: a press before then isn't one for it. */
-  const shownAt = useRef(Number.POSITIVE_INFINITY);
   const shown = dialog && shownOf(dialog, jobsByKey, field);
-  const step = shown?.step;
   const typing = shown?.typing === true;
-  const open = dialog !== undefined;
   const plan = planOf(dialog);
   const kind = plan?.kind ?? (dialog?.kind === 'planning' ? dialog.ask.asked : undefined);
   const label = plan ? confirmLabel(plan) : dialog?.kind === 'planning' ? dialog.label : '';
+  const primary = shown?.primary;
   const widest = widestOf([
     label,
     CHECKING,
     plan && confirmWorking(plan),
     'Try again',
     'Check again',
-    shown?.primary?.label,
+    primary?.label,
   ]);
-  // A held key repeats, and focus follows each main button as it comes up, so a held `⏎` would
-  // press the next one too. While the dialog is open, only a key's first press acts.
-  useEffect(() => {
-    if (!open) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (!event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [open]);
-  // The main button takes focus as the dialog moves on, so `⏎` does what it says. Two frames: the
-  // button that had it may have just gone, and the dialog takes focus back for itself first.
-  useEffect(() => {
-    shownAt.current = stampNow();
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => (typing ? field.current : button.current)?.focus());
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [step, typing]);
-  const primary = shown?.primary;
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // A field inside it, such as a number to type, may have handled the press already.
-    if (event.key !== 'Enter' || event.defaultPrevented) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    // Another control with focus, such as Cancel, takes its own press.
-    const target = event.target instanceof Element ? event.target.closest(CONTROLS) : null;
-    if (target !== null && target !== button.current) return;
-    event.preventDefault();
-    // Only a fresh press, once what it would press is on screen.
-    if (event.repeat || event.timeStamp < shownAt.current) return;
-    if (shown?.state === 'working') return;
-    if (primary && !primary.busy && primary.off === undefined) primary.run();
-  };
+  const { key } = plan ?? {};
+  // The field comes up with the plan, and empties as Lo asks again: there's a number to type.
+  useLayoutEffect(() => {
+    if (typing) field.current?.focus();
+  }, [typing, key]);
   const failed = shown?.state === 'failed';
   return (
     <Dialog
-      open={open}
+      open={dialog !== undefined}
       onOpenChange={(next) => {
         if (!next) leaveDialog();
       }}
@@ -931,15 +876,11 @@ export function MergeConfirm() {
         working: primary?.working,
         widest,
         disabled: primary?.off,
-        keys: labels('enter'),
-        shortcut: shortcut('enter'),
+        asks: dialog && asksOf(dialog),
+        pressed: plan ? confirmWorking(plan) : 'Merging…',
         tone: kind === 'override' ? 'danger' : 'primary',
       }}
-      leaveKeys={labels('esc')}
       other={shown?.next && { label: shown.next.label, onRun: shown.next.run }}
-      mainRef={button}
-      initialFocus={typing ? field : button}
-      onKeyDown={onKeyDown}
       container={document.getElementById('root')}
       testId="merge-confirm"
     >

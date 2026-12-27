@@ -5,23 +5,21 @@
 // what went wrong.
 
 import {
-  Button,
   clock,
   Dialog,
-  DialogSpacer,
   FactPerson,
   Facts,
-  Key,
   Problem,
   Steps,
+  type DialogAction,
+  type DialogOther,
+  type DialogState,
   type StepItem,
   type StepState,
 } from '@lo/ui';
-import { keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { loginImage } from '../../../window/images.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { Change, ChangeRow, ChangeStatus, ConversionView } from '../contract.ts';
@@ -36,12 +34,6 @@ import {
   tryAgain,
 } from './actions.ts';
 import { stacksStore, type Dialog as Open, type Failure } from './store.ts';
-
-/** A key written in Lo's notation, such as `enter`, as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
 
 /** Pull requests' numbers as a sentence names them: "#45", "#45 and #46", "#45, #46 and #47". */
 function numbers(prs: readonly number[]): string {
@@ -149,16 +141,11 @@ function stepsOf(rows: readonly ChangeRow[], which: string, waitingUntil: number
   }));
 }
 
-/** A button in the foot: what it says, what it runs, and what it says while it runs. */
-interface FootButton {
-  readonly label: string;
-  readonly run: () => void;
-  readonly busy?: boolean;
-  /** What it says while busy, the verb of its label: "Converting…". */
-  readonly working?: string;
-  /** Whether `Esc` presses it too: the button that leaves, or stops what's being sent. */
-  readonly leaves?: boolean;
-}
+/** The button that undoes a conversion's changes. */
+const UNDO = 'Undo changes';
+
+/** What the main button says, and why Cancel is dimmed, once the conversion is stopped. */
+const STOPPING = 'Stopping…';
 
 /** What went wrong, above the buttons. */
 interface Said {
@@ -183,16 +170,23 @@ interface Shown {
    * to have failed, so it's in the warn tone.
    */
   readonly unsure?: boolean;
-  /** Its main button, `⏎`. */
-  readonly primary: FootButton;
-  /** The others, before it. */
-  readonly others: readonly FootButton[];
-  /** What focus follows: its main button moves to it when this changes. */
-  readonly step: string;
+  /** Where it has got to, as its foot shows it: while it's sent it still asks, and Cancel stops it. */
+  readonly state: DialogState;
+  readonly action: DialogAction;
+  readonly other?: DialogOther | undefined;
+  /** Why it can't be left while it's `working`. */
+  readonly stays?: string;
 }
 
-const LEAVE_CANCEL: FootButton = { label: 'Cancel', run: dismiss, leaves: true };
-const LEAVE_CLOSE: FootButton = { label: 'Close', run: dismiss, leaves: true };
+const TRY: DialogAction = { label: CONVERT, onRun: tryAgain };
+/** Converting, or checking whether it can: `working` says which. */
+const busy = (working: string): DialogAction => ({
+  label: CONVERT,
+  onRun: () => undefined,
+  busy: true,
+  working,
+});
+const UNDOING: DialogAction = { label: UNDO, onRun: putBack, busy: true, working: 'Undoing…' };
 
 /** What a failure to ask main says, under `title`. */
 function said(title: string, failure: Failure | undefined): Said | undefined {
@@ -214,11 +208,8 @@ function planningShown(open: Extract<Open, { kind: 'planning' }>): Shown {
     steps: [],
     undo: [],
     problem,
-    primary: problem
-      ? { label: 'Try again', run: tryAgain, busy: false }
-      : { label: CONVERT, run: () => undefined, busy: true, working: 'Checking…' },
-    others: [problem ? LEAVE_CLOSE : LEAVE_CANCEL],
-    step: problem ? 'unchecked' : 'planning',
+    state: problem ? 'failed' : 'ask',
+    action: problem ? TRY : busy('Checking…'),
   };
 }
 
@@ -232,17 +223,9 @@ function confirmShown(open: Extract<Open, { kind: 'confirm' }>): Shown {
     undo: [],
     line: problem ? undefined : plan.warning,
     problem,
-    primary: problem
-      ? { label: 'Try again', run: tryAgain, busy: false }
-      : { label: CONVERT, run: confirm, busy: open.sending, working: 'Converting…' },
-    others: [problem ? LEAVE_CLOSE : LEAVE_CANCEL],
-    step: `confirm ${plan.key} ${problem ? 'failed' : ''}`,
+    state: problem ? 'failed' : open.sending ? 'working' : 'ask',
+    action: problem ? TRY : { label: CONVERT, onRun: confirm, working: 'Converting…' },
   };
-}
-
-/** The button that undoes a conversion's changes, busy while it does. */
-function undoButton(working: boolean): FootButton {
-  return { label: 'Undo changes', run: putBack, busy: working, working: 'Undoing…' };
 }
 
 function conversionShown(
@@ -260,77 +243,45 @@ function conversionShown(
   };
   // Undoing couldn't be asked for.
   const refused = said('Couldn’t undo the changes', open.problem);
-  const stop: FootButton = {
-    label: 'Cancel',
-    run: dismiss,
-    leaves: true,
-    busy: view?.stopping === true,
-    working: 'Stopping…',
-  };
+  // Stopped, nothing more leaves it until the change being sent is through.
+  const stopping = view?.stopping === true;
+  const running = (action: DialogAction): Shown => ({
+    ...base,
+    state: stopping ? 'working' : 'ask',
+    action: stopping ? { ...action, working: STOPPING } : action,
+    stays: STOPPING,
+  });
   const phase = view?.phase ?? 'running';
   switch (phase) {
     case 'running':
-      return {
-        ...base,
-        primary: { label: CONVERT, run: () => undefined, busy: true, working: 'Converting…' },
-        others: [stop],
-        step: 'running',
-      };
+      return running(busy('Converting…'));
     case 'puttingBack':
-      return { ...base, primary: undoButton(true), others: [stop], step: 'puttingBack' };
+      return running(UNDOING);
     case 'done':
-      return {
-        ...base,
-        line: view?.line ?? CONVERTED,
-        primary: { label: 'Done', run: dismiss },
-        others: [],
-        step: 'done',
-      };
+      return { ...base, line: view?.line ?? CONVERTED, state: 'done', action: TRY };
     case 'failed':
     case 'stopped':
     case 'putBack': {
       if (open.asking) {
-        return { ...base, primary: undoButton(true), others: [LEAVE_CLOSE], step: 'asking' };
+        return { ...base, state: 'working', action: UNDOING };
       }
       const problem = refused ?? view?.problem ?? undefined;
       const undo = view?.undo === true;
       const link = view?.problem?.link ?? null;
-      const step = `${phase} ${String(undo)} ${link ?? ''} ${refused ? 'refused' : ''}`;
+      const ended = { ...base, line: view?.line, problem, state: 'failed' as const };
       // Undone, or left as it was: nothing more to do but close.
-      if (phase === 'putBack' && !undo) {
-        return {
-          ...base,
-          line: view?.line,
-          problem,
-          primary: { label: 'Close', run: dismiss },
-          others: [],
-          step,
-        };
-      }
+      if (phase === 'putBack' && !undo) return { ...ended, action: { ...TRY, again: null } };
       // Undoing went wrong, or stopped, and what's left can be undone again.
-      if (phase === 'putBack' || refused) {
-        return {
-          ...base,
-          line: view?.line,
-          problem,
-          primary: { label: 'Try again', run: putBack, busy: false },
-          others: [LEAVE_CLOSE],
-          step,
-        };
-      }
-      const again: FootButton =
-        link === null
-          ? { label: 'Try again', run: tryAgain, busy: false }
-          : // Not confirmed: GitHub's page shows whether it went.
-            { label: 'Open on GitHub', run: () => openOnGithub(link) };
+      if (phase === 'putBack' || refused) return { ...ended, action: { ...TRY, onRun: putBack } };
       return {
-        ...base,
-        line: view?.line,
-        problem,
+        ...ended,
         unsure: link !== null,
-        primary: again,
-        others: [LEAVE_CLOSE, ...(undo ? [undoButton(false)] : [])],
-        step,
+        action:
+          link === null
+            ? TRY
+            : // Not confirmed: GitHub's page shows whether it went.
+              { ...TRY, again: 'Open on GitHub', onRun: () => openOnGithub(link) },
+        other: undo ? { label: UNDO, onRun: putBack } : undefined,
       };
     }
     default:
@@ -392,76 +343,11 @@ function Body({ shown }: { shown: Shown }) {
   );
 }
 
-/** A button of the foot. The main one takes `⏎` and focus; the one that leaves shows `Esc`. */
-function FootAction({
-  button,
-  primary = false,
-  buttonRef,
-}: {
-  button: FootButton;
-  primary?: boolean;
-  buttonRef?: RefObject<HTMLButtonElement | null>;
-}) {
-  const keys = primary ? labels('enter') : button.leaves ? labels('esc') : undefined;
-  const busy = button.busy === true;
-  return (
-    <Button
-      ref={buttonRef}
-      variant={primary ? 'primary' : 'secondary'}
-      busy={button.working === undefined ? undefined : busy}
-      working={button.working}
-      onClick={(event) => {
-        // Not a double click's second, which would press what came up in its place unseen.
-        if (event.detail <= 1 && !busy) button.run();
-      }}
-    >
-      {button.label}
-      {keys && <Key keys={keys} decorative />}
-    </Button>
-  );
-}
-
-/** What takes `⏎` for itself: a button, a link or a field. */
-const CONTROLS = 'button, a[href], input, textarea, select, [role="button"]';
-
 /** The dialog, open while the store says. */
 export function ConversionDialog() {
   const open = useStore(stacksStore, (state) => state.dialog);
   const views = useStore(stacksStore, (state) => state.conversions);
-  const primary = useRef<HTMLButtonElement>(null);
   const shown = open && shownOf(open, views);
-  const step = shown?.step;
-  const isOpen = open !== undefined;
-  // A held key repeats, and focus follows each main button as it comes up, so a held `⏎` would
-  // press the next one too, such as "Convert to GitHub stack" after "Try again". While the dialog
-  // is open, only a key's first press acts: a repeat is stopped before a button, or anything else,
-  // sees it.
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (!event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [isOpen]);
-  // The main button takes focus as the dialog moves on, so `⏎` does what it says. Two frames: the
-  // button that had it may have just gone, and the dialog takes focus back for itself first.
-  useEffect(() => {
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => primary.current?.focus());
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [step]);
-  // `⏎` on the dialog itself, where a click leaves focus, presses its main button.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Enter' || event.repeat || event.defaultPrevented) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (event.target instanceof Element && event.target.closest(CONTROLS) !== null) return;
-    event.preventDefault();
-    primary.current?.click();
-  };
   return (
     <Dialog
       open={open !== undefined && (open.kind !== 'planning' || open.shown)}
@@ -471,19 +357,10 @@ export function ConversionDialog() {
       size="md"
       title={TITLE}
       description={shown?.description}
-      foot={
-        shown && (
-          <>
-            <DialogSpacer />
-            {shown.others.map((button) => (
-              <FootAction key={button.label} button={button} />
-            ))}
-            <FootAction button={shown.primary} primary buttonRef={primary} />
-          </>
-        )
-      }
-      initialFocus={primary}
-      onKeyDown={onKeyDown}
+      state={shown?.state}
+      action={shown && { ...shown.action, widest: CONVERT }}
+      other={shown?.other}
+      stays={shown?.stays}
       container={document.getElementById('root')}
       testId="make-stack"
     >

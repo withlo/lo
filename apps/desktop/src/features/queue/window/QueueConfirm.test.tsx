@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The merge queue's dialog, with main answered by a stand-in bridge: one title and one body from
 // the moment it opens, naming who changes which queue, the entry and its place, and what else the
-// change does; only a fresh `⏎` once it shows confirms, never a held one or the press that opened
-// it; its main button busy while the change is checked and sent; a change that went closes it with
+// change does; a press made while it's checked waits for the check; its main button busy while the
+// change is checked and sent; a change that went closes it with
 // a toast; one that didn't says why above the foot, with what can be done; one whose answer was
 // lost reads "Check again", which only looks; `Esc` before confirming forgets it; and a question
 // that no longer stands says why, or is asked again.
@@ -234,9 +234,13 @@ function waiting(numbers: number[]): QueueRead {
   };
 }
 
-/** A key-down of `⏎`, made now, so stamped now. */
-function enter(init: KeyboardEventInit = {}): KeyboardEvent {
-  return new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+/** `⌘⏎` in the dialog. */
+function send(): void {
+  act(() => {
+    dialog()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
+  });
 }
 
 function calls(channel: string): number {
@@ -327,36 +331,22 @@ describe('the question', () => {
 });
 
 describe('confirming', () => {
-  it('confirms only on a fresh `⏎` once it shows, then closes, and a toast says it went', async () => {
+  it('confirms on `⌘⏎`, pressed while it’s checked too, then closes, and a toast says it went', async () => {
     const plan = planOf();
     draw(<QueueConfirm />);
-    // The press that opened it went down before it showed.
-    const opening = enter();
-    await later();
-    ask(plan);
+    open({ kind: 'planning', again: undefined, note: undefined });
     await until(() => dialog() !== null);
+    // What it takes with it wasn't said as it was pressed.
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(opening);
-    });
-    // Held, it repeats; a field inside may take a press for itself.
-    act(() => {
-      dialog()!.dispatchEvent(enter({ repeat: true }));
-    });
-    const taken = enter();
-    taken.preventDefault();
-    act(() => {
-      dialog()!.dispatchEvent(taken);
-    });
+    send();
+    ask(planOf({ above: [261] }));
     expect(calls('queue.confirm')).toBe(0);
-
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    open({ kind: 'planning', again: undefined, note: undefined });
+    await later();
+    send();
+    ask(plan);
     // Pressed again while it's checked, nothing more is confirmed.
-    act(() => {
-      dialog()?.dispatchEvent(enter());
-    });
+    send();
     await until(() => acting.getState().dialog === undefined);
     expect(calls('queue.confirm')).toBe(1);
     expect(bridge.calls.find(([channel]) => channel === 'queue.confirm')?.[1]).toEqual({
@@ -376,9 +366,7 @@ describe('confirming', () => {
     ask(planOf({ kind: 'jump' }));
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'failed');
     const text = dialog()?.textContent ?? '';
     expect(text).toContain('Move #260 to front?');
@@ -395,9 +383,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'failed');
     expect(dialog()?.textContent).toContain('Couldn’t remove #260 from the merge queue');
     expect(button('Try again')).toBeDefined();
@@ -412,9 +398,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'failed');
     expect(dialog()?.textContent).toContain('GitHub didn’t respond.');
     expect(dialog()?.textContent).not.toContain('Offline');
@@ -428,9 +412,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'unknown');
     expect(button('Check again')).toBeDefined();
     expect(button('Try again')).toBeUndefined();
@@ -443,9 +425,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'unknown');
     expect(dialog()?.textContent).toContain('Removal not confirmed');
     expect(dialog()?.textContent).toContain('GitHub didn’t respond.');
@@ -466,9 +446,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'unknown');
     // The read it made has #260 gone; the tab hasn't heard it yet.
     looking = () => ({ read: stateOf([entry(1, 259)]).read, failed: undefined });
@@ -484,9 +462,7 @@ describe('confirming', () => {
     ask();
     await until(() => dialog() !== null);
     await later();
-    act(() => {
-      dialog()!.dispatchEvent(enter());
-    });
+    send();
     await until(() => stepKind() === 'unknown');
     showQueue(stateOf([entry(1, 259)]));
     act(() => button('Check again')!.click());

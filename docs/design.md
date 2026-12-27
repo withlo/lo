@@ -1028,11 +1028,10 @@ trust.
   resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. `i`
   opens a box with your newest comment's text, and saving it replaces the comment on GitHub. `dd`
   asks first, showing the comment's first line, whether it leaves your pending review and whether
-  its thread goes with it: `⏎` deletes it and `Esc` leaves it, and a held or repeated key never
-  confirms. Lo changes only your own comments, even where GitHub would let you change someone
-  else's: theirs are for GitHub's page. Between lines, a reply box and a comment box on the same
-  line can both be open; beside lines the popover holds one box at a time, and the one open closes
-  as another opens, keeping its draft.
+  its thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments,
+  even where GitHub would let you change someone else's: theirs are for GitHub's page. Between
+  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
+  holds one box at a time, and the one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1224,8 +1223,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   each time Lo asks again.
 - **Confirmation.** Every merge, queue entry, auto-merge turned on and override asks first. The
   confirmation names the account, the method, the target branch, the revision ("r5 of #4821, the one
-  on screen") and, for a stack, every layer that will merge. `⏎` confirms it and `Esc` goes back to
-  the panel. The press that opened it can't confirm it, and a held key never does.
+  on screen") and, for a stack, every layer that will merge. `⌘⏎` confirms it and `Esc` goes back to
+  the panel. Pressed while Lo still checks, it goes once the check ends, if the merge is the one the
+  confirmation showed. If the check finds more to say, such as layers that merge with it, it shows
+  that and waits for another press.
 - **Before it's sent.** Lo checks again as you confirm. It sends only if you're still signed in as
   the account, what it read of the PR is whole, at the head on screen and no more than 7 minutes
   old, that head is GitHub's, it knows where the PR sits, nothing else is merging it, no conversion
@@ -1305,8 +1306,8 @@ first, and so is a bottom layer that needs a rebase.
 
 Lo merges a PR only once it knows where it sits, from the stack list (section 4) and, for a GitHub
 stack, GitHub's own answer. Until then the panel says why and asks again by itself. It asks afresh
-each time it opens and as the stack's layers move, and `⏎` asks once more before it refuses, so a
-chain that changed since never leaves `⏎` doing nothing.
+each time it opens and as the stack's layers move, and `⌘⏎` asks once more before it refuses, so a
+chain that changed since never leaves `⌘⏎` doing nothing.
 
 ### The merge queue
 
@@ -1380,7 +1381,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
 | Comment box     | `⌘⏎` add to review (in the timeline's box, comment), `⌥⏎` comment now, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                                                                                                         |
-| Merge panel     | `⏎` merge or add to the merge queue, `a` turn auto-merge on or off, `⌥⏎` merge without the rules, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields               |
+| Merge panel     | `⌘⏎` merge or add to the merge queue, `a` turn auto-merge on or off, `⌥⏎` merge without the rules, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields              |
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
 | Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |
 | Palettes        | `⏎` open, `⌘⏎` the other way (a new window, the whole file), `⇥` changed files only in the file finder, `⌥⏎` show an action's key                                                                                                                                                                                                      |
@@ -1388,8 +1389,14 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 
 In code views, `m` and `gq` take the place of Vim's own keys in normal mode: Lo's code is read-only,
 so marks and formatting have no use there. The merge panel and the merge queue aren't code views, so
-`e`, `⇥`, `x` and the rest mean what their rows say. In the dialogs they open, `⏎` confirms and
-`Esc` cancels, and the press that opened a dialog never confirms it.
+`e`, `⇥`, `x` and the rest mean what their rows say.
+
+**`⌘⏎` sends what's in front:** a comment, a review, a merge, whatever the one lit button says, from
+anywhere in what holds it. In a pull request's tab with nothing in front, it opens your review. In
+every dialog it presses the main button and `Esc` leaves. Only a fresh press sends, never a held
+key, and only what was on screen as it was pressed: one made while a dialog still checks waits for
+the check, and goes only if nothing it showed has changed. Plain `⏎` opens, goes to or picks
+something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code

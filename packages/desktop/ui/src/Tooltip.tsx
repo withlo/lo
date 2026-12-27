@@ -50,12 +50,6 @@ export interface TooltipProps {
   /** Which side of the control it shows on, unless there's no room. */
   side?: 'top' | 'bottom' | 'left' | 'right' | undefined;
   /**
-   * With `'hover'`, it comes for the pointer alone and never for focus: for a control a view puts
-   * focus on by itself, such as a dialog's main button, where a tooltip nobody asked for would
-   * sit over the view as it opens.
-   */
-  on?: 'hover' | undefined;
-  /**
    * It shows only while the text it's around is cut short with an ellipsis, as a long path or
    * title is in a narrow row, and its label is then that text whole. A name drawn whole has no
    * tooltip: it would only say it again.
@@ -78,7 +72,7 @@ export interface TooltipProps {
  * It isn't the control's accessible name: an icon button still has its `aria-label`, and gives its
  * key with `aria-keyshortcuts`, as `Button` does from its `hintShortcut`.
  */
-export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: TooltipProps) {
+export function Tooltip({ label, keys, side = 'bottom', cut, children }: TooltipProps) {
   const container = useContext(Container);
   const trigger = useRef<HTMLElement | null>(null);
   // One function throughout, so the ref Base UI merges it into, and the control's own, stay put.
@@ -94,9 +88,8 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
       disabled={label === null}
       onOpenChange={(open, details) => {
         if (!open) return;
-        if (on === 'hover' && details.reason === 'trigger-focus') details.cancel();
         // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
-        else if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
+        if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
           details.cancel();
         } else setOpened((count) => count + 1);
       }}

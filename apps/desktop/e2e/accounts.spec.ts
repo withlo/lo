@@ -211,12 +211,11 @@ test('Sign out… in the palette asks first, then removes the account and its to
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
   await page.keyboard.type('Sign out');
   await page.keyboard.press('Enter');
-  // One account: the dialog says what happens, with nothing done yet, and `⏎` does it.
+  // One account: the dialog says what happens, with nothing done yet, and `⌘⏎` does it.
   const dialog = page.getByTestId('sign-out');
   await expect(dialog).toContainText('Sign out of rozed-bot?');
   expect(rows('SELECT count(*) AS n FROM accounts_grants')).toEqual([{ n: 1 }]);
-  await expect(dialog.getByRole('button', { name: /^Sign out/ })).toBeFocused();
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog).toBeHidden();
   await expect.poll(() => rows('SELECT count(*) AS n FROM accounts_accounts')).toEqual([{ n: 0 }]);
   expect(rows('SELECT count(*) AS n FROM accounts_grants')).toEqual([{ n: 0 }]);

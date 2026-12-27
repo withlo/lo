@@ -272,8 +272,8 @@ test.describe('signing in', () => {
     await page.keyboard.press('Enter');
     const dialog = page.getByTestId('sign-in');
     await expect(dialog.getByRole('img', { name: 'Code F A K E - 1 2 3 4' })).toBeVisible();
-    // Focus moves into the dialog a moment after it shows; Esc is the dialog's once it has.
-    await expect(dialog.getByRole('button', { name: /Copy and open GitHub/ })).toBeFocused();
+    // Focus is the dialog's from its first frame, and so is Esc.
+    await expect(dialog).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(signIn(page)).toBeFocused();

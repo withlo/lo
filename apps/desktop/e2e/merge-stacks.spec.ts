@@ -117,14 +117,14 @@ test('a GitHub stack’s top layer merges with the layer below it as one, showin
   );
   await expect(panel(page).getByRole('button', { name: /Merge 2 layers…/ })).toBeVisible();
 
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await asks(page, 'Merge 2 layers');
   await expect(rows(page)).toHaveText([
     new RegExp(`#${stack1.number} Fixture M8: stack, first layer`),
     new RegExp(`#${stack2.number} Fixture M8: stack, second layer`),
   ]);
 
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   // The dialog stays, its main button busy, until it says it's done; no toast says it meanwhile.
   await expect(dialog(page).getByRole('status').filter({ hasText: 'Merged 2 layers' })).toBeVisible(
     { timeout: MERGING },
@@ -169,7 +169,7 @@ test.describe('a chain that can’t be a GitHub stack', () => {
       { timeout: PLACED },
     );
 
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Merge #${chain1.number}`);
     // With a merge commit, GitHub's default here, the layers moved need no rebase.
     await expect(dialog(page)).toContainText('Merge commit');
@@ -183,7 +183,7 @@ test.describe('a chain that can’t be a GitHub stack', () => {
       'The layers above move once it has merged, while Lo is open.',
     );
 
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     // The dialog says it's done once the layers above have moved, and no toast does.
     await expect(
       dialog(page)

@@ -894,7 +894,7 @@ function titlesOf(rows: readonly Row[], keep: (row: Row) => boolean): string {
 }
 
 /**
- * Why `⏎` in the panel can't merge now, or nothing when it can: a dimmed control's reason, in a
+ * Why `⌘⏎` in the panel can't merge now, or nothing when it can: a dimmed control's reason, in a
  * few words. Blocked, it's the reasons' titles, a line each, which the panel lists above it.
  */
 export function cantMerge(
@@ -1234,7 +1234,7 @@ export function placedLabel(placement: Placement | undefined, queued: boolean, a
   return `Merge ${placement.below.length + 1} layers`;
 }
 
-/** Why `⏎` in the merge panel doesn't merge where the pull request sits, if it doesn't. */
+/** Why `⌘⏎` in the merge panel doesn't merge where the pull request sits, if it doesn't. */
 export function placedWhy(placement: Placement | undefined): string | undefined {
   switch (placement?.kind) {
     case 'convert':

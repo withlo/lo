@@ -137,7 +137,7 @@ function planAgain(tab: string, number: number, shown: boolean): void {
     );
 }
 
-/** `⏎` on the plan: main runs it, once. */
+/** `⌘⏎` on the plan: main runs it, once. */
 export function confirm(): void {
   const now = dialogNow();
   if (now?.kind !== 'confirm' || now.sending) return;

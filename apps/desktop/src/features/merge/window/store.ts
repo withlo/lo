@@ -88,7 +88,7 @@ export interface Panel {
   readonly place: Place;
   /**
    * How many times the panel has asked where it sits afresh, whatever it was asked at: as it
-   * opens, while Lo lists the open pull requests again, and as `⏎` asks again.
+   * opens, while Lo lists the open pull requests again, and as `⌘⏎` asks again.
    */
   readonly round: number;
   /**

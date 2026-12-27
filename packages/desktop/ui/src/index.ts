@@ -167,6 +167,7 @@ export {
   Dialog,
   DialogSpacer,
   type DialogAction,
+  type DialogOther,
   type DialogProps,
   type DialogSize,
   type DialogState,

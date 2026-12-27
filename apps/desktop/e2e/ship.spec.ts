@@ -182,11 +182,11 @@ test.describe('on your own pull request', () => {
     ).toBeVisible();
     expect(merges(github, number)).toBe(0);
 
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     // The dialog says it's done, and no toast does.
     await expect(done(page, `Merged #${number}`)).toBeVisible({ timeout: MERGING });
     await expect(said(page, `Merged #${number}`)).toHaveCount(1);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog(page)).toBeHidden();
     expect(merges(github, number)).toBe(1);
     expect(writes(github, 'AddPullRequestReview')).toBe(0);
@@ -202,7 +202,7 @@ test.describe('into a branch with a merge queue, while its checks run', () => {
     await ship(page, number, 'Turn on auto-merge?');
     await expect(steps(page).nth(1)).toContainText('Turn on auto-merge.');
     await expect(steps(page).nth(1)).toContainText('It joins the merge queue for e4/queued once');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(done(page, `Turned on auto-merge for #${number}`)).toBeVisible({
       timeout: MERGING,
     });
@@ -230,7 +230,7 @@ test.describe('on a pull request someone else opened', () => {
     await expect(dialog(page).getByRole('button', { name: /^Approve and ship/ })).toBeVisible();
     expect(writes(github, 'AddPullRequestReview')).toBe(0);
 
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(done(page, `Approved #${number} and turned on auto-merge`)).toBeVisible({
       timeout: MERGING,
     });
@@ -250,7 +250,7 @@ test.describe('when someone pushes once auto-merge is on', () => {
     const { number } = pulls.queuedSlow1;
     await open(page, number, 'Can’t merge yet');
     await ship(page, number);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     // The tab's banner says it in one line, and offers the push.
     await expect(tabBanners(page).getByText(/after your approval · Auto-merge is off/)).toBeVisible(
       {
@@ -270,7 +270,7 @@ test.describe('when GitHub reads it as conflicting once approved', () => {
     const { number } = pulls.queuedSlow1;
     await open(page, number, 'Can’t merge yet');
     await ship(page, number);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText(`Couldn’t merge #${number}`, { timeout: MERGING });
     await expect(alert).toContainText('Can’t merge');
@@ -282,7 +282,7 @@ test.describe('when GitHub reads it as conflicting once approved', () => {
     expect(writes(github, 'AddPullRequestReview')).toBe(1);
     expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(0);
 
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog(page)).toBeHidden();
   });
 });
@@ -298,7 +298,7 @@ test.describe('when someone pushed after the plan', () => {
     await open(page, number, 'Can’t merge yet');
     await ship(page, number);
     await expect(steps(page).nth(0)).toContainText(`Approve #${number} as rozed-bot.`);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText(`Couldn’t approve #${number}`, { timeout: MERGING });
     await expect(alert).toContainText('This revision is out of date.');

@@ -268,7 +268,7 @@ function again(): HTMLButtonElement {
   return found;
 }
 
-test('says the definition can’t be checked where it couldn’t be read, with Save dimmed, and reads it again on Try again, once at a time, handing focus to Save', async () => {
+test('says the definition can’t be checked where it couldn’t be read, with Save dimmed, and reads it again on Try again, once at a time, handing focus to the definition', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await render();
   unreadable = true;
@@ -291,11 +291,11 @@ test('says the definition can’t be checked where it couldn’t be read, with S
   expect(reads - before).toBe(1);
   expect(again().getAttribute('aria-busy')).toBe('true');
 
-  // Read, the note goes, and focus goes from its button to Save.
+  // Read, the note goes, and focus goes from its button to the field.
   await act(async () => gate?.resolve());
   await landed();
   expect(notes()).toEqual([]);
-  expect(document.activeElement).toBe(save());
+  expect(document.activeElement).toBe(field());
   expect(save().getAttribute('aria-disabled')).toBeNull();
   act(() => save().click());
   await landed();

@@ -3,7 +3,7 @@
 // recorded from the app, beside lines, as Lo starts, and between lines. On line 2's thread, `r`
 // opens a reply box, beside lines in its popover where its card offers a reply, between lines
 // right after its card, and `⌥⏎` posts the reply; `i` opens a box with the reply's text in its
-// place, and `⌘⏎` saves the edit over it; `dd` asks first, and `⏎` deletes it. On line 5's
+// place, and `⌘⏎` saves the edit over it; `dd` asks first, and `⌘⏎` deletes it. On line 5's
 // resolved thread, `x` unresolves it, and `x` again resolves it; beside lines, the first `x` from
 // the line pins its popover, changing nothing. Each change comes into the card as GitHub reads it
 // back. In the timeline, as
@@ -242,14 +242,14 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     });
   });
 
-  await test.step('`dd` asks first, and `⏎` deletes the reply', async () => {
+  await test.step('`dd` asks first, and `⌘⏎` deletes the reply', async () => {
     await page.keyboard.press('d');
     await page.keyboard.press('d');
     const dialog = page.getByTestId('delete-comment');
     await expect(dialog).toContainText('Delete comment?');
     await expect(dialog).toContainText('Three tries at most. Then it gives up.');
     await expect(dialog.getByRole('button', { name: /Cancel/ })).toBeVisible();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toHaveCount(0);
     await expect(thread).not.toContainText('Three tries at most.', { timeout: 20_000 });
   });
@@ -366,7 +366,7 @@ test.describe('in the timeline', () => {
       await expect(timeline).toBeFocused();
     });
 
-    await test.step('`dd` asks first, and `⏎` deletes the comment, the keyboard going to the row before it', async () => {
+    await test.step('`dd` asks first, and `⌘⏎` deletes the comment, the keyboard going to the row before it', async () => {
       // The comment is the newest event: the row before it is its neighbour once it goes.
       const before = await comment.evaluate(
         (row) => row.previousElementSibling?.getAttribute('data-key') ?? null,
@@ -377,7 +377,7 @@ test.describe('in the timeline', () => {
       const dialog = page.getByTestId('delete-comment');
       await expect(dialog).toContainText('Delete comment?');
       await expect(dialog).toContainText('Posted from the timeline’s box. Then edited.');
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
       await expect(comment).toHaveCount(0, { timeout: 20_000 });
       // Not back at the description, at the top.

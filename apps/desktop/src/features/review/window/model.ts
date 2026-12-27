@@ -5,7 +5,6 @@
 
 import { REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
 import { ago, clock, type DialogState } from '@lo/ui';
-import type { System } from '@lo/ui/commands';
 
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
@@ -393,35 +392,6 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
 export function pausedUntil(view: DialogView, now: number): number | undefined {
   const until = view.pausedUntil;
   return until !== null && until > now ? until : undefined;
-}
-
-/** What the dialog hears of a key: its name, whether it's held, and its modifiers. */
-export interface DialogKey {
-  readonly key: string;
-  readonly repeat: boolean;
-  readonly metaKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
-}
-
-/**
- * What the dialog does with a key, before what has focus hears it: `submit` for `⌘⏎` (`Ctrl+⏎` on
- * Linux); `drop` for a held `⏎` where it would confirm, `⌘⏎` anywhere or `⏎` outside the summary's
- * editor, so a held key submits nothing more; nothing for any other, a held `⏎` in the editor among
- * them, which goes on making lines.
- */
-export function dialogKey(
-  key: DialogKey,
-  system: System,
-  inEditor: boolean,
-): 'submit' | 'drop' | undefined {
-  if (key.key !== 'Enter') return undefined;
-  const command = system === 'mac' ? key.metaKey : key.ctrlKey;
-  const other = system === 'mac' ? key.ctrlKey : key.metaKey;
-  const submits = command && !other && !key.altKey && !key.shiftKey;
-  if (key.repeat) return submits || !inEditor ? 'drop' : undefined;
-  return submits ? 'submit' : undefined;
 }
 
 /** Whether a review can't be sent now, as submitting stands: it's sent, or may be on GitHub. */

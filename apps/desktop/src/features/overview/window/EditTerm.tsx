@@ -6,7 +6,7 @@
 // new term, or one that waits, on an open pull request, it says when it joins: as that merges, or
 // now. Save pressed while it's dimmed marks the fields in its way, says under each what it lacks, and
 // focuses the first.
-// "Save" (`⌘⏎`) says "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes
+// "Save" says "Saving…" while main writes it, when nothing leaves it; saved, the dialog closes
 // and focus goes back where it was. A term changed since it opened comes back over the field, theirs
 // as it reads, with its other forms where they aren't those written, and "Save mine"; a failure says
 // why, with "Try again"; and an answer lost, "Check again", which only looks. While it's saved, and
@@ -25,11 +25,9 @@ import {
   type DialogAction,
   type ProblemProps,
 } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import { DefinitionPreview } from '@lo/ui/overview';
 import {
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -39,7 +37,6 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import type { TermNow } from '../contract.ts';
@@ -81,34 +78,12 @@ import {
 import { useNow } from './hooks.ts';
 import { terms } from './terms.ts';
 
-/** A key written in Lo's notation as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
-
 /** What a definition may hold, as it's written. */
 const HOLDS = ['`code`', '[words](code:src/cost.ts#L12)', '[words](term:bucket)'];
 
 /** Whether a key is part of an IME composition, including the keydown that starts one. */
 function composing(event: KeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
-}
-
-/**
- * Whether `event` is `⌘⏎` on macOS, `Ctrl+⏎` elsewhere: never while an input method composes,
- * whose text isn't in the field until it's committed.
- */
-function isSave(event: KeyboardEvent): boolean {
-  if (event.key !== 'Enter' || event.altKey || event.shiftKey || composing(event)) return false;
-  return registry().system === 'mac'
-    ? event.metaKey && !event.ctrlKey
-    : event.ctrlKey && !event.metaKey;
 }
 
 /**
@@ -178,14 +153,14 @@ function Conflict({
 
 /**
  * {@link UNCHECKED}, with "Try again", busy while it reads. Read, the note goes, and focus on its
- * button goes to `save`, the dialog's main button, which it was in the way of.
+ * button goes to `field`, the definition's.
  */
-function Unchecked({ busy, save }: { busy: boolean; save: RefObject<HTMLButtonElement | null> }) {
+function Unchecked({ busy, field }: { busy: boolean; field: RefObject<HTMLElement | null> }) {
   const again = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = again.current;
-    return () => handOffFocus([button], () => [save.current]);
-  }, [save]);
+    return () => handOffFocus([button], () => [field.current]);
+  }, [field]);
   return (
     <li className="flex items-center gap-8 text-danger text-small">
       <span className="min-w-0">{UNCHECKED}</span>
@@ -283,7 +258,7 @@ function Joins({ open, pull }: { open: EditOpen; pull: number }) {
 /**
  * The dialog's body: everything but its foot. `term` is a new term's field and `field` the
  * definition's, of which the dialog focuses one as it opens, and `aliases` the other forms';
- * `marked`, the fields in Save's way once it has been tried; and `save`, its main button.
+ * and `marked`, the fields in Save's way once it has been tried.
  */
 function Body({
   open,
@@ -293,7 +268,6 @@ function Body({
   term,
   field,
   aliases,
-  save,
 }: {
   open: EditOpen;
   notes: readonly EditNote[];
@@ -302,7 +276,6 @@ function Body({
   term: RefObject<HTMLInputElement | null>;
   field: RefObject<HTMLTextAreaElement | null>;
   aliases: RefObject<HTMLInputElement | null>;
-  save: RefObject<HTMLButtonElement | null>;
 }) {
   const id = useId();
   const count = charactersIn(open.definition);
@@ -355,7 +328,7 @@ function Body({
           onChange={(event) => changeDefinition(event.currentTarget.value)}
           onKeyDown={(event) => {
             // One paragraph: `⏎` types nothing, but an input method's commits what it composed.
-            if (event.key === 'Enter' && !composing(event) && !isSave(event)) {
+            if (event.key === 'Enter' && !composing(event)) {
               event.preventDefault();
             }
           }}
@@ -405,7 +378,7 @@ function Body({
       {unchecked && (
         // Save is dimmed by it, and Try again is what's to be done about it.
         <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-4 p-0">
-          <Unchecked busy={open.rechecking} save={save} />
+          <Unchecked busy={open.rechecking} field={field} />
         </ul>
       )}
       {open.draftAt !== undefined && !held && (
@@ -447,24 +420,9 @@ export function EditTermDialog(): ReactNode {
   // The definitions, whose names the notes check what's written against.
   const known = useTabState(terms, open?.tab ?? '');
   const now = useNow(open !== undefined, 30_000);
-  const primary = useRef<HTMLButtonElement>(null);
   const term = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const aliases = useRef<HTMLInputElement>(null);
-  const isOpen = open !== undefined;
-
-  // A held key that would save does nothing more: a held `⌘⏎` never saves twice.
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (event.repeat && event.key === 'Enter') {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [isOpen]);
 
   const notes = open ? editNotes(open, namesFor(open, known)) : [];
   const unconfirmed = open?.step.kind === 'unconfirmed';
@@ -472,8 +430,6 @@ export function EditTermDialog(): ReactNode {
     label: saveLabel(open),
     working: wordsOf(open).saving,
     onRun: () => void (unconfirmed ? checkEdit() : saveEdit()),
-    keys: labels('cmd+enter'),
-    shortcut: shortcut('cmd+enter'),
     disabled: unconfirmed ? undefined : saveOff(open, notes),
     onRefused: () => {
       saveTried();
@@ -494,7 +450,7 @@ export function EditTermDialog(): ReactNode {
 
   return (
     <Dialog
-      open={isOpen}
+      open={open !== undefined}
       onOpenChange={(next) => {
         if (!next) closeEdit();
       }}
@@ -504,14 +460,7 @@ export function EditTermDialog(): ReactNode {
       state={open && dialogStateOf(open.step)}
       action={action}
       problem={open && problemOf(open)}
-      leaveKeys={labels('esc')}
-      mainRef={primary}
       initialFocus={open?.start === 'term' ? term : field}
-      onKeyDown={(event) => {
-        if (!isSave(event) || event.repeat) return;
-        event.preventDefault();
-        primary.current?.click();
-      }}
       container={document.getElementById('root')}
       testId="edit-term"
     >
@@ -526,7 +475,6 @@ export function EditTermDialog(): ReactNode {
           term={term}
           field={field}
           aliases={aliases}
-          save={primary}
         />
       )}
     </Dialog>
