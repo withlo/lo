@@ -194,6 +194,18 @@ test('adds nothing the cassette holds already, nor an answer with errors', async
   expect(readCassette(dir).info.added).toBeUndefined();
 });
 
+test('adds GitHub’s answer that what a query asks for isn’t there', async () => {
+  const dir = cassette();
+  const gone = {
+    data: { node: null },
+    errors: [{ type: 'NOT_FOUND', path: ['node'], message: 'Could not resolve to a node.' }],
+  };
+  const { fetch } = answering(JSON.stringify(gone));
+  const variables = [{ ids: ['PR_9'] }];
+  await addAnswers({ fetch, token: FAKE_TOKEN, query: NEW, variables, dirs: [dir], at: 'now' });
+  expect(readCassette(dir).interactions[2]?.interaction.response.body).toEqual(gone);
+});
+
 test('copies an answer another cassette recorded after the rest, once', () => {
   const dir = cassette();
   const other = cassette();

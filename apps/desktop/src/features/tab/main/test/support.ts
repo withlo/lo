@@ -87,30 +87,12 @@ export interface ReplayGithubOptions {
 }
 
 /**
- * The cassette's replay, which holds what GitHub answers about a pull request it doesn't have over
- * REST alone, with what it answers over GraphQL.
- */
-function replaying(cassette: string): typeof globalThis.fetch {
-  const replay = replayFetch(cassette);
-  return (input, init) => {
-    if (typeof init?.body !== 'string' || !/"number":9999\b/.test(init.body)) {
-      return replay(input, init);
-    }
-    const message = 'Could not resolve to a PullRequest with the number of 9999.';
-    const error = { type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message };
-    return Promise.resolve(
-      Response.json({ data: { repository: { pullRequest: null } }, errors: [error] }),
-    );
-  };
-}
-
-/**
  * GitHub as the accounts feature provides it, answered from `cassette`: each account a real client
  * and poller, with the poller's cache in memory. Which accounts see a repository is asked of
  * GitHub, as `Accounts` asks it, and owners' choices are remembered in `remembered`.
  */
 export function replayGithub(cassette: string, options: ReplayGithubOptions = {}) {
-  const fetch = options.fetch ?? replaying(cassette);
+  const fetch = options.fetch ?? replayFetch(cassette);
   const logins = [...(options.logins ?? ['rozed-bot'])];
   const cache = options.cache ?? new MemoryPollCache();
   const remembered = new Map<string, string>();

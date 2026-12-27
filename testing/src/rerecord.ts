@@ -140,9 +140,9 @@ export interface AddOptions {
  * began to send after it was recorded, so the rest of it stays as it was. Each cassette gets its
  * own request to GitHub. Nothing else changes but `cassette.json`, which notes when the operation
  * was added. As {@link rerecord} does, it sends only queries and keeps only what the recorder
- * keeps; it writes nothing unless every answer came back `200` without errors and without a
- * secret, and refuses a cassette that already holds the operation with the same variables.
- * Returns how many it added in each folder.
+ * keeps; it writes nothing unless every answer came back `200`, without a secret and without errors
+ * but for what was asked for not being there, and refuses a cassette that already holds the
+ * operation with the same variables. Returns how many it added in each folder.
  */
 export async function addAnswers(options: AddOptions): Promise<Map<string, number>> {
   const { fetch, token, query, variables, dirs, at } = options;
@@ -169,9 +169,9 @@ export async function addAnswers(options: AddOptions): Promise<Map<string, numbe
         response: { status: 200, headers: {} },
       };
       const answer = await ask(fetch, token, query, operation, request);
-      if (answer.response.status !== 200 || hasErrors(answer.response)) {
+      if (answer.response.status !== 200 || isRefusal(answer.response)) {
         throw new Error(
-          `${dir}: GitHub answered ${operation} with ${JSON.stringify(asked)} ${answer.response.status}${hasErrors(answer.response) ? ' with errors' : ''}`,
+          `${dir}: GitHub answered ${operation} with ${JSON.stringify(asked)} ${answer.response.status}${isRefusal(answer.response) ? ' with errors' : ''}`,
         );
       }
       index += 1;
@@ -359,6 +359,15 @@ export function copyAnswer({ from, dirs, at }: CopyOptions): void {
 /** Whether a GraphQL answer holds errors. */
 function hasErrors(response: RecordedResponse): boolean {
   return isObject(response.body) && Array.isArray(response.body['errors']);
+}
+
+/** Whether a GraphQL answer has any error but that what was asked for isn't there. */
+function isRefusal(response: RecordedResponse): boolean {
+  const errors = isObject(response.body) ? response.body['errors'] : undefined;
+  return (
+    Array.isArray(errors) &&
+    errors.some((error) => !isObject(error) || error['type'] !== 'NOT_FOUND')
+  );
 }
 
 /** `interaction`'s request sent again with `query`, and GitHub's answer, as the recorder keeps them. */
