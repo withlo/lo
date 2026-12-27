@@ -549,12 +549,12 @@ function Rows({
     return own ? setScopeSource(own, { target: () => rowTarget(drawn) }) : undefined;
   }, [drawn]);
   const leave = useMemo(() => () => list.current?.focus({ preventScroll: true }), []);
-  // A right-click on a row: the row's menu, the keyboard moving to it.
+  // A right-click on a row: the row's menu, the keyboard moving to it, and nothing scrolling.
   const menu = useMenuTarget((event) => {
     const element = event.target instanceof Element ? event.target.closest('li[data-key]') : null;
     const key = element instanceof HTMLElement ? element.dataset['key'] : undefined;
     if (key === undefined || !rows.some((row) => row.key === key)) return undefined;
-    focusRow(drawn, key);
+    focusedRows.set(tab.id, key);
     list.current?.focus({ preventScroll: true });
     return { kind: 'row', row: key };
   });
@@ -590,7 +590,8 @@ function Rows({
             saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
             leave={leave}
             onFocus={(event) => {
-              focusRow(drawn, row.key);
+              // The keyboard moves to what was clicked, which stays where it is on screen.
+              focusedRows.set(tab.id, row.key);
               // A link or button clicked in the row keeps focus, for what it does.
               if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
             }}

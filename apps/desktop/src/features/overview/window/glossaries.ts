@@ -267,10 +267,10 @@ function rowElement(tab: string, key: string): HTMLElement | null {
 }
 
 /**
- * Puts the keyboard on the row of the term `key` in glossary tab `tab`, gives its list focus, and
- * brings the row into view: at the top, landed on, for a jump; else as little as it takes.
+ * Puts the keyboard on the row of the term `key` in glossary tab `tab`, where it is on screen, and
+ * gives its list focus: a click on it.
  */
-export function putCursor(tab: string, key: string, jump = false): void {
+export function putCursor(tab: string, key: string): void {
   const keys = (() => {
     const shown = glossaryOnScreen();
     return shown?.id === tab ? keysNow(shown) : [];
@@ -278,6 +278,14 @@ export function putCursor(tab: string, key: string, jump = false): void {
   cursors.set(tab, { key, at: Math.max(0, keys.indexOf(key)) });
   const list = drawn?.tab === tab ? drawn.list() : null;
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
+}
+
+/**
+ * Puts the keyboard on the row of the term `key` in glossary tab `tab`, as {@link putCursor} does,
+ * and brings it into view: at the top, landed on, for a jump; else as little as it takes.
+ */
+function moveCursor(tab: string, key: string, jump = false): void {
+  putCursor(tab, key);
   requestAnimationFrame(() => {
     const row = rowElement(tab, key);
     if (!row) return;
@@ -298,7 +306,7 @@ export function move(by: number): void {
   if (!tab) return;
   const keys = keysNow(tab);
   if (keys.length === 0) return;
-  putCursor(tab.id, stepIn(keys, cursorNow(tab), by));
+  moveCursor(tab.id, stepIn(keys, cursorNow(tab), by));
 }
 
 /** `g g` and `G`: the first row, or the last. */
@@ -307,7 +315,7 @@ export function moveToEnd(end: 'first' | 'last'): void {
   if (!tab) return;
   const keys = keysNow(tab);
   const key = end === 'first' ? keys[0] : keys.at(-1);
-  if (key !== undefined) putCursor(tab.id, key);
+  if (key !== undefined) moveCursor(tab.id, key);
 }
 
 /** How many rows a page is in the list drawn now: as many as its pane shows, one at least. */
@@ -547,5 +555,5 @@ export function landWhenDrawn(tab: string): void {
   const key = landing.get(tab);
   if (key === undefined || drawn?.tab !== tab || !rowElement(tab, key)) return;
   landing.delete(tab);
-  putCursor(tab, key, true);
+  moveCursor(tab, key, true);
 }

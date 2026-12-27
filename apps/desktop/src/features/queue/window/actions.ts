@@ -86,12 +86,18 @@ export function rowTarget(tab: string): Target {
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
 }
 
-/** Puts the keyboard on row `key` of merge queue tab `tab`, and brings it on screen. */
-export function focusRow(tab: string, key: string): void {
+/** Puts the keyboard on row `key` of merge queue tab `tab`, where it is on screen: a click on it. */
+export function pickRow(tab: string, key: string): void {
   focusedRows.set(tab, key);
   const element = table?.tab === tab ? table.element() : null;
   if (element && document.activeElement !== element) element.focus({ preventScroll: true });
+}
+
+/** Puts the keyboard on row `key` of merge queue tab `tab`, and brings it on screen. */
+export function focusRow(tab: string, key: string): void {
+  pickRow(tab, key);
   requestAnimationFrame(() => {
+    const element = table?.tab === tab ? table.element() : null;
     const row = element?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
     if (row) reveal(row);
   });

@@ -18,6 +18,7 @@ import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts'
 import keys from '../keys.ts';
 import {
   compare,
+  focusRow,
   hasCode,
   move,
   nextLink,
@@ -104,7 +105,11 @@ export default {
     showComment: onRow(
       (row, { tab }) =>
         stillHidden(tab.id, row) ? undefined : 'This event isn’t a hidden comment',
-      (row, timeline) => revealHidden(timeline, row.key),
+      (row, timeline) => {
+        revealHidden(timeline, row.key);
+        // Asked for by name, as from the palette, its row may be off screen.
+        focusRow(timeline, row.key);
+      },
     ),
     showInDiff: shownInDiff,
     compare: onRow(

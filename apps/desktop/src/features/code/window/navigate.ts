@@ -374,6 +374,8 @@ export interface ListedReferences {
   readonly found: References & { readonly name: string };
   /** The reference the keyboard is on, by its place in the list. */
   readonly focused: number;
+  /** How many times a key moved the keyboard, which brings its reference on screen: a click doesn't. */
+  readonly moves: number;
   /** The one last gone to, if any. */
   readonly current: number | undefined;
   /** Lines read for references that came without theirs, by their places in the list. */
@@ -453,6 +455,7 @@ export async function references(target: LineTarget): Promise<void> {
     commit: file.commit,
     found: { ...found, name },
     focused: 0,
+    moves: 0,
     current: undefined,
     texts: new Map(),
     before,
@@ -481,7 +484,7 @@ export function stepReferences(by: 1 | -1): void {
   if (typeof on === 'string') return;
   const { tab, list } = on;
   const focused = Math.max(0, Math.min(list.found.answers.length - 1, list.focused + by));
-  if (focused !== list.focused) listed.set(tab, { ...list, focused });
+  if (focused !== list.focused) listed.set(tab, { ...list, focused, moves: list.moves + 1 });
 }
 
 /** Goes to reference `index` of tab `tab`'s, as the peek's `⏎` goes. */
