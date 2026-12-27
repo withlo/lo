@@ -372,8 +372,8 @@ export class Writer {
   /** The last write to each pull request, by its key, which the next one waits for. */
   readonly #lastWrite = new Map<string, Promise<unknown>>();
   /**
-   * The pull requests, by their keys, written to since your pending review on them was last read
-   * afresh: the next write is planned from a read made after.
+   * The pull requests, by their keys, written to since Lo started: the next write to one is planned
+   * from your pending review as read after the last.
    */
   readonly #written = new Set<string>();
   /** The waits before looking for comments whose answers were lost. */

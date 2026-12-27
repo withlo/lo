@@ -514,9 +514,9 @@ export const NOTHING_TO_UNDO = 'Nothing to undo';
 export const DISCARDED = 'Discarded draft';
 export const UNDO = 'Undo';
 
-/** What the note says as a tab closes with drafts of pull request `number` in it: "Kept draft on #41". */
-export function keptOn(number: number, drafts: number): string {
-  return `Kept ${drafts === 1 ? 'draft' : `${drafts} drafts`} on #${number}`;
+/** What the note says as a tab closes with drafts of pull request `number` in it: "Saved draft on #41". */
+export function savedOn(number: number, drafts: number): string {
+  return `Saved ${drafts === 1 ? 'draft' : `${drafts} drafts`} on #${number}`;
 }
 
 /** What it says instead where main couldn't save one: "Couldn’t save the draft on #41". */

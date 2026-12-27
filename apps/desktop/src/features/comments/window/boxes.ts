@@ -15,7 +15,7 @@
 // timeline is, and so does a box the diff or a block took down as it was drawn again, or the
 // timeline let go as it went, and, after the window is loaded again, every draft's. Text is saved
 // 300 ms after typing stops, within a second while it goes on, and at once as the box, its tab or
-// the window closes. As its tab closes, a note says the draft is kept, and opens it again. What main
+// the window closes. As its tab closes, a note says the draft is saved, and opens it again. What main
 // refuses to save of a box a switch of account closes stays here, as the account's that wrote it:
 // main is asked again, and its box has it as the account is back. While it's sent, and until Lo
 // knows whether it posted, its text is held as it is. A box goes once what it sent is on GitHub, or
@@ -175,7 +175,7 @@ import {
   whereText,
   whyOf,
   couldntSaveOn,
-  keptOn,
+  savedOn,
   NOTHING_TO_DISCARD,
   NOTHING_TO_UNDO,
   OPEN_DRAFT,
@@ -2464,7 +2464,8 @@ const treesMade = new Map<Box, Promise<void>>();
  * waited for it first, so main has the comment before it closes the tab.
  */
 export function leavingFrom(view: string): Promise<unknown> | undefined {
-  const making = [...boxesOf(view).values()].flatMap((box) => treesMade.get(box) ?? []);
+  const own = views.get(view)?.values() ?? [];
+  const making = [...own].flatMap((box) => treesMade.get(box) ?? []);
   return making.length === 0 ? undefined : Promise.all(making);
 }
 
@@ -2838,7 +2839,7 @@ const sought = new Map<string, { readonly draft: Box; readonly asked: number }>(
 function openAgain(box: Box, pull: PostPull): void {
   const { view, login } = box;
   if (login === undefined) return;
-  withdrawKept(pull);
+  withdrawSaved(pull);
   const asked = inputsSoFar();
   const open = async () => {
     if (!(await box.saved)) save(box, box.state.place, box.state.text, homeRow(box.home));
@@ -3446,27 +3447,27 @@ export function takeEarlyDrafts(view: string): void {
 }
 
 /** What the note of each pull request closed with drafts says while it may show, by {@link pullKey}. */
-const keptNotes = new Map<string, string>();
+const savedNotes = new Map<string, string>();
 
 function pullKey({ owner, repo, number }: PostPull): string {
   return `${owner}/${repo}#${number}`.toLowerCase();
 }
 
-/** Takes the note that `pull`'s drafts are kept away: it's open again, or closed again since. */
-function withdrawKept(pull: PostPull): void {
+/** Takes away the note that `pull`'s drafts are saved: it's open again, or closed again since. */
+function withdrawSaved(pull: PostPull): void {
   const key = pullKey(pull);
-  const line = keptNotes.get(key);
+  const line = savedNotes.get(key);
   if (line === undefined) return;
-  keptNotes.delete(key);
+  savedNotes.delete(key);
   withdraw(line, '');
 }
 
 /**
- * Says that the drafts among `boxes`, whose tab showed `pull` and closed, are kept, once main has
+ * Says that the drafts among `boxes`, whose tab showed `pull` and closed, are saved, once main has
  * them, or that it couldn't save one. Its button opens the one that was open, or the last, again.
  * One on its way to GitHub says itself how that goes.
  */
-function sayKept(pull: PostPull | undefined, boxes: readonly Box[]): void {
+function saySaved(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!pull) return;
   for (const box of boxes) box.closedOn = pull;
   const drafts = boxes.filter((box) => {
@@ -3478,10 +3479,10 @@ function sayKept(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!last) return;
   void Promise.all(drafts.map((box) => box.saved)).then((saved) => {
     const lost = saved.includes(false);
-    const line = lost ? couldntSaveOn(pull.number) : keptOn(pull.number, drafts.length);
+    const line = lost ? couldntSaveOn(pull.number) : savedOn(pull.number, drafts.length);
     const action = { label: OPEN_DRAFT, onClick: () => showDraft(last) };
-    withdrawKept(pull);
-    keptNotes.set(pullKey(pull), line);
+    withdrawSaved(pull);
+    savedNotes.set(pullKey(pull), line);
     if (lost) notify(line, '', { action });
     else remark(line, action);
   });
@@ -3492,7 +3493,7 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
   for (const [view, own] of views) {
     if (kept.has(view)) continue;
     for (const box of own.values()) box.saveNow();
-    sayKept(pulls.get(view), [...own.values()]);
+    saySaved(pulls.get(view), [...own.values()]);
     views.delete(view);
     sought.delete(view);
     for (const [box, { timer }] of landings) {

@@ -1240,14 +1240,14 @@ describe('its tab closing', () => {
     drawn[0]!.on.change('Ship it, once the tests pass?');
     close();
     expect(saved().at(-1)).toEqual(['rozed-bot', 'Ship it, once the tests pass?']);
-    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    await vi.waitFor(() => expect(notice()?.title).toBe('Saved draft on #94'));
     expect(notice()).toMatchObject({ body: '', action: { label: 'Open draft' } });
     answers['comments.openAgain'] = () => 'again';
     notice()!.action!.onClick();
     await vi.waitFor(() =>
       expect(asked('comments.openAgain')).toEqual([{ id: VIEW, as: 'rozed-bot' }]),
     );
-    expect(notice()?.title).not.toBe('Kept draft on #94');
+    expect(notice()?.title).not.toBe('Saved draft on #94');
     // Main sends the new tab its drafts: this one's box opens with focus.
     said.pull = pull({ id: 'again' });
     said.screen = 'again';
@@ -1271,7 +1271,7 @@ describe('its tab closing', () => {
   test('takes no focus for a draft asked for once the reader has done something since', async () => {
     const { drawn } = await opened();
     close();
-    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    await vi.waitFor(() => expect(notice()?.title).toBe('Saved draft on #94'));
     answers['comments.openAgain'] = () => 'again';
     notice()!.action!.onClick();
     await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
@@ -1286,15 +1286,15 @@ describe('its tab closing', () => {
     const { drawn } = await opened();
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 4 } }, 'review');
     close();
-    await vi.waitFor(() => expect(notice()?.title).toBe('Kept draft on #94'));
+    await vi.waitFor(() => expect(notice()?.title).toBe('Saved draft on #94'));
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 4 } }, 'review');
     drawn.at(-1)!.on.change('One');
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
     drawn.at(-1)!.on.change('Two');
     close();
-    await vi.waitFor(() => expect(notice()?.title).toBe('Kept 2 drafts on #94'));
-    expect(notices().filter(({ title }) => title.startsWith('Kept'))).toHaveLength(1);
-    withdraw('Kept 2 drafts on #94', '');
+    await vi.waitFor(() => expect(notice()?.title).toBe('Saved 2 drafts on #94'));
+    expect(notices().filter(({ title }) => title.startsWith('Saved'))).toHaveLength(1);
+    withdraw('Saved 2 drafts on #94', '');
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 6 } }, 'review');
     close();
     await new Promise((resolve) => setTimeout(resolve));
