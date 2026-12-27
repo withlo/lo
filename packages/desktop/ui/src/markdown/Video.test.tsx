@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import { cleanUp, click, press, render, rerender } from '../../test/dom.ts';
+import { createComposer } from '../code/composer.ts';
 import { listen } from '../commands/listener.ts';
 import { Registry } from '../commands/registry.ts';
+import { Dialog } from '../Dialog.tsx';
 import { clockOf, Video } from './Video.tsx';
 
 const SRC = 'lo-media://post/tab/https%3A%2F%2Fgithub.com%2Fa';
@@ -58,6 +61,8 @@ beforeAll(() => {
   });
   vi.spyOn(prototype, 'load').mockImplementation(() => undefined);
   HTMLElement.prototype.showPopover = () => undefined;
+  // Nor does it lay text out, which a comment box's editor asks of it.
+  Range.prototype.getClientRects = () => document.createElement('div').getClientRects();
   // As an attribute it has no name for, since jsdom hides one with a popover's, which it never shows.
   Object.defineProperty(HTMLElement.prototype, 'popover', {
     configurable: true,
@@ -226,6 +231,67 @@ test('large, it’s the same element, and no plain key reaches the view under it
   elsewhere.remove();
 });
 
+test('large, no key with a modifier acts on what’s behind it: not a comment box’s, nor a dialog’s', () => {
+  const submit = vi.fn<(how: string) => void>();
+  const host = document.body.appendChild(document.createElement('div'));
+  const box = createComposer(
+    host,
+    { draft: 'A comment', nonce: '' },
+    { change: () => {}, close: () => {}, submit },
+    ({ preview }) => {
+      const root = createRoot(preview);
+      act(() => root.render(<Video src={SRC} onOpen={() => {}} />));
+      return { destroy: () => act(() => root.unmount()) };
+    },
+  );
+  act(() => box.preview(true));
+  const run = vi.fn<() => void>();
+  render(
+    <Dialog
+      open
+      onOpenChange={() => {}}
+      title="Submit review"
+      action={{ label: 'Submit review', onRun: run }}
+    >
+      <Video src={SRC} onOpen={() => {}} />
+    </Dialog>,
+  );
+  const pasted = vi.fn<() => void>();
+  document.body.addEventListener('paste', pasted);
+  const paste = (at: Element) => at.dispatchEvent(new Event('paste', { bubbles: true }));
+  const [behind, over] = [host, document.querySelector('[role="dialog"]')!].map((each) =>
+    each.querySelector<HTMLElement>('.video-screen')!,
+  ) as [HTMLElement, HTMLElement];
+  for (const screen of [behind, over]) {
+    act(() => screen.focus());
+    press(screen, 'Enter');
+    expect(screen.parentElement?.popover).toBe('manual');
+    for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      // What the window's commands leave, the app menu still has.
+      expect(press(screen, 'Enter', held).defaultPrevented).toBe(false);
+      expect(press(screen, 'v', { ...held, shiftKey: true }).defaultPrevented).toBe(false);
+    }
+    paste(screen);
+    expect(screen.parentElement?.popover).toBe('manual');
+    expect([submit.mock.calls, run.mock.calls, pasted.mock.calls, box.previewing, onward]).toEqual([
+      [],
+      [],
+      [],
+      true,
+      [],
+    ]);
+    press(screen, 'Escape');
+  }
+  // In its place, they're the box's and the dialog's again.
+  press(behind, 'Enter', { ctrlKey: true });
+  expect(submit).toHaveBeenCalledExactlyOnceWith('review');
+  press(over, 'Enter', { metaKey: true });
+  expect(run).toHaveBeenCalledOnce();
+  document.body.removeEventListener('paste', pasted);
+  act(() => box.close());
+  host.remove();
+});
+
 test('one plays at a time, with one choice of sound for all', () => {
   const one = drawn('one.mp4');
   const two = drawn('two.mp4');
@@ -239,6 +305,27 @@ test('one plays at a time, with one choice of sound for all', () => {
   expect(one.button('Turn sound off')).not.toBeNull();
   click(one.button('Turn sound off'));
   expect([one.video.muted, two.video.muted]).toEqual([true, true]);
+});
+
+test('three fetch their first picture at once, and the rest in turn, but for one that’s played', () => {
+  const videos = Array.from({ length: 6 }, (_, at) => drawn(`${at}.mp4`));
+  const fetched = () =>
+    videos.flatMap(({ video }, at) => (video.preload === 'metadata' ? [at] : []));
+  expect(fetched()).toEqual([0, 1, 2]);
+  videos[1]!.said('loadeddata');
+  expect(fetched()).toEqual([0, 1, 2, 3]);
+  // Played, it has what it needs without a turn, and leaves the line.
+  click(videos[4]!.button('Play'));
+  expect(videos[4]!.playing()).toBe(true);
+  videos[4]!.said('loadeddata');
+  // One whose host is silent, or that fails, gives up its turn, once.
+  videos[0]!.said('stalled');
+  videos[0]!.said('error');
+  expect(fetched()).toEqual([0, 1, 2, 3, 5]);
+  const next = drawn('next.mp4');
+  expect(next.video.preload).toBe('none');
+  rerender(videos[2]!.page, null);
+  expect(next.video.preload).toBe('metadata');
 });
 
 test('it pauses once the view it’s in is hidden', () => {

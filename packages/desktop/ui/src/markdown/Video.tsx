@@ -9,8 +9,9 @@
  *
  * While focus is in it, `Space` plays and pauses, `←` and `→` move five seconds, and `⏎` shows it
  * large; every other key goes on to the view it's in. Large, it's over the window, takes `f` for
- * the full screen, and no plain key reaches the view under it. It's the same element throughout, so
- * it plays on as it grows. `Esc`, a click outside it, and focus leaving it close it.
+ * the full screen, and no key reaches what's under it, whatever is held with it. It's the same
+ * element throughout, so it plays on as it grows. `Esc`, a click outside it, and focus leaving it
+ * close it.
  */
 
 import {
@@ -40,6 +41,39 @@ const WAIT_SHOWN = 300;
 
 /** How near the screen a video's first picture is asked for: a screen's height above and below. */
 const NEAR = '100% 0px';
+
+/**
+ * How many videos' first pictures are fetched at once: each takes main two requests at a time, so
+ * six in all, as images get.
+ */
+const FETCHED_AT_ONCE = 3;
+
+/** How many are being fetched, and what starts each one waiting, in the order they came near. */
+let fetching = 0;
+const waiting = new Set<() => void>();
+
+/** Calls `start` once a first picture may be fetched. What it returns ends that turn, or the wait. */
+function inTurn(start: () => void): () => void {
+  let began = false;
+  const begin = () => {
+    waiting.delete(begin);
+    began = true;
+    fetching += 1;
+    start();
+  };
+  waiting.add(begin);
+  const next = () => {
+    const [first] = waiting;
+    if (first && fetching < FETCHED_AT_ONCE) first();
+  };
+  next();
+  return () => {
+    waiting.delete(begin);
+    if (began) fetching -= 1;
+    began = false;
+    next();
+  };
+}
 
 /** The video playing now, which another that starts pauses. */
 let playing: HTMLVideoElement | undefined;
@@ -95,6 +129,9 @@ export function Video({ src, name, onOpen }: VideoProps) {
   const clock = useRef<HTMLSpanElement>(null);
   const scrub = useRef<HTMLInputElement>(null);
   const [near, setNear] = useState(false);
+  /** Whether its first picture is fetched before the reader asks for more, and what ends its turn. */
+  const [fetched, setFetched] = useState(false);
+  const turn = useRef<() => void>(undefined);
   const [runs, setRuns] = useState(false);
   /** Whether the reader has played or moved it. Until then it says what it is. */
   const [begun, setBegun] = useState(false);
@@ -236,6 +273,15 @@ export function Video({ src, name, onOpen }: VideoProps) {
     return () => watch.disconnect();
   }, [shrink]);
 
+  // In its turn, but for one the reader plays, which fetches what it needs at once.
+  useEffect(() => {
+    if (!near) return undefined;
+    const end = inTurn(() => setFetched(true));
+    turn.current = end;
+    return end;
+  }, [near]);
+  const ended = () => turn.current?.();
+
   // Its clock and its bar follow it in each frame while it plays.
   useLayoutEffect(paint, [paint]);
   useEffect(() => {
@@ -261,9 +307,16 @@ export function Video({ src, name, onOpen }: VideoProps) {
     // What's under it stays where it is as the wheel turns over it.
     const hold = (event: WheelEvent) => event.preventDefault();
     const filled = () => setFull(document.fullscreenElement === large);
+    // A key it doesn't take is the window's commands', which had it before this, and the app menu's:
+    // it goes no further, to a comment box or a dialog the video is in, nor does what's pasted.
+    const keep = (event: Event) => event.stopPropagation();
+    window.addEventListener('keydown', keep, { capture: true });
+    window.addEventListener('paste', keep, { capture: true });
     own.addEventListener('wheel', hold, { passive: false });
     own.addEventListener('fullscreenchange', filled);
     return () => {
+      window.removeEventListener('keydown', keep, { capture: true });
+      window.removeEventListener('paste', keep, { capture: true });
       own.removeEventListener('wheel', hold);
       own.removeEventListener('fullscreenchange', filled);
       setFull(false);
@@ -313,7 +366,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
             <video
               ref={video}
               src={src}
-              preload={near ? 'metadata' : 'none'}
+              preload={fetched ? 'metadata' : 'none'}
               muted={!heard}
               playsInline
               aria-hidden="true"
@@ -343,6 +396,9 @@ export function Video({ src, name, onOpen }: VideoProps) {
                 left.current = undefined;
                 if (from !== undefined) currentTarget.currentTime = from.at;
               }}
+              onLoadedData={ended}
+              // Its host sends nothing for now, which mustn't hold up the rest.
+              onStalled={ended}
               onSeeked={({ currentTarget }) => {
                 const { current: to } = going;
                 // The reader moved it on meanwhile.
@@ -357,6 +413,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
                 if (!isShown(currentTarget)) currentTarget.pause();
               }}
               onError={({ currentTarget }) => {
+                ended();
                 left.current ??= {
                   at: going.current ?? currentTarget.currentTime,
                   plays: !currentTarget.paused,

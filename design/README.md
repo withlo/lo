@@ -1166,7 +1166,7 @@ them.
 
 - **Its box never changes size:** 16 by 9 over a 32 px bar, as wide as the text up to 853 px, from
   the first frame, whatever shape the video turns out to be. Its first picture is asked for once
-  it's within a screen of the one on screen.
+  it's within a screen of the one on screen, three at a time; one the reader plays never waits.
 - **At rest** it has a play disc in the middle, and its bar says the file's name, where GitHub's
   HTML does, and its length. Once it's played or moved, the bar has the time and the scrubber
   instead. Sound, Show large and Open on GitHub stay at the bar's end.
@@ -1176,8 +1176,9 @@ them.
   (`takeKeys`, and `editor: 'first'` in `keys.ts`). Every other key is the view's. It's one stop for
   `Tab`, then Sound and Open on GitHub.
 - **Large,** it's the same element, grown from its place over the scrim, at the video's own shape
-  and 40 px clear of the window's edges. `Esc`, `⏎` or a click outside closes it, `f` fills the
-  screen, and no other key does anything.
+  and 40 px clear of the window's edges. `Esc`, `⏎` or a click outside closes it, and `f` fills the
+  screen. No other key does anything, with a modifier or without, but the app's own, as `⌘Q`:
+  nothing behind it hears one.
 - **A wait** shows a spinner in the disc after 300 ms, once the reader has played it. **A failure**
   says "Couldn’t play the video" in the picture's place, with "Try again"; it's also tried again as
   the network comes back, and plays on from where it was.
