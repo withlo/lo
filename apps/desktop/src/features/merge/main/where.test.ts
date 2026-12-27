@@ -8,8 +8,8 @@
 // - GitHub stack #96: #41 on main and #43, whose layer between them closed;
 // - #31 on the branch of #30, which was squash-merged into main.
 //
-// Others below make up a pull request opened below one since the list, merged pull requests that
-// weren't looked up, and pull requests that sit on each other in a loop.
+// Others below make up merged pull requests that weren't looked up, and pull requests that sit on each
+// other in a loop.
 
 import {
   findStacks,
@@ -29,7 +29,6 @@ import {
   LIST_SLACK,
   mergedIn,
   where,
-  type OpenFromHead,
   type Placed,
   type Where,
   type WhereView,
@@ -134,42 +133,6 @@ function placedIn(layer: Layer, at: Repository = MAIN): Placed {
   };
 }
 
-/** The open pull requests from each of `at`'s branches, as GitHub would answer at the press. */
-function readFrom(at: Repository): Map<string, OpenFromHead> {
-  const branches = new Set(at.pulls.flatMap((pr) => [pr.baseRef, pr.headRef]));
-  return new Map(
-    [...branches].map((branch) => [
-      branch,
-      {
-        pullRequests: at.pulls
-          .filter((pr) => pr.state.kind === 'open' && pr.headRef === branch)
-          .map((pr) => ({ number: pr.number, sameRepository: pr.headInBaseRepo })),
-        cutShort: false,
-      },
-    ]),
-  );
-}
-
-/** What GitHub answers at the press in `at`, but for `branch`, which `read` comes from, or none. */
-function readingFrom(
-  at: Repository,
-  branch: string,
-  read: OpenFromHead | undefined,
-): Map<string, OpenFromHead> {
-  const answers = readFrom(at);
-  if (read) answers.set(branch, read);
-  else answers.delete(branch);
-  return answers;
-}
-
-/** Pull requests `numbers`, from branches in the repository itself, as GitHub gives them. */
-function ours(...numbers: number[]): OpenFromHead {
-  return {
-    pullRequests: numbers.map((number) => ({ number, sameRepository: true })),
-    cutShort: false,
-  };
-}
-
 /** `at`'s stacks as the stacks feature gives them, listed a second ago, with `change` made. */
 function forest(
   change: Partial<NonNullable<WhereView['forest']>> = {},
@@ -186,8 +149,8 @@ function forest(
 }
 
 /**
- * Pull request `number`'s view in `at`: a list confirmed a second ago, merge facts that agree with
- * it, and the open pull requests from every branch read afresh.
+ * Pull request `number`'s view in `at`: a list confirmed a second ago, and merge facts that agree
+ * with it.
  */
 function view(number: number, more: Partial<WhereView> = {}, at: Repository = MAIN): WhereView {
   const layer = layerOf(at.stacks, number);
@@ -196,7 +159,6 @@ function view(number: number, more: Partial<WhereView> = {}, at: Repository = MA
     repo: 'rozed-dev/e2e',
     facts: layer ? placedIn(layer, at) : { base: 'main', stack: undefined },
     forest: forest({}, at),
-    openFrom: readFrom(at),
     now: NOW,
     ...more,
   };
@@ -217,8 +179,6 @@ function unsure(answer: Where) {
 describe('where a pull request sits', () => {
   it('is alone on its own base branch', () => {
     expect(where(view(1))).toEqual({ kind: 'alone' });
-    // Nothing sits below a pull request into a trunk, so nothing need be read for it.
-    expect(where(view(1, { openFrom: new Map() }))).toEqual({ kind: 'alone' });
   });
 
   it("is a GitHub stack's layer, with its open layers below", () => {
@@ -245,86 +205,6 @@ describe('where a pull request sits', () => {
     // A layer of a GitHub stack that sits on another pull request.
     expect(where(view(21))).toEqual({ kind: 'chainAbove', bottom: 20 });
     expect(where(view(22))).toEqual({ kind: 'chainAbove', bottom: 20 });
-  });
-
-  it('sits on a pull request opened from its base branch since the list was read', () => {
-    const before = repository([pull(70, 'feat', 'c70')]);
-    expect(where(view(70, {}, before))).toEqual({ kind: 'alone' });
-    // #71, from feat into main, opened since: the list doesn't have it.
-    const opened = readingFrom(before, 'feat', ours(71));
-    expect(where(view(70, { openFrom: opened }, before))).toEqual({
-      kind: 'unknown',
-      why: { kind: 'unlistedBelow', pr: 71, branch: 'feat' },
-      text: '',
-      listAgain: true,
-    });
-    // Listed again, it's below.
-    const after = repository([pull(70, 'feat', 'c70'), pull(71, 'main', 'feat')]);
-    expect(where(view(70, {}, after))).toEqual({ kind: 'chainAbove', bottom: 71 });
-    // A fork's branch of the same name is never a base.
-    const fork = { pullRequests: [{ number: 71, sameRepository: false }], cutShort: false };
-    expect(where(view(70, { openFrom: readingFrom(before, 'feat', fork) }, before))).toEqual({
-      kind: 'alone',
-    });
-  });
-
-  it('sits on a pull request from its base branch the list has but doesn’t put below it', () => {
-    // As GitHub has them now, #72 comes from feat, and #73 sits on #70.
-    const at = repository([
-      pull(70, 'feat', 'c70'),
-      pull(72, 'main', 'x72'),
-      pull(73, 'c70', 'c73'),
-    ]);
-    expect(where(view(70, { openFrom: readingFrom(at, 'feat', ours(72)) }, at))).toEqual({
-      kind: 'chainAbove',
-      bottom: 72,
-    });
-    expect(
-      unsure(where(view(70, { openFrom: readingFrom(at, 'feat', ours(73)) }, at))).why,
-    ).toEqual({ kind: 'cycle', prs: [70, 73] });
-  });
-
-  it('sits on a pull request opened since from the base its GitHub stack merges into', () => {
-    // GitHub stack #90 on feat: #11's own base is #10's branch, but the stack merges into feat.
-    const stacked = [
-      pull(10, 'feat', 's10', inStack(90, 1)),
-      pull(11, 's10', 's11', inStack(90, 2)),
-    ];
-    const before = repository(stacked);
-    expect(where(view(11, {}, before))).toEqual({ kind: 'githubStack', stack: 90, below: [10] });
-    // #99, from feat, opened since.
-    expect(
-      unsure(where(view(11, { openFrom: readingFrom(before, 'feat', ours(99)) }, before))).why,
-    ).toEqual({ kind: 'unlistedBelow', pr: 99, branch: 'feat' });
-    expect(
-      unsure(where(view(11, { openFrom: readingFrom(before, 'feat', undefined) }, before))).why,
-    ).toEqual({ kind: 'unconfirmed', branch: 'feat' });
-    // Listed again, the stack sits on it.
-    const after = repository([...stacked, pull(99, 'main', 'feat')]);
-    expect(where(view(11, {}, after))).toEqual({ kind: 'chainAbove', bottom: 99 });
-  });
-
-  it('sits on a pull request opened since from the root a chain merges into', () => {
-    // #30 was merge-committed into feat: #31, still on #30's branch, would move onto feat.
-    const merged = pull(30, 'feat', 'm30', { state: { kind: 'merged', headInBase: true } });
-    const at = repository([
-      merged,
-      pull(31, 'm30', 'c31', { baseTip: merged.headOid, commits: [merged.headOid] }),
-    ]);
-    expect(where(view(31, {}, at))).toEqual({ kind: 'chainBottom' });
-    expect(
-      unsure(where(view(31, { openFrom: readingFrom(at, 'feat', ours(29)) }, at))).why,
-    ).toEqual({
-      kind: 'unlistedBelow',
-      pr: 29,
-      branch: 'feat',
-    });
-    expect(
-      unsure(where(view(31, { openFrom: readingFrom(at, 'feat', undefined) }, at))).why,
-    ).toEqual({
-      kind: 'unconfirmed',
-      branch: 'feat',
-    });
   });
 });
 
@@ -527,24 +407,5 @@ describe('where a pull request sits is unknown', () => {
     };
     expect(leftToLookUp(list, TRUNKS)).toBe(2);
     expect(leftToLookUp({ ...list, lookups: [] }, TRUNKS)).toBe(3);
-  });
-
-  it('until the open pull requests from its base branch are read, unless that’s a trunk', () => {
-    expect(where(view(3, { openFrom: readingFrom(MAIN, 'b2', undefined) }))).toEqual({
-      kind: 'unknown',
-      why: { kind: 'unconfirmed', branch: 'b2' },
-      text: '',
-      listAgain: false,
-    });
-  });
-
-  it('when GitHub gave only some of the open pull requests from a branch it merges into', () => {
-    const some = { ...ours(2), cutShort: true };
-    expect(where(view(3, { openFrom: readingFrom(MAIN, 'b2', some) }))).toEqual({
-      kind: 'unknown',
-      why: { kind: 'cutShort', branch: 'b2' },
-      text: 'GitHub lists only some pull requests from b2.',
-      listAgain: false,
-    });
   });
 });

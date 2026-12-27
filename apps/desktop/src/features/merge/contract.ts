@@ -10,7 +10,7 @@
 // itself. Main checks the plan again as it's confirmed, sends it once, and says how each merge goes
 // on `jobs`. A GitHub stack's layer merges with the open layers below it, which its plan names; a
 // chain that isn't one merges from its bottom layer alone, and main then moves the layers on it, as
-// the plan's moves say. `place` says which, for the panel. `a` plans auto-merge the same way, and
+// the plan's moves say. The status says which, as `place`. `a` plans auto-merge the same way, and
 // `⌥⏎` a merge past the base branch's rules, which the reader confirms with the pull request's
 // number typed; either goes only alone or from a GitHub stack's bottom layer. `a` with auto-merge
 // on turns it off at once (`autoMergeOff`), asking nothing, since that merges nothing.
@@ -203,6 +203,32 @@ export const yourVerdict = z.strictObject({
 export type YourVerdict = z.output<typeof yourVerdict>;
 
 /**
+ * Where a pull request sits, as the merge panel says it before anything is planned:
+ *
+ * - `alone`: it merges by itself, alone or as a GitHub stack's bottom layer;
+ * - `stack`: a layer of GitHub stack `stack`, which merges with its open layers `below` it;
+ * - `convert`: in a chain that isn't a GitHub stack and could be one, as `offer` says, which Lo
+ *   makes before it merges any of it;
+ * - `chain`: the bottom layer of a chain that can't be a GitHub stack, for `reasons`: it merges
+ *   into `into` alone, and then Lo moves the `above` layers on it onto `into`;
+ * - `refused`: Lo doesn't merge it from here, for `why`; `again` when Lo is listing the open pull
+ *   requests again, which may settle it, so asking again soon may say otherwise.
+ */
+export const placement = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('alone') }),
+  z.strictObject({ kind: z.literal('stack'), stack: number, below: z.array(number).min(1) }),
+  z.strictObject({ kind: z.literal('convert'), offer: words }),
+  z.strictObject({
+    kind: z.literal('chain'),
+    into: text,
+    above: z.array(number),
+    reasons: z.array(words),
+  }),
+  z.strictObject({ kind: z.literal('refused'), why: words, again: z.boolean() }),
+]);
+export type Placement = z.output<typeof placement>;
+
+/**
  * Where a pull request's merge stands, from what GitHub said at `readAt`.
  *
  * - `verdict`: merged, closed, queued (at `position` when GitHub says), ready, `waiting` on what
@@ -231,6 +257,7 @@ export type YourVerdict = z.output<typeof yourVerdict>;
  * - `off`: why Lo merges nothing now, whatever GitHub says of the pull request, if it doesn't.
  * - `auto`, `override`: what `a` and `⌥⏎` do now, as `action` is what `⌘⏎` does; `afterPush`, what
  *   a push before it merges does to the approvals, which turning auto-merge on warns of.
+ * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
  */
 export const mergeState = z.strictObject({
   verdict: z.enum(['merged', 'closed', 'queued', 'ready', 'waiting', 'blocked']),
@@ -259,6 +286,7 @@ export const mergeState = z.strictObject({
   stale: text.nullable(),
   stall: cause.nullable(),
   off: off.nullable(),
+  place: placement.nullable(),
 });
 export type MergeState = z.output<typeof mergeState>;
 
@@ -479,32 +507,6 @@ export const together = z.discriminatedUnion('kind', [
   }),
 ]);
 export type Together = z.output<typeof together>;
-
-/**
- * Where a pull request sits, as the merge panel says it before anything is planned:
- *
- * - `alone`: it merges by itself, alone or as a GitHub stack's bottom layer;
- * - `stack`: a layer of GitHub stack `stack`, which merges with its open layers `below` it;
- * - `convert`: in a chain that isn't a GitHub stack and could be one, as `offer` says, which Lo
- *   makes before it merges any of it;
- * - `chain`: the bottom layer of a chain that can't be a GitHub stack, for `reasons`: it merges
- *   into `into` alone, and then Lo moves the `above` layers on it onto `into`;
- * - `refused`: Lo doesn't merge it from here, for `why`; `again` when Lo is listing the open pull
- *   requests again, which may settle it, so asking again soon may say otherwise.
- */
-export const placement = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('alone') }),
-  z.strictObject({ kind: z.literal('stack'), stack: number, below: z.array(number).min(1) }),
-  z.strictObject({ kind: z.literal('convert'), offer: words }),
-  z.strictObject({
-    kind: z.literal('chain'),
-    into: text,
-    above: z.array(number),
-    reasons: z.array(words),
-  }),
-  z.strictObject({ kind: z.literal('refused'), why: words, again: z.boolean() }),
-]);
-export type Placement = z.output<typeof placement>;
 
 /**
  * What a merge will do, for the reader to confirm before anything is sent:
@@ -981,12 +983,6 @@ export const contract = defineContract('merge', {
      * couldn't be watched isn't said again by a Lo started again, until it can be.
      */
     dismissWatched: { input: byKey, reply: reply<void>() },
-    /**
-     * Where view `id`'s pull request sits, as the merge panel says it as it opens: what merges with
-     * it, or why Lo doesn't merge it from there. Read afresh from GitHub's Stacks API and the open
-     * pull requests from the branches it merges into.
-     */
-    place: { input: z.strictObject({ id: tabId }), reply: reply<Placement>() },
     /**
      * Plans approve and ship for view `id`, from what GitHub said last, or with `afresh`, from what
      * it says now, read again: what it approves and what Lo expects to follow. Keeps it for the

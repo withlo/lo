@@ -29,6 +29,7 @@ import { PullRef } from './refs.ts';
 import { Token } from './token.ts';
 
 const HEAD = '1c320a8fdea55a1322333aa89b2fe7a52bd49e20';
+const INTO = { branch: 'main', trunk: true };
 
 function graphql(type: string, message: string): GithubErrorDetail {
   return { kind: 'graphql', errors: [{ message, type, path: [] }] };
@@ -52,7 +53,7 @@ function requested(made: MergeRequest | { refusal: string }): MergeRequest {
 }
 
 function direct(sha: string, method: PullRequestMergeMethod): MergeRequest {
-  return requested(directMerge(sha, method));
+  return requested(directMerge(sha, INTO, method));
 }
 
 test('the merge body carries the head and the action', () => {
@@ -61,12 +62,12 @@ test('the merge body carries the head and the action', () => {
     `{"sha":"${HEAD}","merge_method":"squash","merge_action":"direct_merge","commit_title":"Title"}`,
   );
   // A queue picks its own method and message, so they aren't sent.
-  const queue = withCommit(requested(queueMerge(HEAD)), 'Title', undefined);
+  const queue = withCommit(requested(queueMerge(HEAD, INTO)), 'Title', undefined);
   expect(mergeAsyncBody(queue)).toBe(`{"sha":"${HEAD}","merge_action":"merge_queue"}`);
 });
 
 test('the admin override sends bypass rules', () => {
-  const request = requested(adminOverride(HEAD, 'MERGE'));
+  const request = requested(adminOverride(HEAD, INTO, 'MERGE'));
   expect(request.bypassRules).toBe(true);
   expect(mergeAsyncBody(request)).toBe(
     `{"sha":"${HEAD}","merge_method":"merge","merge_action":"direct_merge","bypass_rules":true}`,
@@ -76,9 +77,9 @@ test('the admin override sends bypass rules', () => {
 test('a merge is made only with full heads', () => {
   // GitHub reads a missing head as whatever the head is then, which nobody saw.
   for (const sha of ['', 'c0ffee', HEAD.slice(0, 39), `${HEAD}0`, HEAD.replaceAll('c', 'x')]) {
-    expect(directMerge(sha, 'SQUASH')).toEqual({ refusal: 'notACommit', sha });
-    expect(queueMerge(sha)).toEqual({ refusal: 'notACommit', sha });
-    expect(adminOverride(sha, 'MERGE')).toEqual({ refusal: 'notACommit', sha });
+    expect(directMerge(sha, INTO, 'SQUASH')).toEqual({ refusal: 'notACommit', sha });
+    expect(queueMerge(sha, INTO)).toEqual({ refusal: 'notACommit', sha });
+    expect(adminOverride(sha, INTO, 'MERGE')).toEqual({ refusal: 'notACommit', sha });
   }
   // A SHA-256 repository's.
   expect(isFullSha('a'.repeat(64))).toBe(true);
@@ -91,14 +92,14 @@ test('a merge is made only with full heads', () => {
   expect(isStackMerge(stack)).toBe(true);
   expect(stack.layersBelow).toEqual([{ pr: 45, head: HEAD }]);
   // Every request names its way in: there's no `default`.
-  for (const named of [direct(HEAD, 'SQUASH'), requested(queueMerge(HEAD))]) {
+  for (const named of [direct(HEAD, 'SQUASH'), requested(queueMerge(HEAD, INTO))]) {
     expect(mergeAsyncBody(named)).not.toContain('"default"');
   }
 });
 
 test('an admin override merges no layer below', () => {
   // GitHub lets a merge past the rules take only a stack's bottom layer.
-  const admin = requested(adminOverride(HEAD, 'MERGE'));
+  const admin = requested(adminOverride(HEAD, INTO, 'MERGE'));
   expect(withLayersBelow(admin, [{ pr: 45, head: HEAD }])).toEqual({
     refusal: 'adminOverrideLayers',
   });
@@ -137,12 +138,12 @@ test('a queue or auto merge write with a head that isnt a commit isnt sent', asy
     refusal: 'notACommit',
     sha: '',
   });
-  const auto = { expectedHead: '', method: 'SQUASH' } as const;
+  const auto = { expectedHead: '', into: INTO, method: 'SQUASH' } as const;
   expect(await enableAutoMerge(client, pull, 'PR_47', auto)).toEqual({
     refusal: 'notACommit',
     sha: '',
   });
-  // Nothing was sent, not even the stack lookup that comes first.
+  // Nothing was sent, not even what's read first.
   expect(fetch.seen).toHaveLength(0);
   // A full SHA is the head they go on with.
   expect(isFullSha(HEAD)).toBe(true);

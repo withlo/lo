@@ -51,11 +51,13 @@ import {
   type StepDone,
   type Submitted,
 } from '../merge-writes.ts';
+import { asDequeued, withAutoMerge } from '../merge.ts';
 import type { PullSummary } from '../pulls.ts';
 import { PullRef, type RepoRef, type Target } from '../refs.ts';
 import type { WriteOptions } from './poller.ts';
 import type { ReadPriority } from './queue.ts';
 import { MERGE_FACTS } from './reads.ts';
+import { took, type Took } from './took.ts';
 
 /** What these writes need of the poller. */
 export interface MergeWriter {
@@ -78,6 +80,14 @@ const FACTS = [{ name: MERGE_FACTS.name, afresh: false }];
 /** Lo's refusal of a write while GitHub has asked it to hold off, until `until`. */
 function paused(until: number): MergeRefusal {
   return { refusal: 'paused', until };
+}
+
+/** What GitHub's `answer` to turning auto-merge on or off leaves: nothing for a refusal. */
+function autoMergeLeft(answer: AutoMergeState | MergeRefusal): Took[] {
+  if ('refusal' in answer) return [];
+  const { autoMerge, inQueue } = answer;
+  const on = autoMerge && { method: autoMerge.method ?? '', enabledBy: autoMerge.enabledBy };
+  return [took(MERGE_FACTS, (facts) => withAutoMerge(facts, on, inQueue))];
 }
 
 /** What a write to a GitHub stack, or to a base branch, changes: the repository's list of open pull requests, and each pull request named. */
@@ -151,7 +161,10 @@ export function dequeueOn(
   return writer.writeChanging(
     [pull],
     (client) => dequeueNamed(client, pull, pullRequestId, branch, above),
-    { whilePaused: paused },
+    {
+      whilePaused: paused,
+      took: (answer) => ('refusal' in answer ? [] : [took(MERGE_FACTS, asDequeued)]),
+    },
   );
 }
 
@@ -188,7 +201,7 @@ export function enableAutoMergeOn(
   return writer.writeChanging(
     [pull],
     (client) => enableAutoMerge(client, pull, pullRequestId, request),
-    { again: () => FACTS, whilePaused: paused },
+    { again: () => FACTS, whilePaused: paused, took: autoMergeLeft },
   );
 }
 
@@ -201,6 +214,7 @@ export function disableAutoMergeOn(
   return writer.writeChanging([pull], (client) => disableAutoMerge(client, pullRequestId), {
     again: () => FACTS,
     whilePaused: paused,
+    took: autoMergeLeft,
   });
 }
 

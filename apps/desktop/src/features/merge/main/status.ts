@@ -28,6 +28,7 @@ import type {
   MergeState,
   Named,
   Off,
+  Placement,
   Reviewer,
   Unchecked,
   YourVerdict,
@@ -160,6 +161,8 @@ export interface StatusInput {
   readonly stall?: Cause | undefined;
   /** Why Lo merges nothing now, whatever GitHub says, if it doesn't. */
   readonly off?: Off | null | undefined;
+  /** Where it sits, once Lo has worked that out. */
+  readonly place?: Placement | undefined;
   /** The pull request, for its page when GitHub's answer didn't give one. */
   readonly pull: { readonly owner: string; readonly repo: string; readonly number: number };
 }
@@ -185,6 +188,7 @@ export function stateOf({
   stale,
   stall,
   off,
+  place,
   pull,
 }: StatusInput): MergeState {
   const snapshot = mergeSnapshot(facts, local);
@@ -238,6 +242,7 @@ export function stateOf({
     stale: stall === undefined && stale !== undefined ? text(stale) : null,
     stall: stall ?? null,
     off: off ?? null,
+    place: place ?? null,
   };
 }
 

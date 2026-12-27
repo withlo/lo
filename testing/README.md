@@ -389,39 +389,38 @@ used it, recorded while #205 was first in `e4/queued`'s queue and #207 second, a
 as the queue failed #207, whose `ci` fails there, and GitHub took it out once rozed-bot had taken
 #205 out; `app_queued_polled` and `app_queued_left_polled` add GitHub's answer to each overview ref
 read again, as `app_queue_polled` does. `app_merge` used it too, recorded while #206 was first in
-the queue and #203 waited for an approval with auto-merge on; `app_merge_placed` adds the read of
-which open pull requests come from `merge/6/base` that the merge panel makes as it opens. Each was
-taken out of the queue, or its auto-merge turned off, after, so none merged. Generation 7 is #210 to
-#221 and the odd numbers from #223 to #231, with GitHub stack #234. `app_merge_auto` used it,
-recorded with writes as Lo turned on auto-merge for #221 and "Merge when ready" for #225 while its
-`ci` ran again, and `app_merge_auto_off` as Lo turned both off before that `ci` passed, so neither
-merged nor joined the queue, and `e4/queued` is still at `MERGE_E4.queued`. `app_merge_override` is
-Lo merging #231 past its base's rule. #210, #212 and #219 were merged into `merge/7/base` through
-the API, to move that base while #211's tab was open: GitHub refuses auto-merge for a pull request
-nothing blocks, which Lo asks for only while it reads GitHub as still checking whether it merges
-cleanly, and GitHub had checked each time before Lo read it. So `app_merge_auto_now`, that refusal,
-is derived. Generation 8 is the even numbers from #222 to #232, #233 and #235 to #244, with GitHub
-stack #245. `app_merge_stack` used it, recorded with writes as Lo merged #233, the stack's top
-layer, with #232 below it, as one, into `merge/8/base`; `app_merge_stack_polled` adds the answers Lo
-may ask for that the recording didn't. Its last answers, with what was added of the stack since, are
-also what a tab opened on #233 once both had merged reads. `app_merge_chain` used it too: #230, the
-draft, was moved onto `merge/8/chain-1` first, so #235, the chain's bottom layer, had two layers on
-it, #236 and #230, and couldn't be made a GitHub stack. It was recorded with writes as Lo merged
-#235 alone and then moved #230 and #236 onto `merge/8/base`. Generation 9 is #246 to #262, with
-GitHub stack #263. `app_queue_act` used it, recorded with writes while #259 and #260 were in
-`e4/queued`'s queue, in that order, as Lo moved #260 to the front and then took #259 out. rozed-bot
-took #260 out after, so neither merged. `app_queue_act_polled` adds GitHub's answer to its overview
-ref read again, as `app_queue_polled` does. Generation 10 is #264 to #280, with GitHub stack #281.
-`app_merge_ship` used it, recorded with writes as Lo approved nothing and merged #264, its own, from
-approve and ship's one confirmation, once it had looked up the merged pull requests one listing of
-the repository leaves out. `app_merge_ship_queued` is Lo turning on "Merge when ready" for #277 the
-same way while its `ci` ran again; rozed-bot turned it off on GitHub after, before `ci` passed, so
-#277 never joined the queue and `e4/queued` is still at `MERGE_E4.queued`. As GitHub takes no
-approval from a pull request's author, `app_merge_ship_queued_others`, with someone else as #277's
-author and approve and ship approving it first, is derived, and so are
-`app_merge_ship_queued_conflict`, where it then reads as conflicting, `app_merge_ship_queued_moved`,
-where a push came after the plan, and `app_merge_ship_watched`, where someone pushed once "Merge
-when ready" was on and the watch turned it off.
+the queue and #203 waited for an approval with auto-merge on. Each was taken out of the queue, or
+its auto-merge turned off, after, so none merged. Generation 7 is #210 to #221 and the odd numbers
+from #223 to #231, with GitHub stack #234. `app_merge_auto` used it, recorded with writes as Lo
+turned on auto-merge for #221 and "Merge when ready" for #225 while its `ci` ran again, and
+`app_merge_auto_off` as Lo turned both off before that `ci` passed, so neither merged nor joined the
+queue, and `e4/queued` is still at `MERGE_E4.queued`. `app_merge_override` is Lo merging #231 past
+its base's rule. #210, #212 and #219 were merged into `merge/7/base` through the API, to move that
+base while #211's tab was open: GitHub refuses auto-merge for a pull request nothing blocks, which
+Lo asks for only while it reads GitHub as still checking whether it merges cleanly, and GitHub had
+checked each time before Lo read it. So `app_merge_auto_now`, that refusal, is derived. Generation 8
+is the even numbers from #222 to #232, #233 and #235 to #244, with GitHub stack #245.
+`app_merge_stack` used it, recorded with writes as Lo merged #233, the stack's top layer, with #232
+below it, as one, into `merge/8/base`; `app_merge_stack_polled` adds the answers Lo may ask for that
+the recording didn't. Its last answers, with what was added of the stack since, are also what a tab
+opened on #233 once both had merged reads. `app_merge_chain` used it too: #230, the draft, was moved
+onto `merge/8/chain-1` first, so #235, the chain's bottom layer, had two layers on it, #236 and
+#230, and couldn't be made a GitHub stack. It was recorded with writes as Lo merged #235 alone and
+then moved #230 and #236 onto `merge/8/base`. Generation 9 is #246 to #262, with GitHub stack #263.
+`app_queue_act` used it, recorded with writes while #259 and #260 were in `e4/queued`'s queue, in
+that order, as Lo moved #260 to the front and then took #259 out. rozed-bot took #260 out after, so
+neither merged. `app_queue_act_polled` adds GitHub's answer to its overview ref read again, as
+`app_queue_polled` does. Generation 10 is #264 to #280, with GitHub stack #281. `app_merge_ship`
+used it, recorded with writes as Lo approved nothing and merged #264, its own, from approve and
+ship's one confirmation, once it had looked up the merged pull requests one listing of the
+repository leaves out. `app_merge_ship_queued` is Lo turning on "Merge when ready" for #277 the same
+way while its `ci` ran again; rozed-bot turned it off on GitHub after, before `ci` passed, so #277
+never joined the queue and `e4/queued` is still at `MERGE_E4.queued`. As GitHub takes no approval
+from a pull request's author, `app_merge_ship_queued_others`, with someone else as #277's author and
+approve and ship approving it first, is derived, and so are `app_merge_ship_queued_conflict`, where
+it then reads as conflicting, `app_merge_ship_queued_moved`, where a push came after the plan, and
+`app_merge_ship_watched`, where someone pushed once "Merge when ready" was on and the watch turned
+it off.
 
 ## The fake language server
 

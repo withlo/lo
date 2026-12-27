@@ -31,6 +31,9 @@ export const LOGIN = 'rozed-bot';
 /** How a merge's stack lookup shows in the log, which leaves out queries. */
 export const LOOKUP = 'GET /stacks';
 
+/** The branch every merge here goes into, as the pull request read with each lookup says it is. */
+export const INTO = { branch: 'e9b/base', trunk: true };
+
 /** When the test's wall clock starts, in milliseconds since the Unix epoch. */
 export const START = 1_794_100_000_000;
 
@@ -67,7 +70,9 @@ export async function settle(): Promise<void> {
  * The accounts holding `rozed-bot`, a real `Poller` for it, and the app's jobs, sending through a
  * replay of `interactions` and the recorded stack lookups. Each request is logged at the whole
  * second it was sent, by the monotonic clock, as its method and its path under the repository. The
- * next requests can be made to fail instead: the next stack lookups, or the next other requests.
+ * next requests can be made to fail instead: the next stack lookups, or the next other requests. The
+ * read of a pull request that goes with a merge's lookup, for its base branch, is answered with
+ * {@link INTO} and not logged.
  */
 export class Harness {
   readonly jobs: MergeJobs;
@@ -117,6 +122,10 @@ export class Harness {
       const sent = Math.floor((performance.now() - start) / 1000);
       const url = new URL(request.url);
       const what = `${request.method} ${url.pathname.replace(/^\/repos\/rozed-dev\/e2e/, '')}`;
+      const number = /^GET \/pulls\/(\d+)$/u.exec(what)?.[1];
+      if (number !== undefined && net.log.at(-1)?.[1] === LOOKUP) {
+        return new Replay(name, [pullAnswer(Number(number), false)]).respond(request);
+      }
       const failure = what === LOOKUP ? net.lookupFailures.shift() : net.failures.shift();
       net.log.push([sent, what]);
       const delay = net.slow.get(what);
@@ -335,7 +344,7 @@ export class Recorded {
   /** The merge the recording sent. */
   request(): MergeRequest {
     const title = `Fixture 9b: merge run ${this.setup.run}`;
-    return withCommit(made(directMerge(this.mergedPr().head, 'SQUASH')), title, undefined);
+    return withCommit(made(directMerge(this.mergedPr().head, INTO, 'SQUASH')), title, undefined);
   }
 
   /** The UUID GitHub gave the merge. */

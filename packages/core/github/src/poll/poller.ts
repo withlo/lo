@@ -88,6 +88,7 @@ import {
 } from './governor.ts';
 import { abandoned, RequestQueue, type ReadPriority, type ReadPriorityNow } from './queue.ts';
 import { SharedPullFiles, type FilesAsker } from './shared-files.ts';
+import type { Took } from './took.ts';
 import {
   addToStackIn,
   createStackIn,
@@ -262,6 +263,11 @@ export interface Reread {
 
 /** How {@link Poller.writeChanging} runs a write, beyond its turn in the account's queue. */
 export interface WriteOptions<T> {
+  /**
+   * What the write's answer says of the reads {@link Poller.readCached} keeps for each pull request
+   * it changes, which hold it, and say so, before the write answers.
+   */
+  took?: ((answer: T) => readonly Took[]) | undefined;
   /**
    * The reads {@link Poller.readCached} keeps to make due at once afterwards, for each pull request
    * the write changes, given its result.
@@ -482,6 +488,11 @@ interface ReadState {
   againAt: number | undefined;
   /** Whether its next run is given nothing Lo has, so it reads everything again. A run that started since clears it. */
   afresh: boolean;
+  /**
+   * What writes' answers changed in it ({@link WriteOptions.took}), and when: a run that started
+   * before one may bring what was there before it, so it's laid over that too.
+   */
+  took: readonly { readonly at: number; readonly change: Took['change'] }[];
   /** Whether what the cache holds is still loading, which the read waits for. */
   loading: boolean;
   /**
@@ -495,6 +506,11 @@ interface ReadState {
    * newest is in: it isn't due again until that's over, and nobody waits on it ahead of the rest.
    */
   aside: boolean;
+}
+
+/** `value` with the changes of writes answered since it was read, in order. */
+function layOver(took: ReadState['took'], value: unknown): unknown {
+  return took.reduce((held, { change }) => change(held), value);
 }
 
 let readIds = 0;
@@ -1353,6 +1369,7 @@ export class Poller {
       tried: undefined,
       againAt: undefined,
       afresh: false,
+      took: [],
       loading: true,
       first,
       aside: false,
@@ -1374,7 +1391,7 @@ export class Poller {
       read.value === undefined &&
       this.#pulls.get(pull.key)?.reads.get(kind.name) === read
     ) {
-      read.value = entry.value;
+      read.value = layOver(read.took, entry.value);
       // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says.
       read.stamp = read.generation === generation ? entry.stamp : undefined;
       read.fetchedAt = entry.fetchedAt;
@@ -1506,8 +1523,9 @@ export class Poller {
           known,
           now: new Date(this.#config.now()),
           onNewest: (newest) => {
+            const read = this.#pulls.get(pull.key)?.reads.get(TIMELINE.name);
             try {
-              onNewest?.(newest);
+              onNewest?.(unchecked<PullRequestTimeline>(layOver(read?.took ?? [], newest)));
             } finally {
               aside();
             }
@@ -1816,7 +1834,7 @@ export class Poller {
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
-    const { again, whilePaused, content, signal, followUp } = options;
+    const { again, whilePaused, content, signal, followUp, took } = options;
     let result: Settled<T> | undefined;
     while (result === undefined) {
       let client: GithubClient;
@@ -1848,6 +1866,7 @@ export class Poller {
           // Taken in within the turn, so the write after it sees what this one's answer said.
           this.#answeredWith(client, answer);
           this.#heardWrite(client, answer, content ?? false);
+          if (answer.ok && took) this.#lay(targets, took(answer.value));
           if (answer.ok && followUp) await this.#followUp(client, sending, followUp, answer.value);
           return answer;
         }, signal),
@@ -1864,6 +1883,42 @@ export class Poller {
     }
     await Promise.all(targets.map((target) => this.#invalidate(target)));
     return result;
+  }
+
+  /**
+   * Lays `changes` over the reads {@link Poller.readCached} keeps for `pull`, as a write's own answer
+   * does ({@link WriteOptions.took}): for a write that ends later, as an async merge does, once a
+   * read says how.
+   */
+  took(pull: PullRef, changes: readonly Took[]): void {
+    this.#lay([pull], changes);
+  }
+
+  /**
+   * Lays `changes`, what a write's answer says of the reads kept for `targets`, over what each
+   * holds, and says it was read. Each is read again all the same: GitHub may have more to say of it
+   * than the answer had, as when a run of it saw what someone did after the write.
+   */
+  #lay(targets: readonly Target[], changes: readonly Took[]): void {
+    const at = this.#config.monotonic();
+    for (const target of targets) {
+      if (!(target instanceof PullRef)) continue;
+      for (const { name, change } of changes) {
+        const read = this.#pulls.get(target.key)?.reads.get(name);
+        if (!read) continue;
+        read.took = [...read.took, { at, change }];
+        this.#readAgain(target, name, false, false);
+        if (read.value === undefined || read.fetchedAt === undefined) continue;
+        const value = change(read.value);
+        if (value === read.value) continue;
+        read.value = value;
+        const entry = { value, fetchedAt: read.fetchedAt };
+        this.#cache.put(this.#login, target.key, [{ name, entry }]).catch((error: unknown) => {
+          this.#log(`writing the cache: ${String(error)}`);
+        });
+        this.#emit({ kind: 'read', pull: target, name });
+      }
+    }
   }
 
   /**
@@ -3243,7 +3298,10 @@ export class Poller {
         if (!(target instanceof PullRef)) return writes;
         const read = this.#pulls.get(target.key)?.reads.get(outcome.name);
         if (!read) return writes;
-        const { value, generation, started } = outcome;
+        const { generation, started } = outcome;
+        // It may be from before a write whose answer came while it ran, or from after.
+        read.took = read.took.filter(({ at }) => at >= started);
+        const value = layOver(read.took, outcome.value);
         const changed = read.value === undefined || !sameJson(read.value, value);
         // A value that isn't complete is kept without a stamp, so it's read again once its wait is
         // over. So is one whose read started before it was asked to read again, which it then does

@@ -37,6 +37,7 @@ import {
   type ReadMark,
 } from '../src/poll/reads.ts';
 import type { ReadPriorityNow } from '../src/poll/queue.ts';
+import { took } from '../src/poll/took.ts';
 import type { PullRef } from '../src/refs.ts';
 
 beforeEach(useFakeClock);
@@ -492,6 +493,44 @@ test('only a read that started after a mark is past it', async () => {
   await t.run();
   if (!next) throw new Error('the read is kept');
   expect(after(next)).toBe(3);
+});
+
+/**
+ * What a write's answer says of a read shows at once, before the read runs again. A run that started
+ * before the answer may bring what was there before the write, so it doesn't undo it; one that
+ * started after says what's there now.
+ */
+test("a read shows what a write's answer says of it until it's read again", async () => {
+  const t = await Polling.start('took', recorded());
+  const held: (() => void)[] = [];
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), COUNTED, async () => {
+    const run = held.length + 1;
+    await new Promise<void>((resolve) => held.push(resolve));
+    return run;
+  });
+  await t.run();
+  held[0]?.();
+  await t.run();
+  expect(cachedCount(t)).toBe(1);
+  t.events();
+
+  // Being read again as the write answers.
+  t.poller.readAfresh(pr(1), COUNTED);
+  await t.run();
+  expect(held).toHaveLength(2);
+  await t.runUntil(1);
+  t.poller.took(pr(1), [took(COUNTED, () => 50)]);
+  expect(cachedCount(t)).toBe(50);
+  expect(t.events()).toContain('read Counted #1');
+  await t.runUntil(2);
+  held[1]?.();
+  await t.run();
+  expect(cachedCount(t), 'that run started before the answer').toBe(50);
+  expect(held, 'so it runs again').toHaveLength(3);
+  held[2]?.();
+  await t.run();
+  expect(cachedCount(t)).toBe(3);
 });
 
 /**

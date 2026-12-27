@@ -36,8 +36,11 @@ import {
   type MergeRequest,
   type Submitted,
 } from './merge-writes.ts';
+import { asEnqueued, asMerged } from './merge.ts';
 import type { ReadPriority } from './poll/queue.ts';
-import type { PullRef, Target } from './refs.ts';
+import { MERGE_FACTS } from './poll/reads.ts';
+import { took, type Took } from './poll/took.ts';
+import { PullRef, type Target } from './refs.ts';
 
 /** How a job asks GitHub how its merge is going. Times are milliseconds. */
 export interface JobConfig {
@@ -77,6 +80,7 @@ export interface MergePoller {
     priority?: ReadPriority,
   ): Promise<T>;
   changed(target: Target): Promise<void>;
+  took(pull: PullRef, changes: readonly Took[]): void;
 }
 
 /** Where a job stands. */
@@ -346,8 +350,12 @@ export class MergeJobs {
       ending = await checkFailed(poller, pull, isStackMerge(held.job.request), ending, signal);
     }
     if (!this.#current(held)) return;
+    const { layersBelow } = held.job.request;
+    const pulls = [pull, ...layersBelow.map(({ pr }) => PullRef.of(pull.repo, pr))];
+    // Before anyone hears that it ended, so nothing says otherwise until it's read.
+    for (const each of pulls) poller.took(each, leftBy(ending, each.number));
     this.#finish(held, ending);
-    await Promise.all([poller.changed(pull), poller.changed(pull.repo)]);
+    await Promise.all([...pulls, pull.repo].map((target) => poller.changed(target)));
   }
 
   /** Takes in GitHub's answer to sending the merge. */
@@ -485,6 +493,16 @@ export class MergeJobs {
     };
     this.#emit(held.pullRef, true);
   }
+}
+
+/**
+ * What a merge that ended with `outcome` leaves of pull request `number`, the one it merged or a
+ * layer of its GitHub stack below, which goes the same way, for the reads Lo keeps of it.
+ */
+function leftBy(outcome: Outcome, number: number): Took[] {
+  const landed = outcome.kind === 'failed' && outcome.landed?.includes(number) === true;
+  if (outcome.kind === 'merged' || landed) return [took(MERGE_FACTS, asMerged)];
+  return outcome.kind === 'enqueued' ? [took(MERGE_FACTS, asEnqueued)] : [];
 }
 
 /** Waits `wait` milliseconds, or until `signal` aborts. */

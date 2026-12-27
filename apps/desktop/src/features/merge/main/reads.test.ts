@@ -17,8 +17,10 @@ import { expect, test } from 'vitest';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergeStatusView } from '../contract.ts';
 import { backoff } from './merging.ts';
+import type { Place, Placing } from './placing.ts';
 import { MergeReads, NO_STATUS, type MergePoller } from './reads.ts';
 import { BASE_TIP, factsOf, HEAD } from './test/facts.ts';
+import { UNPLACED } from './test/placing.ts';
 
 const PULL = new PullRef('rozed-dev', 'e2e', 138);
 
@@ -63,6 +65,10 @@ function fakePoller(facts: MergeFacts | Error) {
     signedOut: false,
   };
   const poller: MergePoller = {
+    login: 'rozed-bot',
+    listAgain: () => undefined,
+    openPullRequests: () => undefined,
+    readMergeFactsAgain: () => undefined,
     mergeFacts(pull) {
       asked.push(pull.key);
       return held.facts instanceof Error ? Promise.reject(held.facts) : Promise.resolve(held.facts);
@@ -104,6 +110,10 @@ function fakePoller(facts: MergeFacts | Error) {
         listener({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
       }
     },
+    /** The rulesets that say which branches are trunks are read again. */
+    trunks() {
+      for (const listener of listeners) listener({ kind: 'trunkRules', repo: PULL.repo });
+    },
     fail() {
       for (const listener of listeners) {
         listener({
@@ -130,6 +140,8 @@ function reads(
     view?: PullTabInfo | undefined;
     onScreen?: string | undefined;
     holds?: (tip: string, head: string) => boolean | undefined;
+    /** Where each pull request sits: not known yet by default. */
+    known?: Placing['known'];
   } = {},
 ) {
   const fake = options.poller ?? fakePoller(factsOf());
@@ -147,6 +159,7 @@ function reads(
       asked.push(`${tip}:${head}`);
       return Promise.resolve(options.holds?.(tip, head));
     },
+    placing: { known: options.known ?? UNPLACED.known },
     publish: (status) => sent.push(status),
     log: () => undefined,
     now: () => clock.now,
@@ -422,4 +435,38 @@ test('a view that changes account reads as the new one, and lets the old one’s
   // What the first account's poller reads now changes nothing.
   first.read(factsOf({ state: 'CLOSED' }));
   expect(verdict()).toBe('merged');
+});
+
+test('a status says where an open pull request sits once Lo knows, and again as that changes', async () => {
+  let place: Place | undefined;
+  const known = (): Place | undefined => place;
+  const placed = reads({ known });
+  placed.followed.follow('t1');
+  await settled();
+  const said = () => {
+    const view = placed.followed.current('t1');
+    return view.kind === 'known' ? view.state.place : view.kind;
+  };
+  expect(said()).toBeNull();
+
+  place = { where: { kind: 'alone' }, taking: { kind: 'alone' }, onto: (facts) => facts };
+  // Another account's, or another pull request's, isn't this view's.
+  placed.followed.placed(PULL, 'jun-park');
+  placed.followed.placed(new PullRef('rozed-dev', 'e2e', 1), 'rozed-bot');
+  expect(said()).toBeNull();
+  placed.followed.placed(PULL, 'rozed-bot');
+  expect(said()).toEqual({ kind: 'alone' });
+
+  // Asked again as what the stacks are found from is read again.
+  place = {
+    where: { kind: 'chainAbove', bottom: 137 },
+    taking: { kind: 'refused', why: 'Merge #137 first' },
+    onto: (facts) => facts,
+  };
+  placed.fake.trunks();
+  expect(said()).toEqual({ kind: 'refused', why: 'Merge #137 first', again: false });
+
+  // Once it's merged there's nothing to say.
+  placed.fake.read(factsOf({ state: 'MERGED' }));
+  expect(said()).toBeNull();
 });

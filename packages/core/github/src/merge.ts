@@ -323,6 +323,48 @@ export function mergeFactsComplete(facts: MergeFacts): boolean {
   return facts.leftOut.length === 0;
 }
 
+/** `facts` once the pull request merged. */
+export function asMerged(facts: MergeFacts): MergeFacts {
+  const { pullRequest } = facts;
+  const over = { inQueue: false, queuePosition: undefined, autoMerge: undefined };
+  return { ...facts, pullRequest: { ...pullRequest, ...over, state: 'MERGED' } };
+}
+
+/** `facts` once the pull request joined its base branch's merge queue: where in it isn't known. */
+export function asEnqueued(facts: MergeFacts): MergeFacts {
+  const { pullRequest } = facts;
+  return { ...facts, pullRequest: { ...pullRequest, inQueue: true } };
+}
+
+/** `facts` once the pull request was taken out of its base branch's merge queue. */
+export function asDequeued(facts: MergeFacts): MergeFacts {
+  const { pullRequest } = facts;
+  return { ...facts, pullRequest: { ...pullRequest, inQueue: false, queuePosition: undefined } };
+}
+
+/**
+ * `facts` with auto-merge `on`, as GitHub answered turning it on, or off, and whether that put the
+ * pull request in the merge queue. Whoever turned it on may turn it off, and the other way round.
+ */
+export function withAutoMerge(
+  facts: MergeFacts,
+  on: AutoMergeFacts | undefined,
+  inQueue: boolean,
+): MergeFacts {
+  const { pullRequest } = facts;
+  return {
+    ...facts,
+    pullRequest: {
+      ...pullRequest,
+      autoMerge: on,
+      viewerCanEnableAutoMerge: on === undefined,
+      viewerCanDisableAutoMerge: on !== undefined,
+      inQueue,
+      queuePosition: inQueue ? pullRequest.queuePosition : undefined,
+    },
+  };
+}
+
 /**
  * The branch the pull request merges into, whose rules decide it: a GitHub stack's base for a layer
  * of one, else its own base.

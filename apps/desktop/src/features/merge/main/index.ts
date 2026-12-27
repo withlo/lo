@@ -1,15 +1,15 @@
 // The merge feature in main: each view's merge status, read for the view on screen through its
 // account's poller and sent to the window as it changes (`./reads.ts`), mapped with the method
-// remembered for the repository (`./methods.ts`); what the merge panel reads as it opens, the
-// squash commit's text GitHub would start with; the pages its reasons link, opened in the
-// system's browser; merging (`./merging.ts`), through the app's one `MergeJobs`, in each pull
-// request's turn among merge writes (`./turns.ts`), which other features take through
-// `merge.writes`: a pull request alone, a GitHub stack's layer with the layers below it, or a
-// chain's bottom layer, whose layers above Lo then moves onto the root (`./chains.ts`); for a pull
-// request in a merge queue, its place there and why it left (`./queued.ts`); approve and ship
-// (`./ship.ts`), which approves through the review feature and merges through the same jobs; and
-// the watch over auto-merge it turned on after your approval (`./watch.ts`), kept in
-// `merge_shipped` for a Lo started again.
+// remembered for the repository (`./methods.ts`) and where the pull request sits (`./placing.ts`);
+// what the merge panel reads as it opens, the squash commit's text GitHub would start with; the
+// pages its reasons link, opened in the system's browser; merging (`./merging.ts`), through the
+// app's one `MergeJobs`, in each pull request's turn among merge writes (`./turns.ts`), which other
+// features take through `merge.writes`: a pull request alone, a GitHub stack's layer with the
+// layers below it, or a chain's bottom layer, whose layers above Lo then moves onto the root
+// (`./chains.ts`); for a pull request in a merge queue, its place there and why it left
+// (`./queued.ts`); approve and ship (`./ship.ts`), which approves through the review feature and
+// merges through the same jobs; and the watch over auto-merge it turned on after your approval
+// (`./watch.ts`), kept in `merge_shipped` for a Lo started again.
 
 import { MergeJobs, PullRef, squashText } from '@lo/github';
 import { app } from 'electron';
@@ -30,6 +30,7 @@ import { explained } from './causes.ts';
 import { holdsIn } from './holds.ts';
 import { Merging } from './merging.ts';
 import { MethodStore } from './methods.ts';
+import { Placing } from './placing.ts';
 import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
 import { Shipping } from './ship.ts';
@@ -41,6 +42,7 @@ const log = (line: string) => console.error(`merge: ${line}`);
 let reads: MergeReads | undefined;
 let queues: QueueReads | undefined;
 let merging: Merging | undefined;
+let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
 let shipping: Shipping | undefined;
 let watch: ShipWatch | undefined;
@@ -124,7 +126,6 @@ export default defineFeature(contract, {
     dismissWatched({ key }) {
       watch?.dismiss(key);
     },
-    place: ({ id }) => merges().place(id),
     ship: ({ id, afresh }) => ships().plan(id, afresh === true),
     shipConfirm: ({ key }) => ships().confirm(key),
   },
@@ -145,6 +146,13 @@ export default defineFeature(contract, {
       every: pollEvery({ packaged: app.isPackaged, env: process.env }),
     });
     queues = inQueue;
+    const stacks = use(forest);
+    const places = new Placing({
+      forest: (repo, login) => stacks.forest(repo, login),
+      changed: (pull, login) => reads?.placed(pull, login),
+      log,
+    });
+    placing = places;
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -155,6 +163,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
+      placing: places,
       publish(status) {
         publish('status', status);
         inQueue.heard(status);
@@ -164,7 +173,6 @@ export default defineFeature(contract, {
     reads = followed;
     const following = new MergeJobs();
     jobs = following;
-    const stacks = use(forest);
     const made = new Merging({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -173,6 +181,7 @@ export default defineFeature(contract, {
       method: (repo) => methods.get(repo),
       remember: (repo, method) => methods.set(repo, method, Date.now()),
       forest: (repo, login) => stacks.forest(repo, login),
+      placing: places,
       converting: (repo) => stacks.converting(repo),
       turns,
       begin: (login, repo) => use(github).sends.begin(login, repo),
@@ -251,6 +260,8 @@ export default defineFeature(contract, {
     jobs = undefined;
     reads?.stop();
     reads = undefined;
+    placing?.stop();
+    placing = undefined;
     queues?.stop();
     queues = undefined;
   },

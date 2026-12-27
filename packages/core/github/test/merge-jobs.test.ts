@@ -13,7 +13,9 @@ import { isObject, type Interaction } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { GithubError, type GithubErrorDetail } from '../src/errors.ts';
+import { unchecked } from '../src/json.ts';
 import type { JobChanged, JobState, Outcome, Unknown } from '../src/merge-jobs.ts';
+import type { MergeFacts } from '../src/merge.ts';
 import {
   directMerge,
   isRefusal,
@@ -26,6 +28,7 @@ import {
   Harness,
   layersBelow,
   list,
+  INTO,
   LOOKUP,
   lookups,
   made,
@@ -357,7 +360,7 @@ test('a merge still pending after ten minutes is left unknown', async () => {
 
 /** A squash merge of `pr` at its head. */
 function squash(pr: Pr): MergeRequest {
-  return made(directMerge(pr.head, 'SQUASH'));
+  return made(directMerge(pr.head, INTO, 'SQUASH'));
 }
 
 test('a merge github refuses or fails ends its job saying why', async () => {
@@ -429,7 +432,7 @@ test('a merge already running elsewhere is followed and reported as that merge',
   const harness = await Harness.create('merge_jobs_running', left);
   const pull = pullOf(moved);
 
-  await harness.merge(pull, made(directMerge(moved.head, 'MERGE')));
+  await harness.merge(pull, made(directMerge(moved.head, INTO, 'MERGE')));
   await harness.runUntil(10);
   const { uuid, running, state } = harness.job(pull);
   // What the 409 said is kept once the merge has ended, though answers since don't say it.
@@ -475,7 +478,7 @@ test('another merges head and method are kept and its failure isnt ours', async 
   const harness = await Harness.create('merge_jobs_another_merge', answers);
   const pull = pullOf(moved);
 
-  await harness.merge(pull, made(directMerge(moved.head, 'SQUASH')));
+  await harness.merge(pull, made(directMerge(moved.head, INTO, 'SQUASH')));
   await harness.runUntil(10);
   const job = harness.job(pull);
   const kept = required(job.running);
@@ -571,7 +574,7 @@ test('a failed stack merge says what landed', async () => {
   }
   const pull = pullOf(top);
   const merge = made(
-    withLayersBelow(made(directMerge(top.head, 'SQUASH')), layersBelow(setup.stack)),
+    withLayersBelow(made(directMerge(top.head, INTO, 'SQUASH')), layersBelow(setup.stack)),
   );
   const find = (matches: (interaction: Interaction) => boolean): Interaction =>
     structuredClone(required(interactions.find(matches)));
@@ -729,6 +732,33 @@ test('a merge waiting through the second after a retarget when the jobs stop is 
     [0, `PATCH /pulls/${pull.number}`],
   ]);
   expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
+});
+
+test('what a merge changed is there before anyone hears it ended, its layers below too', async () => {
+  const { setup, interactions } = recording('merge_writes_e2e_stack_merge');
+  const top = required(setup.stack.at(-1));
+  const pull = pullOf(top);
+  const layers = layersBelow(setup.stack);
+  const merge = made(withLayersBelow(made(directMerge(top.head, INTO, 'SQUASH')), layers));
+  const harness = await Harness.create('merge_jobs_took', interactions);
+  const open = unchecked<MergeFacts>({ pullRequest: { state: 'OPEN', inQueue: false } });
+  const states: [number, string][] = [];
+  vi.spyOn(harness.poller, 'took').mockImplementation(({ number }, changes) => {
+    for (const { change } of changes) {
+      states.push([number, unchecked<MergeFacts>(change(open)).pullRequest.state]);
+    }
+  });
+  const heard: number[] = [];
+  harness.jobs.onChange(({ done }) => {
+    if (done) heard.push(states.length);
+  });
+
+  await harness.merge(pull, merge);
+  await harness.runUntil(120);
+  expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
+  const merged = [top.number, ...layers.map(({ pr }) => pr)].map((number) => [number, 'MERGED']);
+  expect(states).toEqual(merged);
+  expect(heard).toEqual([merged.length]);
 });
 
 test('a merge stopped between its stack lookup and the merge is never sent', async () => {

@@ -1261,15 +1261,19 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   the panel. Pressed while Lo still checks, it goes once the check ends, if the merge is the one the
   confirmation showed. If the check finds more to say, such as layers that merge with it, it shows
   that and waits for another press.
-- **Before it's sent.** Lo checks again as you confirm. It sends only if you're still signed in as
-  the account, what it read of the PR is whole, at the head on screen and no more than 7 minutes
-  old, that head is GitHub's, it knows where the PR sits, nothing else is merging it, no conversion
-  to a GitHub stack is running on its path, and it's online and not asked to hold off. A merge takes
-  with it only the layers the confirmation named, and auto-merge and a merge past the rules go only
-  for a PR alone or a GitHub stack's bottom layer. Otherwise Lo reads again where a read can help.
-  If anything the confirmation named has changed, it asks again with the new facts, and if not, it
-  sends nothing and says why. `Esc` while it checks sends nothing. The merge carries the head on
-  screen, so GitHub merges only that head.
+- **Before it's sent.** As you confirm, Lo checks what it has read, and waits for no other read: you
+  still act as the account, and it's signed in, what it read of the PR is whole and at the head on
+  screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
+  is online and not asked to hold off. If anything the confirmation named has changed, it asks again
+  with the new facts, and otherwise it sends or says why not. `Esc` while it checks sends nothing. A
+  merge takes with it only the layers the confirmation named, and auto-merge and a merge past the
+  rules go only for a PR alone or a GitHub stack's bottom layer.
+- **As it's sent.** What changed on GitHub since, the merge itself finds. It carries the head on
+  screen, so GitHub refuses any other, and it refuses rules that aren't met. But GitHub merges into
+  whatever the base branch is by then, and takes any layer that joined below, and says neither. So
+  right before each merge, in the same turn, Lo reads the PR's base branch and its GitHub stack. If
+  either isn't what the confirmation named, or the base branch is now another open PR's, it sends
+  nothing and says so.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal
@@ -1339,9 +1343,9 @@ moved, and Lo puts nothing back. A layer above the bottom is refused, naming the
 first, and so is a bottom layer that needs a rebase.
 
 Lo merges a PR only once it knows where it sits, from the stack list (section 4) and, for a GitHub
-stack, GitHub's own answer. Until then the panel says why and asks again by itself. It asks afresh
-each time it opens and as the stack's layers move, and `⌘⏎` asks once more before it refuses, so a
-chain that changed since never leaves `⌘⏎` doing nothing.
+stack, GitHub's own answer. It works that out with the merge status, and again as the stacks, the
+stack's layers or the PR's base branch change, so the panel says it as it opens. While Lo is still
+finding out, the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 
@@ -1524,6 +1528,7 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   approved.
 - **Merges** also carry the commit you were looking at. If someone pushed after it, GitHub refuses
   the merge, and Lo shows the new revision with the changes since the one you saw ("See r5 → r6").
+  GitHub doesn't check the branch, so Lo does, right before it sends the merge.
 - **Approve and ship** checks for a newer push before it does anything, and if there is one it stops
   before approving.
 

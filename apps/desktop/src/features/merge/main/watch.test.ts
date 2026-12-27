@@ -27,6 +27,7 @@ import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Confirmed, Watched } from '../contract.ts';
 import { Merging, type AutoAnswer } from './merging.ts';
 import { factsOf, HEAD } from './test/facts.ts';
+import { UNPLACED } from './test/placing.ts';
 import { MergeTurns } from './turns.ts';
 import { ShippedStore, ShipWatch, type WatchPoller } from './watch.ts';
 
@@ -443,6 +444,7 @@ async function realWatch() {
     method: () => undefined,
     remember: () => undefined,
     forest: () => undefined,
+    placing: UNPLACED,
     converting: () => undefined,
     turns: new MergeTurns(),
     begin: (login, repo) => sends.begin(login, repo),

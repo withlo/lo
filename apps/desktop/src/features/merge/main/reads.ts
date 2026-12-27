@@ -18,8 +18,8 @@ import {
   type Poller,
   type PollStatus,
   PullRef,
-  type ReadKind,
   type RepoRef,
+  STACK_LAYERS,
 } from '@lo/github';
 import { requiresUpToDate, type Local } from '@lo/review';
 
@@ -28,15 +28,15 @@ import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergeStatusView, MergeView, Method, Off } from '../contract.ts';
 import { explained, type Asker } from './causes.ts';
 import { backoff, offOf } from './merging.ts';
+import type { Placing, PlacingPoller } from './placing.ts';
 import { pagesOf, stateOf } from './status.ts';
+import { placementOf } from './together.ts';
 
 /** What the merge status uses of an account's poller. */
-export interface MergePoller extends Pick<
-  Poller,
-  'mergeFacts' | 'onEvent' | 'onChange' | 'status' | 'readOnce' | 'writesHeldUntil'
-> {
-  cachedRead<T>(pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined;
-}
+export interface MergePoller
+  extends
+    PlacingPoller,
+    Pick<Poller, 'mergeFacts' | 'onEvent' | 'onChange' | 'status' | 'writesHeldUntil'> {}
 
 export interface MergeReadsOptions {
   /** The poller of each account, as the accounts feature provides it. */
@@ -57,6 +57,8 @@ export interface MergeReadsOptions {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
+  /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
+  readonly placing: Pick<Placing, 'known'>;
   readonly publish: (status: MergeStatusView) => void;
   readonly log: (line: string) => void;
   /** The time now, in milliseconds since the Unix epoch; `Date.now` unless a test says. */
@@ -213,6 +215,13 @@ export class MergeReads {
     const followed = this.#views.get(id);
     if (followed && !followed.started) followed.retryAt = 0;
     this.follow(id);
+  }
+
+  /** Where `pull` sits, as `login` has it, was worked out: the views of it say so. */
+  placed(pull: PullRef, login: string): void {
+    for (const followed of this.#views.values()) {
+      if (followed.pull.equals(pull) && sameLogin(followed.login, login)) this.#again(followed);
+    }
   }
 
   /** View `id`'s status now: loading for one not followed yet, nothing for no view. */
@@ -373,7 +382,9 @@ export class MergeReads {
     switch (event.kind) {
       case 'read':
       case 'confirmed': {
-        if (!event.pull.equals(followed.pull) || event.name !== MERGE_FACTS.name) return;
+        if (!event.pull.equals(followed.pull)) return;
+        if (event.name === STACK_LAYERS.name && event.kind === 'read') this.#again(followed);
+        if (event.name !== MERGE_FACTS.name) return;
         const cached = poller.cachedRead(followed.pull, MERGE_FACTS);
         if (cached) this.#take(followed, cached);
         return;
@@ -386,11 +397,14 @@ export class MergeReads {
         else this.#fail(followed, why, new GithubError(event.error).message);
         return;
       }
+      // Where it sits may have changed with the repository's stacks.
+      case 'openPullRequests':
+      case 'trunkRules':
+        if (event.repo.equals(followed.pull.repo)) this.#again(followed);
+        return;
       case 'summary':
       case 'check':
       case 'details':
-      case 'openPullRequests':
-      case 'trunkRules':
       case 'failed':
         return;
       default:
@@ -414,10 +428,16 @@ export class MergeReads {
     if (info) this.#map(followed, info);
   }
 
+  /** Maps what was read of `followed` again, once it's on screen, as something else it says changed. */
+  #again(followed: Followed): void {
+    const info = this.#options.view(followed.id);
+    if (info && this.#options.onScreen() === followed.id) this.#map(followed, info);
+  }
+
   /** Maps what was read into the view's status, with what the window and the local copy say. */
   #map(followed: Followed, info: PullTabInfo): void {
-    const cached = followed.facts;
-    if (!cached) return;
+    const { facts: cached, poller } = followed;
+    if (!cached || !poller) return;
     const facts = cached.value;
     const local: Local = {
       headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
@@ -425,6 +445,8 @@ export class MergeReads {
       headContainsBase: this.#holds(followed, info, facts),
     };
     followed.local = local;
+    const open = facts.pullRequest.state === 'OPEN';
+    const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
     const state = stateOf({
       facts,
       local,
@@ -432,6 +454,7 @@ export class MergeReads {
       stale: followed.failedAgain,
       stall: followed.stall,
       off: followed.off,
+      place: place && placementOf(place.taking),
       pull: {
         owner: followed.pull.repo.owner,
         repo: followed.pull.repo.name,

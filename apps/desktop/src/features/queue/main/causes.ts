@@ -131,6 +131,7 @@ export function refusalOf(refusal: MergeRefusal, login: string): ActWhy {
     case 'alreadyStacked':
     case 'autoMergeNotAllowed':
     case 'baseChanged':
+    case 'baseChangedMidway':
     case 'canMergeNow':
     case 'closed':
     case 'conflict':
@@ -140,6 +141,7 @@ export function refusalOf(refusal: MergeRefusal, login: string): ActWhy {
     case 'noMergeQueue':
     case 'notAChain':
     case 'notACommit':
+    case 'onAnother':
     case 'other':
     case 'queueUnchecked':
     case 'rules':

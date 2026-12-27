@@ -1,7 +1,7 @@
 // The poller's writes on a fake clock: how they share the account's queue with polls, and what
 // each reads again afterwards, replaying `poll_playground` with the writes' answers added.
 
-import type { Interaction, Json } from '@lo/testing';
+import { cassette, type Interaction, type Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
@@ -27,8 +27,9 @@ import {
 import { GithubError } from '../src/errors.ts';
 import { unchecked } from '../src/json.ts';
 import { directMerge, isRefusal, type MergeRequest } from '../src/merge-writes.ts';
+import type { MergeFacts } from '../src/merge.ts';
 import type { WriteGuard } from '../src/poll/poller.ts';
-import { PENDING_REVIEW, REVIEW_THREADS, TIMELINE } from '../src/poll/reads.ts';
+import { MERGE_FACTS, PENDING_REVIEW, REVIEW_THREADS, TIMELINE } from '../src/poll/reads.ts';
 import type { RepoRef } from '../src/refs.ts';
 import type { CommentId, ReviewWrite } from '../src/review-writes.ts';
 import type { ReviewThread, ReviewThreadList } from '../src/threads.ts';
@@ -507,11 +508,45 @@ test('while github asks lo to hold off comments and merges are refused', async (
   expect(await t.poller.addConversationComment(pr(1), 'PR_1', 'hi')).toEqual(paused);
   expect(await t.poller.resolveThread(pr(1), 'PRRT_1', true)).toEqual(paused);
   expect(await t.poller.enqueue(pr(1), 'PR_1', FULL_SHA, false)).toEqual(paused);
-  const merge = mergeOf(directMerge(FULL_SHA, 'SQUASH'));
+  const merge = mergeOf(directMerge(FULL_SHA, { branch: 'main', trunk: true }, 'SQUASH'));
   expect(await t.poller.mergeAsync(pr(1), merge)).toEqual(paused);
   expect(await t.poller.disableAutoMerge(pr(1), 'PR_1')).toEqual(paused);
   expect(t.requests()).toEqual(log([0, 'POST /issues/1/comments']));
   expect(t.poller.hasUnfinishedWrites()).toBe(false);
+});
+
+test('auto merge is off in the merge facts as github answers turning it off', async () => {
+  const recordedOff = cassette('merge_writes_e2e_auto_merge').interactions.find(
+    ({ interaction }) => interaction.request.operation === 'DisablePullRequestAutoMerge',
+  );
+  if (!recordedOff) throw new Error('the recording turns auto-merge off');
+  const { interaction } = recordedOff;
+  const t = await Polling.start('auto_merge_off', [...recorded(), interaction]);
+  const autoMerge = { method: 'SQUASH', enabledBy: 'rozed-bot' };
+  const on = unchecked<MergeFacts>({
+    leftOut: [],
+    pullRequest: { autoMerge, viewerCanDisableAutoMerge: true, viewerCanEnableAutoMerge: false },
+  });
+  let runs = 0;
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), MERGE_FACTS, () => {
+    runs += 1;
+    // Asked again, GitHub hasn't answered yet.
+    return runs === 1 ? Promise.resolve(on) : new Promise(() => {});
+  });
+  await t.run();
+  const facts = () => t.poller.cachedRead(pr(1), MERGE_FACTS)?.value.pullRequest;
+  expect(facts()?.autoMerge).toEqual(autoMerge);
+
+  const id = object(interaction.request.variables)['pullRequestId'];
+  if (typeof id !== 'string') throw new Error('the recording names the pull request');
+  const answered = await t.finish(t.poller.disableAutoMerge(pr(1), id));
+  expect(answered).toMatchObject({ autoMerge: undefined });
+  expect(facts()).toMatchObject({
+    autoMerge: undefined,
+    viewerCanEnableAutoMerge: true,
+    viewerCanDisableAutoMerge: false,
+  });
 });
 
 test('while github asks lo to hold off a base branch change waits then goes', async () => {

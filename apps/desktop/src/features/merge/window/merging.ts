@@ -1,16 +1,15 @@
-// What merging does in the window: `⌘⏎` in the merge panel, once Lo knows where the pull request
-// sits, asking again where what the panel heard keeps it from merging, asks main for a plan and
-// shows it in the dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to
-// the panel. "Merge…" from the app menu opens the panel first. Main says how each merge goes on
-// `jobs`: done, the dialog says so while it's open, else a toast does; refused, or ended without Lo
-// knowing how, the dialog says so while it's open, else a banner on the pull request's tab does. A
-// chain's run, which goes on after its merge, says how it ended the same way. The window never
-// sends a merge itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only
-// with the pull request's number typed, the same way; with auto-merge on, `a` asks main to turn it
-// off at once. When GitHub won't turn auto-merge on because nothing blocks the merge now, the
-// dialog shows the merge main planned in its place.
+// What merging does in the window: `⌘⏎` in the merge panel asks main for a plan and shows it in the
+// dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to the panel.
+// "Merge…" from the app menu opens the panel first. Main says how each merge goes on `jobs`: done,
+// the dialog says so while it's open, else a toast does; refused, or ended without Lo knowing how,
+// the dialog says so while it's open, else a banner on the pull request's tab does. A chain's run,
+// which goes on after its merge, says how it ended the same way. The window never sends a merge
+// itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only with the pull
+// request's number typed, the same way; with auto-merge on, `a` asks main to turn it off at once.
+// When GitHub won't turn auto-merge on because nothing blocks the merge now, the dialog shows the
+// merge main planned in its place.
 
-import { announce, refuse } from '../../../window/commands/notices.tsx';
+import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
@@ -35,11 +34,11 @@ import {
   whoOf,
 } from './actions.ts';
 import { main } from './main.ts';
-import { placeNow } from './placing.ts';
 import {
   merging,
   panels,
-  placementOf,
+  placementIn,
+  placing,
   pullKey,
   shipSent,
   statuses,
@@ -83,14 +82,18 @@ function canAsk(cant: typeof cantMerge): true | string {
 
 /**
  * Whether "Merge…" can run: with the panel closed, it opens it, where it can open; in the panel,
- * `⌘⏎` asks for a merge, unless the status says why not. Where the pull request sits is asked as
- * it's pressed, since what the panel last heard may be out of date. While the dialog shows a merge,
- * there's nothing more to ask, and it does nothing.
+ * `⌘⏎` asks for a merge, unless the status says why not, or where the pull request sits does. While
+ * the dialog shows a merge, there's nothing more to ask, and it does nothing.
  */
 export function canMerge(): true | string {
   if (merging.getState().dialog !== undefined) return true;
-  if (!opened()) return canOpen();
-  return canAsk(cantMerge);
+  const open = opened();
+  if (!open) return canOpen();
+  const can = canAsk(cantMerge);
+  if (can !== true) return can;
+  const placement = placementIn(statuses.getState().views.get(open.id));
+  const why = placing(placement) ? undefined : placedWhy(placement);
+  return why === undefined ? true : withoutBidi(why);
 }
 
 /**
@@ -162,37 +165,15 @@ function offUnread(id: string, job: JobView): boolean {
   return view === then.get(id) && view?.kind === 'known' && view.state.autoMerge !== null;
 }
 
-/** The views whose `⌘⏎` waits to hear where their pull request sits. */
-const pressed = new Set<string>();
-
 /**
  * "Merge…": with the panel closed, opens it, at its reasons. In the panel, asks main for the merge
  * it offers, with the method shown and the squash text typed, and shows it in the dialog, in the
- * panel's place, to confirm, once Lo knows where the pull request sits: as the panel heard it,
- * unless that keeps the merge from going, which main is asked again, so it never refuses for where
- * the pull request sat. Where it sits says why it doesn't, and the panel stays.
+ * panel's place, to confirm.
  */
 export function mergeFromPanel(): void {
   if (merging.getState().dialog !== undefined) return;
-  const open = opened();
-  if (!open) {
-    openPanel();
-    return;
-  }
-  const { id, state } = open;
-  // The main button reads "Checking…" meanwhile.
-  if (pressed.has(id)) return;
-  pressed.add(id);
-  placeNow(id, state)
-    .then((placement) => {
-      // The panel closed, or another tab came on screen, while it was asked.
-      if (opened()?.id !== id || merging.getState().dialog !== undefined) return;
-      const why = placedWhy(placement);
-      if (why === undefined) planFromPanel('merge');
-      else refuse(withoutBidi(why));
-    })
-    .catch((error: unknown) => console.error('Lo couldn’t ask where the pull request sits:', error))
-    .finally(() => pressed.delete(id));
+  if (opened()) planFromPanel('merge');
+  else openPanel();
 }
 
 /**
@@ -354,7 +335,7 @@ function planFromPanel(asked: Asked): void {
   const { action } = open.state;
   const method = shownMethod(open.state, panel.method);
   const kind = kindAsked(asked, open.state);
-  const placement = placementOf(open.id);
+  const placement = placementIn(statuses.getState().views.get(open.id));
   // Auto-merge and a merge past the rules take nothing with them.
   const layers = asked === 'merge' && placement?.kind === 'stack' ? placement.below.length + 1 : 1;
   const pull = pullOf(open.id);
