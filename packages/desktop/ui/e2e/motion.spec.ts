@@ -56,7 +56,8 @@ test('a dialog gives focus back as it’s asked to close, keeps its top edge bet
       }
     }).observe(panel, { attributes: true, attributeFilter: ['data-growing'] });
   });
-  await page.keyboard.press('ControlOrMeta+Enter');
+  // The page holds no commands, and so no system: Lo's keys are the Mac's on every one.
+  await page.keyboard.press('Meta+Enter');
   await expect(dialog.getByRole('alert')).toContainText('GitHub didn’t answer.');
   await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => Reflect.get(window, 'grown'))).toBe(true);
