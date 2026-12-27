@@ -145,7 +145,7 @@ vi.mock('./main.ts', async (original) => ({
     render: (): Promise<Rendered> =>
       trees.slow
         ? new Promise<Rendered>(() => {})
-        : Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] }, images: false }),
+        : Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
     prepare: ({ name, bytes }: PrepareInput): Promise<Prepared> =>
       Promise.resolve({
         kind: 'prepared',

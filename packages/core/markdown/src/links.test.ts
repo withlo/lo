@@ -31,6 +31,18 @@ test('a web link opens as parsed', () => {
   expect(webLink('HTTPS://Example.COM/a/../b?c#d')).toBe('https://example.com/b?c#d');
 });
 
+test('a link to an attachment’s signed address goes where it stays, or nowhere', () => {
+  const uuid = '10f5a79c-9ad3-477f-8012-74f2521d8193';
+  const signed = 'https://private-user-images.githubusercontent.com/1';
+  expect(webLink(`${signed}/761278237-${uuid}.PNG?jwt=a.b.c`)).toBe(
+    `https://github.com/user-attachments/assets/${uuid}`,
+  );
+  expect(webLink(`${signed}/2-abc.png?jwt=a.b.c`)).toBe(undefined);
+  // One that opens as it stands is left as it is.
+  const old = `https://github.com/o/r/assets/1/${uuid}`;
+  expect(webLink(old)).toBe(old);
+});
+
 test('relative links read from the page they are on', () => {
   const page = 'https://github.com/octo/repo/pull/1#issuecomment-2';
   expect(webLink('../blob/main/a.ts', page)).toBe('https://github.com/octo/repo/blob/main/a.ts');

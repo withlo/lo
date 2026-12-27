@@ -1147,9 +1147,13 @@ editor given as its child.
 Markdown until GitHub's rendering of it is in. One whose Markdown holds an HTML tag, which only
 GitHub's rendering draws, holds three `Skeleton` lines at its line height instead (full, full and
 60%), and its rendering takes their place in one Swap. Its Markdown shows only when no rendering is
-coming, or when the reader just sent or saved it: their own text never leaves the screen. Where it
-was drawn before, as before an edit, it keeps that height meanwhile. Draw a comment's text with the
-comments feature's `Post`, which does this.
+coming, or when the reader just sent or saved it: their own text never leaves the screen. One that's
+edited keeps showing what it showed until its new text can take its place. Draw a comment's text
+with the comments feature's `Post`, which does this.
+
+**Text that changes is drawn into the elements it's in.** `Markdown` matches each part of a new tree
+to the one before, so an open fold stays open, an image isn't loaded again, and the selection and
+the focus stay where they were. Give it the new tree, never a new `key`.
 
 **GitHub's alerts look as GitHub draws them,** wherever Markdown is drawn: a comment, an overview, a
 hover card. Each starts with its icon, 16 px, then its word, both in its tone, with Lucide's nearest

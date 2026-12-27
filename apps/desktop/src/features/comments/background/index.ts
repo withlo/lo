@@ -12,7 +12,7 @@ import {
   RefusedAttachment,
   uploadLimit,
 } from '@lo/github';
-import { githubTree, markdownTree, plainText, type Tree } from '@lo/markdown';
+import { githubTree, markdownTree, plainText } from '@lo/markdown';
 
 import { defineRunner } from '../../../background/runners.ts';
 import {
@@ -79,20 +79,10 @@ export function excerptFrom(markdown: string): string {
 
 /** A post as Lo's tree, as `comments.render` makes it. */
 export function renderPost({ html, markdown, repo, page }: RenderInput): Rendered {
-  const tree =
-    html === null
-      ? markdownTree(markdown, { repo, page })
-      : githubTree({ html, markdown }, { repo, page });
-  return { tree, images: holdsImage(tree) };
-}
-
-/** Whether `tree` shows an image anywhere: the tree is plain data, as deep as its depth limit. */
-function holdsImage(tree: Tree): boolean {
-  const visit = (value: unknown): boolean => {
-    if (Array.isArray(value)) return value.some(visit);
-    if (typeof value !== 'object' || value === null) return false;
-    if (Reflect.get(value, 'kind') === 'image') return true;
-    return Object.values(value).some(visit);
+  return {
+    tree:
+      html === null
+        ? markdownTree(markdown, { repo, page })
+        : githubTree({ html, markdown }, { repo, page }),
   };
-  return visit(tree.blocks);
 }

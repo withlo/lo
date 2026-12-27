@@ -9,17 +9,15 @@ const AT = {
 
 describe('renderPost', () => {
   it('draws the Markdown until GitHub’s HTML is there, with the repository’s references', () => {
-    const { tree, images } = renderPost({ html: null, markdown: 'Fixes #7', ...AT });
+    const { tree } = renderPost({ html: null, markdown: 'Fixes #7', ...AT });
     expect(JSON.stringify(tree)).toContain('https://github.com/rozed-dev/e2e/issues/7');
-    expect(images).toBe(false);
   });
 
-  it('draws GitHub’s HTML, and says when it shows an image', () => {
-    const html =
-      '<p>Before</p><p><a href="https://github.com/user-attachments/assets/1"><img src="https://github.com/user-attachments/assets/1" alt="shot"></a></p>';
-    const { tree, images } = renderPost({ html, markdown: 'Before\n\n![shot](x)', ...AT });
-    expect(JSON.stringify(tree)).toContain('Before');
-    expect(images).toBe(true);
+  it('draws GitHub’s HTML once it’s there', () => {
+    const { tree } = renderPost({ html: '<p>Drawn</p>', markdown: 'Written', ...AT });
+    expect(tree.blocks).toEqual([
+      { kind: 'paragraph', children: [{ kind: 'text', value: 'Drawn' }] },
+    ]);
   });
 });
 

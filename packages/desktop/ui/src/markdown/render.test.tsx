@@ -16,7 +16,7 @@ import {
 import { act } from 'react';
 
 import { buildCss, hasRule } from '../../scripts/stylesheet.ts';
-import { cleanUp, click, disallowed, ids, press, render } from '../../test/dom.ts';
+import { cleanUp, click, disallowed, ids, press, render, rerender } from '../../test/dom.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import {
@@ -582,6 +582,23 @@ describe('images', () => {
     expect(onFollow).toHaveBeenCalledWith({ kind: 'web', url }, link);
   });
 
+  it('tries one that failed again once the network is back', () => {
+    const page = render(
+      <Markdown
+        tree={tree([paragraph(picture('https://camo.githubusercontent.com/a'))])}
+        images={served}
+      />,
+    );
+    act(() => {
+      page.querySelector('img')?.dispatchEvent(new Event('error'));
+    });
+    expect(page.querySelector('img')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(page.querySelector('img')).not.toBeNull();
+  });
+
   it(`loads the first ${MAX_IMAGES} images in the text, wherever they are, and links the rest`, () => {
     const urls = Array.from(
       { length: MAX_IMAGES + 5 },
@@ -774,6 +791,52 @@ describe('folds', () => {
     expect(fold.open).toBe(false);
     click(fold.querySelector('summary span')!);
     expect(fold.open).toBe(true);
+  });
+});
+
+describe('a tree that changes', () => {
+  it('is drawn into the same elements around what changed: open folds, images and focus stay', () => {
+    const url = 'https://camo.githubusercontent.com/a';
+    const link: Inline = {
+      kind: 'link',
+      target: { kind: 'web', url: 'https://example.com/' },
+      children: [text('the link')],
+    };
+    const made = (...first: Block[]) => (
+      <Markdown
+        tree={tree([
+          ...first,
+          { ...BLOCKS.details, children: [paragraph(text('Behind the title.'))] },
+          paragraph(picture(url), text(' and '), link),
+        ])}
+        images={served}
+      />
+    );
+    const page = render(made(paragraph(text('Before.'))));
+    const fold = page.querySelector('details')!;
+    const image = page.querySelector('img');
+    const words = page.querySelectorAll('p')[1];
+    click(fold.querySelector('summary')!);
+    page.querySelector<HTMLElement>('a')?.focus();
+    const focused = document.activeElement;
+    expect(focused?.textContent).toBe('the link');
+
+    rerender(
+      page,
+      made(paragraph(text('Changed.')), BLOCKS.list, { ...BLOCKS.details, summary: [text('New')] }),
+    );
+    expect(page.textContent).toContain('Changed.');
+    const folds = [...page.querySelectorAll('details')];
+    expect(folds.map((each) => each.open)).toEqual([false, true]);
+    expect(folds[1]).toBe(fold);
+    expect(page.querySelector('img')).toBe(image);
+    expect([...page.querySelectorAll('p')]).toContain(words);
+    expect(document.activeElement).toBe(focused);
+    // And again, from there back to where it was.
+    rerender(page, made(paragraph(text('Before.'))));
+    expect(page.querySelector('details')).toBe(fold);
+    expect(fold.open).toBe(true);
+    expect(page.querySelector('img')).toBe(image);
   });
 });
 

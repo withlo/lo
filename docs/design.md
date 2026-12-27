@@ -137,7 +137,8 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 - **Markdown and SVG** are sanitized before they're shown.
 - **Images** load only through the main process, and only from GitHub's image hosts. Main adds the
   account's token only for an attachment's address on github.com, which needs it in private repos;
-  the signed and proxied addresses GitHub renders need none. An image fetched as one account is
+  the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
+  main: the window knows an attachment by its lasting address. An image fetched as one account is
   shown only to tabs acting as that account.
 - **Links** open only web addresses, in your default browser. The window can't navigate away or open
   new windows.

@@ -77,12 +77,14 @@ function section(made: Tree, title: string): Block[] {
 describe('the timeline', () => {
   /**
    * GitHub's rendering of a post says where each image loads from: camo for other hosts' images,
-   * a signed address for an attachment, GitHub's own hosts as they are. Those show; any other is a
-   * link, whatever `data-canonical-src` claims, and an `<img>` written in code is text.
+   * a signed address for an attachment, which goes by its lasting one, GitHub's own hosts as they
+   * are. Those show; any other is a link, whatever `data-canonical-src` claims, and an `<img>` written in code is text.
    */
   test('images load from where github renders them', () => {
     const signed =
       'https://private-user-images.githubusercontent.com/99793808/687140350-cbe34088-7125-49ac-b6ed-ce17762af48a.png?jwt=REDACTED';
+    const lasting =
+      'https://github.com/user-attachments/assets/cbe34088-7125-49ac-b6ed-ce17762af48a';
     const old = 'https://user-images.githubusercontent.com/1/2-abc.png';
     const cat = camo('fa622', 'https://e.com/cat.png?a=1&b=2');
     const centered = camo('fa621', 'https://e.com/center.png');
@@ -93,12 +95,12 @@ describe('the timeline', () => {
 <p><IMG SRC="${cat}" alt="ext" data-canonical-src="https://e.com/cat.png?a=1&amp;b=2"> <img src="${old}"> <img src="doc/logo.png"> <img src="https://evil.example/x.png" data-canonical-src="https://e.com/evil.png"></p>
 <pre><code>&lt;img src="${dog}" data-canonical-src="https://e.com/dog.png"&gt;</code></pre>`,
     );
-    expect(collect(made, 'image').map((image) => image.url)).toEqual([signed, centered, cat, old]);
+    expect(collect(made, 'image').map((image) => image.url)).toEqual([lasting, centered, cat, old]);
     // GitHub links each image to itself, which is the image alone; a link elsewhere stays. Its
     // width stays too, as GitHub draws it, and its style doesn't.
     expect(made.blocks[0]).toEqual({
       kind: 'paragraph',
-      children: [{ kind: 'image', url: signed, alt: 'image', width: '859' }],
+      children: [{ kind: 'image', url: lasting, alt: 'image', width: '859' }],
     });
     expect(made.blocks[1]).toEqual({
       kind: 'paragraph',
@@ -418,7 +420,7 @@ describe("GitHub's rendering", () => {
         children: [
           {
             kind: 'image',
-            url: 'https://private-user-images.githubusercontent.com/353226052/699318603-82098230-e8eb-49e2-8a8c-399d063cb759.png?jwt=REDACTED',
+            url: 'https://github.com/user-attachments/assets/82098230-e8eb-49e2-8a8c-399d063cb759',
             alt: 'an attachment',
           },
         ],
@@ -498,7 +500,7 @@ describe("GitHub's rendering", () => {
     expect(posts.length).toBeGreaterThan(10);
     const images = posts.flatMap((post) => collect(tree(post, post.source), 'image'));
     expect(images.map((image) => image.url)).toEqual([
-      'https://private-user-images.githubusercontent.com/353226052/699318603-82098230-e8eb-49e2-8a8c-399d063cb759.png?jwt=REDACTED',
+      'https://github.com/user-attachments/assets/82098230-e8eb-49e2-8a8c-399d063cb759',
     ]);
     const reference = posts.find((post) => post.source.endsWith('/pull/74'));
     expect(collect(tree(reference!, reference!.source), 'link').map((link) => link.target)).toEqual(

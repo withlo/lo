@@ -15,6 +15,7 @@ import {
   createContext,
   Fragment,
   useContext,
+  useEffect,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -58,6 +59,7 @@ import { imageSize } from '@lo/markdown';
 import { UNFOCUSABLE } from '../focus.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
+import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
 import type { Anchors } from './scope.ts';
 
@@ -117,6 +119,16 @@ export interface Rendering<X extends Extension = Plain> {
    * doesn't: those the comment is on, as the diff shows them.
    */
   readonly replaced?: string | undefined;
+  /**
+   * What its nodes are drawn by, in a document whose tree can change while it's on screen: without
+   * it, their place among their siblings.
+   */
+  readonly keys?: NodeKeys | undefined;
+}
+
+/** What `node`, `index`th among its siblings, is drawn by. */
+function keyOf<X extends Extension>(r: Rendering<X>, node: object, index: number): string | number {
+  return r.keys?.of(node, index) ?? index;
 }
 
 /** The scheme main serves images on, the only one an image here loads from. */
@@ -358,7 +370,9 @@ export function drawBlocks<X extends Extension>(
   blocks: readonly Block<X>[],
   r: Rendering<X>,
 ): ReactNode {
-  return blocks.map((node, index) => <Fragment key={index}>{drawBlock(node, r)}</Fragment>);
+  return blocks.map((node, index) => (
+    <Fragment key={keyOf(r, node, index)}>{drawBlock(node, r)}</Fragment>
+  ));
 }
 
 export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>): ReactNode {
@@ -513,14 +527,14 @@ function list<X extends Extension>(node: List<X>, r: Rendering<X>): ReactNode {
     return (
       // A tight list's items hold their paragraph's text themselves, so they take its direction.
       <li
-        key={index}
+        key={keyOf(r, item, index)}
         dir={node.tight ? r.dir : undefined}
         className={classes.join(' ').trim() || undefined}
       >
         {item.checked !== undefined && <TaskMark done={item.checked} />}
         {node.tight
           ? item.children.map((child, at) => (
-              <Fragment key={at}>
+              <Fragment key={keyOf(r, child, at)}>
                 {/* A tight list's paragraphs are their text, as GitHub draws them. */}
                 {isParagraph(child) ? drawInlines(child.children, r) : drawBlock(child, r)}
               </Fragment>
@@ -568,7 +582,7 @@ function table<X extends Extension>(node: Table<X>, r: Rendering<X>): ReactNode 
         <thead>
           <tr>
             {node.head.map((cell, index) => (
-              <th key={index} className={alignment(node.align[index])}>
+              <th key={keyOf(r, cell, index)} className={alignment(node.align[index])}>
                 {drawInlines(cell, r)}
               </th>
             ))}
@@ -576,9 +590,9 @@ function table<X extends Extension>(node: Table<X>, r: Rendering<X>): ReactNode 
         </thead>
         <tbody>
           {node.rows.map((row, index) => (
-            <tr key={index}>
+            <tr key={keyOf(r, row, index)}>
               {row.map((cell, at) => (
-                <td key={at} className={alignment(node.align[at])}>
+                <td key={keyOf(r, cell, at)} className={alignment(node.align[at])}>
                   {drawInlines(cell, r)}
                 </td>
               ))}
@@ -597,9 +611,9 @@ function footnotes<X extends Extension>(node: Footnotes<X>, r: Rendering<X>): Re
       className="max-w-read-measure border-t border-border-subtle pt-12 text-fg-muted text-small"
     >
       <ol>
-        {node.items.map((item) => (
+        {node.items.map((item, index) => (
           <li
-            key={item.number}
+            key={keyOf(r, item, index)}
             id={r.anchors.id(item.name)}
             tabIndex={r.interactive ? -1 : undefined}
             className="space-y-6"
@@ -732,7 +746,9 @@ export function drawInlines<X extends Extension>(
   nodes: readonly Inline<X>[],
   r: Rendering<X>,
 ): ReactNode {
-  return nodes.map((node, index) => <Fragment key={index}>{drawInline(node, r)}</Fragment>);
+  return nodes.map((node, index) => (
+    <Fragment key={keyOf(r, node, index)}>{drawInline(node, r)}</Fragment>
+  ));
 }
 
 function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): ReactNode {
@@ -841,10 +857,16 @@ interface PictureProps {
  * An image main serves, inline in its text, at the size the text gives it (its height following
  * its width, unless only a height is given) and never wider than the text: loaded once it's near
  * the screen, in the theme Lo shows, and decoded off the page's thread, or `failed` in its place
- * once it can't be.
+ * once it can't be, until the network is back, which tries it again.
  */
 function Picture({ src, dark, light, alt, width, height, failed }: PictureProps) {
   const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    if (!broken) return undefined;
+    const retry = () => setBroken(false);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [broken]);
   if (broken) return failed;
   const image = (
     <img
