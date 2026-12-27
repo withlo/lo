@@ -160,11 +160,6 @@ function options(github: LinkGithub, { httpsOnly = true }: { httpsOnly?: boolean
   };
 }
 
-/** GitHub's answer to a token it refuses. */
-function signedOut(): Promise<Response> {
-  return Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 }));
-}
-
 /** What looking at a link needs, with GitHub as given, and tabs of its repository that act as `theirs`. */
 function looking(github: LinkGithub, theirs: string[] = []) {
   return { github, tabs: { acting: () => theirs } };

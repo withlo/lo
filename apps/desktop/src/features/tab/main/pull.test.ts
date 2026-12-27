@@ -118,6 +118,11 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   return { ...opened, calls: () => calls };
 }
 
+/** `text`, asked by the name the e2e repository's owner had before, as GitHub answers it now. */
+function byItsNewName(text: string): string {
+  return text.replaceAll('old-org', 'rozed-dev');
+}
+
 /** GitHub's answer to a token it refuses. */
 function badCredentials(): Response {
   return new Response(JSON.stringify({ message: 'Bad credentials' }), {
@@ -404,11 +409,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
   it('opened by its repository’s old name, goes over to the account remembered for it by its new one', async () => {
     const replayed = replayFetch('app_e2e');
-    const now = (text: string) => text.replaceAll('old-org', 'rozed-dev');
     const fetch: typeof globalThis.fetch = (input, init) =>
-      replayed(now(input instanceof Request ? input.url : String(input)), {
+      replayed(byItsNewName(input instanceof Request ? input.url : String(input)), {
         ...init,
-        ...(typeof init?.body === 'string' ? { body: now(init.body) } : {}),
+        ...(typeof init?.body === 'string' ? { body: byItsNewName(init.body) } : {}),
       });
     const { github, remembered } = replayGithub('app_e2e', {
       fetch,
