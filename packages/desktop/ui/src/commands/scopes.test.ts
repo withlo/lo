@@ -7,6 +7,7 @@ import {
   hasEditMenu,
   isEditable,
   isTextField,
+  scopesOver,
   scopeTarget,
   setScopeSource,
 } from './scopes.ts';
@@ -36,6 +37,12 @@ test('the scope is the nearest named one, or window', () => {
     source: undefined,
   });
   expect(findScope(null).name).toBe('window');
+});
+
+test('the scopes a scope is in are those around it, the nearest first', () => {
+  expect(scopesOver(findScope(at('word')))).toEqual(['diff']);
+  expect(scopesOver(findScope(at('line')))).toEqual([]);
+  expect(scopesOver(findScope(at('outside')))).toEqual([]);
 });
 
 test('a scope’s source answers what its keys act on, until it’s taken back', () => {

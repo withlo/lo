@@ -53,6 +53,7 @@ import {
   middleIds,
   middleOf,
   opening,
+  panelTakesFocus,
   panels,
   putRightBack,
   rightIds,
@@ -66,6 +67,7 @@ import { Placeholder, waitedFor } from './Placeholder.tsx';
 import {
   activeOf,
   followPages,
+  onFront as hearFront,
   pullsStore,
   tabsStore,
   type PageTab,
@@ -314,7 +316,8 @@ export function beforeBeside(before: () => void): () => void {
  * Whether focus is nowhere in particular for the middle view drawn in `own` to take as it draws: on
  * the window's middle, or left behind in a view now hidden. With the code beside a reading view it
  * goes to the one with focus, so the other, drawn first, leaves it there. Focus on a view's note
- * while it waits is that view's, for it to take back once it's drawn, not the view's beside it.
+ * while it waits is that view's, for it to take back once it's drawn, not the view's beside it. As
+ * a tab comes back, focus a panel had in it is the panel's.
  */
 export function focusNowhereFor(own: Element | null): boolean {
   const focused = document.activeElement;
@@ -323,7 +326,7 @@ export function focusNowhereFor(own: Element | null): boolean {
     focused === document.body ||
     focused.matches('main[data-lo-middle]') ||
     focused.closest('[inert]') !== null;
-  if (!nowhere) return false;
+  if (!nowhere || panelTakesFocus()) return false;
   const sheet = own?.closest(SHEET)?.getAttribute('data-lo-sheet');
   return !sheet || sheet === viewFocus.now;
 }
@@ -639,6 +642,17 @@ export function sendsOff(view: PullView | undefined): string | undefined {
  */
 export function onSwitch(listener: OnSwitch): () => void {
   return hearSwitches(listener);
+}
+
+/**
+ * Calls `listener` as another view comes to the front, before anything of it is drawn, with the id
+ * of the view that leaves the screen, none where its tab closed, and of the one that comes. Returns
+ * a function that stops it.
+ */
+export function onFront(
+  listener: (left: string | undefined, came: string | undefined) => void,
+): () => void {
+  return hearFront(listener);
 }
 
 /**

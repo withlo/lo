@@ -68,8 +68,8 @@ function names({ tabs, active }: Tabs): string[] {
 }
 
 /** A list with `fd`, `bat` and `lo` open, in that order, and `lo` on screen. */
-function three(): { tabs: TabList; heard: Tabs[] } {
-  const made = tabsOn(database());
+function three(on = database()): { tabs: TabList; heard: Tabs[] } {
+  const made = tabsOn(on);
   for (const opening of [fd, bat, lo]) made.tabs.open(opening);
   made.heard.length = 0;
   return made;
@@ -116,13 +116,28 @@ describe('the tabs', () => {
 });
 
 describe('closing a tab', () => {
-  it('shows the one after the tab on screen, or before it at the end', () => {
+  it('goes back through the tabs still open, the one shown last first', () => {
     const { tabs } = three();
-    tabs.select({ position: 2 });
+    tabs.select({ position: 1 });
+    tabs.open({ kind: 'settings' });
+    tabs.close();
+    expect(names(tabs.list())).toEqual(['*fd#2212', 'bat#7', 'lo#1']);
+    // One closed meanwhile is passed over.
+    tabs.close('t3');
+    tabs.close();
+    expect(names(tabs.list())).toEqual(['*bat#7']);
+  });
+
+  it('shows the one after it, or before it at the end, with none shown since Lo started', () => {
+    const file = database();
+    const before = three(file).tabs;
+    before.select({ position: 2 });
+    const { tabs } = tabsOn(file);
     tabs.close();
     expect(names(tabs.list())).toEqual(['fd#2212', '*lo#1']);
-    tabs.close();
-    expect(names(tabs.list())).toEqual(['*fd#2212']);
+    const again = tabsOn(file).tabs;
+    again.close();
+    expect(names(again.list())).toEqual(['*fd#2212']);
   });
 
   it('keeps the tab on screen when another closes', () => {
@@ -728,7 +743,7 @@ describe('the layers of a stack in a pull request’s tab', () => {
     const { tabs } = three();
     tabs.layer('t1', 2213);
     tabs.close('t1:2213');
-    expect(names(tabs.list())).toEqual(['*bat#7', 'lo#1']);
+    expect(names(tabs.list())).toEqual(['bat#7', '*lo#1']);
     expect(tabs.layer('t1:2213', 2212)).toBeUndefined();
   });
 });
@@ -821,7 +836,7 @@ describe('a run of layers in a pull request’s tab', () => {
     expect(tabs.openRun('t1:2213-2214', { layers: [2213, 2214], start })).toBe('t1:2213-2214');
     expect(heard).toHaveLength(0);
     tabs.close('t1:2213-2214');
-    expect(names(tabs.list())).toEqual(['*bat#7', 'lo#1']);
+    expect(names(tabs.list())).toEqual(['bat#7', '*lo#1']);
     expect(tabs.openRun('t1', { layers: [2212, 2213], start })).toBeUndefined();
   });
 });

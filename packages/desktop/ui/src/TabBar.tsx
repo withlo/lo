@@ -879,7 +879,7 @@ function MoreTabs({
         label="More tabs"
         anchor={at?.anchor}
         sections={[tabs.map((item) => ({ id: item.id, label: labelOf(item) }))]}
-        finalFocus={at?.from ?? trigger.current ?? undefined}
+        finalFocus={at?.from}
         highlightFirst={at?.keyboard}
         onClosed={(chosen) => {
           if (chosen !== undefined) onSelect?.(chosen);

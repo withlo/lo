@@ -86,8 +86,9 @@ export interface TabList {
   open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
   /**
    * Closes `id`, or the tab on screen, with every view it has. Closing the tab on screen shows the
-   * one after it, or the one before it at the end of the strip, or Recent once nothing is open.
-   * Recent stays.
+   * one shown last before it that's still open, as Settings closed goes back to the pull request it
+   * was opened over; with none shown since Lo started, the one after it, or the one before it at the
+   * end of the strip; or Recent once nothing is open. Recent stays.
    */
   close(id?: string): void;
   /** Shows a tab. A choice of no tab, such as a place past the last, changes nothing. */
@@ -174,6 +175,8 @@ export function createTabs(options: TabListOptions): TabList {
   let state = load(database, log);
   /** When each tab opened, in turn: those read back in their order, then each as it opens. */
   const opened = new Map(state.kept.map((tab, index) => [tab.id, index]));
+  /** The tabs that were on screen before the one that is, the last first, while they're open. */
+  let before: readonly string[] = [];
   /** What GitHub said of each view's pull request, by the view's id, while its tab is open. */
   const described = new Map<string, Described>();
   for (const tab of state.kept) {
@@ -190,6 +193,11 @@ export function createTabs(options: TabListOptions): TabList {
   /** Writes `next`, then makes it the tabs and says so. A write that fails changes nothing. */
   const commit = (next: State): void => {
     save(database, next);
+    const { active } = state;
+    if (active !== undefined && active !== next.active) {
+      before = [active, ...before.filter((id) => id !== active)];
+    }
+    before = before.filter((id) => id !== next.active && next.kept.some((tab) => tab.id === id));
     state = next;
     changed(list());
   };
@@ -353,8 +361,8 @@ export function createTabs(options: TabListOptions): TabList {
       const tab = state.kept[index];
       if (!tab) return;
       const kept = state.kept.toSpliced(index, 1);
-      const active = closing === state.active ? (kept[index] ?? kept[index - 1])?.id : state.active;
-      commit({ kept, active });
+      const next = before[0] ?? (kept[index] ?? kept[index - 1])?.id;
+      commit({ kept, active: closing === state.active ? next : state.active });
       for (const view of viewIds([tab])) described.delete(view);
     },
 
@@ -484,7 +492,7 @@ export function createTabs(options: TabListOptions): TabList {
         if (tab === onScreen) return true;
         if (tab.kind !== 'queue' && tab.kind !== 'glossary') return true;
         if (onScreen && isSameTab(onScreen, tab)) return false;
-        return !moved.slice(0, at).some((before) => isSameTab(before, tab));
+        return !moved.slice(0, at).some((each) => isSameTab(each, tab));
       });
       commit({ ...state, kept });
     },

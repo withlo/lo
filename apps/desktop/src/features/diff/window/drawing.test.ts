@@ -106,6 +106,7 @@ vi.mock('../../../window/commands/registry.ts', () => ({
     history: { record: () => undefined, register: () => () => undefined },
     subscribe: () => () => undefined,
   }),
+  focusAgain: (_root: Element, focus: () => void) => focus(),
   setMiddle: () => () => undefined,
 }));
 

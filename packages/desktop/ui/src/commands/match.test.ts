@@ -205,6 +205,14 @@ describe('precedence', () => {
     expect(type(['ctrl+o'], view('box')).said).toEqual(['pass']);
   });
 
+  test('a scope left out leaves out what’s in it, too', () => {
+    const nested = { ...tree, within: ['box'] };
+    expect(type(['ctrl+o'], nested).said).toEqual(['pass']);
+    expect(type(['ctrl+o'], { ...tree, within: ['diff'] }).said).toEqual(['run keys.back']);
+    // One for a scope is for that one alone.
+    expect(type(['e'], { ...anywhere, within: ['diff'] }).said).toEqual(['pass']);
+  });
+
   test('a mode limits a command in a code view, and nowhere else', () => {
     expect(type(['e'], view('diff', 'visual')).said).toEqual(['pass']);
     expect(type(['e'], tree).said).toEqual(['run diff.markViewed']);

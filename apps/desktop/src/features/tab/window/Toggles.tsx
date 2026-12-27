@@ -127,7 +127,7 @@ export function RightToggle({
   views: readonly Right[];
 }) {
   return (
-    <PanelToggle edge="threads" there={there} onClick={toggleRight}>
+    <PanelToggle edge="threads" there={there} onClick={() => toggleRight('button')}>
       {views.map((view) => {
         const Count = view.count;
         return (

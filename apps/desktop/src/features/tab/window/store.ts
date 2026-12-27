@@ -53,6 +53,24 @@ export function activeOf(state: TabsState): Tab | undefined {
   return view;
 }
 
+/**
+ * Calls `listener` as another view comes to the front, before anything of it is drawn, so focus is
+ * still where the reader had it: with the id of the view that leaves the screen, none where its tab
+ * closed, the id of the one that comes, and whether that's in another tab, not another layer of the
+ * same one. Returns a function that stops it.
+ */
+export function onFront(
+  listener: (left: string | undefined, came: string | undefined, tab: boolean) => void,
+): () => void {
+  return tabsStore.subscribe((next, previous) => {
+    const left = activeOf(previous)?.id;
+    const came = activeOf(next)?.id;
+    if (left === came) return;
+    const open = left !== undefined && viewIds(next.tabs).includes(left);
+    listener(open ? left : undefined, came, previous.active !== next.active);
+  });
+}
+
 /** A tab that isn't a pull request's and acts as an account: a repository's merge queue, or its glossary. */
 export type PageTab = Extract<Tab, { kind: 'queue' | 'glossary' }>;
 

@@ -3701,6 +3701,29 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
   saveAgainSoon();
 }
 
+/** The box focus was in, in each view, as it was last left. */
+const leftIn = tabState<Box | undefined>(() => undefined);
+
+/** Notes which of view `view`'s boxes has focus, as it's left. */
+export function noteFocusIn(view: string): void {
+  leftIn.set(
+    view,
+    [...(views.get(view)?.values() ?? [])].find((box) => box.composer && box.state.focused),
+  );
+}
+
+/**
+ * Has the box focus was in as view `view` was left take it again as it's drawn, now the view is back,
+ * however much the reader did in others since, so they go on writing where they were. One that
+ * closed meanwhile, as one sent does, takes nothing.
+ */
+export function focusAgainIn(view: string): void {
+  const box = leftIn.get(view);
+  if (!box?.open || box.composer || views.get(view)?.get(box.key) !== box) return;
+  if (box.kept) box.kept = { ...box.kept, focused: true, inputs: inputsSoFar() };
+  else box.focusOnOpen = true;
+}
+
 /** The threads of each view a reply box is open in, by their ids. */
 export const replying = tabState<ReadonlySet<string>>(() => new Set());
 

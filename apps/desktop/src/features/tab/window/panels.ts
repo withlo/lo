@@ -5,11 +5,12 @@
 // tab to tab and layer to layer.
 
 import type { ViewFocus } from '@lo/ui';
+import { findScope, isEditable, isNowhere } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
 import type { OpenOn } from '../settings.ts';
 import { makeTabState, useKept } from './kept.ts';
-import { focusMiddleIn } from '../../../window/commands/registry.ts';
+import { focusMiddleIn, returnToMiddle } from '../../../window/commands/registry.ts';
 import {
   askBeside,
   askPanel,
@@ -18,12 +19,13 @@ import {
   closePanel,
   drawable,
   layout,
+  LEFT,
   panelDrawn,
   RIGHT,
   setOpen,
   togglePanel,
 } from './layout.ts';
-import { activeOf, tabsStore } from './store.ts';
+import { activeOf, onFront, tabsStore } from './store.ts';
 
 export interface Panels {
   /**
@@ -242,13 +244,56 @@ export function stepAmong(at: number, step: 1 | -1, labeled: readonly boolean[])
 export const rightPanel = createStore<{ readonly focus: boolean }>()(() => ({ focus: false }));
 
 /**
- * Opens the right panel, which takes focus as it's drawn, so its keys work at once; or closes it,
- * and if focus was in it, gives focus back to the middle view.
+ * Opens the right panel, or closes it, and if focus was in it, gives focus back to the middle view.
+ * Opened by its key, it takes focus as it's drawn, so its keys work at once, unless focus is in a
+ * comment being written. Its button leaves focus where it is.
  */
-export function toggleRight(): void {
+export function toggleRight(by: 'key' | 'button'): void {
   // Before it's drawn, which takes it.
-  rightPanel.setState({ focus: !panelDrawn('threads') });
+  const focus = by === 'key' && !isEditable(document.activeElement) && !panelDrawn('threads');
+  rightPanel.setState({ focus });
   togglePanel('threads');
+}
+
+/** The scope focus was in, in a panel of each view, as its tab was last left: none in the middle. */
+const leftIn = makeTabState<string | undefined>(() => undefined);
+
+/** That of the tab coming to the front, until it's drawn and has it again. */
+let coming: string | undefined;
+
+/**
+ * Keeps which panel's list has focus in each tab as it's left, to have it again as it's back. A
+ * layer chosen in one is gone to, so its view has focus, as that of the one before has on the way
+ * back.
+ */
+export function keepPanelFocus(): () => void {
+  return onFront((left, came, tab) => {
+    if (left !== undefined) {
+      const focused = document.activeElement;
+      const panel = tab && focused?.closest(`${LEFT}, ${RIGHT}`);
+      leftIn.set(left, panel ? findScope(focused).name : undefined);
+    }
+    coming = tab && came !== undefined ? leftIn.get(came) : undefined;
+  });
+}
+
+/** Whether a panel's list takes focus once the tab coming to the front is drawn, not its view. */
+export function panelTakesFocus(): boolean {
+  return coming !== undefined;
+}
+
+/**
+ * Gives focus to the list in a panel that had it as the tab was left, now that the tab is drawn
+ * again, or to the middle view where the list isn't there.
+ */
+export function returnToPanel(): void {
+  if (coming === undefined) return;
+  const at = [LEFT, RIGHT].map((panel) => `${panel} [data-lo-scope="${coming}"]`);
+  coming = undefined;
+  if (!isNowhere(document.activeElement)) return;
+  const list = document.querySelector<HTMLElement>(at.join(', '));
+  if (list) list.focus({ preventScroll: true });
+  else returnToMiddle();
 }
 
 /** Gives focus to the scope drawn in right panel `panel`, so its keys work at once. */

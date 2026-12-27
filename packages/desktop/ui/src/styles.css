@@ -550,9 +550,8 @@
   translate: calc(var(--lo-switch-w) - var(--lo-sp-16)) 0;
 }
 
-/* A tooltip never takes the pointer, so it can't sit between it and what it names. */
+/* A tooltip never outgrows the window. */
 @utility tooltip {
-  pointer-events: none;
   max-width: calc(100vw - var(--lo-sp-32));
 }
 

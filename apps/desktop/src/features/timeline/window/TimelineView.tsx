@@ -47,7 +47,7 @@ import {
 } from 'react';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
-import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { focusAgain, registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { explain, REMEDY_LABELS, remedyOf } from '../../../window/explain.ts';
 import { avatarImage, loginImage } from '../../../window/images.ts';
 import { signInAgain, signInAsk, useSignedIn } from '../../accounts/window/shared.ts';
@@ -133,7 +133,7 @@ function useMiddle(
   useEffect(() => {
     if (!shown) return undefined;
     const focus = () => home()?.focus({ preventScroll: true });
-    if (focusIsFree(own())) focus();
+    if (focusIsFree(own())) focusAgain(own(), focus);
     return setMiddle({ focus, root: own, holds: (element) => element === home(), here });
     // `own`, `home` and `here` only read refs.
   }, [shown]);
