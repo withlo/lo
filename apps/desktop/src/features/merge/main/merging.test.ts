@@ -124,6 +124,8 @@ interface Setup {
   titles?: Record<number, string>;
   /** What a base branch change answers, by the pull request moved. */
   moved?: (move: Retarget) => Promise<StepDone | MergeRefusal>;
+  /** The merged pull requests from a branch looked up by itself: none by default. */
+  mergedFrom?: { number: number; headRefName: string; isCrossRepository: boolean }[];
   /** What a read of #138's state says, as a chain's merge waits for it. */
   looked?: () => Promise<{ state: string; mergeQueueEntry: unknown }>;
   /** The merge queue of the branch a chain's bottom layer moves onto first: none by default. */
@@ -234,6 +236,16 @@ function setup(options: Setup = {}) {
         onto.push(variables['branch']);
         const ref = { name: variables['branch'], refUpdateRule: null, branchProtectionRule: null };
         return { data: { repository: { ref, mergeQueue: options.ontoQueue ?? null } }, errors: [] };
+      }
+      // The merged pull requests from a branch, asked ten branches at a time.
+      if (typeof variables['b0'] === 'string') {
+        reads.push(`merged from ${variables['b0']}`);
+        const from = (nodes: Setup['mergedFrom'] = []) => ({ nodes });
+        const lists = Array.from({ length: 10 }, (_, at) => [
+          `b${at}`,
+          from(at === 0 ? options.mergedFrom : []),
+        ]);
+        return { data: { repository: Object.fromEntries(lists) }, errors: [] };
       }
       return {
         data: {
@@ -631,6 +643,35 @@ describe('a merge', () => {
     });
     // The list is read again, and the primary reads "Checking…" meanwhile: nothing to say.
     expect(await below.merging.plan(ID, SQUASH)).toEqual({ kind: 'refused', why: '', again: true });
+  });
+
+  it('looks its own base up by itself while the repository’s lookups of merged pull requests go on', async () => {
+    const listed = forestOf('merge/5/base');
+    const forest: Forest = {
+      ...listed,
+      stacks: { ...listed.stacks, gaps: [{ kind: 'mergedPullRequests' }] },
+    };
+    const facts = factsOf({ base: 'merge/5/base' });
+    const alone = setup({
+      facts,
+      forest,
+      // A fork's branch of that name is another branch.
+      mergedFrom: [{ number: 120, headRefName: 'merge/5/base', isCrossRepository: true }],
+    });
+    expect(await alone.merging.place(ID)).toEqual({ kind: 'alone' });
+    expect(alone.reads.toSorted()).toEqual([
+      '/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Amerge%2F5%2Fbase&state=open&per_page=100',
+      'merged from merge/5/base',
+    ]);
+
+    // On a merged pull request's branch, merged into it would take that one's place: it waits for
+    // the lookups, which say where it sits.
+    const dead = setup({
+      facts,
+      forest,
+      mergedFrom: [{ number: 121, headRefName: 'merge/5/base', isCrossRepository: false }],
+    });
+    expect(await dead.merging.place(ID)).toMatchObject({ kind: 'refused', again: true });
   });
 });
 
