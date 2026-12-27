@@ -5,6 +5,7 @@
  * load an image, checks every address against the same list again.
  */
 
+import { isSignedAddress, lastingAddress } from './attachments.ts';
 import { parse } from './links.ts';
 
 export interface ImageSource {
@@ -25,47 +26,14 @@ export const imageSources: readonly ImageSource[] = Object.freeze([
   Object.freeze({ host: 'github.com', path: '/user-attachments/assets/' }),
 ]);
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-
-/** A signed address's path: who attached it, its number and its UUID, and its file's extension. */
-const SIGNED_PATH = new RegExp(`^/(\\d{1,19})/(\\d{1,19})-(${UUID})(\\.[a-z0-9]{1,10})$`);
-
-/** The address an attachment had from May 2023, under the repo it was attached in. */
-const REPO_PATH = new RegExp(`^/[\\w.-]+/[\\w.-]+/assets/\\d{1,19}/(${UUID})$`);
-
-/**
- * The number of GitHub's first attachment at an address on github.com, about: they count up, and
- * those before stay on `user-images.githubusercontent.com`. Of the attachments looked at, the last
- * of the old ones was 236,993,656, on 2023-05-09, and the first of the new 237,748,834, on
- * 2023-05-11.
- */
-const FIRST_ON_GITHUB = 237_400_000;
-
-/**
- * Where the attachment at `url` stays for good, when `url` is an address of one that doesn't, or
- * that GitHub has since moved: GitHub signs an attachment's address anew in each rendering of a
- * post, for 5 minutes, and its path holds what its lasting address is made of. So an attachment
- * goes by one address however often its post is read. Undefined for any other address.
- */
-function lastingAddress(url: URL): string | undefined {
-  if (url.hostname === 'private-user-images.githubusercontent.com') {
-    const match = SIGNED_PATH.exec(url.pathname);
-    if (!match) return undefined;
-    const [, by, number, uuid, extension] = match;
-    return Number(number) < FIRST_ON_GITHUB
-      ? `https://user-images.githubusercontent.com/${by}/${number}-${uuid}${extension}`
-      : `https://github.com/user-attachments/assets/${uuid}`;
-  }
-  const uuid = url.hostname === 'github.com' ? REPO_PATH.exec(url.pathname)?.[1] : undefined;
-  return uuid === undefined ? undefined : `https://github.com/user-attachments/assets/${uuid}`;
-}
-
 /**
  * `src` as an address an image may load from, normalized by `URL`, or undefined when it isn't
  * one: `https:` on the default port, with no user name or password, on one of `imageSources`'
  * hosts and under its path, with something after the path. An attachment's address is the one it
- * keeps, whichever of its addresses `src` is. A relative `src` resolves against `base`. Nothing
- * else about an image is read: GitHub's `data-canonical-src`, say, is whatever a post says it is.
+ * keeps, whichever of its addresses `src` is, and never holds a signature: where Lo can't tell the
+ * one it keeps, it's the signed one's without that. A relative `src` resolves against `base`.
+ * Nothing else about an image is read: GitHub's `data-canonical-src`, say, is whatever a post says
+ * it is.
  */
 export function imageAddress(src: string, base?: string): string | undefined {
   const url = parse(src, base);
@@ -74,6 +42,7 @@ export function imageAddress(src: string, base?: string): string | undefined {
   if (url.username !== '' || url.password !== '') return undefined;
   const lasting = lastingAddress(url);
   if (lasting !== undefined) return lasting;
+  if (isSignedAddress(url)) url.search = url.hash = '';
   const allowed = imageSources.some(
     (source) =>
       url.hostname === source.host &&

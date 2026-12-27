@@ -4,18 +4,21 @@
  * `data:` run in whatever opens them. Main checks every link again before it opens one.
  */
 
+import { isSignedAddress, lastingAddress } from './attachments.ts';
+
 /**
  * `link` as a web page's address, normalized by `URL` (so a lookalike host reads as punycode), or
  * undefined when it isn't one: an `http:` or `https:` address with a host and no user name or
- * password, which can make `https://github.com@evil.example/` read as GitHub. A relative link
- * resolves against `base`, the page it's on, as a browser would read it there.
+ * password, which can make `https://github.com@evil.example/` read as GitHub. An attachment's signed
+ * address, which opens for a few minutes only, is the one it keeps, or none. A relative link resolves
+ * against `base`, the page it's on, as a browser would read it there.
  */
 export function webLink(link: string, base?: string): string | undefined {
   const url = parse(link, base);
   if (!url) return undefined;
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
   if (url.hostname === '' || url.username !== '' || url.password !== '') return undefined;
-  return url.href;
+  return isSignedAddress(url) ? lastingAddress(url) : url.href;
 }
 
 /** Whether `link` is a web page's address ({@link webLink}), as it stands. */

@@ -56,8 +56,16 @@ test('an attachment goes by the one address it keeps, whichever of its addresses
   expect(imageAddress(signed)).toBe(lasting);
   expect(imageAddress(lasting)).toBe(lasting);
   expect(imageAddress(`https://github.com/o/r.js/assets/353226052/${uuid}`)).toBe(lasting);
+  // Its file's name ends in whatever was attached, in capitals or not.
+  const named = `https://private-user-images.githubusercontent.com/1/761278237-${uuid}`;
+  for (const end of ['.PNG', '.MOV', '.tar.gz', '.x%20y', '']) {
+    expect(imageAddress(`${named}${end}?jwt=a.b.c`)).toBe(lasting);
+  }
+  expect(imageAddress(`${named.replace(uuid, uuid.toUpperCase())}.png?jwt=a.b.c`)).toBe(lasting);
   // One attached before GitHub moved them is where it was, which needs no signature.
-  const old = `353226052/208657448-${uuid}.mp4`;
+  const moved = `https://private-user-images.githubusercontent.com/1/236959102-${uuid}.png?jwt=x`;
+  expect(imageAddress(moved)).toBe(lasting);
+  const old = `353226052/208657448-${uuid}.MP4`;
   expect(imageAddress(`https://private-user-images.githubusercontent.com/${old}?jwt=a.b.c`)).toBe(
     `https://user-images.githubusercontent.com/${old}`,
   );
@@ -69,8 +77,12 @@ test('an attachment goes by the one address it keeps, whichever of its addresses
   ]) {
     expect(imageAddress(other)).toBeUndefined();
   }
-  const strange = 'https://private-user-images.githubusercontent.com/1/2-abc.png?jwt=x';
-  expect(imageAddress(strange)).toBe(strange);
+  // A signed one that doesn't say where it stays goes without its signature.
+  for (const path of ['1/2-abc.png', `new/1/${uuid}`, `1/2-${uuid}/thumb`]) {
+    const strange = `https://private-user-images.githubusercontent.com/${path}`;
+    expect(imageAddress(`${strange}?jwt=x#y`)).toBe(strange);
+    expect(imageAddress(strange)).toBe(strange);
+  }
 });
 
 test('the host list is fixed', () => {

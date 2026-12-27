@@ -7,7 +7,7 @@ import { GithubError, PullRef, type Poller, type RenderedBodies } from '@lo/gith
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { BodiesOptions } from '../service.ts';
-import type { Signatures } from './signatures.ts';
+import type { ReadAgain, Signatures } from './signatures.ts';
 
 /**
  * What reading posts needs: the views of pull requests' tabs, each account's poller, and what keeps
@@ -35,14 +35,24 @@ export async function readBodies(
     throw new IpcError('refused', 'The tab hasn’t worked out its account yet.');
   }
   const pull = new PullRef(info.repository.owner, info.repository.name, info.number);
+  const read = async (ids: readonly string[], options: BodiesOptions) =>
+    (await sources.poller(acting.login)).renderedBodies(pull, ids, options);
+  const taken = (html: string, again: ReadAgain) =>
+    sources.signatures.take(acting.login, html, again);
   try {
-    const poller = await sources.poller(acting.login);
-    const read = await poller.renderedBodies(pull, posts, { description });
-    const taken = (html: string) => sources.signatures.take(acting.login, html);
+    const { description: described, bodies, gone } = await read(posts, { description });
     return {
-      description: read.description === undefined ? undefined : taken(read.description),
-      bodies: new Map([...read.bodies].map(([post, html]) => [post, taken(html)])),
-      gone: read.gone,
+      description:
+        described === undefined
+          ? undefined
+          : taken(described, async () => (await read([], { description: true })).description),
+      bodies: new Map(
+        [...bodies].map(([post, html]) => [
+          post,
+          taken(html, async () => (await read([post], { description: false })).bodies.get(post)),
+        ]),
+      ),
+      gone,
     };
   } catch (error) {
     if (error instanceof GithubError) {

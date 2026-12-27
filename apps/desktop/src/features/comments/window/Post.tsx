@@ -204,13 +204,14 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   const wrote = useMemo(() => wroteHere(view, text), [view, text]);
   const coming = !missing && !htmlFailed && (held === undefined || html !== null);
   const awaited = raw && coming && !wrote;
-  const next = awaited ? undefined : now?.rendered;
-  // What it showed last stays until the next can take its place, as when it's edited, unless the
-  // next can't be made: then its text shows as it's written.
-  const [last, setLast] = useState(next);
+  // What it showed last stays until the next can take its place, as when it's edited: a tree, or
+  // its text as it's written, which any newer tree or text takes the place of. That's what shows
+  // while there's no tree at all, and when one can't be made.
+  const [last, setLast] = useState<Rendered | string>();
+  const written = markdownFailed || typeof last !== 'object' ? text : undefined;
+  const next = awaited ? undefined : (now?.rendered ?? written);
   if (next !== undefined && next !== last) setLast(next);
-  const shown = next ?? (markdownFailed ? undefined : last);
-  const waits = shown === undefined && awaited;
+  const shown = next ?? last;
 
   // Whether it's on screen or near it, which asks for its HTML.
   useEffect(() => {
@@ -222,11 +223,11 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   }, [near, view, post, text]);
 
   return (
-    <div ref={element} data-lo-post={id} aria-busy={waits ? true : undefined}>
-      <Swap id={waits ? 'waiting' : 'text'}>
-        {waits ? (
+    <div ref={element} data-lo-post={id} aria-busy={shown === undefined ? true : undefined}>
+      <Swap id={shown === undefined ? 'waiting' : 'text'}>
+        {shown === undefined ? (
           <Waiting />
-        ) : shown ? (
+        ) : typeof shown === 'object' ? (
           <Markdown
             tree={shown.tree}
             onFollow={follow}
@@ -235,7 +236,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
             className="lo-prose lo-prose--comment read-comment"
           />
         ) : (
-          <p className="whitespace-pre-wrap">{text}</p>
+          <p className="whitespace-pre-wrap">{shown}</p>
         )}
       </Swap>
     </div>

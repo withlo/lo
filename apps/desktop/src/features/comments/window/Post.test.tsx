@@ -16,13 +16,14 @@ import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
 import { keepOnly, keepWrittenTree, wroteText } from './store.ts';
 
 /**
- * What the test does with each ask for posts' HTML, each tree asked of the background, and what a
- * tree's job fails with, if it does.
+ * What the test does with each ask for posts' HTML, each tree asked of the background, what a tree's
+ * job fails with, if it does, and what each made meanwhile waits for.
  */
 const fake = vi.hoisted(() => ({
   ask: undefined as ((posts: string[]) => Promise<Bodies>) | undefined,
   renders: [] as RenderInput[],
   failing: undefined as ((input: RenderInput) => Error | undefined) | undefined,
+  held: undefined as Promise<void> | undefined,
 }));
 
 vi.mock('./main.ts', () => ({
@@ -31,16 +32,17 @@ vi.mock('./main.ts', () => ({
       fake.ask?.(posts) ?? new Promise<Bodies>(() => undefined),
   }),
   commentsJobs: () => ({
-    render: (input: RenderInput): Promise<Rendered> => {
+    render: async (input: RenderInput): Promise<Rendered> => {
       fake.renders.push(input);
       const error = fake.failing?.(input);
-      if (error) return Promise.reject(error);
+      if (error) throw error;
+      if (fake.held) await fake.held;
       const options = { repo: { owner: 'rozed-dev', name: 'e2e' }, page: input.page };
       const tree =
         input.html === null
           ? markdownTree(input.markdown, options)
           : githubTree({ html: input.html, markdown: input.markdown }, options);
-      return Promise.resolve({ tree });
+      return { tree };
     },
   }),
 }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   fake.ask = undefined;
   fake.renders = [];
   fake.failing = undefined;
+  fake.held = undefined;
 });
 
 afterEach(() => {
@@ -460,6 +463,39 @@ test('an edited post whose new tree can’t be made shows its new text', async (
   expect(post?.textContent).toBe('Before');
   await settle();
   expect(post?.textContent).toBe('After');
+});
+
+test('an edited post that shows its new text never shows its old one again', async () => {
+  fake.ask = answering('<p>Before</p>');
+  const { post, draw } = drawn('Before');
+  await settle();
+  let answer: (() => void) | undefined;
+  fake.ask = (posts) =>
+    new Promise((resolve) => {
+      answer = () => void answering('<p>After, drawn</p>')(posts).then(resolve);
+    });
+  fake.failing = () => new Error('It threw.');
+  draw('After');
+  await settle();
+  const texts = textsFrom(post);
+  // Its rendering is in, and the background process says nothing of it for a while.
+  fake.failing = undefined;
+  let release: (() => void) | undefined;
+  fake.held = new Promise((resolve) => {
+    release = resolve;
+  });
+  answer?.();
+  await settle();
+  expect(post?.textContent).toBe('After');
+  // Nor as it's edited again.
+  draw('Again');
+  await settle();
+  expect(post?.textContent).toBe('Again');
+  draw('After');
+  release?.();
+  await settle();
+  expect(post?.textContent).toBe('After, drawn');
+  expect(texts().filter((text) => text.includes('Before') || text === '')).toEqual([]);
 });
 
 test('a post drawn in another’s place shows nothing of it', async () => {

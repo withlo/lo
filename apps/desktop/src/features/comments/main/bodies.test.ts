@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
 import { readBodies } from './bodies.ts';
-import { Signatures } from './signatures.ts';
+import { SIGNED_FOR, Signatures } from './signatures.ts';
 
 function info(change: Partial<PullTabInfo> = {}): PullTabInfo {
   return {
@@ -37,6 +37,10 @@ function sourcesOf(tab: PullTabInfo | undefined, read: () => Promise<RenderedBod
   const sources = { pull: () => tab, poller, signatures };
   return { sources, poller, renderedBodies, signatures };
 }
+
+/** An address GitHub signs that doesn't say where its attachment stays, which is then its own path. */
+const signedAt = (number: number, jwt: string) =>
+  `https://private-user-images.githubusercontent.com/${number}/a.png?jwt=${jwt}`;
 
 /** Asks for the description on `tab`. */
 function ask(tab: PullTabInfo | undefined) {
@@ -72,6 +76,33 @@ describe('readBodies', () => {
       gone: ['IC_2'],
     });
     expect(signatures.find('rozed-bot', lasting)?.href).toBe(signed);
+  });
+
+  it('reads one post again, or the description, for a new signature', async () => {
+    let now = 0;
+    const lasting = (number: number) => signedAt(number, '').replace('?jwt=', '');
+    let jwt = 'a.b.c';
+    const { sources, renderedBodies } = sourcesOf(info(), () =>
+      Promise.resolve({
+        description: `<img src="${signedAt(1, jwt)}">`,
+        bodies: new Map([
+          ['IC_1', `<img src="${signedAt(2, jwt)}">`],
+          ['IC_2', `<img src="${signedAt(3, jwt)}">`],
+        ]),
+        gone: [],
+      }),
+    );
+    const signatures = new Signatures(() => now);
+    await readBodies({ ...sources, signatures }, 't1', ['IC_1', 'IC_2'], { description: true });
+    now += SIGNED_FOR;
+    jwt = 'd.e.f';
+    expect((await signatures.renew('rozed-bot', lasting(1)))?.href).toBe(signedAt(1, jwt));
+    expect((await signatures.renew('rozed-bot', lasting(3)))?.href).toBe(signedAt(3, jwt));
+    const pull = new PullRef('rozed-dev', 'e2e', 23);
+    expect(renderedBodies.mock.calls.slice(1)).toEqual([
+      [pull, [], { description: true }],
+      [pull, ['IC_2'], { description: false }],
+    ]);
   });
 
   it('refuses a tab that acts as nobody, a run, and no tab', async () => {

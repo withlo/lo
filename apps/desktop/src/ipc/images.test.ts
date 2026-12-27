@@ -11,7 +11,7 @@ import {
 
 const ATTACHMENT =
   'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
-const PRIVATE = 'https://private-user-images.githubusercontent.com/1/2-a.png?jwt=eyJ.a.b';
+const PRIVATE = 'https://private-user-images.githubusercontent.com/1/2-a.png';
 const VIEW = '5b2a0f6e-0d4c-4d8e-9f3c-1d2e3f4a5b6c:84';
 
 describe('image addresses', () => {
@@ -25,6 +25,8 @@ describe('image addresses', () => {
         address: new URL(address).href,
       });
     }
+    // Never with a signature.
+    expect(postImageAddress(VIEW, `${PRIVATE}?jwt=a.b.c`)).toBe(postImageAddress(VIEW, PRIVATE));
   });
 
   it('names an avatar by its login and size, which read back as they were', () => {

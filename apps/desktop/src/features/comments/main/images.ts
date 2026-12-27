@@ -16,11 +16,12 @@
 //   signed and proxied addresses need none.
 // - **An attachment** goes by its lasting address. While the read of its post brought a signed one
 //   that's still good (`signatures.ts`), it's fetched from there, one request in place of two, and
-//   if that doesn't answer with it, from its lasting one.
+//   if that doesn't answer with it, from its lasting one. If that doesn't either, its post is read
+//   again for a new signed one.
 // - **What's served:** a PNG, JPEG, GIF or WebP image, by its first bytes alone, whose header gives
 //   a size no browser balks at: 16 MiB at most, fetched within 30 s, 6 at once. A bot's picture's
-//   address is found before its turn. A host that can't be reached, or says it can't answer now, is
-//   asked again up to three times, after a wait each time. Anything else fails.
+//   address is found before its turn. A host that can't be reached, takes too long, or says it can't
+//   answer now, is asked again up to three times, after a wait each time. Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
 //   and its address.
 
@@ -29,6 +30,7 @@ import type { Token } from '@lo/github';
 import { imageAddress } from '@lo/markdown';
 
 import type { ImageAsked } from '../../../ipc/images.ts';
+import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { Signatures } from './signatures.ts';
 
 /** What a post's image or an avatar may be, and how much of them is kept. */
@@ -95,7 +97,7 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 export class ImageError extends Error {
   override name = 'ImageError';
   readonly reason: 'refused' | 'failed' | 'unsafe';
-  /** Whether it may load if it's asked for again: its host couldn't be reached, or not answer now. */
+  /** Whether it may load if it's asked for again: its host didn't answer, or not with it for now. */
   readonly passing: boolean;
 
   constructor(reason: 'refused' | 'failed' | 'unsafe', message: string, passing = false) {
@@ -116,7 +118,7 @@ export interface ImagesOptions {
   /** Account `login`'s token, read as an attachment's request starts. */
   token(login: string): Promise<Token | undefined>;
   /** The addresses GitHub signed for posts' attachments, for each account that read them. */
-  signatures?: Pick<Signatures, 'find' | 'drop'> | undefined;
+  signatures?: Pick<Signatures, 'find' | 'drop' | 'renew'> | undefined;
   /**
    * Where bot `login`'s picture is on the avatars' host, with no size (`BotPictures`), or an
    * {@link ImageError} saying why not. Without it, a bot's avatar is refused.
@@ -140,7 +142,7 @@ export class Images {
   readonly #fetch: typeof globalThis.fetch;
   readonly #acting: (view: string) => string | undefined;
   readonly #token: (login: string) => Promise<Token | undefined>;
-  readonly #signatures: Pick<Signatures, 'find' | 'drop'> | undefined;
+  readonly #signatures: Pick<Signatures, 'find' | 'drop' | 'renew'> | undefined;
   readonly #botPicture: ((login: string) => Promise<URL>) | undefined;
   readonly #botMissing: (login: string, address: URL) => void;
   readonly #route: (address: URL) => string;
@@ -271,22 +273,29 @@ export class Images {
 
   /**
    * Fetches `asked` from the address GitHub signed for it, while account `as` has one that's good,
-   * or else from `address`.
+   * or else from `address`, or else from one GitHub signs for it now.
    */
   async #reached(asked: ImageAsked, address: URL, as: string | undefined): Promise<LoadedImage> {
-    const signed = as === undefined ? undefined : this.#signatures?.find(as, address.href);
-    if (as !== undefined && signed !== undefined) {
+    const signatures = this.#signatures;
+    if (as === undefined || signatures === undefined) return this.#fetched(asked, address, as);
+    const signed = signatures.find(as, address.href);
+    if (signed !== undefined) {
       try {
         return await this.#fetched(asked, signed, as);
       } catch (error) {
         // A post can hold a signature that was never good, or that GitHub no longer takes.
-        if (!(error instanceof ImageError) || error.reason !== 'failed' || error.passing) {
-          throw error;
-        }
-        this.#signatures?.drop(as, address.href, signed);
+        if (!isMissing(error)) throw error;
+        signatures.drop(as, address.href, signed);
       }
     }
-    return this.#fetched(asked, address, as);
+    try {
+      return await this.#fetched(asked, address, as);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      const renewed = await signatures.renew(as, address.href);
+      if (renewed === undefined) throw error;
+      return this.#fetched(asked, renewed, as);
+    }
   }
 
   /** Fetches `asked`, from `first`, as account `as`, or as nobody. */
@@ -402,15 +411,9 @@ export class Images {
         credentials: 'omit',
       });
     } catch (error) {
+      if (error instanceof AnswerTooLarge) throw this.#tooLarge(address);
       // Only what kind of failure it was: an error's message may say what was sent.
-      const late = isTimeout(error, signal);
-      throw new ImageError(
-        'failed',
-        late
-          ? `it took longer than ${this.#limits.deadline / 1000} s`
-          : `${address.host} couldn’t be reached`,
-        !late,
-      );
+      throw this.#unanswered(error, signal, `${address.host} couldn’t be reached`);
     }
   }
 
@@ -431,11 +434,9 @@ export class Images {
     signal: AbortSignal,
   ): Promise<Uint8Array<ArrayBuffer>> {
     const limit = this.#limits.bytes;
-    const tooLarge = () =>
-      new ImageError('unsafe', `${address.host} served more than ${limit} bytes`);
     if (Number(response.headers.get('content-length') ?? 0) > limit) {
       await response.body?.cancel();
-      throw tooLarge();
+      throw this.#tooLarge(address);
     }
     const chunks: Uint8Array[] = [];
     let length = 0;
@@ -445,20 +446,13 @@ export class Images {
         length += read.value.length;
         if (length > limit) {
           await reader?.cancel();
-          throw tooLarge();
+          throw this.#tooLarge(address);
         }
         chunks.push(read.value);
       }
     } catch (error) {
       if (error instanceof ImageError) throw error;
-      const late = isTimeout(error, signal);
-      throw new ImageError(
-        'failed',
-        late
-          ? `it took longer than ${this.#limits.deadline / 1000} s`
-          : `${address.host} stopped partway`,
-        !late,
-      );
+      throw this.#unanswered(error, signal, `${address.host} stopped partway`);
     }
     const bytes = new Uint8Array(length);
     let at = 0;
@@ -467,6 +461,21 @@ export class Images {
       at += chunk.length;
     }
     return bytes;
+  }
+
+  /** Why an image longer than Lo reads wasn't served, which asking again doesn't change. */
+  #tooLarge(address: URL): ImageError {
+    return new ImageError('unsafe', `${address.host} served more than ${this.#limits.bytes} bytes`);
+  }
+
+  /** Why an image whose host didn't answer wasn't served, `said` unless it took too long. */
+  #unanswered(error: unknown, signal: AbortSignal, said: string): ImageError {
+    const late = isTimeout(error, signal);
+    return new ImageError(
+      'failed',
+      late ? `it took longer than ${this.#limits.deadline / 1000} s` : said,
+      true,
+    );
   }
 
   /** `bytes` as an image Lo serves, by their header alone, or an error saying why not. */
@@ -559,6 +568,11 @@ export function keyOf(asked: ImageAsked, as?: string): string {
       asked satisfies never;
       throw new Error(`An image Lo doesn’t know: ${JSON.stringify(asked)}.`);
   }
+}
+
+/** Whether `error` says a host answered that it hasn't got an image, or won't give it. */
+function isMissing(error: unknown): boolean {
+  return error instanceof ImageError && error.reason === 'failed' && !error.passing;
 }
 
 function isTimeout(error: unknown, signal: AbortSignal): boolean {

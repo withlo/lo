@@ -4,6 +4,7 @@ import { Token } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import type { ImageAsked } from '../../../ipc/images.ts';
+import { AnswerTooLarge } from '../../../main/fetch.ts';
 import {
   ATTACHMENT_STORE,
   IMAGE_LIMITS,
@@ -15,7 +16,7 @@ import {
   type ImageLimits,
 } from './images.ts';
 import { BotPictures } from './bots.ts';
-import { Signatures } from './signatures.ts';
+import { SIGNED_FOR, Signatures } from './signatures.ts';
 
 /** Stand-in tokens, shaped like one: octocat's, and hubot's. */
 const TOKEN = 'gho_FAKEVIEWTOKENFAKEVIEWTOKENFAKEVIEWTOK';
@@ -143,6 +144,9 @@ const attachment = (url: string, { authorization }: Sent) => {
   }
   return image(png());
 };
+
+/** Reads a post again that's gone. */
+const gone = () => Promise.resolve(undefined);
 
 const NOT_FOUND = { reason: 'failed', message: 'github.com answered 404' };
 
@@ -619,26 +623,35 @@ describe('Images', () => {
       { limits },
     );
     expect(await refusal(sent.loader.load(post(CAMO)))).toMatchObject({ reason: 'unsafe' });
+    // What fetches it may stop there itself. Too long now, it's too long again.
+    const stopped = images(() => Promise.reject(new AnswerTooLarge('too long')), {
+      limits: { ...limits, waits: [1] },
+    });
+    expect(await refusal(stopped.loader.load(post(CAMO)))).toMatchObject({ reason: 'unsafe' });
+    expect(stopped.sent).toHaveLength(1);
     const within = images(() => image(png()), { limits });
     await within.loader.load(post(CAMO));
   });
 
-  it('gives up on an image that takes longer than its deadline', async () => {
+  it('gives up on an image that takes longer than its deadline, each time it’s asked for', async () => {
     expect(IMAGE_LIMITS.deadline).toBe(30_000);
+    let asked = 0;
     const loader = new Images({
       fetch: (_input, init) =>
         new Promise((_resolve, reject) => {
+          asked += 1;
           const signal = init?.signal;
           signal?.addEventListener('abort', () => reject(new Error(String(signal.reason))));
         }),
       acting: () => undefined,
       token: () => Promise.resolve(undefined),
-      limits: { deadline: 10 },
+      limits: { deadline: 10, waits: [1, 1] },
     });
     expect(await refusal(loader.load(post(CAMO)))).toEqual({
       reason: 'failed',
       message: 'it took longer than 0.01 s',
     });
+    expect(asked).toBe(3);
   });
 
   it('never says the token, whatever went wrong', async () => {
@@ -691,13 +704,13 @@ describe('Images', () => {
 
   it('fetches an attachment from the address signed for it, in one request without the token', async () => {
     const signatures = new Signatures();
-    signatures.take('octocat', `<img src="${JWT}">`);
+    signatures.take('octocat', `<img src="${JWT}">`, gone);
     const { loader, sent, read } = images(() => image(png()), { signatures });
     const first = await loader.load(post(ATTACHMENT));
     expect(sent.map(({ url, authorization }) => [url, authorization])).toEqual([[JWT, null]]);
     expect(read).toEqual([]);
     // Signed anew, it's the same image, and another account has no signature of octocat's.
-    signatures.take('octocat', `<img src="${JWT}2">`);
+    signatures.take('octocat', `<img src="${JWT}2">`, gone);
     expect(await loader.load(post(`${ATTACHMENT}#again`, 'tab-2'))).toBe(first);
     await loader.load(post(ATTACHMENT, 'tab-3'));
     expect(sent.slice(1).map(({ url }) => url)).toEqual([ATTACHMENT]);
@@ -705,7 +718,7 @@ describe('Images', () => {
 
   it('fetches an attachment from its lasting address once its signature isn’t taken, and drops that', async () => {
     const signatures = new Signatures();
-    signatures.take('octocat', `<img src="${JWT}">`);
+    signatures.take('octocat', `<img src="${JWT}">`, gone);
     const { loader, sent } = images(
       (url, one) => (url === JWT ? new Response('', { status: 404 }) : attachment(url, one)),
       { signatures },
@@ -717,6 +730,29 @@ describe('Images', () => {
       [SIGNED, null],
     ]);
     expect(signatures.find('octocat', ATTACHMENT)).toBeUndefined();
+  });
+
+  it('fetches an attachment its lasting address doesn’t open from one signed anew, for the account that had one', async () => {
+    let now = 0;
+    const signatures = new Signatures(() => now);
+    let reads = 0;
+    signatures.take('octocat', `<img src="${JWT}">`, () => {
+      reads += 1;
+      return Promise.resolve(`<img src="${JWT}2">`);
+    });
+    now += SIGNED_FOR;
+    const { loader, sent } = images(
+      (url) => (url === `${JWT}2` ? image(png()) : new Response('', { status: 404 })),
+      { signatures },
+    );
+    await loader.load(post(ATTACHMENT));
+    expect(sent.map(({ url, authorization }) => [url, authorization])).toEqual([
+      [ATTACHMENT, `token ${TOKEN}`],
+      [`${JWT}2`, null],
+    ]);
+    // GitHub signed none for hubot, who can't open it.
+    expect(await refusal(loader.load(post(ATTACHMENT, 'tab-3')))).toEqual(NOT_FOUND);
+    expect(reads).toBe(1);
   });
 
   it('asks a host that can’t answer now again, after each wait, and then says it failed', async () => {
