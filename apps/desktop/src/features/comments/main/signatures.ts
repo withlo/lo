@@ -95,13 +95,12 @@ export class Signatures {
     const lasting = address === null ? undefined : imageAddress(address.href);
     // Never left as it is, whatever it is.
     if (address === null || lasting === undefined) return '';
-    // One copied from another post into this one lapsed long ago, and never takes a good one's place.
-    if (
-      lasting !== address.href &&
-      address.href.length <= MOST &&
-      !(lapsesAt(address) <= this.#now())
-    ) {
-      const key = keyOf(login, lasting);
+    const key = keyOf(login, lasting);
+    const last = this.#kept.get(key);
+    // One copied into this post from another was signed long before, and never takes a good one's
+    // place. That's told by GitHub's clock alone: the computer's may be wrong.
+    const older = last?.dropped === false && lapsesAt(last.address) > lapsesAt(address);
+    if (lasting !== address.href && address.href.length <= MOST && !older) {
       this.#kept.delete(key);
       this.#kept.set(key, { address, dropped: false, read });
       for (const oldest of this.#kept.keys()) {

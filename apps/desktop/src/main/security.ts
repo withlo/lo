@@ -36,10 +36,8 @@ export function pageNonce(): string {
  * Registers Lo's scheme as a standard, secure origin, so the window's page gets the web platform's
  * same-origin rules, `fetch` and a code cache, as it would over https; and the image and media
  * schemes each as a standard, secure origin of its own, which the page's `fetch` can't reach. So an
- * image is only ever drawn, never read, and neither is a video's file: only the pictures it draws
- * could be, by a script in the page, since Chromium doesn't hold them to be another origin's, and
- * there only Lo's own run. A video's answers come as they arrive, which only a scheme registered to
- * stream can give a `<video>`. Must run before `ready`.
+ * image and a video are only ever drawn, never read. A video's answers come as they arrive, which
+ * only a scheme registered to stream can give a `<video>`. Must run before `ready`.
  */
 export function registerScheme(): void {
   protocol.registerSchemesAsPrivileged([

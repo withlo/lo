@@ -15,17 +15,17 @@ import { postVideoAddress } from '../ipc/media.ts';
 
 /**
  * Where to load the images and videos in a text from, as `Markdown` takes them, by the address the
- * text's tree gives each: in view `view` of a pull request's tab, whose account main fetches them
- * as. Nothing for an address that isn't on one of GitHub's hosts for it, which shows as a link
+ * text's tree gives each: in view `view` of a pull request's tab, which acts as account `as`, or as
+ * nobody, as whom main fetches them. Nothing for an address that isn't on one of GitHub's hosts for it, which shows as a link
  * instead.
  */
-export function useServedMedia(view: string) {
+export function useServedMedia(view: string, as: string | undefined) {
   return useMemo(
     () => ({
-      images: (address: string) => postImageAddress(view, address),
-      videos: (address: string) => postVideoAddress(view, address),
+      images: (address: string) => postImageAddress({ view, as }, address),
+      videos: (address: string) => postVideoAddress({ view, as }, address),
     }),
-    [view],
+    [view, as],
   );
 }
 

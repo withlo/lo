@@ -68,7 +68,10 @@ interface Sent {
 /** Small enough that a file of a kilobyte has a start, an end and a middle. */
 const SMALL: Partial<VideoLimits> = { head: 100, tail: 50, waits: [], idle: 60_000 };
 
-/** `Videos` over a GitHub that answers each request as `answer` says, on a clock the test moves. */
+/**
+ * `Videos` over a GitHub that answers each request as `answer` says, on a clock the test moves. A
+ * redirect is followed as `fetch` follows one, with all that was sent, unless it's asked not to.
+ */
 function videos(
   answer: (url: string, sent: Sent) => Response | Promise<Response>,
   options: { limits?: Partial<VideoLimits>; signatures?: Signatures } = {},
@@ -78,16 +81,21 @@ function videos(
   const stopped: unknown[] = [];
   const loader = new Videos({
     fetch: async (input, init) => {
-      const { url, headers, signal } = new Request(input, init);
-      signal.throwIfAborted();
-      const one = {
-        url,
-        authorization: headers.get('authorization'),
-        range: headers.get('range'),
-        signal,
-      };
-      sent.push(one);
-      return answer(url, one);
+      const { url, headers, signal, redirect } = new Request(input, init);
+      for (let at = url; ;) {
+        signal.throwIfAborted();
+        const one = {
+          url: at,
+          authorization: headers.get('authorization'),
+          range: headers.get('range'),
+          signal,
+        };
+        sent.push(one);
+        const answered = await answer(at, one);
+        const location = answered.headers.get('location');
+        if (location === null || redirect === 'manual') return answered;
+        at = location;
+      }
     },
     acting: (view) => ACTING[view],
     token: (login) => Promise.resolve(new Token(TOKENS[login] ?? '')),
@@ -109,7 +117,11 @@ function videos(
 /** Where video `at` of many is. */
 const numbered = (at: number) => `${OLD.slice(0, -5)}${at}.mov`;
 
-const video = (address = LASTING, view = 'tab-1'): VideoAsked => ({ view, address });
+const video = (address = LASTING, view = 'tab-1'): VideoAsked => ({
+  view,
+  address,
+  as: ACTING[view],
+});
 
 /** Every byte of `body`. */
 const all = async (body: ReadableStream<Uint8Array<ArrayBuffer>>) =>
@@ -224,6 +236,20 @@ describe('Videos', () => {
       `${STORED}2 bytes=-50`,
     ]);
     expect(await refusal(loader.open(video(LASTING, 'tab-9')))).toBe('github.com answered 404');
+  });
+
+  it('plays none in a tab that acts as another account than its address names', async () => {
+    const { loader, sent } = videos(github().answer);
+    for (const as of ['hubot', undefined]) {
+      expect(await refusal(loader.open({ ...video(), as }))).toBe(
+        'the tab it’s in acts as another account now',
+      );
+    }
+    expect(await refusal(loader.open({ ...video(LASTING, 'tab-9'), as: 'octocat' }))).toContain(
+      'another account',
+    );
+    expect(sent).toEqual([]);
+    await loader.open({ ...video(), as: 'Octocat' });
   });
 
   it('plays on past the end of a signature, from the byte it had got to', async () => {

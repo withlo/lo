@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { IpcError } from '../../../ipc/contract.ts';
 import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
+import { useLogin } from '../../tab/window/shared.ts';
 import { HTML_LIMIT, MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
 import { commentsJobs } from './main.ts';
@@ -132,7 +133,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   // as this card takes that one's place.
   const [made, setMade] = useState(() => keptFor(view, post, text));
   const [near, setNear] = useState(false);
-  const media = useServedMedia(view);
+  const media = useServedMedia(view, useLogin(view));
   // What it couldn't make a tree of: from its HTML, it's made from its Markdown instead.
   const [failed, setFailed] = useState<Failed>({});
   const htmlFailed = failed.html?.html === html && failed.html?.markdown === text;

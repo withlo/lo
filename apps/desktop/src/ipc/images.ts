@@ -2,24 +2,39 @@
 // from outside Lo. The window builds them and main reads them, and main's request filter lets
 // through only those this reads, so both sides hold the same rules.
 //
-//   lo-image://post/<view>/<address>   an image in a post, shown in a pull request's tab's view
+//   lo-image://post/<view>/<address>?as=<login>
+//                                      an image in a post, shown in a pull request's tab's view,
+//                                      which acts as `login`: as nobody, there's no `as`
 //   lo-image://avatar/<login>?s=<px>   an account's avatar, `px` pixels a side
 //   lo-image://bot/<slug>?s=<px>       a GitHub App's bot's avatar, by the app's slug
 //   lo-image://bot/<slug>?s=<px>&r=<n> the same, once its picture has changed `n` times while the
 //                                      window was open: a new address, which the window loads anew
 //
 // A post's address is one of GitHub's image hosts' (`imageAddress`), checked again here and by
-// main. The view says which account main fetches it as.
+// main. The view says which account main fetches it as, and main serves it only while that's the one
+// the address names. The window shows again what it has shown at an address without asking main, so
+// one account's image never shows as another's.
 
 import { imageAddress } from '@lo/markdown';
 
 /** The scheme main serves images on. */
 export const imageScheme = 'lo-image';
 
+/** Where what's in a post is shown: a view, and the login of the account it acts as, if any. */
+export interface ShownIn {
+  view: string;
+  as?: string | undefined;
+}
+
+/** What the window asks for of a post: what's at `address`, shown there. */
+export interface PostAsked extends ShownIn {
+  address: string;
+}
+
 /** What the window asks main for. */
 export type ImageAsked =
-  /** An image in a post, at an address `imageAddress` accepts, shown in view `view`. */
-  | { kind: 'post'; view: string; address: string }
+  /** An image in a post, at an address `imageAddress` accepts. */
+  | ({ kind: 'post' } & PostAsked)
   /** An account's avatar, `size` pixels a side. */
   | { kind: 'avatar'; login: string; size: number }
   /**
@@ -46,33 +61,37 @@ export function isLogin(login: string): boolean {
 }
 
 /**
- * The address the window loads a post's image from, for `address` in view `view`, or nothing for an
- * address that isn't on one of GitHub's image hosts or a view that isn't one.
+ * The address the window loads a post's image from, for `address` shown in `shown`, or nothing for
+ * an address that isn't on one of GitHub's image hosts or a view that isn't one.
  */
-export function postImageAddress(view: string, address: string): string | undefined {
-  return postAddress(imageScheme, view, imageAddress(address));
+export function postImageAddress(shown: ShownIn, address: string): string | undefined {
+  return postAddress(imageScheme, shown, imageAddress(address));
 }
 
 /**
- * The address on `scheme` of what's at `address`, checked, in a post shown in view `view`, or
- * nothing for a view that isn't one or an address that was refused.
+ * The address on `scheme` of what's at `address`, checked, in a post shown in `shown`, or nothing
+ * for a view that isn't one or an address that was refused.
  */
 export function postAddress(
   scheme: string,
-  view: string,
+  { view, as }: ShownIn,
   address: string | undefined,
 ): string | undefined {
   if (address === undefined || !VIEW.test(view)) return undefined;
-  return `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}`;
+  const who = as === undefined ? '' : `?as=${encodeURIComponent(as)}`;
+  return `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}${who}`;
 }
 
-/** The view and the address, not checked yet, in `url`, one that `postAddress` makes. */
-export function readPostAddress(url: URL): { view: string; address: string } | undefined {
+/** What `url`, one that `postAddress` makes, asks for, its address not checked yet. */
+export function readPostAddress(url: URL): PostAsked | undefined {
   const parts = url.pathname.split('/').slice(1);
   const [view, address] = parts.map(decoded);
-  if (url.hostname !== 'post' || parts.length !== 2 || url.search !== '') return undefined;
+  const [who, ...others] = url.searchParams;
+  if (url.hostname !== 'post' || parts.length !== 2 || others.length > 0) return undefined;
   if (view === undefined || !VIEW.test(view) || address === undefined) return undefined;
-  return { view, address };
+  if (who === undefined) return url.search === '' ? { view, address } : undefined;
+  const [name, as] = who;
+  return name === 'as' && as !== '' ? { view, address, as } : undefined;
 }
 
 /**

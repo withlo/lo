@@ -105,13 +105,23 @@ describe('Signatures', () => {
     expect(kept.find('octocat', LASTING)).toBeUndefined();
   });
 
-  it('keeps none that lapsed before its post was read, as one copied from another post had', () => {
+  it('keeps the one GitHub signed last, so one copied from another post never takes its place', () => {
     const { kept, take, pass } = signatures();
-    pass(1_000_000);
-    const [good, copied] = [lapsing(1_300), lapsing(1_000)];
+    const [copied, good, next] = [lapsing(1_000), lapsing(1_300), lapsing(1_600)];
+    const found = () => kept.find('octocat', LASTING)?.href;
+    // Whatever the computer's clock says, which may be far ahead of GitHub's.
+    pass(1_000_000_000);
+    take('octocat', shown(copied));
+    expect(found()).toBe(copied);
     take('octocat', shown(good));
     expect(take('octocat', shown(copied))).toBe(shown(LASTING));
-    expect(kept.find('octocat', LASTING)?.href).toBe(good);
+    expect(found()).toBe(good);
+    take('octocat', shown(next));
+    expect(found()).toBe(next);
+    // Once it hasn't opened its attachment, any other may.
+    kept.drop('octocat', LASTING, kept.find('octocat', LASTING)!);
+    take('octocat', shown(good));
+    expect(found()).toBe(good);
   });
 
   it('keeps the newest, so many at most', () => {

@@ -139,14 +139,13 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
   main: the window knows an attachment by its lasting address. An image fetched as one account is
-  shown only to tabs acting as that account.
+  shown only to tabs acting as that account: its address in the window names the account, since the
+  window shows again what it has loaded without asking main.
 - **Videos** attached to GitHub come the same way, under the same rules, on a scheme of their own:
   what the window may load as an image it can't load as a video, nor the other way round. Main hands
   over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
-  Nothing in the window can read an image, or a video's file. A script in its page could read the
-  pictures a video draws, since Chromium doesn't count them as another site's, but only Lo's own
-  scripts run there. Filling the screen with a video is the one permission the window has, and only
-  Lo's own page.
+  Nothing in the window can read an image, a video's file or a picture a video draws. Filling the
+  screen with a video is the one permission the window has, and only Lo's own page.
 - **Links** open only web addresses, in your default browser. The window can't navigate away or open
   new windows.
 

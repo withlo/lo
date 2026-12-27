@@ -693,9 +693,12 @@ const ATTACHMENT =
 const RECORDING = 'https://github.com/user-attachments/assets/5d9e1b7a-3c42-4f0e-8a6d-b1c7e2f4a093';
 const STORED = 'https://github-production-user-asset-6210df.s3.amazonaws.com/1/2-a.webm';
 
-/** Where the window loads a post's image, or plays its video, in `view` from. */
+/**
+ * Where the window loads a post's image, or plays its video, in `view` from: a view that acts as
+ * rozed-bot, or as nobody.
+ */
 const inPost = (scheme: string, view: string, address: string) =>
-  `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}`;
+  `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}${view === 'nobody' ? '' : '?as=rozed-bot'}`;
 const postImage = (view: string, address: string) => inPost('lo-image', view, address);
 const postVideo = (view: string, address: string) => inPost('lo-media', view, address);
 
@@ -788,8 +791,11 @@ onGithub(
         'lo-image://elsewhere/a.png',
         `${origin}/images/avatars.githubusercontent.com/rozed-bot?s=56`,
         'https://avatars.githubusercontent.com/rozed-bot?s=56',
+        // Nor what the tab would load as another account, or as nobody, which it doesn't act as.
+        postImage(view, ATTACHMENT).replace('as=rozed-bot', 'as=octocat'),
+        postImage(view, ATTACHMENT).replace('?as=rozed-bot', ''),
       ]),
-    ).toEqual(['2x2', '420x420', ...Array<string>(6).fill('refused')]);
+    ).toEqual(['2x2', '420x420', ...Array<string>(8).fill('refused')]);
     // A view acting as nobody, as one Lo doesn't know does, never gets the image fetched as
     // rozed-bot: main asks GitHub again, without a token. GitHub refuses that for an attachment in
     // a private repository; the stand-in answers whoever asks.
@@ -818,13 +824,15 @@ onGithub(
         postVideo(view, 'https://example.com/a.mp4'),
         postVideo(view, 'https://camo.githubusercontent.com/a.mp4'),
         'lo-media://avatar/rozed-bot?s=56',
-        `${video}?s=1`,
+        `${video}&s=1`,
+        video.replace('as=rozed-bot', 'as=octocat'),
+        video.replace('?as=rozed-bot', ''),
         postImage(view, RECORDING),
         STORED,
         // An image isn't one.
         postVideo(view, ATTACHMENT),
       ]),
-    ).toEqual(['64x48 3 s', ...Array<string>(7).fill('refused')]);
+    ).toEqual(['64x48 3 s', ...Array<string>(9).fill('refused')]);
     // Nor is a video an image, by either's address.
     expect(await loaded(page, [video, postImage(view, RECORDING)])).toEqual(['refused', 'refused']);
     // The token went to the attachments' addresses alone.
@@ -832,19 +840,35 @@ onGithub(
       attached(github).filter((sent) => sent.startsWith('github.com ')),
     );
 
-    // Asked for as a file another origin may read, it doesn't load at all.
-    const shared = await page.evaluate(
+    // Asked for as a file another origin may read, it doesn't load at all; and a picture it draws
+    // can't be read.
+    const read = await page.evaluate(
       (src) =>
-        new Promise<string>((resolve) => {
-          const asked = document.createElement('video');
-          asked.crossOrigin = 'anonymous';
-          asked.addEventListener('loadedmetadata', () => resolve('loaded'));
-          asked.addEventListener('error', () => resolve('refused'));
-          asked.src = src;
-        }),
+        Promise.all(
+          [true, false].map(
+            (isShared) =>
+              new Promise<string>((resolve) => {
+                const asked = document.createElement('video');
+                if (isShared) asked.crossOrigin = 'anonymous';
+                asked.addEventListener('error', () => resolve('refused'));
+                asked.addEventListener('loadeddata', () => {
+                  const context = document.createElement('canvas').getContext('2d')!;
+                  context.drawImage(asked, 0, 0);
+                  try {
+                    context.getImageData(0, 0, 1, 1);
+                    resolve('read');
+                  } catch (error) {
+                    resolve(error instanceof DOMException ? error.name : String(error));
+                  }
+                });
+                asked.preload = 'auto';
+                asked.src = src;
+              }),
+          ),
+        ),
       video,
     );
-    expect(shared).toBe('refused');
+    expect(read).toEqual(['refused', 'SecurityError']);
   },
 );
 

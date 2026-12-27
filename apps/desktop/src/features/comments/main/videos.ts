@@ -33,7 +33,7 @@ import {
 
 import type { VideoAsked } from '../../../ipc/media.ts';
 import type { ServedVideo } from '../../../main/security.ts';
-import { isAttachment, mayFetch } from './images.ts';
+import { isAttachment, isFor, mayFetch } from './images.ts';
 import { SIGNED_FOR, type Signatures } from './signatures.ts';
 
 /** What a post's video may be, and how it's fetched. */
@@ -160,6 +160,7 @@ export class Videos {
    */
   async open(asked: VideoAsked, range?: string): Promise<ServedVideo> {
     const as = this.#options.acting(asked.view);
+    if (!isFor(asked, as)) throw new VideoError('the tab it’s in acts as another account now');
     const key = `${as === undefined ? 'nobody' : `@${as.toLowerCase()}`} ${asked.address}`;
     const source: Source = { asked, as, key };
     const video = await this.#known(source);
