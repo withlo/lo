@@ -347,6 +347,7 @@ describe('gr', () => {
     expect(listed.get('t1')).toMatchObject({
       before: { open: true, right: undefined },
       focused: 0,
+      moves: 0,
       revision: 'r2',
     });
     await settle();

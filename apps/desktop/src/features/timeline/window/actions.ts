@@ -121,7 +121,10 @@ export function onRow(
   };
 }
 
-/** Puts the keyboard on row `key` of `timeline`, and brings it on screen. */
+/**
+ * Puts the keyboard on row `key` of `timeline`, and brings it on screen. A click only puts it there,
+ * so that what was clicked stays where it is.
+ */
 export function focusRow(timeline: DrawnTimeline, key: string): void {
   focusedRows.set(timeline.tab.id, key);
   requestAnimationFrame(() => {
@@ -266,7 +269,7 @@ export function showHidden(tab: string, key: string): void {
  */
 export function revealHidden(timeline: DrawnTimeline, key: string): void {
   showHidden(timeline.tab.id, key);
-  focusRow(timeline, key);
+  focusedRows.set(timeline.tab.id, key);
   timeline.list()?.focus({ preventScroll: true });
 }
 

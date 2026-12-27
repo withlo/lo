@@ -58,7 +58,7 @@ import {
   type Working,
 } from './acting.ts';
 import {
-  focusRow,
+  pickRow,
   openOnGithub,
   openPage,
   rowTarget,
@@ -362,9 +362,9 @@ function Body({ tab, state, now }: { tab: QueueTab; state: QueueState; now: numb
             // What's above the table says the entries may not all be there.
             empty={read.leftOut ? null : undefined}
             focused={on}
-            onRowClick={(key) => focusRow(tab.id, key)}
+            onRowClick={(key) => pickRow(tab.id, key)}
             onRowOpen={(key) => {
-              focusRow(tab.id, key);
+              pickRow(tab.id, key);
               runControl('queue.open', target(key));
             }}
             tableRef={table}
@@ -560,7 +560,7 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
     const element = event.target instanceof Element ? event.target.closest('[data-key]') : null;
     const key = element instanceof HTMLElement ? element.dataset['key'] : undefined;
     if (key === undefined || !rowsOf(state?.read).some((row) => row.key === key)) return undefined;
-    focusRow(tab.id, key);
+    pickRow(tab.id, key);
     return { kind: 'row', row: key };
   });
 
