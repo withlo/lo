@@ -8,6 +8,7 @@
 import { changeRefusal } from '@lo/review';
 
 import { refuse } from '../../../window/commands/notices.tsx';
+import { inputsSoFar } from '../../../window/inputs.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { EditPlaceRow } from '../contract.ts';
 import { actsAsAnother, COULDNT_EDIT, failed, failedBefore, setAsking, unfailed } from './acts.ts';
@@ -16,7 +17,6 @@ import {
   canWrite,
   dropStartedEdit,
   hasBox,
-  inputsSoFar,
   knowPull,
   loginOf,
   offline,

@@ -21,6 +21,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { inputsSoFar } from '../../../window/inputs.ts';
 import { useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { acting, checkAgain, closeAct, closedActs, noteKey, noteOf, threw } from './acts.ts';
 import {
@@ -29,7 +30,6 @@ import {
   catchUpDrafts,
   drawnInTimeline,
   hintOf,
-  inputsSoFar,
   knowPull,
   leftTimeline,
   sendingNow,
