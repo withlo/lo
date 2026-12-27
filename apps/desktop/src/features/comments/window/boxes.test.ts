@@ -1222,17 +1222,17 @@ async function opened() {
   return { ...fake, box: boxIn(fake.drawn[0]!) };
 }
 
+/** Every tab closes, as main says it. */
+function close(): void {
+  keepBoxesOf(new Set());
+}
+
 describe('its tab closing', () => {
   // What the tests before closed has said so, and goes.
   beforeEach(async () => {
     await new Promise((resolve) => setTimeout(resolve));
     for (const { title, body } of notices()) withdraw(title, body);
   });
-
-  /** The tab closes, as main says it. */
-  function close(): void {
-    keepBoxesOf(new Set());
-  }
 
   test('saves what was just typed, says so, and “Open draft” opens the pull request again on it', async () => {
     const { drawn, box } = await opened();

@@ -2566,10 +2566,10 @@ export async function send(box: Box, how: Send): Promise<void> {
     // Saved as it is, in case it doesn't go.
     box.saveNow();
     drawing.add(box);
-    const made = within(drawWritten(view, box.state.text, pull), TREE_WAIT);
-    treesMade.set(box, made);
+    const making = within(drawWritten(view, box.state.text, pull), TREE_WAIT);
+    treesMade.set(box, making);
     try {
-      await made;
+      await making;
     } finally {
       treesMade.delete(box);
       drawing.delete(box);
@@ -2704,7 +2704,8 @@ function showDraft(box: Box, block?: WritingBlock): void {
     return;
   }
   if (views.get(view)?.get(box.key) !== box) return;
-  switch (opensAt(box).kind) {
+  const opens = opensAt(box);
+  switch (opens.kind) {
     case 'block':
       showOnBlock(box, block);
       return;
@@ -2724,6 +2725,8 @@ function showDraft(box: Box, block?: WritingBlock): void {
     }
     case 'diff':
       break;
+    default:
+      opens satisfies never;
   }
   const diff = writingDiff(view);
   if (!diff || activeTab()?.id !== view) {
