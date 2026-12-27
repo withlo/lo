@@ -123,7 +123,7 @@ test('drafts on an older revision move to the newer one where their file is the 
   store.save('rozed-bot', PULL, on(R1, 'same.ts', 3), 'Moves');
   store.save('rozed-bot', PULL, on(R1, 'changed.ts', 3), 'Stays');
   store.save('rozed-bot', PULL, on(R1, 'same.ts'), 'On the file');
-  const moved = store.moveToLatest('rozed-bot', PULL, R2, (place) =>
+  const moved = store.moveToLatest('rozed-bot', PULL, R2, 't1', (place) =>
     place.path === 'same.ts' ? { ...place, commit: R2 } : undefined,
   );
   expect(moved).toBe(true);
@@ -163,7 +163,7 @@ test('a reply’s draft is kept by its thread, and stays where it is as a newer 
   const place: DraftPlaceRow = { kind: 'reply', thread: 'PRRT_1' };
   store.save('rozed-bot', PULL, place, 'A reply');
   expect(store.startEdit('rozed-bot', PULL, place, 'Not an edit')).toBe(false);
-  expect(store.moveToLatest('rozed-bot', PULL, R2, () => undefined)).toBe(false);
+  expect(store.moveToLatest('rozed-bot', PULL, R2, 't1', () => undefined)).toBe(false);
   expect(store.of('rozed-bot', PULL)).toMatchObject([{ place, text: 'A reply', base: null }]);
 });
 

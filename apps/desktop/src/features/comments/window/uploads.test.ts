@@ -21,11 +21,13 @@ import {
   inPlaceOf,
   insertUpload,
   keepUploadsOf,
+  leaveUploads,
   metadataNote,
   placeholderFor,
   refusalSays,
   takeAddresses,
   takeProgress,
+  takeUploads,
   clearStranded,
   uploadsHold,
   WARNING,
@@ -128,6 +130,9 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
     state: { text: current },
     rewrite: () => {
       throw new Error('the box is drawn');
+    },
+    missed: () => {
+      throw new Error('the box says it');
     },
     text: () => current,
   };
@@ -371,7 +376,11 @@ describe('attaching', () => {
       get state() {
         return { text: kept.at(-1) ?? box.text() };
       },
-      rewrite: (text) => kept.push(text),
+      rewrite(text) {
+        kept.push(text);
+        return undefined;
+      },
+      missed: () => {},
     };
     attachFiles(closed, [png()]);
     await settle();
@@ -544,6 +553,112 @@ describe('a view whose account can’t write to the repository', () => {
     expect(box.text()).toBe('Repro: ![retry-storm](https://example.com/shots/retry-storm.gif)');
     stop();
     expect(asked.upload).toEqual([]);
+  });
+});
+
+/** A box no longer drawn, whose draft is `text`: what it keeps, and says it couldn't attach. */
+function closedWith(text: string, view = 'v1') {
+  const kept = [text];
+  const missed: string[] = [];
+  const box: Attachable = {
+    ...boxWith('', view),
+    composer: undefined,
+    get state() {
+      return { text: kept.at(-1)! };
+    },
+    rewrite(next) {
+      kept.push(next);
+      return Promise.resolve(true);
+    },
+    missed: (title, why) => missed.push(`${title}: ${why}`),
+  };
+  return { box, kept, missed };
+}
+
+/** A file on its way into a box whose tab then closes, leaving its text as its draft. */
+async function left(...files: File[]) {
+  const drawn = boxWith();
+  let text: string | undefined;
+  const kept: string[] = [];
+  const missed: string[] = [];
+  const box: Attachable = {
+    ...drawn,
+    get composer() {
+      return text === undefined ? drawn.composer : undefined;
+    },
+    get state() {
+      return { text: text ?? drawn.text() };
+    },
+    rewrite(next) {
+      text = next;
+      kept.push(next);
+      return Promise.resolve(true);
+    },
+    missed: (title, why) => missed.push(`${title}: ${why}`),
+  };
+  attachFiles(box, files);
+  await settle();
+  text = drawn.text();
+  leaveUploads(box);
+  return { box, draft: text, kept, missed };
+}
+
+describe('a box whose tab closes', () => {
+  const uploaded: UploadOutcome = { kind: 'uploaded', markdown: `![x](${ASSET})`, viaGh: false };
+
+  test('its file goes into the text of the box its draft opens in next, whatever that says by then', async () => {
+    const { box, draft, kept } = await left(png());
+    const next = closedWith(draft, 'v2');
+    takeUploads(next.box);
+    // It holds the next box's comment, and is its to show and to cancel.
+    expect(running(next.box)).toBe(true);
+    expect(running(box)).toBe(false);
+    expect(attachingOf(next.box).state.rows).toMatchObject([{ name: 'retry-storm.png' }]);
+    void next.box.rewrite(`Rewritten. ${draft.slice('Repro: '.length)}`);
+    asked.answers[0]!(uploaded);
+    await settle();
+    expect(next.kept.at(-1)).toBe(`Rewritten. ![x](${ASSET})`);
+    expect(kept).toEqual([]);
+  });
+
+  test('sent or discarded there, nothing of it comes back', async () => {
+    const { draft, kept } = await left(png());
+    const next = closedWith(draft, 'v2');
+    takeUploads(next.box);
+    endUploads(next.box);
+    // Main knows the upload by the view it started from.
+    expect(asked.cancelled).toHaveLength(1);
+    asked.answers[0]!(uploaded);
+    await settle();
+    expect(next.kept).toEqual([draft]);
+    expect(kept).toEqual([]);
+  });
+
+  test('its files go into its draft while no box has it, those whose turn came after too', async () => {
+    const { draft, kept } = await left(png('a.png'), png('b.png'));
+    asked.answers[0]!(uploaded);
+    await settle();
+    expect(asked.upload.map(({ name }) => name)).toEqual(['a.png', 'b.png']);
+    asked.answers[1]!(uploaded);
+    await settle();
+    expect(kept.at(-1)).toBe(`Repro: ![x](${ASSET})\n![x](${ASSET})`);
+    // The draft has them: there's nothing for the box it opens in next to take.
+    const next = closedWith(draft, 'v2');
+    takeUploads(next.box);
+    expect(attachingOf(next.box).state.rows).toEqual([]);
+  });
+
+  test('one that doesn’t attach leaves its draft without its placeholder, and says so', async () => {
+    const { kept, missed } = await left(png());
+    asked.answers[0]!({
+      kind: 'refused',
+      refusal: { kind: 'cantWrite', repo: 'e2e' },
+    });
+    await settle();
+    expect(kept).toEqual(['Repro: ']);
+    expect(missed).toEqual([
+      'Couldn’t attach retry-storm.png: rozed-bot can’t attach files in e2e',
+    ]);
   });
 });
 

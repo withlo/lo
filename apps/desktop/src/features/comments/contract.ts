@@ -607,8 +607,9 @@ export const contract = defineContract('comments', {
      * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for the
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
-     * the one it has. Fails as `missing` for no such view, and as `refused` for an account it never
-     * acted as.
+     * the one it has. A view whose tab has closed keeps it too: what was typed last can come as the
+     * tab goes, unless another view has written it since. Fails as `missing` for no such view, and as
+     * `refused` for that, or for an account it never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -628,6 +629,12 @@ export const contract = defineContract('comments', {
       input: z.strictObject({ id: tabId, as: account, place: draftPlace }),
       reply: reply<void>(),
     },
+    /**
+     * Opens the pull request of view `id`, whose tab has closed, in a tab again, as `as`, who wrote
+     * a draft there, unless the repository's other tabs act as another account by now. Replies with
+     * the view that shows it.
+     */
+    openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it) at revision `commit`, as view `id` shows it: from GitHub's patch at the
@@ -671,7 +678,8 @@ export const contract = defineContract('comments', {
      * Uploads `bytes`, the file `name` attached to a comment on view `id`'s pull request, to its
      * repository as its account, once main has checked its kind, size and first bytes again; the
      * window prepared it from its own `File`. One goes at a time for each account, and `uploads`
-     * says how far it has gone, as `upload`. Never sent again by itself.
+     * says how far it has gone, as `upload`. A view whose tab has closed uploads too: its draft
+     * stays. Never sent again by itself.
      */
     upload: {
       input: z.strictObject({

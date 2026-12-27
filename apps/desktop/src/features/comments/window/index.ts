@@ -36,6 +36,7 @@ import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   dialogs,
+  onClosing,
   onFront,
   onSwitch,
   right,
@@ -85,6 +86,7 @@ import {
   knowPull,
   landBoxes,
   leaveBoxes,
+  leavingFrom,
   linesTaken,
   markDrafts,
   marksSoon,
@@ -433,6 +435,7 @@ export default {
       keepActsOf(kept);
       keepUploadsOf(kept);
     });
+    onClosing(leavingFrom);
     // What's an account's own goes as its tab's repo is switched to another, and comes back as it is
     // again: the boxes, with their drafts kept, and a question to delete one of its comments.
     onSwitch({

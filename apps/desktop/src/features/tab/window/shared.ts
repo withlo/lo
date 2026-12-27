@@ -20,6 +20,8 @@ import { useStore } from 'zustand';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
   runViewId,
+  layersOf,
+  viewId,
   viewIds,
   type Files,
   type LocalState,
@@ -29,6 +31,7 @@ import {
 } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
+import { onClosing as hearClosings, type Leaving } from './closing.ts';
 import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
@@ -647,6 +650,14 @@ export function onFront(
   return hearFront(listener);
 }
 
+/**
+ * Has a tab closed from the window wait for what `leaving` says of each of its views, until the
+ * function it returns is called: what the reader just sent there, which has yet to reach main.
+ */
+export function onClosing(leaving: Leaving): () => void {
+  return hearClosings(leaving);
+}
+
 /** A pull request's tab's local copy, as main last said, read once. */
 export function localCopyOf(tab: string): LocalState | undefined {
   return pullsStore.getState().locals.get(tab);
@@ -707,6 +718,16 @@ export function useRun(id: string): Run | undefined {
 /** The tab open that holds view `id`, if one does. */
 export function tabHolding(id: string): Tab | undefined {
   return tabsStore.getState().tabs.find((tab) => viewIds([tab]).includes(id));
+}
+
+/** The pull request view `id` of a tab shows, a stack's layer in its layer's view, if one does. */
+export function namedIn(
+  id: string,
+): { readonly owner: string; readonly repo: string; readonly number: number } | undefined {
+  const held = tabHolding(id);
+  if (held?.kind !== 'pull') return undefined;
+  const number = layersOf(held).find((layer) => viewId(held, layer) === id);
+  return number === undefined ? undefined : { owner: held.owner, repo: held.repo, number };
 }
 
 /**

@@ -10,9 +10,24 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { banners, dialogs, headerStatus, onSwitch, status } from '../../tab/window/shared.ts';
+import {
+  banners,
+  dialogs,
+  headerStatus,
+  onClosed,
+  onSwitch,
+  status,
+} from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
-import { heard, leaveDialog, openDialog, pullOnScreen, saveNow, summariesIn } from './actions.ts';
+import {
+  heard,
+  leaveDialog,
+  leaveSummary,
+  openDialog,
+  pullOnScreen,
+  saveNow,
+  summariesIn,
+} from './actions.ts';
 import { comments, main, revisions } from './main.ts';
 import { pendingDetail } from './model.ts';
 import { OtherRevisionBanner, otherRevisionSwitch } from './OtherRevision.tsx';
@@ -73,6 +88,7 @@ export default {
       },
       leave: leaveDialog,
     });
+    onClosed(leaveSummary);
     // What waits to be saved is saved as the window goes.
     window.addEventListener('pagehide', saveNow);
   },

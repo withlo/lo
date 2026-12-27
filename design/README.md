@@ -1123,8 +1123,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Said where it's seen.** A send, an edit, a resolve or a delete that fails, or can't be
   confirmed, where its card or box isn't on screen to say it, as beside lines once its popover has
   closed, is said in one toast, in its note's tone, whose "Show thread" opens the thread where its
-  card or box says the rest. Its thread's mark has the dot while the card or box says it. Nothing is
-  sent again from the toast.
+  card or box says the rest. Once its tab has closed, the toast names the pull request, "Couldn’t
+  send the comment on #41", and its "Open draft" opens that again on the draft. Its thread's mark
+  has the dot while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
   comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a

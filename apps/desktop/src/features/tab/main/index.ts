@@ -185,6 +185,7 @@ export default defineFeature(contract, {
           start: oid.parse(run.start),
         }),
       pull: (id) => watcher?.info(id),
+      written: (id, login) => watcher?.written(id, login),
       onPull(listener) {
         following.add(listener);
         return () => {

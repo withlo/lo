@@ -33,6 +33,7 @@ import {
   knowPull,
   leftTimeline,
   sendingNow,
+  takesFocus,
   timelineBox,
   timelineBoxes,
   timelineEvents,
@@ -81,10 +82,7 @@ function TimelineComposer({
     );
     drawnInTimeline(box, made, back);
     // In insert mode at once, so no key typed meanwhile goes to the timeline instead.
-    if (box.focusOnOpen) {
-      box.focusOnOpen = false;
-      made.focus();
-    }
+    if (takesFocus(box)) made.focus();
     return () => {
       box.saveNow();
       // Unless it was closed already, as once it was sent, or taken elsewhere; one still open, as

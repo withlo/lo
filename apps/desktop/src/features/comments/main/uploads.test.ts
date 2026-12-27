@@ -1,5 +1,6 @@
 import {
   GithubError,
+  PullRef,
   RepoRef,
   Token,
   type UploadOptions,
@@ -197,6 +198,17 @@ describe('uploading', () => {
       { repo: expect.any(RepoRef), name: 'retry storm.png', token: undefined },
     ]);
     expect(progress).toEqual([{ id: 't1', upload: 'u1', sent: 64, total: 128 }]);
+  });
+
+  test('sends a file of a view whose tab has closed, as the account that wrote its draft', async () => {
+    const { uploads, sent } = setUp([() => answers.taken()]);
+    const pull = new PullRef('rozed-dev', 'e2e', 94);
+    await expect(uploads.upload('t9', 'u1', 'shot.png', PNG)).rejects.toThrow('no pull request');
+    const closed = { login: 'rozed-bot', pull };
+    expect(await uploads.upload('t9', 'u1', 'shot.png', PNG, closed)).toMatchObject({
+      kind: 'uploaded',
+    });
+    expect(sent.map(({ repo }) => repo.key)).toEqual([pull.repo.key]);
   });
 
   test('sends nothing for a file it refuses, a view acting as nobody, or a run of layers', async () => {

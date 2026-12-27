@@ -12,7 +12,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { ThreadRow } from '../../comments/contract.ts';
 import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import { refusedAtOnce, type Submission } from '../contract.ts';
 import {
   pendingComments,
@@ -77,6 +77,8 @@ interface Setup {
   kept?: Map<string, SummaryDraft>;
   /** GitHub's head, as Lo last read it. */
   latest?: string;
+  /** Whether a view may write the summary, as main's drafts say. */
+  writes?: (view: string) => boolean;
 }
 
 function setup({
@@ -88,6 +90,7 @@ function setup({
   threads = [],
   kept = new Map(),
   latest = HEAD,
+  writes = () => true,
 }: Setup = {}) {
   const sent: ReviewWrite[] = [];
   const published: Submission[] = [];
@@ -126,9 +129,10 @@ function setup({
         },
       }),
   };
-  const drafts = summaryDrafts(kept);
+  const drafts = summaryDrafts(kept, writes);
   const made = new Submitter({
     view: (id) => (id === view.id ? view : undefined),
+    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     onScreen: () => view.shown,
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
     poller: () => Promise.resolve(fake as unknown as SubmitPoller),
@@ -159,9 +163,13 @@ function key(login: string, pull: PullRef): string {
  * The comments feature's summaries, kept in `kept` as its drafts keep them: blank text removes
  * one unless it's marked sent, and one kept before is restored.
  */
-function summaryDrafts(kept: Map<string, SummaryDraft>): DraftsService {
+function summaryDrafts(
+  kept: Map<string, SummaryDraft>,
+  writes: (view: string) => boolean,
+): DraftsService {
   for (const [each, draft] of kept) kept.set(each, { ...draft, restored: true });
   return {
+    writesSummary: (_login, _pull, view) => writes(view),
     summary(login, pull) {
       const draft = kept.get(key(login, pull));
       return draft && (draft.sent !== null || draft.text.trim() !== '') ? draft : undefined;
@@ -608,6 +616,12 @@ test('a review is found by its pending review, or else by when it was submitted,
   expect(
     submittedAmong([review({ id: 'PRR_1', state: 'DISMISSED', body: '' })], 'x', at, pending),
   ).toEqual({ event: null });
+});
+
+test('a closed tab’s summary never replaces one written since', () => {
+  const { made, summary } = setup({ writes: (view) => view !== 't1' });
+  expect(() => made.draft('t1', 'rozed-bot', 'Older.')).toThrow('in another tab since');
+  expect(summary()).toBeUndefined();
 });
 
 describe('a view switched to another account', () => {

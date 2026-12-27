@@ -1,5 +1,5 @@
 import type { Repo } from '@lo/git';
-import { sameLogin, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
 import type {
@@ -138,6 +138,11 @@ export interface TabService {
   /** What main has of a view of a pull request's tab now, or nothing for no such view. */
   pull(id: string): PullTabInfo | undefined;
   /**
+   * What was typed as `login` in view `id` is a draft of: {@link writtenIn} the view, or the view as
+   * it was once its tab has closed, since what was typed last can come as the tab goes.
+   */
+  written(id: string, login: string): Written | undefined;
+  /**
    * Compares view `id`'s pull request with `commit`, where a stack's layer's own changes start, or
    * with its base branch for nothing: its local copy's merge base becomes where the head meets the
    * commit, fetched by its ID if the copy lacks it, so its diff, tree, whole files and overview
@@ -187,6 +192,28 @@ export interface TabService {
     refresher: (id: string, front: readonly FrontView[]) => Promise<unknown> | undefined,
     shows?: readonly FrontView[],
   ): () => void;
+}
+
+/** Whose a draft is, and the pull request it's on: what it's kept by. */
+export interface Written {
+  readonly login: string;
+  readonly pull: PullRef;
+}
+
+/**
+ * What a draft typed as `login` in the view `info` is of is kept by: its pull request, and the
+ * account, which the view acts as, or did before its repository's account was switched. Nothing for
+ * an account it never acted as, nor for a run of a stack's layers, which takes no comments.
+ */
+export function writtenIn(
+  { repository, number, acting, acted = [], run }: PullTabInfo,
+  login: string,
+): Written | undefined {
+  if (run) return undefined;
+  const accounts = acting?.kind === 'account' ? [...acted, acting.login] : acted;
+  const as = accounts.find((each) => sameLogin(each, login));
+  if (as === undefined) return undefined;
+  return { login: as, pull: new PullRef(repository.owner, repository.name, number) };
 }
 
 /**

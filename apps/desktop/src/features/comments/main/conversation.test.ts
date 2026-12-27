@@ -16,7 +16,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import type { ActsView, DraftPlaceRow, DraftsView, EditPlaceRow } from '../contract.ts';
 import { pullCommentIn } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
@@ -180,7 +180,6 @@ function poller(answers: Answer[]) {
       kind.name === 'Timeline'
         ? { value: timelineOf(timeline.held), fetchedAt: 0 }
         : { value: pending, fetchedAt: 0 },
-    pendingReview: () => Promise.resolve({ value: pending, fetchedAt: 0 }),
     addConversationComment: (_pull: PullRef, pull: string, body: string) =>
       answer({ kind: 'post', pull, body }),
     editComment: (_pull: PullRef, comment: CommentId, body: string) =>
@@ -219,6 +218,7 @@ function writer(fake: ReturnType<typeof poller>, database = fresh()) {
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
     view: (id) => (id === view.id ? view : undefined),
+    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
     publish: (each) => published.push(each),
     publishActs: (each) => acts.push(each),

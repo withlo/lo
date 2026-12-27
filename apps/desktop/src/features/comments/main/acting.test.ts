@@ -18,7 +18,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import {
   type ActOutcome,
   type ActsView,
@@ -205,7 +205,6 @@ function poller(answers: Answer[]) {
       kind.name === 'ReviewThreads'
         ? { value: threads.held, fetchedAt: 0 }
         : { value: pending, fetchedAt: 0 },
-    pendingReview: () => Promise.resolve({ value: pending, fetchedAt: 0 }),
     sendReview: (_pull: PullRef, write: ReviewWrite) => answer({ kind: 'review', write }),
     resolveThread: (_pull: PullRef, id: string, resolved: boolean) =>
       answer({ kind: 'resolve', thread: id, resolved }),
@@ -240,6 +239,7 @@ function writer(fake: ReturnType<typeof poller>, view = info()) {
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
     view: (id) => (id === view.id ? view : undefined),
+    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
     publish: (each) => published.push(each),
     publishActs: (each) => acts.push(each),
