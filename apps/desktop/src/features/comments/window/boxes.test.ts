@@ -60,6 +60,7 @@ import {
   canWrite,
   comment,
   commentOnBlock,
+  focusAgainIn,
   frameWith,
   homeInBlock,
   keepBoxesOf,
@@ -99,6 +100,7 @@ import {
   linesChange,
   changingLines,
   movingToFile,
+  noteFocusIn,
   takeOffer,
   drafted,
   editing,
@@ -1727,6 +1729,26 @@ describe('a box on a code block', () => {
     expect(again.drawn.map(({ at, options }) => [at, options?.focus])).toEqual([
       [{ file: 'f0', side: 'new', line: 5 }, false],
     ]);
+  });
+
+  test('back after keys pressed in another view, the diff opens the box that had focus as it was left with it', async () => {
+    const { box, drawn } = await opened();
+    box.set({ focused: true });
+    noteFocusIn(VIEW);
+    takenDown(box, drawn[0]!.composer);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+    focusAgainIn(VIEW);
+    const again = fakeDiff();
+    restore(VIEW);
+    expect(again.drawn.map(({ options }) => options?.focus)).toEqual([true]);
+    // One left without it opens as it is on any way back.
+    box.set({ focused: false });
+    noteFocusIn(VIEW);
+    takenDown(box, again.drawn[0]!.composer);
+    focusAgainIn(VIEW);
+    const last = fakeDiff();
+    restore(VIEW);
+    expect(last.drawn.map(({ options }) => options?.focus)).toEqual([false]);
   });
 
   test('drawn again with its lines still coming, a box that had focus opens without it after a key Lo’s command took', async () => {

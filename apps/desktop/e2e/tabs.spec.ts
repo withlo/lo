@@ -219,19 +219,19 @@ test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by it
   });
 });
 
-test('⌘W closes the tab on screen and shows the one after it, until Recent comes back; and two quick ⌘Ws close two tabs', async ({
+test('⌘W closes the tab on screen and shows the one shown last, until Recent comes back; and two quick ⌘Ws close two tabs', async ({
   page,
 }) => {
-  await test.step('⌘W closes the tab on screen and shows the one after it, until Recent comes back', async () => {
+  await test.step('⌘W closes the tab on screen and shows the one shown last, until Recent comes back', async () => {
     await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2), pull('withlo', 'c', 3));
+    await page.keyboard.press(`${cmd}+Digit1`);
     await page.keyboard.press(`${cmd}+Digit2`);
     await expect(shown(page)).toHaveText('b #2');
     await page.keyboard.press(`${cmd}+KeyW`);
     await expect(tabs(page)).toHaveText(['a #1', 'c #3']);
-    await expect(shown(page)).toHaveText('c #3');
-    // At the end of the strip, the one before it.
+    await expect(shown(page)).toHaveText('a #1');
     await page.keyboard.press(`${cmd}+KeyW`);
-    await expect(tabs(page)).toHaveText(['a #1']);
+    await expect(tabs(page)).toHaveText(['c #3']);
     await page.keyboard.press(`${cmd}+KeyW`);
     await expect(tabs(page)).toHaveText(['Recent pull requests']);
     await expect(page).toHaveTitle('Lo');
@@ -244,7 +244,7 @@ test('⌘W closes the tab on screen and shows the one after it, until Recent com
     await expect(shown(page)).toHaveText('a #1');
     await page.keyboard.press(`${cmd}+KeyW`);
     await page.keyboard.press(`${cmd}+KeyW`);
-    await expect(tabs(page)).toHaveText(['c #3']);
+    await expect(tabs(page)).toHaveText(['b #2']);
   });
 });
 
@@ -476,6 +476,7 @@ test('macOS’s File, View, Go and Window menus list choosing an account, the pu
       'View: Narrow ',
       'View: Reset width ',
       'View: Reset layout ',
+      'View: Refresh Command+R',
       'Go: Go to other view ',
       'Window: Next tab Command+Shift+]',
       'Window: Previous tab Command+Shift+[',

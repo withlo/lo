@@ -14,6 +14,28 @@ import { findScope, isKeySource, SCOPE_ATTRIBUTE } from './scopes.ts';
 
 type Win = Window & typeof globalThis;
 
+/** The keys that move focus from one control to the next, or between the parts of one. */
+const MOVES: ReadonlySet<string> = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'End',
+  'Home',
+  'Tab',
+]);
+
+/** One of those keys was just pressed, and what it does isn't done. */
+let moving = false;
+
+/**
+ * Whether the reader is moving focus with a key, as `Tab` does, for what shows for focus the reader
+ * moved and not for focus Lo put somewhere, as a tooltip does: asked as focus moves.
+ */
+export function movedByKey(): boolean {
+  return moving;
+}
+
 /**
  * The attribute on a scope while it holds focus it caught this way. It draws no ring: what's
  * focused in it shows as it always does, and the reader didn't put focus on the scope itself.
@@ -51,6 +73,7 @@ export function catchFocus(win: Win): () => void {
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
+  let moved: ReturnType<typeof setTimeout> | undefined;
 
   const cancel = () => {
     if (frame !== undefined) win.cancelAnimationFrame(frame);
@@ -134,7 +157,11 @@ export function catchFocus(win: Win): () => void {
   // A key pressed on the body with what had focus gone catches it at once, before the key is
   // matched: the browser may have dropped focus without a word, or the reader typed before the
   // frame was out.
-  const onKey = () => {
+  const onKey = (event: KeyboardEvent) => {
+    moving = MOVES.has(event.key);
+    clearTimeout(moved);
+    // The browser moves focus after the event, before any task runs.
+    if (moving) moved = setTimeout(() => (moving = false), 0);
     if (!held || held.element.isConnected || !onBody()) return;
     cancel();
     land(held);
@@ -147,6 +174,8 @@ export function catchFocus(win: Win): () => void {
   return () => {
     cancel();
     release();
+    clearTimeout(moved);
+    moving = false;
     win.removeEventListener('focusin', onFocusIn, capture);
     win.removeEventListener('focusout', onFocusOut, capture);
     win.removeEventListener('keydown', onKey, capture);

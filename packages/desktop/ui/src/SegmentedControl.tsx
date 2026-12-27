@@ -40,10 +40,9 @@ export interface SegmentedControlProps<T extends string> {
   /** The segment chosen, if any is. */
   value: T | undefined;
   /**
-   * For `views`, the segments whose views are on screen, where there are two views, as with the code
-   * beside a reading view: neighbours, which the thumb spans, each `aria-current`, or one, where
-   * the other view has no segment chosen. A click on any of them calls `onChange`, as its view
-   * takes focus.
+   * For `views`, the segments whose views are on screen, each `aria-current`: the chosen one's, and
+   * where there are two views, as with the code beside a reading view, its neighbour's, which the
+   * thumb spans with it. A click on any of them calls `onChange`, as its view takes focus.
    */
   current?: readonly T[] | undefined;
   onChange: (value: T) => void;

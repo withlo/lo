@@ -63,7 +63,7 @@ export type KeySpec = string | { readonly keys: string; readonly on: System };
 export interface When {
   /** The focused scope is one of these. Without it, the command applies anywhere. */
   readonly scope?: string | readonly string[];
-  /** The focused scope is none of these. */
+  /** The focused scope is none of these, nor in one, as a box is in a dialog. */
   readonly except?: readonly string[];
   /** In a code view, Vim is in one of these modes. Other scopes have no mode. */
   readonly mode?: Mode | readonly Mode[];

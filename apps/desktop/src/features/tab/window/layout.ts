@@ -28,7 +28,7 @@ import {
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
-import { focusMiddle } from '../../../window/commands/registry.ts';
+import { returnToMiddle } from '../../../window/commands/registry.ts';
 import { FIRST_LAYOUT, type WindowLayout } from '../contract.ts';
 import { main } from './main.ts';
 
@@ -282,7 +282,7 @@ export function closePanel(edge: Edge): void {
   const focused = had?.contains(document.activeElement) ?? false;
   if (row.getState().asked === edge) row.setState({ asked: undefined });
   setPanel(edge, { open: false });
-  if (focused) focusMiddle();
+  if (focused) returnToMiddle();
 }
 
 /**

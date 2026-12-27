@@ -73,6 +73,8 @@ export interface Press {
 /** Where the key was pressed. */
 export interface Focus {
   readonly scope: string;
+  /** The scopes that one is in, as a box's is in a dialog's: a command kept out of any is out here. */
+  readonly within?: readonly string[] | undefined;
   /** A text field has focus: outside a code view, or a field inside one, such as Vim's prompt. */
   readonly text: boolean;
   /**
@@ -320,7 +322,9 @@ export function holds(binding: Binding, focus: Focus, system: System): boolean {
   // would open over it, and each `Esc` would go back into the menu. Only a command that names the
   // menu, as a menu's own does, takes keys there.
   if (focus.scope === 'menu' && !listOf(when?.scope).includes('menu')) return false;
-  if (when?.except?.includes(focus.scope)) return false;
+  if (when?.except?.some((each) => each === focus.scope || focus.within?.includes(each))) {
+    return false;
+  }
   if (when?.system !== undefined && when.system !== system) return false;
   if (when?.on !== undefined && focus.on !== undefined && !focus.on(when.on)) return false;
   const first = strokes[0];

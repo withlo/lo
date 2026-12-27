@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { movedByKey } from './commands/focus.ts';
 import { cutShort } from './cut.ts';
 import { Glyphs } from './Icon.tsx';
 import { Key } from './Key.tsx';
@@ -60,7 +61,11 @@ export interface TooltipProps {
 }
 
 /**
- * A control's name and its key, shown after the pointer rests on it or focus reaches it by key.
+ * A control's name and its key, shown after the pointer rests on it or a key, as `Tab`, moves focus
+ * to it. Focus Lo puts on a control, as back on what opened a menu that closes, shows none, which
+ * nobody asked for. It never takes the pointer, so it can't sit between it and what it names, or
+ * cover what's beside that from a click.
+ *
  * It names the control and nothing more: it never carries an error, a state, or anything that's
  * the only place to learn something. The one exception is a dimmed control, whose tooltip is the
  * reason it can't be used now, which a screen reader hears as the control's description. `Button`
@@ -86,10 +91,12 @@ export function Tooltip({ label, keys, side = 'bottom', cut, children }: Tooltip
   return (
     <Base.Root
       disabled={label === null}
+      disableHoverablePopup
       onOpenChange={(open, details) => {
         if (!open) return;
+        if (details.reason === 'trigger-focus' && !movedByKey()) details.cancel();
         // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
-        if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
+        else if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
           details.cancel();
         } else setOpened((count) => count + 1);
       }}
@@ -97,7 +104,7 @@ export function Tooltip({ label, keys, side = 'bottom', cut, children }: Tooltip
       <Base.Trigger ref={setTrigger} render={children} delay={TOOLTIP_DELAY} />
       <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
         <Base.Positioner side={side} sideOffset={6} collisionPadding={8} className="z-tooltip">
-          <Base.Popup className="tooltip move-pop flex items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
+          <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
             {typeof label === 'string' ? (
               <span>
                 <Glyphs text={label} />

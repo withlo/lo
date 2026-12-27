@@ -37,6 +37,7 @@ import {
   activeTab,
   dialogs,
   onClosing,
+  onFront,
   onSwitch,
   right,
   showTabOf,
@@ -78,6 +79,7 @@ import {
   commentOnFile,
   discarding,
   draftsIn,
+  focusAgainIn,
   frameWith,
   keepBoxesOf,
   keptAway,
@@ -90,6 +92,7 @@ import {
   marksSoon,
   movingToFile,
   noDiff,
+  noteFocusIn,
   offering,
   openDraftsBetween,
   reopenAll,
@@ -450,6 +453,11 @@ export default {
         takeEarlyDrafts(view);
         void checkUploads(view);
       },
+    });
+    // A comment being written as its view is left has focus again as the view is back.
+    onFront((left, came) => {
+      if (left !== undefined) noteFocusIn(left);
+      if (came !== undefined) focusAgainIn(came);
     });
     main().subscribe('drafts', takeDrafts);
     main().subscribe('joined', takeJoined);

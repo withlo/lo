@@ -9,7 +9,7 @@ import { KEY_EVENT, type HeaderTarget, type LineTarget, type Side } from '@lo/ui
 import type { Anchor, HintMark, PeekCode, PeekFrame, PeekParts, Place } from '@lo/ui/code';
 import { createStore } from 'zustand/vanilla';
 
-import { focusMiddle } from '../../../window/commands/registry.ts';
+import { returnToMiddle } from '../../../window/commands/registry.ts';
 import {
   codeViews,
   highlightText,
@@ -516,7 +516,7 @@ export function closeReferences(): void {
     open: before.open,
     right: before.right === REFERENCES ? undefined : before.right,
   });
-  focusMiddle();
+  returnToMiddle();
 }
 
 // The hover -------------------------------------------------------------------------------------

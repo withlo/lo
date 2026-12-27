@@ -50,6 +50,7 @@ import {
   opening,
   panels,
   rightIds,
+  returnToPanel,
   takeRightFocus,
   useTabPanels,
   viewsOf,
@@ -211,6 +212,8 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
       opened: shownId,
     }));
   }, [tab.id, opened, shownId]);
+  // Focus the tab had in a panel as it was left is there again.
+  useLayoutEffect(returnToPanel, []);
   const shownMiddle = middles.find((each) => each.id === shownId);
   // Until the tab has chosen whether to stay on the view it opened on, nothing says that's the view
   // on screen: its segment in the switch is there, not chosen.

@@ -7,7 +7,7 @@ import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
-import { focusMiddle, registry } from '../../../window/commands/registry.ts';
+import { returnToMiddle, registry } from '../../../window/commands/registry.ts';
 import { Slot } from '../../../window/slots.tsx';
 import { main } from './main.ts';
 import { moreStore, setFolded, setMoreOpen } from './more.ts';
@@ -87,7 +87,7 @@ export function TabPage() {
     last.current = id;
     if (before === undefined || before === id) return;
     const focused = document.activeElement;
-    if (focused === null || focused === document.body) focusMiddle();
+    if (focused === null || focused === document.body) returnToMiddle();
   }, [id]);
   return tab ? (
     <>

@@ -113,6 +113,13 @@ in Settings.
 - The mode (`NORMAL`, `V-LINE`, `INSERT`) shows only with Vim keys on, and then once in the status
   bar and in the focused box.
 - `Esc` always returns focus to the view that had it last and closes the nearest popover.
+- **Keys act on the view on screen.** A click on the window's chrome, such as a tab, a switch or a
+  toggle, leaves focus where it was, and a key pressed on a control there, or on nothing, goes to
+  what's in front: the view, or a dialog, menu or popover that's open. Chrome is what can't be
+  selected (`user-select: none`), so anything in it to type in or copy still takes a click.
+- **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
+  on what had it there, a half-written comment first of all; a click on nothing in a view leaves
+  that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.
 - **Focus never falls to the page with what had it.** When the focused element leaves the page, as a
   Try again does that goes once pressed, the browser drops focus on the body, where none of the
   view's keys work. Instead focus goes to the nearest part of the view still there: the nearest

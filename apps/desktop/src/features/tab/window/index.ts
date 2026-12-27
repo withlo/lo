@@ -49,6 +49,7 @@ import { inStrip, movable, showable, stepTab } from './order.ts';
 import {
   bringView,
   focusView,
+  keepPanelFocus,
   kindOf,
   middleIds,
   panels,
@@ -329,7 +330,7 @@ export default {
       checked: () => drawnOnScreen('left'),
     },
     rightPanel: {
-      run: toggleRight,
+      run: () => toggleRight('key'),
       enabled: () => switchable('threads', 'No threads panel yet'),
       checked: () => drawnOnScreen('threads'),
     },
@@ -414,6 +415,7 @@ export default {
     tabs.subscribe('files', showFiles);
     tabs.subscribe('local', showLocal);
     tabsStore.subscribe(catchUp);
+    keepPanelFocus();
     // The app menu's checks, and what it dims, follow the tabs and their panels however they move:
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at
     // each frame of a drag.

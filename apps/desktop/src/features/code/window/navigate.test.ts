@@ -137,7 +137,7 @@ vi.mock('../../revisions/window/shared.ts', () => ({
 }));
 
 vi.mock('../../../window/commands/registry.ts', () => ({
-  focusMiddle: () => {
+  returnToMiddle: () => {
     seen.middle += 1;
   },
 }));

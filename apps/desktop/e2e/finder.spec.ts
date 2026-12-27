@@ -153,7 +153,10 @@ test('closing a palette or keyboard shortcuts gives focus back to where it was, 
       await expect(origin).not.toBeFocused();
       await page.keyboard.press('Escape');
       await expect(overlay).toBeHidden();
-      await expect(origin, `${name} from ${where}`).toBeFocused();
+      // `?` isn't a chord, so pressed on the middle itself it's the view's in it, which has focus.
+      const inView = where === 'the middle' && open === '?';
+      const back = inView ? page.locator('main[data-lo-middle] :focus') : origin;
+      await expect(back, `${name} from ${where}`).toBeFocused();
     }
   }
 });

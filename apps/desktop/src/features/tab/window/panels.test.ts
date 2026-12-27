@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { FIRST_LAYOUT } from '../contract.ts';
+import { FIRST_LAYOUT, type Tab } from '../contract.ts';
 import { layout, row, viewCounts } from './layout.ts';
 import {
   bringView,
+  keepPanelFocus,
   middleIds,
   middleOf,
   panels,
+  panelTakesFocus,
+  returnToPanel,
   rightIds,
   rightPanel,
   showRightView,
@@ -17,6 +20,7 @@ import {
 } from './panels.ts';
 import { putRight, rightKept, rightShown } from './shared.ts';
 import { setRowSizes } from './sizes.testing.ts';
+import { showTabs, tabsStore } from './store.ts';
 
 describe('stepping through the middle views', () => {
   // The overview, the diff, a file whole, which has no label, and a fourth view.
@@ -91,18 +95,18 @@ describe('the right panel’s views', () => {
   it('shows the threads first, another view once asked, and that one again as it opens', () => {
     rightIds.push('comments.panel', 'code.references');
     expect(rightShown('t1')).toBeUndefined();
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBe('comments.panel');
-    toggleRight();
+    toggleRight('key');
     showRightView('t1', 'code.references');
     expect(right()).toEqual({ open: true, focus: true });
     expect(rightShown('t1')).toBe('code.references');
     // Another tab shows its own.
     expect(rightShown('t2')).toBe('comments.panel');
     // Closed and opened again, it shows the view shown last.
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBeUndefined();
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBe('code.references');
     expect(panels.get('t1').right).toBe('code.references');
   });
@@ -122,7 +126,7 @@ describe('the right panel’s views', () => {
     showRightView('t3', 'code.references');
     putRight('t3', before);
     expect(right().open).toBe(false);
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t3')).toBe('comments.panel');
     // Or open on what it showed.
     showRightView('t3', 'code.references');
@@ -158,6 +162,71 @@ describe('the right panel’s views', () => {
     expect(document.activeElement).toBe(list);
     expect(rightPanel.getState().focus).toBe(false);
     aside.remove();
+  });
+});
+
+/** Tab `id`, a stack's of two layers, `layer` on screen unless it's its own. */
+function pull(id: string, layer?: number): Tab {
+  const tab: Tab = { id, kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 1, layers: [1, 2] };
+  return layer === undefined ? tab : { ...tab, layer };
+}
+
+/** Draws the threads' list in the right panel, as a tab does. */
+function drawPanel(): HTMLElement {
+  document.body.innerHTML = '<aside data-lo-right><div data-lo-scope="threads" tabindex="0">';
+  return document.querySelector<HTMLElement>('[data-lo-scope]')!;
+}
+
+describe('focus in the right panel', () => {
+  beforeAll(() => {
+    setRowSizes();
+  });
+
+  beforeEach(() => {
+    viewCounts.right = 1;
+    rightIds.push('comments.panel');
+  });
+
+  afterEach(() => {
+    rightPanel.setState({ focus: false });
+    layout.setState(FIRST_LAYOUT, true);
+    rightIds.splice(0, Infinity);
+    viewCounts.right = 0;
+    tabsStore.setState({ tabs: [], active: undefined }, true);
+    document.body.replaceChildren();
+  });
+
+  it('comes as its key opens it, not its button, nor out of a comment being written', () => {
+    toggleRight('button');
+    expect(right()).toEqual({ open: true, focus: false });
+    toggleRight('button');
+    toggleRight('key');
+    expect(right()).toEqual({ open: true, focus: true });
+    toggleRight('key');
+    const box = document.createElement('textarea');
+    document.body.append(box);
+    box.focus();
+    toggleRight('key');
+    expect(right()).toEqual({ open: true, focus: false });
+  });
+
+  it('is there again as its tab is back, but not as another layer of the tab is', () => {
+    const stop = keepPanelFocus();
+    onTestFinished(stop);
+    const other = pull('b');
+    showTabs({ tabs: [pull('a'), other], active: 'a' });
+    drawPanel().focus();
+    showTabs({ tabs: [pull('a'), other], active: 'b' });
+    expect(panelTakesFocus()).toBe(false);
+    showTabs({ tabs: [pull('a'), other], active: 'a' });
+    expect(panelTakesFocus()).toBe(true);
+    const list = drawPanel();
+    returnToPanel();
+    expect(document.activeElement).toBe(list);
+    expect(panelTakesFocus()).toBe(false);
+    showTabs({ tabs: [pull('a', 2), other], active: 'a' });
+    showTabs({ tabs: [pull('a'), other], active: 'a' });
+    expect(panelTakesFocus()).toBe(false);
   });
 });
 

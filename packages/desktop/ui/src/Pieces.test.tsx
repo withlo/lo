@@ -10,6 +10,7 @@ import { buildCss, declarations, hasRule } from '../scripts/stylesheet.ts';
 import { missingRules } from '../test/classes.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { Button } from './Button.tsx';
+import { catchFocus } from './commands/index.ts';
 import { COPIED_MS, CopyButton, CopyRoute } from './CopyButton.tsx';
 import { Dialog, type DialogState } from './Dialog.tsx';
 import { Loading, LOADING_DELAY_MS, LOADING_SLOW_MS, loadingIn, Skeletons } from './Loading.tsx';
@@ -266,19 +267,39 @@ describe('a button that can’t be pressed now', () => {
     expect(host.querySelector('.tooltip')?.textContent).toBe('Sign in to comment');
   });
 
-  it('shows its tooltip for focus too', () => {
+  it('shows its tooltip for focus a key moved to it, and never for focus put on it', () => {
+    onTestFinished(catchFocus(window));
     const host = render(
       <div className="lo-app">
         <TooltipGroup>
-          <Button hint="Merge panel">Merge</Button>
+          <Button hint="Done" hintKeys={['⏎']}>
+            Done
+          </Button>
         </TooltipGroup>
       </div>,
     );
+    const button = host.querySelector('button')!;
     act(() => {
-      host.querySelector('button')!.focus();
+      button.focus();
       vi.advanceTimersByTime(TOOLTIP_DELAY);
     });
-    expect(host.querySelector('.tooltip')?.textContent).toContain('Merge panel');
+    expect(host.querySelector('.tooltip')).toBeNull();
+    act(() => button.blur());
+    // As the browser moves it, once the key is pressed.
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      button.focus();
+      vi.advanceTimersByTime(TOOLTIP_DELAY);
+    });
+    expect(host.querySelector('.tooltip')?.textContent).toContain('Done');
+    // It names the control's key too.
+    expect(host.querySelectorAll('.tooltip kbd')).toHaveLength(1);
+    // And it goes as focus does.
+    act(() => {
+      button.blur();
+      vi.advanceTimersByTime(TOOLTIP_DELAY);
+    });
+    expect(host.querySelector('.tooltip')).toBeNull();
   });
 
   it('is dimmed with no tooltip where its reason is empty, as its dimmed label says it all', () => {

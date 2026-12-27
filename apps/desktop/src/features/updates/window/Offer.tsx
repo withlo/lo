@@ -16,7 +16,7 @@ import { Button, CopyButton, Icon, Meter, Problem, Spinner, Toast, useCopy } fro
 import { useLayoutEffect, useRef, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { focusMiddle } from '../../../window/commands/registry.ts';
+import { returnToMiddle } from '../../../window/commands/registry.ts';
 import { BREW_UPGRADE, type UpdateState } from '../contract.ts';
 import { install, later, move, openPage, restart } from './actions.ts';
 import { updatesStore } from './store.ts';
@@ -58,7 +58,7 @@ function Held({ children }: { children: ReactNode }) {
     came.current = Date.now();
     // A layout effect, whose cleanup runs before the toast leaves the page, with focus still in it.
     return () => {
-      if (box.current?.contains(document.activeElement)) focusMiddle();
+      if (box.current?.contains(document.activeElement)) returnToMiddle();
     };
   }, []);
   return (

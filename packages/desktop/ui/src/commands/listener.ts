@@ -1,12 +1,21 @@
 // The key path's DOM side: one keydown listener in the capture phase on `window`, which sees every
 // key before widgets and CodeMirror and hands it to the registry, telling the element it's for once
-// it's the reader's input, and the `Tab` backstop. A focus change and the window's blur clear the
-// code view focus left and drop the pending sequence, but for one typed with focus nowhere in
-// particular that goes on where Lo moved focus; a press or a click, with the pointer or without,
-// drops the pending sequence.
+// it's the reader's input, and the `Tab` backstop. A press on the window's own bars and controls
+// leaves focus where it is, and a key pressed on one of them, or on nothing, goes to the view in
+// front unless it means something there. A focus change and the window's blur clear the code view
+// focus left and drop the pending sequence, but for one typed with focus nowhere in particular that
+// goes on where Lo moved focus; a press or a click, with the pointer or without, drops the pending
+// sequence.
 
 import { holdRegistry } from './control.ts';
-import { contradicts, eventStrokes, type KeyEventLike, type Layout } from './notation.ts';
+import {
+  contradicts,
+  eventStrokes,
+  isChord,
+  type KeyEventLike,
+  type Layout,
+  type Stroke,
+} from './notation.ts';
 import type { Registry } from './registry.ts';
 import { endsTab, findScope, isEditable, isNowhere, textKind } from './scopes.ts';
 
@@ -41,6 +50,72 @@ export interface ListenOptions {
   readonly fieldless?: readonly string[] | undefined;
   /** Where that report goes: `console.error` unless given. */
   readonly report?: ((message: string) => void) | undefined;
+  /**
+   * Gives focus to a popup that's open over the view in front, or, unless it's asked for a `popup`
+   * alone, to that view, for a key pressed in no view's scope: on one of the window's own controls,
+   * or on nothing.
+   */
+  readonly front?: ((popup: boolean) => void) | undefined;
+}
+
+/** The keys a control does something with itself: a press of it. */
+const PRESSES: ReadonlySet<string> = new Set(['Enter', ' ', 'ContextMenu']);
+
+/** The keys that move between a switch's segments. */
+const STEPS: ReadonlySet<string> = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'End',
+  'Home',
+]);
+
+/** A segment of a switch, unlike a tab of the strip, which has none of those keys. */
+const SEGMENT = 'button[role="tab"], button[role="radio"]';
+
+/**
+ * Whether `event`, a key pressed on `element` in the `window` scope, is for what's in front: any key
+ * but those the control it's on takes itself, `Tab`, and copying what's selected, which stays
+ * selected.
+ */
+function forTheFront(element: Element | null, event: KeyboardEvent): boolean {
+  if (findScope(element).name !== 'window' || textKind(element) !== undefined) return false;
+  if (event.key === 'Tab' || composing(event)) return false;
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
+    const selected = element?.ownerDocument.getSelection();
+    if (selected && !selected.isCollapsed) return false;
+  }
+  if (isNowhere(element)) return true;
+  if (PRESSES.has(event.key) || (event.shiftKey && event.key === 'F10')) return false;
+  const chord = event.metaKey || event.ctrlKey || event.altKey;
+  return chord || !STEPS.has(event.key) || element?.matches(SEGMENT) !== true;
+}
+
+/**
+ * `event`, a key's press, to send to another element: the same key, held or not, as it was read, and
+ * pressed when it was, for what counts a press only for what was on screen then.
+ */
+function again(win: Win, event: KeyboardEvent): KeyboardEvent {
+  const { key, code, keyCode, location, repeat, metaKey, ctrlKey, altKey, shiftKey } = event;
+  const same = new win.KeyboardEvent('keydown', {
+    key,
+    code,
+    keyCode,
+    location,
+    repeat,
+    metaKey,
+    ctrlKey,
+    altKey,
+    shiftKey,
+    modifierAltGraph: event.getModifierState('AltGraph'),
+    modifierCapsLock: event.getModifierState('CapsLock'),
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  Object.defineProperty(same, 'timeStamp', { value: event.timeStamp });
+  return same;
 }
 
 /** What takes keys ahead of the registry while it's there, the newest first. */
@@ -69,6 +144,13 @@ export function takeKeys(take: (event: KeyboardEvent) => boolean): () => void {
  * `window`, so the capture phase notes each `Tab` in a scope, and when the browser then moves focus
  * out of it, focus is sent back. Focus a widget moves itself, while handling the key, stays where
  * it went.
+ *
+ * With `front`, keys act on the view in front wherever focus is in the window around it. A key
+ * pressed on a control there, or on nothing, that isn't the control's own goes to the view, which
+ * takes focus first, as the same press: one held goes on being held, so it runs no command it
+ * wouldn't have there. A chord that means something anywhere runs with focus where it is. While a
+ * popup is open over the view, all of them are the popup's, `Esc` too, which with none goes back to
+ * the view by a command.
  */
 export function listen(win: Win, registry: Registry, options: ListenOptions = {}): () => void {
   const fieldless = new Set(options.fieldless);
@@ -119,6 +201,27 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     readLayout();
   };
 
+  /**
+   * Presses `event`'s key in what's in front, which takes focus, where it was pressed in no view and
+   * is for that one: in a `popup` alone, if it's asked for one. Says whether it did.
+   */
+  const toFront = (
+    element: Element | null,
+    event: KeyboardEvent,
+    strokes: readonly Stroke[],
+    popup: boolean,
+  ): boolean => {
+    if (!options.front || strokes.length === 0 || !forTheFront(element, event)) return false;
+    options.front(popup);
+    const front = win.document.activeElement;
+    if (!front || findScope(front).name === 'window') return false;
+    event.stopImmediatePropagation();
+    // What it does there by itself, as typing or a page's scroll does, the browser does where focus
+    // is now.
+    if (!front.dispatchEvent(again(win, event))) event.preventDefault();
+    return true;
+  };
+
   const onKey = (event: KeyboardEvent) => {
     tab = undefined;
     if (takers.some((take) => take(event))) {
@@ -129,9 +232,13 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     checkLayout(event);
     const element = focused(win, event);
     const scope = findScope(element);
-    const reading = { system: registry.system, layout };
+    const strokes = eventStrokes(event, { system: registry.system, layout });
+    // With no popup open, a chord does what it does anywhere first, with focus where it is. Any
+    // other key may start a sequence of the view's, or mean something of its own there.
+    const chord = strokes[0] !== undefined && isChord(strokes[0]);
+    if (toFront(element, event, strokes, chord || event.key === 'Escape')) return;
     const handled = registry.handle(
-      { strokes: eventStrokes(event, reading), repeat: event.repeat, composing: composing(event) },
+      { strokes, repeat: event.repeat, composing: composing(event) },
       {
         scope,
         text: textKind(element),
@@ -142,6 +249,7 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
         (element ?? win.document.body).dispatchEvent(new win.Event(KEY_EVENT, { bubbles: true })),
     );
     if (handled.kind === 'pass') {
+      if (chord && toFront(element, event, strokes, false)) return;
       const ended = element && scope.element && endsTab(scope, element);
       if (event.key === 'Tab' && !composing(event) && ended) {
         tab = { event, from: element, scope: scope.element };
@@ -215,12 +323,22 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
   };
   const presses = ['pointerdown', 'mousedown', 'click', 'contextmenu'] as const;
 
+  // A press on the window's bars and controls, where there's nothing to type in or select, would
+  // take focus, and with it the keys, from the view the reader is in.
+  const keepFocus = (event: MouseEvent) => {
+    const { target } = event;
+    if (!(target instanceof win.Element) || findScope(target).name !== 'window') return;
+    if (textKind(target) !== undefined) return;
+    if (win.getComputedStyle(target).userSelect === 'none') event.preventDefault();
+  };
+
   const capture = { capture: true } as const;
   win.addEventListener('keydown', onKey, capture);
   win.addEventListener('keydown', backstop);
   win.addEventListener('focusin', onFocusIn, capture);
   win.addEventListener('focusout', onFocusOut, capture);
   for (const type of presses) win.addEventListener(type, onPress, capture);
+  win.addEventListener('mousedown', keepFocus);
   win.addEventListener('blur', onBlur, capture);
   // The keyboard's layout, read again whenever the window comes back, in case it changed.
   win.addEventListener('focus', readLayout);
@@ -236,6 +354,7 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     win.removeEventListener('focusin', onFocusIn, capture);
     win.removeEventListener('focusout', onFocusOut, capture);
     for (const type of presses) win.removeEventListener(type, onPress, capture);
+    win.removeEventListener('mousedown', keepFocus);
     win.removeEventListener('blur', onBlur, capture);
     win.removeEventListener('focus', readLayout);
   };

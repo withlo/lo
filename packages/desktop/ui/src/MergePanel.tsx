@@ -112,6 +112,7 @@ export function MergePanel({
             finalFocus={false}
             aria-label="Merge panel"
             data-lo-scope={scope}
+            data-lo-over=""
             data-kind={kind}
             onKeyDown={onKeyDown}
             className="flex w-mergepanel-w max-w-full flex-col overflow-hidden rounded-md bg-bg-overlay text-fg shadow-pop outline-none text-ui"

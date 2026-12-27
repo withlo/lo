@@ -15,7 +15,7 @@ import {
   type Ref,
 } from 'react';
 
-import { focusMiddle } from '../../../window/commands/registry.ts';
+import { returnToMiddle } from '../../../window/commands/registry.ts';
 import { LEFT_SCROLL } from './heldAbove.ts';
 import {
   arrives,
@@ -55,7 +55,7 @@ function dragged(
 }
 
 /** Where focus in a panel that goes is handed: the middle view. */
-const MIDDLE = [{ focus: () => focusMiddle() }];
+const MIDDLE = [{ focus: () => returnToMiddle() }];
 
 /**
  * The ref for panel `edge`'s element, which also goes to `forward`. As the panel is drawn it fades
