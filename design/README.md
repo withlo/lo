@@ -386,7 +386,9 @@ time.
 - **`reveal(element, { block })`** brings an element into view by scrolling its own pane and nothing
   else. Use it in place of `scrollIntoView`, which scrolls the window's shell too. A jump (`start`,
   `center`, `end`) lands; keeping a cursor in view (`nearest`, the default) doesn't. An element
-  under a pinned header sets `scroll-margin-top` to the header's height.
+  under a pinned header sets `scroll-margin-top` to the header's height. A key that moves a cursor
+  brings its row into view. A click only moves the cursor: what was clicked, or selected in, stays
+  where it is, so a row taller than its pane never jumps to its top.
 - **`land(element)`** marks a target that's already in view. One target shows at a time, so a held
   key moves the tint and never stacks it. A view that draws its own rows, such as a code view, puts
   `LAND_CLASS` on the row itself.

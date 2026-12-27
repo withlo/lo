@@ -133,6 +133,31 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
     await expect.poll(on).toContain('1 comment');
   });
 
+  await test.step('A click on a row cut off by the pane’s top takes the keyboard there and scrolls nothing; a key brings it whole', async () => {
+    const row = rows.nth(6);
+    // Its top two thirds are above the pane, as in a post read partway down.
+    const cut = await row.evaluate((element) => {
+      const pane = element.closest('[data-lo-scope="timeline"]')!;
+      const { top, height } = element.getBoundingClientRect();
+      pane.scrollTop += top - pane.getBoundingClientRect().top + (height * 2) / 3;
+      return pane.scrollTop;
+    });
+    const scrolled = () =>
+      row.evaluate((element) => element.closest('[data-lo-scope="timeline"]')!.scrollTop);
+    await rows.nth(7).click({ position: { x: 4, y: 4 } });
+    const box = (await row.boundingBox())!;
+    await page.mouse.click(box.x + 4, box.y + box.height - 4);
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    // What a click scrolled would show in the frame after it's drawn.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    expect(await scrolled()).toBe(cut);
+    await page.keyboard.press('k');
+    await page.keyboard.press('j');
+    await expect.poll(scrolled).toBeLessThan(cut);
+  });
+
   await test.step('` goes round from the timeline, the last middle view, to the overview, the first', async () => {
     await page.keyboard.press('`');
     await focusedOn(page, 'overview.view');

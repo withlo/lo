@@ -160,12 +160,14 @@ export function ReferencesPanel({ tab }: { tab: PullTab }): ReactNode {
   const currentAnswer = current === undefined ? undefined : answers[current];
   const currentKey =
     current !== undefined && currentAnswer ? answerKey(currentAnswer, current) : undefined;
-  // The reference the keyboard is on stays in view as the keyboard moves it.
+  // The reference the keyboard is on stays in view as a key moves it. One clicked stays where it is.
   const box = useRef<HTMLDivElement>(null);
+  const found = list?.found;
+  const moves = list?.moves;
   useEffect(() => {
     const row = box.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
     if (row) reveal(row);
-  }, [focusedKey]);
+  }, [found, moves]);
   const first = answers[0];
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-lo-references={tab.id}>
