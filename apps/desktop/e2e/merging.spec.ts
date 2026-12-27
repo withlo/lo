@@ -1,12 +1,12 @@
 // Merging a pull request: Lo, started on the replay server as rozed-bot, on generation 5 of
 // `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as `app_merge_write` recorded from
-// the app with writes. `⏎` in the merge panel opens the confirmation in its place, saying who
-// merges, how, into what and which revision; a held `⏎` confirms nothing, and a fresh one merges
+// the app with writes. `⌘⏎` in the merge panel opens the confirmation in its place, saying who
+// merges, how, into what and which revision; a held `⌘⏎` confirms nothing, and a fresh one merges
 // with the method shown and the squash commit's title as typed. Once GitHub merged it, the dialog
 // says so, with "Done". A head that moved just before the press is merged by nobody: GitHub fails
 // it, and the dialog says so and offers the newer revision (`app_merge_write_moved`). With GitHub's
 // answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never sends the merge
-// again. Into `e4/queued`, `⏎` adds it to the merge queue, and the header says where it is there
+// again. Into `e4/queued`, `⌘⏎` adds it to the merge queue, and the header says where it is there
 // (`app_merge_enqueue_listed`).
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -111,9 +111,8 @@ async function done(page: Page, line: string): Promise<void> {
     timeout: MERGING,
   });
   await expect(said(page, line)).toHaveCount(1);
-  const finish = dialog(page).getByRole('button', { name: /^Done/ });
-  await expect(finish).toBeFocused();
-  await page.keyboard.press('Enter');
+  await expect(dialog(page).getByRole('button', { name: /^Done/ })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog(page)).toBeHidden();
 }
 
@@ -144,7 +143,7 @@ async function facts(page: Page): Promise<Record<string, string>> {
   );
 }
 
-test('`⏎` confirms a squash with the title typed, never on a held key, and the dialog says it merged', async ({
+test('`⌘⏎` confirms a squash with the title typed, never on a held key, and the dialog says it merged', async ({
   page,
 }) => {
   const { number } = pulls.squash;
@@ -154,13 +153,15 @@ test('`⏎` confirms a squash with the title typed, never on a held key, and the
   await page.keyboard.type('Squash two commits, from Lo');
   await page.keyboard.press('Escape');
 
-  // Held down, `⏎` opens the confirmation, and its repeats confirm nothing.
+  // Held down, `⌘⏎` opens the confirmation, and its repeats confirm nothing.
+  await page.keyboard.down('ControlOrMeta');
   await page.keyboard.down('Enter');
   await asks(page, `Merge #${number}`);
   await expect(panel(page)).toBeHidden();
   await page.keyboard.down('Enter');
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
+  await page.keyboard.up('ControlOrMeta');
   expect(await facts(page)).toMatchObject({
     As: expect.stringContaining('rozed-bot'),
     Method: 'Squash',
@@ -169,7 +170,7 @@ test('`⏎` confirms a squash with the title typed, never on a held key, and the
   });
   await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
 
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await done(page, `Merged #${number}`);
 });
 
@@ -180,12 +181,12 @@ test('a rebase goes with the method the panel shows', async ({ page }) => {
   const { number } = pulls.rebase;
   await panelOf(page, number);
   await roundTo(page, 'Rebase');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await asks(page, `Merge #${number}`);
   expect(await facts(page)).toMatchObject({ Method: 'Rebase', Into: 'merge/5/base' });
   // The button names the pull request whatever the method.
   await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await done(page, `Merged #${number}`);
 });
 
@@ -198,9 +199,9 @@ test.describe('with its head moved just before the press', () => {
   }) => {
     const { number } = pulls.moved;
     await panelOf(page, number);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Merge #${number}`);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText(`Couldn’t merge #${number}`);
     await expect(dialog(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
@@ -223,9 +224,9 @@ test.describe('with GitHub’s answer to the merge lost', () => {
   }) => {
     const { number } = pulls.moved;
     await panelOf(page, number);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Merge #${number}`);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText('Merge not confirmed');
     await expect(alert).toContainText(`#${number} is still open.`);
@@ -248,15 +249,15 @@ test.describe('with GitHub’s answer to the merge lost', () => {
 test.describe('into a branch with a merge queue', () => {
   test.use({ cassette: 'app_merge_enqueue_listed' });
 
-  test('`⏎` then `⏎` adds it to the queue, whose settings choose the method', async ({ page }) => {
+  test('`⌘⏎` twice adds it to the queue, whose settings choose the method', async ({ page }) => {
     const { number } = pulls.queuedSlow1;
     await panelOf(page, number, 'Ready for merge queue');
     await expect(panel(page)).toContainText('0 ahead');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Add #${number} to merge queue`);
     await expect(dialog(page)).toContainText('set by the merge queue');
     expect(await facts(page)).toMatchObject({ Into: 'e4/queued' });
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await done(page, `Added #${number} to merge queue`);
     // Where it is, as the queue read once it's there says, with GitHub's estimate.
     await expect(status(page)).toContainText('Queued, 1st', { timeout: MERGING });

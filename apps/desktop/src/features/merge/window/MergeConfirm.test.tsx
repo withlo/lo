@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // The merge's dialog, with main answered by a stand-in bridge: the confirmation states who merges,
 // how, into what and which revision, under one title and over one body from the check until it's
-// done, and only its foot and the line above it change. Only a fresh `⏎` once it shows confirms,
-// never a held one, the press that opened it or one a field took; its main button is busy while Lo
-// checks and while the merge runs, and "Cancel" turns to "Close" once it's sent. Once it merged the
+// done, and only its foot and the line above it change. A press made while it's checked waits for
+// the plan, and goes if it's what the dialog showed; its main button is busy while Lo checks and
+// while the merge runs, and "Cancel" turns to "Close" once it's sent. Once it merged the
 // dialog stays, saying so beside the mark's kiss, with "Done", and a toast says it only when the
 // dialog was closed before then. A refusal is a problem above the foot, which offers the newer
 // push, to check again or to try again; and `Esc` before confirming forgets the plan. Auto-merge's
@@ -193,9 +193,13 @@ function doneSaid(): string | undefined {
   return line?.textContent ?? undefined;
 }
 
-/** A key-down of `⏎`, made now, so stamped now. */
-function enter(init: KeyboardEventInit = {}): KeyboardEvent {
-  return new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+/** `⌘⏎` in the dialog. */
+function send(): void {
+  act(() => {
+    dialog()!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
+  });
 }
 
 function confirms(): number {
@@ -250,6 +254,38 @@ it('states the merge under one title from the check on, with only its button wai
   expect(foot()).toEqual(['Cancel', 'Merge #138']);
 });
 
+it('takes a press made while it’s checked, unless the plan says more than the dialog did', async () => {
+  const plan = planOf();
+  const { id, number, login, kind, method, base, head, title: commit, message } = plan;
+  const checking: MergeDialog = {
+    kind: 'planning',
+    id,
+    number,
+    label: 'Merge #138',
+    title: 'Merge #138',
+    ask: { id, asked: 'merge', method, title: commit, message },
+    sketch: { id, number, login, kind, method, base, head, title: commit, stack: false },
+  };
+  draw(<MergeConfirm />);
+  act(() => merging.setState({ dialog: checking }));
+  await until(() => dialog() !== null);
+  for (const [now, sent] of [
+    [planOf({ head: 'b'.repeat(40) }), 0],
+    [planOf({ base: 'release' }), 0],
+    [planOf({ named: namedOf() }), 0],
+    [plan, 1],
+  ] as const) {
+    const planned: MergeDialog = { kind: 'confirm', plan: now, note: undefined, sending: false };
+    act(() => merging.setState({ dialog: checking }));
+    await later();
+    send();
+    expect(working()).toBe('Merging…');
+    act(() => merging.setState({ dialog: planned }));
+    await later();
+    expect(confirms()).toBe(sent);
+  }
+});
+
 it('states who merges, how, into what and which revision, and nothing of what it won’t do', async () => {
   draw(<MergeConfirm />);
   act(() =>
@@ -284,34 +320,17 @@ it('states who merges, how, into what and which revision, and nothing of what it
   expect(foot()).toEqual(['Cancel', 'Add to merge queue']);
 });
 
-it('confirms only on a fresh `⏎` once it shows, then follows the merge with its button at work', async () => {
+it('confirms on `⌘⏎`, then follows the merge with its button at work', async () => {
   const plan = planOf();
   draw(<MergeConfirm />);
-  // The press that opened it went down before it showed.
-  const opening = enter();
-  await later();
   act(() =>
     merging.setState({ dialog: { kind: 'confirm', plan, note: undefined, sending: false } }),
   );
   await until(() => dialog() !== null);
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(opening);
-  });
-  // Held, it repeats; a field inside may take a press for itself.
-  act(() => {
-    dialog()!.dispatchEvent(enter({ repeat: true }));
-  });
-  const taken = enter();
-  taken.preventDefault();
-  act(() => {
-    dialog()!.dispatchEvent(taken);
-  });
-  expect(confirms()).toBe(0);
-
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
+  send();
+  // It says so at the press.
+  expect(working()).toBe('Merging…');
   await until(() => merging.getState().dialog?.kind === 'sent');
   expect(confirms()).toBe(1);
   expect(bridge.calls.find(([channel]) => channel === 'merge.confirm')?.[1]).toEqual({
@@ -333,14 +352,12 @@ it('confirms only on a fresh `⏎` once it shows, then follows the merge with it
   expect(working()).toBe('Merging…');
   expect(facts()).toEqual(confirmed);
   expect(dialog()?.querySelector('[role="status"]')).toBeNull();
-  // Nothing more is confirmed, however often `⏎` is pressed.
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
+  // Nothing more is confirmed, however often it's pressed.
+  send();
   expect(confirms()).toBe(1);
 });
 
-it('keeps what was confirmed once it’s done, with Done as the one button, which `⏎` presses', async () => {
+it('keeps what was confirmed once it’s done, with Done as the one button', async () => {
   const plan = planOf();
   draw(<MergeConfirm />);
   act(() => merging.setState({ dialog: sentOf(plan) }));
@@ -348,11 +365,8 @@ it('keeps what was confirmed once it’s done, with Done as the one button, whic
   act(() => heardJob(jobOf(plan, { kind: 'merged' })));
   expect(foot()).toEqual(['Done']);
   expect([...dialog()!.querySelectorAll('dd')].map((each) => each.textContent)).toContain('Squash');
-  await until(() => document.activeElement === primary());
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
+  send();
   expect(merging.getState().dialog).toBeUndefined();
 });
 
@@ -473,7 +487,7 @@ it('offers the newer push a refusal names, or one Lo read since a refusal that n
   });
 });
 
-it('is busy checking once confirmed, and `Esc` then cancels it in main', async () => {
+it('can still be cancelled with `Esc` once confirmed, until main sends it', async () => {
   const plan = planOf();
   let answer: ((confirmed: unknown) => void) | undefined;
   confirming = () => new Promise((resolve) => (answer = resolve));
@@ -483,12 +497,10 @@ it('is busy checking once confirmed, and `Esc` then cancels it in main', async (
   );
   await until(() => dialog() !== null);
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
-  await until(() => working() === 'Checking…');
-  // Main checks it again before anything is sent, so it can still be cancelled.
-  expect(foot()).toEqual(['Cancel', 'Checking…']);
+  send();
+  // Main checks it again before anything is sent.
+  expect(foot()).toEqual(['Cancel', 'Merging…']);
+  expect(footButtons()[0]?.hasAttribute('aria-disabled')).toBe(false);
 
   act(() => {
     dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -543,9 +555,7 @@ it('offers to check again when Lo can’t tell how the last merge went, busy whi
   expect(problem()?.title).toBe('Merge not confirmed');
   expect(foot()).toEqual(['Close', 'Check again']);
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
+  send();
   // It only looks: nothing is sent again, and it stays until the look has settled.
   expect(working()).toBe('Checking…');
   await later();
@@ -652,18 +662,14 @@ it('merges past the rules only with the number typed, which it asks for afresh w
   expect(button.getAttribute('aria-disabled')).toBe('true');
   await later();
 
-  // Not typed, or typed wrong, neither `⏎` nor the button confirms.
-  act(() => {
-    box.dispatchEvent(enter());
-  });
+  // Not typed, or typed wrong, neither `⌘⏎` nor the button confirms.
+  send();
   act(() => typeNumber('13'));
-  act(() => {
-    field().dispatchEvent(enter());
-  });
+  send();
   act(() => button.click());
   expect(confirms()).toBe(0);
 
-  // Typed, `⏎` in the field confirms once, with the number.
+  // Typed, it confirms once, with the number.
   const again = planOf({
     kind: 'override',
     key: '00000000-0000-4000-8000-000000000002',
@@ -672,9 +678,7 @@ it('merges past the rules only with the number typed, which it asks for afresh w
   confirming = () => ({ kind: 'again', plan: again, why: 'Someone approved #138.' });
   act(() => typeNumber('138'));
   expect(field().value).toBe('138');
-  act(() => {
-    field().dispatchEvent(enter());
-  });
+  send();
   await until(() => {
     const now = merging.getState().dialog;
     return now?.kind === 'confirm' && now.plan.key === again.key;
@@ -865,9 +869,7 @@ it('says GitHub stopped a stack’s merge as a problem in its words, and tries i
 
   // Tried again, it's planned afresh as it was asked, under the same title.
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(enter());
-  });
+  send();
   expect(merging.getState().dialog?.kind).toBe('planning');
   expect(title()).toBe('Merge 3 layers');
   expect(working()).toBe('Checking…');

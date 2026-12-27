@@ -77,18 +77,13 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 
-/** Presses `⏎` on `target`, as a first press or as a held key's repeat. */
-function enter(target: Element, repeat: boolean): KeyboardEvent {
-  const event = new KeyboardEvent('keydown', {
-    key: 'Enter',
-    repeat,
-    bubbles: true,
-    cancelable: true,
-  });
+/** Presses `⌘⏎` in the dialog. */
+function send(): void {
   act(() => {
-    target.dispatchEvent(event);
+    dialog()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
   });
-  return event;
 }
 
 /** Clicks `target`, as the `count`th click of a run of them. */
@@ -156,7 +151,7 @@ function showing(view: ConversionView): void {
   );
 }
 
-it('confirms a plan only on a first press of ⏎, never on a held one', async () => {
+it('says what a plan changes, and converts on `⌘⏎`', async () => {
   answers = { 'stacks.convert': () => ({ ...failed(false), phase: 'running', problem: null }) };
   render();
   act(() =>
@@ -177,13 +172,8 @@ it('confirms a plan only on a first press of ⏎, never on a held one', async ()
   expect(text).toContain('Move #84 onto stack/b.');
   expect(text).toContain('Create the GitHub stack from #82, #83 and #84.');
   expect(text).toContain('On GitHub, each moved pull request’s diff shows only its own commits.');
-  // A repeat is stopped before the button, so it can't press it, nor can the dialog for it.
-  expect(enter(button('Convert to GitHub stack'), true).defaultPrevented).toBe(true);
-  expect(enter(dialog()?.querySelector('p') ?? document.body, true).defaultPrevented).toBe(true);
-  await settle();
   expect(asked()).toEqual([]);
-  // A first press is the reader's: `⏎` off the buttons presses the main one.
-  expect(enter(dialog()?.querySelector('p') ?? document.body, false).defaultPrevented).toBe(true);
+  send();
   await settle();
   expect(bridge.calls.filter(([channel]) => channel === 'stacks.convert')).toEqual([
     ['stacks.convert', { key: KEY }],
@@ -193,7 +183,7 @@ it('confirms a plan only on a first press of ⏎, never on a held one', async ()
   expect(dialog()?.textContent).toContain('Convert to GitHub stack?');
 });
 
-it('never confirms the plan "Try again" brought up with the same press or a double click', async () => {
+it('never confirms the plan "Try again" brought up with a double click', async () => {
   answers = {
     'stacks.plan': () => plan(AGAIN),
     'stacks.stop': () => undefined,
@@ -205,8 +195,6 @@ it('never confirms the plan "Try again" brought up with the same press or a doub
   click(button('Try again'), 1);
   await vi.waitFor(() => expect(dialog()?.textContent).toContain('Convert to GitHub stack'));
   click(button('Convert to GitHub stack'), 2);
-  // `⏎` held from before the plan came up repeats on it.
-  enter(button('Convert to GitHub stack'), true);
   await settle();
   expect(asked()).toEqual(['stacks.stop', 'stacks.plan']);
   click(button('Convert to GitHub stack'), 1);
@@ -261,7 +249,7 @@ it('asks main to undo the changes once, however many presses', async () => {
   showing(failed(true));
   click(button('Undo changes'));
   click(button('Undo changes'));
-  enter(dialog()?.querySelector('h2') ?? document.body, false);
+  send();
   await settle();
   expect(bridge.calls).toEqual([['stacks.putBack', { key: KEY }]]);
   expect(button('Undo changes').getAttribute('aria-busy')).toBe('true');

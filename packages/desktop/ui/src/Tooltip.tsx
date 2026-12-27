@@ -62,9 +62,9 @@ export interface TooltipProps {
 
 /**
  * A control's name and its key, shown after the pointer rests on it or a key, as `Tab`, moves focus
- * to it. Focus Lo puts on a control, as on a dialog's main button as that opens, or back on what
- * opened a menu that closes, shows none, which nobody asked for. It never takes the pointer, so it
- * can't sit between it and what it names, or cover what's beside that from a click.
+ * to it. Focus Lo puts on a control, as back on what opened a menu that closes, shows none, which
+ * nobody asked for. It never takes the pointer, so it can't sit between it and what it names, or
+ * cover what's beside that from a click.
  *
  * It names the control and nothing more: it never carries an error, a state, or anything that's
  * the only place to learn something. The one exception is a dimmed control, whose tooltip is the

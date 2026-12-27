@@ -1879,7 +1879,7 @@ test('adds terms to a repo with no glossary: the text selected, by D and its men
     await page.keyboard.press('d');
     const dialog = page.getByRole('dialog', { name: 'Delete token bucket?' });
     await expect(dialog).toContainText('It won’t join the glossary when #80 merges.');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     await expect(row('token bucket')).toHaveCount(0);
     await expect(row('Bucket').locator('.lo-term-row__term')).toBeFocused();

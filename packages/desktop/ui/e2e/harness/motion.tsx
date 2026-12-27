@@ -270,7 +270,6 @@ function Scene() {
         state={step}
         action={{ label: 'Sign in', working: 'Signing in', onRun: () => setStep('failed') }}
         problem={{ title: 'GitHub didn’t answer.', details: 'POST /login/device/code 502' }}
-        leaveKeys={['Esc']}
       >
         <div className="flex items-center gap-8">
           <p className="m-0 flex-1">GitHub opens in your browser, where you enter a code.</p>

@@ -6,9 +6,8 @@
 // GitHub's own words behind Details; when GitHub's answer was lost it reads "Check again", which
 // only looks. The foot is the shared dialog foot: Cancel stops the change until it's sent; once it's
 // sent nothing leaves it until GitHub answers; Close leaves after a failure. The dialog closes once
-// the change went, and a toast says so. `⏎` presses the main button and `Esc` leaves. A held
-// key presses nothing, and nor does the press that opened it: only a fresh press of `⏎` once what
-// it would press shows.
+// the change went, and a toast says so. A press made while main checks the change waits for the
+// check, and goes if the entry, its place and what leaves with it are as they were shown.
 
 import {
   Branch,
@@ -19,11 +18,9 @@ import {
   type DialogState,
   type FactItem,
 } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { loginImage } from '../../../window/images.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { ActPlan } from '../contract.ts';
@@ -45,17 +42,6 @@ import {
   type Sketch,
 } from './acting.ts';
 
-/** A key written in Lo's notation, such as `enter`, as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
-
 /** What the main button says while the change is checked, before it's sent. */
 const CHECKING = 'Checking…';
 
@@ -64,7 +50,7 @@ interface Shown {
   /** The line above the foot: what changed, why the question no longer stands, or what failed. */
   readonly line: ReactNode;
   /**
-   * Its main button, `⏎`, if it has one now: busy while what it was pressed for runs, saying
+   * Its main button, if it has one now: busy while what it was pressed for runs, saying
    * `working`, and that's all that says so.
    */
   readonly primary:
@@ -81,8 +67,6 @@ interface Shown {
    * known to have, or the question no longer stands, when Close leaves.
    */
   readonly state: DialogState;
-  /** What focus follows: the main button moves to it when this changes. */
-  readonly step: string;
 }
 
 /** What the change names, as facts: who, in which queue, and which entry, where it stands. */
@@ -113,18 +97,20 @@ function planOf(dialog: QueueDialog): ActPlan | undefined {
   return step.kind === 'planning' ? step.again : step.plan;
 }
 
+/** What else the change does, a line each: what leaves with the entry, once main has planned it. */
+function effects(dialog: QueueDialog): string[] {
+  return effectsOf({ kind: dialog.sketch.kind, above: planOf(dialog)?.above ?? [] });
+}
+
 /**
  * What the change will do: the same from the check to the end, so nothing in it moves as its
  * button is pressed. What leaves with an entry shows once main has planned it.
  */
 function bodyOf(dialog: QueueDialog): ReactNode {
-  const { sketch } = dialog;
-  const plan = planOf(dialog);
-  const effects = effectsOf({ kind: sketch.kind, above: plan?.above ?? [] });
   return (
     <>
-      <Facts items={factsOf(plan ?? sketch)} />
-      {effects.map((line) => (
+      <Facts items={factsOf(planOf(dialog) ?? dialog.sketch)} />
+      {effects(dialog).map((line) => (
         <p key={line} className="m-0 text-fg text-small">
           {withoutBidi(line)}
         </p>
@@ -159,40 +145,34 @@ function shownOf(dialog: QueueDialog): Shown {
   switch (step.kind) {
     case 'planning':
       return {
-        step: 'planning',
         state: 'ask',
-        // There from the start, so focus is on it, not on Cancel, when the plan comes.
         primary: { label, run: () => undefined, busy: true, working: CHECKING },
         line: step.note !== undefined && <Line>{step.note}</Line>,
       };
     case 'ask':
       return {
-        step: `ask ${step.plan.key}`,
         state: 'ask',
         primary: { label, run: confirmAct, busy: false, working: CHECKING },
         line: step.note !== undefined && <Line>{step.note}</Line>,
       };
     case 'checking':
       return {
-        step: `ask ${step.plan.key}`,
         // Main checks it again before it's sent: Cancel still stops it.
         state: 'ask',
-        primary: { label, run: () => undefined, busy: true, working: CHECKING },
+        primary: { label, run: () => undefined, busy: true, working: workingWord(sketch.kind) },
         line: undefined,
       };
     case 'sent':
       return {
-        step: `ask ${step.plan.key}`,
         state: 'working',
         primary: { label, run: () => undefined, busy: true, working: workingWord(sketch.kind) },
         line: undefined,
       };
     case 'gone':
-      return { step: 'gone', state: 'failed', primary: undefined, line: <Line>{step.why}</Line> };
+      return { state: 'failed', primary: undefined, line: <Line>{step.why}</Line> };
     case 'failed': {
       const again = nextLabel(step.failure.next);
       return {
-        step: `failed ${step.failure.title}`,
         state: 'failed',
         primary: again === undefined ? undefined : { label: again, run: tryAgain, busy: false },
         line: <FailureLine failure={step.failure} />,
@@ -200,7 +180,6 @@ function shownOf(dialog: QueueDialog): Shown {
     }
     case 'unknown':
       return {
-        step: 'unknown',
         state: 'failed',
         primary: { label: 'Check again', run: checkAgain, busy: step.looking, working: CHECKING },
         line: <FailureLine failure={step.failure} />,
@@ -211,59 +190,26 @@ function shownOf(dialog: QueueDialog): Shown {
   }
 }
 
-/** What takes `⏎` for itself: a button, a link or a field. */
-const CONTROLS = 'button, a[href], input, textarea, select, [role="button"]';
-
-/** When a key that has just gone down would have gone down, on the clock events are stamped by. */
-function stampNow(): number {
-  return new Event('lo-now').timeStamp;
+/**
+ * What a press sends, as the dialog says it, while it asks: as which account, in which queue, to
+ * which entry, at which place, what else it does, and what changed since it was last asked.
+ */
+function asksOf(dialog: QueueDialog): string | undefined {
+  const { sketch, step } = dialog;
+  if (step.kind !== 'planning' && step.kind !== 'ask') return undefined;
+  const plan = planOf(dialog);
+  const { login, branch, number, position } = plan ?? sketch;
+  return JSON.stringify([login, branch, number, position, effects(dialog), step.note]);
 }
 
 /** The dialog, open while the queue's store says. */
 export function QueueConfirm() {
   const dialog = useStore(acting, (state) => state.dialog);
-  const button = useRef<HTMLButtonElement>(null);
-  /** When what the dialog shows now came up: a press before then isn't one for it. */
-  const shownAt = useRef(Number.POSITIVE_INFINITY);
   const shown = dialog && shownOf(dialog);
-  const step = shown?.step;
-  const open = dialog !== undefined;
-  // A held key repeats, and focus follows each main button as it comes up, so a held `⏎` would
-  // press the next one too. While the dialog is open, only a key's first press acts.
-  useEffect(() => {
-    if (!open) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (!event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [open]);
-  // The main button takes focus as the dialog moves on, so `⏎` does what it says. Two frames: the
-  // button that had it may have just gone, and the dialog takes focus back for itself first.
-  useEffect(() => {
-    shownAt.current = stampNow();
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => button.current?.focus());
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [step]);
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Enter' || event.defaultPrevented) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    // Another control with focus, such as Cancel or Details, takes its own press.
-    const target = event.target instanceof Element ? event.target.closest(CONTROLS) : null;
-    if (target !== null && target !== button.current) return;
-    event.preventDefault();
-    // Only a fresh press, once what it would press is on screen.
-    if (event.repeat || event.timeStamp < shownAt.current) return;
-    if (shown?.primary && !shown.primary.busy) shown.primary.run();
-  };
   const working = dialog === undefined ? CHECKING : workingWord(dialog.sketch.kind);
   return (
     <Dialog
-      open={open}
+      open={dialog !== undefined}
       onOpenChange={(next) => {
         if (!next) leaveAct();
       }}
@@ -276,20 +222,18 @@ export function QueueConfirm() {
           working: shown.primary?.working,
           onRun: () => shown.primary?.run(),
           busy: shown.primary?.busy === true,
+          // An entry removed loses its place for good.
+          tone: dialog.sketch.kind === 'remove' ? 'danger' : 'primary',
+          asks: asksOf(dialog),
+          pressed: working,
           // After a failure, what it does then, if anything: else Close alone.
           again: shown.state === 'failed' ? (shown.primary?.label ?? null) : undefined,
           // GitHub's answer was lost: Lo can't tell whether it went.
-          unconfirmed: shown.step === 'unknown',
-          keys: labels('enter'),
-          shortcut: shortcut('enter'),
+          unconfirmed: dialog.step.kind === 'unknown',
           // As wide while it works as at rest.
           widest: working.length > CHECKING.length ? working : CHECKING,
         }
       }
-      leaveKeys={labels('esc')}
-      mainRef={button}
-      initialFocus={button}
-      onKeyDown={onKeyDown}
       container={document.getElementById('root')}
       testId="queue-confirm"
     >

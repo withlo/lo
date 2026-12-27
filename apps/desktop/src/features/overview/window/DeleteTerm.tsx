@@ -1,18 +1,16 @@
 // Delete term, in the tab feature's `tab.dialogs` slot: "Delete bucket?", what deleting it does, for
-// one of the glossary's or one that waits for a pull request, and "Delete term" (`⏎`), which says
-// "Deleting…" while main writes it, when nothing leaves it, and which a held or repeated key never
-// presses; deleted, the dialog closes and focus goes back to the glossary's list, or to a row beside where the overview's row was. A term changed
+// one of the glossary's or one that waits for a pull request, and "Delete term", which says
+// "Deleting…" while main writes it, when nothing leaves it; deleted, the dialog closes and focus goes
+// back to the glossary's list, or to a row beside where the overview's row was. A term changed
 // since it opened comes back over the words, who changed it and theirs as it reads, which "Delete
 // term" then deletes. A failure says why, with "Try again"; an answer lost, "Check again", which
 // only looks.
 
 import { Callout, Dialog, Ticks, type DialogAction, type ProblemProps } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import { DefinitionPreview } from '@lo/ui/overview';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { withoutBidi } from '../../tab/window/shared.ts';
 import { Changed } from './EditTerm.tsx';
 import { drawnIn } from './follow.ts';
@@ -29,17 +27,6 @@ import {
   type DeleteConflict,
   type DeleteOpen,
 } from './remove.ts';
-
-/** A key written in Lo's notation as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
 
 /** What the failure over the buttons says. */
 function problemOf(open: DeleteOpen): Omit<ProblemProps, 'layout' | 'action'> | undefined {
@@ -92,18 +79,6 @@ export function DeleteTermDialog(): ReactNode {
     const row = rowIn(tab, key);
     landing.current = row && fromRow(row, key);
   }, [tab, key]);
-  const isOpen = open !== undefined;
-  // A held `⏎`, or the key that opened it, repeats: only a key's first press acts while it's open.
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (!event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [isOpen]);
   const now = useNow(open?.conflict !== undefined, 30_000);
   const unconfirmed = open?.step.kind === 'unconfirmed';
   const action: DialogAction | undefined = open && {
@@ -111,8 +86,6 @@ export function DeleteTermDialog(): ReactNode {
     working: 'Deleting…',
     tone: 'danger',
     onRun: () => void (unconfirmed ? checkDelete() : confirmDelete()),
-    keys: labels('enter'),
-    shortcut: shortcut('enter'),
     again: unconfirmed ? 'Check again' : undefined,
     unconfirmed,
     busy: open.step.kind === 'unconfirmed' && open.step.checking,
@@ -121,7 +94,7 @@ export function DeleteTermDialog(): ReactNode {
   const term = open ? withoutBidi(open.term) : '';
   return (
     <Dialog
-      open={isOpen}
+      open={open !== undefined}
       onOpenChange={(next) => {
         if (!next) closeDelete();
       }}
@@ -130,7 +103,6 @@ export function DeleteTermDialog(): ReactNode {
       state={open && deleteStateOf(open.step)}
       action={action}
       problem={open && problemOf(open)}
-      leaveKeys={labels('esc')}
       container={document.getElementById('root')}
       landing={() => landing.current?.() ?? []}
       testId="delete-term"

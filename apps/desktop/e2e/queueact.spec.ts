@@ -3,7 +3,7 @@
 // writes while two of them were in `e4/queued`'s queue (`app_queue_act`), served with GitHub's
 // answer to the overview ref read again added, as Lo reads it again when its window comes to the
 // front (`app_queue_act_polled`). `J` on the second moves it to the front and `x` on the first
-// removes it, each once its dialog says what it does and `⏎` confirms it; the first, at the front,
+// removes it, each once its dialog says what it does and `⌘⏎` confirms it; the first, at the front,
 // has nowhere to move.
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,7 +159,7 @@ test('`J` moves a pull request to the front of the queue, and `x` takes one out,
   await expect(dialog(page)).toContainText(
     'Checks start again for it and the pull requests tested with it.',
   );
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(said(page, `Moved #${pulls.queuedSlow2.number} to 2nd`)).toBeVisible();
   await expect(dialog(page)).toBeHidden();
   await expect.poll(() => rowKeys(page), { timeout: 30_000 }).toEqual([second, first]);
@@ -170,7 +170,7 @@ test('`J` moves a pull request to the front of the queue, and `x` takes one out,
   const remove = dialog(page).getByRole('button', { name: /Remove from merge queue/ });
   await expect(remove).not.toHaveAttribute('aria-disabled', 'true');
   await expect(dialog(page)).toContainText('2nd');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(said(page, `Removed #${pulls.queuedSlow1.number} from merge queue`)).toBeVisible();
   await expect(dialog(page)).toBeHidden();
   await expect(queue(page).locator(`[data-key="${first}"]`)).toBeHidden();

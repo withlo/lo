@@ -556,9 +556,10 @@ describe('CopyButton', () => {
 
 const popup = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
 
+/** The dialog's button that says `name`, before its key. */
 const named = (name: string) =>
   [...popup().querySelectorAll('button')].find(
-    (button) => (says(button) ?? button.textContent) === name,
+    (button) => (says(button) ?? button.textContent).replace(/(?:⌘⏎|Esc)$/, '') === name,
   );
 
 describe('a dialog that does something', () => {
@@ -587,21 +588,19 @@ describe('a dialog that does something', () => {
     const host = render(dialog('ask'));
     await settle();
     expect(named('Cancel')).toBeDefined();
-    // The main button has focus as it opens.
-    expect(document.activeElement).toBe(named('Merge #264'));
+    // The dialog itself has focus as it opens, so plain `⏎` presses nothing.
+    expect(document.activeElement).toBe(popup());
     click(named('Merge #264')!);
     expect(run).toHaveBeenCalledTimes(1);
 
     rerender(host, dialog('working'));
     const merging = named('Merging')!;
     expect(merging.getAttribute('aria-busy')).toBe('true');
-    // Cancel is dimmed, and says why to a screen reader and in its tooltip. It's the button it
-    // was, and so is the main one, which keeps focus.
+    // Cancel is dimmed, and says why to a screen reader and in its tooltip.
     const cancel = named('Cancel');
     expect(cancel?.getAttribute('aria-disabled')).toBe('true');
     expect(cancel?.getAttribute('aria-description')).toBe('Wait for GitHub to answer');
     expect(cancel?.tabIndex).toBe(-1);
-    expect(document.activeElement).toBe(merging);
     click(merging);
     expect(run).toHaveBeenCalledTimes(1);
 
@@ -614,11 +613,11 @@ describe('a dialog that does something', () => {
     expect(named('Cancel')).toBeUndefined();
 
     rerender(host, dialog('done'));
-    expect(buttons(popup())).toEqual(['Done']);
+    expect(buttons(popup())).toEqual(['Done⌘⏎']);
     expect(await missingRules(document.body)).toEqual([]);
   });
 
-  it('keeps focus on a main button that can’t run yet, which says why, until it can', async () => {
+  it('dims a main button that can’t run yet, which says why, until it can', async () => {
     const waiting = (disabled?: string, state: DialogState = 'ask') => (
       <Dialog
         open
@@ -631,19 +630,19 @@ describe('a dialog that does something', () => {
     const host = render(waiting('Getting code'));
     await settle();
     const main = named('Open GitHub')!;
-    expect(document.activeElement).toBe(main);
+    act(() => main.focus());
     expect(main.getAttribute('aria-disabled')).toBe('true');
     expect(main.getAttribute('aria-description')).toBe('Getting code');
     click(main);
     expect(run).not.toHaveBeenCalled();
     rerender(host, waiting());
-    // The same button, still with focus, so `⏎` runs it now.
+    // The same button, still with the focus the reader gave it.
     expect(named('Open GitHub')).toBe(main);
     expect(document.activeElement).toBe(main);
     expect(main.hasAttribute('aria-disabled')).toBe(false);
     click(main);
     expect(run).toHaveBeenCalledTimes(1);
-    // Done is that button too, so `⏎` closes the dialog.
+    // Done is that button too.
     rerender(host, waiting(undefined, 'done'));
     expect(named('Done')).toBe(main);
     expect(document.activeElement).toBe(main);
@@ -686,7 +685,7 @@ describe('a dialog that does something', () => {
     </Dialog>
   );
 
-  it('gives focus to its main button when the control that had it goes out of sight', async () => {
+  it('takes focus itself when the control that had it goes out of sight', async () => {
     // jsdom draws nothing and has no `checkVisibility`: what's out of sight is what's in an
     // invisible box.
     Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
@@ -705,7 +704,7 @@ describe('a dialog that does something', () => {
     });
     expect(document.activeElement?.textContent).toBe('Copy');
     rerender(host, copying('working'));
-    expect(document.activeElement).toBe(named('Waiting'));
+    expect(document.activeElement).toBe(popup());
   });
 
   const ending = (state: DialogState, again: string | null = null, unconfirmed = false) => (
@@ -714,31 +713,31 @@ describe('a dialog that does something', () => {
       onOpenChange={() => {}}
       title="Merge #264"
       state={state}
-      action={{ label: 'Merge #264', onRun: run, again, unconfirmed, shortcut: 'Meta+Enter' }}
+      action={{ label: 'Merge #264', onRun: run, again, unconfirmed }}
       problem={{ title: 'Can’t merge #264' }}
     />
   );
 
-  it('gives focus to the button that leaves when the main one goes, with nothing to do again', async () => {
+  it('takes focus itself when the main button had it and goes, with nothing to do again', async () => {
     const host = render(ending('ask'));
     await settle();
     const main = named('Merge #264')!;
-    expect(document.activeElement).toBe(main);
+    act(() => main.focus());
     // Its key, said to a screen reader in place of the key caps.
     expect(main.getAttribute('aria-keyshortcuts')).toBe('Meta+Enter');
     rerender(host, ending('failed'));
     expect(named('Merge #264')).toBeUndefined();
-    expect(document.activeElement).toBe(named('Close'));
+    expect(document.activeElement).toBe(popup());
   });
 
-  it('gives focus to the button that leaves when the main one goes in a failure that stays one', async () => {
+  it('takes focus itself when the main button goes in a failure that stays one', async () => {
     const host = render(ending('failed', 'Check again'));
     await settle();
-    expect(document.activeElement).toBe(named('Check again'));
+    act(() => named('Check again')!.focus());
     // Still failed, with nothing to do again now.
     rerender(host, ending('failed'));
     expect(named('Check again')).toBeUndefined();
-    expect(document.activeElement).toBe(named('Close'));
+    expect(document.activeElement).toBe(popup());
   });
 
   it('says what went wrong in amber while it can’t tell whether what it sent went, and in red once it failed', async () => {

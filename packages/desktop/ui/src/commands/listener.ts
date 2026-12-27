@@ -51,11 +51,11 @@ export interface ListenOptions {
   /** Where that report goes: `console.error` unless given. */
   readonly report?: ((message: string) => void) | undefined;
   /**
-   * Gives focus to the view in front, or to a popup that's open over it, for a key pressed in no
-   * view's scope: on one of the window's own controls, or on nothing. For `Esc`, which goes back to
-   * the view by a command, only to a popup, to close it.
+   * Gives focus to a popup that's open over the view in front, or, unless it's asked for a `popup`
+   * alone, to that view, for a key pressed in no view's scope: on one of the window's own controls,
+   * or on nothing.
    */
-  readonly front?: ((escape: boolean) => void) | undefined;
+  readonly front?: ((popup: boolean) => void) | undefined;
 }
 
 /** The keys a control does something with itself: a press of it. */
@@ -92,10 +92,13 @@ function forTheFront(element: Element | null, event: KeyboardEvent): boolean {
   return chord || !STEPS.has(event.key) || element?.matches(SEGMENT) !== true;
 }
 
-/** `event`, a key's press, to send to another element: the same key, held or not, as it was read. */
+/**
+ * `event`, a key's press, to send to another element: the same key, held or not, as it was read, and
+ * pressed when it was, for what counts a press only for what was on screen then.
+ */
 function again(win: Win, event: KeyboardEvent): KeyboardEvent {
   const { key, code, keyCode, location, repeat, metaKey, ctrlKey, altKey, shiftKey } = event;
-  return new win.KeyboardEvent('keydown', {
+  const same = new win.KeyboardEvent('keydown', {
     key,
     code,
     keyCode,
@@ -111,6 +114,8 @@ function again(win: Win, event: KeyboardEvent): KeyboardEvent {
     cancelable: true,
     composed: true,
   });
+  Object.defineProperty(same, 'timeStamp', { value: event.timeStamp });
+  return same;
 }
 
 /** What takes keys ahead of the registry while it's there, the newest first. */
@@ -143,7 +148,9 @@ export function takeKeys(take: (event: KeyboardEvent) => boolean): () => void {
  * With `front`, keys act on the view in front wherever focus is in the window around it. A key
  * pressed on a control there, or on nothing, that isn't the control's own goes to the view, which
  * takes focus first, as the same press: one held goes on being held, so it runs no command it
- * wouldn't have there. A chord that means something anywhere runs with focus where it is.
+ * wouldn't have there. A chord that means something anywhere runs with focus where it is. While a
+ * popup is open over the view, all of them are the popup's, `Esc` too, which with none goes back to
+ * the view by a command.
  */
 export function listen(win: Win, registry: Registry, options: ListenOptions = {}): () => void {
   const fieldless = new Set(options.fieldless);
@@ -196,15 +203,16 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
 
   /**
    * Presses `event`'s key in what's in front, which takes focus, where it was pressed in no view and
-   * is for that one. Says whether it did.
+   * is for that one: in a `popup` alone, if it's asked for one. Says whether it did.
    */
   const toFront = (
     element: Element | null,
     event: KeyboardEvent,
     strokes: readonly Stroke[],
+    popup: boolean,
   ): boolean => {
     if (!options.front || strokes.length === 0 || !forTheFront(element, event)) return false;
-    options.front(event.key === 'Escape');
+    options.front(popup);
     const front = win.document.activeElement;
     if (!front || findScope(front).name === 'window') return false;
     event.stopImmediatePropagation();
@@ -225,10 +233,10 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     const element = focused(win, event);
     const scope = findScope(element);
     const strokes = eventStrokes(event, { system: registry.system, layout });
-    // A chord does what it does anywhere first, with focus where it is. Any other key may start a
-    // sequence of the view's, or mean something of its own there.
+    // With no popup open, a chord does what it does anywhere first, with focus where it is. Any
+    // other key may start a sequence of the view's, or mean something of its own there.
     const chord = strokes[0] !== undefined && isChord(strokes[0]);
-    if (!chord && toFront(element, event, strokes)) return;
+    if (toFront(element, event, strokes, chord || event.key === 'Escape')) return;
     const handled = registry.handle(
       { strokes, repeat: event.repeat, composing: composing(event) },
       {
@@ -241,7 +249,7 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
         (element ?? win.document.body).dispatchEvent(new win.Event(KEY_EVENT, { bubbles: true })),
     );
     if (handled.kind === 'pass') {
-      if (chord && toFront(element, event, strokes)) return;
+      if (chord && toFront(element, event, strokes, false)) return;
       const ended = element && scope.element && endsTab(scope, element);
       if (event.key === 'Tab' && !composing(event) && ended) {
         tab = { event, from: element, scope: scope.element };

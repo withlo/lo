@@ -325,10 +325,9 @@ test.describe('as if someone else had opened the pull request', () => {
     await expect(dialog.getByRole('status').filter({ hasText: 'Approved #94' })).toBeVisible({
       timeout: 20_000,
     });
-    const done = dialog.getByRole('button', { name: /^Done/ });
-    await expect(done).toBeFocused();
+    await expect(dialog.getByRole('button', { name: /^Done/ })).toBeVisible();
     await expect(page.locator('.toast', { hasText: 'Approved #94' })).toHaveCount(0);
-    await done.click();
+    await page.keyboard.press(`${cmd}+Enter`);
     await expect(dialog).toBeHidden();
   });
 });

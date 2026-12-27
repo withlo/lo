@@ -3,14 +3,12 @@
 // sign-out that failed says so above the foot, with the main button trying again.
 
 import { Choices, Dialog, type ChoiceItem, type DialogState } from '@lo/ui';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { keptIn } from '../../../window/explain.ts';
 import { closeDialog } from './dialogs.ts';
-import { enterOffControls } from './focus.ts';
-import { labels } from './labels.ts';
 import { main } from './main.ts';
 import type { AccountSummary } from '../contract.ts';
 import { accountsStore, type OpenDialog } from './store.ts';
@@ -89,19 +87,6 @@ export function SignOutView({
       );
   };
 
-  // `⏎` signs out once an account is picked, from its choice or off the buttons; before that it
-  // picks the choice it's on.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (chosen === undefined) return;
-    const onChoice =
-      event.target instanceof Element && event.target.getAttribute('role') === 'radio';
-    const plain = !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
-    if ((onChoice && event.key === 'Enter' && plain) || enterOffControls(event)) {
-      event.preventDefault();
-      signOut();
-    }
-  };
-
   const state: DialogState = busy ? 'working' : error === undefined ? 'ask' : 'failed';
   return (
     <Dialog
@@ -115,7 +100,6 @@ export function SignOutView({
       action={{
         label: only === undefined && chosen !== undefined ? `Sign out of ${chosen}` : 'Sign out',
         working: 'Signing out…',
-        keys: labels('enter'),
         disabled: chosen === undefined ? 'Choose an account' : undefined,
         onRun: signOut,
         again: error?.leftover ? null : undefined,
@@ -131,9 +115,7 @@ export function SignOutView({
               }
             : { title: `Couldn’t sign out of ${error.login}`, details: error.details }
       }
-      leaveKeys={labels('esc')}
       initialFocus={only === undefined ? choice : undefined}
-      onKeyDown={onKeyDown}
       container={container}
       testId="sign-out"
     >

@@ -23,7 +23,7 @@ import {
   type DialogProps,
   type DialogState,
 } from '@lo/ui';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { registry } from '../../../window/commands/registry.ts';
@@ -33,7 +33,6 @@ import { loginImage } from '../../../window/images.ts';
 import { contract as app } from '../../app/contract.ts';
 import type { GhAccount, GhListing, ImportFailure, Imported } from '../contract.ts';
 import { closeDialog, openSignIn } from './dialogs.ts';
-import { labels } from './labels.ts';
 import { main } from './main.ts';
 
 type Found = Extract<GhListing, { kind: 'found' }>;
@@ -254,16 +253,6 @@ export function ImportView({ open, container }: { open: boolean; container: HTML
     );
   };
 
-  // `⏎` on a switch imports, as the main button would; a switch turns with `Space`.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const { target } = event;
-    if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (target instanceof Element && target.getAttribute('role') === 'switch') {
-      event.preventDefault();
-      importChosen();
-    }
-  };
-
   const shown = view(step, { chosen, refused, choose: setChosen, importChosen, importAll, load });
   return (
     <Dialog
@@ -276,9 +265,7 @@ export function ImportView({ open, container }: { open: boolean; container: HTML
       state={shown.state}
       action={shown.action}
       problem={shown.problem}
-      leaveKeys={labels('esc')}
       stays="The import can’t be stopped"
-      onKeyDown={onKeyDown}
       container={container}
       testId="import-gh"
     >
@@ -364,7 +351,6 @@ function view(step: Step, doing: Doing): Shown {
   const importing: DialogAction = {
     label: 'Import',
     working: 'Importing…',
-    keys: labels('enter'),
     onRun: importChosen,
   };
   switch (step.kind) {

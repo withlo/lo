@@ -36,8 +36,8 @@ test('a dialog gives focus back as it’s asked to close, keeps its top edge bet
   await page.locator('#open-dialog').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  // Input is live from the first frame: the main button has focus as the dialog mounts.
-  await expect(dialog.getByRole('button', { name: 'Sign in' })).toBeFocused();
+  // Input is live from the first frame: the dialog has focus as it mounts.
+  await expect(dialog).toBeFocused();
   const top = async () => Math.round((await dialog.boundingBox())?.y ?? -1);
   // Where its top edge rests once it has come.
   await expect(dialog).not.toHaveAttribute('data-starting-style');
@@ -56,7 +56,8 @@ test('a dialog gives focus back as it’s asked to close, keeps its top edge bet
       }
     }).observe(panel, { attributes: true, attributeFilter: ['data-growing'] });
   });
-  await page.keyboard.press('Enter');
+  // The page holds no commands, and so no system: Lo's keys are the Mac's on every one.
+  await page.keyboard.press('Meta+Enter');
   await expect(dialog.getByRole('alert')).toContainText('GitHub didn’t answer.');
   await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => Reflect.get(window, 'grown'))).toBe(true);

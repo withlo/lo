@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Delete term as it's drawn: a held key presses nothing in it, the `⏎` that opened it from a menu too.
+// Delete term as it's drawn.
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -64,34 +64,13 @@ function render(): HTMLButtonElement {
   return main.find((each) => each.textContent?.startsWith('Delete term'))!;
 }
 
-/** Presses ⏎ on `button`, a press or, held, a repeat of one, as Chromium does: a click unless stopped. */
-function enter(button: HTMLButtonElement, repeat: boolean): void {
-  act(() => {
-    const init = { key: 'Enter', bubbles: true, cancelable: true, repeat };
-    if (button.dispatchEvent(new KeyboardEvent('keydown', init))) button.click();
-  });
-}
-
-test('deletes on a fresh ⏎, and never on one held from before it opened', () => {
+test('deletes on `⌘⏎`, with a button that says it destroys something', () => {
   const button = render();
-  enter(button, true);
-  enter(button, true);
-  expect(deletes).toBe(0);
-  enter(button, false);
-  expect(deletes).toBe(1);
-});
-
-test('lets a held key go on outside it, once it’s closed', async () => {
-  render();
-  await act(async () => forgetDelete());
-  const event = new KeyboardEvent('keydown', {
-    key: 'j',
-    bubbles: true,
-    cancelable: true,
-    repeat: true,
+  expect(button.className).toContain('bg-danger-bg');
+  act(() => {
+    button.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
+    );
   });
-  const heard = vi.fn<() => void>();
-  document.body.addEventListener('keydown', heard, { once: true });
-  document.body.dispatchEvent(event);
-  expect(heard).toHaveBeenCalledOnce();
+  expect(deletes).toBe(1);
 });

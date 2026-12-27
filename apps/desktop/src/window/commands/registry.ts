@@ -265,11 +265,10 @@ function toPopup(): boolean {
 /**
  * Gives focus to what's in front for a key pressed in no view, on one of the window's own controls
  * or on nothing: a dialog, a menu or a popover that's open, or the middle view, where focus was in
- * it, while that's on screen, or the view itself. `Esc` is for a popup alone: it goes back to the
- * view by its own command.
+ * it, while that's on screen, or the view itself; or, asked for a `popup` alone, only to one.
  */
-export function keysToFront(escape = false): void {
-  if (toPopup() || escape) return;
+export function keysToFront(popup = false): void {
+  if (toPopup() || popup) return;
   const view = middle();
   if (!view) return;
   const root = view.root?.();

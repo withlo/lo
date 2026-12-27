@@ -115,10 +115,9 @@ test('signs in with GitHub: the code, GitHub’s page, and the account, never it
   await expect(dialog).toContainText(
     `Enter this code at ${origin.slice('http://'.length)}/web/login/device`,
   );
-  await expect(dialog.getByRole('button', { name: /Copy and open GitHub/ })).toBeFocused();
 
-  // `⏎` copies the code and opens GitHub's page for codes, and only that page.
-  await page.keyboard.press('Enter');
+  // `⌘⏎` copies the code and opens GitHub's page for codes, and only that page.
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(browsed).toEqual([`${origin}/web/login/device`]);
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('FAKE-1234');
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
@@ -130,12 +129,10 @@ test('signs in with GitHub: the code, GitHub’s page, and the account, never it
   // The first poll is 3 s in, after all of that.
   await expect(dialog).toContainText('Signed in as rozed-bot', { timeout: 10_000 });
   expect(polls(github)).toBe(1);
-  await expect(dialog.getByRole('button', { name: /Done/ })).toBeFocused();
-  // Coming back to the window with a click on the dialog's text takes focus off Done, and `⏎`
-  // still presses it.
+  await expect(dialog.getByRole('button', { name: /Done/ })).toBeVisible();
+  // Coming back to the window with a click on the dialog's text leaves its keys as they were.
   await dialog.getByText(/^Signed in as/).click();
-  await expect(dialog.getByRole('button', { name: /Done/ })).not.toBeFocused();
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog).toBeHidden();
 
   // Settings lists it, signed in.
@@ -281,16 +278,16 @@ test.describe('importing from gh', () => {
     await expect(dialog).toContainText(
       'someone-else’s sign-in can’t merge pull requests that change workflows.',
     );
-    await expect(dialog.getByRole('button', { name: /Import 2 accounts/ })).toBeFocused();
-    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('button', { name: /Import 2 accounts/ })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Enter');
 
     await expect(dialog).toContainText('Imported 1 account');
     await expect(dialog.getByRole('alert')).toContainText('Couldn’t import someone-else');
     await expect(dialog.getByRole('alert')).toContainText(
       'GitHub CLI’s sign-in for someone-else belongs to rozed-bot.',
     );
-    await expect(dialog.getByRole('button', { name: /Done/ })).toBeFocused();
-    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('button', { name: /Done/ })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toBeHidden();
 
     const listed = page.getByRole('list', { name: 'Accounts' }).getByRole('listitem');

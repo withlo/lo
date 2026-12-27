@@ -115,7 +115,7 @@ async function done(page: Page, line: string): Promise<void> {
     timeout: MERGING,
   });
   await expect(said(page, line)).toHaveCount(1);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog(page)).toBeHidden();
 }
 
@@ -126,13 +126,13 @@ function autoWrites(github: ReplayServer, operation: string): number {
   ).length;
 }
 
-/** Turns on auto-merge for #221 with `a`, then `⏎` in its confirmation. */
+/** Turns on auto-merge for #221 with `a`, then `⌘⏎` in its confirmation. */
 async function turnOn(page: Page): Promise<void> {
   const { number } = pulls.gatedPassing;
   await panelOf(page, number, 'Can’t merge yet');
   await page.keyboard.press('a');
   await asks(page, 'Turn on auto-merge');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
 }
 
 test('`a` turns on auto-merge once confirmed, saying what GitHub waits for', async ({
@@ -147,7 +147,7 @@ test('`a` turns on auto-merge once confirmed, saying what GitHub waits for', asy
   await expect(dialog(page).getByRole('button', { name: /^Turn on auto-merge/ })).toBeVisible();
   expect(autoWrites(github, 'EnablePullRequestAutoMerge')).toBe(0);
 
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await done(page, `Turned on auto-merge for #${number}`);
   await expect(status(page)).toContainText('Auto-merge is on');
   expect(autoWrites(github, 'EnablePullRequestAutoMerge')).toBe(1);
@@ -191,9 +191,9 @@ test.describe('past the rules', () => {
 
     // Neither nothing typed nor a part of the number merges it.
     await expect(dialog(page).getByRole('textbox')).toBeFocused();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await page.keyboard.type(String(number).slice(0, 2));
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     const merges = () =>
       github.replay.seen.filter(
         ({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`),
@@ -202,7 +202,7 @@ test.describe('past the rules', () => {
 
     await page.keyboard.type(String(number).slice(2));
     await expect(button).not.toHaveAttribute('aria-disabled', 'true');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(
       dialog(page)
         .getByRole('status')
@@ -256,7 +256,7 @@ test.describe('as an account GitHub won’t let merge', () => {
     await expect(panel(page)).toContainText('is locked');
     // The same words as when it can merge, dimmed: the reasons above say why.
     await expect(panel(page).getByRole('button', { name: `Merge #${number}…` })).toBeDisabled();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog(page)).toBeHidden();
     expect(github.replay.seen.filter(({ method }) => method === 'PUT')).toEqual([]);
   });

@@ -581,23 +581,25 @@ describe('a sequence started with focus nowhere in particular', () => {
 });
 
 describe('a key pressed in no view', () => {
-  /** What asked for the view in front, by whether `Esc` did. */
+  /** What asked for what's in front, by whether it asked for a popup alone. */
   let asked: boolean[];
 
   /** Listens with a view in front, which `into` gives focus to. */
-  function listenWith(into: () => void): void {
+  function listenWith(into: (popup: boolean) => void): void {
     stop();
     asked = [];
     stop = listen(window, registry, {
-      front: (escape) => {
-        asked.push(escape);
-        into();
+      front: (popup) => {
+        asked.push(popup);
+        into(popup);
       },
     });
   }
 
   beforeEach(() => {
-    listenWith(focusRow);
+    listenWith((popup) => {
+      if (!popup) focusRow();
+    });
   });
 
   test('goes to the view in front, from a control of the window’s or from nothing', () => {
@@ -667,11 +669,26 @@ describe('a key pressed in no view', () => {
   test('runs a chord for anywhere with focus where it is, and one of the view’s there', () => {
     press('plain', 'w', { metaKey: true });
     expect(ids()).toEqual(['tab.close']);
-    expect(asked).toEqual([]);
-    listenWith(() => element('text').focus());
+    expect(document.activeElement).toBe(element('plain'));
+    listenWith((popup) => {
+      if (!popup) element('text').focus();
+    });
     press('plain', 'v', { metaKey: true, shiftKey: true });
     expect(ids()).toEqual(['tab.close', 'review.preview']);
-    expect(asked).toEqual([false]);
+    expect(asked).toEqual([true, false]);
+  });
+
+  test('is a popup’s while one is open, a chord and `Esc` too, as pressed when it was', () => {
+    listenWith(() => element('text').focus());
+    const seen: KeyboardEvent[] = [];
+    element('text').addEventListener('keydown', (event) => seen.push(event));
+    // Back is for anywhere but a box.
+    const sent = press('plain', 'o', { ctrlKey: true });
+    expect(ids()).toEqual([]);
+    expect(seen.map(({ key, timeStamp }) => [key, timeStamp])).toEqual([['o', sent.timeStamp]]);
+    press('plain', 'Escape');
+    expect(document.activeElement).toBe(element('text'));
+    expect(asked).toEqual([true, true]);
   });
 
   test('leaves what’s selected to be copied', () => {
@@ -684,7 +701,7 @@ describe('a key pressed in no view', () => {
     expect(asked).toEqual([]);
     document.getSelection()?.removeAllRanges();
     press('plain', 'c', { metaKey: true });
-    expect(asked).toEqual([false]);
+    expect(asked).toEqual([true, false]);
   });
 
   test('asks for `Esc` by itself, and runs it where it was with nothing to take it', () => {

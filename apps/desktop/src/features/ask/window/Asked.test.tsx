@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The question main asks, as Lo's own dialog, with main answered by a stand-in bridge: it shows what
-// main asked, with Cancel focused, so `⏎` is Cancel, as `Esc` is; only the action's own press
-// answers it; and it goes once main takes the question down.
+// main asked, answers with what was pressed, and goes once main takes the question down.
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -62,18 +61,12 @@ function answers(): unknown[] {
   return bridge.calls.filter(([channel]) => channel === 'ask.answer').map(([, input]) => input);
 }
 
-test('shows what main asked, with Cancel focused, so `⏎` is Cancel', async () => {
+test('shows what main asked, with the key of each button', () => {
   const dialog = render();
-  // It takes focus a turn or two after it mounts.
-  await act(async () => {
-    for (let turn = 0; turn < 3; turn++) await Promise.resolve();
-  });
   expect(dialog.textContent).toContain('Replace Lo in Applications?');
   expect(dialog.textContent).toContain(REPLACE.detail);
-  const cancel = button(dialog, 'Cancel');
-  expect(cancel.textContent).toContain('Esc');
-  expect(button(dialog, 'Replace Lo').textContent).toBe('Replace Lo');
-  expect(document.activeElement).toBe(cancel);
+  expect(button(dialog, 'Cancel').textContent).toContain('Esc');
+  expect(button(dialog, 'Replace Lo').textContent).toContain('⌘⏎');
 });
 
 test('answers the action only for its own press, with the question’s id, and once', () => {
@@ -86,31 +79,17 @@ test('answers the action only for its own press, with the question’s id, and o
   expect(answers()).toEqual([{ id: REPLACE.id, act: true }]);
 });
 
-test('answers Cancel for Cancel, `Esc`, and `⏎` off its buttons', () => {
+test('answers Cancel for Cancel and `Esc`', () => {
   const dialog = render();
   act(() => {
     button(dialog, 'Cancel').dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   expect(answers()).toEqual([{ id: REPLACE.id, act: false }]);
-  for (const key of ['Escape', 'Enter']) {
-    const id = `${key}-question`;
-    act(() => bridge.push('ask.question', { ...REPLACE, id }));
-    act(() => {
-      dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-    });
-    expect(answers().at(-1)).toEqual({ id, act: false });
-  }
-  expect(answers()).toHaveLength(3);
-});
-
-test('ignores a held key’s repeats', () => {
-  const dialog = render();
+  act(() => bridge.push('ask.question', { ...REPLACE, id: 'next-question' }));
   act(() => {
-    dialog.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, repeat: true }),
-    );
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
-  expect(answers()).toEqual([]);
+  expect(answers().slice(1)).toEqual([{ id: 'next-question', act: false }]);
 });
 
 test('goes once main takes the question down', () => {

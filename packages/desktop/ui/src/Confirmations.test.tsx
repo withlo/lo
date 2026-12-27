@@ -6,7 +6,7 @@ import { act, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { missingRules } from '../test/classes.ts';
-import { cleanUp, click, press, render } from '../test/dom.ts';
+import { cleanUp, click, render } from '../test/dom.ts';
 import { Branch } from './Branch.tsx';
 import { Button } from './Button.tsx';
 import { Callout } from './Callout.tsx';
@@ -194,90 +194,6 @@ describe('typedMatches', () => {
     ['', '4821', false],
   ])('%j for %j is %s', (typed, word, matches) => {
     expect(typedMatches(typed, word)).toBe(matches);
-  });
-});
-
-/** A field with `value` typed, and what happens when a press of ⏎ confirms. */
-function field(value: string) {
-  const onConfirm = vi.fn<() => void>();
-  const host = render(
-    <TypeToConfirm word="4821" value={value} onChange={() => undefined} onConfirm={onConfirm} />,
-  );
-  const input = host.querySelector('input');
-  if (input === null) throw new Error('No field.');
-  return { input, onConfirm };
-}
-
-describe('TypeToConfirm’s ⏎', () => {
-  it('confirms on a fresh press with the word typed', () => {
-    const { input, onConfirm } = field('4821');
-    const event = press(input, 'Enter');
-    expect(onConfirm).toHaveBeenCalledOnce();
-    // It's the field's own: the press does nothing else, such as submit a form around it.
-    expect(event.defaultPrevented).toBe(true);
-  });
-
-  it('does not confirm on a key held down, whose presses repeat', () => {
-    const { input, onConfirm } = field('4821');
-    press(input, 'Enter', { repeat: true });
-    press(input, 'Enter', { repeat: true });
-    expect(onConfirm).not.toHaveBeenCalled();
-    // The press after it was let go is a fresh one.
-    press(input, 'Enter');
-    expect(onConfirm).toHaveBeenCalledOnce();
-  });
-
-  it('does not confirm without the word, or near it', () => {
-    for (const value of ['', '48', '4821 ', '48210']) {
-      const { input, onConfirm } = field(value);
-      press(input, 'Enter');
-      expect(onConfirm).not.toHaveBeenCalled();
-    }
-  });
-
-  it('does not confirm for another key, or ⏎ with a modifier, or while a composition is open', () => {
-    const { input, onConfirm } = field('4821');
-    press(input, 'a');
-    press(input, ' ');
-    press(input, 'Enter', { altKey: true });
-    press(input, 'Enter', { metaKey: true });
-    press(input, 'Enter', { ctrlKey: true });
-    press(input, 'Enter', { shiftKey: true });
-    press(input, 'Enter', { isComposing: true });
-    expect(onConfirm).not.toHaveBeenCalled();
-  });
-
-  it('marks every ⏎ it handles as prevented, for the keys above it to leave alone', () => {
-    // What a dialog around it sees, bubbling: the press, and whether the field already took it.
-    const seen: { key: string; handled: boolean }[] = [];
-    const host = render(
-      <div
-        onKeyDown={(event) => {
-          seen.push({ key: event.key, handled: event.defaultPrevented });
-        }}
-      >
-        <TypeToConfirm word="4821" value="48" onChange={() => undefined} />
-      </div>,
-    );
-    const input = host.querySelector('input')!;
-    // With the word not typed, held down, all the same: it's the field's ⏎ while it has focus.
-    press(input, 'Enter');
-    press(input, 'Enter', { repeat: true });
-    expect(seen).toEqual([
-      { key: 'Enter', handled: true },
-      { key: 'Enter', handled: true },
-    ]);
-    seen.length = 0;
-    // Not its ⏎, or no ⏎ at all: left for what's above to act on.
-    press(input, 'Enter', { metaKey: true });
-    press(input, 'Enter', { isComposing: true });
-    press(input, 'a');
-    expect(seen.map((each) => each.handled)).toEqual([false, false, false]);
-  });
-
-  it('has nothing to do when nothing asks to be told', () => {
-    const host = render(<TypeToConfirm word="4821" value="4821" onChange={() => undefined} />);
-    expect(() => press(host.querySelector('input')!, 'Enter')).not.toThrow();
   });
 });
 
