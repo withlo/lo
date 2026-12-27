@@ -412,9 +412,9 @@ it beats the key for the scope, so `z a` collapses the thread it's on, and the f
 A key pressed in `window`, on one of the window's own controls or on nothing, goes to what's in
 front: the view on screen, which takes focus where it had it last, or a dialog, menu or popover
 that's open. Only the keys a control has itself stay on it, such as `Space` and `⏎`, and the arrows
-on a switch, and so does a chord that means something anywhere. It's the same press there: one held
-goes on being held. A click on the bars around the view, or on their controls, leaves focus in the
-view.
+on a switch, and so does a chord that means something anywhere, while nothing is open over the view.
+It's the same press there: one held goes on being held. A click on the bars around the view, or on
+their controls, leaves focus in the view.
 
 Vim keys are a setting, `editor.vim`, off as Lo starts. Off, a code view has a plain caret: Lo's
 keys run there as they do anywhere, and of the keys listed as Vim's own the code view runs `j`, `k`,
