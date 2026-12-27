@@ -718,8 +718,12 @@ test('beside lines, `c` opens a box alone over the code, `Esc` leaves its draftâ
   await expect(popover.locator('.lo-diffcomposer')).toContainText('A draft to finish');
   expect(await lineGap(page)).toBe(before);
   // Its tab closed on the last letter typed loses none of it, says so, and has a way back.
+  // By its button: on Linux, Ctrl+W in a box deletes a word.
   await page.keyboard.type(', to its last letter');
-  await page.keyboard.press(`${cmd}+w`);
+  await page
+    .locator('[data-tab][aria-selected="true"]')
+    .getByRole('button', { name: 'Close tab' })
+    .click();
   const saved = toast(page, 'Saved draft on #94');
   await expect(saved).toBeVisible();
   await expect(boxes(page)).toHaveCount(0);
