@@ -223,14 +223,17 @@ and the whole-file view.
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
   per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
-  account they act as, as long as that one can see it. Where two tabs ask, and the second is
-  answered otherwise than the first, it asks again, of the first's account. "as rozed-bot", at the
-  end of a PR's header, or of a merge queue's or a glossary's title, changes it for the whole repo:
-  every open tab of it, its merge queue and its glossary. It's there on a page that can't be read
-  too. Lo remembers that for the repo, over its owner's answer. Drafts stay with the account that
-  wrote them, and nothing is sent as an account other than the one shown, but for one thing:
-  auto-merge that Approve and ship turned on is turned off again after a push as the account that
-  turned it on.
+  account they act as, as long as that one can see it. Opening never waits to find out: the tab
+  opens at once as the account Lo's own memory names (the open tabs' one, the one remembered for the
+  repo, the one that opened the PR last, the owner's, or the only one there is), and asks GitHub
+  which can see it only when that one can't, or when there's none to name. Where two tabs ask, and
+  the second is answered otherwise than the first, it asks again, of the first's account. "as
+  rozed-bot", at the end of a PR's header, or of a merge queue's or a glossary's title, changes it
+  for the whole repo: every open tab of it, its merge queue and its glossary. It's there on a page
+  that can't be read too. Lo remembers that for the repo, over its owner's answer. Drafts stay with
+  the account that wrote them, and nothing is sent as an account other than the one shown, but for
+  one thing: auto-merge that Approve and ship turned on is turned off again after a push as the
+  account that turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -1483,7 +1486,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 ### Opening links
 
 - **`⌘L`** (and `⌘O` on macOS) opens a box that's already filled in when the clipboard holds a PR
-  link.
+  link. `⏎` opens the PR's tab at once, however the link came: nothing is asked of GitHub first, and
+  the tab fills in as GitHub answers, or says why it can't be read.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.

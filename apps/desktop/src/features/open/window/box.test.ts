@@ -154,11 +154,13 @@ describe('the open box', () => {
     const ask: Preview = { ...pull, as: { kind: 'ask', logins: ['a', 'b'], remember: 'repo' } };
     answering({
       'open.look': () => ask,
-      'open.open': () => ({ kind: 'tab', id: 't1', choice: 'account' }),
+      'open.open': () => ({ kind: 'tab', id: 't1' }),
     });
     boxStore.setState({ ...holding(E2E, ask), open: true });
     await openAs('b');
-    expect(bridge.calls).toEqual([['open.open', { text: E2E, login: 'b', remember: 'repo' }]]);
+    expect(bridge.calls).toEqual([
+      ['open.open', { text: E2E, chose: { login: 'b', remember: 'repo' } }],
+    ]);
     expect(boxStore.getState().open).toBe(false);
   });
 
@@ -289,7 +291,7 @@ describe('the open box', () => {
       'open.look': () => pull,
       'open.open': (input) => {
         opened.push(input);
-        return { kind: 'tab', id: 't1', choice: 'account' };
+        return { kind: 'tab', id: 't1' };
       },
     });
     openBox(E2E);
