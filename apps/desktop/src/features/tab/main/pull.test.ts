@@ -568,7 +568,29 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     after.tab.close();
   });
 
-  it("opens at GitHub's head, not the older one a cache from before the last push has", async () => {
+  it('draws what it saved while GitHub says nothing, and fetches nothing', async () => {
+    const { cache, git } = await saved(false);
+    const silent = replayGithub('app_e2e', { cache, fetch: gated('app_e2e').fetch });
+    const { tab, sent } = tabFor({
+      github: silent.github,
+      git,
+      login: 'rozed-bot',
+      repository: 'rozed-dev/e2e',
+    });
+    tab.show();
+
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', head: APP_PULL.head, offline: false });
+    expect(sent.locals.filter(({ state }) => state.kind === 'fetching')).toEqual([]);
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null, problem: null });
+    expect(sent.pull?.header?.title).toBe(TITLE);
+    // Its newest head is only the one Lo saved.
+    expect(tab.info()).toMatchObject({ latest: APP_PULL.head, provisional: true, saved: true });
+    tab.close();
+  });
+
+  it("opens at the head it saved, then at GitHub's once it answers, without a newer push", async () => {
     const cache = new MemoryPollCache();
     const first = replayGithub('app_e2e', { cache });
     const git = await testGit();
@@ -599,14 +621,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head: APP_PULL.head,
       });
     expect(after.sent.pull?.shown).toBe(APP_PULL.head);
-    expect(after.sent.pull?.newer).toBe(null);
-    // The cached head was never on screen, nor fetched to be.
-    expect(after.sent.pulls.filter(({ shown }) => shown === APP_PULL.firstHead)).toEqual([]);
-    expect(
-      after.sent.locals.filter(
-        ({ state }) => state.kind === 'ready' && state.head !== APP_PULL.head,
-      ),
-    ).toEqual([]);
+    expect(after.sent.pulls.some(({ shown }) => shown === APP_PULL.firstHead)).toBe(true);
+    expect(after.sent.pulls.filter(({ newer }) => newer !== null)).toEqual([]);
+    expect(after.tab.info()).toMatchObject({ provisional: false });
+    expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
     after.tab.close();
   });

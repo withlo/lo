@@ -296,6 +296,21 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect(sent.every((state) => state.files === null)).toBe(true);
   });
 
+  it('starts again where the head meets another base than it did', async () => {
+    const repo = await e2eClone();
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    // The local copy as Lo last left it, on the base the first push was on.
+    diff.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+    const before = await settled((state) => state.files !== null);
+    expect(before.files?.map((file) => file.path.text)).toContain('README.md');
+
+    diff.update(e2eInfo(READY));
+    const after = await settled(
+      (state) => state.files?.every((file) => file.path.text !== 'README.md') === true,
+    );
+    expect(after.files).toHaveLength((before.files?.length ?? 0) - 1);
+  });
+
   it('waits for GitHub to say the head on screen is its own before asking it', async () => {
     let asked = 0;
     const { diff, sent } = diffTab({

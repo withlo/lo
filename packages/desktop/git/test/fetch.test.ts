@@ -52,6 +52,22 @@ test('opens a bare partial clone on first use', async () => {
   expect(git(folder, 'config', 'remote.origin.url')).toBe(`${server.baseUrl}/owner/repo.rs.git`);
 });
 
+test('opening a clone that’s open waits for no fetch under way on it', async () => {
+  const server = repoServer();
+  const pr = pullRequest(server);
+  const cache = await cacheFor(server);
+  const first = await cache.open('owner', 'repo');
+  await fetch(first, 1);
+  const release = await cache.cloneLock('owner', 'repo').acquire('fetching pull request #2');
+
+  const again = await cache.open('owner', 'repo');
+  expect(await again.hasCommit(pr.head)).toBe(true);
+  // It counts as open too: cleanup takes nothing from it once the first closes.
+  first.close();
+  expect(cache.cloneLock('owner', 'repo').users).toBe(1);
+  release();
+});
+
 test('git never uses a repository above the cache', async () => {
   const server = repoServer();
   pullRequest(server);

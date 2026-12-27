@@ -208,8 +208,8 @@ export class PullTab {
   /** Says the connection again once being offline has lasted. */
   #offlineTimer: ReturnType<typeof setTimeout> | undefined;
   /**
-   * The head and base the poller's cache had, from before Lo started: what the tab shows only
-   * while GitHub can't be reached, since a push since would make it an old head.
+   * The head and base the poller's cache had, from before Lo started: what the tab shows until
+   * GitHub answers, since a push since would make it an old head.
    */
   #saved: { head: string; base: { branch: string; sha: string } } | undefined;
   /** The head on screen: GitHub's when the tab opened, until the newer push is loaded. */
@@ -219,8 +219,8 @@ export class PullTab {
   /** The head on screen the diff was drawn at, since what it starts from last changed. */
   #drawnAt: string | undefined;
   /**
-   * Whether the head on screen came only from the cache, while GitHub couldn't be asked: the first
-   * head GitHub gives replaces it, without saying there's a newer push.
+   * Whether the head on screen came only from the cache, before GitHub answered: the first head
+   * GitHub gives replaces it, without saying there's a newer push.
    */
   #provisional = false;
   /** Whether what the cache had stands in for GitHub's answers, which it does only until one. */
@@ -233,6 +233,8 @@ export class PullTab {
   /** How many layers the GitHub stack it's in has, as GitHub answered last. */
   #stackSize: number | undefined;
   #local: LocalCopy | undefined;
+  /** The repository its local copy is of, by the name the tab knew it by then. */
+  #localOf: RepoRef | undefined;
   #files: Files | undefined;
   /** Whether it has been shown, which starts reading it and its local copy. */
   #started = false;
@@ -630,6 +632,7 @@ export class PullTab {
       shown: this.#started ? this.#shown : undefined,
       latest: this.#started ? this.#latest : undefined,
       provisional: this.#provisional,
+      ...(this.#usingSaved ? { saved: true } : {}),
       local: this.#localState(),
       compareFrom: this.#compareFrom,
       drawn: this.#started && this.#drawnAt !== undefined && this.#drawnAt === this.#shown,
@@ -877,7 +880,7 @@ export class PullTab {
     this.#takeSaved(poller);
   }
 
-  /** What `poller`'s cache had of the pull request, from before: its header, but never the head on screen. */
+  /** What `poller`'s cache had of the pull request, from before: its header, and the head it was at. */
   #takeSaved(poller: Poller): void {
     const summary = poller.summary(this.pull);
     if (summary && this.#header === undefined) {
@@ -917,6 +920,11 @@ export class PullTab {
     this.#takeSaved(poller);
     if (cached && this.#savedAt === undefined) {
       this.#takeDetails(cached.details, cached.fetchedAt, { live: false });
+    }
+    // What Lo knows of it shows at once, whatever GitHub does, until GitHub says how it is now.
+    if (this.#shown === undefined) {
+      this.#useSaved();
+      this.#startLocal({ saved: true });
     }
     this.#publish();
   }
@@ -1159,8 +1167,7 @@ export class PullTab {
 
   /**
    * Takes GitHub's details: the header and files, and the heads only from a poll just now. The
-   * cache's, `live: false`, may be from before a push, so they're kept for while GitHub can't be
-   * reached, and never put a head on screen otherwise.
+   * cache's, `live: false`, may be from before a push, so they're kept for until GitHub answers.
    */
   #takeDetails(details: PullRequest, fetchedAt: number, { live }: { live: boolean }): void {
     this.#header = headerFromDetails(details);
@@ -1183,8 +1190,9 @@ export class PullTab {
   }
 
   /**
-   * GitHub can't be reached: the head and base GitHub last gave, from a poll since Lo started or
-   * else from the cache, stand in for its answer, so the tab shows what it fetched before.
+   * GitHub hasn't answered yet, or can't be reached: the head and base it last gave, from a poll
+   * since Lo started or else from the cache, stand in for its answer, so the tab shows what it
+   * fetched before.
    */
   #useSaved(): void {
     const saved = this.#saved;
@@ -1223,10 +1231,12 @@ export class PullTab {
 
   /**
    * Fetches the local copy at GitHub's newest head, keeping the head on screen, once the tab has
-   * been shown and knows its repository, head and base.
+   * been shown and knows its repository, head and base; or only opens it, at the head Lo `saved`,
+   * which GitHub's answer then fetches again. Until GitHub has named the repository, what's saved is
+   * looked for by the name its link gave.
    */
-  #startLocal(): void {
-    const repository = this.#repository;
+  #startLocal({ saved = false }: { saved?: boolean } = {}): void {
+    const repository = this.#repository ?? (saved ? this.pull.repo : undefined);
     const base = this.#base;
     const latest = this.#latest;
     const shown = this.#shown;
@@ -1245,8 +1255,14 @@ export class PullTab {
       this.#options.log(`GitHub named a commit Lo can't use: ${describe(error)}`);
       return;
     }
+    // Nothing was fetched by the name its link gave: it's another's now.
+    if (this.#local?.state.kind !== 'ready' && this.#localOf?.key !== repository.key) {
+      this.#local?.close();
+      this.#local = undefined;
+    }
     if (!this.#local) {
       const { github, git, log } = this.#options;
+      this.#localOf = repository;
       this.#local = new LocalCopy({
         git,
         repository: { owner: repository.owner, name: repository.name },
@@ -1264,7 +1280,7 @@ export class PullTab {
         log,
       });
     }
-    this.#local.want(refs);
+    this.#local.want(refs, { saved });
     this.#local.show(shown);
   }
 

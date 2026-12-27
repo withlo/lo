@@ -559,6 +559,30 @@ describe('a local copy', { timeout: 60_000 }, () => {
     failing.local.close();
   });
 
+  it('reads a head Lo only saved from what it fetched before, and fetches it once GitHub names it', async () => {
+    const localGit = await testGit();
+    const first = copyIn(localGit);
+    first.local.want(REFS);
+    first.local.show(APP_PULL.head);
+    await expect.poll(first.last, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    first.local.close();
+
+    const again = copyIn(localGit);
+    again.local.want(REFS, { saved: true });
+    again.local.show(APP_PULL.head);
+    await expect.poll(again.last, { timeout: 40_000 }).toMatchObject({
+      kind: 'ready',
+      head: APP_PULL.head,
+      base: APP_PULL.base,
+      mergeBase: APP_PULL.base,
+    });
+    expect(again.states.filter(({ kind }) => kind === 'fetching')).toEqual([]);
+    const fetches = vi.spyOn(await again.local.clone!, 'fetchPull');
+    again.local.want(REFS);
+    await expect.poll(() => fetches.mock.calls.length).toBe(1);
+    again.local.close();
+  });
+
   it('closes without a word, and fetches nothing after', async () => {
     const localGit = await testGit(appRemote());
     const { local, states } = copyIn(localGit);

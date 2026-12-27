@@ -240,6 +240,8 @@ export class LocalCopy<R extends Clone = Repo> {
   readonly #options: LocalCopyOptions<R>;
   /** What to fetch: the pull request as GitHub has it now. */
   #wanted: PullRequestRefs | undefined;
+  /** Whether that's only as Lo saved it, so what an earlier fetch brought will do. */
+  #saved = false;
   /** What the last fetch that worked fetched. */
   #fetched: PullRequestRefs | undefined;
   /** The head on screen. */
@@ -253,6 +255,8 @@ export class LocalCopy<R extends Clone = Repo> {
   /** How many fetches in a row have failed: while any have, what's ready is an earlier fetch's. */
   #failures = 0;
   #repo: Promise<R> | undefined;
+  /** The look under way for the head just put on screen in what earlier fetches brought, if any. */
+  #looking: Promise<void> | undefined;
   /** The fetch under way, if any. */
   #running: Promise<void> | undefined;
   /** Whether to fetch again once the fetch under way ends. */
@@ -346,12 +350,14 @@ export class LocalCopy<R extends Clone = Repo> {
 
   /**
    * Fetches the pull request as GitHub has it now, once there's a cache: at once, or once the
-   * fetch under way ends. The head on screen stays until {@link LocalCopy.show} moves it.
+   * fetch under way ends. The head on screen stays until {@link LocalCopy.show} moves it. Of one
+   * only as Lo `saved` it, it fetches nothing: what an earlier fetch brought is ready to read.
    */
-  want(refs: PullRequestRefs): void {
+  want(refs: PullRequestRefs, { saved = false }: { saved?: boolean } = {}): void {
     if (this.#closed) return;
-    const wanted = sameRefs(this.#wanted, refs);
+    const wanted = sameRefs(this.#wanted, refs) && this.#saved === saved;
     this.#wanted = refs;
+    this.#saved = saved;
     // Already fetching it, or waiting to try it again, or fetched.
     if (wanted && (this.#fetching.kind !== 'idle' || sameRefs(this.#fetched, refs))) return;
     this.#fetch();
@@ -364,7 +370,10 @@ export class LocalCopy<R extends Clone = Repo> {
     this.#shown = oid;
     this.#ready = undefined;
     this.#changed();
-    void this.#settle();
+    const looking = this.#settle().finally(() => {
+      if (this.#looking === looking) this.#looking = undefined;
+    });
+    this.#looking = looking;
   }
 
   /**
@@ -442,10 +451,15 @@ export class LocalCopy<R extends Clone = Repo> {
     const wanted = this.#wanted;
     if (wanted === undefined) return;
     this.#again = false;
-    this.#fetching = { kind: 'fetching', progress: undefined };
+    const saved = this.#saved;
+    if (!saved) this.#fetching = { kind: 'fetching', progress: undefined };
     this.#changed();
     try {
       const repo = await this.#open(cache);
+      if (saved) {
+        if (this.#ready === undefined) await (this.#looking ?? this.#settle());
+        return;
+      }
       const fetched = await repo.fetchPull(wanted);
       if (this.#closed) return;
       this.#bases.set(fetched.head, fetched.baseTip);

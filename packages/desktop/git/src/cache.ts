@@ -590,7 +590,7 @@ export class Cache {
    * The clone of `owner/name`, made on first use. Nothing is fetched yet. Pass the repository's
    * canonical name, GitHub's `full_name` for it, so a renamed or transferred repository keeps one
    * clone. A clone that isn't whole, or that fails the trust check, is moved aside and made again.
-   * It waits while anything else writes to the clone.
+   * It waits while anything else writes to the clone, unless it's open already.
    */
   async open(owner: string, name: string, options: OpenOptions = {}): Promise<Repo> {
     checkName('repository owner', owner);
@@ -598,6 +598,44 @@ export class Cache {
     const folder = this.repoFolder(owner, name);
     const url = `${this.runner.remote.base}/${owner}/${name}.git`;
     const lock = this.cloneLock(owner, name);
+    const opened = (done: Release) => {
+      const reader = this.#reader(owner, name, folder);
+      return new Repo({
+        cache: this,
+        name: `${owner}/${name}`,
+        folder,
+        url,
+        lock,
+        done: () => {
+          reader.release();
+          done();
+          this.#freed(lock);
+        },
+        reader: reader.reader,
+        token: options.token,
+        proxy: options.proxy ?? this.#proxy,
+        progress: options.progress,
+        replays: this.#replaysOf(owner, name),
+        checkouts: this.checkoutsFolder(owner, name),
+        offline: false,
+      });
+    };
+    // Nothing takes a clone away while it's open: one that's as it should be is read at once,
+    // whatever fetch is under way on it.
+    if (lock.users > 0) {
+      const using = lock.use();
+      try {
+        const [reason, points] = await Promise.all([
+          distrust(this.runner, folder, { checkouts: this.#checkoutsPlace(owner, name) }),
+          this.#pointsAt(folder, url),
+        ]);
+        if (reason === undefined && points) return opened(using);
+      } catch (error) {
+        using();
+        throw error;
+      }
+      using();
+    }
     const release = await lock.acquire('opening its local copy', options.progress, {
       signal: options.signal,
     });
@@ -637,26 +675,7 @@ export class Cache {
     } finally {
       release();
     }
-    const reader = this.#reader(owner, name, folder);
-    return new Repo({
-      cache: this,
-      name: `${owner}/${name}`,
-      folder,
-      url,
-      lock,
-      done: () => {
-        reader.release();
-        done();
-        this.#freed(lock);
-      },
-      reader: reader.reader,
-      token: options.token,
-      proxy: options.proxy ?? this.#proxy,
-      progress: options.progress,
-      replays: this.#replaysOf(owner, name),
-      checkouts: this.checkoutsFolder(owner, name),
-      offline: false,
-    });
+    return opened(done);
   }
 
   /**
@@ -813,13 +832,16 @@ export class Cache {
 
   /** Points the clone at `url` if it points somewhere else. Opening usually writes nothing. */
   async #pointAt(folder: string, url: string): Promise<void> {
+    if (await this.#pointsAt(folder, url)) return;
+    await this.runner.command({ gitDir: folder }).arg('config', 'remote.origin.url', url).run();
+  }
+
+  async #pointsAt(folder: string, url: string): Promise<boolean> {
     const current = await this.runner
       .command({ gitDir: folder })
       .arg('config', '--get', 'remote.origin.url')
       .finish();
-    if (current.stdout.toString('utf8').trim() !== url) {
-      await this.runner.command({ gitDir: folder }).arg('config', 'remote.origin.url', url).run();
-    }
+    return current.stdout.toString('utf8').trim() === url;
   }
 }
 

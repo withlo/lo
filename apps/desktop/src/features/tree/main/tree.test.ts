@@ -127,6 +127,20 @@ describe('TreeTab', () => {
     expect(github.requests).toBe(0);
   });
 
+  it('reads what changed again where the head meets another base than it did', async () => {
+    const repo = await e2eClone();
+    const { tree, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+    // The local copy as Lo last left it, on the base the first push was on.
+    tree.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+    const before = await settled((state) => state.changes !== null);
+    expect(changes(before)).toContain('modified README.md');
+
+    tree.update(e2eInfo(READY));
+    const after = await settled((state) => state.changes?.length === E2E_CHANGES.length);
+    expect(changes(after)).toEqual(E2E_CHANGES);
+    expect(listed(after)).toEqual(E2E_FILES);
+  });
+
   it('asks GitHub nothing about a head Lo saved until GitHub says it’s still the head', async () => {
     const github = githubFrom('rest_tree_e2e');
     const { tree, settled } = treeTab({ github: github.github });

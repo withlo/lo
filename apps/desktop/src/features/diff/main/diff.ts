@@ -110,6 +110,8 @@ interface At {
    * head meets what it's compared with. GitHub doesn't say, so none while the files are GitHub's.
    */
   start: Oid | undefined;
+  /** Where the local copy said the head meets what it's compared with, as it was asked. */
+  meets: Oid | undefined;
   files: FileVersions[] | undefined;
   /** GitHub's patches, by the files' places, while the files are GitHub's. */
   patches: (string | undefined)[];
@@ -281,10 +283,18 @@ export class DiffTab {
     if (copied) {
       // Until the copy has worked out where the head meets the commit it's compared with now, it
       // will soon: GitHub isn't asked meanwhile.
-      if (local.from?.commit === compareFrom && !at.started.has('local')) {
-        at.started.add('local');
+      if (local.from?.commit === compareFrom) {
         const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
-        void this.#fromLocal(at, mergeBase);
+        if (!at.started.has('local')) {
+          at.started.add('local');
+          void this.#fromLocal(at, mergeBase);
+        } else if (at.meets !== mergeBase) {
+          // It starts elsewhere than it did, as after a move to another base branch since Lo saved it.
+          const moved = this.#newAt(head, undefined, compareFrom);
+          moved.wanted = screen.since;
+          moved.started.add('local');
+          void this.#fromLocal(moved, mergeBase);
+        }
       }
     } else if (info.acting !== undefined && !info.provisional && !at.started.has('github')) {
       at.started.add('github');
@@ -303,6 +313,7 @@ export class DiffTab {
       compareFrom,
       from: undefined,
       start: undefined,
+      meets: undefined,
       files: undefined,
       patches: [],
       partial: false,
@@ -592,6 +603,7 @@ export class DiffTab {
   }
 
   async #fromLocal(at: At, mergeBase: Oid | undefined): Promise<void> {
+    at.meets = mergeBase;
     const opening = this.#options.reads.clone();
     if (!opening) return;
     // With no history in common, the copy can't say what the pull request changes.

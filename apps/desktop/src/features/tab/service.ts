@@ -64,6 +64,11 @@ export interface PullTabInfo {
    * request is at now, which replaces it.
    */
   readonly provisional: boolean;
+  /**
+   * Whether {@link PullTabInfo.latest} is only what Lo saved, as it is until GitHub answers: a push
+   * may have passed it.
+   */
+  readonly saved?: boolean | undefined;
   /** Its local copy. */
   readonly local: LocalState;
   /**

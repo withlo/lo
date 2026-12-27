@@ -24,6 +24,7 @@ import {
   type PollEvent,
   type PullRequest,
   type PushHistory,
+  readPullSummary,
   saidBy,
   unavailableHeads,
   unmarkFileAsViewed,
@@ -121,6 +122,11 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Whether `info`'s newest head is GitHub's, rather than only what Lo saved, which a push may have passed. */
+function saysNewest(info: PullTabInfo): boolean {
+  return info.saved !== true && !info.provisional;
+}
+
 function same(a: Compared | undefined, b: Compared | undefined): boolean {
   return a?.from === b?.from && a?.to === b?.to;
 }
@@ -166,6 +172,8 @@ export class RevisionsTab {
   #seenNewest: string | undefined;
   /** The head on screen when the tab was last updated. */
   #shownBefore: string | undefined;
+  /** The head Lo had saved, if the tab opened at it, until GitHub's newest is on screen. */
+  #openedAt: string | undefined;
   #started = false;
   /** What to compare, when it isn't the whole pull request at the head on screen. */
   #chosen: Compared | undefined;
@@ -292,8 +300,12 @@ export class RevisionsTab {
     }
     if (!this.#started) this.#start(pull, login, info.shown);
     const before = this.#shownBefore;
-    if (before !== undefined && before !== info.shown) this.#shownMoved(before, info.shown);
+    if (before !== undefined && before !== info.shown) {
+      if (before === this.#openedAt && !this.#picked) this.#openAgain(info.shown);
+      else this.#shownMoved(before, info.shown);
+    }
     this.#shownBefore = info.shown;
+    if (info.saved !== true && info.latest === info.shown) this.#openedAt = undefined;
     // A history kept until GitHub's newest head was its own may be the one now.
     if (this.#candidate && this.#candidate !== this.#history) this.#takeHistory(this.#candidate);
     const pushed = this.#newest() !== this.#builtTo;
@@ -391,10 +403,12 @@ export class RevisionsTab {
   /**
    * Marks the file GitHub lists at `path` viewed, or clears its mark, as the tab's account, through
    * its poller: `at` is the head of what the diff shows. GitHub marks a file as of its newest head
-   * (`markFileAsViewed` takes no commit), so marking refuses as `moved` unless that's `at`, as GitHub
-   * has said since Lo started rather than from what Lo saved; clearing goes whatever the head. Both refuse as `paused` while GitHub has asked Lo to hold off, rather
-   * than land minutes after the key, and say why as `failed` when GitHub doesn't take them. A file marked is noted at `at`, and its note forgotten once its
-   * mark is cleared, even if the tab has moved on by then: the mark is the pull request's.
+   * (`markFileAsViewed` takes no commit), so marking refuses as `moved` unless that's `at`: GitHub is
+   * asked first while the tab knows only the head Lo saved, which a push may have passed. Clearing
+   * goes whatever the head. Both refuse as `paused` while GitHub has asked Lo to hold off, rather
+   * than land minutes after the key, and say why as `failed` when GitHub doesn't take them. A file
+   * marked is noted at `at`, and its note forgotten once its mark is cleared, even if the tab has
+   * moved on by then: the mark is the pull request's.
    */
   async markViewed(path: string, viewed: boolean, at: string): Promise<Marked> {
     const login = this.#login;
@@ -406,11 +420,7 @@ export class RevisionsTab {
     if (login === undefined) {
       throw new IpcError('refused', 'Sign in to mark files viewed');
     }
-    // A head taken from what Lo saved, until GitHub says which is its newest, may be one a push has
-    // since passed.
-    if (viewed && (info.provisional || info.latest !== at)) {
-      return { kind: 'moved', latest: info.latest ?? null };
-    }
+    if (viewed && info.latest !== at) return { kind: 'moved', latest: info.latest ?? null };
     const poller = this.#poller ?? (await this.#options.github.poller(login));
     const details = poller.pullRequest(pull)?.details;
     if (!details) {
@@ -425,8 +435,16 @@ export class RevisionsTab {
       marked = await poller.writeChanging(
         [pull],
         async (client): Promise<Marked> => {
-          if (viewed) await markFileAsViewed(client, id, path);
-          else await unmarkFileAsViewed(client, id, path);
+          if (!viewed) {
+            await unmarkFileAsViewed(client, id, path);
+            return { kind: 'done' };
+          }
+          const now = this.#info ?? info;
+          const latest = saysNewest(now)
+            ? now.latest
+            : (await client.get(pull.restPath(), readPullSummary)).head.sha;
+          if (latest !== at) return { kind: 'moved', latest: latest ?? null };
+          await markFileAsViewed(client, id, path);
           return { kind: 'done' };
         },
         {
@@ -543,6 +561,7 @@ export class RevisionsTab {
     this.#lastSeen = undefined;
     this.#seenNewest = undefined;
     this.#shownBefore = undefined;
+    this.#openedAt = undefined;
     this.#started = false;
     this.#chosen = undefined;
     this.#picked = false;
@@ -572,20 +591,43 @@ export class RevisionsTab {
    */
   #start(pull: PullRef, login: string, shown: string): void {
     this.#started = true;
+    this.#openedAt = this.#info?.saved === true ? shown : undefined;
     this.#lastSeen = this.#leftOff(pull, login);
-    if (
-      this.#lastSeen !== undefined &&
-      this.#lastSeen !== shown &&
-      this.#info?.local.kind !== 'noGit'
-    ) {
-      this.#holding = true;
-      this.#holdTimer = setTimeout(
-        () => this.#holdExpired(),
-        this.#options.holdLimit ?? HOLD_LIMIT,
-      );
-      this.#options.changed();
-    }
+    if (this.#hold(shown)) this.#options.changed();
     void this.#watch(pull, login);
+  }
+
+  /**
+   * Holds the diff for the comparison "last seen here" asks for, up to {@link HOLD_LIMIT}, if it's on
+   * an older head than `shown`. Returns whether it does.
+   */
+  #hold(shown: string): boolean {
+    const lastSeen = this.#lastSeen;
+    if (lastSeen === undefined || lastSeen === shown || this.#info?.local.kind === 'noGit') {
+      return false;
+    }
+    this.#holding = true;
+    clearTimeout(this.#holdTimer);
+    this.#holdTimer = setTimeout(() => this.#holdExpired(), this.#options.holdLimit ?? HOLD_LIMIT);
+    return true;
+  }
+
+  /**
+   * GitHub's newest head, `shown`, took the place of the one Lo had saved, which the tab opened at:
+   * what it opens on is decided again, up to that head, as if it had opened there.
+   */
+  #openAgain(shown: string): void {
+    this.#openedAt = undefined;
+    this.#defaulted = false;
+    this.#offered = undefined;
+    this.#chosen = undefined;
+    this.#preparing = undefined;
+    this.#nothingNewSince = undefined;
+    const compared = this.#ready !== undefined;
+    this.#ready = undefined;
+    this.#replay = undefined;
+    if (this.#hold(shown) || compared) this.#options.changed();
+    void this.#rebuild();
   }
 
   /**
@@ -1024,7 +1066,8 @@ export class RevisionsTab {
         this.#refreshSince();
         this.#options.changed();
       }
-      this.#release();
+      // Until it's decided what the tab opens on, the diff waits for it.
+      if (this.#defaulted) this.#release();
       return;
     }
     if (same(this.#ready?.chosen, chosen) || same(this.#preparing, chosen)) return;

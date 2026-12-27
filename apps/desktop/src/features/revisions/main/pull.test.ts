@@ -326,6 +326,47 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(view.markers).toEqual({ review: null, lastSeen: APP_PULL.firstHead });
   });
 
+  it('opens again on what changed since last looked, up to GitHub’s newest, once that takes the place of the head Lo saved', async () => {
+    const history = await e2eHistory();
+    const { headActivity } = history;
+    // As Lo saved it, before the second push.
+    const made = revisionsTab({
+      repo: await e2eClone(),
+      history: {
+        ...history,
+        head: APP_PULL.firstHead,
+        headActivity: {
+          ...headActivity,
+          pages: headActivity.pages.map((page) => ({
+            ...page,
+            entries: page.entries.filter(({ after }) => after !== APP_PULL.head),
+          })),
+        },
+      },
+      holdLimit: 30_000,
+    });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.firstHead, Date.now() - 60_000);
+    const first: LocalState = {
+      ...READY,
+      head: APP_PULL.firstHead,
+      mergeBase: APP_PULL.firstBase,
+    };
+    const opened = { ...e2eInfo(first), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    made.tab.update({ ...opened, provisional: true, saved: true });
+    const before = await made.settled((sent) => sent.nothingNewSince !== null);
+    expect(before.nothingNewSince).toBe(APP_PULL.firstHead);
+
+    // GitHub says there's a newer push: the head on screen stays, until the reader loads it.
+    made.tab.update({ ...opened, latest: APP_PULL.head });
+    await made.settled((sent) => sent.revisions.length === 2);
+    expect(made.tab.onScreen().kind).toBe('head');
+    made.tab.update(e2eInfo());
+    const screen = await made.onScreen((shown) => shown.kind !== 'waiting');
+    expect(screen.kind === 'revisions' && screen.comparing.old.head).toBe(APP_PULL.firstHead);
+    const after = await made.settled((sent) => sent.comparison?.from === APP_PULL.firstHead);
+    expect(after).toMatchObject({ comparison: { to: APP_PULL.head }, nothingNewSince: null });
+  });
+
   it('keeps what it compares as it’s switched to another account, and only that account’s markers', async () => {
     const history = await e2eHistory();
     const made = revisionsTab({
