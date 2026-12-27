@@ -1,4 +1,4 @@
-// Merging, in main: `⏎` in the merge panel plans the merge from what GitHub said last, and the plan
+// Merging, in main: `⌘⏎` in the merge panel plans the merge from what GitHub said last, and the plan
 // is kept under a key for the reader to confirm; the window confirms the key and never sends the
 // merge itself. A plan runs once. As it's confirmed, main checks it again: the view still acts as
 // the plan's account, signed in; what GitHub said is whole, at the head on screen, which is still
@@ -712,7 +712,7 @@ export class Merging {
     if (!cached) return refuse('', true);
     const first = this.#planOf(id, view, login, cached.value, choice);
     if (typeof first === 'string') return refuse(first);
-    // The panel's own `⏎` merges it, as it says.
+    // The panel's own `⌘⏎` merges it, as it says.
     if (choice.asked === 'autoMerge' && !isAuto(first.kind)) {
       return refuse(`#${view.number} can merge now`);
     }
@@ -2480,7 +2480,7 @@ function chosenMethod(snapshot: MergeSnapshot, choice: Choice): Method | null {
 /**
  * What `a` or `⌥⏎` plans from `snapshot`, as `choice` asked: auto-merge on, straight in or into
  * the queue once ready, or a merge past the rules; or why neither; or nothing, to plan the merge
- * itself, for `⏎`, or for auto-merge asked when nothing blocks the merge.
+ * itself, for `⌘⏎`, or for auto-merge asked when nothing blocks the merge.
  */
 function otherWay(
   snapshot: MergeSnapshot,

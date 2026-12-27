@@ -108,9 +108,9 @@ function click(element: Element): void {
   });
 }
 
-function press(target: Element, key: string): void {
+function press(target: Element, key: string, metaKey = false): void {
   act(() => {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true }));
   });
 }
 
@@ -238,7 +238,7 @@ describe('the sign-in dialog', () => {
     expect(dialog('sign-in')).toBeNull();
   });
 
-  it('presses Done on ⏎ off its buttons, and says nothing of the keychain', async () => {
+  it('presses Done on ⌘⏎, and says nothing of the keychain', async () => {
     const bridge = installBridge({ 'accounts.signIn': () => waiting });
     render();
     act(() => openSignIn());
@@ -254,14 +254,7 @@ describe('the sign-in dialog', () => {
     const shown = dialog('sign-in');
     expect(status()).toBe('Signed in as rozed-bot');
     expect(shown?.textContent).not.toMatch(/keychain/i);
-    // A button's own `⏎` is left to it.
-    const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-    act(() => {
-      button(shown, 'Done').dispatchEvent(key);
-    });
-    expect(key.defaultPrevented).toBe(false);
-    // On the dialog's text, which a click there left focus on, `⏎` presses Done.
-    press(shown?.querySelector('div[role="status"]') ?? document.body, 'Enter');
+    press(shown?.querySelector('div[role="status"]') ?? document.body, 'Enter', true);
     await settle();
     expect(dialog('sign-in')).toBeNull();
   });
@@ -519,8 +512,8 @@ describe('importing from gh', () => {
     // The way to a sign-in that can is beside it.
     expect(button(dialog('import-gh'), 'Sign in with GitHub…')).toBeDefined();
     expect(button(dialog('import-gh'), 'Import 2 accounts')).toBeDefined();
-    // `⏎` on a switch imports.
-    press(switches[1] ?? document.body, 'Enter');
+    // `⌘⏎` imports, on a switch too.
+    press(switches[1] ?? document.body, 'Enter', true);
     await settle();
     expect(bridge.calls).toContainEqual([
       'accounts.importGh',
@@ -718,7 +711,6 @@ describe('signing out', () => {
     expect(shown?.textContent).toContain('Sign out of rozed-bot?');
     expect(shown?.textContent).toContain('Its sign-in is deleted from this computer.');
     expect(choices()).toHaveLength(0);
-    expect(document.activeElement).toBe(button(shown, 'Sign out'));
     expect(bridge.calls.filter(([channel]) => channel === 'accounts.remove')).toEqual([]);
 
     click(button(shown, 'Sign out'));
@@ -730,9 +722,8 @@ describe('signing out', () => {
     expect(button(dialog('sign-out'), 'Details')).toBeDefined();
     expect(button(dialog('sign-out'), 'Try again')).toBeDefined();
 
-    // Pressing `⏎` where focus has no control of its own tries again.
     refuse = false;
-    press(dialog('sign-out')?.querySelector('p') ?? document.body, 'Enter');
+    press(dialog('sign-out')?.querySelector('p') ?? document.body, 'Enter', true);
     await settle();
     expect(bridge.calls.filter(([channel]) => channel === 'accounts.remove')).toEqual([
       ['accounts.remove', { login: 'rozed-bot' }],
@@ -802,7 +793,7 @@ describe('signing out', () => {
     expect(button(shown, 'Sign out').getAttribute('aria-description')).toBe('Choose an account');
     // Until one is picked, what's deleted is the account's sign-in, whichever it is.
     expect(shown?.textContent).toContain('The account’s sign-in is deleted from this computer.');
-    press(shown ?? document.body, 'Enter');
+    press(shown ?? document.body, 'Enter', true);
     await settle();
     expect(bridge.calls.filter(([channel]) => channel === 'accounts.remove')).toEqual([]);
 

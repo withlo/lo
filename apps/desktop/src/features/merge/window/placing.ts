@@ -2,7 +2,7 @@
 // the panel's main button merges: a GitHub stack's layers below it too, a chain's bottom layer
 // alone, or nothing until the chain is a GitHub stack. The panel asks each time it opens, again
 // when the layers of the pull request's stack move, as main sends them for its stack's tree, and
-// while Lo lists the open pull requests again, which may settle it; `⏎` asks once more before it
+// while Lo lists the open pull requests again, which may settle it; `⌘⏎` asks once more before it
 // refuses for where the pull request sits. What main said last stands while it's asked again, so
 // only the first time it's asked does the panel wait to say what it merges.
 

@@ -1,4 +1,4 @@
-// What merging does in the window: `⏎` in the merge panel, once Lo knows where the pull request
+// What merging does in the window: `⌘⏎` in the merge panel, once Lo knows where the pull request
 // sits, asking again where what the panel heard keeps it from merging, asks main for a plan and
 // shows it in the dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to
 // the panel. "Merge…" from the app menu opens the panel first. Main says how each merge goes on
@@ -83,7 +83,7 @@ function canAsk(cant: typeof cantMerge): true | string {
 
 /**
  * Whether "Merge…" can run: with the panel closed, it opens it, where it can open; in the panel,
- * `⏎` asks for a merge, unless the status says why not. Where the pull request sits is asked as
+ * `⌘⏎` asks for a merge, unless the status says why not. Where the pull request sits is asked as
  * it's pressed, since what the panel last heard may be out of date. While the dialog shows a merge,
  * there's nothing more to ask, and it does nothing.
  */
@@ -162,7 +162,7 @@ function offUnread(id: string, job: JobView): boolean {
   return view === then.get(id) && view?.kind === 'known' && view.state.autoMerge !== null;
 }
 
-/** The views whose `⏎` waits to hear where their pull request sits. */
+/** The views whose `⌘⏎` waits to hear where their pull request sits. */
 const pressed = new Set<string>();
 
 /**
@@ -197,7 +197,7 @@ export function mergeFromPanel(): void {
 
 /**
  * `a` in the open panel: turns auto-merge off at once when it's on, its button busy until main
- * answers; else plans it, as `⏎` plans a merge, for the dialog to confirm.
+ * answers; else plans it, as `⌘⏎` plans a merge, for the dialog to confirm.
  */
 export function autoMergeFromPanel(): void {
   const open = opened();

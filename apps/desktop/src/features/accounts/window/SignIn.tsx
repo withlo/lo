@@ -34,15 +34,14 @@ import {
   type DialogProps,
   type DialogState,
 } from '@lo/ui';
-import { Fragment, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
 import { registry } from '../../../window/commands/registry.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract as app } from '../../app/contract.ts';
 import type { SignInFailure } from '../contract.ts';
 import { closeDialog, copyCode, openGithub, openSignIn } from './dialogs.ts';
-import { enterOffControls } from './focus.ts';
-import { keyOf, labels, shortcut } from './labels.ts';
+import { keyOf } from './labels.ts';
 import type { SignInDialog } from './store.ts';
 
 /** What the sign-in asks GitHub for, as GitHub's page names each, and what it's for. */
@@ -139,8 +138,6 @@ function failed(
     state: 'failed',
     action: {
       label: 'Copy and open GitHub',
-      keys: labels('enter'),
-      shortcut: shortcut('enter'),
       ...way,
     },
     problem: {
@@ -156,8 +153,6 @@ function stepOf(dialog: SignInDialog): Step {
   const action: DialogAction = {
     label: 'Copy and open GitHub',
     working: 'Checking…',
-    keys: labels('enter'),
-    shortcut: shortcut('enter'),
     onRun: () => void openGithub(),
   };
   if (error !== undefined) return failed(dialog, 'failed', error);
@@ -188,14 +183,6 @@ export function SignInView({
   container: HTMLElement | null;
 }) {
   const step = dialog === undefined ? undefined : stepOf(dialog);
-  // `⏎` presses the main button wherever focus is in the dialog but on a control of its own: a
-  // click on its text, coming back from GitHub's page, takes focus off the button.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!enterOffControls(event) || step === undefined) return;
-    event.preventDefault();
-    if (step.state === 'done') closeDialog();
-    else if (step.state !== 'working' && step.action.disabled === undefined) step.action.onRun();
-  };
   const page = dialog?.code?.page;
   const adding = dialog?.adding !== undefined;
   // Where to type the code, while there's one to type, and, while it adds an account, as which:
@@ -218,9 +205,7 @@ export function SignInView({
       state={step?.state}
       action={step?.action}
       problem={step?.problem}
-      leaveKeys={labels('esc')}
       stays="The account check can’t be stopped"
-      onKeyDown={onKeyDown}
       container={container}
       testId="sign-in"
     >

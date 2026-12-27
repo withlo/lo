@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Approve and ship's dialog, with main answered by a stand-in bridge: one title and the revision it
 // approves in every state, over its two steps, the approval then what follows it; the main button
-// busy while Lo checks and while each step runs, saying which; only a fresh `⏎` once the plan shows
-// confirms, never a held one or the press that opened it; once the merge it sent is done the dialog
+// busy while Lo checks and while each step runs, saying which; only a press made once the plan shows
+// confirms it; once the merge it sent is done the dialog
 // says so beside the mark's kiss, with Done, and a toast says it only when the dialog was closed
 // before; a stop is a problem above the foot, with what its reason asks: the merge panel once it
 // approved, Check again where Lo can't tell whether it did, and the newer revision once Lo has it.
@@ -310,7 +310,7 @@ function toastsOf(number: number): string[] {
     .filter((said) => said.includes(`#${number}`));
 }
 
-it('keeps one title over its two steps, checks while it plans and as it confirms, and confirms only on a fresh `⏎` once the plan shows', async () => {
+it('keeps one title over its two steps, checks while it plans and as it confirms, and confirms only a press made once the plan shows', async () => {
   const plan = planOf({ approval: { kind: 'submitPending', comments: 1 } });
   let start: ((confirmed: unknown) => void) | undefined;
   confirming = () =>
@@ -318,16 +318,17 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
       start = resolve;
     });
   draw(<ShipDialog />);
-  // The press that opened it went down before it showed, and `⌘⇧⏎` again doesn't confirm it.
-  const opening = press('Enter', { metaKey: true, shiftKey: true });
-  const plain = press('Enter');
-  await later();
   act(() => shipping.setState({ dialog: { kind: 'planning', id: plan.id, number: plan.number } }));
   await until(() => dialog() !== null);
   expect(title()).toBe('Approve and ship #138?');
   expect(steps()).toEqual([]);
   expect(primary()).toEqual({ says: 'Checking…', busy: true });
   expect(buttons()).toEqual(['Cancel', 'Checking…']);
+  // Its steps don't show yet, so a press doesn't stand for them.
+  await later();
+  act(() => {
+    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
+  });
 
   act(() =>
     shipping.setState({ dialog: { kind: 'confirm', plan, note: undefined, sending: false } }),
@@ -343,11 +344,7 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
   ]);
   expect(buttons()).toEqual(['Cancel', 'Approve and ship']);
   await later();
-  for (const each of [opening, plain, press('Enter', { repeat: true })]) {
-    act(() => {
-      dialog()!.dispatchEvent(each);
-    });
-  }
+  // Nor does `⌘⇧⏎`, which opened it, confirm it.
   act(() => {
     dialog()!.dispatchEvent(press('Enter', { metaKey: true, shiftKey: true }));
   });
@@ -355,7 +352,7 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
 
   // Pressed, main checks it again before anything is sent, and it can still be cancelled.
   act(() => {
-    dialog()!.dispatchEvent(press('Enter'));
+    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
   });
   expect(confirms()).toBe(1);
   expect(bridge.calls.find(([channel]) => channel === 'merge.shipConfirm')?.[1]).toEqual({
@@ -414,9 +411,9 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
     ['Now: Merge it into main.'],
   ]);
   expect(buttons()).toEqual(['Cancel', 'Merging…']);
-  // Nothing more is confirmed, however often `⏎` is pressed.
+  // Nothing more is confirmed, however often it's pressed.
   act(() => {
-    dialog()!.dispatchEvent(press('Enter'));
+    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
   });
   expect(confirms()).toBe(1);
 });
@@ -446,10 +443,10 @@ it('a run that ends while the dialog shows it stays there, says what it did besi
   expect(primary()).toEqual({ says: 'Done', busy: false });
   expect(toastsOf(264)).toEqual([]);
 
-  // `⏎` presses Done, and the dialog goes, with still no toast.
+  // Done, it goes, with still no toast.
   await later();
   act(() => {
-    dialog()!.dispatchEvent(press('Enter'));
+    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
   });
   expect(shipping.getState().dialog).toBeUndefined();
   expect(toastsOf(264)).toEqual([]);

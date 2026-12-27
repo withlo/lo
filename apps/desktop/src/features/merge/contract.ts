@@ -5,7 +5,7 @@
 // While the pull request on screen is in a merge queue, main reads its place there, and once it
 // leaves without merging, why, and sends each view's on `queued`.
 //
-// And merging: `⏎` in the panel asks main for a plan from what GitHub said last, which main keeps
+// And merging: `⌘⏎` in the panel asks main for a plan from what GitHub said last, which main keeps
 // under a key for the reader to confirm; the window confirms the key and never sends the merge
 // itself. Main checks the plan again as it's confirmed, sends it once, and says how each merge goes
 // on `jobs`. A GitHub stack's layer merges with the open layers below it, which its plan names; a
@@ -220,7 +220,7 @@ export type AfterPush = z.output<typeof afterPush>;
  *   when GitHub gives no answer, the account is signed out, or the rate limit holds every read;
  *   else, in `stale`, why the last read failed.
  * - `off`: why Lo merges nothing now, whatever GitHub says of the pull request, if it doesn't.
- * - `auto`, `override`: what `a` and `⌥⏎` do now, as `action` is what `⏎` does; `afterPush`, what
+ * - `auto`, `override`: what `a` and `⌥⏎` do now, as `action` is what `⌘⏎` does; `afterPush`, what
  *   a push before it merges does to the approvals, which turning auto-merge on warns of.
  */
 export const mergeState = z.strictObject({
@@ -391,7 +391,7 @@ export const planKey = z.string().regex(/^[0-9a-f-]{36}$/);
 export const planKind = z.enum(['merge', 'enqueue', 'autoMerge', 'whenReady', 'override']);
 export type PlanKind = z.output<typeof planKind>;
 
-/** What the reader asked of the panel: `⏎` merges, `a` turns auto-merge on, `⌥⏎` overrides. */
+/** What the reader asked of the panel: `⌘⏎` merges, `a` turns auto-merge on, `⌥⏎` overrides. */
 export const asked = z.enum(['merge', 'autoMerge', 'override']);
 export type Asked = z.output<typeof asked>;
 

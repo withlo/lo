@@ -4,16 +4,12 @@
 // main button is busy while Lo checks and while each step runs, saying which, and nothing leaves the
 // dialog from the press until it has run; a stop is a problem above the foot, with "Try again" or
 // what its reason asks, and once it's done the line above the foot says so, with "Done" the one
-// button, beside the mark's kiss where it merged. `⏎` presses the main button and `Esc` leaves. A
-// held key confirms nothing, and nor does the press that opened it: only a fresh press of `⏎` once
-// the plan shows.
+// button, beside the mark's kiss where it merged. Only a press made once the plan shows confirms it.
 
 import { Callout, Dialog, LogoMotion, Problem, Steps, type DialogState } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { usePull, useTabState, withoutBidi } from '../../tab/window/shared.ts';
 import type { ShipPlan } from '../contract.ts';
 import { withBranch } from './chips.tsx';
@@ -43,17 +39,6 @@ import {
 } from './shipWords.ts';
 import { merging, shipping, statuses, type ShipDialog as Dialogue } from './store.ts';
 import { confirmLabel, detailsOf, refusalText } from './words.ts';
-
-/** A key written in Lo's notation, such as `enter`, as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
 
 /** The dialog's main button, as it is now. */
 interface Primary {
@@ -85,10 +70,8 @@ interface Shown {
   readonly done?: { readonly line: string; readonly landed: boolean } | undefined;
   /** Where it has got to, which the foot follows: nothing leaves it while it's `working`. */
   readonly state: DialogState;
-  /** Its main button, `⏎`: busy while it works, "Done" once it has. */
+  /** Its main button: busy while it works, "Done" once it has. */
   readonly primary: Primary;
-  /** What focus follows: its main button moves to it when this changes. */
-  readonly step: string;
 }
 
 /** What the main button says while main checks the plan, before and as it's confirmed. */
@@ -212,8 +195,6 @@ function shownOf(dialog: Dialogue): Shown {
   switch (dialog.kind) {
     case 'planning':
       return {
-        // There from the start, so focus is on it, not on Cancel, when the plan comes.
-        step: 'planning',
         state: 'ask',
         primary: { label: shipLabel(), run: () => undefined, busy: true, working: CHECKING },
         body: undefined,
@@ -221,7 +202,6 @@ function shownOf(dialog: Dialogue): Shown {
     case 'confirm': {
       const { plan } = dialog;
       return {
-        step: `confirm ${plan.key}`,
         // Pressed, main checks it again before anything is sent, and runs it: nothing leaves it.
         state: dialog.sending ? 'working' : 'ask',
         primary: {
@@ -240,12 +220,10 @@ function shownOf(dialog: Dialogue): Shown {
       const head = plan?.head ?? refusal.newer?.from;
       const details = detailsOf(refusal);
       const said = refusalText(refusal);
-      const step = `refused ${plan?.key ?? dialog.id}`;
       // Lo is still finding out where its merge would go: that's progress, not a failure, and the
       // dialog asks again as it goes.
       if (stillFinding(dialog)) {
         return {
-          step: 'planning',
           state: 'ask',
           primary: { label: shipLabel(), run: () => undefined, busy: true, working: CHECKING },
           body,
@@ -255,7 +233,6 @@ function shownOf(dialog: Dialogue): Shown {
       if (refusal.newer !== null && head !== undefined) {
         const end = newerEnd(dialog.number, refusal, head);
         return {
-          step,
           body,
           ...endShown(
             end.kind === 'failed' ? { ...end, details } : end,
@@ -266,7 +243,6 @@ function shownOf(dialog: Dialogue): Shown {
         };
       }
       return {
-        step,
         body,
         state: 'failed',
         primary: { label: 'Try again', run: shipAgain, busy: false },
@@ -285,7 +261,6 @@ function shownOf(dialog: Dialogue): Shown {
       const job = phase?.kind === 'sending' ? jobsByKey(phase.job) : undefined;
       const shown = runningOf(plan, view, job);
       return {
-        step: `running ${plan.key} ${phase?.kind ?? ''} ${shown.end.kind}`,
         body: <StepList steps={shown.steps} plan={plan} />,
         ...endShown(
           shown.end,
@@ -339,14 +314,6 @@ function DoneRow({ line, landed }: { line: string; landed: boolean }) {
   );
 }
 
-/** What takes `⏎` for itself: a button, a link or a field. */
-const CONTROLS = 'button, a[href], input, textarea, select, [role="button"]';
-
-/** When a key that has just gone down would have gone down, on the clock events are stamped by. */
-function stampNow(): number {
-  return new Event('lo-now').timeStamp;
-}
-
 /** The view a dialog is about, and its pull request's number. */
 function aboutOf(dialog: Dialogue | undefined): { id: string; number: number } {
   if (!dialog) return { id: '', number: 0 };
@@ -374,11 +341,7 @@ export function ShipDialog() {
   const { id, number } = aboutOf(dialog);
   const pull = usePull(id);
   useReplan(dialog, id);
-  const button = useRef<HTMLButtonElement>(null);
-  /** When what the dialog shows now came up: a press before then isn't one for it. */
-  const shownAt = useRef(Number.POSITIVE_INFINITY);
   const shown = dialog && shownOf(dialog);
-  const step = shown?.step;
   const open = dialog !== undefined;
   const head = headOf(dialog, id);
   const plan = dialog && dialog.kind !== 'planning' ? dialog.plan : undefined;
@@ -386,38 +349,6 @@ export function ShipDialog() {
   const description = [pull?.header?.title ?? '', head ? revision(labelsOf(id), head) : '']
     .filter((part) => part !== '')
     .join(' · ');
-  // A held key repeats, and focus follows each main button as it comes up, so a held `⏎` would
-  // press the next one too. While the dialog is open, only a key's first press acts.
-  useEffect(() => {
-    if (!open) return undefined;
-    const held = (event: globalThis.KeyboardEvent) => {
-      if (!event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('keydown', held, true);
-    return () => document.removeEventListener('keydown', held, true);
-  }, [open]);
-  // The main button takes focus as the dialog moves on, so `⏎` does what it says. Two frames: the
-  // button that had it may have just gone, and the dialog takes focus back for itself first.
-  useEffect(() => {
-    shownAt.current = stampNow();
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => button.current?.focus());
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [step]);
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Enter' || event.defaultPrevented) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    // Another control with focus, such as Cancel, takes its own press.
-    const target = event.target instanceof Element ? event.target.closest(CONTROLS) : null;
-    if (target !== null && target !== button.current) return;
-    event.preventDefault();
-    // Only a fresh press, once what it would press is on screen.
-    if (event.repeat || event.timeStamp < shownAt.current) return;
-    if (shown && shown.state !== 'working' && !shown.primary.busy) shown.primary.run();
-  };
   const primary = shown?.primary;
   const failed = shown?.state === 'failed';
   return (
@@ -438,13 +369,7 @@ export function ShipDialog() {
         busy: primary?.busy === true,
         working: primary?.working,
         widest: widestOf([...WORDS, primary?.label]),
-        keys: labels('enter'),
-        shortcut: shortcut('enter'),
       }}
-      leaveKeys={labels('esc')}
-      mainRef={button}
-      initialFocus={button}
-      onKeyDown={onKeyDown}
       container={document.getElementById('root')}
       testId="ship-confirm"
     >

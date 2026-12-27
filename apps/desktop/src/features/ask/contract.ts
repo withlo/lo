@@ -1,7 +1,7 @@
 // Questions main asks in the window and waits on, drawn as Lo's own dialog: main asks, the window
 // draws the question and sends back what the reader pressed, and only an answer to the question
 // main is asking, with its id, from the window it asked in, counts. "Cancel" is the answer to
-// anything else: `⏎` and `Esc`, no window to ask in, the window closing, and Lo quitting.
+// anything else: `Esc`, no window to ask in, the window closing, and Lo quitting.
 
 import { z } from 'zod';
 

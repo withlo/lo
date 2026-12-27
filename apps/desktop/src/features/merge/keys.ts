@@ -5,16 +5,16 @@
 // commit's title and message, `]t` goes to the next unresolved thread, and `Esc` closes it; each
 // has its control in the panel. In the commit's fields, `Esc` goes back to the panel. The header's
 // merge status has a right-click menu that opens the panel, and each reason one that opens its
-// page: both are rows to the menus, which only the merge feature's commands are listed for. `⏎` in
-// the panel, its main button, merges, or adds the pull request to the merge queue, once the dialog
-// it opens is confirmed; that dialog takes its own `⏎` and `Esc`. Review › Merge… in the app menu
+// page: both are rows to the menus, which only the merge feature's commands are listed for. `⌘⏎` in
+// the panel, and in its commit's fields, its main button, merges, or adds the pull request to the
+// merge queue, once the dialog it opens is confirmed. Review › Merge… in the app menu
 // opens the panel first. `a`, the panel's auto-merge button, turns auto-merge on the same way,
 // through the dialog, or with it on turns it off at once, and `⌥⏎` merges past the base branch's
 // rules, which its dialog confirms only with the pull request's number typed. When Lo can't tell
 // whether a merge it sent went, the status's menu checks again, as the banner that says so does.
 // `⌘⇧⏎` approves and ships the pull request on screen, from anywhere in its tab but where a box, a
-// dialog, the palette or a menu has the keys, through one dialog that lists each step and takes its
-// own `⏎` and `Esc`; the status's menu offers it too.
+// dialog, the palette or a menu has the keys, through one dialog that lists each step; the status's
+// menu offers it too.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -100,8 +100,8 @@ export default defineCommands(
     merge: {
       label: 'Merge…',
       group: 'Merge',
-      keys: ['enter'],
-      when: panel,
+      keys: ['cmd+enter'],
+      when: { scope: ['merge', 'commit'] },
       bar: { menu: 'Review', section: 'merge', order: 10 },
       control: 'the merge panel’s main button',
     },

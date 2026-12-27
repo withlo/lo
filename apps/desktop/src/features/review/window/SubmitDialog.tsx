@@ -5,15 +5,11 @@
 // or, once GitHub's answer was lost and Lo can't tell whether it was submitted, "Check again", which
 // only looks, and Close, which leaves while it looks. An approval ends here, done, with the mark's
 // kiss; any other review closes it. What can't go dims the button, or the verdict, with why.
-// `⌘⏎` presses the main button from anywhere in it, the summary included, and a held key presses
-// nothing more.
 
 import { Button, Choices, Dialog, LogoMotion, Problem, Spinner } from '@lo/ui';
-import { ariaShortcut, keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
-import { registry } from '../../../window/commands/registry.ts';
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
@@ -21,7 +17,6 @@ import type { DialogView, ReviewEventRow } from '../contract.ts';
 import { choose, closeDialog, runPrimary, showRevision, stepNow, TITLE } from './actions.ts';
 import {
   counted,
-  dialogKey,
   draftLine,
   held,
   pausedUntil,
@@ -33,17 +28,6 @@ import {
 } from './model.ts';
 import { reviewStore, revisions, submitting, type Dialog as Open } from './store.ts';
 import { Summary } from './Summary.tsx';
-
-/** A key, as this system shows it. */
-function labels(keys: string): string[] {
-  const { system } = registry();
-  return keyLabels(systemStrokes(parseKeys(keys), system), system);
-}
-
-/** A key written in Lo's notation as `aria-keyshortcuts` says it, for a screen reader. */
-function shortcut(keys: string): string | undefined {
-  return ariaShortcut(systemStrokes(parseKeys(keys), registry().system));
-}
 
 /** The comments of your pending review that go with it, each with where it is and its opening. */
 function Pending({ read }: { read: DialogView }) {
@@ -93,41 +77,11 @@ export function SubmitDialog() {
   const accounts = useAccounts();
   usePauseEnd(open);
   const editor = useRef<HTMLElement>(null);
-  const primary = useRef<HTMLButtonElement>(null);
-  const isOpen = open !== undefined;
   const label = (head: string) => revisionLabel(comparison, head);
   const step = stepNow();
 
-  // `⌘⏎` presses the main button from anywhere in the dialog, before the summary's editor hears it,
-  // and a held key that would confirm does nothing more: a held `⌘⏎` that opened the dialog never
-  // submits it, nor does one held after it's submitted. A held `⏎` in the summary goes on making
-  // lines.
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      const inEditor =
-        event.target instanceof Element && event.target.closest('.cm-editor') !== null;
-      const does = dialogKey(event, registry().system, inEditor);
-      if (does === undefined) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (does === 'submit') runPrimary();
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [isOpen]);
-
-  // Done, "Done" has focus, wherever it was as the review went.
-  const done = step?.state === 'done';
-  useEffect(() => {
-    if (!done) return undefined;
-    const frame = requestAnimationFrame(() => primary.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [done]);
-
   const read = open?.read;
   const event: ReviewEventRow = open?.event ?? 'COMMENT';
-  const keys = labels('cmd+enter');
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : read?.login;
   // Who it's from is worth saying only where it could be someone else.
   const account =
@@ -139,7 +93,7 @@ export function SubmitDialog() {
 
   return (
     <Dialog
-      open={isOpen}
+      open={open !== undefined}
       onOpenChange={(next) => {
         if (!next) closeDialog();
       }}
@@ -153,8 +107,6 @@ export function SubmitDialog() {
           label: step.primary.label,
           working: step.primary.working,
           onRun: runPrimary,
-          keys,
-          shortcut: shortcut('cmd+enter'),
           disabled: off,
           again: step.state === 'failed' ? step.primary.label : undefined,
           // Its answer was lost, so Lo can't tell whether the review was submitted.
@@ -165,9 +117,7 @@ export function SubmitDialog() {
         }
       }
       problem={step?.problem}
-      leaveKeys={labels('esc')}
-      mainRef={primary}
-      initialFocus={read ? editor : primary}
+      initialFocus={read ? editor : undefined}
       container={document.getElementById('root')}
       testId="submit-review"
     >

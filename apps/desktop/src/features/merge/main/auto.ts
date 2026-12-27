@@ -1,5 +1,5 @@
 // What `a` and `⌥⏎` do in the merge panel, decided from what GitHub said, as `@lo/review`'s
-// `mergeAction` decides what `⏎` does. `a` turns auto-merge on when only waits stand in the way, or
+// `mergeAction` decides what `⌘⏎` does. `a` turns auto-merge on when only waits stand in the way, or
 // a block Lo can't explain, which may be one: GitHub then merges the pull request, or on a branch
 // with a merge queue adds it to the queue, once they clear. With auto-merge on, `a` turns it off.
 // `⌥⏎` merges past the base branch's rules, for an account GitHub lets bypass them, when they're

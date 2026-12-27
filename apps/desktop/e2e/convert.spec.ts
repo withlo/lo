@@ -174,7 +174,7 @@ async function confirmOnC(page: Page): Promise<void> {
   await makeStack(page);
   const dialog = page.getByTestId('make-stack');
   await expect(dialog.getByRole('list', { name: 'Steps' })).toBeVisible({ timeout: 20_000 });
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
 }
 
 const MADE = [
@@ -219,7 +219,7 @@ test('converts a chain to a GitHub stack once the reader confirms it, and only t
 
   await makeStack(page);
   await expect(steps).toBeVisible({ timeout: 20_000 });
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(dialog.getByRole('status')).toHaveText('Converted to GitHub stack', {
     timeout: 30_000,
   });
