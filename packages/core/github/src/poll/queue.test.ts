@@ -73,6 +73,61 @@ test('writes start a second after the previous write', async () => {
   ]);
 });
 
+test('reads go on while a write waits out the spacing, and it goes next once that ends', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  void queue.write(request('write a', 100, log, start));
+  void queue.write(request('write b', 100, log, start));
+  void queue.read(request('poll c', 400, log, start));
+  void queue.read(request('poll d', 400, log, start));
+  void queue.read(request('poll e', 400, log, start));
+  await advanceTo(start, 3000);
+  expect(log).toEqual([
+    ['write a', 0, 100],
+    ['poll c', 100, 500],
+    ['poll d', 500, 900],
+    // Under way as the spacing ends at 1,100, it finishes first.
+    ['poll e', 900, 1300],
+    ['write b', 1300, 1400],
+  ]);
+
+  // With no read about, it goes as the spacing ends, and a read that comes before then goes at once.
+  void queue.write(request('write f', 100, log, start));
+  await advanceTo(start, 3200);
+  void queue.write(request('write g', 100, log, start));
+  await advanceTo(start, 3500);
+  void queue.read(request('poll h', 100, log, start));
+  await advanceTo(start, 5000);
+  expect(log.slice(5)).toEqual([
+    ['write f', 3000, 3100],
+    ['poll h', 3500, 3600],
+    ['write g', 4100, 4200],
+  ]);
+});
+
+test('a write given up on through the spacing is never made, and the next one still waits it out', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  void queue.write(request('write a', 100, log, start));
+  const giveUp = new AbortController();
+  const refused = queue.write(request('write b', 100, log, start), giveUp.signal).then(
+    () => 'made',
+    () => 'refused',
+  );
+  await advanceTo(start, 500);
+  giveUp.abort();
+  expect(await refused).toBe('refused');
+  expect(vi.getTimerCount()).toBe(0);
+  void queue.write(request('write c', 100, log, start));
+  await advanceTo(start, 2000);
+  expect(log).toEqual([
+    ['write a', 0, 100],
+    ['write c', 1100, 1200],
+  ]);
+});
+
 test('a request is made only once it holds the queue', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
