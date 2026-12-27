@@ -584,8 +584,11 @@ export class Registry {
       // A field inside a code view, such as Vim's prompt, is typed into as insert mode is.
       if (place.text === 'field')
         return {
-          ...{ scope: name, within, text: true, editable },
+          scope: name,
+          within,
+          text: true,
           view: { mode: 'insert', pending: false },
+          editable,
         };
       const { mode, pending, count, plain, target } = source.keyState();
       const on = (kind: TargetKind) => isOn(target, kind);

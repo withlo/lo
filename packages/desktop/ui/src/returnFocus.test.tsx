@@ -133,32 +133,32 @@ describe('closing a dialog', () => {
   });
 });
 
-describe('closing a popover its own control opens', () => {
-  const popover = (open: boolean) => (
-    <Popover
-      open={open}
-      onOpenChange={() => {}}
-      trigger={<button>Account</button>}
-      label="Account"
-      scope="menu"
-    >
-      <button>Sign out</button>
-    </Popover>
+const popover = (open: boolean) => (
+  <Popover
+    open={open}
+    onOpenChange={() => {}}
+    trigger={<button>Account</button>}
+    label="Account"
+    scope="menu"
+  >
+    <button>Sign out</button>
+  </Popover>
+);
+
+/** Opens a popover and closes it, and says what has focus then. */
+async function focusAfter(show: (open: boolean) => void): Promise<Element | null> {
+  show(true);
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest('[data-lo-scope="menu"]')).toBeTruthy(),
   );
+  show(false);
+  return document.activeElement;
+}
 
-  /** Opens and closes it, and says what has focus then. */
-  async function after(show: (open: boolean) => void): Promise<Element | null> {
-    show(true);
-    await vi.waitFor(() =>
-      expect(document.activeElement?.closest('[data-lo-scope="menu"]')).toBeTruthy(),
-    );
-    show(false);
-    return document.activeElement;
-  }
-
+describe('closing a popover its own control opens', () => {
   it('gives focus back to the view it was in, which a click on the control left it in', async () => {
     const { container, show } = page(popover);
-    expect(await after(show)).toBe(container);
+    expect(await focusAfter(show)).toBe(container);
   });
 
   it('gives it back to the control a key pressed, or where nothing had it', async () => {
@@ -167,10 +167,10 @@ describe('closing a popover its own control opens', () => {
       (each) => each.textContent === 'Account',
     )!;
     control.focus();
-    expect(await after(show)).toBe(control);
+    expect(await focusAfter(show)).toBe(control);
     control.blur();
     expect(document.activeElement).toBe(document.body);
-    expect(await after(show)).toBe(control);
+    expect(await focusAfter(show)).toBe(control);
   });
 });
 

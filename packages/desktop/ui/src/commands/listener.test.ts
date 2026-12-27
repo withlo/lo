@@ -632,7 +632,9 @@ describe('a key pressed in no view', () => {
     widget('plain');
     widget('row');
     const heard: string[] = [];
-    const hear = (event: Event) => heard.push((event.target as Element).id);
+    const hear = ({ target }: Event) => {
+      if (target instanceof Element) heard.push(target.id);
+    };
     document.addEventListener(KEY_EVENT, hear);
     press('plain', 'q');
     document.removeEventListener(KEY_EVENT, hear);
@@ -702,11 +704,12 @@ describe('a key pressed in no view', () => {
   });
 });
 
-describe('a press on the window around the views', () => {
-  function pressOn(target: Element): boolean {
-    return target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-  }
+/** Presses the pointer on `target`. Says whether the browser goes on with the press. */
+function pressOn(target: Element): boolean {
+  return target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+}
 
+describe('a press on the window around the views', () => {
   test('leaves focus where it is on a bar or a control, and not in text or a view', () => {
     const { body } = document;
     const bar = document.createElement('div');

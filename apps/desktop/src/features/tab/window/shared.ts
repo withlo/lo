@@ -64,7 +64,7 @@ import { Placeholder, waitedFor } from './Placeholder.tsx';
 import {
   activeOf,
   followPages,
-  onFront,
+  onFront as hearFront,
   pullsStore,
   tabsStore,
   type PageTab,
@@ -503,8 +503,6 @@ export const status = defineSlot<{ tab: PullTab }>('tab.status');
 
 export { withoutBidi } from '../../../ipc/cause.ts';
 
-export { onFront };
-
 /**
  * Holds what's under `came` in its left panel as `came` takes its place there, while `holds`: asked
  * as it does, in the frame it's first drawn in, so one that comes before anything is drawn under it
@@ -636,6 +634,17 @@ export function sendsOff(view: PullView | undefined): string | undefined {
  */
 export function onSwitch(listener: OnSwitch): () => void {
   return hearSwitches(listener);
+}
+
+/**
+ * Calls `listener` as another view comes to the front, before anything of it is drawn, with the id
+ * of the view that leaves the screen, none where its tab closed, and of the one that comes. Returns
+ * a function that stops it.
+ */
+export function onFront(
+  listener: (left: string | undefined, came: string | undefined) => void,
+): () => void {
+  return hearFront(listener);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */

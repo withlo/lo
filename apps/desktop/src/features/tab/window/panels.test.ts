@@ -165,6 +165,18 @@ describe('the right panel’s views', () => {
   });
 });
 
+/** Tab `id`, a stack's of two layers, `layer` on screen unless it's its own. */
+function pull(id: string, layer?: number): Tab {
+  const tab: Tab = { id, kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 1, layers: [1, 2] };
+  return layer === undefined ? tab : { ...tab, layer };
+}
+
+/** Draws the threads' list in the right panel, as a tab does. */
+function drawPanel(): HTMLElement {
+  document.body.innerHTML = '<aside data-lo-right><div data-lo-scope="threads" tabindex="0">';
+  return document.querySelector<HTMLElement>('[data-lo-scope]')!;
+}
+
 describe('focus in the right panel', () => {
   beforeAll(() => {
     setRowSizes();
@@ -201,17 +213,7 @@ describe('focus in the right panel', () => {
   it('is there again as its tab is back, but not as another layer of the tab is', () => {
     const stop = keepPanelFocus();
     onTestFinished(stop);
-    const pull = (id: string, layer?: number): Tab => ({
-      ...{ id, kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 1 },
-      ...(layer === undefined ? {} : { layer }),
-      layers: [1, 2],
-    });
     const other = pull('b');
-    /** The threads' list, as a tab draws it. */
-    const drawPanel = () => {
-      document.body.innerHTML = '<aside data-lo-right><div data-lo-scope="threads" tabindex="0">';
-      return document.querySelector<HTMLElement>('[data-lo-scope]')!;
-    };
     showTabs({ tabs: [pull('a'), other], active: 'a' });
     drawPanel().focus();
     showTabs({ tabs: [pull('a'), other], active: 'b' });

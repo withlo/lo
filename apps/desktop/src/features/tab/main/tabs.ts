@@ -492,7 +492,7 @@ export function createTabs(options: TabListOptions): TabList {
         if (tab === onScreen) return true;
         if (tab.kind !== 'queue' && tab.kind !== 'glossary') return true;
         if (onScreen && isSameTab(onScreen, tab)) return false;
-        return !moved.slice(0, at).some((before) => isSameTab(before, tab));
+        return !moved.slice(0, at).some((each) => isSameTab(each, tab));
       });
       commit({ ...state, kept });
     },

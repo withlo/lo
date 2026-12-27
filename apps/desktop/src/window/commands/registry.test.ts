@@ -183,50 +183,62 @@ describe('two middle views side by side', () => {
   });
 });
 
-describe('focus that comes back to a view', () => {
-  /** A view on screen with a box in it, on screen too unless scrolled to `top`, and a panel. */
-  function writing(top = 0) {
-    const reading = drawn('overview');
-    const box = document.createElement('div');
-    box.setAttribute('data-lo-scope', 'box');
-    box.tabIndex = -1;
-    reading.box.append(box);
-    const at = (y: number) => () => new DOMRect(0, y, 100, 100);
-    reading.box.getBoundingClientRect = at(0);
-    box.getBoundingClientRect = at(top);
-    const panel = document.createElement('button');
-    document.body.append(panel);
-    taken.push(setMiddle(reading.middle));
-    return { ...reading, writing: box, panel };
-  }
+/** A view on screen with a box in it, on screen too unless scrolled to `top`, and a panel. */
+function writing(top = 0) {
+  const reading = drawn('overview');
+  const box = document.createElement('div');
+  box.setAttribute('data-lo-scope', 'box');
+  box.tabIndex = -1;
+  reading.box.append(box);
+  reading.box.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+  box.getBoundingClientRect = () => new DOMRect(0, top, 100, 100);
+  const panel = document.createElement('button');
+  document.body.append(panel);
+  taken.push(setMiddle(reading.middle));
+  return { ...reading, writing: box, panel };
+}
 
+/** Draws a popup with a list in it, `inert` as it leaves. */
+function popup(inert: boolean): HTMLElement {
+  const element = document.createElement('div');
+  element.setAttribute('data-lo-over', '');
+  element.toggleAttribute('inert', inert);
+  const list = document.createElement('div');
+  list.setAttribute('data-lo-scope', 'dialog');
+  list.tabIndex = -1;
+  element.append(list);
+  document.body.append(element);
+  return list;
+}
+
+describe('focus that comes back to a view', () => {
   it('is where it was in it, as a panel closes, and then the view’s own on Esc', () => {
-    const view = writing();
-    view.writing.focus();
-    view.panel.focus();
+    const at = writing();
+    at.writing.focus();
+    at.panel.focus();
     returnToMiddle();
-    expect(document.activeElement).toBe(view.writing);
-    view.panel.focus();
+    expect(document.activeElement).toBe(at.writing);
+    at.panel.focus();
     escapeToMiddle();
-    expect(document.activeElement).toBe(view.writing);
+    expect(document.activeElement).toBe(at.writing);
     escapeToMiddle();
-    expect(document.activeElement).toBe(view.box);
+    expect(document.activeElement).toBe(at.box);
   });
 
   it('is where the view puts it once what had it is gone, or was clicked away from', () => {
-    const view = writing();
-    view.writing.focus();
-    view.panel.focus();
-    view.writing.remove();
+    const at = writing();
+    at.writing.focus();
+    at.panel.focus();
+    at.writing.remove();
     returnToMiddle();
-    expect(document.activeElement).toBe(view.box);
-    view.box.append(view.writing);
-    view.writing.focus();
+    expect(document.activeElement).toBe(at.box);
+    at.box.append(at.writing);
+    at.writing.focus();
     // A click on nothing in the view takes focus from the box, as the browser does.
-    view.writing.blur();
-    view.box.click();
+    at.writing.blur();
+    at.box.click();
     const own = vi.fn<() => void>();
-    focusAgain(view.box, own);
+    focusAgain(at.box, own);
     expect(own).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(document.body);
   });
@@ -245,28 +257,17 @@ describe('focus that comes back to a view', () => {
   });
 
   it('goes to a popup that’s open and lost it, for any key, and Esc goes nowhere else', () => {
-    const view = writing();
-    view.writing.focus();
-    view.panel.focus();
+    const at = writing();
+    at.writing.focus();
+    at.panel.focus();
     keysToFront(true);
-    expect(document.activeElement).toBe(view.panel);
-    const popup = (inert: boolean) => {
-      const element = document.createElement('div');
-      element.setAttribute('data-lo-over', '');
-      element.toggleAttribute('inert', inert);
-      const list = document.createElement('div');
-      list.setAttribute('data-lo-scope', 'dialog');
-      list.tabIndex = -1;
-      element.append(list);
-      document.body.append(element);
-      return list;
-    };
+    expect(document.activeElement).toBe(at.panel);
     const open = popup(false);
     // The newest is leaving, and takes nothing.
     popup(true);
     keysToFront();
     expect(document.activeElement).toBe(open);
-    view.panel.focus();
+    at.panel.focus();
     keysToFront(true);
     expect(document.activeElement).toBe(open);
   });

@@ -96,7 +96,15 @@ function forTheFront(element: Element | null, event: KeyboardEvent): boolean {
 function again(win: Win, event: KeyboardEvent): KeyboardEvent {
   const { key, code, keyCode, location, repeat, metaKey, ctrlKey, altKey, shiftKey } = event;
   return new win.KeyboardEvent('keydown', {
-    ...{ key, code, keyCode, location, repeat, metaKey, ctrlKey, altKey, shiftKey },
+    key,
+    code,
+    keyCode,
+    location,
+    repeat,
+    metaKey,
+    ctrlKey,
+    altKey,
+    shiftKey,
     modifierAltGraph: event.getModifierState('AltGraph'),
     modifierCapsLock: event.getModifierState('CapsLock'),
     bubbles: true,
