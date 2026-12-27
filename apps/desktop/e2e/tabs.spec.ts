@@ -476,6 +476,7 @@ test('macOS’s File, View, Go and Window menus list choosing an account, the pu
       'View: Narrow ',
       'View: Reset width ',
       'View: Reset layout ',
+      'View: Refresh Command+R',
       'Go: Go to other view ',
       'Window: Next tab Command+Shift+]',
       'Window: Previous tab Command+Shift+[',
