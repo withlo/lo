@@ -1,15 +1,16 @@
 // Comment boxes: a small Markdown editor, under the line it comments on, in the thread there if
 // there is one, or on its own where a caller puts it. It grows as you type. Around the editor sits a
 // frame the caller draws in the parts the box makes: a head, a note, a preview that takes the
-// editor's place, a dropzone over it, the uploads and a foot. `⌘⏎` adds the comment to the review
-// and `⌥⏎` posts it now; `⌘⇧V` shows the preview or the editor, and `⌘⇧A` asks to attach files;
-// `Esc` closes the box. Focus in it means typing: it's a plain editor, with a caret. With Vim keys
-// on (`setVim`) it has Vim's keys instead: it opens in insert mode, `Esc` leaves that, and `Esc`
-// again closes the box. Files dropped or pasted go to the caller, never into the text. While the
-// caller holds it, as while it's sent, no key changes its text. The box is a scope of its own,
-// `box`, so Lo's keys for the diff don't reach it, and its Vim keeps its own jumps: `⌃o` and `⌃i`
-// there are Vim's. A box can open as another was, as when the view it's in is drawn anew: in the
-// same mode, with the same caret, selection, undo history and preview.
+// editor's place, a dropzone over it, the uploads and a foot. `⌘⏎` sends it as the foot's filled
+// button does and `⌥⏎` as its other; `⌘⇧V` shows the preview or the editor, and `⌘⇧A` asks to
+// attach files; `Esc` closes the box. Focus in it means typing: it's a plain editor, with a caret.
+// With Vim keys on (`setVim`) it has Vim's keys instead: it opens in insert mode, `Esc` leaves that,
+// and `Esc` again closes the box. Files dropped or pasted go to the caller, never into the text.
+// While the caller holds it, as while it's sent, no key changes its text, and focus goes back to
+// where the box is, so the next key acts there. The box is a scope of its own, `box`, so Lo's keys
+// for the diff don't reach it, and its Vim keeps its own jumps: `⌃o` and `⌃i` there are Vim's. A
+// box can open as another was, as when the view it's in is drawn anew: in the same mode, with the
+// same caret, selection, undo history and preview.
 
 import {
   defaultKeymap,
@@ -51,7 +52,7 @@ import type {
   KeptBox,
   Mode,
   Place,
-  Send,
+  SendKey,
   Span,
 } from './api.ts';
 import { mapJumps } from './jumps.ts';
@@ -123,8 +124,9 @@ export interface BoxOptions {
    */
   escape: (box: CommentBox) => void;
   /**
-   * `Esc` in the box while it's held, as while its comment is sent: focus goes back to where the
-   * box is, and the box stays, the comment on it. Unless it's given, `escape` hears it.
+   * The box is held with focus in it, as its comment is sent, or `Esc` is pressed in it while it is:
+   * focus goes back to where the box is, and the box stays, the comment on it. Unless it's given,
+   * the comment on it takes focus, and `escape` hears `Esc`.
    */
   leave?: ((box: CommentBox) => void) | undefined;
   /** `close()` on its handle: with `landed`, what it sent is drawn already. */
@@ -190,6 +192,8 @@ export class CommentBox implements BoxHost, KeySource {
   #holding = false;
   /** Held, it stays as it was written, its text read-only, rather than showing its `sent` part. */
   #asText = false;
+  /** Its text was taken to be sent, and the comment isn't ready to draw yet. */
+  #frozen = false;
   /** Focus left the box as it moved into another widget, and is on its way back. */
   #refocusing = false;
   readonly #shown: ((box: CommentBox) => void) | undefined;
@@ -243,8 +247,8 @@ export class CommentBox implements BoxHost, KeySource {
     dropzone.hidden = true;
     const body = document.createElement('div');
     body.className = 'lo-diffcomposer__body';
-    const send = (how: Send) => () => {
-      if (this.text.trim()) on.submit(how);
+    const send = (key: SendKey) => () => {
+      if (this.text.trim()) on.submit(key);
       return true;
     };
     const extensions: Extension[] = [
@@ -279,8 +283,8 @@ export class CommentBox implements BoxHost, KeySource {
       // Vim's, which a keymap's own handler, at the default precedence, would follow.
       Prec.highest(
         keymap.of([
-          { key: 'Mod-Enter', run: send('review'), scope: BOX_KEYS },
-          { key: 'Alt-Enter', run: send('now'), scope: BOX_KEYS },
+          { key: 'Mod-Enter', run: send('main'), scope: BOX_KEYS },
+          { key: 'Alt-Enter', run: send('other'), scope: BOX_KEYS },
           {
             key: 'Mod-Shift-v',
             run: () => {
@@ -669,7 +673,13 @@ export class CommentBox implements BoxHost, KeySource {
    * `text.empty` where it has none.
    */
   hold(on: boolean, text?: HeldText): void {
-    if (on === this.#holding) return;
+    if (on === this.#holding && !this.#frozen) return;
+    if (!on && this.#frozen) {
+      this.#frozen = false;
+      this.view.dispatch({ effects: this.#held.reconfigure([]) });
+      return;
+    }
+    this.#frozen = false;
     const focused = this.dom.contains(this.dom.ownerDocument.activeElement);
     if (on) this.#asText = text !== undefined;
     const card = !this.#asText;
@@ -680,15 +690,58 @@ export class CommentBox implements BoxHost, KeySource {
     const empty = on && text !== undefined ? placeholder(heldEmpty(text)) : [];
     this.view.dispatch({ effects: this.#held.reconfigure(on ? [readOnly(), empty] : []) });
     if (card) {
+      if (on) this.#keepHeight();
       this.#parts.sent.hidden = !on;
       this.dom.classList.toggle('is-sent', on);
     } else {
       this.dom.classList.toggle('is-held', on);
     }
     if (!focused) return;
-    // Focus stays in the box, so its keys and the code's don't change hands while it's sent.
-    if (on && card) this.#parts.sent.focus({ preventScroll: true });
-    else if (!on) this.focusShown();
+    // It's sent: the next key is for what's around it, never for what's on its way.
+    if (on && card) {
+      if (this.#leave) this.#leave(this);
+      else this.#parts.sent.focus({ preventScroll: true });
+    } else if (!on) this.focusShown();
+  }
+
+  /**
+   * Stays as tall as it is until its caller has drawn the comment it sent in it: laid out before
+   * then, as when focus moves, it would be empty, and the scroll of what it's in would be pulled
+   * back to the nearer end. Let go before that frame shows.
+   */
+  #keepHeight(): void {
+    const { offsetHeight, style } = this.dom;
+    if (offsetHeight === 0) return;
+    style.minHeight = `${offsetHeight}px`;
+    const drawn = new ResizeObserver(() => {
+      if (this.#holding && this.#parts.sent.offsetHeight === 0) return;
+      drawn.disconnect();
+      style.minHeight = '';
+    });
+    drawn.observe(this.#parts.sent);
+  }
+
+  /** Takes the text as it is, to be sent, as `Composer.freeze` says. */
+  freeze(): void {
+    if (this.#holding || this.#frozen) return;
+    const focused = this.dom.contains(this.dom.ownerDocument.activeElement);
+    this.#frozen = true;
+    leaveToNormal(this.view);
+    this.view.dispatch({ effects: this.#held.reconfigure(readOnly()) });
+    if (focused) this.#leave?.(this);
+  }
+
+  /** Whether any of the box is on screen, as far as its pane shows. */
+  get onScreen(): boolean {
+    if (!this.dom.isConnected) return false;
+    if ('checkVisibility' in this.dom && !this.dom.checkVisibility({ visibilityProperty: true })) {
+      return false;
+    }
+    const box = this.dom.getBoundingClientRect();
+    const frame = scrollPane(this.dom)?.getBoundingClientRect();
+    const top = Math.max(0, frame?.top ?? 0);
+    const bottom = Math.min(window.innerHeight, frame?.bottom ?? window.innerHeight);
+    return box.height > 0 && box.bottom > top && box.top < bottom;
   }
 
   /**
@@ -764,6 +817,7 @@ export class CommentBox implements BoxHost, KeySource {
     const draft = (): string => this.text;
     const mode = (): Mode => this.#mode();
     const previewing = (): boolean => this.previewing;
+    const onScreen = (): boolean => this.onScreen;
     return {
       get text() {
         return draft();
@@ -774,7 +828,11 @@ export class CommentBox implements BoxHost, KeySource {
       get previewing() {
         return previewing();
       },
+      get onScreen() {
+        return onScreen();
+      },
       focus: () => this.focus(),
+      freeze: () => this.freeze(),
       hold: (on, text) => this.hold(on, text),
       insert: (text) => this.insert(text),
       replace: (from, to, text, record) => this.replace(from, to, text, record),

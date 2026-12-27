@@ -1,13 +1,14 @@
 // A pull request's timeline, the third of its tab's middle views: the description card, then
 // everything that happened to the pull request, oldest first, as GitHub lists it, and at its end
 // the box that comments on the pull request itself. Main reads it the first time it's shown, and
-// keeps it current; a long one draws its newest page while the older events are read. What comes
-// while it's on screen waits for the reader's next key, click or scroll, and the row they're
-// reading stays where it is as it comes. The keyboard moves between its
-// rows (`j`, `k`), the list being one focusable element with the row the keyboard is on as its
-// active descendant. Posts draw through the comments' `Post`, from GitHub's rendering of them; your
-// own comments have Edit and Delete, and an edit's box is drawn in the comment's card. With code
-// beside, the diff follows the review the keyboard is on to its first comment.
+// keeps it current; a long one draws its newest page while the older events are read. `c` before
+// it's read opens the box under the first of its skeleton's rows, and the rows come above it. What
+// comes while it's on screen waits for the reader's next key, click or scroll, and the row they're
+// reading stays where it is as it comes. The keyboard moves between its rows (`j`, `k`), the list
+// being one focusable element with the row the keyboard is on as its active descendant. Posts draw
+// through the comments' `Post`, from GitHub's rendering of them; your own comments have Edit and
+// Delete, and an edit's box is drawn in the comment's card. With code beside, the diff follows the
+// review the keyboard is on to its first comment.
 
 import {
   Countdown,
@@ -15,7 +16,7 @@ import {
   keepEnd,
   Label,
   Problem,
-  Swap,
+  swapIn,
   Timeline,
   TimelineChecks,
   TimelineComment,
@@ -59,6 +60,7 @@ import {
   PullCommentEdit,
   PullCommentNote,
   settleSent,
+  useBoxAhead,
   useEditsOnPull,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
@@ -81,6 +83,7 @@ import {
   hasCode,
   inStop,
   keptRow,
+  READING,
   revealHidden,
   rowTarget,
   setDrawn,
@@ -160,20 +163,8 @@ export function TimelineMiddle({ tab, shown }: { tab: PullTab; shown: boolean })
   return <TimelineOf tab={tab} shown={shown} />;
 }
 
-/**
- * What the middle shows in place of the timeline, which `Esc` gives focus to. While the timeline is
- * read, it stands in for the middle of the window: focus on it is nowhere in particular, so keys
- * typed meanwhile go on in the rows once they're drawn and take focus.
- */
-function Note({
-  shown,
-  waiting = false,
-  children,
-}: {
-  shown: boolean;
-  waiting?: boolean;
-  children: ReactNode;
-}) {
+/** What the middle shows in place of the timeline, which `Esc` gives focus to. */
+function Note({ shown, children }: { shown: boolean; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   useMiddle(
     shown,
@@ -181,13 +172,7 @@ function Note({
     () => root.current,
   );
   return (
-    <div
-      ref={root}
-      tabIndex={-1}
-      className="h-full outline-none"
-      data-lo-timeline="note"
-      data-lo-middle={waiting || undefined}
-    >
+    <div ref={root} tabIndex={-1} className="h-full outline-none" data-lo-timeline="note">
       {children}
     </div>
   );
@@ -294,7 +279,9 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
     () => timeline && rowsOf(timeline, repository, { sidebar, revisions, author, reading }),
     [timeline, repository, sidebar, revisions, author, reading],
   );
-  const { rows, landed, saving } = useSent(tab.id, timeline, made, author);
+  const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  // The box at its end was asked for before the timeline was read.
+  const ahead = useBoxAhead(tab.id);
   switch (status) {
     case 'signIn':
       return (
@@ -309,44 +296,49 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
         </Note>
       );
     case 'failed':
-      return (
-        <Note shown={shown}>
-          <Failed tab={tab} view={view} />
-        </Note>
-      );
+      if (!ahead) {
+        return (
+          <Note shown={shown}>
+            <Failed tab={tab} view={view} />
+          </Note>
+        );
+      }
+      break;
     case 'loading':
     case 'ready':
     case undefined:
-      // Its rows take the skeleton's place in one Swap.
-      return (
-        <Swap id={rows ? 'rows' : 'reading'} className="h-full">
-          {rows ? (
-            <Rows tab={tab} shown={shown} rows={rows} landed={landed} saving={saving} />
-          ) : (
-            <Note shown={shown} waiting>
-              <MiddlePlaceholder
-                tab={tab}
-                status="Reading timeline…"
-                skeleton={
-                  // In line with the rows, whose scrollbar's room is kept whether it shows or not.
-                  <div className="overflow-hidden gutter-stable">
-                    <TimelineSkeleton />
-                  </div>
-                }
-              />
-            </Note>
-          )}
-        </Swap>
-      );
+      break;
     default:
       status satisfies never;
-      return null;
   }
+  const lead =
+    status === 'failed' ? (
+      <Failed tab={tab} view={view} />
+    ) : ahead ? (
+      <div aria-hidden="true">
+        <TimelineSkeleton short />
+      </div>
+    ) : (
+      <MiddlePlaceholder tab={tab} status={READING} skeleton={<TimelineSkeleton />} />
+    );
+  return (
+    <Rows
+      tab={tab}
+      shown={shown}
+      rows={rows}
+      lead={made ? undefined : lead}
+      landed={landed}
+      saving={saving}
+    />
+  );
 }
+
+/** The rows of a timeline that isn't read yet. */
+const NO_ROWS: readonly Row[] = [];
 
 /** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request add. */
 interface WithSent {
-  readonly rows: readonly Row[] | undefined;
+  readonly rows: readonly Row[];
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
   /** What each comment whose edit is on its way says in its time's place: "Saving…". */
@@ -364,13 +356,13 @@ const NONE: ReadonlyMap<string, string> = new Map();
 function useSent(
   tab: string,
   timeline: TimelineView['timeline'] | undefined,
-  made: readonly Row[] | undefined,
+  made: readonly Row[],
   author: string | undefined,
 ): WithSent {
   const sent = useSentOnPull(tab);
   const login = useLogin(tab);
   const added = useMemo(() => {
-    if (!made || sent.length === 0) return undefined;
+    if (sent.length === 0) return undefined;
     const me = login === undefined ? undefined : { login, type: 'User' };
     const byAuthor = login !== undefined && login.toLowerCase() === author?.toLowerCase();
     return sentRows(sent, timeline, made, me, byAuthor);
@@ -380,7 +372,7 @@ function useSent(
     if (added) settleSent(tab, added.shown);
   }, [tab, added]);
   return useMemo(() => {
-    if (!made || !added) return { rows: made, landed: NONE, saving: NONE };
+    if (!added) return { rows: made, landed: NONE, saving: NONE };
     const { edits } = added;
     const saving = new Map<string, string>();
     for (const [comment, edit] of edits) if (edit.saving) saving.set(comment, edit.saving);
@@ -469,17 +461,48 @@ function keysOf(id: string): string[] | undefined {
   return first && keyLabels(first, registry().system);
 }
 
-/** The timeline's rows, in a list the keyboard moves through, and the box at its end. */
+/**
+ * As a timeline's rows take the place of what waited for them, they come in one Swap, with the box
+ * at its end, in `end`, unless it was there before them, `ahead`. The list and the box stay as they
+ * are, with their focus.
+ */
+function useRowsCome(
+  waiting: boolean,
+  ahead: boolean,
+  list: RefObject<HTMLElement | null>,
+  end: RefObject<HTMLElement | null>,
+): void {
+  const waited = useRef(waiting);
+  useLayoutEffect(() => {
+    const came = waited.current && !waiting;
+    waited.current = waiting;
+    if (!came) return undefined;
+    const stops = [list.current, ahead ? null : end.current].map((each) => each && swapIn(each));
+    return () => {
+      for (const stop of stops) stop?.();
+    };
+    // Only as they come: `ahead` says how the box was then.
+  }, [waiting]);
+}
+
+/**
+ * The timeline's rows, in a list the keyboard moves through, and the box at its end. While they're
+ * read, `lead` stands in their place, with the comments sent meanwhile under it, and the box only
+ * once it's been asked for.
+ */
 function Rows({
   tab,
   shown,
   rows,
+  lead,
   landed,
   saving,
 }: {
   tab: PullTab;
   shown: boolean;
   rows: readonly Row[];
+  /** What stands in the rows' place while they're read, or couldn't be. */
+  lead: ReactNode;
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
   /** What each comment whose edit is on its way says in its time's place: "Saving…". */
@@ -487,6 +510,9 @@ function Rows({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const waiting = lead !== undefined;
+  const ahead = useBoxAhead(tab.id);
   const kept = useTabState(focusedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
@@ -494,15 +520,18 @@ function Rows({
   const now = useNow(shown);
   useTabState(shownHidden, tab.id);
   const login = useLogin(tab.id);
+  const ends = !waiting || ahead;
   // The marker by the box at its end, which a comment it sends is drawn with from its first frame.
-  const marker = login === undefined ? undefined : loginImage(login, 'xl');
+  const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
   useHolding(tab.id, shown, root, rows);
   useKeptRow(tab.id, rows, landed, list);
+  useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
-  // which goes as the reader scrolls it off screen.
-  useLayoutEffect(() => (root.current ? keepEnd(root.current) : undefined), []);
+  // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
+  // above it: not for a skeleton alone, which its rows may be shorter than.
+  useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
@@ -561,7 +590,8 @@ function Rows({
   return (
     <div
       ref={root}
-      className="relative h-full overflow-y-auto gutter-stable"
+      // A skeleton is cut off at the pane's foot: a wait never scrolls.
+      className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
       data-lo-scope="timeline"
       {...menu}
     >
@@ -570,11 +600,16 @@ function Rows({
         tabIndex={0}
         focused={focused}
         aria-label="Timeline"
+        aria-busy={waiting || undefined}
+        lead={lead}
         end={
-          login !== undefined && (
-            <TimelineEnd marker={{ login, image: marker }}>
-              <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
-            </TimelineEnd>
+          login !== undefined &&
+          ends && (
+            <div ref={end}>
+              <TimelineEnd marker={{ login, image: marker }}>
+                <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
+              </TimelineEnd>
+            </div>
           )
         }
       >

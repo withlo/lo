@@ -381,6 +381,11 @@ export function showInstead(tab: string, asOpens = false): boolean {
   return showMiddle(tab, INSTEAD);
 }
 
+/** Whether the view {@link showInstead} shows, the timeline, is on screen in tab `tab`. */
+export function insteadShown(tab: string): boolean {
+  return viewsShown(tab).includes(INSTEAD);
+}
+
 /**
  * The middle view pull request's tab `tab` opened on, by id, or is opening on as it's first drawn:
  * nothing before it's drawn. A view drawn as the tab opens is the one when it's this.

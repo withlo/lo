@@ -120,6 +120,7 @@ import {
 import { Said, tell } from './Said.tsx';
 import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
 import { followThreadsMode, threadsMode } from './mode.ts';
+import { askNonce } from './page.ts';
 import {
   canShowPopover,
   closePopover,
@@ -418,6 +419,7 @@ export default {
     }),
   ],
   start() {
+    void askNonce();
     followVim();
     // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
     followThreadsMode((next) => {

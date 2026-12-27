@@ -544,6 +544,31 @@ for (const layout of ['split', 'inline'] as const) {
       expect(Math.abs(after! - before!)).toBeLessThan(1);
     });
 
+    test('a thread that goes from above the screen leaves a comment box being written in where it is, with no line on screen above it', async () => {
+      const page = await open(layout);
+      const lines = await onScreen(page);
+      const above = lines[2]!.line;
+      const under = lines[10]!.line;
+      const height = await page.evaluate(() => window.innerHeight);
+      const tall = { id: 'tall', line: under, height };
+      await page.evaluate(
+        (at) =>
+          window.harness.threads([{ id: 'going', line: at.above, height: 120 }, at.tall], true),
+        { above, tall },
+      );
+      await drawn(page, ['going', 'tall']);
+      await page.evaluate((line) => window.harness.compose(line), under);
+      await frames(page);
+      const before = await page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+      expect(before).toBeGreaterThan(0);
+      expect(before).toBeLessThan(height);
+
+      await page.evaluate((thread) => window.harness.threads([thread]), tall);
+      await frames(page);
+      const after = await page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+      expect(Math.abs(after! - before!)).toBeLessThan(1);
+    });
+
     test('a click on a thread lets a thread waiting above it come, and the one clicked stays under the pointer', async () => {
       const page = await open(layout);
       const lines = await onScreen(page);
@@ -2132,16 +2157,15 @@ for (const [layout, mode] of [
 }
 
 for (const mode of ['beside', 'between'] as const) {
-  test(`${mode} lines, \`Esc\` in a box held as its comment is sent, after its lines changed, takes focus to its new last line`, async () => {
+  test(`${mode} lines, a box held as its comment is sent, after its lines changed, gives focus to its new last line`, async () => {
     const page = await openPicking('split');
     await page.evaluate((shown) => window.harness.composeLines(5, 7, shown, 'Kept text'), mode);
     await frames(page);
     await page.evaluate(() => window.harness.moveLines(5, 9));
     await frames(page);
     await page.locator('.lo-diffcomposer .cm-content').focus();
-    await page.evaluate(() => window.harness.holdLines(true));
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
-    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.harness.holdLines(true));
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
     const line = await page.evaluate(() => {
       const node = document.getSelection()?.anchorNode;

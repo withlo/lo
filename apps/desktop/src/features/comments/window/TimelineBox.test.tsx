@@ -57,6 +57,8 @@ vi.mock('@lo/ui/code', () => ({
         on.change(field.value);
       },
       preview() {},
+      onScreen: true,
+      freeze() {},
       hold() {},
       close: () => field.remove(),
       dismiss() {
@@ -179,6 +181,8 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
         text,
         mode: 'insert',
         previewing: false,
+        onScreen: true,
+        freeze() {},
         focus() {},
         insert() {},
         replace() {},

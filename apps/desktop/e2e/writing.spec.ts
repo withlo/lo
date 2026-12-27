@@ -15,7 +15,8 @@
 // (`testing/src/derivations.ts`), and the dialog stays to show it's done. Beside lines, as Lo
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
-// typed, its draft is whole, and the note that says so opens it.
+// typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
+// box opens at its key all the same, and gives the keys back as its comment is sent.
 
 import { writeFileSync } from 'node:fs';
 
@@ -314,6 +315,32 @@ test.describe('beside lines, with a write recorded', () => {
     await expect(made).toContainText('Pending', { timeout: 20_000 });
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
     expect(await lineGap(page)).toBe(before);
+  });
+});
+
+test.describe('with GitHub 800 ms away', () => {
+  test.use({ cassette: 'app_comments_write' });
+
+  test('two comments typed in a row: each box opens at its key and takes every key after it', async ({
+    page,
+    github,
+  }) => {
+    await open(page);
+    await onLineTwo(page);
+    github.delay = 800;
+    await page.keyboard.press('c');
+    await page.keyboard.type(COMMENT);
+    await expect(boxes(page)).toContainText(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await page.keyboard.press('j');
+    await page.keyboard.press('c');
+    await page.keyboard.type(SUMMARY);
+    const next = boxes(page).filter({ hasText: SUMMARY });
+    await expect(next.locator('.lo-diffcomposer__head')).toContainText('Line 3');
+    // The first comes meanwhile, and leaves the next as it is, still typed in.
+    await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    await page.keyboard.type(' Go on.');
+    await expect(next).toContainText(`${SUMMARY} Go on.`);
   });
 });
 

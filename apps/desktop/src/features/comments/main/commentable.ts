@@ -1,21 +1,13 @@
 // Which lines GitHub takes a comment on, in main: a file's hunks in the pull request's diff at the
 // revision in the newer column, which `@lo/review`'s `CommentableLines` reads in the window. They
-// come from GitHub's patch of the file when that revision is the latest head, read once for each
-// view and head, and otherwise, or where GitHub gave none, from the local copy's, from where that
-// revision branched off, as GitHub diffs a pull request. With neither, Lo can't tell, and only a
-// comment on the file is offered. Nothing here calls Electron.
+// come from the local copy, which asks nobody, from where that revision branched off, as GitHub
+// diffs a pull request. Until it's there, they come from GitHub's patch of the file, when that
+// revision is the latest head, from the read of its files the diff makes too, once for each view
+// and head. With neither, Lo can't tell. Nothing here calls Electron.
 
 import type { Repo } from '@lo/git';
 import { parseOid } from '@lo/git';
-import {
-  fileHead,
-  type Hunk,
-  parsePatch,
-  type Poller,
-  type PullFile,
-  PullRef,
-  readPullFiles,
-} from '@lo/github';
+import { fileHead, type Hunk, parsePatch, type Poller, type PullFile, PullRef } from '@lo/github';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -28,7 +20,7 @@ const MAX_PAGES = 30;
 const KEEP_REQUESTS = 200;
 
 /** What the commentable lines use of an account's poller. */
-export type CommentablePoller = Pick<Poller, 'readOnce' | 'pullRequest'>;
+export type CommentablePoller = Pick<Poller, 'pullFiles' | 'pullRequest'>;
 
 export interface CommentableOptions {
   readonly view: (id: string) => PullTabInfo | undefined;
@@ -109,15 +101,14 @@ export class CommentableReads {
     if (info.run) throw new IpcError('refused', 'A run of layers takes no comments.');
     if (info.acting?.kind !== 'account') throw new IpcError('refused', 'Sign in to comment.');
     const { login } = info.acting;
+    const local = await this.#local(id, info, commit, path, previous);
+    if (local.kind !== 'unknown') return local;
     const pull = new PullRef(info.repository.owner, info.repository.name, info.number);
     const poller = await this.#options.poller(login);
     const latest = poller.pullRequest(pull)?.details.headRefOid ?? info.latest;
-    if (commit === latest) {
-      const listed = await this.#listing(id, poller, pull, commit);
-      const said = listed && fromListing(listed.files, listed.complete, path);
-      if (said) return said;
-    }
-    return this.#local(id, info, commit, path, previous);
+    if (commit !== latest) return local;
+    const listed = await this.#listing(id, poller, pull, commit);
+    return (listed && fromListing(listed.files, listed.complete, path)) ?? local;
   }
 
   /** Forgets what was read for views that have closed. */
@@ -132,10 +123,11 @@ export class CommentableReads {
     const key = `${id}|${head}`;
     let listing = this.#listed.get(key);
     if (!listing) {
+      const limits = { maxPages: MAX_PAGES, keepRequests: KEEP_REQUESTS };
+      // Someone is about to write on it.
+      const wanted = () => this.#options.view(id) !== undefined;
       listing = poller
-        .readOnce((client) =>
-          readPullFiles(client, pull, { maxPages: MAX_PAGES, keepRequests: KEEP_REQUESTS }),
-        )
+        .pullFiles(pull, head, limits, { wanted, priority: 'foreground' })
         .then((read) => {
           // GitHub listed them at another head: a push since.
           const at = read.head ?? read.files.map(fileHead).find((each) => each !== undefined);
