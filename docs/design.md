@@ -1086,12 +1086,14 @@ trust.
   comments, and the account you're acting as where you have more than one. `⇥` is the next verdict,
   from the summary too, and the main button is named for the one chosen. On your own PRs only
   Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole in the
-  next frame, from what Lo has already; if your pending review isn't read yet, a press waits for it.
+  next frame, from what Lo has already.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
   place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
-  revision that was on screen, though you load another, leave the tab or close it. If it fails, the
-  header says so and opens the dialog again, your summary in it, with why; away from that header, a
-  toast says how it went.
+  revision that was on screen, though you load another, leave the tab or close it. Pressed before Lo
+  had read your pending review, it goes only if that has no comments, which the dialog couldn't have
+  listed, or only ones you wrote in Lo since. A pull request's tabs share one summary. If it fails,
+  the header says so and opens the dialog again, your summary in it, with why; away from that
+  header, a toast says how it went.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
