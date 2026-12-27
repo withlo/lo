@@ -777,6 +777,175 @@
   }
 }
 
+/* A video in a text. Its box is as wide as the text it's in, and as tall as a picture of 16 by 9
+   over its controls: 480 px of picture at most, and in a table's cell no narrower than its controls
+   need. It takes that room before anything of the video has come, whatever shape the video then is,
+   and keeps it while the player is shown large. */
+@utility video-box {
+  --video-bar: var(--lo-sp-32);
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: calc(var(--lo-sp-64) * 4);
+  max-width: calc(480px * 16 / 9);
+  padding-bottom: var(--video-bar);
+  &::before {
+    content: '';
+    display: block;
+    aspect-ratio: 16 / 9;
+  }
+}
+/* The player fills its box. Shown large, it's a popover: over the window, all of which it takes, so
+   nothing under it has the pointer. */
+@utility video-player {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  border-radius: var(--lo-r-md);
+  background: none;
+  color: var(--lo-fg);
+  font: var(--lo-text-small);
+  user-select: none;
+  &:popover-open {
+    position: fixed;
+    display: grid;
+    place-items: center;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    background: var(--lo-scrim);
+    transition: background-color var(--lo-dur) var(--lo-ease-out);
+    app-region: no-drag;
+    @starting-style {
+      background-color: transparent;
+    }
+  }
+}
+/* Its picture, over its controls, which alone fill the screen in full screen. Shown large, it's at
+   the video's own shape, as large as fits with room around it for a click outside, and it grows from
+   its place, as Slide moves what stays on screen. */
+@utility video-screen {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--video-bar);
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--lo-r-md);
+  background: var(--lo-bg-chrome);
+  &:not(:focus-visible) {
+    box-shadow: inset 0 0 0 1px var(--lo-border);
+  }
+  :popover-open > & {
+    --video-fit: calc(100vh - 2 * var(--lo-sp-40) - var(--video-bar));
+    width: calc(100vw - 2 * var(--lo-sp-40));
+    max-width: max(var(--video-fit) * var(--video-shape, 1.7778), var(--lo-sp-64) * 5);
+    height: fit-content;
+    transform-origin: 0 0;
+    transition: transform var(--lo-dur) var(--lo-ease-in-out);
+  }
+  &:fullscreen {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    border-radius: 0;
+  }
+}
+@utility video-picture {
+  display: block;
+  min-height: 0;
+  background: var(--lo-hover);
+  & > video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  :popover-open > :not(:fullscreen) > & {
+    aspect-ratio: var(--video-shape, 1.7778);
+    width: 100%;
+    max-height: var(--video-fit);
+  }
+}
+/* What's said in the middle of the picture: that it can be played, that it's waited for, or that it
+   can't be. A click goes through to the picture. */
+@utility video-mark {
+  position: absolute;
+  inset: 0 0 var(--video-bar);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lo-sp-8) var(--lo-sp-12);
+  pointer-events: none;
+  & button {
+    pointer-events: auto;
+  }
+}
+@utility video-disc {
+  display: grid;
+  place-items: center;
+  width: var(--lo-sp-48);
+  height: var(--lo-sp-48);
+  border-radius: 50%;
+  background: var(--lo-bg-overlay);
+  box-shadow: var(--lo-shadow-pop);
+}
+@utility video-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--lo-sp-4);
+  min-width: 0;
+  padding-inline: var(--lo-sp-6);
+}
+/* The clock keeps the room of the longest it says of a video under an hour, so the bar beside it
+   stays where it is as the video's length comes. */
+@utility video-clock {
+  flex: none;
+  min-width: 11ch;
+  color: var(--lo-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* The bar that says where it is, and is dragged to move it: `--video-at` of its way from 0 to 1,
+   where the thumb's middle is. */
+@utility video-scrub {
+  --video-thumb: var(--lo-sp-12);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0 var(--lo-sp-4);
+  appearance: none;
+  background: none;
+  &:focus-visible {
+    box-shadow: none;
+  }
+  &::-webkit-slider-runnable-track {
+    height: var(--lo-sp-4);
+    border-radius: var(--lo-r-pill);
+    background: linear-gradient(
+      to right,
+      var(--lo-accent)
+        calc(var(--video-thumb) / 2 + var(--video-at, 0) * (100% - var(--video-thumb))),
+      var(--lo-border-strong) 0
+    );
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--video-thumb);
+    height: var(--video-thumb);
+    margin-top: calc((var(--lo-sp-4) - var(--video-thumb)) / 2);
+    border-radius: 50%;
+    background: var(--lo-fg);
+  }
+  &:disabled {
+    opacity: 0;
+  }
+}
+
 /* A suggested change's lines: each line's sign in a gutter of its own, then the line, a row on the
    code's line each. */
 @utility suggestion-lines {

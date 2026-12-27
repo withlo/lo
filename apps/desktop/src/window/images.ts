@@ -1,8 +1,9 @@
-// The addresses features give `<img>` for images from GitHub: the window loads an image only from
-// main, on the image scheme, never from its host. Main fetches each from GitHub's image hosts and
-// serves it once it has checked it's an image.
+// The addresses features give `<img>` and `<video>` for images and videos from GitHub: the window
+// loads each only from main, on the image and media schemes, never from its host. Main fetches each
+// from GitHub's hosts and serves it once it has checked it's what it's asked for as.
 
 import { redrawPictures, type AvatarSize } from '@lo/ui';
+import { useMemo } from 'react';
 
 import {
   avatarImageAddress,
@@ -10,14 +11,22 @@ import {
   postImageAddress,
   readImageAddress,
 } from '../ipc/images.ts';
+import { postVideoAddress } from '../ipc/media.ts';
 
 /**
- * Where to load an image in a post from, in view `view` of a pull request's tab, whose account
- * main fetches it as: `address` is the image's own, as the post's tree gives it. Nothing for an
- * address that isn't on one of GitHub's image hosts, which shows as a link instead.
+ * Where to load the images and videos in a text from, as `Markdown` takes them, by the address the
+ * text's tree gives each: in view `view` of a pull request's tab, whose account main fetches them
+ * as. Nothing for an address that isn't on one of GitHub's hosts for it, which shows as a link
+ * instead.
  */
-export function postImage(view: string, address: string): string | undefined {
-  return postImageAddress(view, address);
+export function useServedMedia(view: string) {
+  return useMemo(
+    () => ({
+      images: (address: string) => postImageAddress(view, address),
+      videos: (address: string) => postVideoAddress(view, address),
+    }),
+    [view],
+  );
 }
 
 /**

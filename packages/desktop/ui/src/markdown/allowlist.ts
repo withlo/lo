@@ -5,6 +5,9 @@
  * every hostile fixture to it. No attribute holds a style or a handler, and only an image's and its
  * picture's sources hold an address: one on Lo's image scheme, which main serves, and only when the
  * document gives one. A source's media is Lo's own, for its theme.
+ *
+ * A video's player isn't in it. It's a control of Lo's own (`Video`), drawn only when the document
+ * gives an address on Lo's media scheme, and all it holds of the text's is that and a name.
  */
 export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   p: ['role', 'dir'],

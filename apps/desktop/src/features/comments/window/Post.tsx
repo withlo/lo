@@ -7,7 +7,8 @@
 // or when no rendering is coming. Once it shows a tree, as when it's edited, that stays until the
 // next can take its place, drawn into the same elements. Its HTML is asked for as it comes near the
 // screen. The background process makes the tree, tried again when the process restarts, is busy or
-// doesn't answer; its images load through main, as the view's account, and links open through main.
+// doesn't answer; its images and videos load through main, as the view's account, and links open
+// through main.
 
 import { mayHoldHtml } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
@@ -15,7 +16,7 @@ import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { postImage } from '../../../window/images.ts';
+import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { HTML_LIMIT, MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
@@ -131,7 +132,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   // as this card takes that one's place.
   const [made, setMade] = useState(() => keptFor(view, post, text));
   const [near, setNear] = useState(false);
-  const image = useCallback((url: string) => postImage(view, url), [view]);
+  const media = useServedMedia(view);
   // What it couldn't make a tree of: from its HTML, it's made from its Markdown instead.
   const [failed, setFailed] = useState<Failed>({});
   const htmlFailed = failed.html?.html === html && failed.html?.markdown === text;
@@ -231,7 +232,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
           <Markdown
             tree={shown.tree}
             onFollow={follow}
-            images={image}
+            {...media}
             replaced={replaced}
             className="lo-prose lo-prose--comment read-comment"
           />

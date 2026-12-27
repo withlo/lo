@@ -2,8 +2,9 @@
  * Draws `@lo/markdown`'s tree: a closed switch over each node's `kind`, which makes only Lo's own
  * elements and sets every attribute itself. Nothing in the tree is markup, an attribute, a class or
  * a style, so whatever the text said, the page holds only what this file writes. Text is set only
- * as text, never as HTML. Nothing loads from anywhere but an image, and that only from main, at
- * the address the document's `image` gives on Lo's image scheme; without one, an image is a link.
+ * as text, never as HTML. Nothing loads from anywhere but an image and a video, and those only from
+ * main, at the address the document's `image` or `video` gives on Lo's scheme for it; without one,
+ * each is a link.
  *
  * Links have no address on the page. Following one hands its target to the document, which opens
  * an `https://` page through main, moves to an anchor in itself, or gives an extension's target
@@ -53,15 +54,18 @@ import type {
   Table,
   Target,
   Text,
+  Video as VideoNode,
 } from '@lo/markdown';
 import { imageSize } from '@lo/markdown';
 
 import { UNFOCUSABLE } from '../focus.ts';
+import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
 import type { Anchors } from './scope.ts';
+import { Video } from './Video.tsx';
 
 /** Where a reader followed a link: an `https://` page, a name in the document, or the extension's. */
 export type Followed<X extends Extension = Plain> =
@@ -115,6 +119,11 @@ export interface Rendering<X extends Extension = Plain> {
    */
   readonly image?: ((node: Image, url: string) => string | undefined) | undefined;
   /**
+   * Where to play a video from: an address on Lo's media scheme, which main serves, or nothing to
+   * show it as a link to it. Without this, every video is a link.
+   */
+  readonly video?: ((node: VideoNode) => string | undefined) | undefined;
+  /**
    * The lines a suggested change in it replaces, where the tree doesn't say, as Markdown alone
    * doesn't: those the comment is on, as the diff shows them.
    */
@@ -133,6 +142,9 @@ function keyOf<X extends Extension>(r: Rendering<X>, node: object, index: number
 
 /** The scheme main serves images on, the only one an image here loads from. */
 const IMAGE_SCHEME = 'lo-image:';
+
+/** The scheme main serves videos on, the only one a video here plays from. */
+const MEDIA_SCHEME = 'lo-media:';
 
 const RenderingContext = createContext<Rendering<Extension> | undefined>(undefined);
 
@@ -227,6 +239,7 @@ type PlainInline<X extends Extension> =
   | InlineCode
   | Link<X>
   | Image
+  | VideoNode
   | Break
   | Sub<X>
   | Sup<X>
@@ -263,6 +276,7 @@ const PLAIN_INLINES: ReadonlySet<string> = new Set(
     inlineCode: true,
     link: true,
     image: true,
+    video: true,
     break: true,
     sub: true,
     sup: true,
@@ -292,77 +306,26 @@ function isPlainTarget<X extends Extension>(target: Target<X>): target is PlainT
 }
 
 /**
- * The first `most` images in `blocks`, in the order they're read, among the nodes `@lo/markdown`
- * makes itself: an extension's own hold none.
+ * The first `most` images and videos in `blocks`, in the order they're read, an extension's own
+ * blocks included. It walks with an explicit stack, so no tree can overflow it.
  */
 export function firstImages<X extends Extension>(
   blocks: readonly Block<X>[],
   most: number,
-): ReadonlySet<Image> {
-  const found = new Set<Image>();
-  const inlines = (nodes: readonly Inline<X>[]): void => {
-    for (const node of nodes) {
-      if (found.size >= most || !isPlainInline(node)) continue;
-      switch (node.kind) {
-        case 'image':
-          found.add(node);
-          break;
-        case 'strong':
-        case 'emphasis':
-        case 'strike':
-        case 'link':
-        case 'sub':
-        case 'sup':
-        case 'kbd':
-          inlines(node.children);
-          break;
-        case 'text':
-        case 'inlineCode':
-        case 'break':
-        case 'mention':
-        case 'footnoteReference':
-          break;
-        default:
-          node satisfies never;
-          throw new Error(`A kind of text Lo doesn’t know: ${JSON.stringify(node)}.`);
-      }
+): ReadonlySet<object> {
+  const found = new Set<object>();
+  const stack: unknown[] = [blocks];
+  while (stack.length > 0 && found.size < most) {
+    const node = stack.pop();
+    if (typeof node !== 'object' || node === null) continue;
+    if ('kind' in node && (node.kind === 'image' || node.kind === 'video')) {
+      found.add(node);
+      continue;
     }
-  };
-  const walk = (nodes: readonly Block<X>[]): void => {
-    for (const node of nodes) {
-      if (found.size >= most || !isPlainBlock(node)) continue;
-      switch (node.kind) {
-        case 'paragraph':
-        case 'heading':
-          inlines(node.children);
-          break;
-        case 'quote':
-        case 'alert':
-          walk(node.children);
-          break;
-        case 'list':
-        case 'footnotes':
-          for (const item of node.items) walk(item.children);
-          break;
-        case 'table':
-          for (const cell of node.head) inlines(cell);
-          for (const row of node.rows) for (const cell of row) inlines(cell);
-          break;
-        case 'details':
-          inlines(node.summary);
-          walk(node.children);
-          break;
-        case 'code':
-        case 'rule':
-        case 'suggestion':
-          break;
-        default:
-          node satisfies never;
-          throw new Error(`A kind of block Lo doesn’t know: ${JSON.stringify(node)}.`);
-      }
-    }
-  };
-  walk(blocks);
+    // What's inside, last first, so the stack gives it back in order.
+    const inside: unknown[] = Object.values(node);
+    for (let at = inside.length - 1; at >= 0; at--) stack.push(inside[at]);
+  }
   return found;
 }
 
@@ -795,6 +758,23 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
           width={size(plain.width)}
           height={size(plain.height)}
           failed={link}
+        />
+      );
+    }
+    case 'video': {
+      const { url, name } = plain;
+      // Not where nothing takes focus, as on a card that goes as the pointer does.
+      const src = r.interactive && r.focusable !== false ? r.video?.(plain) : undefined;
+      if (!src?.startsWith(MEDIA_SCHEME)) {
+        // As a link to it, by its file's name, or as its Markdown has it, by its address.
+        return drawLink({ kind: 'web', url }, name === undefined ? url : withoutBidi(name), r);
+      }
+      return (
+        <Video
+          key={src}
+          src={src}
+          name={name}
+          onOpen={(from) => r.follow({ kind: 'web', url }, from)}
         />
       );
     }

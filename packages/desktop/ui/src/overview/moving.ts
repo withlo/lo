@@ -85,8 +85,8 @@ export function blockNumber(block: Element): number | undefined {
 
 /**
  * What takes focus for `block`: a fold's title, which opens and closes it; a collapsed section's
- * heading, which keeps focus as the section opens and its heading stops being a block; or the block
- * itself.
+ * heading, which keeps focus as the section opens and its heading stops being a block; a video
+ * that's all there is in it, whose own keys then work at once; or the block itself.
  */
 export function focusTargetOf(block: HTMLElement): HTMLElement {
   if (block.localName === 'details') {
@@ -97,7 +97,8 @@ export function focusTargetOf(block: HTMLElement): HTMLElement {
     const heading = [...block.children].find((child) => child.localName === 'h2');
     if (heading instanceof HTMLElement) return heading;
   }
-  return block;
+  const video = block.querySelector(':scope > p > .video-box:only-child .video-screen');
+  return video instanceof HTMLElement ? video : block;
 }
 
 /**

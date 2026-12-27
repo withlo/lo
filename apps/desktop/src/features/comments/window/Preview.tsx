@@ -6,14 +6,14 @@ import { EmptyState } from '@lo/ui';
 import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { postImage } from '../../../window/images.ts';
+import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import type { Rendered } from '../jobs.ts';
 import type { PostPull } from './Post.tsx';
 import { drawWritten, treeOf, writtenDrawn } from './store.ts';
 
 export interface PreviewProps {
-  /** The view of a pull request's tab the box is in, whose account loads its images. */
+  /** The view of a pull request's tab the box is in, whose account loads its images and videos. */
   readonly view: string;
   /** The text, in Markdown. */
   readonly text: string;
@@ -50,6 +50,7 @@ export function Preview({
     return kept && { text, rendered: kept.rendered };
   });
   const { owner, repo, number } = pull;
+  const media = useServedMedia(view);
   useEffect(() => {
     const stop = new AbortController();
     const at = { owner, repo, number };
@@ -82,7 +83,7 @@ export function Preview({
         <Markdown
           tree={rendered.rendered.tree}
           onFollow={follow}
-          images={(url) => postImage(view, url)}
+          {...media}
           replaced={replaced}
           className="lo-prose lo-prose--comment read-comment"
         />

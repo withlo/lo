@@ -50,9 +50,40 @@ export function isLogin(login: string): boolean {
  * address that isn't on one of GitHub's image hosts or a view that isn't one.
  */
 export function postImageAddress(view: string, address: string): string | undefined {
-  const checked = imageAddress(address);
-  if (checked === undefined || !VIEW.test(view)) return undefined;
-  return `${imageScheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(checked)}`;
+  return postAddress(imageScheme, view, imageAddress(address));
+}
+
+/**
+ * The address on `scheme` of what's at `address`, checked, in a post shown in view `view`, or
+ * nothing for a view that isn't one or an address that was refused.
+ */
+export function postAddress(
+  scheme: string,
+  view: string,
+  address: string | undefined,
+): string | undefined {
+  if (address === undefined || !VIEW.test(view)) return undefined;
+  return `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}`;
+}
+
+/** The view and the address, not checked yet, in `url`, one that `postAddress` makes. */
+export function readPostAddress(url: URL): { view: string; address: string } | undefined {
+  const parts = url.pathname.split('/').slice(1);
+  const [view, address] = parts.map(decoded);
+  if (url.hostname !== 'post' || parts.length !== 2 || url.search !== '') return undefined;
+  if (view === undefined || !VIEW.test(view) || address === undefined) return undefined;
+  return { view, address };
+}
+
+/**
+ * `address` as one on `scheme`, one of Lo's own that main serves, with no user name, port or
+ * fragment in it, or nothing.
+ */
+export function readServed(address: string, scheme: string): URL | undefined {
+  const url = URL.parse(address);
+  if (!url || url.protocol !== `${scheme}:`) return undefined;
+  const plain = url.username === '' && url.password === '' && url.port === '' && url.hash === '';
+  return plain ? url : undefined;
 }
 
 /**
@@ -87,24 +118,18 @@ function isSize(size: number): boolean {
  * one of the forms above: no user name, port, fragment or anything else in it.
  */
 export function readImageAddress(address: string): ImageAsked | undefined {
-  const url = URL.parse(address);
-  if (!url || url.protocol !== `${imageScheme}:`) return undefined;
-  if (url.username !== '' || url.password !== '' || url.port !== '' || url.hash !== '') {
-    return undefined;
-  }
-  const parts = url.pathname.split('/').slice(1);
+  const url = readServed(address, imageScheme);
+  if (!url) return undefined;
   switch (url.hostname) {
     case 'post': {
-      const [view, image] = parts.map(decoded);
-      if (parts.length !== 2 || url.search !== '' || view === undefined || image === undefined) {
-        return undefined;
-      }
-      const checked = imageAddress(image);
-      if (!VIEW.test(view) || checked === undefined) return undefined;
-      return { kind: 'post', view, address: checked };
+      const post = readPostAddress(url);
+      if (post === undefined) return undefined;
+      const checked = imageAddress(post.address);
+      return checked === undefined ? undefined : { ...post, kind: 'post', address: checked };
     }
     case 'avatar':
     case 'bot': {
+      const parts = url.pathname.split('/').slice(1);
       const [login] = parts;
       const params = [...url.searchParams];
       const [size, changes] = params;

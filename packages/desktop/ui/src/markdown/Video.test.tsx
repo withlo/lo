@@ -1,0 +1,319 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+
+import { cleanUp, click, press, render, rerender } from '../../test/dom.ts';
+import { listen } from '../commands/listener.ts';
+import { Registry } from '../commands/registry.ts';
+import { clockOf, Video } from './Video.tsx';
+
+const SRC = 'lo-media://post/tab/https%3A%2F%2Fgithub.com%2Fa';
+
+/** The parts of a video element jsdom hasn't: it plays nothing, and says nothing of itself. */
+const media = {
+  paused: true,
+  duration: Number.NaN,
+  currentTime: 0,
+  seeking: false,
+};
+type Media = typeof media;
+const states = new WeakMap<HTMLMediaElement, Media>();
+const stateOf = (video: HTMLMediaElement): Media => {
+  const state = states.get(video) ?? { ...media };
+  states.set(video, state);
+  return state;
+};
+
+let stop: () => void;
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  const prototype = HTMLMediaElement.prototype;
+  for (const name of ['paused', 'duration', 'seeking'] as const) {
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return stateOf(this)[name];
+      },
+    });
+  }
+  Object.defineProperty(prototype, 'currentTime', {
+    configurable: true,
+    get(this: HTMLMediaElement) {
+      return stateOf(this).currentTime;
+    },
+    set(this: HTMLMediaElement, to: number) {
+      Object.assign(stateOf(this), { currentTime: to, seeking: true });
+    },
+  });
+  vi.spyOn(prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    stateOf(this).paused = false;
+    this.dispatchEvent(new Event('play'));
+    return Promise.resolve();
+  });
+  vi.spyOn(prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    if (stateOf(this).paused) return;
+    stateOf(this).paused = true;
+    this.dispatchEvent(new Event('pause'));
+  });
+  vi.spyOn(prototype, 'load').mockImplementation(() => undefined);
+  HTMLElement.prototype.showPopover = () => undefined;
+  // As an attribute it has no name for, since jsdom hides one with a popover's, which it never shows.
+  Object.defineProperty(HTMLElement.prototype, 'popover', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.getAttribute('data-shown-large');
+    },
+    set(this: HTMLElement, to: string | null) {
+      if (to === null) this.removeAttribute('data-shown-large');
+      else this.setAttribute('data-shown-large', to);
+    },
+  });
+});
+
+afterAll(() => vi.restoreAllMocks());
+
+/** The keys that went on to the view a video is in. */
+let onward: string[];
+const seen = (event: KeyboardEvent) => onward.push(event.key);
+
+beforeEach(() => {
+  onward = [];
+  stop = listen(window, new Registry({ system: 'mac', commands: [] }));
+  window.addEventListener('keydown', seen);
+});
+
+afterEach(() => {
+  window.removeEventListener('keydown', seen);
+  cleanUp();
+  stop();
+});
+
+/** Presses the pointer on `target`, and holds it. */
+const down = (target: Element) =>
+  act(() => void target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+
+/** A video drawn in a page, and what a test reads of it. */
+function drawn(name?: string) {
+  const onOpen = vi.fn<(from: Element) => void>();
+  const page = render(<Video src={SRC} name={name} onOpen={onOpen} />);
+  const video = page.querySelector('video')!;
+  const screen = page.querySelector<HTMLElement>('.video-screen')!;
+  const said = (type: string) => act(() => void video.dispatchEvent(new Event(type)));
+  return {
+    page,
+    video,
+    screen,
+    onOpen,
+    said,
+    /** Its host said how long it is, and its first picture came. */
+    ready: (duration = 12) => {
+      Object.assign(stateOf(video), { duration });
+      said('durationchange');
+      said('loadedmetadata');
+      said('canplay');
+    },
+    /** It got to where it was moved to. */
+    seeked: () => {
+      stateOf(video).seeking = false;
+      said('seeked');
+    },
+    button: (label: string) => page.querySelector(`button[aria-label="${label}"]`)!,
+    /** What its bar says: what it's called and how long it is, or where it is. */
+    bar: () =>
+      [...page.querySelectorAll('.video-bar > :not(.hidden)')].map((at) => at.textContent).join(''),
+    focus: () => act(() => screen.focus()),
+    playing: () => !stateOf(video).paused,
+  };
+}
+
+test('it says what it is, and plays only when it’s asked to, without sound', () => {
+  const { video, screen, ready, page, playing, button, bar } = drawn('de‮mo.mp4');
+  expect(screen.getAttribute('aria-label')).toBe('Video, demo.mp4');
+  expect(video.getAttribute('src')).toBe(SRC);
+  expect([video.autoplay, video.controls, video.loop]).toEqual([false, false, false]);
+  expect(video.muted).toBe(true);
+  ready();
+  expect(bar()).toBe('demo.mp40:12');
+  expect(playing()).toBe(false);
+  click(page.querySelector('.video-picture')!);
+  expect(playing()).toBe(true);
+  // What it's called gives way to where it is.
+  expect(bar()).toBe('0:00 / 0:12');
+  click(button('Pause'));
+  expect(playing()).toBe(false);
+});
+
+test('while it has focus, Space plays, the arrows move it five seconds, and other keys go on', () => {
+  const { video, screen, focus, ready, seeked, playing, bar } = drawn('demo.mp4');
+  focus();
+  // Until it says how long it is, there's nowhere to move to.
+  press(document.activeElement!, 'ArrowRight');
+  expect(video.currentTime).toBe(0);
+  ready();
+  press(document.activeElement!, ' ');
+  expect(playing()).toBe(true);
+  press(document.activeElement!, ' ', { repeat: true });
+  expect(playing()).toBe(true);
+  press(document.activeElement!, ' ');
+  expect(playing()).toBe(false);
+  // Pressed faster than it moves, each press counts.
+  press(document.activeElement!, 'ArrowRight');
+  press(document.activeElement!, 'ArrowRight');
+  expect([video.currentTime, bar()]).toEqual([5, '0:10 / 0:12']);
+  seeked();
+  expect(video.currentTime).toBe(10);
+  seeked();
+  press(document.activeElement!, 'ArrowRight');
+  expect(video.currentTime).toBe(12);
+  seeked();
+  press(document.activeElement!, 'ArrowLeft');
+  expect(video.currentTime).toBe(7);
+  expect(onward).toEqual([]);
+  press(document.activeElement!, 'j');
+  press(document.activeElement!, 'ArrowRight', { metaKey: true });
+  press(document.activeElement!, 'Escape');
+  expect(onward).toEqual(['j', 'ArrowRight', 'Escape']);
+  // Without focus, none of them are its.
+  act(() => screen.blur());
+  press(document.body, ' ');
+  expect(playing()).toBe(false);
+  expect(onward.at(-1)).toBe(' ');
+});
+
+test('large, it’s the same element, and no plain key reaches the view under it', () => {
+  const { page, video, screen, focus, ready, playing, button } = drawn('demo.mp4');
+  ready();
+  focus();
+  press(document.activeElement!, ' ');
+  press(document.activeElement!, 'Enter');
+  const player = page.querySelector<HTMLElement>('.video-player')!;
+  expect(player.popover).toBe('manual');
+  expect(player.getAttribute('data-lo-scope')).toBe('dialog');
+  expect(page.querySelector('video')).toBe(video);
+  expect(playing()).toBe(true);
+  expect(document.activeElement).toBe(screen);
+  press(screen, 'j');
+  expect(onward).toEqual([]);
+  // Tab goes round what's in it.
+  const stops: (string | null | undefined)[] = [];
+  for (let at = 0; at < 5; at += 1) {
+    press(document.activeElement!, 'Tab');
+    stops.push(document.activeElement?.getAttribute('aria-label'));
+  }
+  const round = ['Turn sound on', 'Open on GitHub', 'Video, demo.mp4'];
+  expect(stops).toEqual([...round, ...round.slice(0, 2)]);
+  expect(button('Full screen')).not.toBeNull();
+  press(document.activeElement!, 'Escape');
+  expect(player.popover).toBeNull();
+  expect(player.hasAttribute('data-lo-scope')).toBe(false);
+  expect(document.activeElement).toBe(screen);
+  expect(playing()).toBe(true);
+  // A click outside it closes it, and so does focus going elsewhere, where it goes.
+  press(screen, 'Enter');
+  // Not one that went down on its bar, which was dragged out of it.
+  down(page.querySelector('.video-scrub')!);
+  click(player);
+  expect(player.popover).toBe('manual');
+  down(player);
+  click(player);
+  expect(player.popover).toBeNull();
+  press(screen, 'Enter');
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  act(() => elsewhere.focus());
+  expect(player.popover).toBeNull();
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.remove();
+});
+
+test('one plays at a time, with one choice of sound for all', () => {
+  const one = drawn('one.mp4');
+  const two = drawn('two.mp4');
+  one.ready();
+  two.ready();
+  click(one.button('Play'));
+  click(two.button('Play'));
+  expect([one.playing(), two.playing()]).toEqual([false, true]);
+  click(two.button('Turn sound on'));
+  expect([one.video.muted, two.video.muted]).toEqual([false, false]);
+  expect(one.button('Turn sound off')).not.toBeNull();
+  click(one.button('Turn sound off'));
+  expect([one.video.muted, two.video.muted]).toEqual([true, true]);
+});
+
+test('it pauses once the view it’s in is hidden', () => {
+  const { video, ready, said, button, playing } = drawn('demo.mp4');
+  ready();
+  click(button('Play'));
+  video.checkVisibility = () => true;
+  said('timeupdate');
+  expect(playing()).toBe(true);
+  video.checkVisibility = () => false;
+  said('timeupdate');
+  expect(playing()).toBe(false);
+});
+
+test('one that fails says so, and goes on from where it was once it’s tried again', () => {
+  const { page, video, ready, said, button, playing } = drawn('demo.mp4');
+  const loads = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+  loads.mockClear();
+  ready();
+  click(button('Play'));
+  stateOf(video).currentTime = 8;
+  said('error');
+  expect(page.querySelector('[role="status"]')?.textContent).toContain('Couldn’t play the video');
+  expect(playing()).toBe(false);
+  // The network is back: it's asked for again by itself, and plays on.
+  act(() => void window.dispatchEvent(new Event('online')));
+  expect(loads).toHaveBeenCalledTimes(1);
+  expect(page.querySelector('[role="status"]')).toBeNull();
+  // It's playing before anything of it has come, so its wait shows.
+  expect(playing()).toBe(true);
+  stateOf(video).currentTime = 0;
+  said('loadedmetadata');
+  expect(video.currentTime).toBe(8);
+  // One that never played loads, and stays as it was.
+  const other = drawn('other.mp4');
+  other.said('error');
+  act(() => void window.dispatchEvent(new Event('online')));
+  other.ready();
+  expect(other.playing()).toBe(false);
+});
+
+test('a wait shows only once it has lasted a moment, and only while it’s to play', () => {
+  vi.useFakeTimers();
+  try {
+    const { page, button, ready, said } = drawn('demo.mp4');
+    const waiting = () => page.querySelector('.video-mark .spinner, .video-mark [role="status"]');
+    said('waiting');
+    act(() => void vi.advanceTimersByTime(1_000));
+    expect(waiting()).toBeNull();
+    click(button('Play'));
+    said('waiting');
+    // What was pressed says so at once.
+    expect(button('Pause')).not.toBeNull();
+    expect(page.querySelector('.video-mark')).toBeNull();
+    act(() => void vi.advanceTimersByTime(299));
+    expect(page.querySelector('.video-mark')).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(page.querySelector('.video-mark')).not.toBeNull();
+    ready();
+    expect(page.querySelector('.video-mark')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('it learns its name as it’s drawn again, and opens on GitHub', () => {
+  const { page, video, screen, button, onOpen } = drawn();
+  expect(screen.getAttribute('aria-label')).toBe('Video');
+  click(button('Open on GitHub'));
+  expect(onOpen).toHaveBeenCalledWith(screen);
+  rerender(page, <Video src={SRC} name="demo.mp4" onOpen={onOpen} />);
+  expect(screen.getAttribute('aria-label')).toBe('Video, demo.mp4');
+  expect(page.querySelector('video')).toBe(video);
+});
+
+test('a clock says hours only for a video that has them', () => {
+  expect([0, 7.9, 750, 3_723].map(clockOf)).toEqual(['0:00', '0:07', '12:30', '1:02:03']);
+});
