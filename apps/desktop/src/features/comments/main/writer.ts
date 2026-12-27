@@ -55,7 +55,7 @@ import {
 } from '@lo/review';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import type { PullTabInfo, Written } from '../../tab/service.ts';
 import type {
   ActOutcome,
   ActRow,
@@ -109,6 +109,8 @@ export interface WriterOptions {
   readonly poller: (login: string) => Promise<WriterPoller>;
   /** What main has of a view now, or nothing once it's closed. */
   readonly view: (id: string) => PullTabInfo | undefined;
+  /** What a draft typed as `login` in a view, open or closed since, is kept by. */
+  readonly written: (id: string, login: string) => Written | undefined;
   readonly drafts: DraftStore;
   readonly publish: (view: DraftsView) => void;
   /** Tells a view how the changes asked of its pull request stand. */
@@ -442,7 +444,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
   ): void {
-    const { login, pull } = this.#wrote(id, as);
+    const { login, pull } = this.wrote(id, as);
     const key = this.#key({ login, pull }, place);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
@@ -474,7 +476,7 @@ export class Writer {
    * whatever Lo was looking for of it on GitHub, it stops.
    */
   discard(id: string, as: string, place: DraftPlaceRow): void {
-    const target = this.#wrote(id, as);
+    const target = this.wrote(id, as);
     const key = this.#key(target, place);
     const had = this.#sending.delete(key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
@@ -1449,19 +1451,14 @@ export class Writer {
   }
 
   /**
-   * View `id`'s pull request, and the account `as`, which wrote a draft on it: the one it acts as, or
-   * one it did, as before its repository's account was switched.
+   * View `id`'s pull request, and the account `as`, which wrote a draft on it, its tab open or
+   * closed since: the one it acts as, or one it did, as before its repository's account was switched.
    */
-  #wrote(id: string, as: string): Target {
-    const info = this.#options.view(id);
-    const acted = info?.acted?.find((each) => sameLogin(each, as));
-    if (!info || info.run || acted === undefined) {
-      const target = this.#writing(id);
-      if (sameLogin(target.login, as)) return target;
-      throw new IpcError('refused', `This tab never acted as ${as}.`);
-    }
-    const { owner, name } = info.repository;
-    return { login: acted, pull: new PullRef(owner, name, info.number) };
+  wrote(id: string, as: string): Written {
+    const written = this.#options.written(id, as);
+    if (written) return written;
+    this.#writing(id);
+    throw new IpcError('refused', `This tab never acted as ${as}.`);
   }
 
   /** {@link Writer.#targetOf}, or the refusal of a view that can't write. */

@@ -12,6 +12,7 @@ import type { Composer } from '@lo/ui/code';
 import { IpcError } from '../../../ipc/contract.ts';
 import { Answers } from '../../../window/answers.ts';
 import { announce, refuse } from '../../../window/commands/notices.tsx';
+import { savesIn } from '../../../window/saving.ts';
 import { type Attachable, endUploads, uploadsHold } from '../../comments/window/shared.ts';
 import { shipShowing } from '../../merge/window/shared.ts';
 import {
@@ -42,9 +43,6 @@ import {
   type Step,
 } from './model.ts';
 import { changeDialog, reviewStore, revisions, submitting, takeSubmission } from './store.ts';
-
-/** How long after the last key the summary is saved, in milliseconds. */
-export const SAVE_AFTER = 300;
 
 /** What the dialog is titled: its command's name. */
 export const TITLE = 'Submit review';
@@ -206,8 +204,15 @@ export function readAgain(): void {
   readDialog(dialog.view);
 }
 
+/** The summary waiting to be saved, and when it was first typed in since it was last saved. */
 let saving:
-  { view: string; as: string | undefined; timer: ReturnType<typeof setTimeout> } | undefined;
+  | {
+      readonly view: string;
+      readonly as: string | undefined;
+      readonly since: number;
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
 
 /** Saves the summary on view `view` of `as`, which wrote it, now. */
 function save(view: string, as: string | undefined, text: string): void {
@@ -217,7 +222,7 @@ function save(view: string, as: string | undefined, text: string): void {
     .catch((error: unknown) => console.error("Lo couldn't save the review's summary:", error));
 }
 
-/** The summary was typed in: it's saved once typing stops. */
+/** The summary was typed in: it's saved in a moment ({@link savesIn}). */
 export function typed(text: string): void {
   const { dialog } = reviewStore.getState();
   if (!dialog) return;
@@ -225,14 +230,20 @@ export function typed(text: string): void {
   const as = dialog.read?.login ?? loginOf(view);
   summaryBox(view).heard(text);
   changeDialog(view, { text, refusal: undefined });
+  const now = performance.now();
+  const since = saving?.since ?? now;
   if (saving) clearTimeout(saving.timer);
   saving = {
     view,
     as,
-    timer: setTimeout(() => {
-      saving = undefined;
-      save(view, as, text);
-    }, SAVE_AFTER),
+    since,
+    timer: setTimeout(
+      () => {
+        saving = undefined;
+        save(view, as, text);
+      },
+      savesIn(since, now),
+    ),
   };
 }
 

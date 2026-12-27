@@ -514,6 +514,19 @@ export const NOTHING_TO_UNDO = 'Nothing to undo';
 export const DISCARDED = 'Discarded draft';
 export const UNDO = 'Undo';
 
+/** What the note says as a tab closes with drafts of pull request `number` in it: "Kept draft on #41". */
+export function keptOn(number: number, drafts: number): string {
+  return `Kept ${drafts === 1 ? 'draft' : `${drafts} drafts`} on #${number}`;
+}
+
+/** What it says instead where main couldn't save one: "Couldn’t save the draft on #41". */
+export function couldntSaveOn(number: number): string {
+  return `Couldn’t save the draft on #${number}`;
+}
+
+/** What a note's button opens a draft's closed tab again with, and the draft in it. */
+export const OPEN_DRAFT = 'Open draft';
+
 /** Why a suggestion can't go on the older side. */
 export const NEW_SIDE_ONLY = 'New side only';
 

@@ -14,14 +14,15 @@
 // restored reopens there, unfocused, once its view's diff draws its line, its block is drawn or its
 // timeline is, and so does a box the diff or a block took down as it was drawn again, or the
 // timeline let go as it went, and, after the window is loaded again, every draft's. Text is saved
-// 300 ms after typing stops, and at once as the box closes or the window goes. What main refuses to
-// save of a box a switch of account closes stays here, as the account's that wrote it: main is asked
-// again, and its box has it as the account is back. While it's sent, and until Lo knows whether it
-// posted, its text is held as it is. A box goes once what it sent is on GitHub, or its draft is
-// discarded; `Esc Esc` closes it and keeps the draft for the next box there. Files dropped on it,
-// pasted into it or picked are attached (`./uploads.ts`). It isn't sent while one is on its way in,
-// nor while its text holds a placeholder whose upload isn't, and its uploads are given up as its
-// draft goes.
+// 300 ms after typing stops, within a second while it goes on, and at once as the box, its tab or
+// the window closes. As its tab closes, a note says the draft is kept, and opens it again. What main
+// refuses to save of a box a switch of account closes stays here, as the account's that wrote it:
+// main is asked again, and its box has it as the account is back. While it's sent, and until Lo
+// knows whether it posted, its text is held as it is. A box goes once what it sent is on GitHub, or
+// its draft is discarded; `Esc Esc` closes it and keeps the draft for the next box there. Files
+// dropped on it, pasted into it or picked are attached (`./uploads.ts`). It isn't sent while one is
+// on its way in, nor while its text holds a placeholder whose upload isn't, and its uploads are
+// given up as its draft goes.
 
 import { sameLogin } from '@lo/github';
 import {
@@ -58,10 +59,19 @@ import {
 } from '@lo/ui/commands';
 
 import { Answers } from '../../../window/answers.ts';
-import { announce, notice, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
+import {
+  announce,
+  notice,
+  notify,
+  refuse,
+  remark,
+  saidBy,
+  withdraw,
+} from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { client } from '../../../window/ipc.ts';
+import { savesIn } from '../../../window/saving.ts';
 import {
   diffStateOf,
   onDiffDrawn,
@@ -76,6 +86,7 @@ import {
   commentOnHead,
   commentOnHeadNow,
   type CommentOnHead,
+  onOverviewChanged,
   onOverviewShown,
   overviewOnScreen,
   revisionName,
@@ -90,6 +101,7 @@ import {
   pullOf,
   runOf,
   sendsOff,
+  showInstead,
   showTabOf,
   tabState,
   type PullTab,
@@ -162,13 +174,13 @@ import {
   couldnt,
   whereText,
   whyOf,
+  couldntSaveOn,
+  keptOn,
   NOTHING_TO_DISCARD,
   NOTHING_TO_UNDO,
+  OPEN_DRAFT,
   notFollowed,
 } from './writing.ts';
-
-/** How long after the last key a box's text is saved, in milliseconds. */
-export const SAVE_AFTER = 300;
 
 /**
  * How often a box that couldn't open yet tries again while its file's lines come, and how many
@@ -404,8 +416,8 @@ export class Box {
   /** Whether it takes focus once it opens. */
   focusOnOpen = false;
   /**
-   * How many inputs the reader had made as they asked for it on a code block not drawn yet: it opens
-   * as the block is drawn only if they've made none since.
+   * How many inputs the reader had made as they asked for it on a code block, or in a timeline, not
+   * drawn yet: it opens there, or takes focus, as that's drawn only if they've made none since.
    */
   askedAt: number | undefined;
   /** How the last send was asked for, for one sent again once it's known not to have gone. */
@@ -447,6 +459,10 @@ export class Box {
    * ({@link placeKept}).
    */
   kept: Kept | undefined;
+  /** The pull request its tab showed, once that tab has closed with a draft in the box. */
+  closedOn: PostPull | undefined;
+  /** Whether main has its text as last saved, once main says. */
+  saved: Promise<boolean> = Promise.resolve(true);
   /** Its editor is taking main's text, not the reader's typing, which isn't saved again. */
   taking = false;
   /**
@@ -457,6 +473,8 @@ export class Box {
   #login: string | undefined;
   #state: BoxState;
   #save: ReturnType<typeof setTimeout> | undefined;
+  /** When it was first typed in since it was last saved, by `performance.now()`. */
+  #typedAt: number | undefined;
   /** Counts the saves of its text asked of main: only the last one says whether main has it. */
   #asked = 0;
   /** Whether main refused the last save of its text. */
@@ -536,10 +554,12 @@ export class Box {
     };
   };
 
-  /** Saves its text in a moment, once typing stops. */
+  /** Saves its text in a moment, once typing stops, or while it goes on, as often as it may wait. */
   saveSoon(): void {
+    const now = performance.now();
+    this.#typedAt ??= now;
     clearTimeout(this.#save);
-    this.#save = setTimeout(() => this.saveNow(), SAVE_AFTER);
+    this.#save = setTimeout(() => this.saveNow(), savesIn(this.#typedAt, now));
   }
 
   /** Saves its text now, if it's waiting to be saved, or main refused to save it. */
@@ -547,6 +567,7 @@ export class Box {
     if (!this.saving) return;
     clearTimeout(this.#save);
     this.#save = undefined;
+    this.#typedAt = undefined;
     save(this, this.state.place, this.state.text, homeRow(this.home));
   }
 
@@ -582,6 +603,7 @@ export class Box {
   dropSave(): void {
     clearTimeout(this.#save);
     this.#save = undefined;
+    this.#typedAt = undefined;
     this.#asked += 1;
     this.#refused = false;
   }
@@ -662,15 +684,20 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   if (login === undefined) return;
   // What leaves a place its box moved from says nothing of its text.
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
-  main()
+  const saved = main()
     .draft({ id: view, as: login, place, text, home })
     .then(
-      () => settle?.(true),
+      () => {
+        settle?.(true);
+        return true;
+      },
       (error: unknown) => {
         console.error("Lo couldn't save a comment's draft:", error);
         if (settle?.(false) === true && switchedAway.has(box)) keepUnsaved(box, login);
+        return false;
       },
     );
+  if (settle) box.saved = saved;
 }
 
 /** The boxes a switch of their view's account closed. */
@@ -1500,6 +1527,7 @@ export function takeDrafts(given: DraftsView): void {
   }
   reopen(view);
   replyingChanged(view);
+  openSought(view);
 }
 
 /**
@@ -2428,6 +2456,18 @@ const sendsWaiting = new WeakSet<Box>();
 /** How long a box's comment waits for its tree as it's sent, at most, before it goes as it is. */
 const TREE_WAIT = 150;
 
+/** What each box's comment sent waits for as its tree is made, just before main has it. */
+const treesMade = new Map<Box, Promise<void>>();
+
+/**
+ * What view `view`'s closing waits for, so a comment sent just before still goes: its tree. The send
+ * waited for it first, so main has the comment before it closes the tab.
+ */
+export function leavingFrom(view: string): Promise<unknown> | undefined {
+  const making = [...boxesOf(view).values()].flatMap((box) => treesMade.get(box) ?? []);
+  return making.length === 0 ? undefined : Promise.all(making);
+}
+
 /** Settles once `work` does, or `ms` have passed, whichever is first. */
 async function within(work: Promise<void>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2525,9 +2565,12 @@ export async function send(box: Box, how: Send): Promise<void> {
     // Saved as it is, in case it doesn't go.
     box.saveNow();
     drawing.add(box);
+    const made = within(drawWritten(view, box.state.text, pull), TREE_WAIT);
+    treesMade.set(box, made);
     try {
-      await within(drawWritten(view, box.state.text, pull), TREE_WAIT);
+      await made;
     } finally {
+      treesMade.delete(box);
       drawing.delete(box);
     }
     // Gone meanwhile, as with its tab: nothing goes.
@@ -2616,18 +2659,22 @@ export async function send(box: Box, how: Send): Promise<void> {
  * Says `note` in a toast, of box `box`'s comment that wasn't sent, or may not have been, where the
  * box was closed while it was on its way ({@link Box.closedSending}): beside lines as the popover
  * moved on, as threads went between lines, or as its code block was made anew or let go. Its "Show
- * thread" opens the box again where it was written, the draft in it, the note saying the rest.
+ * thread" opens the box again where it was written, the draft in it, the note saying the rest. One
+ * whose tab closed meanwhile names its pull request, and its "Open draft" opens that again too.
  * Says whether it did: not for a box drawn, or one the diff took down, which says it itself as
- * it's drawn again, nor for one neither the diff nor a code block draws.
+ * it's drawn again, nor, with its tab open, for one neither the diff nor a code block draws.
  */
 function toastAway(box: Box, note: BoxNote): boolean {
   const { place } = box.state;
-  if (!box.closedSending || box.composer || place.kind === 'conversation') return false;
-  const opens = opensAt(box).kind;
-  if (opens !== 'diff' && opens !== 'block') return false;
-  const doing = place.kind === 'edit' ? 'edit' : 'comment';
-  notify(note.title ?? couldnt(doing), note.text, {
-    action: { label: SHOW_THREAD, onClick: () => showDraft(box) },
+  const { closedOn } = box;
+  if (!closedOn) {
+    if (!box.closedSending || box.composer || place.kind === 'conversation') return false;
+    const opens = opensAt(box).kind;
+    if (opens !== 'diff' && opens !== 'block') return false;
+  }
+  const title = note.title ?? couldnt(place.kind === 'edit' ? 'edit' : 'comment');
+  notify(closedOn ? `${title} on #${closedOn.number}` : title, note.text, {
+    action: { label: closedOn ? OPEN_DRAFT : SHOW_THREAD, onClick: () => showDraft(box) },
     details: note.details,
     // A comment nobody knows went is a wait, as its box's note says it: one that didn't, a failure.
     tone: note.tone === 'danger' ? 'danger' : 'warning',
@@ -2641,17 +2688,38 @@ const SHOW_THREAD = 'Show thread';
 /**
  * Opens box `box` again where it was written, focused, its draft in it, as its mark's click, `⏎` on
  * its line or a toast's "Show thread" does: in its view's diff, or its code block, where it opens
- * now ({@link opensAt}), which comes on screen first where it isn't, and opens it once it's drawn
- * if the reader has done nothing since. Of blocks drawn the same, it opens in `block`, the one
- * whose mark was asked for, while it's drawn. Nothing for a box that's gone, as one discarded or
- * sent meanwhile, or with its tab closed.
+ * now ({@link opensAt}), or its timeline, which comes on screen first where it isn't, and opens it
+ * once it's drawn if the reader has done nothing since. Of blocks drawn the same, it opens in
+ * `block`, the one whose mark was asked for, while it's drawn. One whose tab has closed opens that
+ * first. Nothing for a box that's gone, as one discarded or sent meanwhile.
  */
 function showDraft(box: Box, block?: WritingBlock): void {
   const { view } = box;
-  if (views.get(view)?.get(box.key) !== box) return;
-  if (opensAt(box).kind === 'block') {
-    showOnBlock(box, block);
+  if (box.closedOn) {
+    openAgain(box, box.closedOn);
     return;
+  }
+  if (views.get(view)?.get(box.key) !== box) return;
+  switch (opensAt(box).kind) {
+    case 'block':
+      showOnBlock(box, block);
+      return;
+    case 'timeline':
+      showOnTimeline(box);
+      return;
+    case 'waits': {
+      // It opens in one place only, which Lo can tell once it knows the tab's overview.
+      const asked = inputsSoFar();
+      const stop = onOverviewChanged(() => {
+        const here = views.get(view)?.get(box.key) === box;
+        if (here && opensAt(box).kind === 'waits') return;
+        stop();
+        if (here && inputsSoFar() === asked) showDraft(box, block);
+      });
+      return;
+    }
+    case 'diff':
+      break;
   }
   const diff = writingDiff(view);
   if (!diff || activeTab()?.id !== view) {
@@ -2723,6 +2791,87 @@ function showOnBlock(box: Box, wanted?: WritingBlock): void {
       stop();
       console.error("Lo couldn't show the tab:", error);
     });
+}
+
+/**
+ * Opens box `box`, on the pull request itself, again in its timeline, which comes on screen first,
+ * focused: as it's drawn, if the reader has done nothing since.
+ */
+function showOnTimeline(box: Box): void {
+  const { view } = box;
+  box.open = true;
+  box.focusOnOpen = true;
+  box.askedAt = inputsSoFar();
+  replyingChanged(view);
+  showTabOf(view)
+    .then(() => {
+      showInstead(view);
+      if (box.composer && takesFocus(box)) box.composer.focus();
+    })
+    .catch((error: unknown) => console.error("Lo couldn't show the tab:", error));
+}
+
+/**
+ * Whether box `box`, drawn now, takes focus: it was asked for, with nothing done since where it had
+ * to be drawn first. Asked once: it takes focus for one asking only.
+ */
+export function takesFocus(box: Box): boolean {
+  const takes = box.focusOnOpen && (box.askedAt === undefined || box.askedAt === inputsSoFar());
+  box.focusOnOpen = false;
+  box.askedAt = undefined;
+  return takes;
+}
+
+/**
+ * The drafts asked for in views opened again, whose boxes come as main sends their drafts: each
+ * opens then, if the reader has done nothing since.
+ */
+const sought = new Map<string, { readonly draft: Box; readonly asked: number }>();
+
+/**
+ * Opens the pull request box `box` was on, `pull`, whose tab has closed, in a tab again, and its
+ * draft there. What main couldn't save of it as the tab closed is saved first.
+ */
+function openAgain(box: Box, pull: PostPull): void {
+  const { view, login } = box;
+  if (login === undefined) return;
+  withdrawKept(pull);
+  const asked = inputsSoFar();
+  const open = async () => {
+    if (!(await box.saved)) save(box, box.state.place, box.state.text, homeRow(box.home));
+    if (!(await box.saved)) {
+      notify(couldntSaveOn(pull.number), '', {
+        action: { label: OPEN_DRAFT, onClick: () => showDraft(box) },
+      });
+      return;
+    }
+    const again = await main().openAgain({ id: view, as: login });
+    sought.set(again, { draft: box, asked });
+    openSought(again);
+  };
+  open().catch((error: unknown) => {
+    console.error("Lo couldn't open a closed tab again:", error);
+    notify(`Couldn’t open #${pull.number}`, '', { details: saidBy(error) });
+  });
+}
+
+/** Opens the draft asked for in view `view`, opened again, once its box is there. */
+function openSought(view: string): void {
+  const found = sought.get(view);
+  if (!found) return;
+  const { draft, asked } = found;
+  if (inputsSoFar() !== asked) {
+    sought.delete(view);
+    return;
+  }
+  const own = boxesOf(view);
+  // Main moves a draft whose lines are the same at a newer push there.
+  const box =
+    own.get(draft.key) ??
+    [...own.values()].find((each) => sameLines(each.state.place, draft.state.place));
+  if (!box || box.state.text.trim() === '') return;
+  sought.delete(view);
+  showDraft(box);
 }
 
 /**
@@ -3293,12 +3442,55 @@ export function takeEarlyDrafts(view: string): void {
   if (given) takeDrafts(given);
 }
 
+/** What the note of each pull request closed with drafts says while it may show, by {@link pullKey}. */
+const keptNotes = new Map<string, string>();
+
+function pullKey({ owner, repo, number }: PostPull): string {
+  return `${owner}/${repo}#${number}`.toLowerCase();
+}
+
+/** Takes the note that `pull`'s drafts are kept away: it's open again, or closed again since. */
+function withdrawKept(pull: PostPull): void {
+  const key = pullKey(pull);
+  const line = keptNotes.get(key);
+  if (line === undefined) return;
+  keptNotes.delete(key);
+  withdraw(line, '');
+}
+
+/**
+ * Says that the drafts among `boxes`, whose tab showed `pull` and closed, are kept, once main has
+ * them, or that it couldn't save one. Its button opens the one that was open, or the last, again.
+ * One on its way to GitHub says itself how that goes.
+ */
+function sayKept(pull: PostPull | undefined, boxes: readonly Box[]): void {
+  if (!pull) return;
+  for (const box of boxes) box.closedOn = pull;
+  const drafts = boxes.filter(
+    // One whose send was still waiting as the tab closed doesn't go.
+    (box) => box.state.text.trim() !== '' && (drawing.has(box) || !sendingNow(box.state)),
+  );
+  const last = drafts.findLast((box) => box.open) ?? drafts.at(-1);
+  if (!last) return;
+  void Promise.all(drafts.map((box) => box.saved)).then((saved) => {
+    const lost = saved.includes(false);
+    const line = lost ? couldntSaveOn(pull.number) : keptOn(pull.number, drafts.length);
+    const action = { label: OPEN_DRAFT, onClick: () => showDraft(last) };
+    withdrawKept(pull);
+    keptNotes.set(pullKey(pull), line);
+    if (lost) notify(line, '', { action });
+    else remark(line, action);
+  });
+}
+
 /** Forgets the boxes of every view but those in `kept`, as their tabs close. */
 export function keepBoxesOf(kept: ReadonlySet<string>): void {
   for (const [view, own] of views) {
     if (kept.has(view)) continue;
     for (const box of own.values()) box.saveNow();
+    sayKept(pulls.get(view), [...own.values()]);
     views.delete(view);
+    sought.delete(view);
     for (const [box, { timer }] of landings) {
       if (box.view !== view) continue;
       clearTimeout(timer);

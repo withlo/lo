@@ -5,7 +5,7 @@
 // Nothing here calls Electron.
 
 import type { Repo } from '@lo/git';
-import type { Poller, PullRef, RepoRef } from '@lo/github';
+import { sameLogin, type Poller, type PullRef, type RepoRef } from '@lo/github';
 
 import type { LocalGit } from '../../../main/git.ts';
 import type { GithubEvent } from '../../accounts/service.ts';
@@ -19,7 +19,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
-import type { PullTabInfo } from '../service.ts';
+import { writtenIn, type PullTabInfo, type Written } from '../service.ts';
 import {
   PullTab,
   type Kept,
@@ -56,6 +56,11 @@ export interface WatcherOptions {
 export class Watcher {
   readonly #options: WatcherOptions;
   readonly #tabs = new Map<string, PullTab>();
+  /**
+   * What each view closed since Lo started was, by its id: what the reader typed in it last can come
+   * after main closed it, and is kept as what it was typed on.
+   */
+  readonly #closed = new Map<string, PullTabInfo>();
   #active: string | undefined;
   readonly #stop: (() => void)[] = [];
   readonly #listeners = new Set<(id: string) => void>();
@@ -68,6 +73,7 @@ export class Watcher {
       github.onEvent((event) => {
         if (event.kind === 'removed') {
           for (const tab of this.#tabs.values()) tab.accountGone(event.login);
+          this.#forgetAccount(event.login);
         } else if (event.kind === 'added') {
           for (const tab of this.#tabs.values()) tab.accountAdded();
         }
@@ -110,6 +116,7 @@ export class Watcher {
     }
     for (const [id, pull] of this.#tabs) {
       if (open.has(id)) continue;
+      this.#closed.set(id, pull.info());
       pull.close();
       this.#tabs.delete(id);
       this.#changed(id);
@@ -146,6 +153,7 @@ export class Watcher {
       run: run && { layers: run.layers, start: run.start },
     });
     this.#tabs.set(id, pull);
+    this.#closed.delete(id);
     void pull.watch();
   }
 
@@ -167,6 +175,12 @@ export class Watcher {
   /** What other features follow of a view of a pull request's tab, or nothing for no such view. */
   info(id: string): PullTabInfo | undefined {
     return this.#tabs.get(id)?.info();
+  }
+
+  /** What a draft typed as `login` in view `id`, open or closed since, is kept by. */
+  written(id: string, login: string): Written | undefined {
+    const info = this.info(id) ?? this.#closed.get(id);
+    return info && writtenIn(info, login);
   }
 
   /** A view's local copy's clone, once it's opened. */
@@ -256,6 +270,18 @@ export class Watcher {
     for (const stop of this.#stop.splice(0)) stop();
     for (const pull of this.#tabs.values()) pull.close();
     this.#tabs.clear();
+  }
+
+  /** An account was removed, its drafts with it: nothing typed as it in a closed view is kept. */
+  #forgetAccount(login: string): void {
+    for (const [id, info] of this.#closed) {
+      const { acting, acted } = info;
+      this.#closed.set(id, {
+        ...info,
+        acting: acting?.kind === 'account' && sameLogin(acting.login, login) ? undefined : acting,
+        acted: acted?.filter((each) => !sameLogin(each, login)),
+      });
+    }
   }
 
   #changed(id: string): void {

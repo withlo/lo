@@ -30,6 +30,7 @@ import { runFromBar } from '../../../window/commands/bar.ts';
 import { IpcError } from '../../../ipc/contract.ts';
 import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
+import { SAVE_AFTER } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { DrawnDiff, WritingDiff } from '../../diff/window/shared.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
@@ -82,7 +83,6 @@ import {
   openInBlock,
   restore,
   restoreBlock,
-  SAVE_AFTER,
   SAVE_AGAIN,
   saveAll,
   send,

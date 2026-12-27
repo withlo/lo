@@ -17,7 +17,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import {
   type DraftHomeRow,
   type DraftPlaceRow,
@@ -275,6 +275,7 @@ function writer(
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
     view: (id) => (id === view.id ? view : undefined),
+    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
     publish: (each) => published.push(each),
     publishJoined: (each) =>

@@ -12,7 +12,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { ThreadRow } from '../../comments/contract.ts';
 import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import { refusedAtOnce, type Submission } from '../contract.ts';
 import {
   pendingComments,
@@ -129,6 +129,7 @@ function setup({
   const drafts = summaryDrafts(kept);
   const made = new Submitter({
     view: (id) => (id === view.id ? view : undefined),
+    written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     onScreen: () => view.shown,
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
     poller: () => Promise.resolve(fake as unknown as SubmitPoller),

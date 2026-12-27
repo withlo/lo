@@ -12,7 +12,7 @@
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
 import { parseOid } from '@lo/git';
-import { attachmentTarget } from '@lo/github';
+import { attachmentTarget, sameLogin } from '@lo/github';
 import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
@@ -109,6 +109,16 @@ export default defineFeature(contract, {
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
+    openAgain({ id, as }, { use }) {
+      const { login, pull } = started(writer).wrote(id, as);
+      const { owner, name } = pull.repo;
+      const acting = use(tabs).acting(pull.repo);
+      const theirs = acting.length === 0 || acting.some((each) => sameLogin(each, login));
+      return use(tabs).open(
+        { kind: 'pull', owner, repo: name, number: pull.number },
+        theirs ? { login } : undefined,
+      );
+    },
     commentable: ({ id, commit, path, previous }) =>
       started(commentable).read(id, commit, path, previous),
     send: ({ id, as, place, text, how }, { use }) =>
@@ -147,6 +157,7 @@ export default defineFeature(contract, {
     const writing = new Writer({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
+      written: (id, login) => service.written(id, login),
       drafts: kept,
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),

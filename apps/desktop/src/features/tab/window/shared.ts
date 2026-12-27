@@ -29,6 +29,7 @@ import {
 } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
+import { onClosing as hearClosings, type Leaving } from './closing.ts';
 import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
 import { makeTabState, type TabState, useKept } from './kept.ts';
 import {
@@ -631,6 +632,14 @@ export function sendsOff(view: PullView | undefined): string | undefined {
  */
 export function onSwitch(listener: OnSwitch): () => void {
   return hearSwitches(listener);
+}
+
+/**
+ * Has a tab closed from the window wait for what `leaving` says of each of its views, until the
+ * function it returns is called: what the reader just sent there, which has yet to reach main.
+ */
+export function onClosing(leaving: Leaving): () => void {
+  return hearClosings(leaving);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */

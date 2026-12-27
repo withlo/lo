@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { notice } from '../../../window/commands/notices.tsx';
+import { SAVE_AFTER } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
@@ -18,7 +19,6 @@ import {
   act,
   type Box,
   catchUpDrafts,
-  SAVE_AFTER,
   send,
   takeDrafts,
   timelineBox,
