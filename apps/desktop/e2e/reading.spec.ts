@@ -566,17 +566,18 @@ async function open(page: Page): Promise<string> {
 }
 
 /**
- * Waits for the account from the token file, then opens #80's tab as its row in Recent does, by
- * its link as rozed-bot, and returns its id. Lo works out which account opens the repository before
- * the tab opens, so the tab knows it from the start, and the window can read an overview kept from
- * an earlier read at once. A tab {@link open} opens works that out itself once it's open, by asking
- * GitHub in the account's queue, behind its polls; until it has, main hands the window none of the
- * kept overview's files, which a busy machine can take longer than the bound over.
+ * Waits for the account from the token file, then opens #80's tab by its link as rozed-bot, as a
+ * reader who chose the account does, and returns its id. The tab knows its account from the start,
+ * and the window can read an overview kept from an earlier read at once. A tab {@link open} opens
+ * works that out itself once it's open, by asking GitHub in the account's queue, behind its polls;
+ * until it has, main hands the window none of the kept overview's files, which a busy machine can
+ * take longer than the bound over.
  */
 async function openAsRecent(page: Page): Promise<string> {
   await accountAdded(page);
   const reply = await page.evaluate(
-    (text) => window.lo.invoke('open.open', { text, login: 'rozed-bot' }),
+    (text) =>
+      window.lo.invoke('open.open', { text, chose: { login: 'rozed-bot', remember: 'repo' } }),
     `https://github.com/rozed-dev/e2e/pull/${APP_PULL.number}`,
   );
   const opened: unknown = reply.ok ? reply.value : undefined;
