@@ -707,6 +707,39 @@ test('beside lines, `c` opens a box alone over the code, and `Esc` leaves its dr
   expect(await lineGap(page)).toBe(before);
 });
 
+test('keys stay with the diff, and with a comment half written in it, through clicks on the window around it', async ({
+  page,
+}) => {
+  await open(page);
+  await onLineTwo(page);
+  const toggle = page.getByRole('button', { name: /^Threads panel/ });
+  // The tab on screen, its view on screen, a panel opened and closed, and a popover come and gone.
+  const clicks = [
+    () => page.locator('[data-tab][aria-selected="true"]').click(),
+    () => page.getByRole('tab', { name: 'Diff', exact: true }).click(),
+    () => toggle.click(),
+    () => toggle.click(),
+    async () => {
+      await page.getByRole('button', { name: /whole pull request/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Compare revisions' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    },
+  ];
+  let line = 2;
+  for (const click of clicks) {
+    await click();
+    await page.keyboard.press('j');
+    line += 1;
+    await expect.poll(() => cursor(page)).toBe(`src/backoff.ts new ${line}`);
+  }
+  await page.keyboard.press('c');
+  await expect(boxes(page)).toHaveCount(1);
+  await page.keyboard.type('Half a');
+  for (const click of clicks.slice(0, 4)) await click();
+  await page.keyboard.type(' thought');
+  await expect(boxes(page).locator('.cm-content')).toHaveText('Half a thought');
+});
+
 test.describe('with Vim keys on', () => {
   test.use({ settings: DIFF_FIRST_VIM });
 
