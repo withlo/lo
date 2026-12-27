@@ -37,7 +37,8 @@ export type ReadPriorityNow = ReadPriority | (() => ReadPriority);
  * Runs an account's requests one at a time, spacing its writes. Waiting requests take their turns
  * first in, first out, except that a waiting write goes before every waiting read, and a waiting
  * foreground read before every waiting background read: a comment or a merge the user is waiting
- * on doesn't queue behind polls, and nor does what a tab needs to open on. A `next` read goes
+ * on doesn't queue behind polls, and nor does what a tab needs to open on. A write that waits out
+ * the spacing isn't waiting for the queue yet, so reads go on meanwhile. A `next` read goes
  * before the other background reads, polls included. A read's priority may change while it waits,
  * as its tab is hidden or shown again: it's taken as it stands whenever the queue comes free, and a
  * read that's a background one then waits in the order it came. A request already under way always
@@ -55,6 +56,8 @@ export class RequestQueue {
   #busy = false;
   /** When the last write finished, by `#clock`. */
   #lastWrite: number | undefined;
+  /** What looks for the next write again as the spacing ends, while one waits it out. */
+  #spaced: ReturnType<typeof setTimeout> | undefined;
   /** How many requests have waited, which orders them by when they came. */
   #came = 0;
   readonly #writes: Waiter[] = [];
@@ -76,7 +79,8 @@ export class RequestQueue {
   /**
    * Waits for the queue: at once when it's free and nothing is waiting, else behind the requests
    * already waiting, writes ahead of foreground reads, and those ahead of background reads, as
-   * their priorities stand when the queue comes free.
+   * their priorities stand when the queue comes free. A write also waits out the spacing, which
+   * holds up no read.
    * Resolves with the function that ends the turn, which does so once however often it's called. A
    * request given up on through `signal` while it waits leaves the queue, and the wait rejects with
    * the signal's reason.
@@ -90,7 +94,10 @@ export class RequestQueue {
     if (signal?.aborted) return Promise.reject(abandoned(signal));
     const priority = priorityOf(kind);
     const waits = this.#writes.length + this.#leading.length + this.#reads.length > 0;
-    const held = holds?.() === true || (givesWay && priority?.() !== 'foreground' && this.#ahead());
+    const held =
+      holds?.() === true ||
+      (givesWay && priority?.() !== 'foreground' && this.#ahead()) ||
+      (kind === 'write' && this.#spacingLeft() > 0);
     if (!this.#busy && !waits && !held) {
       this.#busy = true;
       return Promise.resolve(this.#release());
@@ -111,6 +118,7 @@ export class RequestQueue {
       const abandon = () => {
         const at = waiting.indexOf(waiter);
         if (at >= 0) waiting.splice(at, 1);
+        if (this.#writes.length === 0) this.#unspace();
         reject(abandoned(signal));
       };
       signal?.addEventListener('abort', abandon, { once: true });
@@ -126,10 +134,33 @@ export class RequestQueue {
     return () => {
       if (released) return;
       released = true;
-      const next = this.#writes.shift() ?? this.#nextRead();
+      const next = this.#nextWrite() ?? this.#nextRead();
       if (next) next.start(this.#release());
       else this.#busy = false;
     };
+  }
+
+  /** How long until a write may start, by the spacing after the last one: none, or less, now. */
+  #spacingLeft(): number {
+    return this.#lastWrite === undefined ? 0 : this.#lastWrite + this.#spacing - this.#clock();
+  }
+
+  /** The write to go next, unless the spacing isn't over: then it's looked for again as it ends. */
+  #nextWrite(): Waiter | undefined {
+    if (this.#writes.length === 0) return undefined;
+    const left = this.#spacingLeft();
+    if (left <= 0) return this.#writes.shift();
+    this.#spaced ??= setTimeout(() => {
+      this.#spaced = undefined;
+      this.recheck();
+    }, left);
+    return undefined;
+  }
+
+  /** Stops waiting for the spacing to end, once no write waits it out. */
+  #unspace(): void {
+    clearTimeout(this.#spaced);
+    this.#spaced = undefined;
   }
 
   /**
@@ -169,10 +200,10 @@ export class RequestQueue {
     this.#ahead = ahead;
   }
 
-  /** Starts the read to go next, if the queue is free and one may go now. */
+  /** Starts the request to go next, if the queue is free and one may go now. */
   recheck(): void {
     if (this.#busy) return;
-    const next = this.#writes.shift() ?? this.#nextRead();
+    const next = this.#nextWrite() ?? this.#nextRead();
     if (!next) return;
     this.#busy = true;
     next.start(this.#release());
@@ -219,15 +250,12 @@ export class RequestQueue {
 
   /**
    * Makes and runs a write (a mutation) once it's the write's turn, and at least the spacing after
-   * the previous write finished. One given up on through `signal` while it waits, for its turn or
-   * through the spacing, is never made.
+   * the previous write finished: reads take their turns until then. One given up on through
+   * `signal` while it waits, for its turn or through the spacing, is never made.
    */
   async write<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const release = await this.#turn('write', signal);
     try {
-      const last = this.#lastWrite;
-      const wait = last === undefined ? 0 : last + this.#spacing - this.#clock();
-      if (wait > 0) await pause(wait, signal);
       if (signal?.aborted) throw abandoned(signal);
       try {
         return await request();
@@ -238,19 +266,6 @@ export class RequestQueue {
       release();
     }
   }
-}
-
-/** Waits `wait` milliseconds, or until `signal` aborts. */
-function pause(wait: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, wait);
-    signal?.addEventListener('abort', done, { once: true });
-  });
 }
 
 /**

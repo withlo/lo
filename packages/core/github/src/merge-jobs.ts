@@ -36,6 +36,7 @@ import {
   type MergeRequest,
   type Submitted,
 } from './merge-writes.ts';
+import type { ReadPriority } from './poll/queue.ts';
 import type { PullRef, Target } from './refs.ts';
 
 /** How a job asks GitHub how its merge is going. Times are milliseconds. */
@@ -70,7 +71,11 @@ export interface MergePoller {
     signal?: AbortSignal,
   ): Promise<Submitted | MergeRefusal>;
   mergeAsyncResult(pull: PullRef, uuid: string, signal?: AbortSignal): Promise<AsyncMerge>;
-  readOnce<T>(request: (client: GithubClient) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  readOnce<T>(
+    request: (client: GithubClient) => Promise<T>,
+    signal?: AbortSignal,
+    priority?: ReadPriority,
+  ): Promise<T>;
   changed(target: Target): Promise<void>;
 }
 
@@ -519,7 +524,7 @@ async function checkFailed(
 ): Promise<Outcome> {
   let merged;
   try {
-    merged = await poller.readOnce((client) => mergedState(client, pull), signal);
+    merged = await poller.readOnce((client) => mergedState(client, pull), signal, 'foreground');
   } catch {
     return { ...failed, landed: undefined };
   }
@@ -540,6 +545,7 @@ async function landedBelow(
     holding = await poller.readOnce(
       (client) => stacksHolding(client, pull.repo, pull.number),
       signal,
+      'foreground',
     );
   } catch {
     return undefined;

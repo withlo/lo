@@ -1879,6 +1879,7 @@ export class Merging {
         const check = await poller.readOnce(
           (client) => pullRequestCheck(client, pull.repo.owner, pull.repo.name, pull.number),
           signal,
+          'foreground',
         );
         if (check.state === 'MERGED') return 'merged';
         if (check.state === 'CLOSED') return 'closed';
@@ -2187,7 +2188,7 @@ export class Merging {
     read.again = false;
     const { poller, pull } = sent;
     poller
-      .readOnce((client) => stackHolding(client, pull.repo, pull.number))
+      .readOnce((client) => stackHolding(client, pull.repo, pull.number), undefined, 'foreground')
       .then((stack) => {
         for (const layer of stack?.pull_requests ?? []) {
           const state: LayerState =
