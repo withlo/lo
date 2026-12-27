@@ -59,17 +59,14 @@ export function openable(): true | string {
     : 'No pull request highlighted';
 }
 
-/**
- * Opens `row`, or the one chosen, which `openable` says there is: with its account while it can see
- * the repository.
- */
+/** Opens `row`, or the one chosen, which `openable` says there is. */
 export async function openRow(row?: RecentPull): Promise<void> {
   const opening = row ?? chosenRow(shownRows(), recentStore.getState().chosen);
   if (!opening) return;
   recentStore.setState({ chosen: rowKey(opening) });
   const title = `Couldn’t open #${opening.number}`;
   try {
-    said(title, await main().open({ text: rowLink(opening), login: opening.login }));
+    said(title, await main().open({ text: rowLink(opening) }));
   } catch (error) {
     console.error("Lo couldn't open the pull request:", error);
     notify(title, '', { details: details(error), tone: 'danger' });

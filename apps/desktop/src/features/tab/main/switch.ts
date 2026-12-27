@@ -17,13 +17,7 @@ export const CHECKED_FOR = 60_000;
 /** The parts of GitHub a switch uses. */
 export type SwitchGithub = Pick<
   GithubAccess,
-  | 'accounts'
-  | 'poller'
-  | 'repoAs'
-  | 'rememberedForRepo'
-  | 'rememberAccountForRepo'
-  | 'sends'
-  | 'onChange'
+  'accounts' | 'poller' | 'repoAs' | 'remembered' | 'rememberAccountForRepo' | 'sends' | 'onChange'
 >;
 
 /** The tabs, as a switch changes them. */
@@ -153,7 +147,7 @@ export class Switcher {
     if (begun !== undefined) return { kind: 'sending', login: begun };
     const resume = github.sends.pause(names);
     try {
-      const before = await github.rememberedForRepo(repo);
+      const before = (await github.remembered(repo)).repo;
       await github.rememberAccountForRepo(repo, as);
       try {
         // A tab opened meanwhile may know it by another name.
