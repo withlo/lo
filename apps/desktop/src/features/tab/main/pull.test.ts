@@ -633,7 +633,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
-  it('reads its pull request again at once as the reader asks, then shows the newer push', async () => {
+  it('reads its pull request again at once as the reader asks, and leaves the head on screen', async () => {
     const replayed = replayFetch('app_e2e');
     const asked: string[] = [];
     // Each request, by its GraphQL operation's name or its method and path.
@@ -681,8 +681,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         'PullRequest',
       ]),
     );
-    expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
-    expect(sent.pull?.newer).toBe(null);
+    expect(sent.pull?.shown).toBe(APP_PULL.head);
     tab.close();
   });
 

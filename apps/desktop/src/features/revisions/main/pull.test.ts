@@ -494,6 +494,36 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(view.revisions.at(-1)?.head).toBe(APP_PULL.head);
   });
 
+  it('has a push as the newest revision before its history is read, the one on screen keeping its number', async () => {
+    const made = revisionsTab({ repo: undefined, history: await e2eHistory() });
+    const local: LocalState = { kind: 'fetching', progress: null, attempt: 1 };
+    made.tab.update(e2eInfo(local));
+    await made.settled((sent) => sent.revisions.length === 2);
+    // A poll saw another head, which the tab hears of after what saw it says so.
+    const pushed = 'c'.repeat(40);
+    made.marks.noteSeen(LOGIN, PULL, [pushed], Date.now());
+    made.tab.heard(PULL, [pushed]);
+    made.tab.update({ ...e2eInfo(local), latest: pushed });
+    const view = await made.settled((sent) => sent.revisions.length === 3);
+    expect(view.revisions.map(({ head, number }) => [head, number])).toEqual([
+      [APP_PULL.firstHead, 1],
+      [APP_PULL.head, 2],
+      [pushed, 3],
+    ]);
+    expect(made.sent.every(({ revisions }) => revisions[2]?.head !== APP_PULL.head)).toBe(true);
+    // Another, put on screen as it's heard of, is never said by its commit.
+    const next = 'd'.repeat(40);
+    made.tab.update({ ...e2eInfo(local), latest: next, shown: next });
+    const shown = await made.settled((sent) => sent.shown === next);
+    expect(shown.revisions.at(-1)).toMatchObject({ head: next, number: 4 });
+    expect(
+      made.sent.every(
+        ({ shown: head, revisions }) =>
+          revisions.length === 0 || revisions.some((revision) => revision.head === head),
+      ),
+    ).toBe(true);
+  });
+
   it('notes the newest revision the reader saw as last seen here, on leaving, never an older one', async () => {
     const made = revisionsTab({ repo: await e2eClone(), history: await e2eHistory() });
     made.tab.update(e2eInfo());

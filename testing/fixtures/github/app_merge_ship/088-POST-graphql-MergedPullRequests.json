@@ -1,0 +1,77 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "MergedPullRequests",
+    "variables": {
+      "b0": "merge/10/base",
+      "b1": "e8/base",
+      "b2": "e9/base",
+      "b3": "e9e/2/base",
+      "b4": "stack/mroot",
+      "b5": "merge/10/base",
+      "b6": "merge/10/base",
+      "b7": "merge/10/base",
+      "b8": "merge/10/base",
+      "b9": "merge/10/base",
+      "first": 5,
+      "name": "e2e",
+      "owner": "rozed-dev"
+    },
+    "query_sha256": "8b17e59a6697df65d96fef132e12626f70283bebeb7f4aaec98a3c753c4a8794"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3443",
+      "x-ratelimit-reset": "1798402212",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1557"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3443,
+          "used": 1557,
+          "resetAt": "2026-12-27T20:10:12Z"
+        },
+        "repository": {
+          "b0": {
+            "nodes": []
+          },
+          "b1": {
+            "nodes": []
+          },
+          "b2": {
+            "nodes": []
+          },
+          "b3": {
+            "nodes": []
+          },
+          "b4": {
+            "nodes": []
+          },
+          "b5": {
+            "nodes": []
+          },
+          "b6": {
+            "nodes": []
+          },
+          "b7": {
+            "nodes": []
+          },
+          "b8": {
+            "nodes": []
+          },
+          "b9": {
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

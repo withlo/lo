@@ -18,7 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { takeOffer } from './boxes.ts';
+import { boxOpen, takeOffer } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -73,6 +73,14 @@ export type { OnPull, SentBefore } from './onpull.ts';
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
+}
+
+/**
+ * Whether the reader has a comment box open in view `view`, in its diff or under a code block, which
+ * another revision on screen would shut. The box at the timeline's end doesn't count.
+ */
+export function writingIn(view: string): boolean {
+  return boxOpen(view);
 }
 
 /**

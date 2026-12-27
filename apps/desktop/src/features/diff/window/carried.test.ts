@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+
+import { carried, lineNow, nearby } from './carried.ts';
+import type { Place } from './drawing.ts';
+
+const WAS = [
+  'import { a } from "a";', // 1
+  '', // 2
+  'function one() {', // 3
+  '  return 1;', // 4
+  '}', // 5
+  '', // 6
+  'function two() {', // 7
+  '  return 2;', // 8
+  '}', // 9
+];
+
+/** Where line `line` of `WAS` is in `lines`. */
+function now(line: number, lines: readonly string[]): number | undefined {
+  const near = nearby(WAS, line);
+  if (!near) throw new Error(`no line ${line}`);
+  return lineNow(near, lines);
+}
+
+describe('a line a push may have moved', () => {
+  it('is the same line in a file the push left alone', () => {
+    for (let line = 1; line <= WAS.length; line += 1) expect(now(line, WAS)).toBe(line);
+  });
+
+  it('moves with the lines above it that came or went', () => {
+    expect(now(8, ['// new', '// header', ...WAS])).toBe(10);
+    expect(now(8, WAS.slice(2))).toBe(6);
+  });
+
+  it('is told from others with its text by the lines around it', () => {
+    // A brace alone: the one that closes `two`, though another is nearer.
+    const lines = [
+      ...WAS.slice(0, 6),
+      'function three() {',
+      '  return 3;',
+      '}',
+      '',
+      ...WAS.slice(6),
+    ];
+    expect(now(9, lines)).toBe(13);
+    expect(now(5, lines)).toBe(5);
+  });
+
+  it('is by its nearest neighbour where the push rewrote it, or keeps its number', () => {
+    const rewritten = ['// new', ...WAS.with(7, '  return 1 + 1;')];
+    expect(now(8, rewritten)).toBe(9);
+    expect(now(8, ['x', 'y'])).toBe(2);
+    expect(now(8, [])).toBeUndefined();
+  });
+
+  it('has nothing around it that the file lacks', () => {
+    expect(nearby(WAS, 10)).toBeUndefined();
+    expect(nearby(undefined, 1)).toBeUndefined();
+    expect(nearby(WAS, 1)).toEqual({ line: 1, lines: WAS.slice(0, 4), at: 0 });
+  });
+});
+
+/** Line `line` of the file, on its new side. */
+function at(line: number) {
+  return { kind: 'line', at: { file: 'f', side: 'new', line } } as const;
+}
+
+describe('where the reader was, in a newer revision', () => {
+  const place: Place = {
+    cursor: at(8),
+    viewport: { at: at(3), offset: 6 },
+    cursorAt: { at: at(8), offset: -90 },
+    near: { cursor: { spot: at(8), lines: nearby(WAS, 8) }, top: nearby(WAS, 3) },
+  };
+
+  it('is on the same lines, as far from the screen’s top', () => {
+    const lines = { f: { old: [], new: ['// new', ...WAS] } };
+    expect(carried(place, (file, side) => (file === 'f' ? lines.f[side] : undefined))).toEqual({
+      cursor: at(9),
+      viewport: { at: at(4), offset: 6 },
+      cursorAt: { at: at(9), offset: -90 },
+    });
+  });
+
+  it('is on the header of a file that shows no lines now, and stays on one', () => {
+    const header = { kind: 'header', file: 'f', side: 'new' } as const;
+    expect(carried(place, () => undefined).cursor).toEqual(header);
+    const onHeader: Place = {
+      cursor: header,
+      viewport: { at: header, offset: 0 },
+      near: { cursor: { spot: header, lines: undefined }, top: undefined },
+    };
+    expect(carried(onHeader, () => WAS)).toMatchObject({
+      cursor: header,
+      viewport: { at: header, offset: 0 },
+    });
+  });
+});

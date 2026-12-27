@@ -252,3 +252,22 @@ test('lookups that stop short run again while the list stays the same', async ()
   await t.runUntil(400);
   expect(lookups()).toEqual([]);
 });
+
+test('lookups that stopped short go on at once as the list is asked for again', async () => {
+  const r = recorded();
+  const interactions = recorded();
+  interactions[5] = openOn(r, 'gone');
+  const like = at(r, 5);
+  interactions.push(lookedUp(like, 'gone', [], 502), lookedUp(like, 'gone', []));
+  const t = await polling('lookups_asked_again', interactions);
+  void t.poller.setOpen(PULL);
+  await t.run();
+  expect(t.poller.openPullRequests(PULL.repo)?.value.mergedTruncated).toBe(true);
+  t.requests();
+  // Whoever waits on them, as the merge panel does, doesn't wait for the next poll either.
+  await t.runUntil(10);
+  t.poller.listAgain(PULL.repo);
+  await t.run();
+  expect(t.requests().filter(([, what]) => what === 'MergedPullRequests')).toHaveLength(1);
+  expect(t.poller.openPullRequests(PULL.repo)?.value.mergedTruncated).toBe(false);
+});

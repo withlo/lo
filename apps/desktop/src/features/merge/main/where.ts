@@ -4,7 +4,8 @@
 // stacks were found among is recent, holds every open pull request, and holds this one where
 // GitHub's latest merge facts put it: the stacks are listed less often than the facts are read. A
 // pull request opened since the list, from a branch its merge would go into, would sit below it, so
-// those branches are asked about afresh. Nothing here calls Electron or GitHub.
+// those branches are asked about afresh. So is whether its own root branch is a merged pull
+// request's, while the repository's lookups of those go on. Nothing here calls Electron or GitHub.
 
 import {
   MAX_OPEN_PULL_REQUESTS,
@@ -41,13 +42,13 @@ export interface Placed {
 }
 
 /**
- * The branches `lookups`, a list's lookups of merged pull requests, found none from: for
- * {@link WhereView.unmerged}.
+ * Whether each branch in `lookups`, a list's lookups of merged pull requests, has one: for
+ * {@link WhereView.mergedFrom}.
  */
-export function unmergedIn(
+export function mergedIn(
   lookups: readonly Pick<BranchLookup, 'branch' | 'found'>[],
-): ReadonlySet<string> {
-  return new Set(lookups.flatMap((lookup) => (lookup.found.length === 0 ? [lookup.branch] : [])));
+): Map<string, boolean> {
+  return new Map(lookups.map((lookup) => [lookup.branch, lookup.found.length > 0]));
 }
 
 /**
@@ -105,11 +106,12 @@ export interface WhereView {
    */
   readonly openFrom: ReadonlyMap<string, OpenFromHead>;
   /**
-   * The branches whose merged pull requests the account's list of open pull requests looked up and
-   * found none of: a stack whose root is one sits on no merged pull request's branch, whatever the
-   * lookups left out elsewhere. None by default.
+   * Whether a merged pull request came from a branch, for each that was looked up: with the
+   * account's list of open pull requests, or by itself since it's to merge. A stack whose root has
+   * none sits on no merged pull request's branch, whatever the lookups left out elsewhere. None were
+   * by default.
    */
-  readonly unmerged?: ReadonlySet<string>;
+  readonly mergedFrom?: ReadonlyMap<string, boolean>;
   /**
    * How many branches' merged pull requests are left to look up ({@link leftToLookUp}), which says
    * how long Lo may take to know, or nothing when Lo can't count them: counted only when asked.
@@ -175,12 +177,16 @@ export type Unsure =
    */
   | { readonly kind: 'cycle'; readonly prs: readonly number[] }
   /**
-   * Some merged pull requests weren't looked up, and its stack sits on a branch that isn't a
-   * trunk, which may be a merged pull request's: a layer it sits on or under may be missing. A
-   * GitHub stack on a branch the lookups found no merged pull request from
-   * ({@link WhereView.unmerged}) is sure of its place.
+   * Some merged pull requests weren't looked up, and a layer it sits on or under may be missing: it
+   * sits on a merged pull request's branch, or it's one of a chain's layers, which merge one at a
+   * time and so wait for every lookup.
    */
   | { readonly kind: 'lookups' }
+  /**
+   * Its stack sits on `branch`, which isn't a trunk, and may be a merged pull request's: that
+   * wasn't looked up ({@link WhereView.mergedFrom}).
+   */
+  | { readonly kind: 'unlooked'; readonly branch: string }
   /**
    * Its merge would go into `branch`, which isn't a trunk, and the open pull requests from it
    * haven't been read since it was asked to merge ({@link WhereView.openFrom}).
@@ -216,15 +222,20 @@ export function where(view: WhereView): Where {
   if (!samePlace(listed, facts)) return unknown({ kind: 'moved', listed }, view);
   const cycle = stacks.cycles.find((each) => each.prs.some((pr) => stack.layers.includes(pr)));
   if (cycle) return unknown({ kind: 'cycle', prs: cycle.prs }, view);
-  // A branch that isn't a trunk may be a merged pull request's, which a GitHub stack sits on as
-  // well as a chain does: merged into, it would take the merge in that pull request's place. A
-  // GitHub stack on one the lookups found no merged pull request from sits there, since what merges
-  // with it is GitHub's to say; a chain's merge a layer at a time waits for every lookup anyway.
+  // A branch that isn't a trunk may be a merged pull request's: merged into, it would take the merge
+  // in that pull request's place. One no merged pull request came from is its stack's root.
   const unlooked = stacks.gaps.some((gap) => gap.kind === 'mergedPullRequests');
-  const root =
-    trunks.includes(stack.root) || (entry !== undefined && view.unmerged?.has(stack.root) === true);
-  if (unlooked && !root) return unknown({ kind: 'lookups' }, view);
-  return readAfresh(view, stacks, trunks, layer) ?? placed(stacks, layer);
+  if (unlooked && !trunks.includes(stack.root)) {
+    const merged = view.mergedFrom?.get(stack.root);
+    if (merged === undefined) return unknown({ kind: 'unlooked', branch: stack.root }, view);
+    if (merged) return unknown({ kind: 'lookups' }, view);
+  }
+  const found = readAfresh(view, stacks, trunks, layer) ?? placed(stacks, layer);
+  // What merges with a GitHub stack's layer is GitHub's to say. A chain's merge, a layer at a time,
+  // is planned only once every lookup is in, since a merged layer may link more above it.
+  const chain =
+    entry === undefined && (found.kind === 'chainBottom' || found.kind === 'chainAbove');
+  return unlooked && chain ? unknown({ kind: 'lookups' }, view) : found;
 }
 
 /**
@@ -358,6 +369,7 @@ function settlesByListing(why: Unsure): boolean {
     case 'unread':
     case 'tooMany':
     case 'cycle':
+    case 'unlooked':
     case 'unconfirmed':
     case 'cutShort':
       return false;
@@ -375,6 +387,7 @@ function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): 
     case 'unread':
     case 'stale':
     case 'missing':
+    case 'unlooked':
     case 'unconfirmed':
     case 'unlistedBelow':
       return '';
@@ -385,7 +398,6 @@ function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): 
     case 'cycle':
       return loopText(why.prs);
     case 'lookups': {
-      // Listing again looks up more only once the list changes, or a while after the last lookups.
       const count = toLookUp?.();
       if (count === undefined || count === 0) return 'Checking stack…';
       return `Checking stack · ${counted(count)} ${count === 1 ? 'branch' : 'branches'} left`;

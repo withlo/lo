@@ -4,10 +4,10 @@
 // in it from the start, and kept until the reader orders the files another way: what the files
 // say of themselves changing doesn't reorder them under the reader. A new order, or other files,
 // is a new view, which puts the cursor's line back where it was on the page, or else what was at
-// the top of the screen. What's drawn stays while the next view's files load, or while main waits
-// for what they need, marked as at work in the diff bar and taking no input, with the bar's line
-// and the tree held with it; a tab that comes back on screen meanwhile draws it again, from what
-// the loader kept of it. The next is drawn in a layer of its own over it, unseen until its editors
+// the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`). What's drawn
+// stays while the next view's files load, or while main waits for what they need, marked as at work
+// in the diff bar and taking no input, with the bar's line and the tree held with it; a tab that
+// comes back on screen meanwhile draws it again, from what the loader kept of it. The next is drawn in a layer of its own over it, unseen until its editors
 // have laid it out, and then takes its place in one Swap, in the frame the bar's line and the tree
 // change in: no frame shows the box empty. A view is drawn before the frame it's first seen in, so
 // a tab coming back on screen shows its code at once.
@@ -46,6 +46,7 @@ import {
 import { holdTree, orderIn, useOrderMode } from '../../tree/window/shared.ts';
 import type { DiffProblem } from '../contract.ts';
 import { whitespace as whitespaceSetting } from '../settings.ts';
+import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import { shownLayout } from './layout.ts';
@@ -66,7 +67,7 @@ const orders = tabState<KeptOrder | undefined>(() => undefined);
 /**
  * What each tab's last view compared: two revisions by their comparison's key, or the whole pull
  * request at a head, from where it starts. Another comparison is the reader's own doing, and draws
- * with the cursor's file at the top.
+ * with the cursor's file at the top, but a newer push of the same draws where they were.
  */
 const compared = tabState<string | undefined>(() => undefined);
 
@@ -77,6 +78,14 @@ function comparisonOf(ready: {
   compareFrom: string | null;
 }): string {
   return ready.comparison ?? `head:${ready.at}:${ready.compareFrom ?? ''}`;
+}
+
+/**
+ * Where `comparison`, as {@link comparisonOf} has it, starts, when it's the whole pull request: at
+ * its base branch, for none. Nothing for a comparison of revisions.
+ */
+function startOf(comparison: string): string | undefined {
+  return /^head:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
 
 /** The file a view's cursor was in, when it was in one. */
@@ -237,10 +246,20 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       return;
     }
     const at = want.slice(0, want.indexOf('|'));
-    // Another comparison than the last view's: the cursor's file at the top, if this one has it.
-    const before = places.get(tab.id);
+    // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
+    // newer push of the whole pull request: where the reader was, at the lines as it has them.
+    const was = places.get(tab.id);
     const last = compared.get(tab.id);
     const another = last !== undefined && last !== drawing.comparison;
+    const listed = drawing.entries;
+    const file = cursorFile(was);
+    const start = another ? startOf(last) : undefined;
+    const pushed =
+      start !== undefined &&
+      drawing.comparison !== undefined &&
+      start === startOf(drawing.comparison) &&
+      listed.some((entry) => entry.id === file);
+    const before = pushed && was ? carried(was, (id, side) => loader.shown(id)?.lines[side]) : was;
     compared.set(tab.id, drawing.comparison);
     const made = drawIn(parent, {
       tab,
@@ -253,8 +272,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       nonce: nonceValue,
       packaged: drawing.packaged,
       shown: drawing.shown,
-      before: another ? undefined : before,
-      onTop: another ? cursorFile(before) : undefined,
+      before: another && !pushed ? undefined : before,
+      onTop: another && !pushed ? file : undefined,
       marks: drawing.marks,
     });
     const under = view.current;

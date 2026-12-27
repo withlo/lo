@@ -527,11 +527,20 @@ export interface Pushed {
   readonly pusher: string | null;
 }
 
+/** Push `newer` as `revisions` have it, once they do. */
+export function pushedIn(
+  newer: string,
+  revisions: readonly Pushed[] | undefined,
+): Pushed | undefined {
+  return revisions?.find((each) => each.head.toLowerCase() === newer.toLowerCase());
+}
+
 /**
  * The tab's own banners, for a change to its pull request: a newer push than the one on screen,
  * until it's shown or the reader dismisses it. `dismissed` is the newer push the reader dismissed.
  * Where `revisions` name the push and who pushed it, the banner does too: "ravi-k pushed r5", with
- * "Show r5". Otherwise it says the revision shown is out of date.
+ * "Show r5". Otherwise it says the revision shown is out of date, and "Show latest" where it has no
+ * number either.
  */
 export function bannersFor(
   view: PullView | undefined,
@@ -540,7 +549,7 @@ export function bannersFor(
 ): BannerSpec[] {
   const newer = view?.newer;
   if (!newer || !view.shown || newer === dismissed) return [];
-  const pushed = revisions?.find((each) => each.head.toLowerCase() === newer.toLowerCase());
+  const pushed = pushedIn(newer, revisions);
   const reload: BannerDo = { kind: 'reload' };
   const number = pushed?.number ?? null;
   const pusher = pushed?.pusher ?? null;
@@ -559,7 +568,7 @@ export function bannersFor(
       id: 'newer',
       tone: 'info',
       title: 'This revision is out of date',
-      actions: [{ label: 'Show latest', do: reload }],
+      actions: [{ label: number === null ? 'Show latest' : `Show r${number}`, do: reload }],
     },
   ];
 }

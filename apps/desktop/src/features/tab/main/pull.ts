@@ -332,8 +332,8 @@ export class PullTab {
   /**
    * Reads the pull request again now, as the reader asks: its details and checks and every read
    * its views keep, at once, those of the middle views on screen first, and with `list`, the open
-   * pull requests its stack's tree is drawn from; then puts GitHub's newest head on screen, as the
-   * newer push's banner does. What failed is tried again, as Try again does, and a tab still
+   * pull requests its stack's tree is drawn from. The head on screen stays: a newer push shows as
+   * one, for the window to load. What failed is tried again, as Try again does, and a tab still
    * opening goes on opening. Settles once that's all in, or can't be read now.
    */
   async refresh({ front = [], list = false }: PullRefresh = {}): Promise<void> {
@@ -355,7 +355,6 @@ export class PullTab {
       if (this.#active && !poller.open?.equals(this.pull)) await this.#setOpen(poller);
       await poller.refresh(this.pull, { first: front.flatMap((view) => FRONT_READS[view]), list });
     }
-    this.reload();
   }
 
   /** Puts GitHub's newest head on screen, and the local copy at it. */

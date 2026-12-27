@@ -54,6 +54,7 @@ import {
 import type { PullSummary } from '../pulls.ts';
 import { PullRef, type RepoRef, type Target } from '../refs.ts';
 import type { WriteOptions } from './poller.ts';
+import type { ReadPriority } from './queue.ts';
 import { MERGE_FACTS } from './reads.ts';
 
 /** What these writes need of the poller. */
@@ -63,7 +64,11 @@ export interface MergeWriter {
     request: (client: GithubClient) => Promise<T>,
     options?: WriteOptions<T>,
   ): Promise<T>;
-  readOnce<T>(request: (client: GithubClient) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  readOnce<T>(
+    request: (client: GithubClient) => Promise<T>,
+    signal?: AbortSignal,
+    priority?: ReadPriority,
+  ): Promise<T>;
   readonly writeSpacing: number;
 }
 
@@ -98,14 +103,17 @@ export function mergeAsyncOn(
   });
 }
 
-/** Where the async merge `uuid` on `pull` stands: a read, in the account's queue. */
+/**
+ * Where the async merge `uuid` on `pull` stands: a read, in the account's queue, before its polls,
+ * since whoever merged waits to hear.
+ */
 export function mergeAsyncResultOf(
   writer: MergeWriter,
   pull: PullRef,
   uuid: string,
   signal?: AbortSignal,
 ): Promise<AsyncMerge> {
-  return writer.readOnce((client) => mergeAsyncResult(client, pull, uuid), signal);
+  return writer.readOnce((client) => mergeAsyncResult(client, pull, uuid), signal, 'foreground');
 }
 
 /**
