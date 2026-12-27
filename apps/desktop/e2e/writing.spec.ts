@@ -14,11 +14,12 @@
 // `app_comments_write_others`, derived from it as if someone else had opened the pull request
 // (`testing/src/derivations.ts`), and the dialog stays to show it's done. Beside lines, as Lo
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
-// its draft's mark as it closes, which opens it again.
+// its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
+// typed, its draft is whole, and the note that says so opens it.
 
 import { writeFileSync } from 'node:fs';
 
-import { cassette as recorded } from '@lo/testing';
+import { cassette as recorded, type SeenRequest } from '@lo/testing';
 import { COMMENTS_PULL, writeCommentsRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import {
@@ -62,10 +63,21 @@ function staged(name: string): Staged {
   const submissions = recorded(name)
     .interactions.map(({ interaction }) => interaction)
     .filter(({ request }) => request.operation === 'SubmitPullRequestReview');
-  return new Staged(name, ({ operation }) => WRITES.has(operation ?? ''), {
+  return new Reopened(name, ({ operation }) => WRITES.has(operation ?? ''), {
     first: submissions,
     sooner: true,
   });
+}
+
+/**
+ * A staged cassette that answers the open pull requests whole when they're listed again with their
+ * ETag, as a tab opens a second time: the recordings list them once.
+ */
+class Reopened extends Staged {
+  override answer(request: SeenRequest): Response {
+    if (new URL(request.url).pathname.endsWith('/pulls')) request.headers.delete('if-none-match');
+    return super.answer(request);
+  }
 }
 
 const test = base.extend<{
@@ -673,7 +685,7 @@ test.describe('between lines', () => {
   });
 });
 
-test('beside lines, `c` opens a box alone over the code, and `Esc` leaves its draft’s mark, which opens it again', async ({
+test('beside lines, `c` opens a box alone over the code, `Esc` leaves its draft’s mark, which opens it again, and its tab closing says it’s saved', async ({
   page,
 }) => {
   await open(page);
@@ -704,6 +716,20 @@ test('beside lines, `c` opens a box alone over the code, and `Esc` leaves its dr
   await page.keyboard.press('Enter');
   await expect(popover.locator('.lo-diffcomposer')).toContainText('A draft to finish');
   expect(await lineGap(page)).toBe(before);
+  // Its tab closed on the last letter typed loses none of it, says so, and has a way back.
+  // By its button: on Linux, Ctrl+W in a box deletes a word.
+  await page.keyboard.type(', to its last letter');
+  await page
+    .locator('[data-tab][aria-selected="true"]')
+    .getByRole('button', { name: 'Close tab' })
+    .click();
+  const saved = toast(page, 'Saved draft on #94');
+  await expect(saved).toBeVisible();
+  await expect(boxes(page)).toHaveCount(0);
+  await saved.getByRole('button', { name: 'Open draft' }).click();
+  const box = popover.locator('.lo-diffcomposer .cm-content');
+  await expect(box).toHaveText('A draft to finish, to its last letter', { timeout: 20_000 });
+  await expect(box).toBeFocused();
 });
 
 test.describe('with Vim keys on', () => {

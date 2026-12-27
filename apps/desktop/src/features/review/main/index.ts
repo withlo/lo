@@ -56,6 +56,7 @@ export default defineFeature(contract, {
     const service = use(tabs);
     const made = new Submitter({
       view: (id) => service.pull(id),
+      written: (id, login) => service.written(id, login),
       onScreen(id) {
         const on = use(comparisons).onScreen(id);
         return on.kind === 'revisions' ? on.comparing.new.head : service.pull(id)?.shown;

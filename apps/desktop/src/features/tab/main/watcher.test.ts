@@ -69,6 +69,26 @@ describe('the watcher', { timeout: 60_000 }, () => {
     watching.stop();
   });
 
+  it('says what a tab closed since was, for the accounts it acted as and are still there', async () => {
+    const { watching, replay } = await watcher();
+    watching.follow({ tabs: [e2e], active: 'p1' });
+    await expect.poll(() => watching.info('p1')?.acting?.kind).toBe('account');
+    const written = { login: 'rozed-bot', pull: E2E };
+    expect(watching.written('p1', 'rozed-bot')).toEqual(written);
+
+    watching.follow({ tabs: [settings], active: 's1' });
+
+    expect(watching.info('p1')).toBe(undefined);
+    expect(watching.written('p1', 'rozed-bot')).toEqual(written);
+    // It never acted as this one, and there was never such a tab.
+    expect(watching.written('p1', 'elle-kzn')).toBe(undefined);
+    expect(watching.written('p2', 'rozed-bot')).toBe(undefined);
+    // An account removed takes its drafts with it, and leaves no more.
+    replay.removeAccount('rozed-bot');
+    await expect.poll(() => watching.written('p1', 'rozed-bot')).toBe(undefined);
+    watching.stop();
+  });
+
   it('restores a tab acting as it did, watching it at once for the strip', async () => {
     const { watching, replay, changes } = await watcher({
       p1: { login: 'rozed-bot', repository: 'rozed-dev/e2e' },

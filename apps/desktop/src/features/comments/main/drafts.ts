@@ -162,6 +162,14 @@ export class DraftStore {
   readonly #kept = new Map<string, Map<string, Kept<StoredPlace>>>();
   /** The account and pull request each {@link keyOf} names. */
   readonly #named = new Map<string, { account: string; pull: PullRef }>();
+  /**
+   * The view each draft was last written from, by {@link keyOf} and {@link placeJson}, and which of
+   * the writes since Lo started it was: it outlasts the draft, so none sent or discarded comes back.
+   */
+  readonly #writers = new Map<string, { view: string; at: number }>();
+  /** How many writes had been made as each view that has closed did. */
+  readonly #closed = new Map<string, number>();
+  #writes = 0;
 
   /** The drafts in `database`, each marked restored. */
   constructor(database: Database, now: () => number = Date.now) {
@@ -225,6 +233,26 @@ export class DraftStore {
   get<P extends StoredPlace>(account: string, pull: PullRef, place: P): Kept<P> | undefined {
     const kept = this.#kept.get(keyOf(account, pull))?.get(placeJson(place));
     return kept && sameKind(kept, place) ? kept : undefined;
+  }
+
+  /** View `view` is open, or has closed: what it writes from then on may be older than what's kept. */
+  follow(view: string, open: boolean): void {
+    if (open) this.#closed.delete(view);
+    else if (!this.#closed.has(view)) this.#closed.set(view, this.#writes);
+  }
+
+  /**
+   * View `view` is to save the draft at `place`, send it or discard it: says whether it may. One that
+   * has closed may only while no other view has since, whose text is newer.
+   */
+  writes(account: string, pull: PullRef, place: StoredPlace, view: string): boolean {
+    const key = `${keyOf(account, pull)}|${placeJson(place)}`;
+    const last = this.#writers.get(key);
+    const closed = this.#closed.get(view);
+    if (closed !== undefined && last && last.view !== view && last.at > closed) return false;
+    this.#writes += 1;
+    this.#writers.set(key, { view, at: this.#writes });
+    return true;
   }
 
   /**
@@ -335,12 +363,14 @@ export class DraftStore {
    * Moves `account`'s new threads' drafts on `pull` written on revisions other than `latest`, the
    * head now on screen, to where `@lo/review`'s `onOlderRevisions` says they go there, as
    * `moved` maps their places: a draft whose lines changed, or whose place there has one already,
-   * stays where it was written. Says whether any moved.
+   * stays where it was written. They move for view `view`, which writes them from here on. Says
+   * whether any moved.
    */
   moveToLatest(
     account: string,
     pull: PullRef,
     latest: string,
+    view: string,
     moved: (place: ThreadDraftPlace) => DraftPlace | undefined,
   ): boolean {
     // Only a new thread's draft is on a revision: a reply or an edit is wherever its thread is.
@@ -364,6 +394,8 @@ export class DraftStore {
       const kept = this.get(account, pull, from);
       // One sent with its answer lost stays where it was sent from until that's settled.
       if (!kept || kept.sent !== null) continue;
+      this.writes(account, pull, from, view);
+      this.writes(account, pull, to, view);
       this.take(account, pull, from);
       this.#put(account, pull, placeJson(to), { ...kept, place: to });
       any = true;

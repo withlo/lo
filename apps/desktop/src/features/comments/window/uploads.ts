@@ -13,7 +13,8 @@
 // without holding up anything else. Where it can't, or GitHub takes no uploads with Lo's sign-in
 // and gh has none, "Attach" is off in the view's boxes, nothing dropped goes in, and an image's
 // `https` address pasted or dropped goes in as an image; files dropped before it said go in, and
-// out again before they're sent. Nothing is uploaded again by itself.
+// out again before they're sent. As a box's tab closes, its files go on into its draft, and the box
+// the draft opens in next takes those still on their way. Nothing is uploaded again by itself.
 
 import { ATTACHMENT_KINDS, type AttachmentRefusal, type Metadata } from '@lo/github';
 import { bytes, clock } from '@lo/ui';
@@ -50,8 +51,13 @@ export interface Attachable {
   /** The editor the diff draws, while it does. */
   readonly composer: Composer | undefined;
   readonly state: { readonly text: string };
-  /** Puts `text` in as its whole text while it isn't drawn, as when a placeholder changes. */
-  rewrite(text: string): void;
+  /**
+   * Puts `text` in as its whole text while it isn't drawn, as when a placeholder changes. Once its
+   * tab has closed, what it answers says whether its draft has it.
+   */
+  rewrite(text: string): Promise<boolean> | undefined;
+  /** Says in a toast what it can't once its tab has closed: file `name` didn't attach, and why. */
+  missed(title: string, why: string, details: string | undefined): void;
 }
 
 /** A file in a box, as its row shows it. */
@@ -101,6 +107,10 @@ interface Attachment {
   unplaced: boolean;
   /** What the box says of it, while it's in the box: what Lo took out, and how it went. */
   notes: BoxNote[];
+  /** The files it's among: those of its box, or of the one its draft opened in since. */
+  among: Attaching;
+  /** The view main uploads it for, once it does. */
+  from: string | undefined;
 }
 
 /** The files attached to one box, and what it says of them. */
@@ -180,6 +190,7 @@ class Attaching {
     const at = this.files.indexOf(file);
     if (at !== -1) this.files.splice(at, 1);
     edit(this.box, (text) => withoutPlaceholder(text, file.placeholder));
+    left.delete(file.token);
     this.changed();
   }
 }
@@ -187,7 +198,14 @@ class Attaching {
 const attachings = new WeakMap<Attachable, Attaching>();
 
 /** Each upload under way, by the window's name for it, as main says how far it has gone. */
-const underway = new Map<string, { attaching: Attaching; file: Attachment }>();
+const underway = new Map<string, Attachment>();
+
+/**
+ * The files of boxes whose tab closed, or whose view's account was switched, with one still on its
+ * way in, by their placeholders' tokens: until the draft's next box takes them, or they're all in
+ * the draft.
+ */
+const left = new Map<string, Attaching>();
 
 /** Each view whose boxes take no uploads, why, and for which account. */
 const offViews = new Map<string, { login: string; off: UploadsOff }>();
@@ -207,6 +225,39 @@ export function attachingOf(box: Attachable): Attaching {
     attachings.set(box, attaching);
   }
   return attaching;
+}
+
+/**
+ * `box` goes, its draft kept, as its tab closes: its files still on their way in go on, into the
+ * draft, or the box it opens in next ({@link takeUploads}).
+ */
+export function leaveUploads(box: Attachable): void {
+  const attaching = attachings.get(box);
+  if (!attaching || attaching.running.length === 0) return;
+  for (const { token } of attaching.files) left.set(token, attaching);
+}
+
+/** `box` opened with a draft another left ({@link leaveUploads}): its files are this one's now. */
+export function takeUploads(box: Attachable): void {
+  if (left.size === 0) return;
+  for (const [, token] of box.state.text.matchAll(TOKEN)) {
+    const from = token === undefined ? undefined : left.get(token);
+    if (!from || from.box === box) continue;
+    const to = attachingOf(box);
+    for (const file of from.files) {
+      left.delete(file.token);
+      file.among = to;
+    }
+    to.files.push(...from.files.splice(0));
+    to.said.push(...from.said.splice(0));
+    from.changed();
+    to.changed();
+  }
+}
+
+/** Whether `attaching`'s box went, and no other has taken its files since. */
+function isLeft(attaching: Attaching): boolean {
+  return [...left.values()].includes(attaching);
 }
 
 /** Why `box`'s text isn't sent yet for the files attached to it: one is still on its way in. */
@@ -460,7 +511,15 @@ function edit(
   const made = change(text);
   if (!made) return false;
   if (composer) composer.replace(made.from, made.to, made.insert, record);
-  else box.rewrite(text.slice(0, made.from) + made.insert + text.slice(made.to));
+  else {
+    const kept = box.rewrite(text.slice(0, made.from) + made.insert + text.slice(made.to));
+    const attaching = attachings.get(box);
+    // All in the draft its closed tab left, there's nothing for the draft's next box to take.
+    void kept?.then((has) => {
+      if (!has || !attaching || attaching.running.length > 0) return;
+      for (const { token } of attaching.files) left.delete(token);
+    });
+  }
   return true;
 }
 
@@ -606,6 +665,8 @@ export function attachFiles(box: Attachable, files: readonly File[]): void {
       markdown: undefined,
       unplaced: false,
       notes: [],
+      among: attaching,
+      from: undefined,
     };
     coming.push({ file, attachment });
   }
@@ -616,7 +677,7 @@ export function attachFiles(box: Attachable, files: readonly File[]): void {
   attaching.changed();
   void (async () => {
     for (const file of refused) await refuseUnread(attaching, file);
-    for (const { file, attachment } of coming) await attachOne(attaching, file, attachment);
+    for (const { file, attachment } of coming) await attachOne(file, attachment);
   })();
 }
 
@@ -635,14 +696,20 @@ async function refuseUnread(attaching: Attaching, file: File): Promise<void> {
   attaching.say(`upload-refused-${uploadKey()}`, why, 'danger', couldntAttach(file.name));
 }
 
-/** Prepares `file` in the background process, then uploads it through main. */
-async function attachOne(attaching: Attaching, file: File, attachment: Attachment): Promise<void> {
-  const { box } = attaching;
+/**
+ * Prepares `file` in the background process, then uploads it through main. Its box can go meanwhile,
+ * and another take it ({@link takeUploads}): what it does then, it does in that one.
+ */
+async function attachOne(file: File, attachment: Attachment): Promise<void> {
   const { name } = attachment;
   // What came back, where there's any, goes behind Details.
   const failed = (text: string, title?: string, details?: string) => {
-    attaching.remove(attachment);
-    attaching.say(
+    const { among } = attachment;
+    const gone = isLeft(among);
+    among.remove(attachment);
+    // No box shows it.
+    if (gone) among.box.missed(couldntAttach(name), text, details);
+    among.say(
       `upload-failed-${attachment.key}`,
       text,
       title === undefined ? 'warning' : 'danger',
@@ -662,8 +729,8 @@ async function attachOne(attaching: Attaching, file: File, attachment: Attachmen
   }
   if (attachment.cancelled) return;
   // An upload before it found the view takes none: the box says so, and this one isn't sent.
-  if (uploadsOff(box.view) !== undefined) {
-    attaching.remove(attachment);
+  if (uploadsOff(attachment.among.box.view) !== undefined) {
+    attachment.among.remove(attachment);
     return;
   }
   if (prepared.kind === 'refused') {
@@ -687,14 +754,15 @@ async function attachOne(attaching: Attaching, file: File, attachment: Attachmen
     });
   }
   attachment.stage = 'uploading';
-  attaching.changed();
-  underway.set(attachment.key, { attaching, file: attachment });
-  const { login } = box;
+  attachment.among.changed();
+  underway.set(attachment.key, attachment);
+  const { login, view } = attachment.among.box;
+  attachment.from = view;
   let outcome: UploadOutcome;
   try {
     if (login === undefined) throw new Error('Nobody is signed in.');
     outcome = await main().upload({
-      id: box.view,
+      id: view,
       as: login,
       upload: attachment.key,
       name: prepared.name,
@@ -706,31 +774,32 @@ async function attachOne(attaching: Attaching, file: File, attachment: Attachmen
     underway.delete(attachment.key);
   }
   if (attachment.cancelled) return;
+  const { among } = attachment;
   switch (outcome.kind) {
     case 'uploaded':
       attachment.stage = 'uploaded';
       attachment.markdown = outcome.markdown;
       // Its placeholder went meanwhile: its row offers to insert it.
-      attachment.unplaced = !edit(box, (text) =>
+      attachment.unplaced = !edit(among.box, (text) =>
         inPlaceOf(text, attachment.placeholder, outcome.markdown),
       );
       // What's left of a placeholder edited meanwhile goes: its row offers to insert the file.
-      if (attachment.unplaced) clearStranded(box);
-      attaching.changed();
+      if (attachment.unplaced) clearStranded(among.box);
+      among.changed();
       return;
     case 'refused': {
       const { refusal } = outcome;
-      if (refusal.kind === 'cantWrite' || refusal.kind === 'needsGh') {
-        attaching.remove(attachment);
-        if (login !== undefined) setOff(box.view, login, refusal);
+      const { title, text } = refusedNote(name, refusal, login);
+      if ((refusal.kind === 'cantWrite' || refusal.kind === 'needsGh') && !isLeft(among)) {
+        among.remove(attachment);
+        if (login !== undefined) setOff(among.box.view, login, refusal);
         return;
       }
-      const { title, text } = refusedNote(name, refusal, login);
       failed(text, title);
       return;
     }
     case 'cancelled':
-      attaching.remove(attachment);
+      among.remove(attachment);
       return;
     case 'failed':
       // Why isn't known in the reader's words: the title, with GitHub's own behind Details.
@@ -745,8 +814,8 @@ async function attachOne(attaching: Attaching, file: File, attachment: Attachmen
 export function takeProgress({ upload, sent, total }: UploadProgressRow): void {
   const going = underway.get(upload);
   if (!going || total <= 0) return;
-  going.file.progress = Math.min(1, sent / total);
-  going.attaching.changed();
+  going.progress = Math.min(1, sent / total);
+  going.among.changed();
 }
 
 /** Gives up the upload `key` in `box`, as its "Cancel" does: it and its placeholder go. */
@@ -757,7 +826,7 @@ export function cancelUpload(box: Attachable, key: string): void {
   attachment.cancelled = true;
   attaching.remove(attachment);
   main()
-    .cancelUpload({ id: box.view, upload: key })
+    .cancelUpload({ id: attachment.from ?? box.view, upload: key })
     .catch((error: unknown) => console.error("Lo couldn't cancel an upload:", error));
 }
 
@@ -773,7 +842,7 @@ export function endUploads(box: Attachable): void {
     // One still being prepared never reaches main.
     if (file.stage !== 'uploading') continue;
     main()
-      .cancelUpload({ id: box.view, upload: file.key })
+      .cancelUpload({ id: file.from ?? box.view, upload: file.key })
       .catch((error: unknown) => console.error("Lo couldn't cancel an upload:", error));
   }
   attaching.files.length = 0;

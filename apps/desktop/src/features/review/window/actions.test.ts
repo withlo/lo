@@ -17,6 +17,8 @@ import {
   checkAgain,
   heard,
   leaveDialog,
+  leaveSummary,
+  openDialog,
   stepNow,
   submit,
   summariesIn,
@@ -37,9 +39,13 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 }));
 
 const ended = vi.hoisted(() => [] as unknown[]);
+/** The boxes whose files went on as their tab closed, and those that took files. */
+const moved = vi.hoisted(() => [] as unknown[]);
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   endUploads: (box: unknown) => ended.push(box),
+  leaveUploads: (box: unknown) => moved.push({ left: box }),
+  takeUploads: (box: unknown) => moved.push({ taken: box }),
 }));
 
 const HEAD = 'a'.repeat(40);
@@ -100,6 +106,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   bridge.calls.length = 0;
   ended.length = 0;
+  moved.length = 0;
   answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE' });
   answers['review.check'] = () => true;
 });
@@ -174,6 +181,24 @@ test('once the review is submitted, the files attached to its summary go with it
   });
   expect(ended).toEqual([summaryBox('v0'), summaryBox('v1')]);
   said('APPROVE');
+});
+
+test('a file on its way into a closed tab’s summary goes into the one its pull request’s next tab opens', async () => {
+  const placed = '![Uploading shot.png…](lo-upload:9f86d081884c7d65)';
+  open(read());
+  const box = summaryBox('v0');
+  box.heard(placed);
+  leaveSummary('v0');
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(moved).toEqual([{ left: box }]);
+  // No dialog shows it: what its file changes is saved at once.
+  answers['review.draft'] = () => undefined;
+  expect(await box.rewrite('![shot](https://example.com/a.png)')).toBe(true);
+  answers['review.dialog'] = () => read({ summary: { text: placed, savedAt: 1, restored: false } });
+  openDialog({ kind: 'pull', id: 'v2', owner: 'rozed-dev', repo: 'e2e', number: 94 });
+  await vi.waitFor(() => expect(reviewStore.getState().dialog?.read).toBeDefined());
+  expect(summaryBox('v2').state.text).toBe(placed);
+  expect(moved.at(-1)).toEqual({ taken: summaryBox('v2') });
 });
 
 test('an approval ends in the dialog with no toast, and any other review closes it with one', async () => {

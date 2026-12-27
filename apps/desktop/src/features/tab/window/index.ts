@@ -23,6 +23,7 @@ import { switchesStore, takeAccounts } from './accounts.ts';
 import { choosable, chooseAccount } from './Notes.tsx';
 import { OpenOnChoice, OpenOnRow, useOpenOnLine } from './OpenOn.tsx';
 import { blocked } from './banners.ts';
+import { closeTab } from './closing.ts';
 import {
   besideDescription,
   besideDrawable,
@@ -375,7 +376,7 @@ export default {
     },
     // Main closes the tab on screen as it has it, so two quick presses close two tabs.
     close: {
-      run: (target) => main().close(target.kind === 'tab' ? { id: target.tab } : {}),
+      run: (target) => closeTab(target.kind === 'tab' ? target.tab : undefined),
       enabled: closable,
       listed: notRecent,
     },

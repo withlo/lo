@@ -42,6 +42,8 @@ import {
   attachFiles as attach,
   draggingOver as dragging,
   endUploads as end,
+  leaveUploads as leave,
+  takeUploads as take,
   pickFiles as pick,
   takeAddresses as addresses,
   uploadsHold as hold,
@@ -141,6 +143,19 @@ export function uploadsHold(box: Attachable): UploadsHold | undefined {
  */
 export function endUploads(box: Attachable): void {
   end(box);
+}
+
+/**
+ * Comment box `box` goes, its draft kept, as its tab closes: its files still on their way in go on
+ * into the draft, or the box it opens in next ({@link takeUploads}).
+ */
+export function leaveUploads(box: Attachable): void {
+  leave(box);
+}
+
+/** Comment box `box` opened with a draft another left: that one's files are this one's now. */
+export function takeUploads(box: Attachable): void {
+  take(box);
 }
 
 /**

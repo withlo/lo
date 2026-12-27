@@ -33,7 +33,7 @@ import {
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { DraftsService, ReviewsService } from '../../comments/service.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
   IN_A_LAYER,
   SIGN_IN,
@@ -74,6 +74,8 @@ export interface ReviewsRead {
 export interface SubmitterOptions {
   /** What main has of a view now, or nothing once it's closed. */
   readonly view: (id: string) => PullTabInfo | undefined;
+  /** What a summary typed as `login` in a view, open or closed since, is kept by. */
+  readonly written: (id: string, login: string) => Written | undefined;
   /** The head view `id`'s newer column shows: the revision on screen. */
   readonly onScreen: (id: string) => string | undefined;
   /** The poller of each account, as the accounts feature provides it. */
@@ -410,10 +412,14 @@ export class Submitter {
 
   /**
    * Keeps `text` as the summary on view `id`'s pull request of the account that wrote it, `as`, as
-   * typed: blank removes it.
+   * typed: blank removes it. Refused where another view has written it since this one closed: what's
+   * there is newer.
    */
   draft(id: string, as: string, text: string): void {
     const target = this.#wrote(id, as);
+    if (!this.#options.drafts.writesSummary(target.login, target.pull, id)) {
+      throw new IpcError('refused', 'It was written in another tab since.');
+    }
     const key = keyOf(target);
     // What's typed after it wasn't submitted says nothing more of it.
     if (this.#submitting.get(key) === 'notSubmitted') this.#settled(target, null, null);
@@ -447,6 +453,7 @@ export class Submitter {
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
     }
+    this.#options.drafts.writesSummary(login, pull, id);
     this.#options.drafts.saveSummary(login, pull, body);
     this.#settled(target, 'sending', null);
     try {
@@ -754,19 +761,14 @@ export class Submitter {
   }
 
   /**
-   * View `id`'s pull request, and the account `as`, which wrote a summary on it: the one it acts as,
-   * or one it did, as before its repository's account was switched.
+   * View `id`'s pull request, and the account `as`, which wrote a summary on it, its tab open or
+   * closed since: the one it acts as, or one it did, as before its repository's account was switched.
    */
-  #wrote(id: string, as: string): Target {
-    const info = this.#options.view(id);
-    const acted = info?.acted?.find((each) => sameLogin(each, as));
-    if (!info || info.run || acted === undefined) {
-      const { target } = this.#writing(id);
-      if (sameLogin(target.login, as)) return target;
-      throw new IpcError('refused', `This tab never acted as ${as}.`);
-    }
-    const { owner, name } = info.repository;
-    return { login: acted, pull: new PullRef(owner, name, info.number) };
+  #wrote(id: string, as: string): Written {
+    const written = this.#options.written(id, as);
+    if (written) return written;
+    this.#writing(id);
+    throw new IpcError('refused', `This tab never acted as ${as}.`);
   }
 
   /** View `id` and what it submits as and on, or the refusal of one that can't. */

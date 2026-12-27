@@ -26,7 +26,7 @@ import {
 } from '@lo/github';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import type { PullTabInfo } from '../../tab/service.ts';
+import type { PullTabInfo, Written } from '../../tab/service.ts';
 import type { AttachCheck, UploadOutcome, UploadProgressRow, UploadRefusal } from '../contract.ts';
 
 /** What uploads use of an account's poller. */
@@ -107,20 +107,23 @@ export class Uploads {
 
   /**
    * Uploads `bytes`, the file called `name`, attached to a comment on view `id`, which the window
-   * calls `upload`, to the view's pull request's repository as its account.
+   * calls `upload`, to the view's pull request's repository as its account. Once the view's tab has
+   * closed, `closed` is what its draft, which the file still goes into, is kept by.
    */
   async upload(
     id: string,
     upload: string,
     name: string,
     bytes: Uint8Array,
+    closed?: Written,
   ): Promise<UploadOutcome> {
     const info = this.#options.view(id);
-    if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
+    const to = info?.repository ?? closed?.pull.repo;
+    if (!to) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
     if (this.#stopped) throw new IpcError('refused', 'Lo is quitting.');
-    if (info.run) return { kind: 'refused', refusal: { kind: 'run' } };
-    const acting = info.acting;
-    if (acting?.kind !== 'account') return { kind: 'refused', refusal: { kind: 'signIn' } };
+    if (info?.run) return { kind: 'refused', refusal: { kind: 'run' } };
+    const login = info?.acting?.kind === 'account' ? info.acting.login : closed?.login;
+    if (login === undefined) return { kind: 'refused', refusal: { kind: 'signIn' } };
     const file = checkedFile(name, bytes);
     if ('refusal' in file) return { kind: 'refused', refusal: file.refusal };
     const key = `${id}|${upload}`;
@@ -128,7 +131,14 @@ export class Uploads {
     const giveUp = new AbortController();
     this.#running.set(key, giveUp);
     try {
-      return await this.#send(id, upload, acting.login, info, file, giveUp.signal);
+      return await this.#send(
+        id,
+        upload,
+        login,
+        new RepoRef(to.owner, to.name),
+        file,
+        giveUp.signal,
+      );
     } finally {
       this.#running.delete(key);
     }
@@ -190,12 +200,11 @@ export class Uploads {
     id: string,
     upload: string,
     login: string,
-    info: PullTabInfo,
+    repo: RepoRef,
     file: PreparedAttachment,
     signal: AbortSignal,
   ): Promise<UploadOutcome> {
-    const { owner, name } = info.repository;
-    const repo = new RepoRef(owner, name);
+    const { owner, name } = repo;
     const progress = (sent: number, total: number) => {
       this.#options.publish({ id, upload, sent, total });
     };
