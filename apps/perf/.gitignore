@@ -2,5 +2,6 @@
 test-results/
 playwright-report/
 
-# The bench's reports, traces and videos.
+# The benches' reports, traces and videos.
 bench/results/
+e2e/app/results/

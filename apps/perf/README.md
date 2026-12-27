@@ -1,7 +1,7 @@
 # perf
 
 Lo's performance suite. It measures the diff view on large, real pull requests, against fixed bars,
-with recorded data and no GitHub calls.
+with recorded data and no GitHub calls, and [the app itself](#the-apps-bench), against its budgets.
 
 ## The pull requests
 
@@ -173,6 +173,49 @@ pnpm nx run perf:bench -- --runs 1 --pull kubernetes-125488 --width 1440 --limit
 `--no-traces` and `--no-videos` leave those out. `--report <folder>` writes a folder's `report.md`
 again from its `report.json`, with the folder's `notes.md`, if it has one, under the summary.
 Recording a video needs Playwright's own ffmpeg, which the bench downloads the first time.
+
+## The app's bench
+
+```sh
+pnpm nx run perf:app
+```
+
+This measures Lo itself, built and run as it ships but unpackaged, from outside: when a link's tab
+is on screen, when each part of a pull request can be read, what a key press takes, how a diff
+scrolls, how soon Lo starts, and what it spends doing nothing. GitHub is a server on this machine
+(`serveGitHub` in `@lo/testing/github`) that answers each request 300 ms after it came, however many
+come at once, so the numbers compare from one run to the next and a request that waits for another
+shows. Git fetches from folders on this machine, and a fetch takes as long as an answer. Nothing
+reaches the network after the first run, which downloads what it lacks.
+
+The pull requests are a small one, eight files in a repository of 400, and kubernetes#125488 with
+its 225 threads, among 300 others that are open. [`e2e/app/budgets.ts`](e2e/app/budgets.ts) has each
+budget, and [`e2e/app/scenarios.ts`](e2e/app/scenarios.ts) what's done to measure it:
+
+| Part            | What it does                                                                          |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `opening.small` | follows a link to a pull request Lo has never seen, then opens it again from Recent   |
+| `opening.large` | the same with the large one                                                           |
+| `reading.small` | switches views, moves by file and line, opens what opens over them, types and scrolls |
+| `reading.large` | the same with the large one                                                           |
+| `tabs`          | starts Lo empty, then with ten tabs, and switches between them                        |
+| `busy`          | follows a link while a large pull request still loads                                 |
+| `waiting`       | leaves Lo alone for a minute, then changes the pull request on GitHub                 |
+
+`--only <part>` runs one, and can be given more than once. `--runs <n>` sets how many times each is
+done, five by default. `--latency <ms>` changes how long an answer takes, and `--latency github`
+gives each request the time GitHub itself took over it (`e2e/app/latency.ts`).
+
+The table, with each budget, the median or the 95th percentile, the worst, and how far over it is,
+goes to `e2e/app/results/<date>/`, which git ignores, with every reading and a picture of the
+requests each opening made. To see what a change did, run the bench without it, then with it:
+
+```sh
+pnpm nx run perf:app -- --before e2e/app/results/<date>/report.json
+```
+
+A path is read from `apps/perf`. Windows open on the screen as it runs. The report says how loaded
+the machine was as each part began: a busy one makes every number worse.
 
 ## Recording the manifests
 

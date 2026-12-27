@@ -122,6 +122,18 @@ recording, then write it again. A test checks that each is as its derivation wri
 To add one, add its derivation to the list, with what it changes in its description, and run the
 script.
 
+## Making GitHub up
+
+A recording holds one conversation, in order. For a run that asks how long things take, over a pull
+request too large to record or many at once, `serveGitHub` from `@lo/testing/github` serves a made
+GitHub instead: pull requests whose commits and files are read from a git folder (`madePull`), over
+GraphQL and REST, each answer after as long as the run says. Give the app its `origin`. `requests`
+has every request it was sent, with when it came and when it was answered.
+
+A GraphQL query runs against GitHub's schema, and a field nothing made says anything of gets the
+emptiest value its type allows, so a query that changes needs nothing here changed. It proves
+nothing about GitHub: tests of what Lo does with GitHub's answers use a recording.
+
 ## A cassette
 
 ```
