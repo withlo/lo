@@ -33,7 +33,12 @@ import {
 } from 'react';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
-import { focusMiddle, registry, setMiddle } from '../../../window/commands/registry.ts';
+import {
+  focusAgain,
+  returnToMiddle,
+  registry,
+  setMiddle,
+} from '../../../window/commands/registry.ts';
 import { afterHold } from '../../revisions/window/shared.ts';
 import {
   beforeBeside,
@@ -221,7 +226,7 @@ function InRun({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
     if (!shown) return undefined;
     const take = () => root.current?.focus({ preventScroll: true });
-    if (root.current && focusIsFree(root.current)) take();
+    if (root.current && focusIsFree(root.current)) focusAgain(root.current, take);
     return setMiddle({
       focus: take,
       root: () => root.current,
@@ -282,7 +287,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
       // particular, for that view to take as it draws. Left on a hidden view, focus stays there
       // until the browser drops it, and that drops the keys typed meanwhile. Focus elsewhere, as in
       // the stack's tree, stays where it is.
-      if (root.current?.contains(document.activeElement)) focusMiddle();
+      if (root.current?.contains(document.activeElement)) returnToMiddle();
       return undefined;
     }
     const take = () => (article.current ?? root.current)?.focus({ preventScroll: true });
@@ -290,7 +295,7 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const own = root.current;
     const active = document.activeElement;
     const placed = active !== own && active !== article.current && own?.contains(active);
-    if (own && !placed && focusIsFree(own)) take();
+    if (own && !placed && focusIsFree(own)) focusAgain(own, take);
     return setMiddle({
       focus: take,
       root: () => root.current,

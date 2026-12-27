@@ -110,6 +110,18 @@ export function findScope(element: Element | null | undefined): FoundScope {
   return { name, element: found, source: sources.get(found) };
 }
 
+/** The names of the scopes `scope` is in, the nearest first: a dialog's, for a box in a dialog. */
+export function scopesOver(scope: FoundScope): readonly string[] {
+  const names: string[] = [];
+  let over = scope.element;
+  while (over) {
+    over = over.parentElement?.closest(`[${SCOPE_ATTRIBUTE}]`) ?? undefined;
+    const name = over?.getAttribute(SCOPE_ATTRIBUTE);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
 /** What a key in `scope` acts on. */
 export function scopeTarget(scope: FoundScope): Target {
   const { source } = scope;

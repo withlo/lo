@@ -25,7 +25,7 @@ import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
-import { inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
+import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
 import {
   comparisonHere,
   type ShownMarks,
@@ -802,7 +802,12 @@ export function draw(options: DrawOptions): Drawing {
     showWanted();
     // Focus that's nowhere in particular, or left behind in a middle view now hidden, comes to the
     // diff, as it does to any middle view: beside a reading view, only while the code has focus.
-    if (waiting?.focus || focusNowhereFor(parent)) view.focus();
+    // Back where it was in it, unless a place was asked for.
+    if (waiting?.focus) view.focus();
+    else if (focusNowhereFor(parent)) {
+      if (waiting) view.focus();
+      else focusAgain(parent, () => view.focus());
+    }
   };
   const testing = options.packaged
     ? undefined

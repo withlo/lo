@@ -90,7 +90,7 @@ export {
   type KeymapError,
   type KeymapLine,
 } from './keymap.ts';
-export { CAUGHT_ATTRIBUTE, catchFocus } from './focus.ts';
+export { CAUGHT_ATTRIBUTE, catchFocus, movedByKey } from './focus.ts';
 export { KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
 export {
   Bindings,
@@ -148,6 +148,7 @@ export {
   hasEditMenu,
   isEditable,
   isKeySource,
+  isNowhere,
   isTextField,
   endsTab,
   SCOPE_ATTRIBUTE,

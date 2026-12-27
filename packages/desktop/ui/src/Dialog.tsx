@@ -283,6 +283,7 @@ export function Dialog(props: DialogProps) {
             // frame or two on, would leave focus on nothing once it's gone.
             inert={!open}
             data-lo-scope="dialog"
+            data-lo-modal=""
             data-testid={testId}
             onKeyDown={onKeyDown}
             className={popup({ size: size ?? 'md', tall: tall === true })}
@@ -379,8 +380,6 @@ function MainButton({
       aria-description={off}
       aria-keyshortcuts={action.shortcut}
       hint={off ?? null}
-      // Focus is put here as the dialog opens, and the reason isn't shown for that.
-      hintOn="hover"
       onClick={(event) => {
         if (done) {
           onDone();

@@ -16,7 +16,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { focusMiddle, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { returnToMiddle, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { useAccounts, useAccountsHeard } from '../../accounts/window/shared.ts';
 import { activeTab, useTabs, type Tab } from '../../tab/window/shared.ts';
 import { AccountStep } from './Account.tsx';
@@ -69,7 +69,7 @@ function onceClear(then: () => void): () => void {
 /** Gives focus to the view the welcome covered, once it's gone, if focus was dropped with it. */
 function giveFocusBack(): void {
   onceClear(() => {
-    if (lost()) focusMiddle();
+    if (lost()) returnToMiddle();
   });
 }
 

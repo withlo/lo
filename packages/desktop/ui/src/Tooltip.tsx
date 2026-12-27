@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { movedByKey } from './commands/focus.ts';
 import { cutShort } from './cut.ts';
 import { Glyphs } from './Icon.tsx';
 import { Key } from './Key.tsx';
@@ -50,12 +51,6 @@ export interface TooltipProps {
   /** Which side of the control it shows on, unless there's no room. */
   side?: 'top' | 'bottom' | 'left' | 'right' | undefined;
   /**
-   * With `'hover'`, it comes for the pointer alone and never for focus: for a control a view puts
-   * focus on by itself, such as a dialog's main button, where a tooltip nobody asked for would
-   * sit over the view as it opens.
-   */
-  on?: 'hover' | undefined;
-  /**
    * It shows only while the text it's around is cut short with an ellipsis, as a long path or
    * title is in a narrow row, and its label is then that text whole. A name drawn whole has no
    * tooltip: it would only say it again.
@@ -66,7 +61,11 @@ export interface TooltipProps {
 }
 
 /**
- * A control's name and its key, shown after the pointer rests on it or focus reaches it by key.
+ * A control's name and its key, shown after the pointer rests on it or a key, as `Tab`, moves focus
+ * to it. Focus Lo puts on a control, as on a dialog's main button as that opens, or back on what
+ * opened a menu that closes, shows none, which nobody asked for. It never takes the pointer, so it
+ * can't sit between it and what it names, or cover what's beside that from a click.
+ *
  * It names the control and nothing more: it never carries an error, a state, or anything that's
  * the only place to learn something. The one exception is a dimmed control, whose tooltip is the
  * reason it can't be used now, which a screen reader hears as the control's description. `Button`
@@ -78,7 +77,7 @@ export interface TooltipProps {
  * It isn't the control's accessible name: an icon button still has its `aria-label`, and gives its
  * key with `aria-keyshortcuts`, as `Button` does from its `hintShortcut`.
  */
-export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: TooltipProps) {
+export function Tooltip({ label, keys, side = 'bottom', cut, children }: TooltipProps) {
   const container = useContext(Container);
   const trigger = useRef<HTMLElement | null>(null);
   // One function throughout, so the ref Base UI merges it into, and the control's own, stay put.
@@ -92,9 +91,10 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
   return (
     <Base.Root
       disabled={label === null}
+      disableHoverablePopup
       onOpenChange={(open, details) => {
         if (!open) return;
-        if (on === 'hover' && details.reason === 'trigger-focus') details.cancel();
+        if (details.reason === 'trigger-focus' && !movedByKey()) details.cancel();
         // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
         else if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
           details.cancel();
@@ -104,7 +104,7 @@ export function Tooltip({ label, keys, side = 'bottom', on, cut, children }: Too
       <Base.Trigger ref={setTrigger} render={children} delay={TOOLTIP_DELAY} />
       <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
         <Base.Positioner side={side} sideOffset={6} collisionPadding={8} className="z-tooltip">
-          <Base.Popup className="tooltip move-pop flex items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
+          <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
             {typeof label === 'string' ? (
               <span>
                 <Glyphs text={label} />

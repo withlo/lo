@@ -105,8 +105,6 @@ export interface ButtonProps
    * in place of the tooltip's key caps. A sequence has none, and is described from `hintKeys`.
    */
   hintShortcut?: string | undefined;
-  /** With `'hover'`, the tooltip comes for the pointer alone, as `Tooltip`'s `on` says. */
-  hintOn?: 'hover' | undefined;
 }
 
 /**
@@ -127,7 +125,6 @@ export function Button({
   hint,
   hintKeys,
   hintShortcut,
-  hintOn,
   disabled,
   onClick,
   children,
@@ -199,7 +196,7 @@ export function Button({
   if (hint === undefined) return control;
   return (
     // An empty reason has nothing to say, and the tooltip stays, empty, so the element does too.
-    <Tooltip label={hint === '' ? null : hint} keys={refused ? undefined : hintKeys} on={hintOn}>
+    <Tooltip label={hint === '' ? null : hint} keys={refused ? undefined : hintKeys}>
       {control}
     </Tooltip>
   );

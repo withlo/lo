@@ -5,7 +5,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { focusMiddle, registry } from '../../../window/commands/registry.ts';
+import { returnToMiddle, registry } from '../../../window/commands/registry.ts';
 import { pullOnScreen } from './actions.ts';
 import { revealFile } from './shared.ts';
 import type { Answer, Item } from './found.ts';
@@ -146,7 +146,7 @@ export function finderClosed(): void {
     listed = [];
     finderStore.setState(closed);
     if (document.activeElement === null || document.activeElement === document.body) {
-      focusMiddle();
+      returnToMiddle();
     }
   }
   then?.();

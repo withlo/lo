@@ -128,6 +128,7 @@ export function Palette<T>(props: PaletteProps<T>) {
             inert={!open}
             aria-label={label}
             data-lo-scope="palette"
+            data-lo-modal=""
             className="move-pop flex max-h-full w-palette-w max-w-full flex-col overflow-hidden rounded-lg bg-bg-overlay text-fg shadow-dialog move-pop-down"
           >
             <Autocomplete.Root

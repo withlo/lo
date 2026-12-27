@@ -91,18 +91,18 @@ describe('the right panel’s views', () => {
   it('shows the threads first, another view once asked, and that one again as it opens', () => {
     rightIds.push('comments.panel', 'code.references');
     expect(rightShown('t1')).toBeUndefined();
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBe('comments.panel');
-    toggleRight();
+    toggleRight('key');
     showRightView('t1', 'code.references');
     expect(right()).toEqual({ open: true, focus: true });
     expect(rightShown('t1')).toBe('code.references');
     // Another tab shows its own.
     expect(rightShown('t2')).toBe('comments.panel');
     // Closed and opened again, it shows the view shown last.
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBeUndefined();
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t1')).toBe('code.references');
     expect(panels.get('t1').right).toBe('code.references');
   });
@@ -122,7 +122,7 @@ describe('the right panel’s views', () => {
     showRightView('t3', 'code.references');
     putRight('t3', before);
     expect(right().open).toBe(false);
-    toggleRight();
+    toggleRight('key');
     expect(rightShown('t3')).toBe('comments.panel');
     // Or open on what it showed.
     showRightView('t3', 'code.references');

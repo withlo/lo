@@ -18,6 +18,7 @@ import {
 import { keyLabels, vimKey, vimKeys, type Stroke, type System } from './notation.ts';
 import {
   isKeySource,
+  scopesOver,
   scopeTarget,
   type FoundScope,
   type KeySource,
@@ -577,18 +578,23 @@ export class Registry {
 
   private focus(place: KeyPlace): Focus {
     const { source, name } = place.scope;
+    const within = scopesOver(place.scope);
     const editable = place.editable === true;
     if (isKeySource(source)) {
       // A field inside a code view, such as Vim's prompt, is typed into as insert mode is.
       if (place.text === 'field')
-        return { scope: name, text: true, view: { mode: 'insert', pending: false }, editable };
+        return {
+          ...{ scope: name, within, text: true, editable },
+          view: { mode: 'insert', pending: false },
+        };
       const { mode, pending, count, plain, target } = source.keyState();
       const on = (kind: TargetKind) => isOn(target, kind);
-      return { scope: name, text: false, view: { mode, pending, count, plain }, on, editable };
+      const view = { mode, pending, count, plain };
+      return { scope: name, within, text: false, view, on, editable };
     }
     // Asked only of a command that names what it acts on.
     const on = (kind: TargetKind) => isOn(scopeTarget(place.scope), kind);
-    return { scope: name, text: place.text !== undefined, on, editable };
+    return { scope: name, within, text: place.text !== undefined, on, editable };
   }
 
   /**

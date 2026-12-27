@@ -1,8 +1,9 @@
-// The window's registry, and the middle view keys come back to. Features' handlers reach both
-// through here, since the registry is built from their commands.
+// The window's registry, and the middle view keys come back to, which has focus where it was in it.
+// Features' handlers reach both through here, since the registry is built from their commands.
 
 import {
   findScope,
+  isKeySource,
   Registry,
   textKind,
   type Command,
@@ -33,6 +34,7 @@ export interface Middle {
   /**
    * The view's own element, for a view one of two on screen side by side, as a pull request's
    * reading view and its code are: of those, the one focus is in, or was in last, is the middle.
+   * What had focus in it last has it again as focus comes back to the view ({@link focusAgain}).
    */
   root?(): Element | null;
 }
@@ -44,11 +46,35 @@ const middles: Middle[] = [];
 /** What focus was last on in a view side by side with another, to tell which had it last. */
 let lastIn: Element | undefined;
 
-/** Notes where focus goes, while it goes into a view side by side with another. */
+/** What focus was last on in each view with an element of its own, by that element. */
+const lastOn = new WeakMap<Element, Element>();
+
+/** The element of the view with one that `target` is in, if it's in one on screen. */
+function rootAround(target: EventTarget | null): Element | undefined {
+  if (!(target instanceof Element)) return undefined;
+  for (const view of middles) {
+    const root = view.root?.();
+    if (root?.contains(target)) return root;
+  }
+  return undefined;
+}
+
+/** Notes where focus goes, while it goes into a view with an element of its own. */
 function noteFocus(event: FocusEvent): void {
-  const { target } = event;
-  if (!(target instanceof Element)) return;
-  if (middles.some((view) => view.root?.()?.contains(target))) lastIn = target;
+  const root = rootAround(event.target);
+  if (!root || !(event.target instanceof Element)) return;
+  lastIn = event.target;
+  lastOn.set(root, event.target);
+}
+
+/**
+ * A click on nothing in a view, which took focus from what had it there, leaves that behind: keys
+ * pressed next are the view's own, and not typed into a box clicked away from.
+ */
+function leaveFocus(event: MouseEvent): void {
+  const root = rootAround(event.target);
+  const { activeElement, body } = document;
+  if (root && (activeElement === null || activeElement === body)) lastOn.delete(root);
 }
 
 /**
@@ -66,6 +92,26 @@ function middle(): Middle | undefined {
   return holding(focused) ?? holding(lastIn) ?? top;
 }
 
+/** Gives `element` focus, through its code view where it's one's text. Says whether it took it. */
+function give(element: Element): boolean {
+  if (!element.isConnected || element.closest('[inert]')) return false;
+  const { source } = findScope(element);
+  if (textKind(element) === 'editable' && isKeySource(source) && source.focus) source.focus();
+  else if (element instanceof HTMLElement) element.focus({ preventScroll: true });
+  else return false;
+  // A box takes it in its preview, or on what it sent, while that's what it shows.
+  return findScope(document.activeElement).element === findScope(element).element;
+}
+
+/**
+ * Gives focus to a view as it comes back to it, `root` its element: to what had it there last, a
+ * comment being written before anything, or, with that gone, where `focus` puts it.
+ */
+export function focusAgain(root: Element | null | undefined, focus: () => void): void {
+  const last = root ? lastOn.get(root) : undefined;
+  if (last === undefined || !root?.contains(last) || !give(last)) focus();
+}
+
 /**
  * Gives focus to the middle view drawn in `element`, one of the views side by side: as `\` goes to
  * the other view. Says whether there's one there.
@@ -75,7 +121,7 @@ export function focusMiddleIn(element: Element): boolean {
     const root = each.root?.();
     return root !== null && root !== undefined && element.contains(root);
   });
-  view?.focus();
+  if (view) focusAgain(view.root?.(), () => view.focus());
   return view !== undefined;
 }
 
@@ -116,7 +162,7 @@ export function useKeys(): number {
   );
 }
 
-/** Whether the window notes where focus goes, which it does once a view side by side is drawn. */
+/** Whether the window notes where focus goes, which it does once a view with an element is drawn. */
 let listening = false;
 
 /**
@@ -127,6 +173,7 @@ export function setMiddle(view: Middle): () => void {
   if (view.root && !listening) {
     listening = true;
     document.addEventListener('focusin', noteFocus, true);
+    document.addEventListener('click', leaveFocus, true);
   }
   middles.push(view);
   return () => {
@@ -140,8 +187,11 @@ export function setMiddle(view: Middle): () => void {
  * back to it.
  */
 export function escapeToMiddle(): void {
-  if (escapeInMiddle()) return;
-  focusMiddle();
+  if (toModal() || escapeInMiddle()) return;
+  const view = middle();
+  // From elsewhere, back to where it was in the view; from somewhere in it, to the view itself.
+  if (view?.root?.()?.contains(document.activeElement)) view.focus();
+  else returnToMiddle();
 }
 
 /**
@@ -175,7 +225,7 @@ export function inCodeOf(element: Element, scope: string): boolean {
   return findScope(element).name === scope && textKind(element) === 'editable';
 }
 
-/** Gives focus back to the middle view, or the middle of the window while there's none. */
+/** Gives focus to the middle view itself, or to the middle of the window while there's none. */
 export function focusMiddle(): void {
   const view = middle();
   if (view) {
@@ -184,6 +234,50 @@ export function focusMiddle(): void {
   }
   const element = document.querySelector('[data-lo-middle]');
   if (element instanceof HTMLElement) element.focus();
+}
+
+/**
+ * Gives focus back to the middle view, where it was in it, as what had it since closes, such as a
+ * panel.
+ */
+export function returnToMiddle(): void {
+  focusAgain(middle()?.root?.(), focusMiddle);
+}
+
+/** A dialog, the palette or a menu: what takes every key while it's open. */
+const MODAL = '[data-lo-modal]';
+
+/**
+ * Gives focus back to a dialog or a menu that's open and lost it, so no key acts on what's under
+ * it. Says whether one is open.
+ */
+function toModal(): boolean {
+  const open = [...document.querySelectorAll<HTMLElement>(MODAL)];
+  const top = open.findLast((each) => each.closest('[inert]') === null);
+  top?.focus({ preventScroll: true });
+  return top !== undefined;
+}
+
+/**
+ * Gives focus to what's in front for a key pressed in no view, on one of the window's own controls
+ * or on nothing: a dialog or a menu that's open, or the middle view, where focus was in it, while
+ * that's on screen, or the view itself.
+ */
+export function keysToFront(): void {
+  if (toModal()) return;
+  const view = middle();
+  if (!view) return;
+  const root = view.root?.();
+  const last = root && lastOn.get(root);
+  if (last && !shows(root, last)) lastOn.delete(root);
+  returnToMiddle();
+}
+
+/** Whether any of `element`, in the view drawn in `root`, is on screen: not scrolled out of it. */
+function shows(root: Element, element: Element): boolean {
+  const pane = root.getBoundingClientRect();
+  const { top, bottom } = element.getBoundingClientRect();
+  return bottom > pane.top && top < pane.bottom;
 }
 
 /** Where the tab is in the middle view, if it has a place. */

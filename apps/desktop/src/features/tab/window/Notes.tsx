@@ -42,7 +42,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { focusMiddle, registry, systemOf } from '../../../window/commands/registry.ts';
+import { returnToMiddle, registry, systemOf } from '../../../window/commands/registry.ts';
 import { chipLabel, explain } from '../../../window/explain.ts';
 import { client } from '../../../window/ipc.ts';
 import { useViews, type View } from '../../../window/slots.tsx';
@@ -583,7 +583,7 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
           }
         : undefined,
     row,
-    view: { focus: focusMiddle },
+    view: { focus: returnToMiddle },
   };
   // The row says each banner once, as it comes: politely as it arrives, or comes to the front, and
   // a danger one, which takes the front, assertively. A title that changes in place isn't said

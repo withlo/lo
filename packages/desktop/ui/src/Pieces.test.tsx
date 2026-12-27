@@ -10,6 +10,7 @@ import { buildCss, declarations, hasRule } from '../scripts/stylesheet.ts';
 import { missingRules } from '../test/classes.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { Button } from './Button.tsx';
+import { catchFocus } from './commands/index.ts';
 import { COPIED_MS, CopyButton, CopyRoute } from './CopyButton.tsx';
 import { Dialog, type DialogState } from './Dialog.tsx';
 import { Loading, LOADING_DELAY_MS, LOADING_SLOW_MS, loadingIn, Skeletons } from './Loading.tsx';
@@ -266,11 +267,12 @@ describe('a button that can’t be pressed now', () => {
     expect(host.querySelector('.tooltip')?.textContent).toBe('Sign in to comment');
   });
 
-  it('shows its tooltip for the pointer alone when asked, never for focus put on it', () => {
+  it('shows its tooltip for focus a key moved to it, and never for focus put on it', () => {
+    onTestFinished(catchFocus(window));
     const host = render(
       <div className="lo-app">
         <TooltipGroup>
-          <Button hint="Done" hintKeys={['⏎']} hintOn="hover">
+          <Button hint="Done" hintKeys={['⏎']}>
             Done
           </Button>
         </TooltipGroup>
@@ -282,37 +284,22 @@ describe('a button that can’t be pressed now', () => {
       vi.advanceTimersByTime(TOOLTIP_DELAY);
     });
     expect(host.querySelector('.tooltip')).toBeNull();
+    act(() => button.blur());
+    // As the browser moves it, once the key is pressed.
     act(() => {
-      button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: host }));
-      button.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: host }));
-      button.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      button.focus();
       vi.advanceTimersByTime(TOOLTIP_DELAY);
     });
     expect(host.querySelector('.tooltip')?.textContent).toContain('Done');
-    // Under the pointer, it names the control's key too.
+    // It names the control's key too.
     expect(host.querySelectorAll('.tooltip kbd')).toHaveLength(1);
-    // And it goes when the pointer does.
+    // And it goes as focus does.
     act(() => {
-      button.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: host }));
-      button.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: host }));
+      button.blur();
       vi.advanceTimersByTime(TOOLTIP_DELAY);
     });
     expect(host.querySelector('.tooltip')).toBeNull();
-  });
-
-  it('shows its tooltip for focus too, by default', () => {
-    const host = render(
-      <div className="lo-app">
-        <TooltipGroup>
-          <Button hint="Merge panel">Merge</Button>
-        </TooltipGroup>
-      </div>,
-    );
-    act(() => {
-      host.querySelector('button')!.focus();
-      vi.advanceTimersByTime(TOOLTIP_DELAY);
-    });
-    expect(host.querySelector('.tooltip')?.textContent).toContain('Merge panel');
   });
 
   it('is dimmed with no tooltip where its reason is empty, as its dimmed label says it all', () => {

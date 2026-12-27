@@ -11,7 +11,7 @@ import { useLayoutEffect } from 'react';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { ViewPart, type View } from '../../../window/slots.tsx';
 import { focusView, wentAtOnce } from './panels.ts';
-import { showMiddle, type MiddleSwitch, type PullTab } from './shared.ts';
+import { focusNowhere, showMiddle, type MiddleSwitch, type PullTab } from './shared.ts';
 
 /** A middle view, as the tab lists them. */
 type Middle = View<{ tab: PullTab; shown: boolean }> & MiddleSwitch;
@@ -25,8 +25,8 @@ function keyOf(id: string): string[] | undefined {
 /**
  * The switch between a pull request's middle views, in the header: each that has a label, with its
  * mark, and the one on screen, `shown`, chosen, the views `onScreen` beside it covered with it. A
- * click on a view on screen gives it focus; on another, it comes into sight in its place. The one
- * that's `choosing` isn't chosen, though it's on screen, and a click on it has the tab stay there.
+ * click on a view on screen gives it focus; on another, it comes into sight in its place, with
+ * focus where it was in it. The one that's `choosing` isn't chosen, though it's on screen, and a click on it has the tab stay there.
  * Nothing while fewer than two have one.
  */
 export function ViewSwitch({
@@ -78,13 +78,17 @@ export function ViewSwitch({
         };
       })}
       value={chosen}
-      current={onScreen.length > 1 ? listed : undefined}
+      current={listed}
       onChange={(id) => {
         // Stayed on, it takes focus as any view on screen does.
         if (id === choosing) {
           showMiddle(tab.id, id);
           focusView(id);
-        } else if (!onScreen.includes(id) || !focusView(id)) showMiddle(tab.id, id);
+        } else if (!onScreen.includes(id) || !focusView(id)) {
+          // Coming alone, it takes the keys as it's drawn, from wherever focus is, as from the tree.
+          if (onScreen.length === 1) focusNowhere();
+          showMiddle(tab.id, id);
+        }
       }}
       keys={keyOf('tab.nextView')}
       jump={jump}

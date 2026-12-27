@@ -234,6 +234,7 @@ export function ContextMenu({
             inert={!shown}
             aria-label={held.label}
             data-lo-scope="menu"
+            data-lo-modal=""
             className={`move-pop min-w-menu-w rounded-md bg-bg-overlay p-4 text-fg shadow-pop outline-none text-ui ${long ? 'max-h-palette-list-h overflow-y-auto' : ''} ${held.caption === undefined ? '' : 'max-w-toast-w'}`}
           >
             {held.caption !== undefined && (

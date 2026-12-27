@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { isNowhere } from './commands/scopes.ts';
 import { useTakeFocus } from './focus.ts';
 import { giveFocusBack, useHeld, useOnClose } from './motion.ts';
 
@@ -15,14 +16,11 @@ export interface PopoverProps {
   open: boolean;
   /** `Esc`, a press outside it, or its trigger asks for it to open or close. */
   onOpenChange: (open: boolean) => void;
-  /**
-   * The control that opens it: one element, a `button` as a rule. The popover opens beside it, and
-   * gives focus back to it.
-   */
+  /** The control that opens it: one element, a `button` as a rule. The popover opens beside it. */
   trigger?: ReactElement<Record<string, unknown>> | undefined;
   /**
    * What it opens beside, for one that something else opens, such as a key: an element of the
-   * page, or what finds it once it's drawn. Focus goes back to where it was.
+   * page, or what finds it once it's drawn.
    */
   anchor?: Element | (() => Element | null) | null | undefined;
   /** Which side of that it opens on, unless there's no room. */
@@ -57,8 +55,8 @@ export interface PopoverProps {
 /**
  * A small panel beside what it's about: a status item's details, a picker. It's the one way Lo
  * draws a popover, so each comes and goes alike: with the Pop move, from the side it's anchored
- * on, taking focus as it mounts and giving it back the moment it's asked to close. Focus that went
- * somewhere else by itself, as a click on another control sends it, stays there.
+ * on, taking focus as it mounts and giving it back, to where it was, the moment it's asked to
+ * close. Focus that went somewhere else by itself, as a click on another view sends it, stays there.
  */
 export function Popover({
   open,
@@ -80,15 +78,17 @@ export function Popover({
   const held = useHeld(open, { children, label });
   const popup = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  // What had focus as it starts to open is what gets it back, when no trigger of its own does.
+  // What had focus as it starts to open gets it back: the view a click left it in, or its trigger, a
+  // key having pressed that, or nothing having had it.
   const origin = useRef<Element | null>(null);
   const was = useRef(false);
   if (open !== was.current) {
     was.current = open;
-    if (open) origin.current = globalThis.document?.activeElement ?? null;
+    const had = globalThis.document?.activeElement ?? null;
+    if (open) origin.current = isNowhere(had) ? null : had;
   }
   useOnClose(open, () => {
-    const back = opener.current ?? origin.current;
+    const back = origin.current?.isConnected ? origin.current : opener.current;
     origin.current = null;
     giveFocusBack(
       back instanceof HTMLElement || back instanceof SVGElement ? back : null,
