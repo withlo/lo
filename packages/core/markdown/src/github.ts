@@ -16,11 +16,24 @@ import { sanitize, type Schema } from 'hast-util-sanitize';
 import { append, assemble, type FootnotePart, type Part } from './assemble.ts';
 import { Builder } from './build.ts';
 import { parseHtml, prepare, REMOVED } from './html.ts';
-import { resolveLimits, type Limits } from './limits.ts';
-import { fragmentName } from './links.ts';
+import { MAX_CODE_TOKENS, resolveLimits, type Limits } from './limits.ts';
+import { fragmentName, permalink } from './links.ts';
 import { finish, markdownTree } from './markdown.ts';
 import type { Repo } from './references.ts';
-import type { Alert, Block, Inline, ListItem, Note, Suggestion, Table, Tree } from './tree.ts';
+import {
+  CODE_TOKENS,
+  type Alert,
+  type Block,
+  type Code,
+  type CodeSource,
+  type CodeToken,
+  type Inline,
+  type ListItem,
+  type Note,
+  type Suggestion,
+  type Table,
+  type Tree,
+} from './tree.ts';
 
 /** A post as GitHub gives it: its rendering, and the Markdown it was rendered from. */
 export interface Post {
@@ -59,6 +72,7 @@ export function githubTree(post: Post, options: GithubOptions = {}): Tree {
     if (prepare(fragment, ELEMENTS_PER_LEVEL * limits.depth)) notes.add('deep');
     const root = sanitize(fromParse5(fragment), SCHEMA);
     if (root.type !== 'root') return finish([], notes, []);
+    unwrapSpans(root);
     const builder = new Builder(limits, notes, options.page);
     return finish(new Mapper(root, builder).map(), notes, builder.diagnostics);
   } catch (error) {
@@ -133,6 +147,7 @@ export const SCHEMA: Schema = {
     'samp',
     'section',
     'source',
+    'span',
     'strike',
     'strong',
     'sub',
@@ -167,10 +182,13 @@ export const SCHEMA: Schema = {
         'highlight',
         /^highlight-(?:source|text)-[\w+#.-]{1,64}$/,
         'js-suggested-changes-blob',
+        'Box--condensed',
+        'blob-wrapper-embedded',
       ],
     ],
     p: [['className', 'markdown-alert-title']],
     pre: ['lang'],
+    span: [['className', /^pl-[a-z0-9]{1,8}$/]],
     li: ['id', ['className', 'task-list-item']],
     input: [['type', 'checkbox'], 'checked'],
     section: [
@@ -181,7 +199,11 @@ export const SCHEMA: Schema = {
     'math-renderer': [['className', 'js-display-math', 'js-inline-math']],
     ol: ['start'],
     th: ['align'],
-    td: ['align', ['className', 'blob-code-addition', 'blob-code-deletion']],
+    td: [
+      'align',
+      'dataLineNumber',
+      ['className', 'blob-code-addition', 'blob-code-deletion', 'blob-num', 'blob-code'],
+    ],
     details: ['open', ['className', 'details-reset']],
     video: ['src'],
   },
@@ -296,6 +318,102 @@ function rawText(node: Element): string {
   return text;
 }
 
+/**
+ * What GitHub's highlighter says a stretch of code is, by its class, as one of Lo's syntax tokens.
+ * A class that isn't here says the stretch is plain, inside another too, as a value put in a string.
+ */
+const HIGHLIGHTED: ReadonlyMap<string, CodeToken> = new Map([
+  ['pl-c', 'comment'],
+  ['pl-c1', 'constant'],
+  ['pl-cce', 'string-escape'],
+  ['pl-e', 'attribute'],
+  ['pl-en', 'function'],
+  ['pl-ent', 'tag'],
+  ['pl-k', 'keyword'],
+  ['pl-kos', 'punctuation'],
+  ['pl-mb', 'emphasis-strong'],
+  ['pl-mh', 'title'],
+  ['pl-mi', 'emphasis'],
+  ['pl-ml', 'punctuation-list_marker'],
+  ['pl-pds', 'string'],
+  ['pl-s', 'string'],
+  ['pl-sr', 'string-regex'],
+  ['pl-v', 'type'],
+]);
+
+/**
+ * The code in `node` exactly as written, and what GitHub's highlighter says its stretches are, as
+ * {@link Code} has them: the first `most`.
+ */
+function highlighted(node: Element, most: number): { text: string; tokens: number[] } {
+  let text = '';
+  const tokens: number[] = [];
+  const stack: { node: ElementContent; is: CodeToken | undefined }[] = [{ node, is: undefined }];
+  while (stack.length > 0) {
+    const { node: next, is } = stack.pop()!;
+    if (next.type === 'text') {
+      const from = text.length;
+      text += next.value;
+      if (is === undefined || next.value === '') continue;
+      // GitHub says "constant" of `=` in the languages it reads whole.
+      const token = CODE_TOKENS.indexOf(
+        is === 'constant' && !/\w/.test(next.value) ? 'operator' : is,
+      );
+      // One that goes on from the last is the same stretch.
+      if (tokens.at(-1) === token && tokens.at(-2) === from)
+        tokens[tokens.length - 2] = text.length;
+      else if (tokens.length < 3 * most) tokens.push(from, text.length, token);
+    } else if (next.type === 'element') {
+      const said = classes(next).find((name) => name.startsWith('pl-'));
+      const own = said === undefined ? is : HIGHLIGHTED.get(said);
+      for (let i = next.children.length - 1; i >= 0; i--) {
+        stack.push({ node: next.children[i]!, is: own });
+      }
+    }
+  }
+  return { text, tokens };
+}
+
+/** What `tokens` say of a text from `from` to `to`, for that stretch of it put at `at` in another. */
+function within(tokens: readonly number[], from: number, to: number, at: number): number[] {
+  const kept: number[] = [];
+  for (let each = 0; each < tokens.length; each += 3) {
+    const start = Math.max(tokens[each]!, from);
+    const end = Math.min(tokens[each + 1]!, to);
+    if (start < end) kept.push(start - from + at, end - from + at, tokens[each + 2]!);
+  }
+  return kept;
+}
+
+/** What the head over a permalink's lines says between its links: "Lines 7 to 9 in". */
+const HEAD = /^Lines? [\d,]+(?: to [\d,]+)? in$/;
+
+/** Whether `node` holds code GitHub highlighted: a block, or the lines a permalink is to. */
+function isHighlighted(node: Element): boolean {
+  return hasClass(node, 'highlight') || hasClass(node, 'blob-wrapper-embedded');
+}
+
+/**
+ * Puts what's in each `span` of `root` in its place, but for the code GitHub highlighted, whose
+ * `span`s say what its words are. With an explicit stack, so no nesting overflows it.
+ */
+function unwrapSpans(root: Root): void {
+  const stack: (Root | Element)[] = [root];
+  while (stack.length > 0) {
+    const parent = stack.pop()!;
+    if (parent.type === 'element' && isHighlighted(parent)) continue;
+    const children: (RootContent | ElementContent)[] = [];
+    const waiting = parent.children.toReversed();
+    while (waiting.length > 0) {
+      const next = waiting.pop()!;
+      if (!isElement(next, 'span')) children.push(next);
+      else for (let i = next.children.length - 1; i >= 0; i--) waiting.push(next.children[i]!);
+    }
+    parent.children = children as typeof parent.children;
+    for (const child of children) if (isElement(child)) stack.push(child);
+  }
+}
+
 /** Text as it reads on the page: every run of spaces and newlines one space. */
 function collapse(text: string): string {
   return text.replace(/[ \t\n\r\f]+/g, ' ');
@@ -317,6 +435,8 @@ class Mapper {
   private readonly headings = new Map<Element, string>();
   /** Each footnote's number, by its name. */
   private readonly footnotes = new Map<string, number>();
+  /** How many more stretches of code may say what they are. */
+  private codeTokens = MAX_CODE_TOKENS;
 
   constructor(root: Root, builder: Builder) {
     this.root = root;
@@ -509,8 +629,8 @@ class Mapper {
   }
 
   /**
-   * GitHub's alerts, highlighted code and review comments' suggested changes are `div`s; any
-   * other `div` is its content.
+   * GitHub's alerts, highlighted code, code linked to and review comments' suggested changes are
+   * `div`s; any other `div` is its content.
    */
   private div(node: Element): Block[] {
     const names = classes(node);
@@ -535,14 +655,94 @@ class Mapper {
     if (names.includes('highlight')) {
       const scope = names.find((name) => /^highlight-(?:source|text)-/.test(name));
       const language = scope?.replace(/^highlight-(?:source|text)-/, '').split('-')[0];
-      const text = withoutNewline(rawText(node));
-      return [
-        language && isLanguage(language)
-          ? { kind: 'code', language, text }
-          : { kind: 'code', text },
-      ];
+      return [this.highlight(node, language)];
+    }
+    if (names.includes('Box--condensed') || names.includes('blob-wrapper-embedded')) {
+      const code = this.linked(node);
+      if (code) return [code];
     }
     return this.blocks(node.children);
+  }
+
+  /**
+   * The lines a permalink is to, which GitHub shows in its place: a table with a row for each, under
+   * a head that links to them by their file's name, says which they are, and links to their commit.
+   * With no head, as once it's drawn as what's in it, it's the lines alone. Undefined for a box with
+   * no lines, or with anything else beside them, which is only content.
+   */
+  private linked(node: Element): Code | undefined {
+    const links: Element[] = [];
+    const numbers: number[] = [];
+    const cells: Element[] = [];
+    let words = '';
+    const stack: ElementContent[] = node.children.toReversed();
+    while (stack.length > 0) {
+      const next = stack.pop()!;
+      if (next.type === 'text') words += next.value;
+      if (next.type !== 'element') continue;
+      if (next.tagName === 'a') links.push(next);
+      else if (next.tagName === 'td' && hasClass(next, 'blob-num')) {
+        numbers.push(Number(property(next, 'dataLineNumber')));
+      } else if (next.tagName === 'td' && hasClass(next, 'blob-code')) cells.push(next);
+      else for (let i = next.children.length - 1; i >= 0; i--) stack.push(next.children[i]!);
+    }
+    words = collapse(words).trim();
+    if (cells.length === 0) return undefined;
+    const [file, commit, ...more] = links;
+    if (!file && words === '') return this.rows(cells);
+    if (!file || !commit || more.length > 0 || !HEAD.test(words)) return undefined;
+    const code = this.rows(cells);
+    const href = property(file, 'href');
+    const target = href === undefined ? undefined : this.builder.target(href);
+    const url = target?.kind === 'web' ? target.url : undefined;
+    const page = url === undefined ? undefined : permalink(url);
+    const from: CodeSource = { file: collapse(textOf(file)).trim() };
+    if (url !== undefined) from.url = url;
+    // The rows count up from the line the address picks out, or say nothing Lo can hold to it.
+    const [first = 0] = numbers;
+    const count = code.text.split('\n').length;
+    const counted = numbers.length === count && numbers.every((each, at) => each === first + at);
+    if (counted && Number.isSafeInteger(first) && first > 0) {
+      if (url === undefined || page?.from === first) from.line = first;
+    }
+    const id = textOf(commit).trim();
+    if (/^[\da-f]{7,40}$/.test(id) && page?.commit.startsWith(id)) from.commit = id;
+    return { ...code, from };
+  }
+
+  /**
+   * The code in `cells`, a line in each. GitHub puts a space before and after the line's own text,
+   * and where it puts a newline too, that's no part of the line either.
+   */
+  private rows(cells: readonly Element[]): Code {
+    let text = '';
+    const tokens: number[] = [];
+    for (const [index, cell] of cells.entries()) {
+      const row = highlighted(cell, this.codeTokens - tokens.length / 3);
+      const from = row.text.startsWith(' ') ? 1 : 0;
+      let to = row.text.length;
+      for (const end of ['\n', ' ', '\n']) if (to > from && row.text[to - 1] === end) to -= 1;
+      if (index > 0) text += '\n';
+      tokens.push(...within(row.tokens, from, to, text.length));
+      text += row.text.slice(from, to);
+    }
+    return this.code(text, tokens);
+  }
+
+  /** Code GitHub highlighted, in `language` where it says, with what it says its words are. */
+  private highlight(node: Element, language: string | undefined): Code {
+    const { text: written, tokens } = highlighted(node, this.codeTokens);
+    const text = withoutNewline(written);
+    return this.code(text, within(tokens, 0, text.length, 0), language);
+  }
+
+  /** `text` as code, `tokens` of its stretches counted among those the post may have. */
+  private code(text: string, tokens: number[], language?: string): Code {
+    this.codeTokens -= tokens.length / 3;
+    const code: Code =
+      language && isLanguage(language) ? { kind: 'code', language, text } : { kind: 'code', text };
+    if (tokens.length > 0) code.tokens = tokens;
+    return code;
   }
 
   /** A diagram GitHub renders in the page, as its code; any other section, its content. */

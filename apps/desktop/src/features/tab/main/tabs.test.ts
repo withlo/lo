@@ -308,17 +308,18 @@ describe('showing a tab', () => {
 
   it('steps round the ends of the tabs the strip shows, while others are folded', () => {
     const { tabs } = three();
+    const strip = ['t1', 't2'];
     tabs.select({ position: 2 });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
     // From a tab folded away, to the first or the last shown.
     tabs.select({ last: true });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
     tabs.select({ last: true });
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
   });
 
@@ -362,26 +363,18 @@ describe('moving a tab', () => {
     expect(tabs.move('t1', 0)).toEqual({ id: 't1', place: 0 });
   });
 
-  it('folds the tab that was there back by when it opened, as one is brought into the strip', () => {
-    const { tabs, heard } = tabsOn(database());
-    for (const number of [1, 2, 3]) tabs.open({ ...fd, number });
-    // With room for three, each tab opened after is brought into the last place, in one change.
-    for (const number of [4, 5, 6]) {
-      const id = tabs.open({ ...fd, number });
-      heard.length = 0;
-      tabs.move(id, 2, true);
-      expect(heard).toHaveLength(1);
-    }
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', '*fd#6', 'fd#3', 'fd#4', 'fd#5']);
-    // One chosen from those folded, in turn, and each goes back before the first opened after it.
-    for (const id of ['t4', 't5']) {
-      tabs.select({ id });
-      tabs.move(id, 2, true);
-    }
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', '*fd#5', 'fd#3', 'fd#4', 'fd#6']);
-    // Dragged there, the tab that was there goes on one place.
-    tabs.move('t6', 2);
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', 'fd#6', '*fd#5', 'fd#3', 'fd#4']);
+  it('goes among the tabs the strip shows, where one from further along keeps its own place', () => {
+    const { tabs } = tabsOn(database());
+    for (const number of [1, 2, 3, 4, 5, 6]) tabs.open({ ...fd, number });
+    // With room for three, the strip shows the sixth in its last place.
+    expect(tabs.move('t2', 0, ['t1', 't2', 't6'])).toEqual({ id: 't2', place: 0 });
+    expect(names(tabs.list())).toEqual(['fd#2', 'fd#1', 'fd#3', 'fd#4', 'fd#5', '*fd#6']);
+    // Dragged past it, the order is what the strip shows.
+    expect(tabs.move('t2', 2, ['t2', 't1', 't6'])).toEqual({ id: 't2', place: 2 });
+    expect(names(tabs.list())).toEqual(['fd#1', '*fd#6', 'fd#2', 'fd#3', 'fd#4', 'fd#5']);
+    // And so it is once it's the one dragged.
+    expect(tabs.move('t5', 1, ['t1', 't6', 't5'])).toEqual({ id: 't5', place: 1 });
+    expect(names(tabs.list())).toEqual(['fd#1', 'fd#5', '*fd#6', 'fd#2', 'fd#3', 'fd#4']);
   });
 
   it('steps the tab on screen, or another, one place along, but not round the ends', () => {
@@ -405,13 +398,15 @@ describe('moving a tab', () => {
 
   it('steps no further than the tabs the strip shows', () => {
     const { tabs, heard } = three();
-    expect(tabs.step('t1', 1, 2)).toEqual({ id: 't1', place: 1 });
+    expect(tabs.step('t1', 1, ['t1', 't2'])).toEqual({ id: 't1', place: 1 });
     expect(names(tabs.list())).toEqual(['bat#7', 'fd#2212', '*lo#1']);
-    expect(tabs.step('t1', 1, 2)).toEqual({ id: 't1', place: 1 });
+    expect(tabs.step('t1', 1, ['t2', 't1'])).toEqual({ id: 't1', place: 1 });
     expect(heard).toHaveLength(1);
-    // A tab past them steps no further along.
-    expect(tabs.step('t3', 1, 2)).toEqual({ id: 't3', place: 2 });
-    expect(tabs.step('t3', -1, 2)).toEqual({ id: 't3', place: 1 });
+    // One from further along that it shows last keeps its place, until it steps back among them.
+    expect(tabs.step('t3', 1, ['t2', 't3'])).toEqual({ id: 't3', place: 2 });
+    expect(heard).toHaveLength(1);
+    expect(tabs.step('t3', -1, ['t2', 't3'])).toEqual({ id: 't3', place: 0 });
+    expect(names(tabs.list())).toEqual(['*lo#1', 'bat#7', 'fd#2212']);
   });
 
   it('steps nothing while only Recent is open, or for a tab that isn’t', () => {

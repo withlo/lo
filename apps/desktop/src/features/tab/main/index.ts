@@ -245,8 +245,8 @@ export default defineFeature(contract, {
     layer: ({ id, number }, context) => tabsOf(context).layer(id, number),
     move: (input, context) =>
       'to' in input
-        ? tabsOf(context).move(input.id, input.to, input.brought)
-        : tabsOf(context).step(input.id, input.step, input.within),
+        ? tabsOf(context).move(input.id, input.to, input.strip)
+        : tabsOf(context).step(input.id, input.step, input.strip),
     state: ({ id }) => watching().snapshot(id),
     reload: ({ id, head }) => pullTab(id).reload(id, head),
     takeStart({ id }) {

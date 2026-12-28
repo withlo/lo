@@ -1141,6 +1141,26 @@ export function testServers(folder: string, scenario: Omit<Scenario, 'report'>):
 }
 
 /**
+ * Records what main is given for the clipboard instead of writing it, and returns what asks for all
+ * of it so far. The clipboard is the system's, which the tests running beside this one use too, and
+ * on a Mac someone works on it's theirs.
+ */
+export async function recordCopies(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ clipboard }) => {
+    const written: string[] = [];
+    Reflect.set(globalThis, 'written', written);
+    clipboard.writeText = async (text: string) => {
+      written.push(text);
+    };
+  });
+  return () =>
+    app.evaluate((): string[] => {
+      const written: unknown = Reflect.get(globalThis, 'written');
+      return Array.isArray(written) ? written.map(String) : [];
+    });
+}
+
+/**
  * Answers main's native dialogs (`dialog.showMessageBox`) from now on with the button labelled
  * `button`, or with none at all for a label they lack, for a test, which can't press a native
  * dialog. What each dialog asked is kept, for {@link dialogsAsked}. Only a build run from source can
