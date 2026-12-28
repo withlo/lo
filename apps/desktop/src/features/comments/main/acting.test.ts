@@ -447,7 +447,7 @@ describe('resolving', () => {
     expect(stands()).toEqual([]);
     expect(fake.afresh).toEqual(['ReviewThreads']);
     // Not resolved, it says so; refused, it can't tell.
-    const notDone = poller([lost()]);
+    const notDone = poller([lost(), lost()]);
     const twice = writer(notDone);
     await twice.made.resolve('t1', THREAD, true);
     notDone.threads.now = { nodes: [thread([])], missing: 0 };
@@ -457,13 +457,17 @@ describe('resolving', () => {
     expect(twice.stands()).toMatchObject([{ stands: 'checking' }]);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(twice.stands()).toMatchObject([{ stands: 'notDone' }]);
+    // Asked again, and lost again, it waits as long again.
+    await twice.made.resolve('t1', THREAD, true);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(twice.stands()).toMatchObject([{ stands: 'checking' }]);
     const refusing = poller([lost()]);
     const unknown = writer(refusing);
     await unknown.made.resolve('t1', THREAD, true);
     refusing.threads.now = new GithubError({ kind: 'notFound', message: 'gone' });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(unknown.stands()).toMatchObject([{ stands: 'unknown' }]);
-    expect([...fake.sent, ...notDone.sent, ...refusing.sent]).toHaveLength(3);
+    expect([fake.sent.length, notDone.sent.length, refusing.sent.length]).toEqual([1, 2, 1]);
     // Looked at again when the reader asks, it's checking until a read says, and nothing's sent.
     unknown.made.checkAct('t1', THREAD);
     expect(unknown.stands()).toMatchObject([{ stands: 'checking' }]);

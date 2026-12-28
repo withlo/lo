@@ -304,14 +304,16 @@ test('a draft GitHub has goes, but text typed since stays, as never sent', () =>
   }
 });
 
+/** What the database throws on a full disk. */
+function full(): never {
+  throw new Error('database or disk is full');
+}
+
 test('a draft GitHub has goes until Lo quits though that can’t be saved, and is found marked sent then', () => {
   const db = database();
   const store = new DraftStore(db, () => 500);
   store.save('rozed-bot', PULL, SUMMARY, 'Sent.');
   store.markSent('rozed-bot', PULL, SUMMARY, 'Sent.');
-  const full = () => {
-    throw new Error('database or disk is full');
-  };
 
   // Nor is it let go of where what's saved with it can't be.
   expect(() => store.took('rozed-bot', PULL, SUMMARY, 'Sent.', full)).toThrow(/full/);

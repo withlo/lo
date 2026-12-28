@@ -2116,14 +2116,16 @@ describe('a comment on a removed line, sent as the base branch changes', () => {
   });
 });
 
+/** What the database throws on a full disk. */
+function full(): never {
+  throw new Error('database or disk is full');
+}
+
 /** Has `database` save nothing, as on a full disk, until what this returns is called. */
 function filled(database: ReturnType<typeof fresh>): () => void {
-  const fails = (): never => {
-    throw new Error('database or disk is full');
-  };
   const spies = [
-    vi.spyOn(database, 'transaction').mockImplementation(fails),
-    vi.spyOn(database, 'prepare').mockImplementation(fails),
+    vi.spyOn(database, 'transaction').mockImplementation(full),
+    vi.spyOn(database, 'prepare').mockImplementation(full),
   ];
   return () => {
     for (const spy of spies) spy.mockRestore();
@@ -2178,7 +2180,7 @@ describe('GitHub’s answer, as nothing can be saved here any more', () => {
 async function lostLate() {
   vi.useFakeTimers();
   const answer = Promise.withResolvers<Sent>();
-  const fake = poller([answer.promise]);
+  const fake = poller([answer.promise, lost()]);
   const wrote = writer(fake);
   const sending = wrote.made.send('t1', onLine(), 'Lost?', 'review');
   await vi.advanceTimersByTimeAsync(12_000);
@@ -2211,6 +2213,12 @@ describe('an answer lost long after its comment was sent', () => {
     expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
     // What was said of it, which no window says.
     expect(logs).toEqual([expect.stringMatching(/^sending a comment, which may have gone: ./)]);
+    // Sent again, and lost again, it waits as long again.
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({ kind: 'lost' });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'notPosted' }]);
   });
 });
 

@@ -810,6 +810,17 @@ describe('GitHub’s answer, as nothing can be saved here any more', () => {
     expect(logs).toContain('keeping how a review went: database or disk is full');
   });
 
+  test('that it took a review has it submitted, though its window can’t be told', async () => {
+    const { made, published, sent } = setup({ answers: [{ review: 'PRR_1' }], turn: 'held' });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    vi.spyOn(published, 'push').mockImplementation(() => {
+      throw new Error('No window.');
+    });
+
+    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    expect(sent).toHaveLength(1);
+  });
+
   test('that it refused one has it said, its summary kept', async () => {
     vi.useFakeTimers();
     const { made, pressed, summary, state } = setup({
@@ -831,7 +842,7 @@ describe('a lost answer', () => {
   test('is looked for once the wait is over, never sent again meanwhile, and found, it’s done', async () => {
     vi.useFakeTimers();
     const sentAt = Date.now();
-    const { made, sent, summary, published, readAt, state } = setup({
+    const { made, sent, summary, published, readAt, state, logs } = setup({
       pending: pendingOn(HEAD),
       answers: [lost()],
       reads: [
@@ -846,6 +857,8 @@ describe('a lost answer', () => {
     });
     expect(state()).toBe('checking');
     expect(summary()).toMatchObject({ sent: 'Fix it.', sentAt });
+    // What was said of it, which no window says.
+    expect(logs).toEqual([expect.stringMatching(/^submitting a review, which may have gone: ./)]);
     // Until Lo knows, nothing more goes.
     await expect(made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Fix it.')).resolves.toEqual({
       kind: 'refused',
@@ -1018,6 +1031,18 @@ describe('a lost answer', () => {
     expect(again.state()).toBe('checking');
     await vi.advanceTimersByTimeAsync(1);
     expect(again.state()).toBe('notSubmitted');
+  });
+
+  test('one submitted again, its answer lost again, is looked for as long again', async () => {
+    vi.useFakeTimers();
+    const { made, state } = setup({ answers: [lost(), lost()] });
+    for (const looked of [1, 2]) {
+      await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect([looked, state()]).toEqual([looked, 'checking']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([looked, state()]).toEqual([looked, 'notSubmitted']);
+    }
   });
 
   test('“Check again” counts from when the answer was lost', async () => {
