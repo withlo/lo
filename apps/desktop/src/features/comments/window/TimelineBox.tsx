@@ -203,7 +203,7 @@ function Away({
           id={id}
           foot={{
             attach: { disabled: true },
-            discard: { disabled: true },
+            discard: { empty: true },
             actions: [
               {
                 label: 'Send',

@@ -120,8 +120,7 @@ import { KeptStatus } from './KeptStatus.tsx';
 import { StopStatus } from './StopStatus.tsx';
 import { main, tabs } from './main.ts';
 import {
-  canClearFilter,
-  clearFilter,
+  canShowAll,
   inPanel,
   lastStop,
   stoppedOn,
@@ -129,6 +128,7 @@ import {
   onThread,
   renameRows,
   rowsListed,
+  showAll,
   showTarget,
   stepFilter,
   stopsAt,
@@ -389,7 +389,7 @@ export default {
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
     showThread: { run: showTarget, enabled: onThread },
     filterThreads: { run: stepFilter, enabled: inPanel },
-    clearFilter: { run: clearFilter, enabled: canClearFilter },
+    clearFilter: { run: showAll, enabled: canShowAll },
     resolveInPanel: {
       run: actOn(resolve),
       labelled: (target) => (onResolved(target) ? 'Unresolve thread' : undefined),

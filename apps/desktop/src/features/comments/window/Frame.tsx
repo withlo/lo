@@ -52,6 +52,7 @@ import {
   CHECK_FIRST,
   IN_A_LAYER,
   notesOf,
+  NOTHING_TO_DISCARD,
   offerLabels,
   sentLabel,
   SIGN_IN,
@@ -147,11 +148,14 @@ function footOf(
   return {
     mode: modes[state.mode],
     // With no text there's nothing to discard: the head's control closes the box.
-    discard: {
-      disabled: canDiscard !== true,
-      why: canDiscard === true ? undefined : canDiscard,
-      onClick: () => act(box, 'discard'),
-    },
+    discard:
+      canDiscard === NOTHING_TO_DISCARD
+        ? { empty: true }
+        : {
+            disabled: canDiscard !== true,
+            why: canDiscard === true ? undefined : canDiscard,
+            onClick: () => act(box, 'discard'),
+          },
     lines:
       state.restored === undefined
         ? undefined

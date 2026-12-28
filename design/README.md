@@ -1122,9 +1122,10 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Body.** The editor, or its preview. The box has one ring, which is its focus; nothing inside it
   has another. An empty box under the pull request says what it's for in a quiet hint (`hint`):
   "Comment on #264"; one whose head says it, as a reply's does, has none.
-- **Foot.** "Attach files…" as an icon button at the left, then "Discard draft"; the actions at the
-  right, each with its key, always in one order, "Send now", then "Add to review", however the box
-  was opened. Only the fill moves, to the main one, and `⌘⏎` with it: `⌥⏎` is the other's.
+- **Foot.** "Attach files…" as an icon button at the left, then "Discard draft", which a box with no
+  text keeps the room of and doesn't show (`empty`); the actions at the right, each with its key,
+  always in one order, "Send now", then "Add to review", however the box was opened. Only the fill
+  moves, to the main one, and `⌘⏎` with it: `⌥⏎` is the other's.
 - **Narrow.** Between lines, side by side, a box is never narrower than 256px: where its side of the
   diff is, it takes both sides, over the room kept for it on the other. The head and the foot are
   one line each at any width, and give up what they must (`useGiveUp`): the foot its key chips, then

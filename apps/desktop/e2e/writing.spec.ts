@@ -1006,13 +1006,11 @@ test.describe('between lines', () => {
       await expect(box).toHaveCount(1);
       await expect(box.locator('.cm-content')).toHaveText('Kept for later.');
       await expect(discarded).toHaveCount(0);
-      // Emptied, the box has nothing to discard, and says so.
+      // Emptied, the box has nothing to discard.
       await box.locator('.cm-content').click();
       await again.page.keyboard.press(`${cmd}+a`);
       await again.page.keyboard.press('Backspace');
-      const discard = box.getByRole('button', { name: 'Discard draft' });
-      await expect(discard).toBeDisabled();
-      await expect(discard).toHaveAccessibleDescription('Nothing to discard');
+      await expect(box.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     } finally {
       await again.app.close();
     }
