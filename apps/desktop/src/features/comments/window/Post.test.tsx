@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
 import type { AskedPosts, Bodies, KeptBodies } from '../contract.ts';
 import { HTML_LIMIT, type RenderInput, type Rendered } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
@@ -559,4 +560,14 @@ test('making posts ready waits for none that GitHub has to render, nor long for 
   expect(ready).toBe(false);
   await pass(1);
   expect(ready).toBe(true);
+});
+
+test('a link to somewhere https can’t stand in for has its address copied, and says so', async () => {
+  const bridge = installBridge({ 'tab.copy': () => undefined });
+  const { post } = drawn('Try [the app](http://localhost:3000/).');
+  await settle();
+  post?.querySelector('a')?.click();
+  await settle();
+  expect(bridge.calls).toEqual([['tab.copy', { text: 'http://localhost:3000' }]]);
+  expect(post?.querySelector('[role="status"]')?.textContent).toBe('Copied link');
 });

@@ -12,7 +12,7 @@
 
 import { mayHoldHtml } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
-import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
+import { Markdown, type Followed } from '@lo/ui/markdown';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -82,11 +82,9 @@ function Waiting() {
   ));
 }
 
-/** Opens a link followed in a post: an `https` page through main, a pull request in its tab. */
-function follow(target: Followed): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+/** Follows a link in a post: a pull request opens in its tab, and any other page through main. */
+function follow(target: Followed) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
 /**

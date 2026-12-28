@@ -160,8 +160,10 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
   Nothing in the window can read an image, a video's file or a picture a video draws. Filling the
   screen with a video is the one permission the window has, and only Lo's own page.
-- **Links** open only web addresses, in your default browser. The window can't navigate away or open
-  new windows.
+- **Links** open only `https` addresses, in your default browser. In a comment or an overview, an
+  `http` one opens over `https` when it's on a public name with no port. Any other, such as
+  `http://localhost:3000`, is copied for you to open. Each link shows where it goes before you
+  follow it, unless its words are that address. The window can't navigate away or open new windows.
 
 ### Local data
 

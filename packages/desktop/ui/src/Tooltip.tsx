@@ -76,9 +76,10 @@ export interface TooltipProps {
  * cover what's beside that from a click.
  *
  * It names the control and nothing more: it never carries an error, a state, or anything that's
- * the only place to learn something. The one exception is a dimmed control, whose tooltip is the
- * reason it can't be used now, which a screen reader hears as the control's description. `Button`
- * takes either through its `hint`.
+ * the only place to learn something. There are two exceptions, and a screen reader hears each as the
+ * control's description: a dimmed control, whose tooltip is the reason it can't be used now, which
+ * `Button` takes through its `hint` too, and a link in Markdown, whose tooltip is where it goes
+ * (`markdown/LinkTip.tsx`).
  *
  * A mark with no words, such as a file's change letter, shows its name alone, with no key. So does a
  * name cut short, with `cut`: the name whole, only while it's cut.
@@ -87,7 +88,6 @@ export interface TooltipProps {
  * key with `aria-keyshortcuts`, as `Button` does from its `hintShortcut`.
  */
 export function Tooltip({ label, keys, side = 'bottom', cut, children }: TooltipProps) {
-  const container = useContext(Container);
   const trigger = useRef<HTMLElement | null>(null);
   // One function throughout, so the ref Base UI merges it into, and the control's own, stay put.
   const setTrigger = useCallback((element: HTMLElement | null) => {
@@ -111,20 +111,81 @@ export function Tooltip({ label, keys, side = 'bottom', cut, children }: Tooltip
       }}
     >
       <Base.Trigger ref={setTrigger} render={children} delay={TOOLTIP_DELAY} />
-      <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
-        <Base.Positioner side={side} sideOffset={6} collisionPadding={8} className="z-tooltip">
-          <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
-            {typeof label === 'string' ? (
-              <span>
-                <Glyphs text={label} />
-              </span>
-            ) : (
-              <Fragment key={opened}>{label}</Fragment>
-            )}
-            {keys !== undefined && keys.length > 0 && <Key keys={keys} quiet decorative />}
-          </Base.Popup>
-        </Base.Positioner>
-      </Base.Portal>
+      <Box side={side}>
+        {typeof label === 'string' ? (
+          <span>
+            <Glyphs text={label} />
+          </span>
+        ) : (
+          <Fragment key={opened}>{label}</Fragment>
+        )}
+        {keys !== undefined && keys.length > 0 && <Key keys={keys} quiet decorative />}
+      </Box>
     </Base.Root>
+  );
+}
+
+/** Somewhere on the page a tooltip shows beside: a part of `contextElement`, wherever that goes. */
+export interface TipAnchor {
+  readonly contextElement: Element;
+  getBoundingClientRect(): DOMRect;
+}
+
+export interface TipAtProps {
+  open: boolean;
+  anchor: TipAnchor;
+  /** `Esc` was pressed, or somewhere else on the page. */
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/**
+ * A tooltip whose owner opens and closes it, beside `anchor`: for what draws one for many places, as
+ * a document does for its links. Anything else that names a control is a `Tooltip`.
+ */
+export function TipAt({ open, anchor, onClose, children }: TipAtProps) {
+  return (
+    <Base.Root
+      open={open}
+      disableHoverablePopup
+      onOpenChange={(next, { event, reason }) => {
+        // A press on what it's for is that's to answer: it may be about to say something else.
+        const { target } = event;
+        const own = target instanceof Node && anchor.contextElement.contains(target);
+        if (!next && !(reason === 'outside-press' && own)) onClose();
+      }}
+    >
+      <Box side="bottom" anchor={anchor}>
+        {children}
+      </Box>
+    </Base.Root>
+  );
+}
+
+/** A tooltip's box and what it says, over everything in the window. */
+function Box({
+  side,
+  anchor,
+  children,
+}: {
+  side: NonNullable<TooltipProps['side']>;
+  anchor?: TipAnchor | undefined;
+  children: ReactNode;
+}) {
+  const container = useContext(Container);
+  return (
+    <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
+      <Base.Positioner
+        side={side}
+        anchor={anchor}
+        sideOffset={6}
+        collisionPadding={8}
+        className="z-tooltip"
+      >
+        <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
+          {children}
+        </Base.Popup>
+      </Base.Positioner>
+    </Base.Portal>
   );
 }
