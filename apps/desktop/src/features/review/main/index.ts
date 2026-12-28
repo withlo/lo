@@ -24,6 +24,11 @@ const stops: (() => void)[] = [];
 /** Who hears that what an approval would take with it, or whether one was given, changed. */
 const changeHeard = new Set<Parameters<Submissions['onChange']>[0]>();
 
+/** Says so to each of {@link changeHeard}. */
+function changed(pull: PullRef, login: string): void {
+  for (const heard of changeHeard) heard(pull, login);
+}
+
 /** What `start` made, for a handler: the window asks nothing before main has started. */
 function started(): Submitter {
   if (submitter === undefined) throw new Error('The review feature hasn’t started.');
@@ -63,9 +68,6 @@ export default defineFeature(contract, {
   },
   start({ use, publish, database }) {
     const service = use(tabs);
-    const changed = (pull: PullRef, login: string) => {
-      for (const heard of changeHeard) heard(pull, login);
-    };
     const made = new Submitter({
       view: (id) => service.pull(id),
       written: (id, login) => service.written(id, login),

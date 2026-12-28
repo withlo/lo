@@ -43,11 +43,11 @@ export class PressedStore {
         // One kept by a later Lo that this one can't read stays for it.
         const kept = keptPlan.safeParse(read(row['plan']));
         if (!kept.success) return [];
-        const { approved, ...plan } = kept.data;
+        const { approved, ...confirmed } = kept.data;
         const { unsent, uuid } = row;
         return [
           {
-            plan,
+            plan: confirmed,
             approved: approved === true,
             unsent: unsent === 1,
             uuid: typeof uuid === 'string' ? uuid : undefined,

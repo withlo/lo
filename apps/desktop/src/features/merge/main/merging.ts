@@ -248,7 +248,7 @@ export interface MergingOptions {
   /** The merges confirmed whose end the window hasn't heard, for a Lo started again. */
   readonly pressed: Pick<
     PressedStore,
-    'list' | 'keep' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
+    'list' | 'keep' | 'approved' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
   >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;

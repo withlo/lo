@@ -164,34 +164,34 @@ function autoState(on: AutoMergeRequest['method'] | undefined, inQueue = false):
 const merges: Merging[] = [];
 const jobsMade: MergeJobs[] = [];
 /** Every refusal a test met, as a press's answer or as `jobs` says it. */
-const refusals: Refusal[] = [];
+const everyRefusal: Refusal[] = [];
 
-/** What `said` refuses, if it does, kept for {@link refusals}. */
-function told<T extends Confirmed | JobView['state']>(said: T): T {
-  if (said.kind === 'refused') refusals.push(said.refusal);
+/** What `said` refuses, if it does, kept in {@link everyRefusal}. */
+function noted<T extends Confirmed | JobView['state']>(said: T): T {
+  if (said.kind === 'refused') everyRefusal.push(said.refusal);
   return said;
 }
 
 /** Merging whose refusals are all kept. */
-class Told extends Merging {
+class Noted extends Merging {
   override confirm(...asked: Parameters<Merging['confirm']>) {
-    return told(super.confirm(...asked));
+    return noted(super.confirm(...asked));
   }
 
   override async hold(...asked: Parameters<Merging['hold']>) {
-    return told(await super.hold(...asked));
+    return noted(await super.hold(...asked));
   }
 
   override async autoMergeOff(...asked: Parameters<Merging['autoMergeOff']>) {
-    return told(await super.autoMergeOff(...asked));
+    return noted(await super.autoMergeOff(...asked));
   }
 
   override turnOffWatched(...asked: Parameters<Merging['turnOffWatched']>) {
-    return told(super.turnOffWatched(...asked));
+    return noted(super.turnOffWatched(...asked));
   }
 
   override moveLayers(...asked: Parameters<Merging['moveLayers']>) {
-    return told(super.moveLayers(...asked));
+    return noted(super.moveLayers(...asked));
   }
 }
 
@@ -199,11 +199,15 @@ afterEach(() => {
   for (const merging of merges.splice(0)) merging.stop();
   for (const jobs of jobsMade.splice(0)) jobs.stop();
   // Whatever a test has refused, it says why: in words, by its cause, or as it came, behind Details.
-  const silent = refusals
-    .splice(0)
-    .filter(({ text, cause, details }) => text === '' && !cause && !details);
-  expect(silent).toEqual([]);
+  for (const { kind, text, cause, details } of everyRefusal.splice(0)) {
+    if (text === '' && !cause && !details) throw new Error(`Refused as ${kind}, with no reason.`);
+  }
 });
+
+/** What rozed-bot's review of the head says in `facts`, if it has one. */
+function yoursIn({ pullRequest: { head, reviews } }: MergeFacts): string | undefined {
+  return reviews.find(({ author, commit }) => author === 'rozed-bot' && commit === head)?.state;
+}
 
 function setup(options: Setup = {}) {
   let cached: Cached<MergeFacts> = {
@@ -226,14 +230,12 @@ function setup(options: Setup = {}) {
   let given: { head: string; was: string | undefined } | undefined;
   /** Whether Lo can't tell of the last approval sent. */
   let unsure = false;
-  const yours = ({ pullRequest: { head, reviews } }: MergeFacts) =>
-    reviews.find(({ author, commit }) => author === 'rozed-bot' && commit === head)?.state;
-  /** The last approval sent stands as `answer` says, as the review feature has it from then on. */
-  const stands = (answer: Approved): Approved => {
+  /** The last approval sent stands as `now` says, as the review feature has it from then on. */
+  const stands = (now: Approved): Approved => {
     const head = approved.at(-1)?.[1] ?? '';
-    if (answer.kind === 'approved') given = { head, was: yours(cached.value) };
-    unsure = answer.kind === 'unknown';
-    return answer;
+    if (now.kind === 'approved') given = { head, was: yoursIn(cached.value) };
+    unsure = now.kind === 'unknown';
+    return now;
   };
   let looks = 0;
   /** Whether GitHub counted the approval, as each merge asked right before it went. */
@@ -511,7 +513,7 @@ function setup(options: Setup = {}) {
     now: () => NOW,
     listWait: options.listWait ?? 1,
   });
-  const merging = new Told({
+  const merging = new Noted({
     poller: async () => {
       if (gates.poller) await new Promise<void>((resolve) => (pollerGiven = resolve));
       return poller;
@@ -555,7 +557,7 @@ function setup(options: Setup = {}) {
       },
       given(_login, _pull, { value }) {
         if (given?.head !== value.pullRequest.head) return false;
-        const now = yours(value);
+        const now = yoursIn(value);
         return now === undefined || now === given.was || now === 'APPROVED';
       },
       unsure: () => unsure,
@@ -573,7 +575,7 @@ function setup(options: Setup = {}) {
     jobs,
     pressed,
     publish(job) {
-      told(job.state);
+      noted(job.state);
       published.push(job);
     },
     listening: () => window,
@@ -625,10 +627,10 @@ function setup(options: Setup = {}) {
     watched,
     /** How many times Lo looked again for an approval it couldn't tell of. */
     looks: () => looks,
-    /** An approval Lo couldn't tell of settles, as `answer` says. */
-    settle(answer: Approved) {
-      stands(answer);
-      for (const heard of settling.splice(0)) heard(answer);
+    /** An approval Lo couldn't tell of settles, as `now` says. */
+    settle(now: Approved) {
+      stands(now);
+      for (const heard of settling.splice(0)) heard(now);
     },
     remembered,
     emit,
@@ -2642,19 +2644,21 @@ describe('a write that doesn’t go', () => {
       await off(unread),
       await off(nobody),
     ].map((each) => (each.kind === 'refused' ? [each.refusal.kind, each.refusal.text] : each));
-    const quit = ['stopped', 'It wasn’t sent before Lo quit.'];
-    const gone = ['gone', 'The merge status has changed.'];
-    const shut = ['closed', 'Its tab closed first.'];
+    const toldOf = {
+      stopped: ['stopped', 'It wasn’t sent before Lo quit.'],
+      gone: ['gone', 'The merge status has changed.'],
+      closed: ['closed', 'Its tab closed first.'],
+    };
     expect(said).toEqual([
-      quit,
-      quit,
-      quit,
-      quit,
-      gone,
-      gone,
+      toldOf.stopped,
+      toldOf.stopped,
+      toldOf.stopped,
+      toldOf.stopped,
+      toldOf.gone,
+      toldOf.gone,
       ['busy', '#138 is still merging'],
-      shut,
-      shut,
+      toldOf.closed,
+      toldOf.closed,
       ['unread', 'The merge status isn’t read yet.'],
       ['account', ACCOUNT_CHANGED],
     ]);
