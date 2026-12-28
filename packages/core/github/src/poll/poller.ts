@@ -2331,15 +2331,16 @@ export class Poller {
 
   /**
    * Sends `write`, which `@lo/review`'s pending review planned for `pull`, reading back what the
-   * check can't see ({@link sendReview}). `made` hears what GitHub made of it, before the reads
-   * hold it.
+   * check can't see ({@link sendReview}), unless `going` throws right before it goes. `made` hears
+   * what GitHub made of it, before the reads hold it.
    */
   sendReview(
     pull: PullRef,
     write: ReviewWrite,
+    going?: () => void,
     made?: (sent: Sent) => void,
   ): Promise<Sent | ReviewWriteRefusal> {
-    return sendReview(this, pull, write, made);
+    return sendReview(this, pull, write, going, made);
   }
 
   /** Resolves or unresolves a review thread on `pull` ({@link resolveThreadOn}). */
@@ -2848,24 +2849,26 @@ export class Poller {
   }
 
   /**
-   * The polls to start now. While GitHub can't be reached, one at a time tries it, and those tried at
-   * once whatever the backoff.
+   * The polls to start at `now`, of `all` there are then ({@link Poller.#due}). While GitHub can't be
+   * reached, one at a time tries it, and those tried at once whatever the backoff.
    */
-  #startable(now: number): Due[] {
-    const due = this.#due(now).filter(({ key, at }) => at <= now && !this.#running.has(key));
+  #startable(all: readonly Due[], now: number): Due[] {
+    const due = all.filter(({ key, at }) => at <= now && !this.#running.has(key));
     if (this.#offline === undefined) return due;
     const forced = due.filter((each) => each.forced);
     return forced.length > 0 || this.#running.size > 0 ? forced : due.slice(0, 1);
   }
 
-  /** How long until something may be due that isn't now: nothing when only a change can make it so. */
-  #untilDue(): number | undefined {
+  /**
+   * How long from `now` until something may be due that isn't then, of `all` there is: nothing when
+   * only a change can make it so.
+   */
+  #untilDue(all: readonly Due[], now: number): number | undefined {
     if (this.#signedOut) return undefined;
-    const now = this.#config.monotonic();
     const wall = this.#config.now();
     const rateLimit = this.#status.rateLimit;
     if (rateLimit.kind === 'paused') return Math.max(rateLimit.until - wall, 1);
-    const ahead = this.#due(now).filter(({ key }) => !this.#running.has(key));
+    const ahead = all.filter(({ key }) => !this.#running.has(key));
     const next = ahead.length === 0 ? undefined : Math.min(...ahead.map(({ at }) => at));
     const offline = this.#offline;
     if (offline && next !== undefined) {
@@ -2891,12 +2894,16 @@ export class Poller {
     while (!this.#stopped) {
       this.#refreshStatus();
       this.#settleRefreshes();
-      const [first] = this.#startable(this.#config.monotonic());
+      // What to start and how long to wait both come of one look at what's due. By a second look, a
+      // moment later, a poll that came due in between would be neither started nor waited for.
+      const now = this.#config.monotonic();
+      const all = this.#due(now);
+      const [first] = this.#startable(all, now);
       if (first === undefined) {
         // Timers stop while the computer sleeps, and waits are worked out from the wall clock, so
         // none is trusted for longer than `maxWait`.
         const max = this.#config.maxWait;
-        await this.#sleep(Math.min(this.#untilDue() ?? max, max));
+        await this.#sleep(Math.min(this.#untilDue(all, now) ?? max, max));
         continue;
       }
       let client: GithubClient;
@@ -2907,7 +2914,8 @@ export class Poller {
         this.#lostClient(targetOf(first.job), first, error);
         continue;
       }
-      for (const due of this.#startable(this.#config.monotonic())) {
+      const then = this.#config.monotonic();
+      for (const due of this.#startable(this.#due(then), then)) {
         this.#run(due, client).catch((error: unknown) => {
           this.#log(`polling ${targetOf(due.job).toString()}: ${String(error)}`);
         });

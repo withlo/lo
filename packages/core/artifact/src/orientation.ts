@@ -4,10 +4,11 @@
  * turn it a quarter, so it's drawn as tall as its header says it's wide, and as wide as it's tall.
  *
  * Chromium takes a JPEG's orientation from its first `APP1` segment that starts `Exif\0\0`, before
- * its image data, wherever libjpeg finds it, and a PNG's from its first `eXIf` chunk before its image data whose checksum
- * matches. Within either, it's the first entry of the first image's directory that's an
- * orientation: a tag of 0x0112, holding one short from 1 to 8. A WebP's Exif data, and a GIF, don't
- * turn the image. Anything that can't be read leaves the image as it is, as it does there.
+ * its image data, wherever libjpeg finds it, and a PNG's from its first `eXIf` chunk before its
+ * image data whose checksum matches. Lo looks at 64 KB of those at most, as much as a JPEG can hold.
+ * Within either, it's the first entry of the first image's directory that's an orientation: a tag of
+ * 0x0112, holding one short from 1 to 8. A WebP's Exif data, and a GIF, don't turn the image.
+ * Anything that can't be read leaves the image as it is, as it does there.
  */
 
 import { crc32 } from './images.ts';
@@ -35,6 +36,8 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 /** What a JPEG's Exif segment starts with, before its TIFF data. */
 const EXIF = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
 const EXIF_CHUNK = [0x65, 0x58, 0x49, 0x66];
+/** The most of a PNG's `eXIf` chunks whose checksum is worked out, in bytes. */
+const MAX_EXIF = 64 * 1024;
 const IDAT = [0x49, 0x44, 0x41, 0x54];
 const IEND = [0x49, 0x45, 0x4e, 0x44];
 
@@ -82,21 +85,23 @@ function jpegExif(bytes: Uint8Array): Uint8Array | undefined {
 
 /**
  * The TIFF data of a PNG's `eXIf` chunk: the first, among the chunks before its image data, whose
- * checksum matches. Undefined when there's none, or the chunks can't be walked.
+ * checksum matches, past those that would take it over {@link MAX_EXIF}. Undefined when there's
+ * none, or the chunks can't be walked.
  */
 function pngExif(bytes: Uint8Array): Uint8Array | undefined {
   let at = PNG.length;
+  let left = MAX_EXIF;
   while (at + 12 <= bytes.length) {
     const length = u32be(bytes, at);
     const kind = at + 4;
     const end = kind + 4 + length;
     if (length > 0x7fffffff || end + 4 > bytes.length) return undefined;
     if (startsWith(bytes, IDAT, kind) || startsWith(bytes, IEND, kind)) return undefined;
-    if (
-      startsWith(bytes, EXIF_CHUNK, kind) &&
-      u32be(bytes, end) === crc32(bytes.subarray(kind, end))
-    ) {
-      return bytes.subarray(kind + 4, end);
+    if (startsWith(bytes, EXIF_CHUNK, kind) && length <= left) {
+      left -= length;
+      if (u32be(bytes, end) === crc32(bytes.subarray(kind, end))) {
+        return bytes.subarray(kind + 4, end);
+      }
     }
     at = end + 4;
   }

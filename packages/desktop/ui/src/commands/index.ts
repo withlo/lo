@@ -166,10 +166,12 @@ export {
 } from './scopes.ts';
 export {
   fit,
+  hiddenOf,
   NO_TARGET,
   plainTarget,
   targetKinds,
   together,
+  type Away,
   type BlockTarget,
   type Selected,
   type SelectionTarget,

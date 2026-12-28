@@ -11,8 +11,11 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  CANT_READ,
+  CATCHES_UP,
   holdsUnseen,
   IN_A_LAYER,
+  LATE,
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
@@ -328,10 +331,15 @@ export function reasonOf(
       return IN_A_LAYER;
     case 'pendingUnseen':
       return holdsUnseen(refusal.unseen);
+    case 'pendingUnread':
+      return CANT_READ;
     case 'summaryUnseen':
       return SUMMARY_UNSEEN;
     case 'quit':
       return QUIT;
+    case 'late':
+      return LATE;
+    case 'unanswered':
     case 'pendingUnknown':
     case 'busy':
     case 'github':
@@ -352,6 +360,8 @@ export interface Why {
   readonly reason?: string | undefined;
   /** What GitHub, or the error, said, behind Details. */
   readonly details?: string | undefined;
+  /** It can go on github.com, and not from here. */
+  readonly onGithub?: true;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -360,10 +370,13 @@ export function whyOf(
   label: (head: string) => string,
   now = Date.now(),
 ): Why {
-  if (refusal.kind === 'pendingUnknown') return { reason: NO_ANSWER };
+  if (refusal.kind === 'pendingUnknown' || refusal.kind === 'unanswered') {
+    return { reason: NO_ANSWER };
+  }
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
-  return { reason: reason && `${reason}.` };
+  const why = { reason: reason && `${reason}.` };
+  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */
@@ -534,12 +547,6 @@ const DIDNT: Readonly<Record<ReviewEventRow, string>> = {
 
 /** How long the header says a comment without a verdict went, in milliseconds. */
 export const SAYS_COMMENTED = 4_000;
-
-/**
- * How long after a verdict went the merge status may still be as it was before: from then on, what
- * GitHub says of it is so.
- */
-const CATCHES_UP = 15_000;
 
 /**
  * The review last `sent`, and how submitting stands, `state`, while they still say something: one

@@ -171,13 +171,20 @@ test('what went wrong shows until the next review goes, and the button still sub
   expect(failed({ kind: 'pendingUnseen', review, unseen: 1 }).problem?.reason).toBe(
     'Your pending review has 1 comment you haven’t seen.',
   );
+  expect(failed({ kind: 'pendingUnread', review }).problem).toEqual({
+    title: 'Couldn’t approve r3',
+    reason: 'Couldn’t read every comment in your pending review.',
+    onGithub: true,
+  });
   expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(
     'Your pending review is on r2.',
   );
   expect(failed({ kind: 'summaryUnseen' }).problem?.reason).toBe(
     'You have a draft summary you haven’t seen.',
   );
+  expect(failed({ kind: 'late' }).problem?.reason).toBe('It took too long to send.');
   // Its answer lost, and found not to have gone.
+  expect(failed({ kind: 'unanswered' }).problem?.reason).toBe('GitHub didn’t respond.');
   expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');
   // One sent before Lo started, whose verdict it doesn't know.
   expect(stepOf(input({ state: 'notSubmitted' }), label).problem).toEqual({

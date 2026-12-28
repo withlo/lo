@@ -32,6 +32,7 @@ import {
   leftScreen,
   openDialog,
   pullOnScreen,
+  sayUnsaid,
   summariesIn,
 } from './actions.ts';
 import { main, revisions } from './main.ts';
@@ -99,6 +100,8 @@ export default {
     onPendingReview(takeReview);
     revisions().subscribe('comparison', takeRevisions);
     main().subscribe('submitted', heard);
+    main().subscribe('refused', sayUnsaid);
+    sayUnsaid();
     onSwitch({
       async left(view, from) {
         return { drafts: await summariesIn(view, from), pending: 0 };

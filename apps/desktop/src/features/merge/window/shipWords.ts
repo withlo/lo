@@ -372,15 +372,17 @@ export function approves(approval: ShipApproval): boolean {
 
 /**
  * What the main button does where it stopped: "Try again", which plans it afresh; "Show r6" for a
- * newer revision; "Merge panel", to merge from there once it has approved; "Check again" for a
- * merge whose end isn't known, or, for an approval whose end isn't known, `look`, which reads your
- * reviews to tell whether it went, sending nothing, and plans afresh once that's known.
+ * newer revision; "Merge panel", to merge from there once it has approved; "Submit it on GitHub",
+ * which opens the pull request there, in `repo`, for a review that can't go from here; "Check again"
+ * for a merge whose end isn't known, or, for an approval whose end isn't known, `look`, which reads
+ * your reviews to tell whether it went, sending nothing, and plans afresh once that's known.
  */
 export type Again =
   | { readonly kind: 'try' }
   | { readonly kind: 'look' }
   | { readonly kind: 'newer'; readonly refusal: Refusal; readonly head: string }
   | { readonly kind: 'panel' }
+  | { readonly kind: 'onGithub'; readonly repo: string }
   | { readonly kind: 'check'; readonly job: JobView };
 
 /**
@@ -482,7 +484,12 @@ export function runningOf(
               refusalText(refusal) ||
               (phase.at === 'unsure' ? 'GitHub didn’t respond.' : undefined),
             details: detailsOf(refusal),
-            again: phase.at === 'unsure' ? { kind: 'look' } : { kind: 'try' },
+            again:
+              phase.at === 'unsure'
+                ? { kind: 'look' }
+                : refusal.kind === 'pendingUnread'
+                  ? { kind: 'onGithub', repo: `${plan.owner}/${plan.repo}` }
+                  : { kind: 'try' },
           },
         };
       }

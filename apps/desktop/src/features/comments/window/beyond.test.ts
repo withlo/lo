@@ -1,0 +1,345 @@
+// @vitest-environment jsdom
+// `]t` past the threads the diff on screen shows: on to those the panel lists that it doesn't, as
+// outdated ones, each in the diff the panel shows it in, back again with `[t`, and what it says of
+// those it can't get to.
+
+import { beforeEach, expect, test, vi } from 'vitest';
+
+import type * as Notices from '../../../window/commands/notices.tsx';
+import type * as DiffShared from '../../diff/window/shared.ts';
+import type { Compared, ComparisonView, RevisionRow } from '../../revisions/contract.ts';
+import type * as RevisionsShared from '../../revisions/window/shared.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
+import { sentId } from './outbox.ts';
+import { lastStop, renameRows, stoppedOn, stopsAt, strayed, threadsSpent } from './panel.ts';
+import type * as Threads from './threads.ts';
+import { held, listed } from './threads.ts';
+
+const FIRST = 'f'.repeat(40);
+const SECOND = 'e'.repeat(40);
+const HEAD = 'h'.repeat(40);
+const VIEW = 'view-beyond';
+
+/** The diff on screen: its head, the threads it shows, what's coming, and what was asked of it. */
+const screen = vi.hoisted(() => ({
+  at: '',
+  shows: [] as string[],
+  coming: undefined as Compared | undefined,
+  compared: [] as unknown[],
+  asked: [] as string[],
+  said: [] as string[],
+}));
+
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => ({ kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 }),
+}));
+vi.mock('../../diff/window/shared.ts', async (original) => ({
+  ...(await original<typeof DiffShared>()),
+  diffStateOf: () => ({ at: screen.at, comparison: null, compareFrom: null, start: null }),
+  showThread: (_view: string, id: string, when: string) => {
+    screen.asked.push(`${id} ${when}`);
+    return true;
+  },
+}));
+vi.mock('../../revisions/window/shared.ts', async (original) => ({
+  ...(await original<typeof RevisionsShared>()),
+  revisionsOf: (): ComparisonView => revisions(),
+  comparisonComing: () => screen.coming,
+  compareTo: (_view: string, compared: Compared) => {
+    screen.compared.push(compared);
+    screen.coming = compared.to === screen.at ? undefined : compared;
+    return 'coming';
+  },
+}));
+vi.mock('../../../window/commands/registry.ts', () => ({
+  registry: () => ({ keysOf: () => [], system: 'mac' }),
+}));
+vi.mock('../../../window/commands/notices.tsx', async (original) => ({
+  ...(await original<typeof Notices>()),
+  refuse: (title: string) => screen.said.push(title),
+}));
+vi.mock('./threads.ts', async (original) => ({
+  ...(await original<typeof Threads>()),
+  shownAt: (_view: string, id: string) =>
+    screen.shows.includes(id) ? { file: 'd0', side: 'new', line: 1 } : undefined,
+}));
+
+function revision(head: string, number: number): RevisionRow {
+  return {
+    head,
+    number,
+    pushedAt: { kind: 'unknown' },
+    forced: false,
+    pusher: 'rozed-bot',
+    rebased: false,
+    available: true,
+  };
+}
+
+function revisions(): ComparisonView {
+  return {
+    id: VIEW,
+    status: 'ready',
+    revisions: [revision(FIRST, 1), revision(SECOND, 2), revision(HEAD, 3)],
+    base: { branch: 'main', commit: null },
+    markers: { review: null, lastSeen: null },
+    shown: screen.at,
+    comparison: null,
+    pending: null,
+    offered: null,
+    waitingFor: null,
+    settled: true,
+    nothingNewSince: null,
+    replay: null,
+    conflicted: 0,
+    uncertain: false,
+    problem: null,
+  };
+}
+
+/** An unresolved thread on line `line`, on the newest revision, or written on `outdated`. */
+function row(id: string, line: number, outdated?: string | null): ThreadRow {
+  const old = outdated !== undefined;
+  return {
+    id,
+    path: 'src/a.ts',
+    subject: 'LINE',
+    side: 'RIGHT',
+    startSide: null,
+    line: old ? null : line,
+    startLine: null,
+    originalLine: line,
+    originalStartLine: null,
+    outdated: old,
+    resolved: false,
+    currentOn: old ? outdated : HEAD,
+    writtenOn: old ? outdated : HEAD,
+    comments: [],
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: true,
+  };
+}
+
+function list(...rows: ThreadRow[]): void {
+  const threads: ThreadsView = {
+    id: VIEW,
+    status: 'ready',
+    threads: rows,
+    missing: 0,
+    compared: null,
+    problem: null,
+  };
+  held.set(VIEW, { threads });
+  listed.set(VIEW, threads);
+}
+
+/** The diff at `head` is drawn, showing `ids`, and then `]t`'s cursor is on `on`, if it's on one. */
+function drawn(head: string, ids: string[], on: string | undefined): void {
+  Object.assign(screen, { at: head, shows: ids, coming: undefined });
+  stoppedOn(VIEW, undefined);
+  if (on !== undefined) stoppedOn(VIEW, on);
+}
+
+/** The reader moves down from the thread the cursor is on, as `j` does, to read what's by it. */
+function read(): void {
+  stoppedOn(VIEW, undefined);
+}
+
+beforeEach(() => {
+  Object.assign(screen, { compared: [], asked: [], said: [] });
+  strayed(VIEW, 'jump');
+  drawn(HEAD, ['one', 'two'], 'two');
+});
+
+test('`]t` goes on to outdated threads in the panel’s order, and `[t` back to the diff it left', () => {
+  list(row('one', 4), row('old1', 5, FIRST), row('old2', 7, FIRST), row('two', 9));
+  threadsSpent(VIEW, false, 0);
+  expect(screen.said).toEqual(['No more unresolved threads above']);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.compared).toEqual([{ from: null, to: FIRST }]);
+  expect(screen.asked).toEqual(['old1 drawn']);
+  drawn(FIRST, ['old1', 'old2'], 'old1');
+  // The older revision's diff shows it, and the next comes from the list, not from that diff.
+  expect(stopsAt(VIEW, 'old2')).toBe(false);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked.at(-1)).toBe('old2 now');
+  stoppedOn(VIEW, 'old2');
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said.at(-1)).toBe('No more unresolved threads below');
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 now');
+  stoppedOn(VIEW, 'old1');
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('two drawn');
+  expect(screen.compared.at(-1)).toEqual({ from: null, to: HEAD });
+  drawn(HEAD, ['one', 'two'], 'two');
+  expect(stopsAt(VIEW, 'one')).toBe(true);
+});
+
+test('each outdated thread comes once, however the reader moves about to read each, and then there are no more', () => {
+  // The first is on its file, not on a line of it.
+  const onFile = { ...row('file', 0, SECOND), subject: 'FILE' as const, originalLine: null };
+  list(row('one', 4), row('two', 9), onFile, row('old1', 5, FIRST), row('old2', 7, SECOND));
+  const second = ['one', 'file', 'old2'];
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['file drawn']);
+  expect(screen.compared).toEqual([{ from: null, to: SECOND }]);
+  drawn(SECOND, second, 'file');
+  read();
+  // Its diff shows one of those it has been to, too, and one it goes to later.
+  expect([stopsAt(VIEW, 'one'), stopsAt(VIEW, 'old2')]).toEqual([false, false]);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+  expect(screen.compared.at(-1)).toEqual({ from: null, to: FIRST });
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  read();
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked.at(-1)).toBe('old2 drawn');
+  drawn(SECOND, second, 'old2');
+  read();
+  expect(screen.said).toEqual([]);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['No more unresolved threads below']);
+  // And back, the same.
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  read();
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('file drawn');
+  drawn(SECOND, second, 'file');
+  read();
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('two drawn');
+  expect(screen.compared.at(-1)).toEqual({ from: null, to: HEAD });
+});
+
+test('pressed again while a thread’s revision loads, it goes on from that thread, either way', () => {
+  list(row('one', 4), row('two', 9), row('old1', 5, FIRST), row('old2', 7, SECOND));
+  threadsSpent(VIEW, true, 0);
+  // Not to those of the diff still on screen, which it has been to.
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  read();
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old2 drawn']);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['No more unresolved threads below']);
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+  // Back from the first, to the thread it left, whose diff is on screen: what's coming is called off.
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('two both');
+  expect(screen.compared).toEqual([
+    { from: null, to: FIRST },
+    { from: null, to: SECOND },
+    { from: null, to: FIRST },
+    { from: null, to: HEAD },
+  ]);
+  expect(stopsAt(VIEW, 'one')).toBe(true);
+});
+
+test('one whose revision can’t be compared after all is passed, not asked for again', () => {
+  list(row('one', 4), row('two', 9), row('old1', 5, FIRST), row('old2', 7, SECOND));
+  threadsSpent(VIEW, true, 0);
+  screen.coming = undefined;
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old2 drawn']);
+});
+
+test('once the reader goes elsewhere, `]t` goes by the diff on screen again', () => {
+  list(row('one', 4), row('two', 9), row('old1', 5, FIRST));
+  threadsSpent(VIEW, true, 0);
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  read();
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  // By a jump, as the diff says.
+  strayed(VIEW, 'jump');
+  expect(stopsAt(VIEW, 'one')).toBe(true);
+  // To another comparison, and then back to that one.
+  drawn(HEAD, ['one', 'two'], 'two');
+  threadsSpent(VIEW, true, 0);
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  drawn(SECOND, ['one'], undefined);
+  expect(stopsAt(VIEW, 'one')).toBe(true);
+  drawn(FIRST, ['one', 'old1'], undefined);
+  expect(stopsAt(VIEW, 'one')).toBe(true);
+});
+
+test('a diff drawn anew is told where `]t` is, while it compares the same and the reader hasn’t gone elsewhere', () => {
+  list(row('one', 4), row('two', 9));
+  read();
+  expect(lastStop(VIEW)).toBe('two');
+  drawn(HEAD, ['one', 'two'], undefined);
+  expect(lastStop(VIEW)).toBe('two');
+  drawn(FIRST, ['one'], undefined);
+  expect(lastStop(VIEW)).toBeUndefined();
+  for (const by of ['moved', 'jump'] as const) {
+    drawn(HEAD, ['one', 'two'], 'one');
+    strayed(VIEW, by);
+    expect(lastStop(VIEW)).toBeUndefined();
+  }
+});
+
+test('`]t` goes on from a comment that was on its way by the ID GitHub gave its thread', () => {
+  stoppedOn(VIEW, sentId('s1'));
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only this is read.
+  const comment = { sent: 's1' } as ThreadCommentRow;
+  const made = { ...row('made', 4), comments: [comment] };
+  renameRows(VIEW, [row('two', 9), made]);
+  expect(lastStop(VIEW)).toBe('made');
+});
+
+test('a click, or a line key into another file, beside an outdated thread doesn’t lose the place in the panel’s list', () => {
+  list(row('one', 4), row('two', 9), row('old1', 5, FIRST), row('old2', 7, SECOND));
+  threadsSpent(VIEW, true, 0);
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  read();
+  strayed(VIEW, 'moved');
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old2 drawn']);
+  drawn(SECOND, ['old2'], 'old2');
+  strayed(VIEW, 'moved');
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['No more unresolved threads below']);
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+});
+
+test('one the reader moved away from before its revision was drawn is the next, either way, and only once', () => {
+  list(row('one', 4), row('old1', 5, FIRST), row('old2', 7, SECOND), row('two', 9));
+  threadsSpent(VIEW, true, 0);
+  // A scroll, or `j`, while it loads: its diff comes, and nothing goes to it.
+  read();
+  drawn(FIRST, ['one', 'old1'], undefined);
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old1 now']);
+  stoppedOn(VIEW, 'old1');
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked.at(-1)).toBe('old2 drawn');
+  drawn(SECOND, ['old2'], 'old2');
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+  read();
+  drawn(FIRST, ['one', 'old1'], undefined);
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 now');
+  // Asked for where it is, it isn't asked for again, though the diff couldn't show it.
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('two drawn');
+});
+
+test('says how many threads the panel lists that it can’t get to, rather than that there are none', () => {
+  // One on a commit GitHub no longer has.
+  list(row('one', 4), row('two', 9), row('gone', 5, null));
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['1 more unresolved thread in the panel']);
+  // And two in files the diff can't draw.
+  threadsSpent(VIEW, true, 2);
+  expect(screen.said.at(-1)).toBe('3 more unresolved threads in the panel');
+  expect(screen.compared).toEqual([]);
+});

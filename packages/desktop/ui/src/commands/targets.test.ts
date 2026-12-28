@@ -113,6 +113,16 @@ test('a key acts on a thread that is its target, or on a line with one, but not 
   expect(isOn({ kind: 'header', file: 'a', side: 'new', thread: 't' }, 'thread')).toBe(false);
 });
 
+test('a key for a thread’s card is only a line’s whose thread is drawn as one', () => {
+  const at = { file: 'a', side: 'new' as const, line: 3 };
+  expect(isOn({ kind: 'line', at, thread: 't', card: true }, 'card')).toBe(true);
+  expect(isOn({ kind: 'line', at, thread: 't' }, 'card')).toBe(false);
+  expect(isOn({ kind: 'thread', thread: 't' }, 'card')).toBe(false);
+  // The two meet where a line has a card, and neither meets a note's.
+  expect(together('card', 'thread')).toBe(true);
+  expect(together('card', 'note')).toBe(false);
+});
+
 test('a term’s row is on a row for a key with focus on its term, but gives no row to what takes one', () => {
   const row = { kind: 'term', term: 'bucket', block: 'b1', row: true, onTerm: true } as const;
   // Focus on a link or control in what the row holds.

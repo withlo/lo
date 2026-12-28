@@ -164,6 +164,8 @@ export function Video({ src, name, onOpen }: VideoProps) {
   const outside = useRef(false);
   /** Where it was as it failed, and whether it's to play, for another try to go on from. */
   const left = useRef<{ readonly at: number; readonly plays: boolean }>(undefined);
+  /** Whether the network came back since it failed, so it's to be tried again near the screen. */
+  const awaits = useRef(false);
 
   /** Shows where it is, on its clock and its bar. */
   const paint = useCallback(() => {
@@ -194,11 +196,23 @@ export function Video({ src, name, onOpen }: VideoProps) {
   const again = useCallback(() => {
     const { current: own } = video;
     if (!own) return;
+    // Asked for by the reader, it waits for no turn, nor is it loaded once more in one.
+    line.delete(own);
+    awaits.current = false;
     setFailed(false);
     own.load();
     // At once, so that its wait shows.
     if (left.current?.plays) play(own);
   }, []);
+  /** Tries again in its turn: its picture at least, which ends the turn. */
+  const againInTurn = useCallback(() => {
+    const { current: own } = video;
+    if (!own) return;
+    getInLine(own, () => {
+      setFetched(true);
+      again();
+    });
+  }, [again]);
 
   const toggle = () => {
     const { current: own } = video;
@@ -283,6 +297,10 @@ export function Video({ src, name, onOpen }: VideoProps) {
     const watch = new IntersectionObserver(
       (entries) => {
         if (entries.at(-1)?.isIntersecting) {
+          if (awaits.current) {
+            againInTurn();
+            return;
+          }
           // Once, and not for one that was played before its turn: it has its picture, or failed.
           const isNew = own.preload === 'none' && !own.error;
           if (isNew && own.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) fetch();
@@ -298,7 +316,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
       watch.disconnect();
       endTurn(own);
     };
-  }, [shrink]);
+  }, [shrink, againInTurn]);
 
   // Its clock and its bar follow it in each frame while it plays.
   useLayoutEffect(paint, [paint]);
@@ -314,17 +332,14 @@ export function Video({ src, name, onOpen }: VideoProps) {
 
   // The network is back, which may be all it wanted. It waits its turn, as all that failed do.
   useEffect(() => {
-    const { current: own } = video;
-    if (!failed || !own) return undefined;
-    const online = () =>
-      getInLine(own, () => {
-        // Its picture at least, which ends its turn.
-        setFetched(true);
-        again();
-      });
+    if (!failed) return undefined;
+    const online = () => {
+      awaits.current = true;
+      againInTurn();
+    };
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
-  }, [failed, again]);
+  }, [failed, againInTurn]);
 
   useEffect(() => {
     const { current: own } = player;

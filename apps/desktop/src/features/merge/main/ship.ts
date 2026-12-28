@@ -906,7 +906,7 @@ export class Shipping {
         return 'stopped';
       // The review refusal's reason, alone.
       case 'refused':
-        this.#stopAt(run, own('notApproved', answer.why));
+        this.#stopAt(run, own(answer.onGithub ? 'pendingUnread' : 'notApproved', answer.why));
         return 'stopped';
       case 'unknown':
         // It may be on GitHub: what the pull request shows settles it.
