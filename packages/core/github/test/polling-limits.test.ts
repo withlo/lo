@@ -226,17 +226,10 @@ test('an open only limit with nothing open wakes at the reset', async () => {
   await t.runUntil(3599);
   expect(t.requests()).toEqual([]);
   expect(t.status().rateLimit.kind).toBe('openOnly');
-  // The window resets at 3,600 s: everything is polled, and the banner goes.
+  // The window resets at 3,600 s: every pull request is polled, and the banner goes. Their
+  // repository's stacks aren't: no pull request of it has been on screen for an hour.
   await t.runUntil(3600);
-  expect(t.requests()).toEqual(
-    log(
-      [3600, 'GET /pulls/2 (since)'],
-      [3600, 'StackNeighbours'],
-      // Half an hour since the rulesets were read.
-      [3600, 'TrunkRules'],
-      [3600, 'GET /pulls/1 (since)'],
-    ),
-  );
+  expect(t.requests()).toEqual(log([3600, 'GET /pulls/2 (since)'], [3600, 'GET /pulls/1 (since)']));
   expect(t.status().rateLimit).toEqual({ kind: 'normal' });
 });
 

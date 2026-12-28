@@ -51,7 +51,7 @@ class Living {
       Object.assign(object(body), this.#now);
     });
     answer.response.headers['etag'] = `"${this.#version}"`;
-    const updated = String(object(answer.response.body)['updated_at']);
+    const updated = JSON.stringify(object(answer.response.body)['updated_at']);
     const same =
       (what.endsWith('(etag)') && this.#given.version === this.#version) ||
       (what.endsWith('(since)') && this.#given.updated === updated);

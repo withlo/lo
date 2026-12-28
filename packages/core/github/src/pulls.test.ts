@@ -270,29 +270,35 @@ test('reads a description, and again with its ETag for free, saying only that it
 
 /** The pull request as REST gives it, last updated at `updated`. */
 function pullUpdated(updated: string, title = 'A title'): string {
-  const branch = (ref: string) => ({
-    ref,
-    sha: 'a'.repeat(40),
-    repo: { id: 1, default_branch: 'main' },
-  });
+  const branch = { ref: 'main', sha: 'a'.repeat(40), repo: { id: 1, default_branch: 'main' } };
   return JSON.stringify({
-    ...{ number: 2212, node_id: 'PR_1', title, state: 'open', draft: false, merged_at: null },
-    ...{ updated_at: updated, head: branch('a'), base: branch('main') },
-    ...{ comments: 1, review_comments: 2, mergeable_state: 'clean' },
+    number: 2212,
+    node_id: 'PR_1',
+    title,
+    state: 'open',
+    draft: false,
+    merged_at: null,
+    updated_at: updated,
+    head: branch,
+    base: branch,
+    comments: 1,
+    review_comments: 2,
+    mergeable_state: 'clean',
   });
 }
 
-test('asks what changed by the ETag GitHub gave last, or since the pull request was updated', async () => {
-  /** Asks a GitHub that answers `status` and `body`: the conditions sent, and what it came to. */
-  const ask = async (status: number, body: string | null, ...since: Since) => {
-    const sent: (string | null)[] = [];
-    const fetch: typeof globalThis.fetch = (input, init) => {
-      const { headers } = new Request(input, init);
-      sent.push(headers.get('if-none-match'), headers.get('if-modified-since'));
-      return Promise.resolve(new Response(body, { status, headers: { etag: '"b"' } }));
-    };
-    return { sent, asked: await askPull(new GithubClient({ fetch }), PULL, ...since) };
+/** Asks a GitHub that answers `status` and `body`: the conditions sent, and what it came to. */
+async function ask(status: number, body: string | null, ...since: Since) {
+  const sent: (string | null)[] = [];
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const { headers } = new Request(input, init);
+    sent.push(headers.get('if-none-match'), headers.get('if-modified-since'));
+    return Promise.resolve(new Response(body, { status, headers: { etag: '"b"' } }));
   };
+  return { sent, asked: await askPull(new GithubClient({ fetch }), PULL, ...since) };
+}
+
+test('asks what changed by the ETag GitHub gave last, or since the pull request was updated', async () => {
   const first = await ask(200, pullUpdated('2026-11-06T08:15:07Z'), undefined);
   expect(first.sent).toEqual([null, null]);
   const rest = { comments: 1, reviewComments: 2, mergeable: 'clean' };

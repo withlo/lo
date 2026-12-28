@@ -255,6 +255,10 @@ function changed(poll: 'time' | 'etag' | 'never'): Replay {
   ]);
 }
 
+/** What `replay` answers a request for the resource sent with `headers`. */
+const sends = (replay: Replay, headers: Record<string, string>) =>
+  replay.respond(new Request(RESOURCE, { headers }));
+
 test('a poll the recording ended before gets a 304 for the state it left, by its time', async () => {
   const fetch = replayFetch(changed('time'));
   expect(await get(fetch, RESOURCE)).toEqual([200, 'first', '"a"']);
@@ -277,16 +281,16 @@ test('a poll the recording ended before gets a 304 for the state it left, by its
 });
 
 test('the etag of the state given last gets a 304 however it was recorded, until the next is given', async () => {
-  const fetch = replayFetch(changed('time'));
+  const replay = changed('time');
   const glance = async (etag: string) => {
-    const response = await fetch(RESOURCE, { headers: { 'If-None-Match': etag } });
+    const response = await sends(replay, { 'If-None-Match': etag });
     return [response.status, response.headers.get('etag')];
   };
-  await get(fetch, RESOURCE);
+  await sends(replay, {});
   expect(await glance('"a"')).toEqual([304, '"a"']);
-  await get(fetch, RESOURCE, { 'If-Modified-Since': FIRST });
+  await sends(replay, { 'If-Modified-Since': FIRST });
   expect(await glance('"a"')).toEqual([304, '"a"']);
-  await get(fetch, RESOURCE, { 'If-Modified-Since': FIRST });
+  await sends(replay, { 'If-Modified-Since': FIRST });
   expect(await glance('"b"')).toEqual([304, '"b"']);
   await expect(glance('"a"')).rejects.toThrow('has no response for');
 });
@@ -302,9 +306,6 @@ test('that 304 has the headers of one from GitHub', async () => {
     'x-ratelimit-remaining': '4990',
   });
 });
-
-const sends = (replay: Replay, headers: Record<string, string>) =>
-  replay.respond(new Request(RESOURCE, { headers }));
 
 test('a poll the recording never sent that way still fails the test', async () => {
   // An ETag where it only polled by time, a time where it only polled by ETag, and any poll of a

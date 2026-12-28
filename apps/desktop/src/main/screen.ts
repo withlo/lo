@@ -1,8 +1,8 @@
-// What the system says of Lo's windows, the screen and the computer, as where Lo is for the person at
-// it (`presence.ts`): whether a window of Lo's has focus, whether one is on screen, shown and not
-// minimized, whether the screen is locked, which only macOS and Windows say, and, while Lo is in
-// front, whether anyone still touches the computer. A window covered by others counts as on screen:
-// Electron doesn't say when one is.
+// What the system says of Lo's windows, the screen and the computer, as where Lo is for whoever uses
+// the computer (`presence.ts`): whether a window of Lo's has focus, whether one is on screen, shown
+// and not minimized, whether the screen is locked, which only macOS and Windows say, and, while Lo
+// is in front, whether anyone still touches the computer. A window covered by others counts as on
+// screen: Electron doesn't say when one is.
 
 import type { Presence } from '@lo/github';
 import { app, BrowserWindow, powerMonitor } from 'electron';
