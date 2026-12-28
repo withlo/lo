@@ -830,7 +830,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head,
         base: { branch: 'app/base', sha: APP_PULL.firstBase },
         from: LAYER_BELOW,
-        below: 'app/below',
       });
       const { github } = replayGithub('app_e2e');
       const opened = { github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts };
@@ -840,14 +839,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       await expect
         .poll(() => sent.local, { timeout: 40_000 })
         .toMatchObject({ kind: 'ready', head: APP_PULL.head, mergeBase: LAYER_BELOW });
-      expect(tab.info()).toMatchObject({
-        base: APP_PULL.base,
-        compareFrom: LAYER_BELOW,
-        below: 'app/below',
-      });
+      expect(tab.info()).toMatchObject({ base: APP_PULL.base, compareFrom: LAYER_BELOW });
       tab.drawn(APP_PULL.head);
 
-      tab.compareFrom(LAYER_BELOW, 'app/below');
+      tab.compareFrom(LAYER_BELOW);
       await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
       expect(startsIn(sent)).toEqual([LAYER_BELOW]);
       await expect
@@ -856,7 +851,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
           head: APP_PULL.head,
           base: { sha: APP_PULL.base },
           from: LAYER_BELOW,
-          below: 'app/below',
         });
       tab.close();
     },
@@ -968,6 +962,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     // A poll that brings another head: here, the first push's.
     const poller = replay.pollers.get('rozed-bot');
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -975,6 +970,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     expect(poller?.watches(tab.pull)).toBe(true);
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
@@ -983,7 +980,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(sent.pull?.shown).toBe(APP_PULL.head);
     expect(sent.local).toMatchObject({ kind: 'ready', head: APP_PULL.head });
 
-    tab.reload();
+    await tab.reload();
 
     await expect
       .poll(() => sent.local)
@@ -997,6 +994,52 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       });
     expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
     expect(sent.pull?.newer).toBe(null);
+    tab.close();
+  });
+
+  it('offers where its diff starts once its base branch changes, unless its own changes start where it does', async () => {
+    const replay = replayGithub('app_e2e');
+    const git = await testGit();
+    const { tab, sent } = tabFor({ github: replay.github, git });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    tab.drawn(APP_PULL.head);
+    // The first push's base, which the head's sits on.
+    const summary: PullSummary = {
+      id: 'PR_80',
+      number: APP_PULL.number,
+      title: TITLE,
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.head },
+      base: { ref: 'app/first', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
+    await expect.poll(() => sent.pull?.newStart).toBe(APP_PULL.firstBase);
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null });
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.firstBase });
+
+    // A stack's layer whose own changes start where the diff does has nothing better to show.
+    tab.ownStart(APP_PULL.base);
+    expect(sent.pull).not.toHaveProperty('newStart');
+    expect(tab.info().local).not.toHaveProperty('newStart');
+    await tab.reload();
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base });
+    tab.ownStart(undefined);
+    expect(sent.pull?.newStart).toBe(APP_PULL.firstBase);
+    // Asked for a push that's on screen already, its diff stays where it starts.
+    expect(await tab.reload(APP_PULL.head)).toBe(APP_PULL.head);
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.firstBase });
+
+    expect(tab.info().drawn).toBe(true);
+    expect(await tab.reload()).toBe(APP_PULL.head);
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.firstBase });
+    expect(sent.pull).not.toHaveProperty('newStart');
+    // The diff is drawn anew.
+    expect(tab.info().drawn).toBe(false);
     tab.close();
   });
 
@@ -1027,6 +1070,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     // A newer push heard, here the first push's: it's offered, not shown.
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -1034,6 +1078,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
     await expect.poll(() => sent.pull?.newer).toBe(APP_PULL.firstHead);
@@ -1048,6 +1094,44 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         'PullRequest',
       ]),
     );
+    expect(sent.pull?.shown).toBe(APP_PULL.head);
+    tab.close();
+  });
+
+  it('loads a push the reader was told of before the tab heard, as soon as it has', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    // What's on screen already asks for nothing.
+    expect(await tab.reload(APP_PULL.head)).toBe(APP_PULL.head);
+    expect(sent.pull?.shown).toBe(APP_PULL.head);
+
+    const loaded = tab.reload(APP_PULL.firstHead);
+    const summary: PullSummary = {
+      id: 'PR_80',
+      number: APP_PULL.number,
+      title: TITLE,
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.firstHead },
+      base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
+    expect(await loaded).toBe(APP_PULL.firstHead);
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.firstHead, newer: null });
+    tab.close();
+  });
+
+  it('says so where GitHub has no newer push to load', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    await expect(tab.reload(APP_PULL.firstHead)).rejects.toMatchObject({ code: 'unavailable' });
     expect(sent.pull?.shown).toBe(APP_PULL.head);
     tab.close();
   });
@@ -1104,6 +1188,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       kind: 'summary',
       pull: tab.pull,
       summary: {
+        id: 'PR_80',
         number: APP_PULL.number,
         title: TITLE,
         state: 'open',
@@ -1111,6 +1196,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         updated_at: '2026-11-11T14:00:00Z',
         head: { ref: 'app/feature', sha: APP_PULL.firstHead },
         base: { ref: 'app/base', sha: APP_PULL.firstBase },
+        fromFork: false,
+        defaultBranch: 'main',
       },
     });
 

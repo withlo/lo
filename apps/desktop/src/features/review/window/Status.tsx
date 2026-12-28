@@ -1,9 +1,10 @@
 // Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
 // request that takes your approval, whose place your verdict takes from the press, "You approved r5",
-// with a ring while GitHub takes a while to answer, or what went wrong; and "Submit review…", always
-// there, and dimmed with why while the view can't submit. And the status bar's item for your pending
-// review, "3 pending comments", while it holds comments, whose tooltip names the command and its
-// key. Each runs its command, as its key does.
+// with a ring while GitHub takes a while to answer, or what went wrong, and "You approved r5. r6 is
+// new" once a newer revision is on screen; and "Submit review…", always there, and dimmed with why
+// while the view can't submit. And the status bar's item for your pending review, "3 pending
+// comments", while it holds comments, whose tooltip names the command and its key. Each runs its
+// command, as its key does.
 
 import {
   Button,
@@ -23,6 +24,7 @@ import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/sha
 import type { ReviewEventRow } from '../contract.ts';
 import { approvable, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
 import {
+  cameAfter,
   counted,
   headOnScreen,
   ownPull,
@@ -85,10 +87,12 @@ function useStanding(view: string): Standing | undefined {
     sent?.event === 'COMMENT' && sent.stage === 'done' ? sent.at : undefined,
     SAYS_COMMENTED,
   );
+  const on = (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase();
   return standingOf(
     {
       ...stillSaid(said ? undefined : sent, state, read),
-      on: (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase(),
+      on,
+      newer: sent !== undefined && on !== undefined && cameAfter(comparison, on, sent.on),
       read,
     },
     (head) => revisionLabel(comparison, head),

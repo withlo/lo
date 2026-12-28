@@ -58,14 +58,13 @@ describe('what 3e marks', () => {
   });
 });
 
-/** A diff of `ids`, the file at the cursor `at`, and where each mark it heard sends the cursor. */
-function diffOf(ids: readonly string[], at: string) {
+/** A diff of `ids`, and where each mark it heard sends the cursor. */
+function diffOf(ids: readonly string[]) {
   const went: [string, boolean, string | undefined][] = [];
   const entries = ids.map((id) => ({ id, versions: { path: { text: id }, previous: null } }));
   const fake = {
     tab: 't1',
     order: ids,
-    fileAt: () => at,
     loader: { snapshot: () => ({ ready: { entries } }) },
     viewedHere: (id: string, marked: boolean, next: string | undefined) => {
       went.push([id, marked, next]);
@@ -81,7 +80,7 @@ describe('e in the diff', () => {
   it('alone, marks the file or clears its mark; with a count, even 1e, only marks', () => {
     marks.clear();
     marks.add('d1');
-    const { drawn, went } = diffOf(order, 'd1');
+    const { drawn, went } = diffOf(order);
     markViewed(drawn, line, 1);
     expect([...marks].toSorted()).toEqual(['d1', 'd2']);
     expect(went).toEqual([['d2', true, 'd3']]);

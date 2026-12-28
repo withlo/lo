@@ -1,14 +1,14 @@
 /** Stacks found from reads that left something out make no plan. */
 
 import { readTrunkRules, RepoRef, GithubClient, Token, type TrunkRuleList } from '@lo/github';
-import { replayFetch } from '@lo/testing';
+import { cassette, replayFetch } from '@lo/testing';
 import { expect, test } from 'vitest';
 
 import { planConversion, type Facts } from '../src/convert.ts';
-import { readOpenPullRequests, stacksOf } from '../src/github.ts';
+import { stacksOf } from '../src/github.ts';
 import { mergeOneLayerAtATime } from '../src/merge.ts';
 import { findStacks, type Gap } from '../src/stacks.ts';
-import { pr } from './support.ts';
+import { pr, readAll } from './support.ts';
 
 const OFFERED: Facts = { stacksApi: true, queued: [] };
 
@@ -19,8 +19,9 @@ async function playground() {
     fetch: replayFetch('stacks_playground'),
     token: new Token('gho_FAKE'),
   });
-  const rules = await readTrunkRules(github, repo, undefined, []);
-  const list = await readOpenPullRequests(github, repo, rules, Date.now());
+  const rules = await readTrunkRules(github, repo, undefined);
+  const recorded = cassette('stacks_playground').interactions.map(({ interaction }) => interaction);
+  const list = await readAll(github, repo, recorded, { rules });
   return { list, rules };
 }
 

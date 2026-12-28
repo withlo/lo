@@ -30,6 +30,7 @@ import {
   type RecordedRequest,
   type RecordedResponse,
 } from './cassette.ts';
+import { onlyPulls } from './pulls.ts';
 import { fileName, recordedRequest, recordedResponse } from './record.ts';
 import { findSecret } from './secrets.ts';
 
@@ -84,6 +85,7 @@ export async function rerecord(options: RerecordOptions): Promise<Map<string, nu
   const counts = new Map<string, number>();
   for (const { dir, files } of cassettes) {
     const cassette = recordedCassette(dir);
+    const reach = onlyPulls(fetch, cassette.info.pulls);
     const recorded = cassette.interactions.filter(
       ({ file, interaction }) =>
         interaction.request.operation === operation && (files?.includes(file) ?? true),
@@ -94,7 +96,7 @@ export async function rerecord(options: RerecordOptions): Promise<Map<string, nu
       throw new Error(`${dir} holds no ${operation} in ${missing.join(', ')}`);
     if (recorded.length === 0) throw new Error(`${dir} holds no ${operation}`);
     for (const { file, interaction } of recorded) {
-      const again = await ask(fetch, token, query, operation, interaction);
+      const again = await ask(reach, token, query, operation, interaction);
       const was = interaction.response;
       const now = again.response;
       if (now.status !== was.status || hasErrors(now) !== hasErrors(was)) {
@@ -151,6 +153,7 @@ export async function addAnswers(options: AddOptions): Promise<Map<string, numbe
   const counts = new Map<string, number>();
   for (const dir of dirs) {
     const cassette = recordedCassette(dir);
+    const reach = onlyPulls(fetch, cassette.info.pulls);
     const held = new Set(
       cassette.interactions
         .filter(({ interaction }) => interaction.request.operation === operation)
@@ -168,7 +171,7 @@ export async function addAnswers(options: AddOptions): Promise<Map<string, numbe
         request: { method: 'POST', url: GRAPHQL_URL, operation, variables: asked },
         response: { status: 200, headers: {} },
       };
-      const answer = await ask(fetch, token, query, operation, request);
+      const answer = await ask(reach, token, query, operation, request);
       if (answer.response.status !== 200 || isRefusal(answer.response)) {
         throw new Error(
           `${dir}: GitHub answered ${operation} with ${JSON.stringify(asked)} ${answer.response.status}${isRefusal(answer.response) ? ' with errors' : ''}`,
@@ -235,6 +238,7 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
   const counts = new Map<string, number>();
   for (const dir of dirs) {
     const cassette = recordedCassette(dir);
+    const reach = onlyPulls(fetch, cassette.info.pulls);
     const holds = (request: RecordedRequest) => {
       const key = recordedKey(request);
       return cassette.interactions.filter(
@@ -252,7 +256,7 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
         throw new Error(`${dir} holds ${what} already, and asked again`);
       }
     } else {
-      first = await get(fetch, token, url, undefined);
+      first = await get(reach, token, url, undefined);
       etag = first.response.headers['etag'];
       const { status } = first.response;
       if (status !== 404 && (status !== 200 || etag === undefined)) {
@@ -262,7 +266,7 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
       }
     }
     // What isn't there has nothing to ask about again.
-    const again = first?.response.status === 404 ? undefined : await get(fetch, token, url, etag);
+    const again = first?.response.status === 404 ? undefined : await get(reach, token, url, etag);
     if (again && again.response.status !== 304) {
       throw new Error(
         `${dir}: GitHub answered ${what} with its ETag ${again.response.status}, not 304`,

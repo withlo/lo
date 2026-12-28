@@ -4,12 +4,12 @@
 // a place in it while another middle view is on screen.
 
 import type { Target } from '@lo/ui/commands';
-import type { DiffView, HeaderTarget, LineTarget } from '@lo/ui/code';
+import type { DiffView } from '@lo/ui/code';
 import { useCallback, useSyncExternalStore } from 'react';
 
 import { orderIn, orderModeOf } from '../../tree/window/shared.ts';
 import type { DiffState } from '../contract.ts';
-import { Loader, type Snapshot } from './loader.ts';
+import { Loader, type Shown, type Snapshot } from './loader.ts';
 import { diffJobs, main } from './main.ts';
 import type { DrawnDiff } from './threads.ts';
 
@@ -75,6 +75,11 @@ export interface Drawn {
   readonly order: readonly string[];
   /** What it draws, as review threads are placed on it and comments written in it. */
   readonly threaded?: (() => DrawnDiff) | undefined;
+  /**
+   * What file `id` is drawn from, while it shows its lines: GitHub's patch still, for one whose
+   * lines from the local copy have come and wait until the reader isn't looking at it.
+   */
+  readonly shownAs?: ((id: string) => Shown | undefined) | undefined;
   /** The reader opened or closed a file: how it starts out is theirs to say now. */
   acted(file: string): void;
   /**
@@ -82,11 +87,6 @@ export interface Drawn {
    * kept out whose lines have come, as the local copy's do, takes them now.
    */
   enter(file: string): void;
-  /**
-   * The file a command on `target` acts on, by id: the target's, when it's on screen; else, as when
-   * the cursor was scrolled away, the file at the top of the screen.
-   */
-  fileAt(target: LineTarget | HeaderTarget): string;
   /**
    * Puts file `id`'s header at the top of the screen, with the cursor on it, as the tree asks: a
    * jump, which lands there however the file shows, kept out, closed or still coming, and however

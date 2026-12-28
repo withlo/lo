@@ -69,9 +69,10 @@ export function moveRing(by: 1 | -1): () => void {
 
 /**
  * Beside lines, what a key from the line does first to the thread it's on, as a key never changes
- * a thread that isn't on screen: its popover pinned already, nothing (`shown`); else it pins
- * (`pinned`), or, where it can't, the key does nothing more (`hidden`). Between lines, from a
- * thread's popover, or on a thread there's none of, which the key says, it's `shown`.
+ * a thread that isn't on screen: its popover pinned already, nothing (`shown`), as a key brings one
+ * scrolled away back before it comes to this; else it pins (`pinned`), or, where it can't, the key
+ * does nothing more (`hidden`). Between lines, from a thread's popover, or on a thread there's none
+ * of, which the key says, it's `shown`.
  */
 export function pinFirst(tab: PullTab, target: ThreadKeyTarget): 'shown' | 'pinned' | 'hidden' {
   if (target.kind === 'thread' || threadsMode() !== 'beside') return 'shown';

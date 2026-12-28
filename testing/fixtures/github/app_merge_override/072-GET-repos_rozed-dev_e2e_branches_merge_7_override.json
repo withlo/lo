@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/branches/merge/7/override",
+    "if_none_match": "W/\"12fbb675dee3457eb494709532c72ec389aa46cc3b28058f1997a774da9c6898\""
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "etag": "\"12fbb675dee3457eb494709532c72ec389aa46cc3b28058f1997a774da9c6898\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4920",
+      "x-ratelimit-reset": "1798442532",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "80"
+    }
+  }
+}

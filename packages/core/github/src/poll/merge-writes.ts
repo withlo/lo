@@ -9,8 +9,8 @@
  *
  * The open pull request's check sees a merge, a queue entry and a base branch change. Auto-merge
  * shows in it only as a timeline event, so turning it on or off also reads the merge facts again. A
- * GitHub stack shows in the repository's list of open pull requests, which every stack write lists
- * again, and in each of its pull requests.
+ * GitHub stack shows in what's read around the repository's watched pull requests, which every stack
+ * write reads again, and in each of its pull requests.
  *
  * While GitHub has asked Lo to hold off writing (the poller's `writesHeldUntil`), a merge, a change
  * to the merge queue or to auto-merge isn't sent: it's refused (`paused`), and the person asks again
@@ -129,7 +129,7 @@ function autoMergeLeft(answer: AutoMergeState | MergeRefusal): Took[] {
   return [took(MERGE_FACTS, (facts) => withAutoMerge(facts, on, inQueue))];
 }
 
-/** What a write to a GitHub stack, or to a base branch, changes: the repository's list of open pull requests, and each pull request named. */
+/** What a write to a GitHub stack, or to a base branch, changes: the repository's stacks, and each pull request named. */
 function stackTargets(repo: RepoRef, prs: readonly number[]): Target[] {
   return [repo, ...prs.map((number) => PullRef.of(repo, number))];
 }
@@ -349,18 +349,20 @@ export function retargetIn(
 /**
  * Runs one step of "Make this a GitHub stack", or a base branch change of its rollback, each checked
  * as {@link retargetIn}, {@link createStackIn} and {@link addToStackIn} say. Given up on through
- * `signal`, it's never sent. Never sent again by itself.
+ * `signal`, or where `going`, called right before it goes, throws, it's never sent. Never sent again
+ * by itself.
  */
 export function runConversionStepIn(
   writer: MergeWriter,
   repo: RepoRef,
   step: ConversionStep,
   signal?: AbortSignal,
+  going?: () => void,
 ): Promise<StepDone | MergeRefusal> {
   const prs = step.kind === 'retarget' ? [step.retarget.pr] : step.prs;
   return writer.writeChanging(
     stackTargets(repo, prs),
-    (client) => runConversionStep(client, repo, step),
+    (client) => runConversionStep(client, repo, step, going),
     { changes: ALL, signal },
   );
 }

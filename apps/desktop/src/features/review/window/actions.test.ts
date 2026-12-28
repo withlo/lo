@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { notices } from '../../../window/commands/notices.tsx';
+import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
@@ -30,6 +30,7 @@ import {
   openDialog,
   readKept,
   runPrimary,
+  sayUnsaid,
   showRevision,
   stepNow,
   stepVerdict,
@@ -165,6 +166,7 @@ afterEach(async () => {
 
 test('at the press the dialog closes, the review goes once at the revision on screen, and the header says it', async () => {
   open('APPROVE');
+  const pressedAt = Date.now();
   submit();
   expect(dialog()).toBeUndefined();
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
@@ -178,6 +180,8 @@ test('at the press the dialog closes, the review goes once at the revision on sc
       event: 'APPROVE',
       body: 'Ship it.',
       shown: { count: 0, ids: [] },
+      known: true,
+      at: pressedAt,
     },
   ]);
   expect(sents.get('v0')?.stage).toBe('done');
@@ -223,7 +227,7 @@ describe('a push that comes on screen behind the dialog', () => {
 
   test('is, once the reader has the dialog show it', async () => {
     let shows: (() => void) | undefined;
-    answers['revisions.compare'] = () => new Promise<void>((resolve) => (shows = resolve));
+    answers['tab.reload'] = () => new Promise<void>((resolve) => (shows = resolve));
     open('APPROVE');
     showRevision('v0', PUSHED);
     await answered();
@@ -231,6 +235,32 @@ describe('a push that comes on screen behind the dialog', () => {
     shows?.();
     await answered();
     expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('is the one main shows, where there’s been another push since the reader asked', async () => {
+    const newest = 'c'.repeat(40);
+    answers['tab.reload'] = () => newest;
+    open('APPROVE');
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(newest);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: newest }]);
+    said('APPROVE');
+  });
+
+  test('isn’t where it can’t be loaded: the dialog says why, and approves the one before', async () => {
+    answers['tab.reload'] = () => Promise.reject(new Error('GitHub hasn’t given it yet.'));
+    open('APPROVE');
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(dialog()?.unshown).toEqual({ head: PUSHED, details: 'GitHub hasn’t given it yet.' });
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
+    said('APPROVE');
   });
 });
 
@@ -302,6 +332,160 @@ describe('a pending comment the dialog hadn’t shown', () => {
     expect(sents.get('v0')).toMatchObject({ stage: 'failed' });
     heard(standing('sending'));
     heard(standing(null));
+  });
+});
+
+describe('a review pressed before Lo has read what goes with it', () => {
+  test('goes, and with nothing to send, the dialog comes back with why', async () => {
+    pendings.set('v0', { kind: 'loading' });
+    answers['review.submit'] = () => ({
+      kind: 'refused',
+      refusal: { kind: 'nothingToSubmit' },
+    });
+    open('COMMENT', '');
+    expect(stepNow()).toMatchObject({ busy: true, takes: true });
+    runPrimary();
+    expect(dialog()).toBeUndefined();
+    pendings.set('v0', { kind: 'none' });
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'COMMENT', body: '', shown: { count: 0, ids: [] } }]);
+    expect(dialog()).toMatchObject({ event: 'COMMENT', on: HEAD });
+    expect(stepNow()?.problem?.reason).toBe('Write a summary or a comment first.');
+    heard(standing('sending'));
+    heard(standing(null));
+  });
+
+  test('says it hadn’t got the summary main keeps, which comes back with what was typed after it', async () => {
+    let keptOne: ((kept: KeptReview) => void) | undefined;
+    answers['review.draft'] = () => undefined;
+    answers['review.dialog'] = () => new Promise<KeptReview>((resolve) => (keptOne = resolve));
+    answers['review.submit'] = () => {
+      keptOne?.(keeps('Kept from before.'));
+      return { kind: 'refused', refusal: { kind: 'summaryUnseen' } };
+    };
+    openDialog(TAB, 'APPROVE');
+    typed('Ship it.');
+    runPrimary();
+    expect(dialog()).toBeUndefined();
+    await answered();
+    expect(sent()).toMatchObject([{ body: 'Ship it.', known: false }]);
+    expect(dialog()).toMatchObject({ event: 'APPROVE', text: 'Kept from before.\n\nShip it.' });
+    expect(stepNow()?.problem?.reason).toBe('You have a draft summary you haven’t seen.');
+  });
+
+  test('takes both once, where main keeps what was typed after its own by the time it says', async () => {
+    answers['review.dialog'] = () => keeps('Kept from before.\n\nShip it.');
+    openDialog(TAB, 'APPROVE');
+    typed('Ship it.');
+    await answered();
+    expect(dialog()?.text).toBe('Kept from before.\n\nShip it.');
+  });
+});
+
+describe('a press heard once the dialog shows more than it did', () => {
+  test('does nothing where the button has come to do something else', () => {
+    open('APPROVE');
+    const asked = stepNow();
+    submitting.set('v0', 'unknown');
+    runPrimary(asked);
+    expect(bridge.calls.map(([channel]) => channel)).not.toContain('review.check');
+    expect(dialog()).toBeDefined();
+  });
+
+  test('sends what was typed, and says it hadn’t got the summary that came since', async () => {
+    answers['review.draft'] = () => undefined;
+    answers['review.dialog'] = () => keeps('Kept from before.');
+    openDialog(TAB, 'APPROVE');
+    const asked = stepNow();
+    // Typed after it was drawn, and before the press.
+    typed('Ship it.');
+    await answered();
+    expect(dialog()?.text).toBe('Kept from before.\n\nShip it.');
+    runPrimary(asked);
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', body: 'Ship it.', known: false }]);
+    said('APPROVE');
+  });
+
+  test('counts the pending comments it showed, not those that came since', async () => {
+    open('APPROVE');
+    const asked = stepNow();
+    pendings.set('v0', { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 3 });
+    runPrimary(asked);
+    await answered();
+    expect(sent()).toMatchObject([{ shown: { count: 0, ids: [] } }]);
+    said('APPROVE');
+  });
+
+  test('says why where the button has dimmed since', async () => {
+    pendings.set('v0', { kind: 'loading' });
+    open('COMMENT', '');
+    const asked = stepNow();
+    pendings.set('v0', { kind: 'none' });
+    runPrimary(asked);
+    await answered();
+    expect(sent()).toEqual([]);
+    expect(dialog()?.tried).toBe(true);
+    expect(stepNow()?.off).toBe('Write a summary or a comment first');
+  });
+});
+
+describe('a review pressed in a window that has closed', () => {
+  const review = { event: 'APPROVE' as const, on: HEAD };
+  const refusal = { kind: 'late' as const };
+
+  test('is on its way in the header, then says how it went', () => {
+    heard({ ...standing('sending'), review });
+    expect(sents.get('v0')).toMatchObject({ ...review, stage: 'going' });
+    heard({ ...standing('notSubmitted'), review, refusal });
+    // It stays as main lets go of it, which it does as something's typed after it.
+    heard(standing(null));
+    expect(sents.get('v0')).toMatchObject({ ...review, stage: 'failed', refusal });
+    heard({ ...standing('sending'), review });
+    // One refused that another tab says is over here.
+    heard(standing(null));
+    expect(sents.get('v0')).toBeUndefined();
+    heard({ ...standing('sending'), review });
+    heard({ ...standing(null), submitted: review });
+    expect(sents.get('v0')).toMatchObject({ ...review, stage: 'done' });
+  });
+
+  test('is said in a toast where it didn’t go, which opens its pull request, as whoever it was from', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 7 };
+    const left = [{ pull, as: 'elle-kzn', review, refusal }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    answers['review.openAgain'] = () => 'v7';
+    sayUnsaid();
+    await answered();
+    const [note] = notices();
+    expect(note).toMatchObject({
+      title: 'Couldn’t approve rozed-dev/e2e#7',
+      body: 'It took too long to send.',
+      action: { label: 'Open review' },
+    });
+    note?.action?.onClick();
+    await answered();
+    expect(bridge.calls).toContainEqual(['review.openAgain', { pull, as: 'elle-kzn' }]);
+  });
+
+  test('has a toast of its own, beside two others at most, and the next waits until one goes', async () => {
+    const left = ['e2e', 'docs', 'site', 'tools'].map((repo) => {
+      const pull = { kind: 'pull', owner: 'rozed-dev', repo, number: 7 };
+      return { pull, as: 'elle-kzn', review, refusal };
+    });
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    sayUnsaid();
+    // Main says another didn't go meanwhile.
+    sayUnsaid();
+    await answered();
+    expect(toasts()).toEqual([
+      'Couldn’t approve rozed-dev/e2e#7',
+      'Couldn’t approve rozed-dev/docs#7',
+      'Couldn’t approve rozed-dev/site#7',
+    ]);
+    expect(left).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2 * NOTICE_TIME);
+    expect(toasts()).toEqual(['Couldn’t approve rozed-dev/tools#7']);
   });
 });
 
@@ -399,6 +583,7 @@ test('one that didn’t go before Lo quit is said in the header, and in the dial
     pending: undefined,
     stage: 'failed',
     refusal: left.refusal,
+    followed: true,
   });
   openDialog(TAB, 'APPROVE');
   await answered();
@@ -522,6 +707,28 @@ test('as the repo is switched to another account, the dialog closes, its summary
   // What the account sent isn't the next one's.
   expect(sents.get('v0')).toBeUndefined();
   expect(drafts()).toEqual([{ id: 'v0', as: 'rozed-bot', text: 'Ship it now.' }]);
+});
+
+test('as the repo is switched, a review whose answer was lost is said once, for all its tabs', async () => {
+  answers['review.submit'] = () => ({ kind: 'lost' });
+  tabs.open = [TAB, { ...TAB, id: 'v2' }];
+  summaryBox('v2');
+  open('APPROVE');
+  submit();
+  await answered();
+  heard(standing('sending'));
+  heard(standing('checking'));
+  expect(toasts()).toEqual([]);
+  leaveAccount('v0');
+  leaveAccount('v2');
+  expect(notices()).toMatchObject([
+    { title: 'Approval of #94 not confirmed', body: 'GitHub didn’t respond.' },
+  ]);
+  // The dialog there is the next account's.
+  expect(notices()[0]?.action).toBeUndefined();
+  expect(sents.get('v0')).toBeUndefined();
+  heard(standing(null));
+  leaveSummary('v2');
 });
 
 test('the tabs of a pull request have one summary, so a file attached in one goes into it as another has written it since', async () => {

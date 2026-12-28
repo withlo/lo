@@ -25,6 +25,7 @@ import { heardJob } from './merging.ts';
 import { ShipDialog } from './ShipDialog.tsx';
 import { followShipJobs, heardShip, leaveShipping } from './shipping.ts';
 import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
+import { NO_OFFERS } from './test/states.ts';
 
 const HEAD = 'a'.repeat(40);
 const NEWER = 'b'.repeat(40);
@@ -111,7 +112,7 @@ beforeEach(() => {
   planning = () => ({ kind: 'plan', plan: planOf() });
   reading = () => dialogRead();
   bridge.calls.length = 0;
-  merging.setState({ dialog: undefined, jobs: new Map(), seen: new Set(), checking: new Set() });
+  merging.setState({ jobs: new Map(), seen: new Set(), checking: new Set() });
   shipping.setState({ dialog: undefined, runs: new Map(), watched: new Map() });
   statuses.setState({ views: new Map() });
   panels.update('t1', (panel) => ({ ...panel, open: false }));
@@ -196,6 +197,8 @@ function readAt(head: string): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
+    offers: NO_OFFERS,
   };
 }
 
@@ -651,8 +654,5 @@ it('a newer push before approving says the revision is out of date, and offers t
   expect(buttons()).toEqual(['Close', 'Show r4']);
   click('Show r4');
   expect(shipping.getState().dialog).toBeUndefined();
-  expect(bridge.calls).toContainEqual([
-    'revisions.compare',
-    { id: plan.id, from: HEAD, to: NEWER },
-  ]);
+  expect(bridge.calls).toContainEqual(['tab.reload', { id: plan.id, head: NEWER }]);
 });

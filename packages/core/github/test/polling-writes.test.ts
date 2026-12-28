@@ -381,13 +381,12 @@ test('a read that waits for its place as writes end is none the later for them',
   expect(ran).toEqual([0, 22, 23]);
 });
 
+/** What the merges here go into. */
+const INTO = { branch: 'main', known: 'default' } as const;
+
 /** Each write that merges, or changes what a merge does, asked for on #1. */
 const MERGES: Record<string, (t: Polling) => Promise<unknown>> = {
-  merge: (t) =>
-    t.poller.mergeAsync(
-      pr(1),
-      mergeOf(directMerge('a'.repeat(40), { branch: 'main', trunk: true }, 'SQUASH')),
-    ),
+  merge: (t) => t.poller.mergeAsync(pr(1), mergeOf(directMerge('a'.repeat(40), INTO, 'SQUASH'))),
   enqueue: (t) => t.poller.enqueue(pr(1), 'PR_1', 'a'.repeat(40), false),
   dequeue: (t) => t.poller.dequeue(pr(1), 'PR_1', 'main', []),
   jump: (t) => t.poller.jump(pr(1), 'PR_1', 'a'.repeat(40)),
@@ -544,7 +543,7 @@ test('a write fetches what it changed again', async () => {
   expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
   void t.poller.setOpen(pr(1));
   await t.run();
-  expect(t.requests().filter(([, what]) => !what.includes('/pulls?'))).toEqual(
+  expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
     log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
   );
 });
@@ -598,28 +597,26 @@ test('a stack write reads each pull request and their repository again', async (
       [5, 'PullRequestCheck'],
       [5, 'PullRequest'],
       [5, 'GET /pulls/2 (since)'],
-      [5, 'GET /pulls?state=open&per_page=100'],
-      [5, 'OpenPullRequests'],
+      [5, 'StackNeighbours'],
     ),
   );
 });
 
 test('a repository poll that read its list before a stack write doesnt keep it', async () => {
   const r = recorded();
-  // The open pull requests as GitHub lists them once #1 and #2 are a stack, which leaves the REST
-  // pages, and so their ETags, as they were.
+  // The open pull requests as GitHub lists them once #1 and #2 are a stack.
   const after = withBody(at(r, 5), (body) => {
     object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
   });
   const t = await Polling.start(
     'stack_write_mid_poll',
-    [at(r, 3), at(r, 8), at(r, 4), at(r, 9), at(r, 5), after, at(r, 10), stacked(r)],
+    [at(r, 3), at(r, 8), at(r, 5), after, at(r, 10), stacked(r)],
     { delay: 1000 },
   );
   void t.poller.watch(pr(2));
   await t.run();
-  // The repository's poll reads its open pull requests (1–3 s); the write goes while it does.
-  await t.runUntil(2);
+  // The repository's poll reads its open pull requests and its rulesets (1–3 s); the write goes while it does.
+  await t.runUntil(1.5);
   const write = t.poller.createStack(PLAYGROUND, [1, 2]);
   await t.run();
   await t.finish(write);
@@ -627,62 +624,21 @@ test('a repository poll that read its list before a stack write doesnt keep it',
   expect(t.requests()).toEqual(
     log(
       [0, 'GET /pulls/2'],
-      [1, 'GET /pulls?state=open&per_page=100'],
-      [2, 'OpenPullRequests'],
-      [2, 'POST /stacks'],
-      [3, 'GET /pulls/2 (since)'],
-      [3, 'TrunkRules'],
-      // Not asked with the ETags the poll read before the write, which GitHub would answer `304`.
-      [4, 'GET /pulls?state=open&per_page=100'],
-      [5, 'OpenPullRequests'],
+      [1, 'StackNeighbours'],
+      [1, 'POST /stacks'],
+      [2, 'TrunkRules'],
+      [2, 'GET /pulls/2 (since)'],
+      [3, 'StackNeighbours'],
     ),
   );
   // Only the list read after the write is kept and sent.
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
   expect(t.events().filter((event) => event.startsWith('open PRs'))).toEqual([
-    'open PRs of rozed-dev/playground: 2',
+    'open PRs of rozed-dev/playground: 1',
   ]);
 });
 
-test('a repository poll github found unchanged before a stack write is made again in full', async () => {
-  const r = recorded();
-  const after = withBody(at(r, 5), (body) => {
-    object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
-  });
-  const t = await Polling.start(
-    'stack_write_before_poll',
-    [at(r, 3), at(r, 8), at(r, 4), at(r, 9), at(r, 5), after, at(r, 10), stacked(r)],
-    { delay: 1000 },
-  );
-  void t.poller.watch(pr(2));
-  await t.run();
-  await t.runUntil(120);
-  t.requests();
-  const before = t.poller.openPullRequests(PLAYGROUND)?.value;
-  // At the next round, the repository's list is asked for again, with the ETags it read before, and
-  // the write goes while it is (121–122 s).
-  await t.runUntil(121.5);
-  t.poller.listAgain(PLAYGROUND);
-  const write = t.poller.createStack(PLAYGROUND, [1, 2]);
-  await t.run();
-  await t.finish(write);
-  await t.runUntil(130);
-  expect(t.requests()).toEqual(
-    log(
-      [121, 'GET /pulls/2 (since)'],
-      [121, 'POST /stacks'],
-      // GitHub's REST pages are the same, so its `304` says nothing about the stack.
-      [121, 'GET /pulls?state=open&per_page=100 (etag)'],
-      [122, 'GET /pulls/2 (since)'],
-      [122, 'GET /pulls?state=open&per_page=100'],
-      [123, 'OpenPullRequests'],
-    ),
-  );
-  expect(before?.pullRequests[0]?.title).not.toBe('Stacked');
-  expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
-});
-
-test('a stack write while the cache loads leaves out the etags it held', async () => {
+test('a stack write while the cache loads has what it held read again', async () => {
   const r = recorded();
   const after = withBody(at(r, 5), (body) => {
     object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
@@ -690,8 +646,6 @@ test('a stack write while the cache loads leaves out the etags it held', async (
   const t = await Polling.start('stack_write_while_loading', [
     at(r, 3),
     at(r, 8),
-    at(r, 4),
-    at(r, 9),
     at(r, 5),
     after,
     at(r, 10),
@@ -716,13 +670,7 @@ test('a stack write while the cache loads leaves out the etags it held', async (
   await t.finish(write);
   await t.runUntil(15);
   expect(t.requests()).toEqual(
-    log(
-      [5, 'POST /stacks'],
-      [8, 'GET /pulls/2 (since)'],
-      // Not with the ETags the cache held from before the write.
-      [8, 'GET /pulls?state=open&per_page=100'],
-      [8, 'OpenPullRequests'],
-    ),
+    log([5, 'POST /stacks'], [8, 'GET /pulls/2 (since)'], [8, 'StackNeighbours']),
   );
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
 });
@@ -896,7 +844,7 @@ test('while github asks lo to hold off comments and merges are refused', async (
   expect(await t.poller.addConversationComment(pr(1), 'PR_1', 'hi')).toEqual(paused);
   expect(await t.poller.resolveThread(pr(1), 'PRRT_1', true)).toEqual(paused);
   expect(await t.poller.enqueue(pr(1), 'PR_1', FULL_SHA, false)).toEqual(paused);
-  const merge = mergeOf(directMerge(FULL_SHA, { branch: 'main', trunk: true }, 'SQUASH'));
+  const merge = mergeOf(directMerge(FULL_SHA, INTO, 'SQUASH'));
   expect(await t.poller.mergeAsync(pr(1), merge)).toEqual(paused);
   expect(await t.poller.disableAutoMerge(pr(1), 'PR_1')).toEqual(paused);
   expect(t.requests()).toEqual(log([0, 'POST /issues/1/comments']));
@@ -931,8 +879,7 @@ test('auto merge is off in the merge facts as github answers turning it off', as
   // Given up on before its turn, neither turning it off nor on goes.
   const going = vi.fn<() => void>();
   const given = { signal: AbortSignal.abort(new Error('Lo is quitting.')), going };
-  const into = { branch: 'main', trunk: true };
-  const turnOn = { expectedHead: FULL_SHA, into, method: 'SQUASH' as const };
+  const turnOn = { expectedHead: FULL_SHA, into: INTO, method: 'SQUASH' as const };
   await expect(t.poller.disableAutoMerge(pr(1), id, given)).rejects.toThrow('quitting');
   await expect(t.poller.enableAutoMerge(pr(1), id, turnOn, given)).rejects.toThrow('quitting');
   expect(going).not.toHaveBeenCalled();
@@ -965,6 +912,53 @@ test('while github asks lo to hold off a base branch change waits then goes', as
   expect(t.requests()).toEqual(
     log([0, 'POST /issues/1/comments'], [60, 'GET /pulls/2'], [60, 'PATCH /pulls/2']),
   );
+});
+
+test('a step told right before it goes that it may not is read for and never sent', async () => {
+  const t = await Polling.start('step_not_going', retargeted(recorded()));
+  const move = { pr: 2, from: 'stack-a', to: 'main' };
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const going = () => {
+    throw why;
+  };
+  const step = { kind: 'retarget', retarget: move } as const;
+  const write = outcome(t.poller.runConversionStep(PLAYGROUND, step, undefined, going));
+  await t.run();
+  expect(await write).toEqual({ ok: false, error: why });
+  expect(t.requests()).toEqual(log([0, 'GET /pulls/2']));
+});
+
+test('a review told right before it goes that it may not is never sent, however long it waited', async () => {
+  const t = await Polling.start('review_not_going', []);
+  const under = t.poller.writeChanging(
+    [pr(1)],
+    () => new Promise((resolve) => setTimeout(resolve, 2000)),
+    { changes: [] },
+  );
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const asked: number[] = [];
+  const going = () => {
+    asked.push(t.now());
+    throw why;
+  };
+  const review: ReviewWrite = {
+    kind: 'review',
+    head: FULL_SHA,
+    variables: {
+      pullRequestId: 'PR_1',
+      commitOID: FULL_SHA,
+      event: 'APPROVE',
+      body: undefined,
+      threads: undefined,
+    },
+  };
+  const sent = outcome(t.poller.sendReview(pr(1), review, going));
+  await t.finish(under);
+  expect(await t.finish(sent)).toEqual({ ok: false, error: why });
+  // It's asked in its turn, once what went before it is over.
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toBeGreaterThanOrEqual(2);
+  expect(t.requests()).toEqual([]);
 });
 
 test('a write waiting out a pause is never sent once polling stops', async () => {
@@ -1040,7 +1034,7 @@ test('content github finds too fast holds every write a minute doubling with eac
   expect(t.poller.writesHeldUntil()).toBe(wall(second + 120));
   // A comment GitHub takes ends the run: the next refusal, a second later, holds writes a minute.
   await t.runUntil(second + 120);
-  expect(await send()).toEqual({ comment: 'PRRC_1' });
+  expect(await send()).toMatchObject({ comment: 'PRRC_1' });
   expect(await send()).toEqual(refused);
   expect(t.poller.writesHeldUntil()).toBe(wall(second + 121 + 60));
   expect(t.requests()).toEqual(
@@ -1117,7 +1111,7 @@ test('writes waiting behind a poll github answers with a secondary limit are hel
   expect(await t.finish(conversation)).toEqual({ refusal: 'paused', until: wall(61) });
   expect(t.poller.writesHeldUntil()).toBe(wall(61));
   await t.runUntil(60);
-  expect(t.requests().map(([secs]) => secs)).toEqual([0, 0, 0]);
+  expect(t.requests().map(([secs]) => secs)).toEqual([0, 0]);
   expect(idOf(await t.finish(plain))).toBe(1);
   // It waited for the pause to end, then went once, between the polls that came due with it.
   const posted = t.requests().filter(([, what]) => what.startsWith('POST'));
@@ -1618,13 +1612,16 @@ test('someone else’s thread shows soon though one reply after another goes whi
   expect(spent() - before).toBeLessThan(60);
 });
 
-test.for<[string, (t: Polling) => Promise<unknown>]>([
-  ['resolved', (t) => t.poller.resolveThread(pr(1), 'PRRT_0', true)],
-  ['edited', (t) => t.poller.editComment(pr(1), { kind: 'thread', id: 'PRRC_0' }, 'Edited.')],
-  ['deleted', (t) => t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_0' })],
+const FIRST = { kind: 'thread', id: 'PRRC_0' } as const;
+
+test.for<[string, (t: Polling) => Promise<unknown>, boolean[]]>([
+  ['resolved', (t) => t.poller.resolveThread(pr(1), 'PRRT_0', true), [false]],
+  ['edited', (t) => t.poller.editComment(pr(1), FIRST, 'Edited.'), [false]],
+  // Its one comment gone, so is the thread, until GitHub is read since.
+  ['deleted', (t) => t.poller.deleteComment(pr(1), FIRST), []],
 ])(
   'of the threads read before a write, only the one it changed stays as it’s shown: %s',
-  async ([, write]) => {
+  async ([, write, written]) => {
     const there = { threads: reviewThreads(2) };
     const { t } = await slowThreads('write_over_threads', there, 3);
     /** Whether each thread is outdated, as the poller has them. */
@@ -1635,14 +1632,25 @@ test.for<[string, (t: Polling) => Promise<unknown>]>([
     t.poller.readAfresh(pr(1), REVIEW_THREADS);
     await t.runUntil(21);
     await t.finish(write(t));
-    expect(outdated()).toEqual([false, false]);
+    expect(outdated()).toEqual([...written, false]);
     await t.runUntil(23);
-    expect(outdated()).toEqual([false, true, true]);
+    expect(outdated()).toEqual([...written, true, true]);
     // Read again since, it's as GitHub has it.
     await t.runUntil(27);
     expect(outdated()).toEqual([true, true, true]);
   },
 );
+
+test('threads first read as a write is answered come with what it answered', async () => {
+  const there = { threads: reviewThreads(2) };
+  const { t } = await slowThreads('write_over_first_threads', there, 25);
+  const threads = () =>
+    t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes.map((thread) => thread.id);
+  await t.finish(t.poller.deleteComment(pr(1), FIRST));
+  expect(threads()).toBeUndefined();
+  await t.runUntil(30);
+  expect(threads()).toEqual(['PRRT_1']);
+});
 
 test('a refused second pending review reads your pending review again', async () => {
   const r = recorded();
@@ -1720,6 +1728,222 @@ test('a reply that joined a pending review lo didnt know reads it again', async 
   expect('joinedPending' in answered ? answered.joinedPending : answered).toBe('PRR_elsewhere');
   expect([runs.threads, runs.pending]).toEqual([2, 2]);
   expect(runs.timeline()).toEqual([]);
+});
+
+/** Your pending review on PR #1, `PRR_1`, once a comment joins the one it has. */
+const REVIEW = {
+  id: 'PRR_1',
+  author: { __typename: 'User', login: 'rozed-bot' },
+  body: '',
+  state: 'PENDING',
+  createdAt: '2026-11-06T12:00:00Z',
+  submittedAt: null,
+  lastEditedAt: null,
+  url: 'https://github.com/rozed-dev/playground/pull/1',
+  isMinimized: false,
+  commit: { oid: HEAD },
+  comments: { totalCount: 2 },
+};
+
+/** GitHub's answer to a reply `PRRC_9` in PR #1's first thread. */
+function withReplyAnswered(like: Interaction): Interaction {
+  const [thread] = pendingReviewThreads(1, 1).nodes;
+  const [first] = thread?.comments.nodes ?? [];
+  const now = { ...first, id: 'PRRC_9', body: 'Agreed.', review: REVIEW };
+  return mutation(
+    like,
+    'AddPullRequestReviewThreadReply',
+    { pullRequestReviewThreadId: 'PRRT_0', body: 'Agreed.', pullRequestReviewId: 'PRR_1' },
+    {
+      data: {
+        addPullRequestReviewThreadReply: {
+          comment: {
+            id: 'PRRC_9',
+            state: 'PENDING',
+            pullRequestReview: { id: 'PRR_1', state: 'PENDING' },
+          },
+          now: unchecked<Json>(now),
+        },
+      },
+    },
+  );
+}
+
+/** What {@link withReplyAnswered} answers. */
+const REPLY: ReviewWrite = {
+  kind: 'addReply',
+  head: HEAD,
+  variables: {
+    pullRequestReviewThreadId: 'PRRT_0',
+    body: 'Agreed.',
+    pullRequestReviewId: 'PRR_1',
+  },
+};
+
+/** The thread `id` GitHub's answer says comment `started`, on a line, started, whole. */
+function threadMade(id: string, started: string): Json {
+  const [thread] = pendingReviewThreads(1, 1).nodes;
+  const [first] = thread?.comments.nodes ?? [];
+  const nodes = [{ ...first, id: started, review: REVIEW }];
+  return unchecked<Json>({ ...thread, id, comments: { ...thread?.comments, nodes } });
+}
+
+/** GitHub's answer to a comment `PRRC_9` on a line, which starts a thread of its own. */
+function withThreadAnswered(like: Interaction): Interaction {
+  const made = { id: 'PRRC_9', commit: { oid: HEAD }, pullRequestReview: { id: 'PRR_1' } };
+  return mutation(like, 'AddPullRequestReviewThread', added(1), {
+    data: {
+      addPullRequestReviewThread: {
+        thread: { id: 'PRRT_9', comments: { nodes: [made] } },
+        now: threadMade('PRRT_9', 'PRRC_9'),
+      },
+    },
+  });
+}
+
+test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
+  ['a reply', () => REPLY, withReplyAnswered],
+  ['a comment on a line', () => addThread(1), withThreadAnswered],
+])(
+  'what a write answers is in the reads with its answer, over one from before it, until the next: %s',
+  async ([, write, answered]) => {
+    const answers = [answered(at(recorded(), 1))];
+    // The write's own check takes a while: until it's in, what's shown is what was answered.
+    const { t, runs } = await reviewing('write_answers_reads', answers, reviewThreads(1), {
+      delay: slowCheck,
+    });
+    const comments = () =>
+      t.poller
+        .cachedRead(pr(1), REVIEW_THREADS)
+        ?.value.nodes.flatMap((thread) => (thread.comments.nodes ?? []).map((each) => each?.id));
+    // The threads are read, slowly, as the reply goes.
+    const reads = [1, 2].map(() => Promise.withResolvers<ReviewThreadList>());
+    const waiting = [...reads];
+    await t.poller.readCached(pr(1), REVIEW_THREADS, () => {
+      runs.threads += 1;
+      const next = waiting.shift();
+      if (!next) throw new Error('read once more');
+      return next.promise;
+    });
+    t.poller.readAfresh(pr(1), REVIEW_THREADS);
+    await t.run();
+    expect(runs.threads).toBe(2);
+
+    t.events();
+    expect(await t.finish(t.poller.sendReview(pr(1), write()))).toMatchObject({
+      comment: 'PRRC_9',
+    });
+    expect(comments()).toEqual(['PRRC_0', 'PRRC_9']);
+    expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
+      kind: 'read',
+      review: { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 2 } },
+    });
+    // Said once for each, before anything was read again.
+    const said = t.events().filter((event) => event.startsWith('read '));
+    expect(said).toEqual(['read ReviewThreads #1', 'read PendingReview #1']);
+    expect([runs.threads, runs.pending]).toEqual([2, 1]);
+
+    // GitHub's answer to the read is from before the reply.
+    reads[0]?.resolve(reviewThreads(1));
+    await t.run();
+    expect(comments()).toEqual(['PRRC_0', 'PRRC_9']);
+    // What's read since the reply is believed: it was deleted on GitHub's page. Your pending review
+    // is read too, though the check has it as it was before the reply.
+    await t.runUntil(20);
+    reads[1]?.resolve(reviewThreads(1));
+    await t.run();
+    expect(comments()).toEqual(['PRRC_0']);
+    expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
+      kind: 'read',
+      review: undefined,
+    });
+    expect([runs.threads, runs.pending]).toEqual([3, 2]);
+  },
+);
+
+test('what a write answered is read again once, though the check after it says nothing changed', async () => {
+  const [thread] = reviewThreads(1).nodes;
+  const now = unchecked<Json>({ ...thread, isResolved: true });
+  const resolved = mutation(
+    at(recorded(), 1),
+    'ResolveReviewThread',
+    { threadId: 'PRRT_0' },
+    { data: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true }, now } } },
+  );
+  const { t, runs } = await reviewing('resolve_undone', [resolved], reviewThreads(1), {
+    delay: slowCheck,
+  });
+  const states = () =>
+    t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes.map(({ isResolved }) => isResolved);
+  await t.finish(t.poller.resolveThread(pr(1), 'PRRT_0', true));
+  expect(states()).toEqual([true]);
+  expect(runs.threads).toBe(1);
+  // Someone unresolved it on GitHub's page before the check, which has it as it was at first.
+  await t.runUntil(20);
+  expect(states()).toEqual([false]);
+  await t.runUntil(100);
+  expect([runs.threads, runs.pending]).toEqual([2, 1]);
+});
+
+/** What a listener throws for a view that's gone. */
+function noView(): never {
+  throw new Error('no such view');
+}
+
+test('a write github took answers as done though what hears of it throws', async () => {
+  const answers = [withReplyAnswered(at(recorded(), 1))];
+  const { t } = await reviewing('listener_throws', answers, reviewThreads(1));
+  const heard: string[] = [];
+  t.poller.onEvent(noView);
+  t.poller.onChange(noView);
+  t.poller.onEvent((event) => heard.push(event.kind));
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY))).toMatchObject({ comment: 'PRRC_9' });
+  // Whoever is told after it hears all the same.
+  expect(heard).toContain('read');
+  expect(t.logs).toContain('following what changed: Error: no such view');
+});
+
+test.for<[string, number, string, boolean]>([
+  ['is gone with its last comment', 0, '', false],
+  ['stays with another comment', 1, '', true],
+  ['stays with its summary', 0, 'Nearly there.', true],
+])('your pending review %s, as a delete’s answer says', async ([, totalCount, body, stays]) => {
+  const now = { ...REVIEW, body, comments: { totalCount }, replies: { nodes: [] } };
+  const deleted = mutation(
+    at(recorded(), 1),
+    'DeletePullRequestReviewComment',
+    { id: 'PRRC_0' },
+    { data: { deletePullRequestReviewComment: { pullRequestReview: { id: 'PRR_1' }, now } } },
+  );
+  const threads = pendingReviewThreads(2, 2);
+  const { t } = await reviewing('delete_from_pending', [deleted], threads, { delay: slowCheck });
+  await t.finish(t.poller.deleteComment(pr(1), FIRST));
+  expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
+    kind: 'read',
+    review: stays ? { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount } } : undefined,
+  });
+});
+
+test('a write github took is taken when only what it left can’t be said', async () => {
+  const answered = withReplyAnswered(at(recorded(), 1));
+  const { data } = object(answered.response.body);
+  const reply = object(object(data)['addPullRequestReviewThreadReply']);
+  reply['now'] = null;
+  object(answered.response.body)['errors'] = [
+    {
+      message: 'Something went wrong while executing your query.',
+      path: ['addPullRequestReviewThreadReply', 'now', 'review', 'comments'],
+    },
+  ];
+  const { t, runs } = await reviewing('write_answers_partly', [answered], reviewThreads(1));
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY))).toEqual({
+    joinedPending: undefined,
+    review: 'PRR_1',
+    thread: 'PRRT_0',
+    comment: 'PRRC_9',
+    now: undefined,
+  });
+  expect([runs.threads, runs.pending]).toEqual([1, 1]);
 });
 
 /** What adding a thread on line `line` of `a.rs` to your pending review `PRR_1` sends. */
@@ -1807,6 +2031,7 @@ test('a thread github put on a newer head reads the threads and your pending rev
               nodes: [{ id, commit: { oid: pushed }, pullRequestReview: { id: 'PRR_1' } }],
             },
           },
+          now: threadMade(`PRRT_${line}`, id),
         },
       },
     });
@@ -1838,6 +2063,12 @@ test('a thread github put on a newer head reads the threads and your pending rev
   ];
   const { t, runs } = await reviewing('thread_on_newer_head', answers, reviewThreads(1));
   t.requests();
+  /** Every thread there was to show, whenever anything was said. */
+  const shown = new Set<string>();
+  t.poller.onEvent(() => {
+    const threads = t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes ?? [];
+    for (const { id } of threads) shown.add(id);
+  });
 
   // Taken back out and refused: the threads and your pending review are read again once the delete,
   // in the add's turn, is done.
@@ -1852,6 +2083,8 @@ test('a thread github put on a newer head reads the threads and your pending rev
   await t.runUntil(30);
   expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
+  // Neither showed where it wasn't meant to go, for a second or less.
+  expect([...shown]).toEqual(['PRRT_0']);
   const writes = t.requests().filter(([, what]) => /^(Add|Delete|Review)/.test(what));
   expect(writes.map(([, what]) => what)).toEqual([
     'AddPullRequestReviewThread',
@@ -1928,13 +2161,13 @@ test('deleting a pending comment leaves the timeline alone', async () => {
   const answers = [deleted('PRRC_0'), deleted('PRRC_1')];
   const { t, runs } = await reviewing('delete_pending', answers, pendingReviewThreads(2, 1));
 
-  // Your pending review isn't in the timeline: the check's count of its comments reads it again.
+  // Your pending review isn't in the timeline. The threads, which no longer have it, are read again.
   let deleting = t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_0' });
   await t.run();
   await t.runUntil(20);
   await t.finish(deleting);
   expect(runs.timeline()).toEqual([]);
-  expect(runs.threads).toBe(1);
+  expect(runs.threads).toBe(2);
   // A posted one's review is, and may be past the newest page.
   deleting = t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_1' });
   await t.run();

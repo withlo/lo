@@ -1,6 +1,8 @@
 /**
- * The writes that comment and review, run in an account's queue like any of the poller's writes,
- * each reading back what it changed.
+ * The writes that comment and review, run in an account's queue like any of the poller's writes.
+ * GitHub's answer to one says what it left ({@link Now}), which goes into the reads the poller keeps
+ * with the answer ({@link tookOf}), so nothing on screen waits for a read; each is read back all the
+ * same, for what the answer doesn't say.
  *
  * None is ever sent again by Lo itself. A write that failed may still have been done, when its
  * answer was lost or GitHub's server failed ({@link GithubError.mayHavePosted}); the read-back below
@@ -46,6 +48,8 @@ import {
   reviewComment,
   sendReviewWrite,
   type CommentId,
+  type Done,
+  type Now,
   type ReviewWrite,
   type ReviewWriteRefusal,
   type Sent,
@@ -53,6 +57,7 @@ import {
 import type { ReviewThreadList } from '../threads.ts';
 import type { Changes, Reread, WriteOptions } from './poller.ts';
 import { MERGE_FACTS, PENDING_REVIEW, REVIEW_THREADS, TIMELINE, type ReadKind } from './reads.ts';
+import { tookOf, type Took } from './took.ts';
 
 /** What these writes need of the poller. */
 export interface ReviewWriter {
@@ -83,6 +88,16 @@ function commentChanges(...comment: string[]): Changes {
 }
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** What `answer` left, for the reads: nothing for a refusal. */
+function left(answer: { readonly now?: Now | undefined } | ReviewWriteRefusal): Took[] {
+  return 'refusal' in answer ? [] : tookOf(answer.now);
+}
+
+/** `answer` without what it left: nothing, or the refusal. */
+function settled(answer: Done): undefined | ReviewWriteRefusal {
+  return 'refusal' in answer ? answer : undefined;
+}
 
 /** Whether GitHub said what the write named is gone. */
 function gone(result: Result<unknown>): boolean {
@@ -137,11 +152,15 @@ function heldComment(
  * It's never sent again by itself. When it fails in a way that may have posted it anyway
  * ({@link GithubError.mayHavePosted}), the UI compares the draft with your newest comments, as the
  * read-back brings them, before offering to send it again.
+ *
+ * `going` is called right before it goes, in its turn in the account's queue: nothing's sent where
+ * that throws.
  */
 export async function sendReview(
   writer: ReviewWriter,
   pull: PullRef,
   write: ReviewWrite,
+  going?: () => void,
 ): Promise<Sent | ReviewWriteRefusal> {
   // A reply posted at once moves only its thread's count of comments.
   const unchecked =
@@ -154,15 +173,20 @@ export async function sendReview(
   const namedReview =
     write.kind === 'addThread' || (Array.isArray(threads) ? threads.length > 0 : threads != null);
   // The delete that takes back a thread GitHub put on another head, once it's sent.
-  let deleting: Promise<undefined | ReviewWriteRefusal> | undefined;
+  let deleting: Promise<Done> | undefined;
   const sent = await writer.writeChanging(
     [pull],
-    (client) => sendReviewWrite(client, pull, write),
+    async (client) => {
+      going?.();
+      return sendReviewWrite(client, pull, write);
+    },
     {
       // A review submitted also moves what the pull request needs to merge, and who has reviewed it.
       changes: sendsComment ? commentChanges() : 'all',
       whilePaused: paused,
       content: true,
+      // One GitHub put on another head is about to be taken back.
+      took: (answer) => ('refusal' in answer || offHead(write, answer) ? [] : left(answer)),
       again: (result) => {
         const again = unchecked ? [THREADS] : [];
         let changedElsewhere: boolean;
@@ -206,15 +230,16 @@ export async function sendReview(
 async function takeBack(
   writer: ReviewWriter,
   sent: Sent,
-  deleting: Promise<undefined | ReviewWriteRefusal> | undefined,
+  deleting: Promise<Done> | undefined,
 ): Promise<Sent | ReviewWriteRefusal> {
   const moved: ReviewWriteRefusal = { refusal: 'headMoved', head: sent.commit };
-  const flagged: Sent = { ...sent, landedOn: { head: sent.commit } };
+  // The reads don't hold what it left, as it was to be taken back: they're made again.
+  const flagged: Sent = { ...sent, landedOn: { head: sent.commit }, now: undefined };
   const { comment, thread } = sent;
   if (comment === undefined || deleting === undefined) return flagged;
-  let deleted: { ok: true; value: undefined | ReviewWriteRefusal } | { ok: false; error: unknown };
+  let deleted: Result<undefined | ReviewWriteRefusal>;
   try {
-    deleted = { ok: true, value: await deleting };
+    deleted = { ok: true, value: settled(await deleting) };
   } catch (error) {
     deleted = { ok: false, error };
   }
@@ -251,19 +276,25 @@ async function confirmedGone(
 }
 
 /** Resolves the review thread `thread` on `pull`, or with `resolved: false` unresolves it. Never sent again by itself. */
-export function resolveThreadOn(
+export async function resolveThreadOn(
   writer: ReviewWriter,
   pull: PullRef,
   thread: string,
   resolved: boolean,
 ): Promise<undefined | ReviewWriteRefusal> {
   const unchecked = !checksThread(writer, pull, thread);
-  return writer.writeChanging([pull], (client) => resolveThread(client, thread, resolved), {
-    // A repository may ask for every thread to be resolved before a merge.
-    changes: [{ of: REVIEW_THREADS, items: [thread] }, MERGE_FACTS],
-    again: (result) => (unchecked || gone(result) ? [THREADS] : []),
-    whilePaused: paused,
-  });
+  const answer = await writer.writeChanging(
+    [pull],
+    (client) => resolveThread(client, thread, resolved),
+    {
+      // A repository may ask for every thread to be resolved before a merge.
+      changes: [{ of: REVIEW_THREADS, items: [thread] }, MERGE_FACTS],
+      took: left,
+      again: (result) => (unchecked || gone(result) ? [THREADS] : []),
+      whilePaused: paused,
+    },
+  );
+  return settled(answer);
 }
 
 /**
@@ -271,21 +302,27 @@ export function resolveThreadOn(
  * edit in a thread reads them again; one on the pull request itself reads the timeline in full,
  * since the comment may be past its newest page. Never sent again by itself.
  */
-export function editCommentOn(
+export async function editCommentOn(
   writer: ReviewWriter,
   pull: PullRef,
   comment: CommentId,
   body: string,
 ): Promise<undefined | ReviewWriteRefusal> {
   const inThread = comment.kind === 'thread';
-  return writer.writeChanging([pull], (client) => editComment(client, comment, body), {
-    changes: commentChanges(comment.id),
-    // A pending comment that's gone may have gone with its review.
-    again: (result) =>
-      inThread ? (gone(result) ? [THREADS, PENDING] : [THREADS]) : [TIMELINE_IN_FULL],
-    whilePaused: paused,
-    content: true,
-  });
+  const answer = await writer.writeChanging(
+    [pull],
+    (client) => editComment(client, comment, body),
+    {
+      changes: commentChanges(comment.id),
+      took: left,
+      // A pending comment that's gone may have gone with its review.
+      again: (result) =>
+        inThread ? (gone(result) ? [THREADS, PENDING] : [THREADS]) : [TIMELINE_IN_FULL],
+      whilePaused: paused,
+      content: true,
+    },
+  );
+  return settled(answer);
 }
 
 /**
@@ -294,7 +331,7 @@ export function editCommentOn(
  * the newest page, and the check doesn't count it out. A pending comment doesn't. Never sent again
  * by itself.
  */
-export function deleteCommentOn(
+export async function deleteCommentOn(
   writer: ReviewWriter,
   pull: PullRef,
   comment: CommentId,
@@ -307,27 +344,30 @@ export function deleteCommentOn(
   } else {
     again.push(TIMELINE_IN_FULL);
   }
-  return writer.writeChanging([pull], (client) => deleteComment(client, comment), {
+  const answer = await writer.writeChanging([pull], (client) => deleteComment(client, comment), {
     changes: commentChanges(comment.id),
+    took: left,
     again: (result) =>
       comment.kind === 'thread' && gone(result) ? [...again, PENDING, THREADS] : again,
     whilePaused: paused,
   });
+  return settled(answer);
 }
 
 /**
  * Comments `body` on `pull`, whose node ID is `pullRequestId`, in its conversation: the box at the
  * bottom of its timeline. Answers with the comment's node ID. Never sent again by itself.
  */
-export function addConversationCommentOn(
+export async function addConversationCommentOn(
   writer: ReviewWriter,
   pull: PullRef,
   pullRequestId: string,
   body: string,
 ): Promise<string | ReviewWriteRefusal> {
-  return writer.writeChanging(
+  const answer = await writer.writeChanging(
     [pull],
     (client) => addConversationComment(client, pullRequestId, body),
-    { changes: [{ of: TIMELINE, items: [] }], whilePaused: paused, content: true },
+    { changes: [{ of: TIMELINE, items: [] }], took: left, whilePaused: paused, content: true },
   );
+  return 'refusal' in answer ? answer : answer.comment;
 }

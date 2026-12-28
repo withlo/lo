@@ -32,8 +32,11 @@ function settingsPath(): string {
 
 let kept: Settings | undefined;
 
-/** What other features clear with the cache. */
-const clearers = new Set<() => void>();
+/** What other features clear with the cache, and how much room that takes, for those that say. */
+const others = new Set<{
+  readonly clear: () => void | Promise<void>;
+  readonly room: (() => Promise<number>) | undefined;
+}>();
 
 function settings(): Settings {
   if (!kept) throw new IpcError('unavailable', 'settings.json isn’t read yet.');
@@ -54,12 +57,11 @@ export default defineFeature(contract, {
     return [
       provides(service, kept),
       provides(clearing, {
-        onClear(each) {
-          // Each its own, so one feature adding the same function twice stops each separately.
-          const added = () => each();
-          clearers.add(added);
+        onClear(clearOther, room) {
+          const added = { clear: clearOther, room };
+          others.add(added);
           return () => {
-            clearers.delete(added);
+            others.delete(added);
           };
         },
       }),
@@ -85,8 +87,17 @@ export default defineFeature(contract, {
       // Why, as the code; what the system said, if anything, behind Details.
       if (!result.ok) throw new IpcError(result.why, result.said ?? '');
     },
-    cacheUsage: (_input, { git }) => measure(git),
-    clearCache: (_input, { git, use }) => clear(git, use(github), [...clearers]),
+    cacheUsage: (_input, { git }) =>
+      measure(
+        git,
+        [...others].flatMap(({ room }) => room ?? []),
+      ),
+    clearCache: (_input, { git, use }) =>
+      clear(
+        git,
+        use(github),
+        [...others].map((other) => other.clear),
+      ),
     showCache(_input, { git }) {
       // Lo's own folder, shown in its folder and never opened, so nothing in it runs.
       const root = git.cache?.root;

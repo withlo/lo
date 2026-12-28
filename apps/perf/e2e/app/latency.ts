@@ -16,12 +16,13 @@ const TOOK: Readonly<Record<string, { readonly large: number; readonly small: nu
   ReviewThreadCursors: { large: 370, small: 220 },
   Timeline: { large: 1020, small: 530 },
   PullRequestRevisions: { large: 1060, small: 460 },
-  OpenPullRequests: { large: 6560, small: 1070 },
+  StackNeighbours: { large: 505, small: 463 },
+  CommitHolders: { large: 778, small: 466 },
   MergeSnapshot: { large: 770, small: 540 },
   repository: { large: 415, small: 325 },
   files: { large: 300, small: 370 },
   tree: { large: 850, small: 290 },
-  pulls: { large: 830, small: 230 },
+  pulls: { large: 772, small: 404 },
 };
 const OTHERWISE = 250;
 

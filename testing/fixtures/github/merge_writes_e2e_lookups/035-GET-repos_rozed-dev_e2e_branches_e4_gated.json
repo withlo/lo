@@ -1,0 +1,118 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/gated"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1d34cf8dd4afe7b656a167e2a045a2f2da56144fe9850d75032ef54bc09e2d23\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4928",
+      "x-ratelimit-reset": "1798442532",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "72"
+    },
+    "body": {
+      "name": "e4/gated",
+      "commit": {
+        "sha": "f8fd826d4615edfc580009f2aaf9ddc55f514ee2",
+        "node_id": "C_kwDOVleUfdoAKGY4ZmQ4MjZkNDYxNWVkZmM1ODAwMDlmMmFhZjlkZGM1NWY1MTRlZTI",
+        "commit": {
+          "author": {
+            "name": "rozed-bot",
+            "email": "353226052+rozed-bot@users.noreply.github.com",
+            "date": "2026-11-08T08:40:03Z"
+          },
+          "committer": {
+            "name": "rozed-bot",
+            "email": "353226052+rozed-bot@users.noreply.github.com",
+            "date": "2026-11-08T08:40:03Z"
+          },
+          "message": "test(e4): change line 3 of e4/conflict.txt, which e4/conflict changes too",
+          "tree": {
+            "sha": "9743bf7be26daf020d5456266f62593f819fdaae",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/git/trees/9743bf7be26daf020d5456266f62593f819fdaae"
+          },
+          "url": "https://api.github.com/repos/rozed-dev/e2e/git/commits/f8fd826d4615edfc580009f2aaf9ddc55f514ee2",
+          "comment_count": 0,
+          "verification": {
+            "verified": false,
+            "reason": "unsigned",
+            "signature": null,
+            "payload": null,
+            "verified_at": null
+          }
+        },
+        "url": "https://api.github.com/repos/rozed-dev/e2e/commits/f8fd826d4615edfc580009f2aaf9ddc55f514ee2",
+        "html_url": "https://github.com/rozed-dev/e2e/commit/f8fd826d4615edfc580009f2aaf9ddc55f514ee2",
+        "comments_url": "https://api.github.com/repos/rozed-dev/e2e/commits/f8fd826d4615edfc580009f2aaf9ddc55f514ee2/comments",
+        "author": {
+          "login": "rozed-bot",
+          "id": 353226052,
+          "node_id": "U_kgDOFQ3NRA",
+          "avatar_url": "https://avatars.githubusercontent.com/u/353226052?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/rozed-bot",
+          "html_url": "https://github.com/rozed-bot",
+          "followers_url": "https://api.github.com/users/rozed-bot/followers",
+          "following_url": "https://api.github.com/users/rozed-bot/following{/other_user}",
+          "gists_url": "https://api.github.com/users/rozed-bot/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/rozed-bot/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/rozed-bot/subscriptions",
+          "organizations_url": "https://api.github.com/users/rozed-bot/orgs",
+          "repos_url": "https://api.github.com/users/rozed-bot/repos",
+          "events_url": "https://api.github.com/users/rozed-bot/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/rozed-bot/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "committer": {
+          "login": "rozed-bot",
+          "id": 353226052,
+          "node_id": "U_kgDOFQ3NRA",
+          "avatar_url": "https://avatars.githubusercontent.com/u/353226052?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/rozed-bot",
+          "html_url": "https://github.com/rozed-bot",
+          "followers_url": "https://api.github.com/users/rozed-bot/followers",
+          "following_url": "https://api.github.com/users/rozed-bot/following{/other_user}",
+          "gists_url": "https://api.github.com/users/rozed-bot/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/rozed-bot/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/rozed-bot/subscriptions",
+          "organizations_url": "https://api.github.com/users/rozed-bot/orgs",
+          "repos_url": "https://api.github.com/users/rozed-bot/repos",
+          "events_url": "https://api.github.com/users/rozed-bot/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/rozed-bot/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "parents": [
+          {
+            "sha": "d42cd29a32dde58bbadfbf66e624d1356a99b039",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/commits/d42cd29a32dde58bbadfbf66e624d1356a99b039",
+            "html_url": "https://github.com/rozed-dev/e2e/commit/d42cd29a32dde58bbadfbf66e624d1356a99b039"
+          }
+        ]
+      },
+      "_links": {
+        "self": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/gated",
+        "html": "https://github.com/rozed-dev/e2e/tree/e4/gated"
+      },
+      "protected": true,
+      "protection": {
+        "enabled": false,
+        "required_status_checks": {
+          "enforcement_level": "off",
+          "contexts": [],
+          "checks": []
+        }
+      },
+      "protection_url": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/gated/protection"
+    }
+  }
+}

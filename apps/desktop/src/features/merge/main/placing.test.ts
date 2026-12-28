@@ -8,14 +8,15 @@ import {
   type GithubClient,
   type MergeFacts,
   noBranchRules,
+  type OpenPullRequestList,
   PullRef,
   type ReadKind,
   STACK_LAYERS,
 } from '@lo/github';
 import { findStacks } from '@lo/stacks';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import type { Forest } from '../../stacks/service.ts';
+import type { CommitsKnown, Forest, LayerAt } from '../../stacks/service.ts';
 import { Placing, type PlacingPoller } from './placing.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 import { forestOf, LISTED_AT, opened } from './test/forest.ts';
@@ -23,6 +24,8 @@ import { placementOf } from './together.ts';
 
 const PULL = new PullRef('rozed-dev', 'e2e', 138);
 const BRANCH = 'merge/5/base';
+/** A push's head. */
+const PUSHED = 'f'.repeat(40);
 
 /** #137 and #138, GitHub stack #90 on main, as Lo's list has them. */
 function stacked(): Forest {
@@ -67,17 +70,36 @@ const STACK = {
   })),
 };
 
+/** The open pull requests listed once more: only that the list is another one matters here. */
+function listedAnew(): OpenPullRequestList {
+  return {
+    around: [138],
+    partial: false,
+    pullRequests: [],
+    truncated: false,
+    leftOut: [],
+    commits: { reading: [], unread: [] },
+    defaultBranch: 'main',
+    merged: [],
+    lookups: [],
+    mergedTruncated: false,
+  };
+}
+
 interface Setup {
   forest: Forest | undefined;
   /** What GitHub's Stacks API answers, or how reading it fails. */
   stacks?: unknown[] | GithubError;
   /** The merged pull requests from a branch looked up by itself. */
   mergedFrom?: { number: number; headRefName: string; isCrossRepository: boolean }[];
+  /** How long it waits for the list again: 1 ms. */
+  listWait?: number;
 }
 
 function setup(options: Setup) {
   const clock = { now: LISTED_AT };
   let { forest, stacks } = options;
+  let list: OpenPullRequestList | undefined;
   let layers: unknown;
   /** What GitHub was asked. */
   const asked: string[] = [];
@@ -115,7 +137,7 @@ function setup(options: Setup) {
     listAgain: () => {
       asked.push('list again');
     },
-    openPullRequests: () => undefined,
+    openPullRequests: () => list && { value: list, fetchedAt: clock.now },
     readMergeFactsAgain: () => undefined,
     cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
       if (kind.name !== STACK_LAYERS.name || layers === undefined) return undefined;
@@ -130,7 +152,7 @@ function setup(options: Setup) {
     changed: (pull, login) => said.push(`${pull.number} as ${login}`),
     log: () => undefined,
     now: () => clock.now,
-    listWait: 1,
+    listWait: options.listWait ?? 1,
   });
   return {
     placing,
@@ -143,6 +165,9 @@ function setup(options: Setup) {
     set: {
       forest: (next: Forest | undefined) => {
         forest = next;
+      },
+      list: (next: OpenPullRequestList) => {
+        list = next;
       },
       stacks: (next: unknown[] | GithubError) => {
         stacks = next;
@@ -178,16 +203,17 @@ test('says nothing until it’s worked out, then says so once, and keeps it whil
   expect(run.asked).toEqual(['stacks']);
 });
 
-test('works it out again when the stacks, its stack’s layers or its base branch change, showing the last one meanwhile', async () => {
+test('works it out again when the stacks, its stack’s layers or its base branch change, showing the last one meanwhile where GitHub still puts it there', async () => {
   const run = setup({ forest: stacked(), stacks: [STACK] });
   await run.place(IN_STACK);
-  const changes: [string, () => MergeFacts][] = [
+  const changes: [string, () => MergeFacts, 'stack' | undefined][] = [
     [
       'the stacks',
       () => {
         run.set.forest(stacked());
         return IN_STACK;
       },
+      'stack',
     ],
     [
       'its layers',
@@ -195,6 +221,7 @@ test('works it out again when the stacks, its stack’s layers or its base branc
         run.set.layers({ layers: [] });
         return IN_STACK;
       },
+      'stack',
     ],
     [
       'its place in the merge facts',
@@ -203,16 +230,17 @@ test('works it out again when the stacks, its stack’s layers or its base branc
         run.set.forest(alone);
         return factsOf();
       },
+      undefined,
     ],
   ];
-  for (const [what, change] of changes) {
+  for (const [what, change, shown] of changes) {
     const facts = change();
     run.said.length = 0;
     const meanwhile = run.placing.known(run.poller, PULL, facts)?.taking.kind;
     await run.placing.of(run.poller, PULL, facts);
     expect({ what, meanwhile, said: run.said }).toEqual({
       what,
-      meanwhile: 'stack',
+      meanwhile: shown,
       said: ['138 as rozed-bot'],
     });
   }
@@ -262,12 +290,45 @@ test('asks again a while after GitHub wouldn’t say', async () => {
   expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
 });
 
-test('before the open pull requests are listed there’s nothing to say, and nothing to ask', async () => {
+test('before the open pull requests are listed there’s nothing to ask, and it’s said once that takes too long', async () => {
   const run = setup({ forest: undefined });
-  expect(await run.place(factsOf())).toEqual({ kind: 'refused', why: '', again: true });
+  const unread = {
+    kind: 'refused',
+    why: 'Couldn’t check what it’s stacked on.',
+    again: false,
+  };
+  // Lo is still reading them.
+  expect(run.placing.known(run.poller, PULL, factsOf())).toBeUndefined();
+  expect(await run.place(factsOf())).toEqual(unread);
+  // Nor while only another tab's stack in the repository was read.
+  run.set.forest({ ...forestOf('main'), covers: () => false });
+  expect(await run.place(factsOf())).toEqual(unread);
   expect(run.asked).toEqual([]);
   run.set.forest(forestOf('main'));
   expect(await run.place(factsOf())).toEqual({ kind: 'alone' });
+});
+
+test('lists again when the list has it elsewhere, and goes by no list asked for before that', async () => {
+  vi.useFakeTimers();
+  try {
+    const run = setup({ forest: forestOf(BRANCH), listWait: 60_000 });
+    run.clock.now += 10_000;
+    let placed: unknown;
+    const placing = run.place(factsOf()).then((place) => {
+      placed = place;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.asked).toEqual(['list again']);
+    run.set.forest({ ...forestOf('main'), listedAt: run.clock.now - 1 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(placed).toBeUndefined();
+    run.set.forest({ ...forestOf('main'), listedAt: run.clock.now });
+    await vi.advanceTimersByTimeAsync(250);
+    await placing;
+    expect(placed).toEqual({ kind: 'alone' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('looks its own base up by itself while the repository’s lookups of merged pull requests go on', async () => {
@@ -313,4 +374,81 @@ test('a chain’s bottom layer that moves onto the root first is decided by the 
   if (typeof onto !== 'function') throw new Error(onto.why);
   expect(onto(facts).pullRequest.base).toBe('main');
   expect(run.asked).toContain('rules of main');
+});
+
+test('knows whose commits it takes as the list does, holding nothing else up, and doesn’t once GitHub takes too long', async () => {
+  vi.useFakeTimers();
+  try {
+    let known: CommitsKnown = 'reading';
+    let listed = HEAD;
+    const at = ({ head }: LayerAt) => (head === listed ? known : 'reading');
+    const run = setup({ forest: { ...forestOf('main'), commits: at } });
+    let facts = factsOf();
+    // Where it sits is said at once.
+    const place = await run.placing.of(run.poller, PULL, facts);
+    expect(place).toMatchObject({ taking: { kind: 'alone' }, commits: 'reading' });
+    const commits = () => run.placing.known(run.poller, PULL, facts)?.commits;
+    known = 'read';
+    expect(commits()).toBe('read');
+
+    // From a push it's asked about again, until it's listed there. That takes too long, which is said
+    // once.
+    facts = factsOf({ head: PUSHED });
+    expect(commits()).toBe('reading');
+    run.said.length = 0;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect([commits(), run.said]).toEqual(['reading', []]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([commits(), run.said]).toEqual(['unread', ['138 as rozed-bot']]);
+    // Once GitHub gave no answer it isn't known, whatever is asked again, until it has said.
+    listed = PUSHED;
+    known = 'unread';
+    expect(commits()).toBe('unread');
+    known = 'reading';
+    expect(commits()).toBe('unread');
+    known = 'read';
+    expect(commits()).toBe('read');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run.said).toHaveLength(1);
+    // Nothing of where it sits was asked again for any of it.
+    expect(run.asked).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('knows whose commits it takes only among the open pull requests it was placed by', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  run.set.list(listedAnew());
+  const known = () => run.placing.known(run.poller, PULL, IN_STACK);
+  await run.place(IN_STACK);
+  expect(known()?.commits).toBe('read');
+  // Among those listed since, it may sit elsewhere, for which GitHub's Stacks API is asked.
+  const answer = run.hold();
+  run.set.list(listedAnew());
+  run.set.forest(stacked());
+  expect(known()).toMatchObject({ taking: { kind: 'stack' }, commits: 'reading' });
+  answer();
+  await vi.waitFor(() => expect(known()?.commits).toBe('read'));
+});
+
+test('a push to a layer below it has the open pull requests listed again', async () => {
+  let listed = 'e'.repeat(40);
+  const commits: Forest['commits'] = (_pull, below = []) =>
+    below.every(({ head }) => head === listed) ? 'read' : 'reading';
+  const run = setup({ forest: { ...stacked(), commits }, stacks: [STACK] });
+  const known = () => run.placing.known(run.poller, PULL, IN_STACK)?.commits;
+  await run.place(IN_STACK);
+  expect([known(), run.asked]).toEqual(['read', ['stacks']]);
+  // Its stack's layers are read again after it, and GitHub's Stacks API has it.
+  const [bottom, ...above] = STACK.pull_requests;
+  if (!bottom) throw new Error('a stack has layers');
+  const pushed = { ...bottom, head: { ...bottom.head, sha: PUSHED } };
+  run.set.stacks([{ ...STACK, pull_requests: [pushed, ...above] }]);
+  run.set.layers({ layers: [] });
+  await run.place(IN_STACK);
+  expect([known(), run.asked]).toEqual(['reading', ['stacks', 'stacks', 'list again']]);
+  // Listed since at that head.
+  listed = PUSHED;
+  expect(known()).toBe('read');
 });
