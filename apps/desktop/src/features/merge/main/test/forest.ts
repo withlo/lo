@@ -37,10 +37,12 @@ export function forestOf(base: string, more: PullRequest[] = []): Forest {
   return {
     stacks: { ...findStacks(pulls, trunks), gaps: [] },
     trunks,
+    defaultBranch: 'main',
     listedAt: LISTED_AT,
     listEvery: 120_000,
     whole: true,
     covers: () => true,
+    commits: () => 'read',
     conversion: () => ({ kind: 'notOffered', reasons: [], words: [] }),
   };
 }

@@ -187,7 +187,10 @@ export interface MergingOptions {
   /** Remembers `method` as the one last used in `repo`. */
   readonly remember: (repo: RepoRef, method: Method) => void;
   /** `repo`'s stacks as `login`'s poller lists them, once they're known. */
-  readonly forest: (repo: RepoRef, login: string) => Pick<Forest, 'trunks'> | undefined;
+  readonly forest: (
+    repo: RepoRef,
+    login: string,
+  ) => Pick<Forest, 'trunks' | 'defaultBranch'> | undefined;
   /** Where each pull request sits, and what its merge takes with it, as its status has it. */
   readonly placing: Pick<Placing, 'of' | 'again'>;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
@@ -1568,9 +1571,10 @@ export class Merging {
   }
 
   /** The branch `plan`'s merge goes into, as its write checks it, right before it's sent. */
-  #into(plan: Pick<SentPlan, 'login' | 'base'>, { repo }: PullRef): Into {
-    const trunks = this.#options.forest(repo, plan.login)?.trunks;
-    return { branch: plan.base, trunk: trunks?.includes(plan.base) ?? false };
+  #into({ login, base }: Pick<SentPlan, 'login' | 'base'>, { repo }: PullRef): Into {
+    const { trunks = [], defaultBranch } = this.#options.forest(repo, login) ?? {};
+    const long = trunks.includes(base) ? 'protected' : 'other';
+    return { branch: base, known: base === defaultBranch ? 'default' : long };
   }
 
   /** Sends `kept`'s merge, in its pull request's turn, through the app's jobs. */

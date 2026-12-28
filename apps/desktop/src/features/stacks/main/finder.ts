@@ -38,6 +38,7 @@ import {
   stacksOf,
   trunksAmong,
   trunksOf,
+  type Layer,
   type LayerStart,
   type PullRequest,
   type StackRecord,
@@ -47,7 +48,7 @@ import {
 
 import type { PullState } from '../../tab/contract.ts';
 import type { Offer, StackState, StackView } from '../contract.ts';
-import type { Forest as SharedForest } from '../service.ts';
+import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
@@ -382,10 +383,12 @@ export class StackFinder {
     return {
       stacks,
       trunks,
+      defaultBranch: list.defaultBranch,
       listedAt: listed.fetchedAt,
       listEvery: poller.listSchedule().every,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
+      commits: (number) => commitsKnown(stacks, list, number),
       conversion(number, facts) {
         const conversion = planConversion(stacks, number, facts);
         if (conversion.kind === 'plan') {
@@ -1065,6 +1068,21 @@ function onLanded({ stacks, prs }: Forest, number: number): boolean {
   return (
     layer.rule === 'baseBranch' && prs.find((pr) => pr.number === below)?.headRef !== layer.baseRef
   );
+}
+
+/** {@link SharedForest.commits} of `list`, whose stacks are `stacks`. */
+function commitsKnown(stacks: Stacks, list: OpenPullRequestList, number: number): CommitsKnown {
+  if (!isAround(list, number)) return 'reading';
+  const taken = new Set<number>();
+  for (let at: number | undefined = number; at !== undefined && !taken.has(at);) {
+    taken.add(at);
+    const parent: Layer['parent'] | undefined = layerOf(stacks, at)?.parent;
+    at = parent?.kind === 'pr' ? parent.number : undefined;
+  }
+  const { reading, unread } = list.commits;
+  // What GitHub gave no answer of stays unknown, whatever of the rest is still to come.
+  if (unread.some((each) => taken.has(each))) return 'unread';
+  return reading.some((each) => taken.has(each)) ? 'reading' : 'read';
 }
 
 /** Whether `read` has pull request `number`. */

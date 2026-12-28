@@ -41,6 +41,7 @@ import {
   type AsyncMerge,
   type AutoMergeRequest,
   type Bypass,
+  type Into,
   type MergeRefusal,
   type MergeRequest,
   type Submitted,
@@ -108,9 +109,16 @@ function jsonOf(body: Uint8Array): unknown {
   }
 }
 
-/** What each request was: a GraphQL operation's name, or a REST method and path within e2e. */
+/** Reads of whose branch a merge goes into, which go with its other checks. */
+const WHOSE_BRANCH = /\/e2e\/(?:pulls\?head=|branches\/)/;
+
+/**
+ * What each request was: a GraphQL operation's name, or a REST method and path within e2e. The reads
+ * of whose branch a merge goes into are left out, as a test of their own holds them.
+ */
 function requests(fetch: ReplayFetch): string[] {
-  return fetch.seen.map((seen) => {
+  const others = fetch.seen.filter(({ url }) => !WHOSE_BRANCH.test(url));
+  return others.map((seen) => {
     const body = jsonOf(seen.body);
     if (isRecord(body) && typeof body['operationName'] === 'string') return body['operationName'];
     const path = seen.url
@@ -643,8 +651,10 @@ function documentedGraphql(operation: string, variables: Json, data: Json): Inte
   };
 }
 
+/** Replays `interactions`, and what GitHub says of whose branches {@link BASE} and the others are. */
 function replaying(interactions: Interaction[]): { client: GithubClient; fetch: ReplayFetch } {
-  const fetch = replayFetch(new Replay('made', interactions));
+  const whose = lookups().filter(({ request }) => WHOSE_BRANCH.test(request.url));
+  const fetch = replayFetch(new Replay('made', [...interactions, ...whose]));
   return { client: new GithubClient({ fetch, token: new Token('gho_FAKE') }), fetch };
 }
 
@@ -665,7 +675,7 @@ function lookupRequest(number: number): string {
   return `GET /stacks?pull_request=${number}`;
 }
 
-/** What a merge into a trunk asks before it's sent: the stack holding it, and its base branch. */
+/** What a merge asks before it's sent: the stack holding it, and its base branch. */
 function checkedFirst(number: number): string[] {
   return [lookupRequest(number), `GET /pulls/${number}`];
 }
@@ -1100,29 +1110,47 @@ test('a merge or auto merge goes only into the branch it was confirmed for', asy
   ).toEqual({ refusal: 'baseChangedMidway' });
 });
 
-/** The open pull requests from `feat/base`, as a merge into it asks for them. */
-function fromBase(pulls: Json): Interaction {
-  const path = '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100';
-  return rest('GET', path, undefined, 200, pulls);
-}
-
-test('a merge off a trunk isnt sent into a branch another pull request is open from', async () => {
+test('a merge isnt sent into a branch another pull request is open from, unless its the default or still protected', async () => {
   const pull = new PullRef('rozed-dev', 'e2e', 47);
   const base = 'feat/base';
-  const request = requested(directMerge(head(47), { branch: base, trunk: false }, 'SQUASH'));
-  const before = [stackLookup(47, []), pullRead(47, base)];
   const below = asRecord(pullRead(46).response.body);
   const opened = { ...below, state: 'open', head: { ...asRecord(below['head']), ref: base } };
-  const { client, fetch } = replaying([...before, fromBase([opened])]);
-  expect(refusal(await attempt(mergeAsync(client, pull, request)))).toEqual({
-    refusal: 'onAnother',
-    pr: 46,
-  });
-  expect(requests(fetch).filter((sent) => sent.startsWith('PUT'))).toEqual([]);
-  // None is: it goes.
-  const free = replaying([...before, fromBase([]), takenMerge(47)]);
-  const sent = await attempt(mergeAsync(free.client, pull, request));
-  expect(submittedOf(sent).kind).toBe('accepted');
+  /** What a merge into `base` asks and comes to, as Lo last had that branch, and as it is now. */
+  const merging = async (
+    known: Into['known'],
+    { from = [opened], covered = false, defaultBranch = 'main' } = {},
+  ) => {
+    const now = asRecord(pullRead(47, base).response.body);
+    const onto = asRecord(now['base']);
+    const repo = { ...asRecord(onto['repo']), default_branch: defaultBranch };
+    const { client, fetch } = replaying([
+      stackLookup(47, []),
+      rest('GET', '/pulls/47', undefined, 200, { ...now, base: { ...onto, repo } }),
+      rest(
+        'GET',
+        '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100',
+        undefined,
+        200,
+        from,
+      ),
+      rest('GET', '/branches/feat/base', undefined, 200, { name: base, protected: covered }),
+      takenMerge(47),
+    ]);
+    const request = requested(directMerge(head(47), { branch: base, known }, 'SQUASH'));
+    const sent = await attempt(mergeAsync(client, pull, request));
+    const asked = fetch.seen.filter(({ url }) => WHOSE_BRANCH.test(url)).length;
+    return { came: sent.ok && !isRefusal(sent.value) ? 'went' : refusal(sent), asked };
+  };
+  const onAnother = { refusal: 'onAnother', pr: 46 };
+  expect(await merging('other')).toEqual({ came: onAnother, asked: 1 });
+  expect(await merging('other', { from: [] })).toEqual({ came: 'went', asked: 1 });
+  // A release open from a `develop` that takes every feature holds none of them back, but one its
+  // rules cover no more may be anyone's branch.
+  expect(await merging('protected', { covered: true })).toEqual({ came: 'went', asked: 2 });
+  expect(await merging('protected')).toEqual({ came: onAnother, asked: 2 });
+  // The default branch is known to be no pull request's, unless it's another by now.
+  expect(await merging('default', { defaultBranch: base })).toEqual({ came: 'went', asked: 0 });
+  expect(await merging('default')).toEqual({ came: onAnother, asked: 1 });
 });
 
 /**

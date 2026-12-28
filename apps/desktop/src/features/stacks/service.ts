@@ -8,6 +8,9 @@ import type { Facts, Plan, Reason, Stacks } from '@lo/stacks';
 
 import { defineService } from '../../main/services.ts';
 
+/** Whether who else holds a pull request's commits is known ({@link Forest.commits}). */
+export type CommitsKnown = 'read' | 'reading' | 'unread';
+
 /** The stacks of a repository's tabs, as an account's poller lists the open pull requests around them. */
 export interface Forest {
   /**
@@ -21,6 +24,8 @@ export interface Forest {
    * long-lived branch, never on a merged pull request's.
    */
   readonly trunks: readonly string[];
+  /** The repository's default branch, one of its trunks: nothing for an empty repository. */
+  readonly defaultBranch: string | undefined;
   /**
    * When GitHub last confirmed the list of open pull requests the stacks were found among, in
    * milliseconds since the Unix epoch, as GitHub gave it, before the rulesets and merged pull
@@ -39,6 +44,12 @@ export interface Forest {
    * whose tab just opened, and never for one no tab of the account shows a stack with.
    */
   covers(number: number): boolean;
+  /**
+   * Whether Lo knows every open pull request that shares commits with pull request `number`, or with
+   * a layer below it, which its merge takes too: `read`, `reading` while GitHub is still being
+   * asked, or `unread` once it gave no full answer, so there may be one that isn't in the stack.
+   */
+  commits(number: number): CommitsKnown;
   /**
    * What `@lo/stacks`' `planConversion` says of making the chain through layer `number` a GitHub
    * stack, given `facts`, which only GitHub knows: its plan, or every reason there's none.

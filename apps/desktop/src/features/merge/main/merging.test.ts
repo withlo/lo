@@ -1228,7 +1228,7 @@ describe('auto-merge', () => {
       [
         'on',
         'PR_138',
-        { expectedHead: HEAD, into: { branch: 'main', trunk: true }, method: 'SQUASH' },
+        { expectedHead: HEAD, into: { branch: 'main', known: 'default' }, method: 'SQUASH' },
       ],
     ]);
     expect(await run.ended('autoMergeOn')).toMatchObject({ key: plan.key, number: 138 });

@@ -9,6 +9,8 @@
     "GET https://avatars.githubusercontent.com/rozed-bot?s=40": "2026-11-30T07:17:21Z",
     "StackRecord": "2026-11-30T10:21:17Z",
     "StackRecordBelow": "2026-11-30T10:21:18Z",
-    "StackRecordAbove": "2026-11-30T10:21:19Z"
+    "StackRecordAbove": "2026-11-30T10:21:19Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Amerge%2F7%2Foverride&state=open&per_page=100": "2026-12-28T06:32:49Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/branches/merge/7/override": "2026-12-28T06:32:53Z"
   }
 }

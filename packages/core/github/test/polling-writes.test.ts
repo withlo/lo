@@ -381,13 +381,12 @@ test('a read that waits for its place as writes end is none the later for them',
   expect(ran).toEqual([0, 22, 23]);
 });
 
+/** What the merges here go into. */
+const INTO = { branch: 'main', known: 'default' } as const;
+
 /** Each write that merges, or changes what a merge does, asked for on #1. */
 const MERGES: Record<string, (t: Polling) => Promise<unknown>> = {
-  merge: (t) =>
-    t.poller.mergeAsync(
-      pr(1),
-      mergeOf(directMerge('a'.repeat(40), { branch: 'main', trunk: true }, 'SQUASH')),
-    ),
+  merge: (t) => t.poller.mergeAsync(pr(1), mergeOf(directMerge('a'.repeat(40), INTO, 'SQUASH'))),
   enqueue: (t) => t.poller.enqueue(pr(1), 'PR_1', 'a'.repeat(40), false),
   dequeue: (t) => t.poller.dequeue(pr(1), 'PR_1', 'main', []),
   jump: (t) => t.poller.jump(pr(1), 'PR_1', 'a'.repeat(40)),
@@ -845,7 +844,7 @@ test('while github asks lo to hold off comments and merges are refused', async (
   expect(await t.poller.addConversationComment(pr(1), 'PR_1', 'hi')).toEqual(paused);
   expect(await t.poller.resolveThread(pr(1), 'PRRT_1', true)).toEqual(paused);
   expect(await t.poller.enqueue(pr(1), 'PR_1', FULL_SHA, false)).toEqual(paused);
-  const merge = mergeOf(directMerge(FULL_SHA, { branch: 'main', trunk: true }, 'SQUASH'));
+  const merge = mergeOf(directMerge(FULL_SHA, INTO, 'SQUASH'));
   expect(await t.poller.mergeAsync(pr(1), merge)).toEqual(paused);
   expect(await t.poller.disableAutoMerge(pr(1), 'PR_1')).toEqual(paused);
   expect(t.requests()).toEqual(log([0, 'POST /issues/1/comments']));
@@ -880,8 +879,7 @@ test('auto merge is off in the merge facts as github answers turning it off', as
   // Given up on before its turn, neither turning it off nor on goes.
   const going = vi.fn<() => void>();
   const given = { signal: AbortSignal.abort(new Error('Lo is quitting.')), going };
-  const into = { branch: 'main', trunk: true };
-  const turnOn = { expectedHead: FULL_SHA, into, method: 'SQUASH' as const };
+  const turnOn = { expectedHead: FULL_SHA, into: INTO, method: 'SQUASH' as const };
   await expect(t.poller.disableAutoMerge(pr(1), id, given)).rejects.toThrow('quitting');
   await expect(t.poller.enableAutoMerge(pr(1), id, turnOn, given)).rejects.toThrow('quitting');
   expect(going).not.toHaveBeenCalled();

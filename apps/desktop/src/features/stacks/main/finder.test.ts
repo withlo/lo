@@ -958,6 +958,27 @@ describe("a repository's stacks, for the features that merge", () => {
     });
   });
 
+  it('say whether everyone who shares a layer’s commits, or those of one below it, is known', async () => {
+    const found = await recorded('stacks_e2e', E2E);
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    finder.follow([tab(4)]);
+    await settle();
+    // #2 is below #3, that below #4, and #5 and #6 are on #4 and #2.
+    const known = (reading: number[], unread: number[], around = [2, 3, 4, 5, 6]) => {
+      const list = { ...found.list, around, leftOut: [1], commits: { reading, unread } };
+      poller.set(E2E, { list, rules: found.rules });
+      const forest = finder.forest(E2E, LOGIN);
+      return [2, 3, 4].map((number) => forest?.commits(number));
+    };
+    expect(known([], [])).toEqual(['read', 'read', 'read']);
+    expect(known([5, 6], [])).toEqual(['read', 'read', 'read']);
+    expect(known([3], [])).toEqual(['read', 'reading', 'reading']);
+    expect(known([4], [2])).toEqual(['unread', 'unread', 'unread']);
+    // Nothing is known of one whose tab just opened.
+    expect(known([], [], [4])).toEqual(['reading', 'reading', 'read']);
+  });
+
   it("say what converting a layer's chain to a GitHub stack would do, or why it can't, in words", async () => {
     const found = await recorded('stacks_e2e', E2E);
     const poller = new FakePoller();
