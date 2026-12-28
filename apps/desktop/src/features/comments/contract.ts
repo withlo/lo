@@ -133,7 +133,11 @@ export const threadComment = z.strictObject({
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
-/** A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. */
+/**
+ * A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. One on
+ * a removed line, whose base branch changed as Lo sent it (`baseMoved`), may be on another line than
+ * it was written on.
+ */
 export const reviewThread = z.strictObject({
   id: nodeId,
   path: z.string().min(1).max(4096),
@@ -152,6 +156,7 @@ export const reviewThread = z.strictObject({
   viewerCanReply: z.boolean(),
   viewerCanResolve: z.boolean(),
   viewerCanUnresolve: z.boolean(),
+  baseMoved: z.boolean().optional(),
 });
 export type ThreadRow = z.output<typeof reviewThread>;
 

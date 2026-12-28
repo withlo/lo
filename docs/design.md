@@ -1282,7 +1282,8 @@ trust.
   says which diff each of those lines was chosen in, so a draft first saved after the diff came to
   start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
   it was written on, as it does with one on a whole file that joins your pending review, is labeled
-  with that revision: "On r5".
+  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
+  "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

@@ -51,6 +51,9 @@ import { held } from './threads.ts';
 /** The tag on a thread holding a draft in a box that's closed, in a popover's head. */
 const DRAFT = 'Draft';
 
+/** The tag on one on a removed line whose base branch changed as it was sent. */
+const ELSEWHERE = 'May be on another line';
+
 /** Whether two logins name one account: GitHub's ignore case. */
 function same(a: string | null | undefined, b: string | null | undefined): boolean {
   return a !== null && a !== undefined && a.toLowerCase() === b?.toLowerCase();
@@ -411,6 +414,7 @@ export function ThreadCard({
       outdated={row.outdated}
       tags={[
         ...(newer === undefined ? [] : [{ label: `On ${newer}`, tone: 'warning' as const }]),
+        ...(row.baseMoved ? [{ label: ELSEWHERE, tone: 'warning' as const }] : []),
         ...(hasDraft ? [{ label: DRAFT }] : []),
       ]}
       excerpt={excerpt === '' ? undefined : excerpt}
