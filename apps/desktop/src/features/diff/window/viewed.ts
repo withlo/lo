@@ -36,12 +36,17 @@ export function nextUnviewed(
   return undefined;
 }
 
+/** The file `target` is in, by id. */
+function fileOf(target: LineTarget | HeaderTarget): string {
+  return target.kind === 'header' ? target.file : target.at.file;
+}
+
 /**
  * Whether `e` can mark or clear the file at `target` in the diff drawn as `drawn`, or why not: the
  * reason its dimmed viewed control, and its menu row, say.
  */
 export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): true | string {
-  const id = drawn.fileAt(target);
+  const id = fileOf(target);
   const entry = drawn.loader.snapshot().ready?.entries.find((each) => each.id === id);
   if (!entry) return 'Reading changed files…';
   const { path, previous } = entry.versions;
@@ -50,7 +55,7 @@ export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): 
 
 /** Whether the file at `target` in the diff drawn as `drawn` shows as viewed, so `e` unmarks it. */
 export function viewedAt(drawn: Drawn, target: LineTarget | HeaderTarget): boolean {
-  const id = drawn.fileAt(target);
+  const id = fileOf(target);
   const entry = drawn.loader.snapshot().ready?.entries.find((each) => each.id === id);
   if (!entry) return false;
   const { path, previous } = entry.versions;
@@ -62,7 +67,7 @@ export function viewedAt(drawn: Drawn, target: LineTarget | HeaderTarget): boole
  * with a count, `3e` or `1e`, which only marks.
  */
 export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, count?: number): void {
-  const id = drawn.fileAt(target);
+  const id = fileOf(target);
   const entries = new Map(
     (drawn.loader.snapshot().ready?.entries ?? []).map((entry) => [entry.id, entry]),
   );

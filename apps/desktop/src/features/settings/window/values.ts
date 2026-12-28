@@ -6,7 +6,7 @@ import { useStore } from 'zustand';
 import { IpcError } from '../../../ipc/contract.ts';
 import { client } from '../../../window/ipc.ts';
 import { contract, settingValue, type Setting } from '../contract.ts';
-import { settingsStore } from './store.ts';
+import { settingsStore, showSettings } from './store.ts';
 
 /** The value of `setting` in what main last said, or its default. */
 export function valueIn<T>(setting: Setting<T>, values: Record<string, unknown> | undefined): T {
@@ -45,8 +45,24 @@ function causeOf(error: unknown): Refusal['cause'] {
   return 'other';
 }
 
-/** Changes a setting, and says why when it can't be: `undefined` once it's written. */
+/**
+ * Changes a setting, and says why when it can't be: `undefined` once it's written. Either way the
+ * window has the settings as main's answer left them when this resolves.
+ */
 export async function setValue<T>(setting: Setting<T>, value: T): Promise<Refusal | undefined> {
+  const refusal = await write(setting, value);
+  // What main said of the change on its way can come after its answer, so the settings are asked
+  // for: a view that goes back to them now would show what was there before it.
+  try {
+    showSettings(await client(contract).read());
+  } catch (error) {
+    console.error("Lo couldn't read the settings:", error);
+  }
+  return refusal;
+}
+
+/** Asks main to change a setting: why it didn't, or `undefined` once it's written. */
+async function write<T>(setting: Setting<T>, value: T): Promise<Refusal | undefined> {
   try {
     await client(contract).set({
       key: setting.key,
