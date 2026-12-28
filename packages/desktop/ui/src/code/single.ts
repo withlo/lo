@@ -8,11 +8,12 @@
 // The words in a card are the page's to select, but a press on them gives focus to the editor that
 // draws the card, and that editor puts the page's selection at its own cursor each time it updates:
 // as focus comes, and as its selection ends. So what's selected from a press there is put back,
-// until the reader's next press or key.
+// until the reader's next press or key, but for one that copies it.
 
 import type { Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 
+import { isModifier } from '../commands/index.ts';
 import { endSelection } from './keys.ts';
 
 /** An end of the page's selection. */
@@ -84,12 +85,18 @@ function pressed({ target }: MouseEvent): void {
     if (!node || inText(node)) return;
     held = { from: { node, offset }, to: undefined };
     putBack(selection);
+    // The caret alone there ends the others' too, as a click in code does.
+    endOthers();
+    if (held.to) putBack(selection);
+    else selection.collapse(node, offset);
   };
   const frame = requestAnimationFrame(take);
   const timer = setTimeout(take);
 }
 
-function keyed(): void {
+/** A key lets go of what's held, but `⌘` on its own and `⌘C`, which takes it. */
+function keyed({ key, metaKey, ctrlKey }: KeyboardEvent): void {
+  if (isModifier(key) || ((metaKey || ctrlKey) && key.toLowerCase() === 'c')) return;
   held = undefined;
 }
 

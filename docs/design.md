@@ -690,9 +690,10 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   takes all its lines.
 - **Selecting and copying.** One selection shows at a time, in the code or the comment box used
   last, so it's clear what `⌘C` takes: it ends as you go to the diff's other side, another code
-  block or a comment box, or select text in a thread. Find, the command palette and menus leave it.
-  Only code is selected and copied, collapsed lines too, never what's between it, as a file's header
-  or a thread. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
+  block or a comment box, or press on text in a thread. Find, the command palette and menus leave
+  it. Only code is selected and copied, never what's between it, as a file's header or a thread.
+  Collapsed lines are code: a selection that reaches into them takes them all, and their row is
+  marked. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
   file's, the copy goes without them and the status bar says how many: "Copied without 20 lines that
   aren't loaded". `yy` does the same. With nothing selected, `⌘C` copies the cursor's line, or on a
   file's header its path.

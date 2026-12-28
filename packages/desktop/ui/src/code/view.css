@@ -533,15 +533,17 @@
 }
 /*
  * Between them, on the range's side, a fold and empty space take the same ground, over all of their
- * own (a gap's hatch, a fold's hover), so the range reads as one block (`ranges.ts` marks them).
+ * own (a gap's hatch, a fold's hover), so the range reads as one block (`ranges.ts` marks them). A
+ * fold in what's selected takes the picked one too, as its lines are copied and commented on.
  */
 .lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-lit {
   --lo-ground: var(--lo-selected);
 }
-.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-picked {
+.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed).is-picked,
+.lo-app .cm-editor .lo-collapsed.is-selected {
   --lo-ground: var(--lo-code-line-selected);
 }
-.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed):is(.is-lit, .is-picked) {
+.lo-app .cm-editor :is(.lo-spacer, .lo-collapsed):is(.is-lit, .is-picked, .is-selected) {
   box-shadow: inset 0 0 0 100vmax var(--lo-ground);
 }
 /*

@@ -163,6 +163,7 @@ import {
   handlingKey,
   idle,
   installVim,
+  linesTaken,
   onVim,
   onVimMode,
   ownChange,
@@ -204,6 +205,7 @@ import {
   rangeUnder,
   sameLit,
   sameRange,
+  selectedFolds,
   setLit,
   UNLIT,
 } from './ranges.ts';
@@ -4197,13 +4199,16 @@ class View implements DiffView {
     const shows = (line: number): boolean =>
       this.#placeAt(pane, line).line > 0 && !this.#foldOver(pane, line);
     for (const { from, to, empty } of selection.ranges) {
-      const first = doc.lineAt(from);
-      const end = doc.lineAt(to);
+      const taken = linesTaken(doc, { from, to });
       // The cursor alone: its line, which the editor copies, unless that isn't loaded.
-      if (empty && !this.#leftOut(pane, first.number)) continue;
-      // Up to a line's start, it's the line break before that's selected, and nothing of the line.
-      const whole = to === end.from && end.number > first.number;
-      const last = whole ? doc.line(end.number - 1) : end;
+      if (empty && !this.#leftOut(pane, taken.first)) continue;
+      const first = doc.line(taken.first);
+      const end = doc.line(taken.last);
+      // Up to a header isn't onto it.
+      const short = to === end.from && !empty && this.#placeAt(pane, end.number).line === 0;
+      const last = short ? doc.line(end.number - 1) : end;
+      // With its last line's break, where it goes on past that.
+      const whole = to > last.to;
       const { anchor: top, head: bottom } = this.#wholeFolds(pane, {
         anchor: first.number,
         head: last.number,
@@ -4216,7 +4221,7 @@ class View implements DiffView {
       if (!whole && shows(last.number)) lines.push(lines.pop()!.slice(0, to - last.from));
       if (shows(first.number)) lines[0] = lines[0]!.slice(from - first.from);
       if (whole) lines.push('');
-      texts.push(...lines);
+      texts.push(lines.join('\n'));
     }
     return { text: texts.length > 0 ? texts.join('\n') : undefined, without };
   }
@@ -4224,8 +4229,8 @@ class View implements DiffView {
   /** Says what `⌘C` in `pane` leaves out, where that's some. Returns whether it takes nothing. */
   #copies(pane: Pane, state: EditorState): boolean {
     const { text, without } = this.#copied(pane, state);
-    const none = text === undefined && without.lines > 0;
-    if (none || (text !== undefined && without.lines + without.files > 0)) {
+    const none = text === '' || (text === undefined && without.lines > 0);
+    if ((none || text !== undefined) && without.lines + without.files > 0) {
       this.#on.copied?.(without, none);
     }
     return none;
@@ -6174,6 +6179,8 @@ class View implements DiffView {
         copy: (_, view) => this.#copies(pane, view.state),
         cut: (_, view) => this.#copies(pane, view.state),
       }),
+      // The folds in it, which hide its paint, take its ground.
+      selectedFolds(),
       fileField,
       // A file's header, and the row under it, draw a band through the gutters.
       gutterReach(),

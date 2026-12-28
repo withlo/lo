@@ -77,8 +77,12 @@ function composerEvents() {
   };
 }
 
-/** A diff view of the file above, drawn, with its newer side's editor. */
-function open(): { shown: DiffView; editor: EditorView; content: HTMLElement } {
+function textOf(all: readonly string[]): string {
+  return `${all.join('\n')}\n`;
+}
+
+/** A diff view of the file above, or of `of`, drawn, with its newer side's editor. */
+function open(of = file): { shown: DiffView; editor: EditorView; content: HTMLElement } {
   parent = document.createElement('div');
   parent.className = 'lo-app';
   document.body.append(parent);
@@ -86,10 +90,11 @@ function open(): { shown: DiffView; editor: EditorView; content: HTMLElement } {
   finding = vi.fn<NonNullable<DiffEvents['find']>>();
   view = createDiffView(
     parent,
-    { files: [file], layout: 'split', vimKeys: [], nonce: 'n' },
+    { files: [of], layout: 'split', vimKeys: [], nonce: 'n' },
     { ...events(), jumped, find: finding },
   );
-  view.setDiff('a', diffText(undefined, `${lines.join('\n')}\n`));
+  const { old, new: now } = of.lines!;
+  view.setDiff('a', diffText(old.length > 0 ? textOf(old) : undefined, textOf(now)));
   return { shown: view, ...editorOf('After') };
 }
 
@@ -107,6 +112,18 @@ function press(element: Element, key: string): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
   element.dispatchEvent(event);
   return event;
+}
+
+/** What `⌘C` in `content` puts on a clipboard that stands in for the system's. */
+function copied(content: HTMLElement): string | undefined {
+  let text: string | undefined;
+  const clipboardData = {
+    clearData: () => void (text = undefined),
+    setData: (_: string, set: string) => void (text = set),
+  };
+  const event = new Event('copy', { bubbles: true, cancelable: true });
+  content.dispatchEvent(Object.assign(event, { clipboardData }));
+  return text;
 }
 
 /** What the registry is told of the keys in `shown`. */
@@ -145,6 +162,34 @@ describe('a code view with Vim keys off', () => {
     expect(keyState(shown).mode).toBe('normal');
     // With nothing selected, Esc is the window's.
     expect(press(content, 'Escape').defaultPrevented).toBe(false);
+  });
+
+  test('a selection up to a fold’s start leaves it, and one into it takes it whole, marked as it’s copied', async () => {
+    const changed = ['line 1, changed', ...lines.slice(1)];
+    const { shown, editor, content } = open({
+      ...file,
+      change: 'modified',
+      lines: { old: lines, new: changed },
+    });
+    content.focus();
+    const { doc } = editor.state;
+    /** Selects from new line 3 up to `to`: whether the fold is marked, what's copied, and to where. */
+    const taken = async (to: number) => {
+      editor.dispatch({ selection: { anchor: doc.toString().indexOf('line 3'), head: to } });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const { target } = keyState(shown);
+      return {
+        marked: content.querySelector('.lo-collapsed')!.classList.contains('is-selected'),
+        copied: copied(content),
+        last: target.kind === 'line' && 'to' in target.at ? target.at.to : undefined,
+      };
+    };
+    // It hides new lines 5 to 12.
+    const start = doc.toString().indexOf('line 5');
+    expect(await taken(start)).toEqual({ marked: false, copied: 'line 3\nline 4\n', last: 4 });
+    const whole = { marked: true, copied: changed.slice(2).join('\n'), last: 12 };
+    expect(await taken(start + 1)).toEqual(whole);
+    expect(await taken(doc.length)).toEqual(whole);
   });
 
   test('takes the keys documented as its own, and leaves Lo’s letters to the registry', () => {

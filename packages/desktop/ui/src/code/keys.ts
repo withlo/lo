@@ -22,6 +22,7 @@ import {
   EditorState,
   type Extension,
   findClusterBreak,
+  type Text,
 } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { CodeMirror, type CodeMirrorV, getCM, vim, Vim } from '@replit/codemirror-vim';
@@ -466,19 +467,28 @@ export function vimMode(view: EditorView): Mode {
 }
 
 /**
- * The document lines `view`'s selection starts and ends on: its anchor's and its head's. With Vim
- * keys off, a selection that ends at a line's start, as one of whole lines does, ends on the line
+ * The first and last of `doc`'s lines that what's selected from `from` to `to` takes. With Vim keys
+ * off, a selection that ends at a line's start, as one of whole lines does, ends with the line
  * before, which is the last it covers.
+ */
+export function linesTaken(
+  doc: Text,
+  { from, to }: { readonly from: number; readonly to: number },
+): { readonly first: number; readonly last: number } {
+  const first = doc.lineAt(from).number;
+  const end = doc.lineAt(to);
+  const before = !vimOn() && end.from === to && end.number > first;
+  return { first, last: before ? end.number - 1 : end.number };
+}
+
+/**
+ * The document lines `view`'s selection starts and ends on: its anchor's and its head's, of those it
+ * takes ({@link linesTaken}).
  */
 export function selectedLines(view: EditorView): { anchor: number; head: number } {
   const { doc, selection } = view.state;
-  const { anchor, head, from, to, empty } = selection.main;
-  if (vimOn() || empty) {
-    return { anchor: doc.lineAt(anchor).number, head: doc.lineAt(head).number };
-  }
-  const first = doc.lineAt(from).number;
-  const end = doc.lineAt(to);
-  const last = end.from === to && end.number > first ? end.number - 1 : end.number;
+  const { anchor, head } = selection.main;
+  const { first, last } = linesTaken(doc, selection.main);
   return head >= anchor ? { anchor: first, head: last } : { anchor: last, head: first };
 }
 
