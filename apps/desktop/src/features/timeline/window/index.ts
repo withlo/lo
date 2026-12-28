@@ -17,8 +17,8 @@ import {
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
-  canExpand,
   compare,
+  enterRow,
   hasCode,
   move,
   nextLink,
@@ -30,11 +30,12 @@ import {
   revealHidden,
   resolveName,
   resolveRow,
-  showRowInDiff,
   stillHidden,
   stopWithFocus,
   toggleName,
   toggleRow,
+  whyNotEnter,
+  whyNotExpand,
   whyNotResolve,
 } from './actions.ts';
 import { main, revisions } from './main.ts';
@@ -83,10 +84,10 @@ function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | und
 }
 
 /** Show in diff, on a review with comments, or a thread of its. */
-const inDiff = onRow(
-  (row) => (hasCode(row) ? undefined : 'No comments from this event'),
-  (row, { tab }) => showRowInDiff(tab, row, 'go'),
-);
+const inDiff = onRow((row) => (hasCode(row) ? undefined : 'No comments from this event'), enterRow);
+
+/** `⏎` on a row, which is Show in diff on those. */
+const entered = onRow(whyNotEnter, enterRow);
 
 /**
  * Show in diff, and `⏎` on the timeline: on a link or button in a row that has focus, the key is
@@ -96,9 +97,9 @@ const shownInDiff = {
   run: async (target: RowTarget) => {
     const stop = stopWithFocus();
     if (stop) stop.click();
-    else await inDiff.run(target);
+    else await entered.run(target);
   },
-  enabled: (target: RowTarget) => stopWithFocus() !== undefined || inDiff.enabled(target),
+  enabled: (target: RowTarget) => stopWithFocus() !== undefined || entered.enabled(target),
   listed: inDiff.listed,
 };
 
@@ -139,14 +140,13 @@ export default {
     showInDiff: shownInDiff,
     resolveThread: {
       ...onRow(whyNotResolve, (row, { tab }) => resolveRow(tab, row)),
+      // While it can't be asked for, as while it's at work, its menu says why.
+      listed: (target: RowTarget) => resolveName(target) !== undefined,
       named: resolveName,
       labelled: resolveName,
     },
     expand: {
-      ...onRow(
-        (row) => (canExpand(row) ? undefined : 'Nothing to expand on this event'),
-        (row, timeline) => toggleRow(timeline, row),
-      ),
+      ...onRow(whyNotExpand, (row, timeline) => toggleRow(timeline, row)),
       named: toggleName,
       labelled: toggleName,
     },

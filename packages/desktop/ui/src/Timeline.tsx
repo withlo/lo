@@ -910,8 +910,13 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, Pos
    * stays open at its foot, and they close it.
    */
   under?: boolean | undefined;
-  /** Those threads couldn't be read: how many comments it left, and what reads them again. */
-  unread?: { count: number; onRetry: () => void } | undefined;
+  /** It has no threads under it yet, as they weren't read since it came: how many comments it left. */
+  comments?: { count: number; onShowInDiff: () => void } | undefined;
+  /**
+   * Those threads couldn't be read: how many comments it left, and what reads them again, which it
+   * says while it does (`trying`).
+   */
+  unread?: { count: number; trying?: boolean | undefined; onRetry: () => void } | undefined;
   focused?: boolean | undefined;
   railEnds?: boolean | undefined;
 }
@@ -933,6 +938,7 @@ export function TimelineReview({
   body,
   hidden,
   under = false,
+  comments,
   unread,
   focused,
   menu = false,
@@ -969,20 +975,44 @@ export function TimelineReview({
         ) : (
           body !== undefined && <Text>{body}</Text>
         )}
+        {comments !== undefined && (
+          <CommentsFoot
+            action={<LinkButton onClick={comments.onShowInDiff}>Show in diff</LinkButton>}
+          >
+            {comments.count} {comments.count === 1 ? 'comment' : 'comments'}
+          </CommentsFoot>
+        )}
         {unread !== undefined && (
-          <div className={cardHead({ edge: 'above' })}>
-            <Icon name="message-square" size={12} />
-            <span>
-              Can’t show {unread.count === 1 ? 'its comment' : `its ${unread.count} comments`}
-            </span>
-            <span className="ms-auto">
-              <LinkButton onClick={unread.onRetry}>Try again</LinkButton>
-            </span>
-          </div>
+          <CommentsFoot action={<ReadAgain trying={unread.trying} onRetry={unread.onRetry} />}>
+            Can’t show {unread.count === 1 ? 'its comment' : `its ${unread.count} comments`}
+          </CommentsFoot>
         )}
       </div>
     </TimelineRow>
   );
+}
+
+/** The foot of a review's card without its threads under it: what it says of them, and its action. */
+function CommentsFoot({ children, action }: { children: ReactNode; action: ReactNode }) {
+  return (
+    <div className={cardHead({ edge: 'above' })}>
+      <Icon name="message-square" size={12} />
+      <span>{children}</span>
+      <span className="ms-auto">{action}</span>
+    </div>
+  );
+}
+
+/** The button that reads comments again, and what says that they're being read. */
+function ReadAgain({
+  trying = false,
+  onRetry,
+}: {
+  trying?: boolean | undefined;
+  onRetry: () => void;
+}) {
+  if (trying) return <span>Trying…</span>;
+  return <LinkButton onClick={onRetry}>Try again</LinkButton>;
 }
 
 export interface TimelineUnderProps extends TimelineRowAttributes, RowMenu {
@@ -1162,12 +1192,14 @@ export function TimelineMoreThreads({
 export interface TimelineUnreadProps extends Omit<TimelineUnderProps, 'children'> {
   /** How many of the review's comments couldn't be read. */
   count: number;
+  /** They're being read again. */
+  trying?: boolean | undefined;
   /** Reads them again. */
   onRetry: () => void;
 }
 
 /** The line after a review's threads that says some of its comments couldn't be read. */
-export function TimelineUnread({ count, onRetry, ...line }: TimelineUnreadProps) {
+export function TimelineUnread({ count, trying, onRetry, ...line }: TimelineUnreadProps) {
   return (
     <Under {...line}>
       <Icon name="message-square" size={12} className="flex-none" />
@@ -1175,7 +1207,7 @@ export function TimelineUnread({ count, onRetry, ...line }: TimelineUnreadProps)
         Can’t show <span className="lo-num">{count}</span> more{' '}
         {count === 1 ? 'comment' : 'comments'}
       </span>
-      <LinkButton onClick={onRetry}>Try again</LinkButton>
+      <ReadAgain trying={trying} onRetry={onRetry} />
     </Under>
   );
 }

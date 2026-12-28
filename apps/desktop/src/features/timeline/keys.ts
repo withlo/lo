@@ -109,8 +109,10 @@ export default defineCommands(
       menu: { on: 'row', order: 0 },
     },
     /**
-     * Shows a thread under a review in the diff, as a click on it does, or a review's first. On a
-     * link or button in the row, `⏎` is the link's or button's own.
+     * Shows a thread under a review in the diff, as a click on it does, or a review's first. On the
+     * line that stands for the rest of a review's threads, `⏎` shows them, and on comments that
+     * couldn't be read, it reads them again. On a link or button in the row, it's the link's or
+     * button's own.
      */
     showInDiff: {
       label: 'Show in diff',

@@ -89,8 +89,16 @@ it('has a line for each thread, in the files’ order, with what came of it', ()
     outdated: false,
   });
   expect(lines.get('R1')?.[0]).toMatchObject({ replies: 0, last: undefined, resolved: true });
-  // A review that only replied has a line for the thread, with what it said there.
+  // A review that only replied has a line for the thread, with what it said there, and what came
+  // after that.
   expect(lines.get('R2')).toMatchObject([
-    { thread: 'high', words: 'Words of reply', url: expect.stringContaining('discussion_reply') },
+    {
+      thread: 'high',
+      words: 'Words of reply',
+      url: expect.stringContaining('discussion_reply'),
+      replies: 1,
+      last: 'rozed-bot',
+    },
   ]);
+  expect(lines.get('R3')).toMatchObject([{ thread: 'high', replies: 0, last: undefined }]);
 });

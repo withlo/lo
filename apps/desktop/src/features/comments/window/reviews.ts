@@ -8,7 +8,7 @@ import { useEffect, useMemo } from 'react';
 import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
-import { useFileOrder } from '../../tree/window/shared.ts';
+import { useFileOrder, useFilesListed } from '../../tree/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
 import { acting, resolvedNow, unshown } from './acts.ts';
 import { excerptOf, useExcerpts } from './excerpts.ts';
@@ -29,7 +29,7 @@ export interface ReviewLine {
   readonly url: string;
   /** How many of the thread's comments are the review's. */
   readonly own: number;
-  /** How many comments came after the thread's first, and who wrote the last of them. */
+  /** How many comments came after what the review said there, and who wrote the last of them. */
   readonly replies: number;
   readonly last: string | undefined;
   /** How many of its comments are yours, not yet sent. */
@@ -38,11 +38,23 @@ export interface ReviewLine {
   readonly outdated: boolean;
 }
 
+/** A comment that came after a thread's first. */
+export interface Reply {
+  readonly id: string;
+  readonly author: string | null;
+  /** The review it came with, by its ID. */
+  readonly review: string | null;
+}
+
 /** The threads of a view's reviews, by each review's ID, and where the read of them is. */
 export interface ReviewThreads {
   /** `partly` when GitHub left some comments out, so a review's lines can be fewer than it left. */
   readonly status: 'reading' | 'ready' | 'partly' | 'failed';
   readonly lines: ReadonlyMap<string, readonly ReviewLine[]>;
+  /** Each thread's replies, by the thread's ID, in the order they came. */
+  readonly replies: ReadonlyMap<string, readonly Reply[]>;
+  /** Whether the lines are in the files' order: they go by path until the files are known. */
+  readonly ordered: boolean;
 }
 
 /** What a thread's lines are made from. */
@@ -78,8 +90,8 @@ export function reviewLines(
 ): Map<string, ReviewLine[]> {
   const lines = new Map<string, ReviewLine[]>();
   for (const row of byFile(rows, order).flatMap((file) => file.rows)) {
-    const replies = row.comments.slice(1);
     for (const [review, comment] of firstsIn(row)) {
+      const replies = row.comments.slice(row.comments.indexOf(comment) + 1);
       const line: ReviewLine = {
         thread: row.id,
         path: row.path,
@@ -102,7 +114,22 @@ export function reviewLines(
   return lines;
 }
 
-const NONE: ReviewThreads['lines'] = new Map();
+/** The replies in each of `rows`, by the thread's ID. */
+function repliesIn(rows: readonly ThreadRow[]): Map<string, Reply[]> {
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      row.comments.slice(1).map(({ id, author, review }) => ({ id, author, review })),
+    ]),
+  );
+}
+
+/** What's known of a view's threads before they're read: nothing. */
+const NONE: Omit<ReviewThreads, 'status'> = {
+  lines: new Map(),
+  replies: new Map(),
+  ordered: false,
+};
 
 /**
  * The threads view `view`'s reviews left comments in, again as they change. They're those the
@@ -111,6 +138,7 @@ const NONE: ReviewThreads['lines'] = new Map();
 export function useReviewThreads(view: string): ReviewThreads {
   const threads = useTabState(listed, view);
   const order = useFileOrder(view);
+  const ordered = useFilesListed(view);
   const revisions = useRevisions(view);
   // What a change the reader asked of a thread makes of it.
   const changes = useTabState(acting, view);
@@ -128,8 +156,8 @@ export function useReviewThreads(view: string): ReviewThreads {
   const read = useExcerpts(bodies);
   return useMemo<ReviewThreads>(() => {
     if (threads === undefined || threads.status === 'loading')
-      return { status: 'reading', lines: NONE };
-    if (threads.status === 'failed') return { status: 'failed', lines: NONE };
+      return { status: 'reading', ...NONE };
+    if (threads.status === 'failed') return { status: 'failed', ...NONE };
     return {
       status: threads.missing > 0 ? 'partly' : 'ready',
       lines: reviewLines(threads.threads, {
@@ -138,7 +166,9 @@ export function useReviewThreads(view: string): ReviewThreads {
         excerpt: excerptOf,
         resolved: (row) => resolvedNow(view, row),
       }),
+      replies: repliesIn(threads.threads),
+      ordered,
     };
     // `read`, `changes` and `kept` say when what they stand for is to be read again.
-  }, [view, threads, order, revisions, read, changes, kept]);
+  }, [view, threads, order, ordered, revisions, read, changes, kept]);
 }

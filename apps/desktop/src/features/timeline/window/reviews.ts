@@ -1,6 +1,7 @@
 // A review's threads under its card: a line for each it left a comment in, or, for a review of
 // many, the first of them and one more line that opens to the rest. Until the threads are read, as
-// many lines hold their room as the review left comments, so nothing moves as they come.
+// many lines hold their room as the review left comments, so nothing moves as they come. A review
+// that came since they were read has none, and its card says how many comments it left.
 
 import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
 import type { Row } from './rows.ts';
@@ -13,36 +14,41 @@ export type Front = Map<string, readonly string[]>;
 
 /**
  * Which of `lines`, a review's, show before the line that opens to the rest: the first unresolved
- * ones, in order, and the first resolved ones after them where there's room.
+ * ones, in order, and the first resolved ones after them where there's room. Those of `kept`, which
+ * show already, stay among them.
  */
-function frontOf(lines: readonly ReviewLine[]): string[] {
-  const [open, done] = [
-    lines.filter((line) => !line.resolved),
-    lines.filter((line) => line.resolved),
+function frontOf(lines: readonly ReviewLine[], kept: readonly string[]): string[] {
+  const before = new Set(kept);
+  const order = [
+    ...lines.filter((line) => before.has(line.thread)),
+    ...lines.filter((line) => !line.resolved),
+    ...lines.filter((line) => line.resolved),
   ];
-  return [...open, ...done].slice(0, SHOWN).map((line) => line.thread);
+  return [...new Set(order)].slice(0, SHOWN).map((line) => line.thread);
 }
 
 /**
  * `rows` with each review's threads after it, and, where GitHub left some of its comments out, a line
- * that says so. `front` remembers which show under each review of
- * many, so one resolved while the reader is there stays where it is, and `expanded` holds the keys
+ * that says so. `front` remembers which show under each review of many, once the files' order is
+ * known, so one resolved while the reader is there stays where it is, and `expanded` holds the keys
  * of the rows that are open.
  */
 export function withThreads(
   rows: readonly Row[],
-  { status, lines }: ReviewThreads,
+  { status, lines, ordered }: ReviewThreads,
   front: Front,
   expanded: ReadonlySet<string>,
 ): Row[] {
+  const shows = ordered ? front : new Map(front);
   return rows.flatMap((row): Row[] => {
     if (row.kind !== 'review' || row.comments === 0) return [row];
     const own = lines.get(row.id) ?? [];
     if (status === 'failed' || (status === 'partly' && own.length === 0)) {
       return [{ ...row, threads: 'unread' }];
     }
-    if (status === 'reading')
-      return [{ ...row, threads: 'under' }, ...waiting(row.key, row.comments)];
+    if (status === 'reading') {
+      return [{ ...row, threads: 'reading' }, ...waiting(row.key, row.comments)];
+    }
     if (own.length === 0) return [row];
     // Its comments are counted, not its lines, since it can leave two in one thread.
     const left = row.comments - own.reduce((count, line) => count + line.own, 0);
@@ -52,7 +58,7 @@ export function withThreads(
         : [];
     return [
       { ...row, threads: 'under' },
-      ...under(row.key, row.id, own, front, expanded),
+      ...under(row.key, row.id, own, shows, expanded),
       ...unread,
     ];
   });
@@ -103,7 +109,7 @@ function under(
     line,
   });
   if (own.length <= SHOWN) return own.map(lineOf);
-  const shown = new Set(front.get(id) ?? frontOf(own));
+  const shown = new Set(frontOf(own, front.get(id) ?? []));
   front.set(id, [...shown]);
   const first = own.filter((line) => shown.has(line.thread));
   const rest = own.filter((line) => !shown.has(line.thread));

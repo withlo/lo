@@ -7,18 +7,18 @@
 import { inSight, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
-import { notify } from '../../../window/commands/notices.tsx';
+import { notify, refuse } from '../../../window/commands/notices.tsx';
 import {
   firstThreadOf,
   goToThread,
-  isResolved,
   rereadThreads,
   resolveThread,
+  whyNotNow,
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { keysIn, rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, newsIn, showHeld, shownHidden } from './store.ts';
+import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -47,6 +47,9 @@ export function onScreen(): DrawnTimeline | string {
 
 /** What the timeline says while it's read, and a key for its events then. */
 export const READING = 'Reading timeline…';
+
+/** What a line under a review says to a key or a click while its thread is read. */
+const READING_COMMENTS = 'Reading comments…';
 
 /** The row the keyboard is on in `timeline`: the first, until the reader moves. */
 export function focusedRow(timeline: DrawnTimeline): Row | undefined {
@@ -232,16 +235,64 @@ export function stopWithFocus(): HTMLElement | undefined {
   return row?.closest('[data-lo-scope="timeline"]') ? active : undefined;
 }
 
-/** Whether Show in diff runs on `row`: a review that left comments in threads, or one of those. */
+/**
+ * Whether Show in diff is for `row`: a review that left comments in threads, unless they couldn't be
+ * read, or one of those threads.
+ */
 export function hasCode(row: Row): boolean {
-  return row.kind === 'thread' || (row.kind === 'review' && row.comments > 0);
+  return (
+    row.kind === 'thread' || (row.kind === 'review' && row.comments > 0 && row.threads !== 'unread')
+  );
+}
+
+/** Whether `row` is, or has under it, lines that hold their room until their threads are read. */
+function isReading(row: Row): boolean {
+  return (
+    (row.kind === 'review' && row.threads === 'reading') ||
+    (row.kind === 'thread' && row.line === undefined) ||
+    (row.kind === 'moreThreads' && row.unresolved === undefined)
+  );
+}
+
+/** Whether `row` says that comments couldn't be read, and has a way to read them again. */
+export function isUnread(row: Row): boolean {
+  return row.kind === 'unread' || (row.kind === 'review' && row.threads === 'unread');
+}
+
+/** Why {@link enterRow} does nothing on `row` of a timeline. Nothing when it does something. */
+export function whyNotEnter(row: Row, { tab }: DrawnTimeline): string | undefined {
+  if (isReading(row) || (isUnread(row) && readingAgain.get(tab.id))) return READING_COMMENTS;
+  if (isUnread(row) || row.kind === 'moreThreads' || hasCode(row)) return undefined;
+  return 'No comments from this event';
+}
+
+/**
+ * What `⏎` does on `row` of `timeline`: shows it in the diff, a review at its first thread; opens the
+ * line that stands for the rest of a review's threads, or closes it; or reads again the comments that
+ * couldn't be read.
+ */
+export function enterRow(row: Row, timeline: DrawnTimeline): void {
+  if (isUnread(row)) readThreadsAgain(timeline);
+  else if (row.kind === 'moreThreads') toggleRow(timeline, row);
+  else showRowInDiff(timeline.tab, row, 'go');
+}
+
+/**
+ * A click on `row` of `timeline`, but for one on a link or button of its own, or one that ends a drag
+ * over its words: a line under a review does what `⏎` does on it, or says why it can't.
+ */
+export function pressRow(row: Row, timeline: DrawnTimeline): void {
+  if (row.kind !== 'thread' && row.kind !== 'moreThreads') return;
+  const why = whyNotEnter(row, timeline);
+  if (why === undefined) enterRow(row, timeline);
+  else refuse(why);
 }
 
 /**
  * Shows `row` in tab `tab`'s diff, a review at its first comment's thread, `how` says how: to `go`,
  * as Show in diff does, a jump with focus in the code; to `follow`, as the code beside follows the
- * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as before the
- * threads are read, `go` shows the diff as it is, and `follow` does nothing.
+ * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review
+ * that came since they were read, `go` shows the diff as it is, and `follow` does nothing.
  */
 export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   if (!hasCode(row)) return;
@@ -257,22 +308,27 @@ export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   else goToThread(tab, thread);
 }
 
-/** Why `x` does nothing on `row`: it's no thread, or one that isn't read yet. Nothing when it can. */
-export function whyNotResolve(row: Row): string | undefined {
+/**
+ * Why `x` does nothing on `row` of a timeline: it's no thread, or one that isn't read yet, that's
+ * gone, or that's being resolved. Nothing when it can.
+ */
+export function whyNotResolve(row: Row, { tab }: DrawnTimeline): string | undefined {
   if (row.kind !== 'thread') return 'This event isn’t a thread';
-  return row.line === undefined ? READING : undefined;
+  return row.line === undefined ? READING_COMMENTS : whyNotNow(tab.id, row.line.thread);
 }
 
-/** Resolves the thread `row` of tab `tab` is, or unresolves it once it's resolved. */
+/** Resolves the thread `row` of tab `tab` is, or unresolves one its line says is resolved. */
 export async function resolveRow(tab: PullTab, row: Row): Promise<void> {
-  if (row.kind === 'thread' && row.line) await resolveThread(tab, row.line.thread);
+  if (row.kind === 'thread' && row.line) {
+    await resolveThread(tab, row.line.thread, !row.line.resolved);
+  }
 }
 
 /** What {@link resolveRow} would do to the row `target` names: "Unresolve thread". */
 export function resolveName(target: RowTarget): string | undefined {
   const at = rowAt(target);
   if (typeof at === 'string' || at.row.kind !== 'thread' || !at.row.line) return undefined;
-  return isResolved(at.timeline.tab.id, at.row.line.thread) ? 'Unresolve thread' : 'Resolve thread';
+  return at.row.line.resolved ? 'Unresolve thread' : 'Resolve thread';
 }
 
 /** Whether `target`, what a click landed on, is in a link or button of a row, or in an edit box. */
@@ -377,14 +433,21 @@ export function stillHidden(tab: string, row: Row | undefined): boolean {
 }
 
 /**
- * Reads the threads of a timeline's reviews again, as "Try again" on a review does. The button goes
- * as they're read, so its focus goes back to the list first.
+ * Reads the threads of a timeline's reviews again, as "Try again" on a review does, which says so
+ * until they're read. The button goes, so its focus goes back to the list first.
  */
 export function readThreadsAgain({ tab, list }: DrawnTimeline): void {
   list()?.focus({ preventScroll: true });
-  rereadThreads(tab.id).catch((error: unknown) =>
-    console.error("Lo couldn't read the threads again:", error),
-  );
+  readingAgain.set(tab.id, true);
+  rereadThreads(tab.id)
+    .catch((error: unknown) => console.error("Lo couldn't read the threads again:", error))
+    .finally(() => readingAgain.set(tab.id, false));
+}
+
+/** Why {@link toggleRow} does nothing on `row`. Nothing when it does. */
+export function whyNotExpand(row: Row): string | undefined {
+  if (!canExpand(row)) return 'Nothing to expand on this event';
+  return isReading(row) ? READING_COMMENTS : undefined;
 }
 
 /** Whether `row` stands for several events or threads that show while it's expanded. */

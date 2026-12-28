@@ -1340,14 +1340,17 @@ what you were reading stays where it is.
   brings the branch up to date, and Lo still says the revision there was when it was given. One
   dismissed since says what it said, and that it was dismissed.
 - **A review's threads.** Under a review is a line for each thread it left a comment in, in the file
-  tree's order: the file and line, the opening of what the review said there, how many replies it
-  has and who wrote the last, and whether it's resolved. Each is a line high from the first frame,
-  so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a click shows it in the
-  diff, with `⌃o` back, and `x` resolves or unresolves it. Past six, the first unresolved ones show,
-  then a line that says how many more there are and how many of those are unresolved, which `za` or
-  a click opens. Resolving one while you're there leaves it where it is. If the threads can't be
-  read, the review says so once, with Try again, and if only some can, its last line says how many
-  of its comments are missing: "Can’t show 2 more comments".
+  tree's order: the file and line, the opening of what the review said there, how many replies came
+  after that and who wrote the last, and whether it's resolved. Each is a line high from the first
+  frame, so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a click shows it
+  in the diff, with `⌃o` back, and `x` resolves or unresolves it, as the line says it would. While
+  they're read, or one is being resolved, a key on it says so. Past six, the first unresolved ones
+  show, then a line that says how many more there are and how many of those are unresolved, which
+  `⏎`, `za` or a click opens. Resolving one while you're there leaves it where it is: the six are
+  chosen again when you next come to the timeline. A review newer than the threads Lo has read says
+  how many comments it left, with Show in diff, until its lines come. If the threads can't be read,
+  the review says so once, with Try again, and if only some can, its last line says how many of its
+  comments are missing: "Can’t show 2 more comments".
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link

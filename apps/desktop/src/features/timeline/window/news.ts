@@ -3,7 +3,7 @@
 // the replies in the threads under its reviews; or, with none, the events drawn that changed since.
 // What the reader did themselves is never news, wherever they did it. Plain functions, tested alone.
 
-import type { ReviewThreads } from '../../comments/window/shared.ts';
+import type { Reply, ReviewThreads } from '../../comments/window/shared.ts';
 import { lineKey } from './reviews.ts';
 import { keysIn, type Row } from './rows.ts';
 
@@ -126,9 +126,9 @@ function calledOf(kind: Row['kind']): Called {
   return kind === 'comment' || kind === 'review' ? kind : 'event';
 }
 
-/** Replies that came to a thread and haven't been on screen: how many, and the review it's under. */
+/** Replies that came to a thread and haven't been on screen, and the review it's under. */
 export interface NewReplies {
-  readonly count: number;
+  readonly replies: readonly Reply[];
   /** The review's row's key. */
   readonly review: string;
 }
@@ -139,30 +139,39 @@ export type Replies = ReadonlyMap<string, NewReplies>;
 /**
  * The new replies there are, with `unseen` those before, as the threads of `rows`' reviews go from
  * `before` to `after`: each on the line of the first review its thread is under. A reply of the
- * reader's, `login`, isn't new, and neither is what was in its thread before it.
+ * reader's, `login`, isn't new, and neither is what was in its thread before it, nor what GitHub had
+ * left out and gives now.
  */
 export function repliesCame(
   rows: readonly Row[],
-  before: ReviewThreads['lines'],
-  after: ReviewThreads['lines'],
+  before: ReviewThreads,
+  after: ReviewThreads,
   unseen: Replies,
   login: string | undefined,
 ): Replies {
-  const had = new Map([...before.values()].flat().map((line) => [line.thread, line.replies]));
-  const replies = new Map<string, NewReplies>();
+  const me = login?.toLowerCase();
+  const filled = before.status === 'partly' && after.status === 'ready';
+  const came = new Map<string, NewReplies>();
   const noted = new Set<string>();
   for (const row of rows) {
     if (row.kind !== 'review') continue;
-    for (const { thread, replies: now, last } of after.get(row.id) ?? []) {
+    for (const { thread } of after.lines.get(row.id) ?? []) {
       if (noted.has(thread)) continue;
       noted.add(thread);
       const key = lineKey(row.key, thread);
-      const count = (unseen.get(key)?.count ?? 0) + now - (had.get(thread) ?? now);
-      const isMine = login !== undefined && last?.toLowerCase() === login.toLowerCase();
-      if (count > 0 && !isMine) replies.set(key, { count, review: row.key });
+      const now = after.replies.get(thread) ?? [];
+      const had = new Set(
+        (filled ? now : (before.replies.get(thread) ?? now)).map((reply) => reply.id),
+      );
+      const waiting = new Set(unseen.get(key)?.replies.map((reply) => reply.id));
+      const mine = now.findLastIndex(
+        ({ author }) => me !== undefined && author?.toLowerCase() === me,
+      );
+      const replies = now.slice(mine + 1).filter(({ id }) => waiting.has(id) || !had.has(id));
+      if (replies.length > 0) came.set(key, { replies, review: row.key });
     }
   }
-  return replies;
+  return came;
 }
 
 const NO_REPLIES: Replies = new Map();
@@ -170,7 +179,8 @@ const NO_REPLIES: Replies = new Map();
 /**
  * What has come that the reader hasn't seen, with `next` the rows with all that main has sent,
  * `changes` what those change of the rows on screen, and `unseen` the events that came and haven't
- * been on screen, by their rows' keys, and the `replies` that haven't. Nothing when there's none.
+ * been on screen, by their rows' keys, and the `replies` that haven't: but those of a review that's
+ * a row itself, which is what's new. Nothing when there's none.
  */
 export function newsOf(
   next: readonly Row[],
@@ -179,13 +189,16 @@ export function newsOf(
   replies: Replies = NO_REPLIES,
 ): News | undefined {
   const held = new Set(came.map((row) => row.key));
+  const rows = new Set(next.flatMap((row) => (row.kind === 'review' ? [row.id] : [])));
   const fresh = next.flatMap(({ key, kind }): { key: string; called: Called; count: number }[] => [
     ...(kind !== 'older' && !own.has(key) && (held.has(key) || unseen.has(key))
       ? [{ key, called: calledOf(kind), count: 1 }]
       : []),
-    ...[...replies].flatMap(([line, { review, count }]) =>
-      review === key ? [{ key: line, called: 'reply' as const, count }] : [],
-    ),
+    ...[...replies].flatMap(([line, { review, replies: each }]) => {
+      if (review !== key) return [];
+      const count = each.filter((reply) => reply.review === null || !rows.has(reply.review)).length;
+      return count === 0 ? [] : [{ key: line, called: 'reply' as const, count }];
+    }),
   ]);
   const [first] = fresh;
   if (first) {

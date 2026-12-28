@@ -161,11 +161,11 @@ export interface PullRefresh {
 
 /**
  * The reads each middle view draws, as a refresh reads them first while it's on screen: the
- * timeline its events, what goes beside its description and its pushes; the diff its review
- * threads and the pending review's. The overview reads nothing of the poller's.
+ * timeline its events, what goes beside its description, its pushes and the threads under its
+ * reviews; the diff its review threads and the pending review's. The overview reads nothing of the poller's.
  */
 const FRONT_READS: Readonly<Record<FrontView, readonly string[]>> = {
-  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name],
+  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name, REVIEW_THREADS.name],
   diff: [REVIEW_THREADS.name, PENDING_REVIEW.name],
   overview: [],
 };

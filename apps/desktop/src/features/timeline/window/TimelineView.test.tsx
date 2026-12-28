@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
+import type * as Notices from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
@@ -34,6 +35,13 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof Comments>()),
   readyPosts: () => Promise.resolve(),
   goToThread: toThread,
+}));
+
+/** What a click was refused with. */
+const refused = vi.hoisted(() => [] as string[]);
+vi.mock('../../../window/commands/notices.tsx', async (original) => ({
+  ...(await original<typeof Notices>()),
+  refuse: (reason: string) => refused.push(reason),
 }));
 
 /** The editors drawn, each a text field. */
@@ -77,11 +85,13 @@ const opened: unknown[] = [];
 
 /** The view's threads, as main has them, if it does. */
 let threads: ThreadsView | undefined;
+/** What main answers once it has read them again. */
+let rereading: Promise<void> | undefined;
 
 const bridge = installBridge({
   'app.info': () => ({ nonce: 'n0' }),
   'comments.current': () => ({ threads, review: undefined, drafts: undefined }),
-  'comments.reread': () => undefined,
+  'comments.reread': () => rereading,
   'comments.resolve': () => ({ kind: 'done' }),
   'comments.draft': () => undefined,
   'comments.body': () => new Promise(() => {}),
@@ -251,6 +261,9 @@ beforeAll(() => {
 beforeEach(() => {
   nextView();
   threads = undefined;
+  rereading = undefined;
+  refused.length = 0;
+  toThread.mockClear();
   editors.drawn.length = 0;
 });
 
@@ -651,4 +664,75 @@ test('a review whose threads can’t be read says so once, with a way to read th
   expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
   // The button goes as they're read, so focus is in the list already.
   expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
+});
+
+/** Whether command `id` can run on the row `element` draws, or why not. */
+function why(id: string, element: HTMLElement) {
+  return command(id).enabled?.({ kind: 'row', row: element.dataset['key']! });
+}
+
+test('while a review’s threads are read, a key or a click on it, or on their lines, says so', async () => {
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(8)])));
+  await settle();
+  const rows = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
+  expect(rows).toHaveLength(8);
+  const [card, first, fold] = [rows[0]!, rows[1]!, rows.at(-1)!];
+  const reading = 'Reading comments…';
+  expect([card, first, fold].map((row) => why('timeline.showInDiff', row))).toEqual([
+    reading,
+    reading,
+    reading,
+  ]);
+  expect(why('timeline.resolveThread', first)).toBe(reading);
+  expect(why('timeline.expand', fold)).toBe(reading);
+  act(() => first.click());
+  act(() => fold.click());
+  expect(refused).toEqual([reading, reading]);
+  expect(toThread).not.toHaveBeenCalled();
+});
+
+test('`⏎` on the line that stands for the rest of a review’s threads shows them, as a click does', async () => {
+  threads = held(
+    'ready',
+    Array.from({ length: 8 }, (_, at) => thread(`T${at}`, at + 1)),
+  );
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(8)])));
+  await settle();
+  const rows = () => host.querySelectorAll<HTMLElement>('[role="option"]');
+  expect(rows()).toHaveLength(9);
+  const row = rows()[8]!.dataset['key']!;
+  const enter = command('timeline.showInDiff');
+  expect(enter.enabled?.({ kind: 'row', row })).toBe(true);
+  // Its menu has no Show in diff.
+  expect(enter.listed?.({ kind: 'row', row })).toBe(false);
+  await act(async () => {
+    await enter.run({ kind: 'row', row });
+  });
+  expect(rows()).toHaveLength(11);
+});
+
+test('comments GitHub left out are read again from their line by `⏎`, which says so meanwhile', async () => {
+  threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
+  let answer = (): void => {};
+  rereading = new Promise((resolve) => {
+    answer = resolve;
+  });
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3)])));
+  await settle();
+  const line = [...host.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!;
+  expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
+  const enter = command('timeline.showInDiff');
+  const target = { kind: 'row', row: line.dataset['key']! } as const;
+  await act(async () => {
+    await enter.run(target);
+  });
+  expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
+  expect(line.textContent).toBe('Can’t show 2 more commentsTrying…');
+  expect(enter.enabled?.(target)).toBe('Reading comments…');
+  answer();
+  await settle();
+  expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
 });
