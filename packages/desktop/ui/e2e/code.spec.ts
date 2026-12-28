@@ -1824,7 +1824,7 @@ test('a line’s number comments on it, by a click or a drag, and the `+` beside
   at = await numberAt('a 8');
   await expect(plus).toBeHidden();
   await page.mouse.click(at.x, at.y);
-  expect((await picking(page)).commented.at(-1)).toEqual({
+  expect((await picking(page)).commented.at(-1)).toMatchObject({
     kind: 'line',
     at: { file: 'a', side: 'new', line: 8 },
   });

@@ -1,12 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-
+import tokens from '@lo/design/tokens.json' with { type: 'json' };
 import { describe, expect, it } from 'vitest';
-
-const { color }: { color: { tokens: { name: string; value: Record<string, string> | string }[] } } =
-  JSON.parse(
-    readFileSync(createRequire(import.meta.url).resolve('@lo/design/tokens.json'), 'utf8'),
-  );
 
 /** The grounds the diff draws behind its code, over the editor's selection. */
 const GROUNDS = [
@@ -20,7 +13,7 @@ const GROUNDS = [
 
 describe('A selection in the diff', () => {
   it.each(GROUNDS)('shows through %s in each theme', (name) => {
-    const { value } = color.tokens.find((token) => token.name === name)!;
+    const { value } = tokens.color.tokens.find((token) => token.name === name)!;
     for (const each of Object.values(value)) {
       // Red, green and blue, then how much of the ground hides what's under it.
       expect(each).toMatch(/^#[\da-f]{8}$/);
