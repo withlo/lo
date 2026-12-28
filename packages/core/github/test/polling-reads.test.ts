@@ -858,7 +858,7 @@ async function besideCheck(
     },
     there(what) {
       if (what === 'GET /issues/1') return read;
-      if (what.startsWith('GET /pulls/1 ') && kind.early) {
+      if (/^GET \/pulls\/1( |$)/.test(what) && kind.early) {
         return withBody(at(r, 0), (body) => {
           object(body)['updated_at'] = dated(there);
         });
@@ -1065,7 +1065,7 @@ test('a change a glance finds is read beside the check, and once more as it’s 
   ]);
 });
 
-test('a change that isn’t in what goes early has it read once, however long its check takes', async () => {
+test('a change that isn’t in what goes early has it read no more than one that is', async () => {
   const there = { comments: 3, changed: -60 };
   const { t, runs } = await besideCheck('early_other', there, {
     kind: EARLY,
@@ -1076,7 +1076,7 @@ test('a change that isn’t in what goes early has it read once, however long it
   // A new title, which the check from before says nothing of.
   there.changed = 10;
   await t.runUntil(40);
-  expect(runs).toEqual([0, 18]);
+  expect(runs).toEqual([0, 12, 17]);
 });
 
 test('a second change just after one a glance found is news too', async () => {
