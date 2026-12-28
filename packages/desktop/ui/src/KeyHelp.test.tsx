@@ -333,19 +333,19 @@ describe('KeyHelp', () => {
   });
 
   it('closes on Esc, and on Close, which shows Esc', () => {
-    const onOpenChange = vi.fn<(open: boolean, by?: string) => void>();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
     const page = render(
       <KeyHelp open onOpenChange={onOpenChange} {...lists} closeKeys={['Esc']} />,
     );
     press(page.querySelector('input[type="search"]')!, 'Escape');
-    expect(onOpenChange).toHaveBeenCalledWith(false, 'leave');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     onOpenChange.mockClear();
     const close = [...page.querySelectorAll('button')].find((each) =>
       each.textContent?.startsWith('Close'),
     );
     expect(close?.querySelector('kbd')?.textContent).toBe('Esc');
     act(() => close?.click());
-    expect(onOpenChange).toHaveBeenCalledWith(false, 'leave');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

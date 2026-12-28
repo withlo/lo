@@ -366,7 +366,7 @@ it('puts its main button where a control wider than it was clicked, and never pa
   opener.getBoundingClientRect = () => new DOMRect(300, 40, 500, 28);
   Object.defineProperty(document.documentElement, 'clientWidth', { value: 1_000 });
   const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
-  const clicked = (at?: number) => (
+  const hung = (at?: number) => (
     <Dialog
       open
       onOpenChange={leave}
@@ -376,13 +376,13 @@ it('puts its main button where a control wider than it was clicked, and never pa
       action={{ label: 'Merge #264', onRun: run }}
     />
   );
-  const host = render(clicked(400));
+  const host = render(hung(400));
   await settle();
   // It ends at 460, half its width past the click, with 12 px of room round it.
   expect(end()).toBe('528px');
-  rerender(host, clicked(790));
+  rerender(host, hung(790));
   expect(end()).toBe('188px');
-  rerender(host, clicked());
+  rerender(host, hung());
   expect(end()).toBe('188px');
   width.mockRestore();
   Reflect.deleteProperty(document.documentElement, 'clientWidth');
