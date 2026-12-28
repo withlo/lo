@@ -1,5 +1,5 @@
 // The tab strip's keys: a tab by its place, the next and previous tab, moving one, the tabs that
-// don't fit and closing one. They work wherever focus is, a text field included, but not under a
+// don't fit, closing one and opening it again. They work wherever focus is, a text field included, but not under a
 // dialog or a palette, which hold the keys while they're open. And a pull request's tab's: its left
 // and right panels, the code beside a reading view, the width of what has focus and the window's
 // layout, its middle views and going from one to the other, its local copy's folder, and the
@@ -321,5 +321,16 @@ export default defineCommands('tab', {
     when: outside,
     bar: { menu: 'File', section: 'tab', order: 10 },
     menu: { on: 'tab', order: 10 },
+  },
+  /**
+   * Opens the tab closed last again, where it was in the strip, and then the one before it, as in
+   * browsers. Those closed before Lo started are in the open box and in Recent.
+   */
+  reopen: {
+    label: 'Reopen closed tab',
+    group: 'Tabs',
+    keys: ['cmd+shift+t'],
+    when: outside,
+    bar: { menu: 'File', section: 'open', order: 15 },
   },
 });

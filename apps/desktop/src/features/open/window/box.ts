@@ -1,6 +1,7 @@
-// The open box: what's in it, what main said of it, and what `⏎` does. Main reads the link and
-// looks it up; the window never reads the clipboard itself, and asks main for the pull request
-// link on it, if there's one, as the box opens.
+// The open box: what's in it, what main said of it, and what `⏎` does. Main reads the links and
+// looks them up, says which pull requests were opened lately, and searches GitHub; the window never
+// reads the clipboard itself, and asks main for the pull request link on it, if there's one, as the
+// box opens.
 
 import { createStore } from 'zustand/vanilla';
 
@@ -8,17 +9,17 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
+import { layersIn } from '../../stacks/window/shared.ts';
 import { contract as tabs } from '../../tab/contract.ts';
-import type { Opened, Preview, Refusal } from '../contract.ts';
+import { activeTab } from '../../tab/window/shared.ts';
+import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts';
+import { loadRecent, openedLinks } from './actions.ts';
+import { knownPull, type Row, type Searched } from './listing.ts';
 import { main } from './main.ts';
-import {
-  blockedWords,
-  isNotPull,
-  refusalReason,
-  wayLabel,
-  webWords,
-  type BlockedWay,
-} from './words.ts';
+import { layerPulls, rowKey, rowLink } from './pulls.ts';
+import { recentStore } from './rows.ts';
+import { readTyped, type RepoName, type Typed } from './typed.ts';
+import { blockedWords, isNotPull, refusalReason, type BlockedWay } from './words.ts';
 
 /**
  * Something the box was asked to do that failed, said under its field as an error: what failed, why
@@ -35,25 +36,32 @@ export interface BoxError {
 export interface BoxState {
   readonly open: boolean;
   readonly text: string;
-  /** Whether the text is the link the clipboard held, as Lo filled it in. */
-  readonly fromClipboard: boolean;
-  /** What main said of `lookedAt`. */
-  readonly preview: Preview | undefined;
-  readonly lookedAt: string | undefined;
+  /** Whether main has said what the box opens with: the clipboard's link, and what's recent. */
+  readonly ready: boolean;
+  /** The pull request link on the clipboard, unless one opened from here already. */
+  readonly clipboard: string | undefined;
+  /** What main said of each link the box looked up, by the link. */
+  readonly looked: ReadonlyMap<string, Preview>;
+  /** Every pull request GitHub's search found since the box opened, as they came. */
+  readonly found: readonly FoundPull[];
+  /** What it said of the words last searched for, and why it couldn't, if it couldn't. */
+  readonly searched: (Searched & Pick<Found, 'failed'>) | undefined;
   /** Whether main is opening a link, which another `⏎` doesn't open again. */
   readonly opening: boolean;
   /** Why the last try to open didn't, or to look the link up failed. */
   readonly error: BoxError | undefined;
-  /** The account of the row the keys are on, among those that can open the pull request. */
+  /** The row the keys are on, by its id. */
   readonly highlighted: string | undefined;
 }
 
 const closed: BoxState = {
   open: false,
   text: '',
-  fromClipboard: false,
-  preview: undefined,
-  lookedAt: undefined,
+  ready: false,
+  clipboard: undefined,
+  looked: new Map(),
+  found: [],
+  searched: undefined,
   opening: false,
   error: undefined,
   highlighted: undefined,
@@ -61,33 +69,77 @@ const closed: BoxState = {
 
 export const boxStore = createStore<BoxState>()(() => closed);
 
-/** How long typing has to pause before Lo looks the link up. */
+/** How long typing has to pause before Lo looks up what's typed. */
 export const LOOK_AFTER = 200;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-/** Asks main what `text` is, unless it's changed by the time main answers. */
-function lookUp(text: string): void {
+/** The repository of the tab on screen, if it's of one. */
+function repoOnScreen(): RepoName | undefined {
+  const tab = activeTab();
+  return tab !== undefined && 'repo' in tab ? { owner: tab.owner, repo: tab.repo } : undefined;
+}
+
+/** What's typed in the box, as Lo reads it with the tab on screen and the pull requests it knows. */
+export function typedNow(state: BoxState = boxStore.getState()): Typed {
+  return readTyped(state.text, repoOnScreen(), recentStore.getState().rows ?? []);
+}
+
+/** Whether GitHub's search is worth asking for `words`: not for a letter, which is only the start. */
+function searchable(words: string): boolean {
+  return (words.match(/[\p{L}\p{N}]/gu)?.length ?? 0) > 1;
+}
+
+/** Whether GitHub's search is yet to say what it finds for `typed`. */
+export function searching(typed: Typed, { searched }: BoxState): boolean {
+  return typed.kind === 'words' && searchable(typed.words) && searched?.words !== typed.words;
+}
+
+/** Looks up what's typed: a link main reads, a pull request Lo doesn't know, or words, on GitHub. */
+function lookUp(): void {
   clearTimeout(timer);
   timer = undefined;
-  if (text.trim() === '') {
-    boxStore.setState({ preview: { kind: 'empty' }, lookedAt: text });
-    return;
+  const typed = typedNow();
+  switch (typed.kind) {
+    case 'empty':
+      return;
+    case 'pull':
+    case 'link':
+      look(typed);
+      return;
+    case 'words':
+      if (searchable(typed.words)) search(typed.words);
+      return;
+    default:
+      typed satisfies never;
   }
+}
+
+/** Whether the box knows the pull request `typed` names without asking main. */
+function isKnown(typed: Extract<Typed, { kind: 'pull' }>): boolean {
+  const { found } = boxStore.getState();
+  const lately = recentStore.getState().rows;
+  const tab = activeTab();
+  const layers = layerPulls(tab, layersIn(tab?.id ?? ''));
+  return knownPull(rowKey(typed.pull), { lately, layers, found }) !== undefined;
+}
+
+/** Asks main what the link of `typed` is, once, unless the box knows it. */
+function look(typed: Extract<Typed, { kind: 'pull' | 'link' }>): void {
+  const { link } = typed;
+  if (boxStore.getState().looked.has(link) || (typed.kind === 'pull' && isKnown(typed))) return;
   main()
-    .look({ text })
+    .look({ text: link })
     .then(
       (preview) => {
-        // The row the keys were on was the last preview's.
-        if (boxStore.getState().text === text) {
-          boxStore.setState({ preview, lookedAt: text, highlighted: undefined });
-        }
+        const { open, looked } = boxStore.getState();
+        if (open) boxStore.setState({ looked: new Map(looked).set(link, preview) });
       },
       (error: unknown) => {
         console.error("Lo couldn't look the link up:", error);
-        if (boxStore.getState().text === text) {
+        const now = typedNow();
+        if ('link' in now && now.link === link) {
           boxStore.setState({
-            lookedAt: undefined,
             error: { title: 'Couldn’t check the link', details: said(error), retry: true },
           });
         }
@@ -95,26 +147,57 @@ function lookUp(text: string): void {
     );
 }
 
-/**
- * Opens the box with `text` in it, or empty and then filled in with the pull request link on the
- * clipboard, if there's one and nothing has been typed meanwhile.
- */
-export function openBox(text?: string): void {
-  clearTimeout(timer);
-  boxStore.setState({ ...closed, open: true, text: text ?? '' });
-  if (text !== undefined) {
-    lookUp(text);
-    return;
-  }
+/** Asks GitHub's search for pull requests with `words` in their titles. */
+function search(words: string): void {
   main()
-    .clipboard()
-    .then((link) => {
-      const state = boxStore.getState();
-      if (link === null || !state.open || state.text !== '') return;
-      boxStore.setState({ text: link, fromClipboard: true });
-      lookUp(link);
+    .search({ text: words })
+    .catch((error: unknown): Found => {
+      console.error("Lo couldn't search GitHub:", error);
+      const details = said(error);
+      const failed = { cause: { kind: 'unknown' }, ...(details ? { details } : {}) } as const;
+      return { pulls: [], failed };
     })
-    .catch((error: unknown) => console.error("Lo couldn't read the clipboard:", error));
+    .then(({ pulls, failed }) => {
+      const state = boxStore.getState();
+      if (!state.open) return;
+      // After those found before, which stay where they are.
+      const had = new Set(state.found.map(rowKey));
+      const found = [...state.found, ...pulls.filter((pull) => !had.has(rowKey(pull)))];
+      const now = typedNow(state);
+      const current = now.kind === 'words' && now.words === words;
+      const keys = new Set(pulls.map(rowKey));
+      boxStore.setState({ found, ...(current ? { searched: { words, keys, failed } } : {}) });
+    })
+    .catch((error: unknown) => console.error("Lo couldn't list what GitHub found:", error));
+}
+
+/**
+ * Opens the box with `text` in it, or empty, listing the pull request the clipboard links to, if it
+ * does, and those opened lately, once main has said both.
+ */
+export function openBox(text = ''): void {
+  clearTimeout(timer);
+  boxStore.setState({ ...closed, open: true, text });
+  const link = main()
+    .clipboard()
+    .catch((error: unknown) => {
+      console.error("Lo couldn't read the clipboard:", error);
+      return null;
+    });
+  void Promise.all([link, loadRecent()]).then(([copied]) => {
+    if (!boxStore.getState().open) return;
+    // One opened from here is among the recent ones, and no longer what the reader has in hand.
+    const clipboard = copied === null || openedLinks.has(copied) ? undefined : copied;
+    boxStore.setState({ ready: true, clipboard });
+    const offered = clipboardNow();
+    if (offered?.kind === 'pull') look(offered);
+  });
+  lookUp();
+}
+
+/** The pull request the clipboard links to, as what's typed is read, while the box offers one. */
+export function clipboardNow({ clipboard } = boxStore.getState()): Typed | undefined {
+  return clipboard === undefined ? undefined : readTyped(clipboard, undefined, []);
 }
 
 export function closeBox(): void {
@@ -129,19 +212,20 @@ export function boxClosed(): void {
 
 /** What's typed changed: Lo looks it up once typing pauses. */
 export function typeText(text: string): void {
-  boxStore.setState({ text, fromClipboard: false, error: undefined });
+  boxStore.setState({ text, error: undefined });
   clearTimeout(timer);
-  timer = setTimeout(() => lookUp(text), LOOK_AFTER);
+  timer = setTimeout(lookUp, LOOK_AFTER);
 }
 
-/** The keys or the pointer moved to the row of `login`'s account, or to no account's. */
-export function highlight(login: string | undefined): void {
-  if (boxStore.getState().highlighted !== login) boxStore.setState({ highlighted: login });
+/** The keys or the pointer moved to row `id`, or to none. */
+export function highlight(id: string | undefined): void {
+  if (boxStore.getState().highlighted !== id) boxStore.setState({ highlighted: id });
 }
 
-/** What main said of the text in the box now, if it's said. */
+/** What main said of the link in the box, or of the pull request named there, if it's said. */
 export function currentPreview(state: BoxState = boxStore.getState()): Preview | undefined {
-  return state.lookedAt === state.text ? state.preview : undefined;
+  const typed = typedNow(state);
+  return 'link' in typed ? state.looked.get(typed.link) : undefined;
 }
 
 /** What main said went wrong, as it came, for Details. */
@@ -176,6 +260,7 @@ export async function openText(
       boxStore.setState({ opening: false, error: { title, reason } });
       return { kind: 'refused', why: done.why, message: reason ?? '' };
     }
+    if (done.kind === 'tab') openedLinks.add(text);
     boxStore.setState({ opening: false });
     closeBox();
     return done;
@@ -190,59 +275,43 @@ export async function openText(
 }
 
 /**
- * Opens the pull request in the box as `login`, one of the accounts that can see it, and
- * remembers that account for its owner, or for its repository alone when the owner's repositories
+ * Opens `row`: its pull request, as the account main chooses, or as the row's own, which it then
+ * remembers for the pull request's owner, or for its repository alone when the owner's repositories
  * open with another account.
  */
-export async function openAs(login: string): Promise<void> {
-  const state = boxStore.getState();
-  const preview = currentPreview(state);
-  if (preview?.kind !== 'pull' || preview.as.kind !== 'ask') return;
-  await openText(state.text, { login, remember: preview.as.remember });
+export function openListed(row: Row): void {
+  if (boxStore.getState().opening) return;
+  const chose = row.kind === 'as' ? { login: row.login, remember: row.remember } : undefined;
+  void openText(rowLink(row.pull), chose);
 }
 
-/** What `⏎` does in the box now: its label, or nothing. */
-export function enterAction(state: BoxState = boxStore.getState()): string | undefined {
-  if (state.error?.retry === true) return 'Try again';
-  const preview = currentPreview(state);
-  if (preview === undefined) return state.text.trim() === '' ? undefined : 'Open';
-  switch (preview.kind) {
-    case 'empty':
-    case 'invalid':
-      return undefined;
-    case 'pull': {
-      // Its number, not a second "Open" beside the state's pill.
-      if (preview.as.kind !== 'ask') return `Open #${preview.number}`;
-      // Only a row of this preview's: one the keys were on before belonged to another.
-      const { logins } = preview.as;
-      const on = state.highlighted;
-      return `Open as ${on !== undefined && logins.includes(on) ? on : (logins[0] ?? '')}`;
-    }
-    case 'web':
-      return webWords(preview).action;
-    case 'blocked': {
-      const { way } = blockedWords(preview.why, preview);
-      return way === undefined ? undefined : wayLabel(way);
-    }
-    default:
-      preview satisfies never;
-      return undefined;
-  }
+/** What `⏎` does on `row`. */
+export function rowAction(row: Row): string {
+  // Its number, not a second "Open" beside the state's name.
+  return row.kind === 'as' ? `Open as ${row.login}` : `Open #${row.pull.number}`;
 }
 
 /** `⏎` with no row to act on: what the box offers for what's in it. */
 export function submit(): void {
   const state = boxStore.getState();
   if (state.opening) return;
+  const typed = typedNow(state);
   if (state.error?.retry === true) {
     boxStore.setState({ error: undefined });
-    lookUp(state.text);
+    lookUp();
     return;
   }
-  const preview = currentPreview(state);
+  if (typed.kind === 'words' && state.searched?.failed) {
+    // Asked again from nothing, so the wait shows while it goes.
+    boxStore.setState({ searched: undefined });
+    lookUp();
+    return;
+  }
+  if (!('link' in typed)) return;
+  const preview = state.looked.get(typed.link);
   if (preview === undefined) {
     // Still looking it up: main reads it and opens it as it would.
-    if (state.text.trim() !== '') void openText(state.text);
+    void openText(typed.link);
     return;
   }
   switch (preview.kind) {
@@ -250,15 +319,15 @@ export function submit(): void {
     case 'invalid':
       return;
     case 'pull':
-      void openText(state.text);
+      void openText(typed.link);
       return;
     case 'web':
-      if (preview.secure) void openText(state.text);
+      if (preview.secure) void openText(typed.link);
       else void copyLink(preview.url);
       return;
     case 'blocked': {
       const { way } = blockedWords(preview.why, preview);
-      if (way !== undefined) takeWay(way, state.text);
+      if (way !== undefined) takeWay(way, typed.link);
       return;
     }
     default:
@@ -266,14 +335,14 @@ export function submit(): void {
   }
 }
 
-/** Does what a way on for a pull request the box can't open says. */
-export function takeWay(way: BlockedWay, text: string): void {
+/** Does what a way on for a pull request the box can't open, `link`, says. */
+export function takeWay(way: BlockedWay, link: string): void {
   switch (way.kind) {
     case 'link':
       void openPage(way.url);
       return;
     case 'openAnyway':
-      void openText(text);
+      void openText(link);
       return;
     case 'signIn':
       closeBox();
@@ -284,11 +353,14 @@ export function takeWay(way: BlockedWay, text: string): void {
       closeBox();
       addAccount();
       return;
-    case 'retry':
+    case 'retry': {
       // Looked up again from nothing, so the wait shows while it goes.
-      boxStore.setState({ lookedAt: undefined });
-      lookUp(text);
+      const looked = new Map(boxStore.getState().looked);
+      looked.delete(link);
+      boxStore.setState({ looked });
+      lookUp();
       return;
+    }
     default:
       throw new Error(`A way on Lo doesn’t know: ${JSON.stringify(way satisfies never)}`);
   }

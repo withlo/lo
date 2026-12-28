@@ -12,6 +12,7 @@ import {
   GithubClient,
   Poller,
   readPullFiles,
+  readPullRequestStates,
   refreshGrant,
   Sends,
   SharedPullFiles,
@@ -28,7 +29,6 @@ import {
   type PullFiles,
   type PullRef,
   type ReadFiles,
-  type RecentPull,
   type Remembered,
   type RepoAccount,
   type RepoRef,
@@ -42,6 +42,7 @@ import {
   type AccountState,
   type GithubAccess,
   type GithubEvent,
+  type OpenedPull,
 } from '../service.ts';
 import { AnswerCache } from './cache.ts';
 import { NoKeychain } from './grants.ts';
@@ -73,6 +74,9 @@ export interface GithubOptions {
   /** How long each client waits for an answer to begin, for tests: the client's own unless said. */
   answerStartMs?: number | undefined;
 }
+
+/** How long Lo goes by what it last read of how a recent pull request stands, in milliseconds. */
+const STANDS_FOR = 2 * 60_000;
 
 /** The {@link GithubAccess} the accounts feature provides, with what only the feature itself does. */
 export class Github implements GithubAccess {
@@ -198,8 +202,24 @@ export class Github implements GithubAccess {
     return this.#anonymousFiles.read(pull, head, limits, asker);
   }
 
-  recent(limit?: number): RecentPull[] {
+  recent(limit?: number): OpenedPull[] {
     return this.#cache.recent(limit);
+  }
+
+  async refreshRecent(): Promise<boolean> {
+    const at = Date.now();
+    const changed = await Promise.all(
+      [...this.#cache.unsureRecent(at - STANDS_FOR)].map(async ([login, ids]) => {
+        try {
+          const standings = await readPullRequestStates(await this.client(login), ids);
+          return this.#cache.restateRecent(ids, standings, at);
+        } catch (error) {
+          this.#log(`reading how ${login}’s recent pull requests stand: ${String(error)}`);
+          return false;
+        }
+      }),
+    );
+    return changed.includes(true);
   }
 
   forgetRecent(pull: PullRef): void {
@@ -373,6 +393,15 @@ export class Github implements GithubAccess {
           return Promise.resolve();
         },
         log: (message) => this.#log(`polling as ${login}: ${message}`),
+      });
+      // How it stands goes with it among the recent ones, for its row there.
+      poller.onEvent((event) => {
+        if (event.kind !== 'details') return;
+        try {
+          this.#cache.describeRecent(login, event.pull, event.details, Date.now());
+        } catch (error) {
+          this.#log(`keeping how ${event.pull.toString()} stands: ${String(error)}`);
+        }
       });
       poller.setPresence(this.#presence);
       this.#pollers.set(login.toLowerCase(), poller);

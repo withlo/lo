@@ -143,6 +143,9 @@ export function wayLabel(way: BlockedWay): string {
   }
 }
 
+/** What the open box says when GitHub's search didn't answer. */
+export const SEARCH_FAILED = 'Couldn’t search GitHub';
+
 /** What a page of GitHub's is, in a title: "This link is to an issue". */
 const PAGES: Readonly<Record<GithubPage, string>> = {
   issue: 'an issue',

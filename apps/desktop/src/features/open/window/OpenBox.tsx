@@ -1,32 +1,41 @@
-// The open box (`⌘L`): a link to a pull request, filled in from the clipboard when it holds one,
-// with what it opens and as whom, or why it can't, and what `⏎` does about it.
+// The open box (`⌘L`): the pull requests Lo knows, the one named or linked to in the field, and
+// those GitHub's search finds for what's typed; or why one can't be opened, and what `⏎` does about
+// it.
 
-import { Icon, Palette, PaletteHint, Problem, Spinner, StatePill, Ticks } from '@lo/ui';
+import { EmptyState, Icon, Palette, PaletteHint, Problem, Skeleton, Spinner, Ticks } from '@lo/ui';
 import { keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
+import { explain } from '../../../window/explain.ts';
+import { useAccounts } from '../../accounts/window/shared.ts';
+import { useLayersIn } from '../../stacks/window/shared.ts';
+import { useActiveTab } from '../../tab/window/shared.ts';
 import type { Preview } from '../contract.ts';
 import {
   boxClosed,
   boxStore,
+  clipboardNow,
   closeBox,
   currentPreview,
-  enterAction,
   highlight,
-  openAs,
-  openText,
+  openListed,
+  rowAction,
+  searching,
   submit,
   takeWay,
+  typedNow,
   typeText,
   type BoxState,
 } from './box.ts';
+import { groupsOf, type Row } from './listing.ts';
 import { LinkNote } from './Note.tsx';
-import { blockedWords, notPullLine, wayLabel, webWords } from './words.ts';
-
-/** A row of the box: the pull request, or one of the accounts that can open it. */
-type Row = { kind: 'pull'; id: 'pull' } | { kind: 'as'; id: string; login: string };
+import { StateIcon, Viewed } from './PullParts.tsx';
+import { layerPulls, rowKey } from './pulls.ts';
+import { recentStore } from './rows.ts';
+import type { Typed } from './typed.ts';
+import { blockedWords, notPullLine, SEARCH_FAILED, wayLabel, webWords } from './words.ts';
 
 /** A key written in Lo's notation, as this system shows it. */
 function labels(keys: string): string[] {
@@ -61,30 +70,40 @@ function fromField(action: () => void): () => void {
   };
 }
 
-/** What the box says under the input, for what's in it, if anything. */
-function messageFor(state: BoxState, preview: Preview | undefined): ReactNode {
-  const { text, opening, error } = state;
+/**
+ * What the box says under the input, for what's in it, if anything: with rows under it, only what
+ * went wrong opening one.
+ */
+function messageFor(
+  state: BoxState,
+  typed: Typed,
+  preview: Preview | undefined,
+  listed: boolean,
+): ReactNode {
+  const { opening, error } = state;
   // A pull request's tab is there at once; the browser may take a moment.
   if (opening && preview?.kind === 'web') return <Waiting>Opening link…</Waiting>;
   if (error !== undefined) {
     return (
-      <div className="min-w-0 flex-1">
-        <Problem
-          title={error.title}
-          reason={error.reason === undefined ? undefined : <Ticks text={error.reason} />}
-          details={error.details}
-          action={
-            error.retry === true
-              ? { label: 'Try again', onClick: fromField(submit), keys: labels('enter') }
-              : undefined
-          }
-        />
-      </div>
+      <Failed
+        title={error.title}
+        reason={error.reason === undefined ? undefined : <Ticks text={error.reason} />}
+        details={error.details}
+        again={error.retry === true}
+      />
     );
   }
-  if (preview === undefined) {
-    return text.trim() === '' ? undefined : <Waiting>Checking link…</Waiting>;
+  if (listed) return undefined;
+  if (typed.kind === 'words') {
+    if (searching(typed, state)) return <Waiting>Searching GitHub…</Waiting>;
+    const failed = state.searched?.words === typed.words ? state.searched.failed : null;
+    if (failed === null) return undefined;
+    return (
+      <Failed title={SEARCH_FAILED} reason={explain(failed.cause)} details={failed.details} again />
+    );
   }
+  if (!('link' in typed)) return undefined;
+  if (preview === undefined) return <Waiting>Checking link…</Waiting>;
   switch (preview.kind) {
     case 'empty':
     case 'pull':
@@ -114,7 +133,7 @@ function messageFor(state: BoxState, preview: Preview | undefined): ReactNode {
                 ? undefined
                 : {
                     label: wayLabel(way),
-                    onClick: fromField(() => takeWay(way, text)),
+                    onClick: fromField(() => takeWay(way, typed.link)),
                     keys: labels('enter'),
                   }
             }
@@ -128,20 +147,50 @@ function messageFor(state: BoxState, preview: Preview | undefined): ReactNode {
   }
 }
 
-/** The rows for what's in the box: the pull request, or the accounts to choose from. */
-function rowsFor(preview: Preview | undefined): Row[] {
-  if (preview?.kind !== 'pull') return [];
-  if (preview.as.kind === 'ask') {
-    return preview.as.logins.map((login) => ({ kind: 'as', id: `as:${login}`, login }));
-  }
-  return [{ kind: 'pull', id: 'pull' }];
+/** Something that failed, under the input, with Try again where `⏎` tries it `again`. */
+function Failed({
+  title,
+  reason,
+  details,
+  again,
+}: {
+  title: string;
+  reason: ReactNode;
+  details: string | undefined;
+  again: boolean;
+}) {
+  return (
+    <div className="min-w-0 flex-1">
+      <Problem
+        title={title}
+        reason={reason}
+        details={details}
+        action={
+          again
+            ? { label: 'Try again', onClick: fromField(submit), keys: labels('enter') }
+            : undefined
+        }
+      />
+    </div>
+  );
 }
 
-/** A row of the box. */
-function RowView({ row, preview }: { row: Row; preview: Extract<Preview, { kind: 'pull' }> }) {
+/** An account beside its icon, as a fact at a row's end. */
+function Account({ login }: { login: string }) {
+  return (
+    <span className="flex items-center gap-4">
+      {PERSON}
+      {login}
+    </span>
+  );
+}
+
+/** A row of the box, which names the account it opens with where there's more than one, `several`. */
+function RowView({ row, several }: { row: Row; several: boolean }) {
+  const { pull } = row;
   const name = (
     <span className="whitespace-nowrap">
-      {preview.repo} <span className="text-fg-muted tabular-nums">#{preview.number}</span>
+      {pull.repo} <span className="text-fg-muted tabular-nums">#{pull.number}</span>
     </span>
   );
   if (row.kind === 'as') {
@@ -150,36 +199,39 @@ function RowView({ row, preview }: { row: Row; preview: Extract<Preview, { kind:
         {PERSON}
         <span className="whitespace-nowrap">Open as {row.login}</span>
         <span className="min-w-0 truncate text-fg-muted text-small">
-          {name} {preview.title ?? ''}
+          {name} {pull.title ?? ''}
         </span>
       </>
     );
   }
-  // Whom it opens as, as a fact at the row's end: the account's name alone, as the status bar
-  // shows one, or "Read only" without one.
-  const as =
-    preview.as.kind === 'account' ? (
-      <span className="flex items-center gap-4">
-        {PERSON}
-        {preview.as.login}
-      </span>
-    ) : preview.as.kind === 'anonymous' ? (
-      'Read only'
-    ) : null;
+  const { reading, note } = row;
   return (
     <>
+      <StateIcon state={pull.state} />
       {name}
-      <span className="min-w-0 truncate">{preview.title ?? ''}</span>
-      <span className="ms-auto flex flex-none items-center gap-8">
-        {preview.state !== null && <StatePill state={preview.state} />}
-        {as !== null && <span className="text-fg-muted text-small">{as}</span>}
+      {pull.title === null && reading ? (
+        <Skeleton className="w-tab-w" />
+      ) : (
+        <span className="min-w-0 truncate">{pull.title ?? ''}</span>
+      )}
+      <span className="ms-auto flex flex-none items-center gap-12 text-fg-muted text-small">
+        {pull.author !== null && <span>{pull.author}</span>}
+        <Viewed pull={pull} />
+        {note === 'readOnly' && 'Read only'}
+        {several && pull.login !== undefined && <Account login={pull.login} />}
+        {note === 'clipboard' && 'From clipboard'}
       </span>
     </>
   );
 }
 
-/** What the foot says about what's in the box, when there's something to say. */
-function footNote(preview: Preview | undefined): string | undefined {
+/** What the foot says of the rows, when there's something to say: a wait, what failed, or a note. */
+function footNote(state: BoxState, typed: Typed, preview: Preview | undefined): ReactNode {
+  if (typed.kind === 'words') {
+    if (searching(typed, state)) return <Waiting>Searching GitHub…</Waiting>;
+    const failed = state.searched?.words === typed.words && state.searched.failed !== null;
+    return failed ? <span role="status">{SEARCH_FAILED}</span> : undefined;
+  }
   if (preview?.kind !== 'pull' || preview.as.kind !== 'ask') return undefined;
   return preview.as.remember === 'owner'
     ? `Remembered for every ${preview.owner} repo`
@@ -189,12 +241,34 @@ function footNote(preview: Preview | undefined): string | undefined {
 /** The open box, over the window while it's open. */
 export function OpenBox() {
   const state = useStore(boxStore);
+  const lately = useStore(recentStore, ({ rows }) => rows);
+  const tab = useActiveTab();
+  const layers = useLayersIn(tab?.id ?? '');
+  const several = (useAccounts()?.length ?? 0) > 1;
   useKeys();
+  const typed = typedNow(state);
   const preview = currentPreview(state);
-  const rows = rowsFor(preview);
-  const note = footNote(preview);
+  const copied = clipboardNow(state);
+  const listed = groupsOf({
+    typed,
+    preview,
+    clipboard: copied && {
+      typed: copied,
+      preview: 'link' in copied ? state.looked.get(copied.link) : undefined,
+    },
+    lately: state.ready ? lately : undefined,
+    layers: layerPulls(tab, layers),
+    found: state.found,
+    searched: state.searched,
+    onScreen: tab?.kind === 'pull' ? rowKey(tab) : undefined,
+  });
+  // With a link to look up again, `⏎` does that.
+  const groups = state.error?.retry === true ? [] : listed;
+  const rows = groups.flatMap(({ items }) => items);
+  const message = messageFor(state, typed, preview, rows.length > 0);
   // The rows say what `⏎` does on them; a message's own button says it everywhere else.
-  const action = rows.length > 0 && state.error === undefined ? enterAction(state) : undefined;
+  const on = rows.find(({ id }) => id === state.highlighted) ?? rows[0];
+  const note = rows.length > 0 ? footNote(state, typed, preview) : undefined;
   return (
     <Palette<Row>
       open={state.open}
@@ -203,32 +277,28 @@ export function OpenBox() {
       }}
       onClosed={boxClosed}
       label="Open pull request"
-      placeholder="Paste pull request link"
-      mono
-      icon="link"
-      mode={state.fromClipboard ? 'From clipboard' : undefined}
+      placeholder="Search by title, repo or number, or paste a link"
+      icon="git-pull-request"
       query={state.text}
       onQueryChange={typeText}
-      groups={rows.length === 0 ? [] : [{ items: rows }]}
+      groups={groups}
       itemId={(row) => row.id}
-      onRun={(row) => {
-        if (state.opening) return;
-        if (row.kind === 'as') void openAs(row.login);
-        else void openText(state.text);
-      }}
-      onHighlight={(row) => highlight(row?.kind === 'as' ? row.login : undefined)}
+      onRun={openListed}
+      onHighlight={(row) => highlight(row?.id)}
       onSubmit={submit}
-      renderItem={(row) =>
-        preview?.kind === 'pull' ? <RowView row={row} preview={preview} /> : null
+      renderItem={(row) => <RowView row={row} several={several} />}
+      message={message}
+      empty={
+        typed.kind === 'words' && message === undefined ? (
+          <EmptyState fit="row" icon="search-x" title={`No pull requests match “${typed.words}”`} />
+        ) : null
       }
-      message={messageFor(state, preview)}
-      empty={null}
       foot={
-        note === undefined && action === undefined ? undefined : (
+        on === undefined ? undefined : (
           <>
             {note !== undefined && <span className="min-w-0">{note}</span>}
             <span className="flex-1" />
-            {action !== undefined && <PaletteHint keys={labels('enter')}>{action}</PaletteHint>}
+            <PaletteHint keys={labels('enter')}>{rowAction(on)}</PaletteHint>
           </>
         )
       }

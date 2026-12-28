@@ -1,5 +1,5 @@
 import type { Repo } from '@lo/git';
-import { PullRef, sameLogin, type Remembered, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type PullRequest, type Remembered, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
 import type { GithubAccess } from '../accounts/service.ts';
@@ -292,6 +292,22 @@ export function accountToOpen(
   if (before !== undefined) return before;
   if (remembered.owner !== undefined) return as(remembered.owner);
   return signedIn.length === 1 ? signedIn[0] : undefined;
+}
+
+/** A pull request's state, as its GraphQL details say it. */
+export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
+  switch (details.state) {
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case 'OPEN':
+      return details.isDraft ? 'draft' : 'open';
+    default:
+      // A state GitHub adds later reads as open, as its pull request still is to Lo.
+      details.state satisfies never;
+      return details.isDraft ? 'draft' : 'open';
+  }
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

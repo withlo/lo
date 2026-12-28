@@ -1,11 +1,12 @@
-// Opening pull requests: by a link typed or pasted in the open box, from the Recent list, or from
-// another app. Main reads each link, works out which account opens it, and opens it in a tab; a
-// link Lo doesn't show goes to the browser. It also installs the `lo` command, which hands a link
-// from a terminal to Lo.
+// Opening pull requests: in the open box, by a link or a name typed or pasted, from those opened
+// lately, or by the words of a title, which GitHub's search looks for; from the Recent list; or from
+// another app. Main reads each link, works out which account opens it, and opens it in a tab; a link
+// Lo doesn't show goes to the browser. It also installs the `lo` command, which hands a link from a
+// terminal to Lo.
 
 import { z } from 'zod';
 
-import { cause } from '../../ipc/cause.ts';
+import { cause, details } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login } from '../accounts/contract.ts';
 import { helpLink, pullState } from '../tab/contract.ts';
@@ -152,17 +153,42 @@ export const opened = z.discriminatedUnion('kind', [
 ]);
 export type Opened = z.output<typeof opened>;
 
-/** A pull request opened lately, for the Recent list. */
+/** What a list shows of a pull request beside its name: as GitHub last said, once it has. */
+const listed = {
+  title: z.string(),
+  state: pullState.nullable(),
+  /** Its author's login: none for an account GitHub deleted. */
+  author: z.string().nullable(),
+};
+
+/** A pull request opened lately. */
 export const recentPull = z.strictObject({
   ...pullRequest,
-  /** Its title, when Lo had it. */
-  title: z.string().nullable(),
+  ...listed,
+  /** How many of its files the account it was opened with had viewed, once GitHub has said. */
+  viewed: z
+    .strictObject({ viewed: z.number().int().min(0), files: z.number().int().min(1) })
+    .nullable(),
   /** The account it was opened with. */
   login,
   /** When it was last opened, in milliseconds since the Unix epoch. */
   openedAt: z.number(),
 });
 export type RecentPull = z.output<typeof recentPull>;
+
+/** A pull request GitHub's search found. */
+export const foundPull = z.strictObject({ ...pullRequest, ...listed });
+export type FoundPull = z.output<typeof foundPull>;
+
+/**
+ * What GitHub's search found, for every account signed in: the pull requests, each once, the most
+ * recently updated first; and why an account's search failed, if one did, with what GitHub said.
+ */
+export const found = z.strictObject({
+  pulls: z.array(foundPull),
+  failed: z.strictObject({ cause, details: details.optional() }).nullable(),
+});
+export type Found = z.output<typeof found>;
 
 /**
  * Where the `lo` command is: each copy Lo wrote that's on this computer, and whether it's this
@@ -212,8 +238,16 @@ export const contract = defineContract('open', {
      * else on the clipboard ever reaches the window.
      */
     clipboard: { input: z.undefined(), reply: reply<string | null>() },
-    /** The pull requests opened lately, newest first. */
+    /**
+     * The pull requests opened lately, newest first, as Lo last knew them. Asked for them, main reads
+     * how they stand now, and sends them again on `recents` where that's changed.
+     */
     recent: { input: z.undefined(), reply: reply<RecentPull[]>() },
+    /**
+     * The pull requests whose titles have every word of `text`, as GitHub's search finds them among
+     * the repositories opened lately and those each account has a part in.
+     */
+    search: { input: z.strictObject({ text: linkText }), reply: reply<Found>() },
     /** Where the `lo` command is. */
     command: { input: z.undefined(), reply: reply<CommandState>() },
     /**
@@ -226,5 +260,7 @@ export const contract = defineContract('open', {
   topics: {
     /** A link from another app that Lo couldn't open, and why, for a notice. */
     refused: z.strictObject({ why: refusal }),
+    /** The pull requests opened lately, newest first, once GitHub said one stands otherwise. */
+    recents: z.array(recentPull),
   },
 });

@@ -8,6 +8,7 @@ import type {
   Poller,
   PullFiles,
   PullRef,
+  PullRequestState,
   ReadFiles,
   RecentPull,
   Remembered,
@@ -35,6 +36,22 @@ export interface AccountState {
    * use it until a keyring answers.
    */
   needsKeyring: boolean;
+}
+
+/** A pull request opened lately, and how it stood when GitHub last said, once it has. */
+export interface OpenedPull extends RecentPull {
+  readonly stands?: PullStands | undefined;
+}
+
+/** How a pull request opened lately stood when GitHub last said, for its row in a list. */
+export interface PullStands {
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
+  /** `undefined` for a deleted account. */
+  readonly author: string | undefined;
+  /** How many of its `files` the account it was opened with had viewed. */
+  readonly viewed: number;
+  readonly files: number;
 }
 
 /** What happened to an account, or what its poller saw. */
@@ -115,7 +132,13 @@ export interface GithubAccess {
    */
   rememberAccountForRepo(repo: RepoRef, login: string | undefined): Promise<void>;
   /** The pull requests opened most recently, newest first, `limit` at most. */
-  recent(limit?: number): RecentPull[];
+  recent(limit?: number): OpenedPull[];
+  /**
+   * Reads from GitHub how the recent pull requests stand now, but those read moments ago, and
+   * resolves with whether any stands otherwise than was known. An account whose read fails keeps
+   * what it had.
+   */
+  refreshRecent(): Promise<boolean>;
   /** Forgets a pull request opened under a name its repository no longer has. */
   forgetRecent(pull: PullRef): void;
   /** Forgets every answer the pollers kept, never the accounts or the recent pull requests. */

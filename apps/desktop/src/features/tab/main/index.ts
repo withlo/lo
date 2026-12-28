@@ -215,6 +215,9 @@ export default defineFeature(contract, {
     close({ id }, context) {
       tabsOf(context).close(id);
     },
+    reopen(_input, context) {
+      tabsOf(context).reopen();
+    },
     select(choice, context) {
       tabsOf(context).select(choice);
     },

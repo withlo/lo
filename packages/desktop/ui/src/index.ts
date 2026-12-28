@@ -104,7 +104,7 @@ export { FactPerson, Facts, type FactItem } from './Facts.tsx';
 export { LayerList, type LayerListProps, type LayerRow } from './LayerList.tsx';
 export { TypeToConfirm, typedMatches, type TypeToConfirmProps } from './TypeToConfirm.tsx';
 export { Skeleton, Spinner, type SpinnerProps } from './Spinner.tsx';
-export { StatePill, type PullRequestState } from './StatePill.tsx';
+export { STATE_ICONS, StatePill, type PullRequestState } from './StatePill.tsx';
 export {
   StatusActions,
   StatusBall,

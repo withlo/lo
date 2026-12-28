@@ -22,6 +22,7 @@ import {
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 
 import type { Connection, Files, Header, Problem, PullState } from '../contract.ts';
+import { detailsState } from '../service.ts';
 
 /** The pull request as GitHub's REST API gives it: what opening it needs, and its summary. */
 export interface Opened {
@@ -48,22 +49,6 @@ export function summaryState(summary: PullSummary): PullState {
 export function summaryMergedAt(summary: PullSummary): number | undefined {
   const at = Date.parse(summary.merged_at ?? '');
   return Number.isNaN(at) ? undefined : at;
-}
-
-/** A pull request's state, as its GraphQL details say it. */
-export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
-  switch (details.state) {
-    case 'MERGED':
-      return 'merged';
-    case 'CLOSED':
-      return 'closed';
-    case 'OPEN':
-      return details.isDraft ? 'draft' : 'open';
-    default:
-      // A state GitHub adds later reads as open, as its pull request still is to Lo.
-      details.state satisfies never;
-      return details.isDraft ? 'draft' : 'open';
-  }
 }
 
 /** The header from GitHub's REST view of the pull request, as read to open it. */

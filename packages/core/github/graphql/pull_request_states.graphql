@@ -1,0 +1,20 @@
+# How pull requests known by their IDs stand now, up to 100. 1 point.
+query PullRequestStates($ids: [ID!]!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  # Null, with an error, for one the account can no longer see.
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      id
+      title
+      state
+      isDraft
+    }
+  }
+}

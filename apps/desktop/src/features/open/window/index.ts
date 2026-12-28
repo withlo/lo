@@ -24,6 +24,7 @@ import { main } from './main.ts';
 import { OpenBox } from './OpenBox.tsx';
 import { ReadOnly } from './ReadOnly.tsx';
 import { RecentTab } from './Recent.tsx';
+import { recentStore } from './rows.ts';
 
 export default {
   commands: handlers(keys, {
@@ -57,5 +58,7 @@ export default {
     main().subscribe('refused', ({ why }) =>
       said('Couldn’t open the link', { kind: 'refused', why }),
     );
+    // How those opened lately stand, once GitHub has said, for the lists that asked for them.
+    main().subscribe('recents', (rows) => recentStore.setState({ rows }));
   },
 } satisfies WindowFeature;

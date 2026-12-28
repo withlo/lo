@@ -1,4 +1,12 @@
-import { GithubClient, pullRequest, PullRef, RepoRef, Token, type RecentPull } from '@lo/github';
+import {
+  GithubClient,
+  pullRequest,
+  PullRef,
+  RepoRef,
+  Token,
+  type PullRequest,
+  type RecentPull,
+} from '@lo/github';
 import { replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -35,6 +43,33 @@ function summary(title: string) {
 
 function recent(repo: string, number: number, openedAt: number, title?: string): RecentPull {
   return { pull: new PullRef('rozed-dev', repo, number), title, login: 'bot', openedAt };
+}
+
+/** A pull request's details, one of its two files viewed, as the poller reads them. */
+function details(given: Pick<PullRequest, 'id' | 'title'>): PullRequest {
+  return {
+    ...given,
+    number: 1,
+    url: '',
+    state: 'OPEN',
+    isDraft: true,
+    updatedAt: '2026-11-06T08:15:07Z',
+    baseRefName: 'main',
+    baseRefOid: '6ce218eb',
+    headRefName: 'stack-a',
+    headRefOid: 'b046244d',
+    isCrossRepository: false,
+    author: { __typename: 'User', login: 'octocat', avatarUrl: '' },
+    headRepository: null,
+    files: {
+      totalCount: 2,
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        { path: 'a.ts', viewerViewedState: 'VIEWED' },
+        { path: 'b.ts', viewerViewedState: 'DISMISSED' },
+      ],
+    },
+  };
 }
 
 describe('AnswerCache', () => {
@@ -246,6 +281,37 @@ describe('AnswerCache', () => {
     answers.forgetRecent(new PullRef('Rozed-Dev', 'Playground', 2));
 
     expect(answers.recent(10)).toEqual([recent('playground', 3, 300), recent('renamed', 2, 200)]);
+  });
+
+  it('keeps how recent PRs stand, which changes without opening them', async () => {
+    const { cache: answers } = await cache();
+    await answers.recordRecent(recent('playground', 1, 100, 'one'));
+    await answers.recordRecent(recent('playground', 2, 200, 'two'));
+    expect(answers.recent(1)[0]?.stands).toBeUndefined();
+
+    const { pull: one } = recent('playground', 1, 0);
+    const { pull: two } = recent('playground', 2, 0);
+    answers.describeRecent('bot', one, details({ id: 'PR_1', title: 'One' }), 1000);
+    answers.describeRecent('bot', two, details({ id: 'PR_2', title: 'Two' }), 2000);
+    // Not as another account has it.
+    answers.describeRecent('other', two, details({ id: 'PR_3', title: 'Three' }), 3000);
+    const stands = { state: 'OPEN', isDraft: true, author: 'octocat', viewed: 1, files: 2 };
+    expect(answers.recent()).toMatchObject([
+      { title: 'Two', stands },
+      { title: 'One', stands },
+    ]);
+
+    expect(answers.unsureRecent(2000)).toEqual(new Map([['bot', ['PR_1']]]));
+    const merged = { title: 'One', state: 'MERGED', isDraft: false } as const;
+    expect(answers.restateRecent(['PR_1'], new Map([['PR_1', merged]]), 5000)).toBe(true);
+    expect(answers.recent()[1]).toMatchObject({
+      title: 'One',
+      stands: { ...stands, state: 'MERGED', isDraft: false },
+    });
+    // A merged one stays so, and one GitHub says nothing of isn't asked about again at once.
+    expect(answers.unsureRecent(9000)).toEqual(new Map([['bot', ['PR_2']]]));
+    expect(answers.restateRecent(['PR_2'], new Map(), 9000)).toBe(false);
+    expect(answers.unsureRecent(9000)).toEqual(new Map());
   });
 
   it('keeps a pull request once, as its repository was last named', async () => {

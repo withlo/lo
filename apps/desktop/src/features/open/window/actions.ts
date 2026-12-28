@@ -4,10 +4,14 @@
 import { notify, refuse } from '../../../window/commands/notices.tsx';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
-import { chosenRow, filterRecent, recentStore, rowKey, rowLink, stepRow } from './rows.ts';
+import { rowKey, rowLink } from './pulls.ts';
+import { chosenRow, filterRecent, recentStore, stepRow } from './rows.ts';
 import { isNotPull, notPullLine, refusalReason } from './words.ts';
 
-/** Asks main for the pull requests opened lately, for the list. */
+/** The links opened from the open box, and from the clipboard, since the window opened. */
+export const openedLinks = new Set<string>();
+
+/** Asks main for the pull requests opened lately, for the lists of them. */
 export async function loadRecent(): Promise<void> {
   try {
     recentStore.setState({ rows: await main().recent() });
@@ -94,6 +98,7 @@ export async function pasteLink(): Promise<void> {
       refuse('No pull request link on the clipboard');
       return;
     }
+    openedLinks.add(link);
     said('Couldn’t open the link', await main().open({ text: link }));
   } catch (error) {
     console.error("Lo couldn't open the link on the clipboard:", error);

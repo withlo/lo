@@ -1,6 +1,7 @@
 // The open feature in main: it reads links, from the open box, the Recent list and other apps, and
-// opens each through the tabs, as the account that can see it; hands the window the pull request
-// link on the clipboard, and nothing else from it; and installs the `lo` command.
+// opens each through the tabs, as the account that can see it; lists the pull requests opened lately,
+// and searches GitHub for others; hands the window the pull request link on the clipboard, and
+// nothing else from it; and installs the `lo` command.
 
 import { join } from 'node:path';
 
@@ -15,11 +16,11 @@ import { tabs } from '../../tab/service.ts';
 import {
   commandState,
   contract,
+  found,
   installed,
   opened,
   preview,
   recentPull,
-  type RecentPull,
 } from '../contract.ts';
 import {
   BUNDLE_ID,
@@ -32,6 +33,7 @@ import {
   type Launch,
 } from './command.ts';
 import { Browser, link, look, pullLinkIn, type LinkOptions } from './link.ts';
+import { recentPulls, search } from './pulls.ts';
 
 const log = (line: string) => console.error(`open: ${line}`);
 
@@ -107,20 +109,20 @@ export default defineFeature(contract, {
     async clipboard() {
       return pullLinkIn(await clipboard.readText());
     },
-    recent(_input, { use }) {
-      return use(github)
-        .recent(RECENT)
-        .flatMap(({ pull, title, login, openedAt }): RecentPull[] => {
-          const row = recentPull.safeParse({
-            owner: pull.repo.owner,
-            repo: pull.repo.name,
-            number: pull.number,
-            title: title ?? null,
-            login,
-            openedAt,
-          });
-          return row.success ? [row.data] : [];
-        });
+    recent(_input, { use, publish }) {
+      const accounts = use(github);
+      const recent = () =>
+        recentPulls(accounts.recent(RECENT)).filter((row) => recentPull.safeParse(row).success);
+      accounts
+        .refreshRecent()
+        .then((changed) => {
+          if (changed) publish('recents', recent());
+        })
+        .catch((error: unknown) => log(`reading how the recent ones stand: ${String(error)}`));
+      return recent();
+    },
+    async search({ text }, { use }) {
+      return found.parse(await search(text, use(github), log));
     },
     async command() {
       return commandState.parse(await findCommand(folders(), commandScript(launch())));

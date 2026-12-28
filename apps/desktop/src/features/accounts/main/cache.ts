@@ -4,9 +4,18 @@
 // missing, since what the poller keeps is its own shape and changes with it. Clearing the cache
 // forgets what the pollers read, but never the accounts or the recent pull requests.
 
-import { PullRef, type CacheEntry, type PollCache, type RecentPull } from '@lo/github';
+import {
+  PullRef,
+  type CacheEntry,
+  type PollCache,
+  type PullRequest,
+  type PullRequestStanding,
+  type PullRequestState,
+  type RecentPull,
+} from '@lo/github';
 
-import type { Database } from '../../../main/database.ts';
+import type { Database, Row } from '../../../main/database.ts';
+import type { OpenedPull, PullStands } from '../service.ts';
 import { integer, text, textOrNothing } from './columns.ts';
 
 /** How many recent pull requests are kept. */
@@ -126,11 +135,11 @@ export class AnswerCache implements PollCache {
   }
 
   /** The pull requests opened most recently, newest first: `limit` of them at most. */
-  recent(limit = RECENT_PULLS): RecentPull[] {
+  recent(limit = RECENT_PULLS): OpenedPull[] {
     return this.#database
       .prepare(
-        `SELECT owner, repo, number, title, login, opened_at FROM accounts_recent
-         ORDER BY opened_at DESC, rowid DESC LIMIT ?`,
+        `SELECT owner, repo, number, title, login, opened_at, state, is_draft, author, viewed, files
+         FROM accounts_recent ORDER BY opened_at DESC, rowid DESC LIMIT ?`,
       )
       .all(limit)
       .map((row) => ({
@@ -138,7 +147,83 @@ export class AnswerCache implements PollCache {
         title: textOrNothing(row, 'title'),
         login: text(row, 'login'),
         openedAt: integer(row, 'opened_at'),
+        stands: standsOf(row),
       }));
+  }
+
+  /**
+   * Notes how `pull`, opened with `login`, stands as its `details` say, read at `at`: nothing for one
+   * that isn't among the recent ones.
+   */
+  describeRecent(login: string, pull: PullRef, details: PullRequest, at: number): void {
+    const files = details.files?.nodes ?? [];
+    this.#database
+      .prepare(
+        `UPDATE accounts_recent SET
+           title = ?, node_id = ?, state = ?, is_draft = ?, author = ?, viewed = ?, files = ?,
+           read_at = ?
+         WHERE owner = ? AND repo = ? AND number = ? AND login = ?`,
+      )
+      .run(
+        details.title,
+        details.id,
+        details.state,
+        details.isDraft ? 1 : 0,
+        details.author?.login ?? null,
+        files.filter((file) => file?.viewerViewedState === 'VIEWED').length,
+        details.files?.totalCount ?? 0,
+        at,
+        pull.repo.owner,
+        pull.repo.name,
+        pull.number,
+        login,
+      );
+  }
+
+  /**
+   * The node IDs of the recent pull requests whose state may have changed since it was last read,
+   * before `before`, by the account each was opened with: a merged one's never does.
+   */
+  unsureRecent(before: number): Map<string, string[]> {
+    const unsure = new Map<string, string[]>();
+    const rows = this.#database
+      .prepare(
+        `SELECT login, node_id FROM accounts_recent
+         WHERE node_id IS NOT NULL AND state <> 'MERGED' AND read_at < ?`,
+      )
+      .all(before);
+    for (const row of rows) {
+      const login = text(row, 'login');
+      unsure.set(login, [...(unsure.get(login) ?? []), text(row, 'node_id')]);
+    }
+    return unsure;
+  }
+
+  /**
+   * Notes how the recent pull requests asked about by their node IDs, `asked`, stood at `at`: one
+   * without a standing stays as it was. Returns whether any stands otherwise than was known.
+   */
+  restateRecent(
+    asked: readonly string[],
+    standings: ReadonlyMap<string, PullRequestStanding>,
+    at: number,
+  ): boolean {
+    const read = this.#database.prepare('UPDATE accounts_recent SET read_at = ? WHERE node_id = ?');
+    const restate = this.#database.prepare(
+      `UPDATE accounts_recent SET title = ?, state = ?, is_draft = ?
+       WHERE node_id = ? AND (title IS NOT ? OR state IS NOT ? OR is_draft IS NOT ?)`,
+    );
+    let changed = false;
+    this.#database.transaction(() => {
+      for (const id of asked) {
+        read.run(at, id);
+        const standing = standings.get(id);
+        if (!standing) continue;
+        const now = [standing.title, standing.state, standing.isDraft ? 1 : 0];
+        if (Number(restate.run(...now, id, ...now).changes) > 0) changed = true;
+      }
+    });
+    return changed;
   }
 
   /**
@@ -155,4 +240,21 @@ export class AnswerCache implements PollCache {
   clear(): void {
     this.#database.exec('DELETE FROM accounts_answers');
   }
+}
+
+/** How a recent pull request's row says it stands, once that's been read. */
+function standsOf(row: Row): PullStands | undefined {
+  const state = textOrNothing(row, 'state');
+  if (!isState(state)) return undefined;
+  return {
+    state,
+    isDraft: integer(row, 'is_draft') === 1,
+    author: textOrNothing(row, 'author'),
+    viewed: integer(row, 'viewed'),
+    files: integer(row, 'files'),
+  };
+}
+
+function isState(state: string | undefined): state is PullRequestState {
+  return state === 'OPEN' || state === 'CLOSED' || state === 'MERGED';
 }
