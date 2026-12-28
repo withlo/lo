@@ -2181,15 +2181,17 @@ export class Poller {
           client.readAnew();
           const answer = await settle(request(sending));
           // Noted and taken in within the turn, so nothing read before the write lands meanwhile, and
-          // the write after it sees what this one's answer said.
+          // the write after it sees what this one's answer said. What fails here is no answer to it.
           let said: readonly Took[] | undefined;
           if (answer.ok) this.#safely(() => (said = took?.(answer.value)));
-          wrote(said);
-          this.#answeredWith(client, answer);
-          this.#heardWrite(client, answer, content ?? false);
+          this.#safely(() => wrote(said));
+          this.#safely(() => {
+            this.#answeredWith(client, answer);
+            this.#heardWrite(client, answer, content ?? false);
+          });
           if (answer.ok && followUp) {
             await this.#followUp(client, sending, followUp, answer.value);
-            wrote();
+            this.#safely(wrote);
           }
           return answer;
         }, signal),
@@ -2198,14 +2200,17 @@ export class Poller {
       if (!turn.ok) return turn;
       result = turn.value;
     }
-    const rereads = again?.(result) ?? [];
-    for (const target of targets) {
-      if (target instanceof PullRef) {
-        for (const { name, afresh } of rereads) this.#readAgain(target, name, afresh, true);
+    const ended = result;
+    this.#safely(() => {
+      const rereads = again?.(ended) ?? [];
+      for (const target of targets) {
+        if (target instanceof PullRef) {
+          for (const { name, afresh } of rereads) this.#readAgain(target, name, afresh, true);
+        }
       }
-    }
+    });
     await Promise.all(targets.map((target) => this.#invalidate(target, changes)));
-    return result;
+    return ended;
   }
 
   /**

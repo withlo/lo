@@ -763,6 +763,24 @@ test('a write answers what it did when its follow-up throws', async () => {
   ]);
 });
 
+test('a write answers what it did when what to read again after it can’t be told', async () => {
+  const t = await Polling.start('again_throws', [comment(recorded())]);
+  const sent = t.poller.writeChanging(
+    [pr(1)],
+    (client) =>
+      client.write(
+        'POST',
+        '/repos/rozed-dev/playground/issues/1/comments',
+        JSON.stringify({ body: 'hi' }),
+        (json: unknown) => json,
+      ),
+    { changes: [], again: thrown },
+  );
+
+  expect(idOf(await t.finish(sent))).toBe(1);
+  expect(t.logs).toEqual(['following what changed: Error: the follow-up failed']);
+});
+
 test('a write that hits a rate limit pauses polling', async () => {
   const r = recorded();
   const limited = comment(r);

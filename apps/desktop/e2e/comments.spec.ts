@@ -695,32 +695,38 @@ async function draftLines(page: Page, tab: string): Promise<string[]> {
 interface HeldWrite {
   /** Resolves once Lo has sent one. */
   sent: Promise<void>;
+  /** Has GitHub refuse each write held, and those to come. */
+  refuse(): void;
   /** Cuts each write held, and those to come, unanswered, as a network gone would. */
   drop(): void;
-  /** Holds a write until it's dropped. */
-  hold(): Promise<void>;
+  /** Holds a write until it's refused or dropped, and has it end so. */
+  hold(): Promise<Response>;
 }
 
 /**
  * `onStacks`, whose cassette has no timeline, so each is an empty one: once visited, it draws its box.
- * Each write is held on its way until the test drops it.
+ * Each write is held on its way until the test has GitHub refuse it, or drops it, and one dropped is
+ * said not to have gone by the first look for it.
  */
 const withTimeline = onStacks.extend<{ write: HeldWrite }>({
   // oxlint-disable-next-line no-empty-pattern
   write: async ({}, use) => {
     const sent = Promise.withResolvers<void>();
-    const dropped = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<'refused' | 'dropped'>();
     await use({
       sent: sent.promise,
-      drop: () => dropped.resolve(),
+      refuse: () => ended.resolve('refused'),
+      drop: () => ended.resolve('dropped'),
       hold: async () => {
         sent.resolve();
-        await dropped.promise;
-        throw new Error('dropped');
+        if ((await ended.promise) === 'dropped') throw new Error('dropped');
+        const errors = [{ type: 'UNPROCESSABLE', message: 'This thread is locked', path: [] }];
+        return Response.json({ data: null, errors });
       },
     });
-    dropped.resolve();
+    ended.resolve('dropped');
   },
+  launch: ({ launch }, use) => use({ ...launch, env: { ...launch.env, LO_CATCHES_UP_MS: '1000' } }),
   githubOrigin: async ({ github, write }, use) => {
     const origin = new URL(github.urls.api).origin;
     const front = await frontOf(origin, (url, body) => {
@@ -993,35 +999,45 @@ test.describe('writing in a code block’s popover', () => {
     },
   );
 
-  withTimeline(
-    'with the Timeline visited first, a reply whose popover closed on its way, then went nowhere, says so in a toast, whose “Show thread” opens it in the popover again, taking what’s typed',
-    async ({ page, write }) => {
-      test.setTimeout(60_000);
-      await open(page, STACK.b);
-      const block = codeBlock(page, 'src/cost.ts');
-      await expect(block.locator('[data-lo-code="drawn"]')).toBeAttached({ timeout: 30_000 });
-      await timelineVisited(page);
-      await block.getByRole('button', { name: 'Unresolved thread · line 5', exact: true }).click();
-      const popover = page.locator('[data-lo-middle-view="overview.view"] .lo-ov > .lo-threadpop');
-      await popover.getByRole('button', { name: 'Reply', exact: true }).click();
-      let box = await popoverBox(page);
-      await page.keyboard.type('Rounded up, x');
-      await page.keyboard.press(`${cmd}+Enter`);
-      await write.sent;
-      // The popover closes while the reply's on its way, which then goes nowhere.
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Escape');
-      await expect(popover).toBeHidden();
-      write.drop();
-      const show = page.getByRole('button', { name: 'Show thread', exact: true });
-      await expect(show).toBeVisible({ timeout: 20_000 });
-      await show.click();
-      box = await popoverBox(page);
-      await expect(box.locator('.cm-content')).toContainText('Rounded up, x');
-      await page.keyboard.type(' again');
-      await expect(box.locator('.cm-content')).toContainText('again');
-    },
-  );
+  for (const [went, ends] of [
+    ['was refused', 'refuse'],
+    ['went nowhere', 'drop'],
+  ] as const) {
+    withTimeline(
+      `with the Timeline visited first, a reply whose popover closed on its way, then ${went}, says so in a toast, whose “Show thread” opens it in the popover again, taking what’s typed`,
+      async ({ page, write }) => {
+        test.setTimeout(60_000);
+        await open(page, STACK.b);
+        const block = codeBlock(page, 'src/cost.ts');
+        await expect(block.locator('[data-lo-code="drawn"]')).toBeAttached({ timeout: 30_000 });
+        await timelineVisited(page);
+        await block
+          .getByRole('button', { name: 'Unresolved thread · line 5', exact: true })
+          .click();
+        const popover = page.locator(
+          '[data-lo-middle-view="overview.view"] .lo-ov > .lo-threadpop',
+        );
+        await popover.getByRole('button', { name: 'Reply', exact: true }).click();
+        let box = await popoverBox(page);
+        await page.keyboard.type('Rounded up, x');
+        await page.keyboard.press(`${cmd}+Enter`);
+        await write.sent;
+        // The popover closes while the reply's on its way.
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await expect(popover).toBeHidden();
+        write[ends]();
+        const show = page.getByRole('button', { name: 'Show thread', exact: true });
+        // One dropped is looked for ten seconds after it was sent.
+        await expect(show).toBeVisible({ timeout: 20_000 });
+        await show.click();
+        box = await popoverBox(page);
+        await expect(box.locator('.cm-content')).toContainText('Rounded up, x');
+        await page.keyboard.type(' again');
+        await expect(box.locator('.cm-content')).toContainText('again');
+      },
+    );
+  }
 
   onStacks(
     'with an edit open in the diff, hidden again, Reply in a code block’s popover opens its own box there, which takes what’s typed',

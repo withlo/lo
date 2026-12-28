@@ -22,6 +22,7 @@ import {
   pollEvery,
   watchedEvery,
   answerStart,
+  catchesUp,
 } from './environment.ts';
 
 describe('appName', () => {
@@ -172,6 +173,7 @@ describe('the test runs’ waits for GitHub', () => {
     { read: pollEvery, name: 'LO_POLL_MS' },
     { read: watchedEvery, name: 'LO_WATCHED_POLL_MS' },
     { read: answerStart, name: 'LO_ANSWER_START_MS' },
+    { read: catchesUp, name: 'LO_CATCHES_UP_MS' },
   ])(
     '$name sets its wait in a build run from source, and nothing in a packaged one',
     ({ read, name }) => {
@@ -192,6 +194,7 @@ describe('a wait in milliseconds', () => {
     { read: pollEvery, name: 'LO_POLL_MS' },
     { read: watchedEvery, name: 'LO_WATCHED_POLL_MS' },
     { read: answerStart, name: 'LO_ANSWER_START_MS' },
+    { read: catchesUp, name: 'LO_CATCHES_UP_MS' },
   ])('$name below 1 ms or past the longest a timer takes is Lo’s own', ({ read, name }) => {
     const wait = (value: string) => read({ packaged: false, env: { [name]: value } });
     expect(wait('1')).toBe(1);

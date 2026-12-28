@@ -11,6 +11,7 @@ import {
   type ReviewWriteRefusal,
   type Sent,
 } from '@lo/github';
+import { sameCommentText } from '@lo/review';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -239,6 +240,7 @@ function setup({
   const told = { times: 0 };
   /** How often GitHub was asked which comments your pending review holds. */
   const looked = { times: 0 };
+  const logs: string[] = [];
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
     get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
@@ -323,7 +325,7 @@ function setup({
     approvalChanged: (pull, login) => approvals.push(`${login} on ${pull.toString()}`),
     refused: () => void (told.times += 1),
     front: () => front,
-    log: () => {},
+    log: (line) => logs.push(line),
     settleAfter: 10_000,
     retryAfter: 30_000,
   };
@@ -347,7 +349,17 @@ function setup({
     told,
     looked,
     pressed,
+    logs,
   };
+}
+
+/** Has `pressed` keep nothing from here on, as on a full disk. */
+function filled(pressed: PressedStore): void {
+  for (const write of ['drop', 'refused', 'keep'] as const) {
+    vi.spyOn(pressed, write).mockImplementation(() => {
+      throw new Error('database or disk is full');
+    });
+  }
 }
 
 /** What a summary is kept by. */
@@ -399,8 +411,12 @@ function summaryDrafts(
         sentAt: sent === null ? null : at,
       });
     },
-    takeSummary(login, pull) {
-      kept.delete(key(login, pull));
+    tookSummary(login, pull, sent, also) {
+      const was = kept.get(key(login, pull));
+      if (was && !sameCommentText(was.text, sent) && was.text.trim() !== '') {
+        kept.set(key(login, pull), { ...was, sent: null, sentAt: null });
+      } else kept.delete(key(login, pull));
+      also();
     },
     markedSummaries: () =>
       [...kept.values()].flatMap((summary) =>
@@ -772,11 +788,61 @@ function review(overrides: Partial<ReviewNode> = {}): ReviewNode {
   };
 }
 
+describe('GitHub’s answer, as nothing can be saved here any more', () => {
+  test('that it took a review has it submitted, and its summary isn’t offered again', async () => {
+    vi.useFakeTimers();
+    const { made, pressed, summary, published, sent, logs } = setup({
+      answers: [{ review: 'PRR_1' }],
+      takes: 1_000,
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(1);
+    filled(pressed);
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    expect(summary()).toBeUndefined();
+    expect(published.at(-1)).toMatchObject({
+      state: null,
+      submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' },
+    });
+    expect(logs).toContain('keeping how a review went: database or disk is full');
+  });
+
+  test('that it took a review has it submitted, though what hears of it throws', async () => {
+    const { made, approvals, sent } = setup({ answers: [{ review: 'PRR_1' }], turn: 'held' });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    vi.spyOn(approvals, 'push').mockImplementation(() => {
+      throw new Error('No such pull request.');
+    });
+
+    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('that it refused one has it said, its summary kept', async () => {
+    vi.useFakeTimers();
+    const { made, pressed, summary, state } = setup({
+      answers: [{ refusal: 'gone' }],
+      takes: 1_000,
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(500);
+    filled(pressed);
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(went).resolves.toMatchObject({ kind: 'refused' });
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+  });
+});
+
 describe('a lost answer', () => {
   test('is looked for once the wait is over, never sent again meanwhile, and found, it’s done', async () => {
     vi.useFakeTimers();
     const sentAt = Date.now();
-    const { made, sent, summary, published, readAt, state } = setup({
+    const { made, sent, summary, published, readAt, state, logs } = setup({
       pending: pendingOn(HEAD),
       answers: [lost()],
       reads: [
@@ -791,6 +857,8 @@ describe('a lost answer', () => {
     });
     expect(state()).toBe('checking');
     expect(summary()).toMatchObject({ sent: 'Fix it.', sentAt });
+    // What was said of it, which no window says.
+    expect(logs).toEqual([expect.stringMatching(/^submitting a review, which may have gone: ./)]);
     // Until Lo knows, nothing more goes.
     await expect(made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Fix it.')).resolves.toEqual({
       kind: 'refused',
@@ -946,6 +1014,54 @@ describe('a lost answer', () => {
     expect(again.summary()).toBeUndefined();
     expect(again.published.at(-1)).toMatchObject({ submitted: { event: 'APPROVE', on: HEAD } });
     expect(first.pressed.list()).toEqual([]);
+  });
+
+  test('one sent before Lo quit wasn’t submitted only as a read 30 s after Lo starts again says', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const first = setup({ kept, takes: 60_000 });
+    void first.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    // GitHub may have had it until then.
+    await vi.advanceTimersByTimeAsync(20_000);
+    first.made.stop();
+    const again = setup({ kept, pressed: first.pressed });
+    again.made.resume();
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+    expect(again.readAt).not.toEqual([]);
+    expect(again.state()).toBe('checking');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(again.state()).toBe('notSubmitted');
+  });
+
+  test('one submitted again, its answer lost again, is looked for as long again', async () => {
+    vi.useFakeTimers();
+    const { made, state } = setup({ answers: [lost(), lost()] });
+    for (const looked of [1, 2]) {
+      await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect([looked, state()]).toEqual([looked, 'checking']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([looked, state()]).toEqual([looked, 'notSubmitted']);
+    }
+  });
+
+  test('“Check again” counts from when the answer was lost', async () => {
+    vi.useFakeTimers();
+    const refused = new GithubError({ kind: 'notFound', message: 'gone' });
+    const { made, state } = setup({
+      answers: [lost()],
+      takes: 25_000,
+      reads: [refused, { reviews: [], ahead: 0 }],
+    });
+    void made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+    await vi.advanceTimersByTimeAsync(25_001);
+    expect(state()).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(9_999);
+    made.check('t1');
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 10_001);
+    expect(state()).toBe('checking');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state()).toBe('notSubmitted');
   });
 });
 
@@ -1319,6 +1435,62 @@ describe('a review pressed as Lo quits', () => {
     made.forget('Rozed-Bot');
     expect(pressed.list()).toEqual([]);
   });
+
+  test('looked for as its account is removed, stands in nobody’s way once it’s signed in again', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, state, sent } = setup({ answers: [lost(), {}], kept });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('checking');
+    made.forget('Rozed-Bot');
+    kept.clear();
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    made.follow('t1');
+    expect(state()).toBeNull();
+    const again = await made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    expect(again).toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
+
+  test('still on its way as its account is removed, stands in the way only until its answer is lost', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, sent } = setup({ answers: [lost(), {}], kept, takes: 1_000 });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(500);
+    made.forget('Rozed-Bot');
+    kept.clear();
+    const press = () => made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    await expect(press()).resolves.toMatchObject({ refusal: { kind: 'busy' } });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    const again = press();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(again).resolves.toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
+
+  test.each([
+    ['forward', 3_600_000],
+    ['back', -3_600_000],
+  ])(
+    'and lost, isn’t said not to be submitted sooner or later for a clock set %s',
+    async (_, by) => {
+      vi.useFakeTimers();
+      const { made, state, readAt } = setup({ answers: [lost()], takes: 1_000 });
+      const sending = made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(500);
+      vi.setSystemTime(Date.now() + by);
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(sending).resolves.toEqual({ kind: 'lost' });
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect(readAt.length).toBeGreaterThan(0);
+      expect(state()).toBe('checking');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(state()).toBe('notSubmitted');
+    },
+  );
 });
 
 test('a review is found by its pending review, or else by when it was submitted, its summary and verdict', () => {

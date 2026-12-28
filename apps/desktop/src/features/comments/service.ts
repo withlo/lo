@@ -118,8 +118,12 @@ export interface DraftsService {
    * a restart; `null` settles it.
    */
   markSummarySent(login: string, pull: PullRef, sent: string | null, at: number): void;
-  /** Removes the summary, once its review is submitted. */
-  takeSummary(login: string, pull: PullRef): void;
+  /**
+   * GitHub has the review sent with the summary `sent`: the summary goes, but text typed since
+   * stays. That holds until Lo quits though it can't be saved, which it throws: a Lo started again
+   * finds it marked sent. `also` is saved with it, both or neither.
+   */
+  tookSummary(login: string, pull: PullRef, sent: string, also: () => void): void;
   /** Every summary marked sent, by its account and pull request, as after a restart. */
   markedSummaries(): { login: string; pull: PullRef; summary: SummaryDraft }[];
 }

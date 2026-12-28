@@ -447,24 +447,32 @@ describe('resolving', () => {
     expect(stands()).toEqual([]);
     expect(fake.afresh).toEqual(['ReviewThreads']);
     // Not resolved, it says so; refused, it can't tell.
-    const notDone = poller([lost()]);
+    const notDone = poller([lost(), lost()]);
     const twice = writer(notDone);
     await twice.made.resolve('t1', THREAD, true);
     notDone.threads.now = { nodes: [thread([])], missing: 0 };
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(29_000);
+    // Until then a read may be from before GitHub had it.
+    expect(notDone.readAt).toHaveLength(2);
+    expect(twice.stands()).toMatchObject([{ stands: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(twice.stands()).toMatchObject([{ stands: 'notDone' }]);
+    // Asked again, and lost again, it waits as long again.
+    await twice.made.resolve('t1', THREAD, true);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(twice.stands()).toMatchObject([{ stands: 'checking' }]);
     const refusing = poller([lost()]);
     const unknown = writer(refusing);
     await unknown.made.resolve('t1', THREAD, true);
     refusing.threads.now = new GithubError({ kind: 'notFound', message: 'gone' });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(unknown.stands()).toMatchObject([{ stands: 'unknown' }]);
-    expect([...fake.sent, ...notDone.sent, ...refusing.sent]).toHaveLength(3);
+    expect([fake.sent.length, notDone.sent.length, refusing.sent.length]).toEqual([1, 2, 1]);
     // Looked at again when the reader asks, it's checking until a read says, and nothing's sent.
     unknown.made.checkAct('t1', THREAD);
     expect(unknown.stands()).toMatchObject([{ stands: 'checking' }]);
     refusing.threads.now = { nodes: [thread([])], missing: 0 };
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(unknown.stands()).toMatchObject([{ stands: 'notDone' }]);
     expect(refusing.sent).toHaveLength(1);
     // Asked again, it goes, and how it stands is the new answer's.
@@ -613,6 +621,9 @@ describe('editing', () => {
       if (now) fake.comments.set(MINE, now);
       else fake.comments.delete(MINE);
       await vi.advanceTimersByTimeAsync(10_000);
+      // It went, or that read may be from before GitHub had it.
+      expect(last().map(({ sending }) => sending)).toEqual(drafts.map(() => 'checking'));
+      await vi.advanceTimersByTimeAsync(20_000);
       expect(last()).toMatchObject(drafts);
       expect(fake.sent).toHaveLength(1);
     }
@@ -729,7 +740,7 @@ describe('deleting', () => {
     fake.comments.set(MINE, { body: 'Start higher?' });
     expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({ kind: 'lost' });
     expect(stands()).toMatchObject([{ change: 'delete', comment: MINE, stands: 'checking' }]);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(stands()).toMatchObject([{ stands: 'notDone' }]);
     // Asked again, it's gone by the time the read is made.
     fake.sent.length = 0;
@@ -946,7 +957,7 @@ describe('a change whose window has gone', () => {
       const again = writer(next, info(), over);
       expect(again.stands()).toMatchObject([{ stands: 'checking' }]);
       expect(again.made.unsaidActs()).toEqual([]);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(again.undone.times).toBe(went ? 0 : 1);
       // Someone may have taken it back since.
       const taken = left({ stands: 'notShown', earlier: true });
@@ -969,7 +980,7 @@ describe('a change whose window has gone', () => {
     expect(stands()).toMatchObject([{ stands: 'unknown', earlier: true }]);
     next.threads.now = threadIs(false);
     made.checkAct('t1', THREAD, page());
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(stands()).toMatchObject([{ stands: 'notShown', earlier: true }]);
     // The thread has been read: there's nothing left to check.
     made.checkAct('t1', THREAD, page());
@@ -985,7 +996,7 @@ describe('a change whose window has gone', () => {
     const fake = poller([]);
     fake.comments.set(MINE, { body: 'Start higher?' });
     const { made } = writer(fake, info(), keptBy(deleting, Date.now()));
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(says(made)).toEqual([left({ ...deleting, earlier: true })]);
     // One never sent, whose comment went by now, needs no saying.
     fake.comments.delete(MINE);
@@ -1119,13 +1130,13 @@ describe('a change whose window has gone', () => {
     fake.comments.set(MINE, { body: 'Start higher?' });
     const { made, undone } = writer(fake, view);
     await made.remove('t1', THREAD, MINE, asked, page());
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     // Its tab open, that says it.
     expect([undone.times, made.unsaidActs()]).toEqual([0, []]);
     await made.remove('t1', THREAD, MINE, asked, page());
     Object.assign(view, { id: 'closed' });
     made.follow('t1');
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(undone.times).toBe(1);
     expect(made.unsaidActs()).toEqual([left({ comment: MINE, change: 'delete' }, null)]);
   });
