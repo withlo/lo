@@ -73,19 +73,19 @@ class Living {
     if (this.instead) return this.instead;
     if (this.glanced && what.endsWith('(etag)')) return this.glanced;
     if (this.restless) this.change({ review_comments: 100 + this.#version });
-    const answer = withBody(at(this.#recorded, 0), (body) => {
+    const current = withBody(at(this.#recorded, 0), (body) => {
       Object.assign(object(body), this.#now);
     });
-    answer.response.headers['etag'] = `"${this.#version}"`;
-    if (!this.tagged) delete answer.response.headers['etag'];
-    const updated = JSON.stringify(object(answer.response.body)['updated_at']);
+    current.response.headers['etag'] = `"${this.#version}"`;
+    if (!this.tagged) delete current.response.headers['etag'];
+    const updated = JSON.stringify(object(current.response.body)['updated_at']);
     const same =
       (what.endsWith('(etag)') && this.#given.version === this.#version) ||
       (what.endsWith('(since)') && this.#given.updated === updated);
     this.#given = { version: this.#version, updated };
-    if (!same) return answer;
-    const { headers } = answer.response;
-    return { request: answer.request, response: { status: 304, headers } };
+    if (!same) return current;
+    const { headers } = current.response;
+    return { request: current.request, response: { status: 304, headers } };
   };
 }
 
@@ -387,12 +387,12 @@ async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
     there: (what) => {
       const [, number, conditional] = /^GET \/pulls\/(\d+)( \(\w+\))?$/.exec(what) ?? [];
       if (number === undefined) return undefined;
-      const answer = withBody(at(r, 0), (body) => {
+      const current = withBody(at(r, 0), (body) => {
         object(body)['number'] = Number(number);
       });
-      if (conditional === undefined) return answer;
-      const { headers } = answer.response;
-      return { request: answer.request, response: { status: 304, headers } };
+      if (conditional === undefined) return current;
+      const { headers } = current.response;
+      return { request: current.request, response: { status: 304, headers } };
     },
   });
   t.poller.setPresence(presence);

@@ -197,7 +197,7 @@ export class Replay {
     if (!latest) throw new ReplayError(`cassette ${this.name} has no ${resource} to change`);
     const body = made(latest, now.change);
     const updated = isObject(body) ? body['updated_at'] : undefined;
-    const headers = { ...latest.response.headers, etag: now.etag };
+    const headers: RecordedResponse['headers'] = { ...latest.response.headers, etag: now.etag };
     if (typeof updated === 'string') headers['last-modified'] = new Date(updated).toUTCString();
     const response = { status: 200, headers, body };
     // As above, the ETag decides when the request has one.

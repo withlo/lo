@@ -477,7 +477,8 @@ describe('the stacks tabs show', () => {
     const poller = new FakePoller();
     poller.set(E2E, { list: found.list, rules: found.rules });
     let on = true;
-    const { finder } = started(poller, undefined, () => on);
+    // Long after the poller read them, so they're due again once they're on.
+    const { finder } = started(poller, Date.now, () => on);
     const marks = () => {
       const stack = finder.state('t4')?.stack;
       return stack?.kind === 'stack' && stack.rows.map((row) => row.overview);
@@ -1204,6 +1205,7 @@ describe('what GitHub keeps of a stack', () => {
       publish: (state) => stackSchema.parse(state),
       compareFrom: () => undefined,
       log: () => undefined,
+      now: () => 0,
     });
     const merged = { state: 'merged', stackSize: 2, onScreen: true } as const;
     const ended = () => {

@@ -496,10 +496,10 @@ describe('the section', () => {
       const said = () => panel.querySelector('[role="status"]')?.textContent;
       const again = { ...treeOf(), notes: [{ kind: 'checking' as const, text }] };
       act(() => stacks.set(tab.id, again));
-      act(() => vi.advanceTimersByTime(999));
+      act(() => void vi.advanceTimersByTime(999));
       expect(said()).toBeUndefined();
       expect(panel.querySelector('[role="note"]')).toBeNull();
-      act(() => vi.advanceTimersByTime(1));
+      act(() => void vi.advanceTimersByTime(1));
       expect(said()).toBe(text);
       act(() => stacks.set(tab.id, treeOf()));
       expect(said()).toBeUndefined();
