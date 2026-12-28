@@ -314,14 +314,14 @@ and the whole-file view.
   limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds
   in front, and every 10 behind. A comment, a push, a new title, a merge or a close moves that, and
   has the PR checked at once, so it shows within seconds of GitHub having it. One it doesn't answer
-  within 10 seconds is dropped, and the next check asks the same. What moves nothing GitHub says of
-  the PR, as an edited line comment does, waits for the next check. A file marked viewed on
-  github.com moves nothing at all, so the details are read again as Lo comes back in front after a
-  minute or more away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for
-  a push, so they're read once more about 20 seconds after one. A PR in another tab is asked about
-  every 30 seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen
-  and for 10 minutes after, and otherwise once one is shown again. Everything slows to every 5
-  minutes while Lo is off screen: minimized, hidden or behind a locked screen.
+  within 10 seconds is dropped, and the next check asks the same. A line comment that's only edited,
+  or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the details are
+  read again as Lo comes back in front after a minute or more away, and every 5 minutes: each shows
+  then. Nor does GitHub say when it has gone over your marks for a push, so they're read once more
+  about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A repo's stacks
+  are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
+  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
+  minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -661,6 +661,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   in, or else what's at the top of the screen, stays where it is. A file that comes to show from
   where you left off keeps its whole diff, and says so, until the lines from there are in. Moved
   code found after it's drawn is labelled once it's off screen, or as you move.
+- **While the next one loads.** Another push or comparison takes a moment to work out. Until it's
+  ready, the diff on screen and the file tree go on as they were, marked as at work: you can move,
+  comment and approve, and everything goes by the revision you see. Then the next takes their place
+  all at once, where you are by then. A comment box open goes on in it, with every letter you type.
+  It waits for the lines of the file you're in, and for a comment you're writing on lines it doesn't
+  have, until you close it, or GitHub has it: one GitHub doesn't take is in its box again, on its
+  lines. The note says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
+  "Show r5" anywhere else: the comment is kept as a draft. Going to a thread or a place that only
+  the next one has shows it as well. A definition or a reference found in the code on screen opens
+  there, and the next goes on waiting; one found in another revision opens at the same code. Code
+  beside a reading view follows to the same code where the diff on screen has it, stays where it is
+  otherwise, and brings the next one in no sooner.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -734,7 +746,8 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
 - **The note.** Over a diff of part of the PR, one line says what it compares and what to know of
   it: "r3 → r5 · since last opened", that it compares across a rebase, why a comparison failed, or
   one that came too late to be shown first. The full diff has none, since the PR's header says what
-  it is, so its code gets the room. Lines on screen stay where they are as the note comes and goes.
+  it is, so its code gets the room, but while a newer push waits for your comment. Lines on screen
+  stay where they are as the note comes and goes.
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
@@ -1291,7 +1304,8 @@ trust.
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
   replaces over the lines it suggests.
 - **Outdated threads.** A thread whose line has since changed appears where it was written when you
-  view that revision, and is labeled outdated elsewhere.
+  view that revision, and is labeled outdated elsewhere. A push you haven't loaded moves no thread
+  on screen: each stays where it is on the revision you see.
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at

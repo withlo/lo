@@ -10,14 +10,21 @@ import type * as Ipc from '../../../window/ipc.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ComparisonView, RevisionRow } from '../contract.ts';
 import {
+  comparedHere,
   comparedIn,
   comparisonComing,
+  comparisonHere,
   comparisonName,
   comparisonNamed,
+  comparisonNext,
   compareTo,
+  drawsCompared,
+  headDrawn,
+  headLoading,
   headOnScreen,
   sameCompared,
   showRevision,
+  showsRevision,
 } from './shared.ts';
 import { views } from './store.ts';
 
@@ -121,6 +128,59 @@ describe('what a tab compares', () => {
     expect(sameCompared({ from: null, to: HEAD }, { from: null, to: HEAD })).toBe(true);
     expect(sameCompared({ from: FIRST, to: HEAD }, { from: null, to: HEAD })).toBe(false);
     expect(sameCompared(undefined, { from: null, to: HEAD })).toBe(false);
+  });
+});
+
+describe('the diff on screen, while the next one loads', () => {
+  const id = 'loading';
+  const between = { from: FIRST, to: HEAD };
+  const others = { from: NEWER, to: HEAD };
+
+  it('is of the head and the comparison it draws, though main is on the next', () => {
+    views.set(id, view({ id }));
+    const gone = showsRevision(id, HEAD, null);
+    expect(drawsCompared(id)).toBe(true);
+    views.set(id, view({ id, shown: LATEST, comparison: { from: null, to: LATEST } }));
+    expect(headOnScreen(id)).toBe(HEAD);
+    expect(headDrawn(id)).toBe(HEAD);
+    expect(comparedHere(id)).toEqual({ from: null, to: HEAD });
+    // The whole pull request, whichever head it's at.
+    expect(comparisonHere(id)).toBe('whole');
+    expect(comparisonNext(id)).toBe('whole');
+    expect(drawsCompared(id)).toBe(false);
+    // On another view, it's as main has it.
+    gone();
+    expect(headDrawn(id)).toBeUndefined();
+    expect(headOnScreen(id)).toBe(LATEST);
+    expect(comparedHere(id)).toEqual({ from: null, to: LATEST });
+  });
+
+  it('compares what it did as it was first drawn, shown again though main compares another pair', () => {
+    views.set(id, view({ id, comparison: between }));
+    showsRevision(id, HEAD, 'r1..r2')();
+    views.set(id, view({ id, comparison: others }));
+    const gone = showsRevision(id, HEAD, 'r1..r2');
+    expect(comparedHere(id)).toEqual(between);
+    expect(comparisonHere(id)).toBe(`${FIRST}..${HEAD}`);
+    expect(comparisonNext(id)).toBe(`${NEWER}..${HEAD}`);
+    expect(drawsCompared(id)).toBe(false);
+    // The next, once it takes its place, isn't forgotten by the one before going.
+    const next = showsRevision(id, HEAD, 'r3..r2');
+    gone();
+    expect(comparedHere(id)).toEqual(others);
+    expect(drawsCompared(id)).toBe(true);
+    next();
+  });
+
+  it('has the push that loads named, for what goes by the newest', () => {
+    const revisions = [FIRST, HEAD, NEWER].map(revisionAt);
+    views.set(id, view({ id, revisions, comparison: { from: null, to: NEWER } }));
+    const gone = showsRevision(id, HEAD, null);
+    expect(headLoading(id)).toBe(NEWER);
+    const next = showsRevision(id, NEWER, null);
+    gone();
+    expect(headLoading(id)).toBeUndefined();
+    next();
   });
 });
 

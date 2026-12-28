@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { DiffState, FileVersions, Source, Start } from '../contract.ts';
-import { draw, type Drawing, Pacer, type Place, samePlace } from './drawing.ts';
+import { draw, type Drawing, type DrawOptions, Pacer, type Place, samePlace } from './drawing.ts';
 import { setThreader, threadsChanged } from './shared.ts';
 import type { DrawnDiff, ThreadCounts } from './threads.ts';
 import { Loader, type LoaderWork } from './loader.ts';
 import { followLabel } from './moved.ts';
 import { drawnFor, onLines, revealWhenDrawn } from './tabs.ts';
-import { wantThread } from './wanted.ts';
+import { wantedIn, wantThread } from './wanted.ts';
 
 /** What the stand-in view was told, in order, and the files it says are on screen. */
 const told: string[] = [];
@@ -43,6 +43,8 @@ const HEADER = 38;
 let tookLines: ((id: string) => void) | undefined;
 /** Whether a file's new lines draw in the rows it has, which swaps a file on screen in place. */
 let keeps = false;
+/** What the stand-in view last made tells of the reader. */
+let events: DiffEvents | undefined;
 /** Each diff's name, to say which one the view was given. */
 const names = new WeakMap<FileDiff, string>();
 
@@ -54,6 +56,7 @@ vi.mock('@lo/ui/code', () => ({
   ): Partial<Omit<DiffView, 'probe'>> & {
     probe: Pick<Probe, 'spotTop' | 'spotBottom'>;
   } => {
+    events = on;
     madeComing = init.files.flatMap(({ id, coming }) => (coming ? [id] : []));
     return {
       viewport: () => onTop,
@@ -274,7 +277,7 @@ async function drawnGithub(
 }
 
 /** Draws what `loader` has ready, where the reader was in the diff `before` it, if they were. */
-function drawReady(loader: Loader, before?: Place): Drawing {
+function drawReady(loader: Loader, before?: Place, more: Partial<DrawOptions> = {}): Drawing {
   const { ready } = loader.snapshot();
   if (!ready) throw new Error('The diff isn’t ready');
   return draw({
@@ -292,6 +295,7 @@ function drawReady(loader: Loader, before?: Place): Drawing {
     shown: true,
     before,
     marks: { byPath: new Map(), count: undefined },
+    ...more,
   });
 }
 
@@ -901,6 +905,62 @@ describe('a thread asked for before the diff is drawn', () => {
   });
 });
 
+/**
+ * `src/a.ts`, and `src/b.ts`, which is large, drawn and then held as a push loads, which is in.
+ */
+async function drawnHeld(): Promise<Loader> {
+  const loader = new Loader(work);
+  loader.setWhitespace(true);
+  const files = aAndB('large');
+  loader.take({ ...state('shown', 'local'), files });
+  await frames();
+  drawing = drawReady(loader);
+  told.length = 0;
+  loader.take({ ...state('shown', 'local'), at: NEXT, files });
+  drawing.hold(loader.held()!);
+  await frames();
+  return loader;
+}
+
+describe('a diff that goes on while the loader is on the next', () => {
+  it('is of its own files, and takes none of the next one’s lines', async () => {
+    const loader = await drawnHeld();
+    expect(loader.snapshot().ready?.at).toBe(NEXT);
+    expect(told).toEqual([]);
+    expect(drawnFor(TAB.id)).toMatchObject({ held: true });
+    expect(drawnFor(TAB.id)?.loader).toBe(loader.held());
+    expect(drawnFor(TAB.id)?.loader.snapshot().ready?.at).toBe(HEAD);
+  });
+
+  it('has a large file asked for in it loaded once, by the next', async () => {
+    const loader = await drawnHeld();
+    const loads = vi.spyOn(loader, 'load');
+    events?.load('d1');
+    expect(loads).not.toHaveBeenCalled();
+    const asked = drawing?.asks();
+    expect(asked).toEqual(['d1']);
+    const last = drawing;
+    drawing = drawReady(loader, undefined, { at: NEXT, asked });
+    last?.stop();
+    // As `za` on it does.
+    expect(told).toEqual(['fold toggle']);
+  });
+
+  it('shows a thread asked for once, and so does the next', async () => {
+    const loader = await drawnHeld();
+    wantThread(TAB.id, 'T1');
+    threadsChanged(TAB.id);
+    threadsChanged(TAB.id);
+    expect(moved).toEqual(['show T1']);
+    expect(wantedIn(TAB.id)).toMatchObject({ thread: 'T1' });
+    const last = drawing;
+    drawing = drawReady(loader, undefined, { at: NEXT });
+    last?.stop();
+    expect(moved).toEqual(['show T1', 'show T1']);
+    expect(wantedIn(TAB.id)).toBeUndefined();
+  });
+});
+
 describe('a place asked for as the diff comes back', () => {
   it('is the cursor’s own when it’s on the same line of the same side, whatever the column', () => {
     expect(samePlace(at(12, 4), at(12))).toBe(true);
@@ -1145,7 +1205,14 @@ describe('review threads', () => {
         compareFrom: null,
         start: null,
         files: [
-          { id: 'd0', key: expect.any(String), path: 'src/a.ts', old: 'src/a.ts', since: false },
+          {
+            id: 'd0',
+            key: expect.any(String),
+            path: 'src/a.ts',
+            old: 'src/a.ts',
+            since: false,
+            blobs: { old: 'c'.repeat(40), new: 'd'.repeat(40) },
+          },
         ],
       });
       expect(threadsTold).toEqual(['T1 d0 new 2 now']);
