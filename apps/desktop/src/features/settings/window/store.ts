@@ -12,7 +12,9 @@ export interface SettingsWindowState {
 
 export const settingsStore = createStore<SettingsWindowState>()(() => ({ settings: undefined }));
 
-/** Shows the settings main sent. */
+/** Shows the settings main sent, unless the window already has them, or newer ones. */
 export function showSettings(settings: SettingsState): void {
+  const shown = settingsStore.getState().settings;
+  if (shown !== undefined && settings.version <= shown.version) return;
   settingsStore.setState({ settings }, true);
 }

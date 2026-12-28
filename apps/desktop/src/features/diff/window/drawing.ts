@@ -17,6 +17,7 @@ import {
   type RenderPopover,
   type RenderThread,
   type Spot,
+  type Strayed,
   type Target,
   type ThreadView,
   type Viewport,
@@ -25,6 +26,7 @@ import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
+import { refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
 import {
   comparisonHere,
@@ -51,6 +53,7 @@ import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
 import { renderProblem } from './problems.tsx';
+import { noMore, STOPS } from './spent.ts';
 import { setDrawn, takeReveal } from './tabs.ts';
 import { drawnName, shown as shownWanted, wantedIn } from './wanted.ts';
 import {
@@ -378,8 +381,9 @@ export function draw(options: DrawOptions): Drawing {
   const steady = (change: () => void) => {
     const top = view.viewport();
     change();
-    // A line that was on screen stays drawn, though the new diff collapses the lines around it.
-    if (top.at.kind === 'line') view.fold({ kind: 'line', at: top.at.at }, 'open');
+    // A line that was on screen stays drawn, though the new diff collapses the lines around it: that
+    // one line, as the reader opened nothing.
+    if (top.at.kind === 'line') view.uncover(top.at.at);
     view.holdTop(top);
   };
 
@@ -502,6 +506,10 @@ export function draw(options: DrawOptions): Drawing {
 
   /** What the view registers while it's on screen, to take back as it's hidden. */
   let showing: (() => void)[] | undefined;
+  /** Whether the view is drawn, and what moves its cursor is the reader. */
+  let made = false;
+  /** The reader went somewhere in the diff by another way than `]t`: by a jump, unless it says. */
+  const strayed = (by: Strayed = 'jump'): void => threader()?.strayed?.(tab.id, by);
   /**
    * Puts file `id`'s header at the top of the screen with the cursor on it, on the side the cursor
    * goes to: the reader's jump, so it lands there however near the end it is. Says whether the view
@@ -553,6 +561,16 @@ export function draw(options: DrawOptions): Drawing {
       },
       // Which lines take a comment, for a drag from the `+`: the comments' to say.
       commentLines: (file) => threader()?.commentLines?.(tab.id, file),
+      stopsAt: (thread) => threader()?.stopsAt?.(tab.id, thread) ?? true,
+      landed: (thread) => threader()?.landed?.(tab.id, thread),
+      // Not as it's drawn, when the cursor goes back where it was.
+      strayed: (by) => made && strayed(by),
+      entering: (id) => enter(id),
+      spent(of, forward, out) {
+        const given = threader();
+        if (of === 'thread' && given?.spent) given.spent(tab.id, forward, out);
+        else refuse(noMore(STOPS[of], forward, out > 0));
+      },
       // "Show in overview": a jump, from the line the note is under.
       explained(block, line) {
         // Beside a reading view, the overview takes its place, and `⌃o` back to the line puts
@@ -672,6 +690,7 @@ export function draw(options: DrawOptions): Drawing {
     }
     if (wanted.left === drawnName(at, comparison)) return;
     shownWanted(tab.id);
+    strayed();
     view.reveal(wanted.target);
     if (besideNow()) view.land(wanted.target);
     view.focus();
@@ -769,18 +788,6 @@ export function draw(options: DrawOptions): Drawing {
         acted,
         enter,
         toTop,
-        fileAt(target) {
-          const spot = spotOf(target);
-          const top = spot && view.probe.spotTop(spot);
-          const box = parent.getBoundingClientRect();
-          if (spot && top !== undefined && top >= box.top && top < box.bottom) {
-            return spot.kind === 'header' ? spot.file : spot.at.file;
-          }
-          const [first] = view.filesOnScreen();
-          if (first !== undefined) return first;
-          const there = spot ?? view.viewport().at;
-          return there.kind === 'header' ? there.file : there.at.file;
-        },
         viewedHere(id, viewed, next) {
           // The next file's header stays where it is on screen, if it's there, and otherwise
           // comes to the top, as the next thing to read; with no file left to read, this one's.
@@ -834,17 +841,19 @@ export function draw(options: DrawOptions): Drawing {
         },
       }),
     ];
-    // The tree marks the file at the top of the screen again.
-    const top = view.viewport().at;
-    followFile(tab.id, loader.ids.keyOf(top.kind === 'line' ? top.at.file : top.file));
+    // The tree marks the file the keys act on again.
+    followFile(tab.id, loader.ids.keyOf(view.keysFile()));
     // A place asked for while another middle view was on screen, as `⌃o` back from a whole file
     // asks for the place it left. The cursor already there stays as it is: revealing it again
     // would scroll it to the screen's edge, moving what's on screen. A file the tree or a link asked
     // for comes to the top, wherever the cursor is. With code beside a reading view, where the diff
     // came in the code's place to show it, the place Lands.
     const waiting = takeReveal(tab.id);
-    if (waiting?.top && waiting.target.kind === 'file') toTop(waiting.target.file);
-    else if (waiting && !samePlace(waiting.target, view.keyState().target)) {
+    if (waiting?.top && waiting.target.kind === 'file') {
+      strayed();
+      toTop(waiting.target.file);
+    } else if (waiting && !samePlace(waiting.target, view.keyState().target)) {
+      strayed();
       view.reveal(waiting.target);
     }
     if (waiting && besideNow()) view.land(waiting.target);
@@ -915,7 +924,12 @@ export function draw(options: DrawOptions): Drawing {
     }
     settle();
   };
+  // Drawn anew, its cursor is on no thread `]t` took the last one's to.
+  threader()?.landed?.(tab.id, undefined);
   showThreads(true);
+  const last = threader()?.lastStop?.(tab.id);
+  if (last !== undefined) view.walkFrom(last);
+  made = true;
   return {
     view,
     update(next) {

@@ -3,6 +3,7 @@
 import {
   commandsOf,
   defineCommands,
+  type Away,
   type Command,
   type Declarations,
   type KeySource,
@@ -253,6 +254,8 @@ export class FakeView implements KeySource {
   /** The count Vim holds, when that's all it holds. */
   count: number | undefined = undefined;
   target: Target = { kind: 'line', at: { file: 'a.ts', side: 'new', line: 1 } };
+  /** Its target is out of sight, and what a key does then. */
+  away: Away | undefined = undefined;
   /** The view has no Vim, as with Vim keys off. */
   plain = false;
   vimKeys: readonly VimKey[] = [];
@@ -268,6 +271,7 @@ export class FakeView implements KeySource {
       pending: this.pending,
       count: this.count,
       target: this.target,
+      away: this.away,
       plain: this.plain,
     };
   }

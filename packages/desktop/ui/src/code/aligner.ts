@@ -346,6 +346,8 @@ export class Aligner {
   /** Whether the last pass ran out of rounds, and goes round again the next frame. */
   #unsettled = false;
   readonly #resized: ResizeObserver;
+  /** Aborts as the view goes. */
+  readonly #gone = new AbortController();
 
   constructor(
     views: { old: EditorView; new: EditorView },
@@ -380,7 +382,8 @@ export class Aligner {
         this.#scrolled = true;
         this.schedule();
       },
-      { capture: true, passive: true },
+      // A scroll of the box as the view goes is heard once the editors have.
+      { capture: true, passive: true, signal: this.#gone.signal },
     );
     for (const side of ['old', 'new'] as const) {
       views[side].dom.addEventListener('wheel', () => (this.#wheel[side] = Date.now()), {
@@ -636,6 +639,7 @@ export class Aligner {
   }
 
   destroy(): void {
+    this.#gone.abort();
     this.#resized.disconnect();
     this.#paused = true;
     if (this.#idle !== 0) cancelIdleCallback(this.#idle);

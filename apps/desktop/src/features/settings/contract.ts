@@ -180,6 +180,11 @@ export type Problem = z.output<typeof problem>;
  * file.
  */
 export const settingsState = z.strictObject({
+  /**
+   * Goes up each time the settings change, so of two states the higher is the newer: what the
+   * `state` topic says can reach the window after the answer to a request made later.
+   */
+  version: z.number().int().min(0),
   /** The file's place as a person would write it: `~/.config/lo/settings.json`. */
   file: z.string().max(1024),
   values: z.record(settingKey, settingValue),

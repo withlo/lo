@@ -43,8 +43,17 @@ export function marking(source: MarkSource): ViewPlugin<{ decorations: Decoratio
 
 function build(view: EditorView, source: MarkSource): DecorationSet {
   const { doc } = view.state;
-  const { from, to } = view.viewport;
-  return Decoration.set(source(doc, doc.lineAt(from).number, doc.lineAt(to).number), true);
+  const marks: Range<Decoration>[] = [];
+  // Never the lines in a fold, which may be thousands between two that are drawn. An empty document
+  // has its one line, and no range.
+  const ranges = view.visibleRanges.length === 0 ? [view.viewport] : view.visibleRanges;
+  let done = 0;
+  for (const { from, to } of ranges) {
+    const first = Math.max(done + 1, doc.lineAt(from).number);
+    done = doc.lineAt(to).number;
+    if (first <= done) for (const mark of source(doc, first, done)) marks.push(mark);
+  }
+  return Decoration.set(marks, true);
 }
 
 /** A line's number in its document, for following it on screen. */
