@@ -97,6 +97,11 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   through them as on any other code. They're for the code's ground alone: on another they'd read as
   another color. Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral
   ground, with the label over the block carrying the meaning, so it never reads as a selection.
+- Selected code stays readable: every code color reaches 4.5:1 on `lo-code-selection` and on
+  `lo-code-line-selected`, the ground of a comment's lines, on added, removed and moved lines too. A
+  selection is a blue close to the ground's own lightness, so what shows is the color, and no code
+  fades into it. Changed words are the exception: the faintest code is just under 4.5:1 on their
+  ground before anything is selected.
 - Syntax uses the `lo-syn-*` tokens only, named after tree-sitter captures. Parameters, comments and
   `this` are italic; nothing else is.
 
@@ -1147,22 +1152,20 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
   on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
   answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
-  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
-  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
-  on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
-  dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
-  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
-  the text never leaves the screen. A send that fails takes the comment away and opens its box again
-  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
-  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
-  toast says so. The box's own action sends it again: a note never offers a second button for what a
-  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
-  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
-  the reader has done nothing since the send: one who went on keeps their place.
-- **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
-  comment's text shows once, in the box: the thread's card draws without that comment and offers no
-  reply meanwhile.
+  gave (`was`). A comment on the pull request itself is the timeline's last row in the same way
+  (`going` on `TimelineComment`), and a new, empty box is at the end in the same frame, whole on
+  screen and with the focus the sent one had: the next key typed goes in it, and `Esc` goes to the
+  comment. An edit is its comment's new text, in its card, from the press, with the ring where its
+  time is. A send that fails takes the comment away and opens its box again in its place, with the
+  text as it was, under a note that says what wasn't sent and why, in the danger tone; out of sight,
+  or with another box open beside the lines, its draft's mark stays and a toast says so. The box at
+  the timeline's end has it back only while nothing else is written there; otherwise a toast says
+  it, and shows it there. The box's own action sends it again: a note never offers a second button
+  for what a button under it does. A screen reader hears each step from the comments' one live
+  region (`tell`): that it's sending, that it was sent, or the note. A note takes focus back into
+  its box only where the reader has done nothing since the send: one who went on keeps their place.
+- **An edit's box is the comment.** While it's open the comment's text shows once, in the box: the
+  thread's card draws without that comment and offers no reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
@@ -1186,7 +1189,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
-  comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a
+  comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time
+  will be, and goes once its files are in. Where one didn't attach, its box is open again, saying
+  so. Until it goes, its Edit takes it back into its box. What Lo changes in the text itself, as a
   link taking its placeholder's place, is no step of the box's undo (`Composer.replace` with
   `record` false): undo goes on past it to what the reader typed.
 - **A line reference is data.** What a comment is on is held as its side, lines and revision

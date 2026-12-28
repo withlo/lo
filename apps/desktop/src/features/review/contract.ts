@@ -46,6 +46,7 @@ const heldReview = z.strictObject({
  * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
+ * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
@@ -70,6 +71,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('summaryUnseen') }),
+  z.strictObject({ kind: z.literal('uploading') }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('approved') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
@@ -130,6 +132,9 @@ export const SIGN_IN = 'Sign in to submit a review';
 /** Why a run of a stack's layers can't take a review: each layer takes its own. */
 export const IN_A_LAYER = 'Show a single layer to submit a review';
 
+/** Why your review can't go yet: a file in what goes with it is on its way in. */
+export const UPLOADING = 'A file is still uploading';
+
 /** Why another approval doesn't go, right after one of the same revision. */
 export const APPROVED = 'You already approved this revision';
 
@@ -177,9 +182,9 @@ export interface KeptReview {
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
- * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for
- * or can't be told of (`busy`). Main answers any other submit only once it has said there that the
- * review was on its way (`sending`), then how it stands.
+ * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`, `uploading`), or while one is
+ * sent, looked for or can't be told of (`busy`). Main answers any other submit only once it has said
+ * there that the review was on its way (`sending`), then how it stands.
  */
 export function refusedAtOnce(refusal: SubmitRefusal): boolean {
   switch (refusal.kind) {
@@ -187,6 +192,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'run':
     case 'busy':
     case 'summaryUnseen':
+    case 'uploading':
       return true;
     case 'otherRevision':
     case 'nothingToSubmit':

@@ -46,6 +46,11 @@ export interface Submissions {
   /** What would go with an approval from view `id` as its summary. */
   summary(id: string): SummaryKept;
   /**
+   * Why an approval from view `id` can't go yet, in a sentence, where a file that goes with it may
+   * still be on its way in: into the summary, or into a comment that goes in your pending review.
+   */
+  uploading(id: string): string | undefined;
+  /**
    * Calls `heard` as that, what's {@link Submissions.given} or whether one is {@link Submissions.unsure}
    * changes for `login` on `pull`, until the returned function is called.
    */

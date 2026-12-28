@@ -12,8 +12,11 @@ export function loginOf(view: string): string | undefined {
   return acting?.kind === 'account' ? acting.login : undefined;
 }
 
-/** Why a comment just sent can't be changed yet: GitHub's copy isn't in the timeline. */
-export const SENT = 'This comment isn’t in the timeline yet';
+/** Why a comment just sent can't be changed yet: it's on its way. */
+export const SENT = 'Sending…';
+
+/** Why one just edited can't be changed yet: its edit is on its way. */
+export const SAVING = 'Saving…';
 
 /**
  * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.
@@ -54,7 +57,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
 
 /**
  * The comment `row` is, which `login` can make `change` to, or why not: it isn't a comment, it's
- * someone else's, or GitHub doesn't let them.
+ * someone else's, GitHub doesn't let them, or an edit of it is on its way.
  */
 export function changeTarget(
   row: Row,
@@ -64,7 +67,9 @@ export function changeTarget(
 ): PullComment | string {
   const comment = commentIn(row, hidden);
   if (typeof comment === 'string') return comment;
-  return whyNotChange(comment, login, change) ?? comment;
+  const why = whyNotChange(comment, login, change);
+  if (why !== undefined) return why;
+  return row.kind === 'comment' && row.going !== undefined ? SAVING : comment;
 }
 
 /**
