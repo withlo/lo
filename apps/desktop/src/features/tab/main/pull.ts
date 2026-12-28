@@ -386,17 +386,21 @@ export class PullTab {
     this.#publish();
   }
 
-  /**
-   * The diff is drawn at `head`. If that's the head on screen, it stays: a head taken only from the
-   * cache is no longer replaced by GitHub's first answer, which shows as a newer push instead.
-   */
+  /** The diff is drawn at `head`, which stays on screen if it's there now. */
   drawn(head: string): void {
     if (this.#closed || head !== this.#shown) return;
     this.#drawnAt = head;
-    if (!this.#provisional) {
-      this.#tellInfo();
-      return;
-    }
+    if (this.#provisional) this.stay(head);
+    else this.#tellInfo();
+  }
+
+  /**
+   * The reader has `head` in front of them. If that's the head on screen, it stays: a head taken
+   * only from the cache is no longer replaced by GitHub's first answer, which shows as a newer push
+   * instead.
+   */
+  stay(head: string): void {
+    if (this.#closed || head !== this.#shown || !this.#provisional) return;
     this.#provisional = false;
     this.#publish();
   }

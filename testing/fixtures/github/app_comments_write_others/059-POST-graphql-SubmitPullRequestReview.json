@@ -5,7 +5,7 @@
     "operation": "SubmitPullRequestReview",
     "variables": {
       "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABX66xPg",
-      "event": "APPROVE",
+      "event": "REQUEST_CHANGES",
       "body": "One question inline."
     },
     "query_sha256": "09f05c43d9311123257a52ce71ebc91b5c94f41710b34da878f74f504c576acb"
@@ -25,7 +25,7 @@
         "submitPullRequestReview": {
           "pullRequestReview": {
             "id": "PRR_kwDOVleUfc8AAAABX66xPg",
-            "state": "APPROVED"
+            "state": "CHANGES_REQUESTED"
           }
         }
       }

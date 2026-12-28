@@ -16,6 +16,7 @@ import {
   type Layout,
   type Stroke,
 } from './notation.ts';
+import { isSendKey, pressedAs, pressedElsewhere, SEEN, sinceSame } from './press.ts';
 import type { Registry } from './registry.ts';
 import { endsTab, findScope, isEditable, isNowhere, textKind } from './scopes.ts';
 
@@ -115,6 +116,7 @@ function again(win: Win, event: KeyboardEvent): KeyboardEvent {
     composed: true,
   });
   Object.defineProperty(same, 'timeStamp', { value: event.timeStamp });
+  pressedAs(same, event);
   return same;
 }
 
@@ -224,6 +226,8 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
 
   const onKey = (event: KeyboardEvent) => {
     tab = undefined;
+    // `⌘⏎` doubled is one press held on: it never runs what the first brought up.
+    const doubled = sinceSame(event) < SEEN && isSendKey(event, registry.system);
     if (takers.some((take) => take(event))) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -238,7 +242,7 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
     const chord = strokes[0] !== undefined && isChord(strokes[0]);
     if (toFront(element, event, strokes, chord || event.key === 'Escape')) return;
     const handled = registry.handle(
-      { strokes, repeat: event.repeat, composing: composing(event) },
+      { strokes, repeat: event.repeat || doubled, composing: composing(event) },
       {
         scope,
         text: textKind(element),
@@ -319,6 +323,7 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
   // like Lo's own, so it can't be told apart.
   const onPress = () => {
     tab = undefined;
+    pressedElsewhere();
     registry.drop();
   };
   const presses = ['pointerdown', 'mousedown', 'click', 'contextmenu'] as const;

@@ -139,7 +139,13 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
   main: the window knows an attachment by its lasting address. An image fetched as one account is
-  shown only to tabs acting as that account.
+  shown only to tabs acting as that account: its address in the window names the account, since the
+  window shows again what it has loaded without asking main.
+- **Videos** attached to GitHub come the same way, under the same rules, on a scheme of their own:
+  what the window may load as an image it can't load as a video, nor the other way round. Main hands
+  over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
+  Nothing in the window can read an image, a video's file or a picture a video draws. Filling the
+  screen with a video is the one permission the window has, and only Lo's own page.
 - **Links** open only web addresses, in your default browser. The window can't navigate away or open
   new windows.
 
@@ -642,7 +648,9 @@ describes) and these blocks:
 - **Figures** are SVG, PNG, JPEG, GIF or WebP files in `figures/`. SVGs use Lo's named colors, so
   they follow light and dark.
 - **Illustrations.** A plain fenced code block is shown labeled as an illustration, not real code.
-- **Never shown:** raw HTML, and images from other servers, which would reveal the reader's address.
+- **Images and videos attached to GitHub** show in the text, as they do in a comment.
+- **Never shown:** raw HTML, and images or videos from other servers, which would reveal the
+  reader's address.
 - **Size.** Lo refuses an artifact over 50 MB in total.
 - **Versions.** If an artifact uses a newer format than Lo knows, Lo says it needs an update.
 
@@ -1073,18 +1081,19 @@ trust.
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at
-  a time, with its progress and Cancel, then puts its Markdown in the placeholder's place. If you
-  took the placeholder out meanwhile, its row says so and offers Insert. Lo takes a photo's location
-  and other metadata out first, and says what it took; a GIF, SVG or WebM goes as it is, and Lo says
-  it couldn't remove its metadata. While files are in a box, it warns that uploads stay reachable by
-  link even if the comment is deleted, and the comment isn't sent until they're in. A placeholder
-  whose upload didn't finish, as when Lo quit, holds the comment too: the box names the file, and
-  you take the placeholder out. Images and GIFs can be up to 10 MB, and videos 10 MB on free plans
-  or 100 MB on paid ones. Uploading needs write access to the repo. Where you don't have it, Attach
-  is off, the box says so, and an image's web address pasted or dropped goes in as an image. If
-  GitHub won't take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from
-  gh each time and never kept, and without gh it takes web addresses only. An upload is never sent
-  again by itself. There's no built-in GIF search.
+  a time, with its progress and Cancel, then puts its Markdown in the placeholder's place. A video
+  gets a paragraph of its own, since GitHub plays one nowhere else. If you took the placeholder out
+  meanwhile, its row says so and offers Insert. Lo takes a photo's location and other metadata out
+  first, and says what it took; a GIF, SVG or WebM goes as it is, and Lo says it couldn't remove its
+  metadata. While files are in a box, it warns that uploads stay reachable by link even if the
+  comment is deleted, and the comment isn't sent until they're in. A placeholder whose upload didn't
+  finish, as when Lo quit, holds the comment too: the box names the file, and you take the
+  placeholder out. Images and GIFs can be up to 10 MB, and videos 10 MB on free plans or 100 MB on
+  paid ones. Uploading needs write access to the repo. Where you don't have it, Attach is off, the
+  box says so, and an image's web address pasted or dropped goes in as an image. If GitHub won't
+  take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from gh each time
+  and never kept, and without gh it takes web addresses only. An upload is never sent again by
+  itself. There's no built-in GIF search.
 
 ### Reviews
 
@@ -1093,9 +1102,28 @@ trust.
   While you have one, GitHub posts nothing else from you, so a comment sent right away (`C`, `⌥⏎`)
   joins it, and Lo says so: "Added to your pending review", even when GitHub's answer was lost and a
   later read finds the comment in the review.
-- **Submitting.** `⌘⏎` opens the submit dialog. It has a summary box, a choice of Comment, Approve
-  or Request changes, the number of pending comments, and the account you're acting as. On your own
-  PRs only Comment is offered, since GitHub allows nothing else there.
+- **Submitting.** `A` approves, and `⌘⏎` reviews. Both open the submit dialog under the header's
+  button for them, "Approve…" or "Submit review…": `A` on Approve, and `⌘⏎` always on Comment, so
+  words typed in haste never approve. It has the revision, the verdict, a summary box, your pending
+  comments, and the account you're acting as where you have more than one. The verdicts are Approve,
+  Comment and Request changes. `⇥` is the next one, from the summary too, so a stray `⇥` from
+  Comment never lands on Approve, and the main button is named for the one chosen. On your own PRs
+  only Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole in
+  the next frame, from what Lo has already, and the revision it names stays on screen: a newer one
+  GitHub answers with meanwhile is offered as any push is.
+- **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
+  place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
+  revision that was on screen, though you load another, leave the tab or close it. Submitting your
+  pending review publishes every comment in it, so right before, Lo reads which it holds: with one
+  the dialog hadn't shown, as one you wrote on github.com, nothing goes, and the dialog comes back
+  with your summary and the new count. Ones you wrote in Lo since go. A pull request's tabs share
+  one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
+  why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
+  header, or once its tab closes with GitHub's answer lost, a toast says how it went.
+- **Quitting.** What you pressed goes: the window closes at once, and Lo waits up to 5 seconds for
+  the comments and reviews under way. A review that still didn't go is said in its pull request's
+  header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and why. A
+  comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1157,9 +1185,10 @@ under its header included, and the thread landed on is ringed.
 The PR's full GitHub timeline: the description, comments, reviews, pushes and force-pushes, CI
 results, labels, assignments, review requests, cross-references, merges, queue events and
 deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
-it. Markdown is rendered, GIFs play, and images load through the main process as the tab's account,
-so attachments in private repos show. The PR's title, description, labels, reviewers and draft
-status are read-only in Lo.
+it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
+tab's account, so attachments in private repos show. A video plays in its place once you play it,
+and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1386,7 +1415,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                             |
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
-| Review          | `m` merge panel, `⌘⏎` submit review, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                                                                                       |
+| Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                        |
 | Find            | `⌘L` open PR (`⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                            |
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
@@ -1395,7 +1424,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                                        |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
-| Comment box     | `⌘⏎` add to review (in the timeline's box, comment), `⌥⏎` comment now, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                                                                                                         |
+| Comment box     | `⌘⏎` add to review (in the timeline's box, comment), `⌥⏎` comment now, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                                                               |
 | Merge panel     | `⌘⏎` merge or add to the merge queue, `a` turn auto-merge on or off, `⌥⏎` merge without the rules, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields              |
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
 | Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |
@@ -1410,8 +1439,10 @@ so marks and formatting have no use there. The merge panel and the merge queue a
 anywhere in what holds it. In a pull request's tab with nothing in front, it opens your review. In
 every dialog it presses the main button and `Esc` leaves. Only a fresh press sends, never a held
 key, and only what was on screen as it was pressed: one made while a dialog still checks waits for
-the check, and goes only if nothing it showed has changed. Plain `⏎` opens, goes to or picks
-something, and never sends.
+the check, and goes only if nothing it showed has changed. Pressed twice in a moment it counts once,
+so a doubled `⌘⏎` never sends what the first one opened, as a double click doesn't; opened by
+another key, as with `A ⌘⏎` or `m ⌘⏎`, it goes as fast as you type it. Plain `⏎` opens, goes to or
+picks something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code

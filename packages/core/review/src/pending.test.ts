@@ -392,7 +392,7 @@ test('without a pending review submitting reviews the revision on screen', () =>
 
 test('your own pull request offers only comment', () => {
   expect(reviewChoices(true)).toEqual(['COMMENT']);
-  expect(reviewChoices(false)).toEqual(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
+  expect(reviewChoices(false)).toEqual(['APPROVE', 'COMMENT', 'REQUEST_CHANGES']);
 
   const yours = pending('a3', 1);
   expect(yours.submit('APPROVE', '', true, 'a3', HEAD)).toEqual({ refusal: 'ownPullRequest' });

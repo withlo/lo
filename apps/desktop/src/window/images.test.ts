@@ -1,7 +1,7 @@
 import { redrawPictures } from '@lo/ui';
 import { describe, expect, it, vi } from 'vitest';
 
-import { avatarImage, loginImage, postImage, redrawBot } from './images.ts';
+import { avatarImage, loginImage, redrawBot } from './images.ts';
 
 vi.mock('@lo/ui', () => ({
   redrawPictures: vi.fn<(change: (address: string) => string | undefined) => void>(),
@@ -42,15 +42,6 @@ describe('loginImage', () => {
 
   it('asks for one picture for an avatar beside small text and one inside it', () => {
     expect(loginImage('tess-okafor', 'xs')).toBe(loginImage('tess-okafor', 'sm'));
-  });
-});
-
-describe('postImage', () => {
-  it("loads an image on one of GitHub's image hosts through main, and nothing else", () => {
-    expect(postImage('tab-1', 'https://camo.githubusercontent.com/a')).toBe(
-      `lo-image://post/tab-1/${encodeURIComponent('https://camo.githubusercontent.com/a')}`,
-    );
-    expect(postImage('tab-1', 'https://example.com/a.png')).toBeUndefined();
   });
 });
 

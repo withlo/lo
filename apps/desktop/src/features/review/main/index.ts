@@ -1,10 +1,9 @@
-// The review feature in main: the submit dialog's view of a pull request, read as it opens; its
-// summary, kept through the comments feature's drafts; and submitting your review, in its turn
-// among the comments feature's writes to the pull request (`./submitter.ts`). When GitHub's answer
-// is lost, your latest reviews are read afresh (`YourReviews`) to find out whether it was
-// submitted, with GitHub's clock as that answer gives it, and again when the reader asks. Other
-// features approve the same way, through `review.submissions`, as approve and ship does before it
-// merges.
+// The review feature in main: the submit dialog's summary, kept through the comments feature's
+// drafts; and submitting your review, in its turn among the comments feature's writes to the pull
+// request (`./submitter.ts`). When GitHub's answer is lost, your latest reviews are read afresh
+// (`YourReviews`) to find out whether it was submitted, with GitHub's clock as that answer gives
+// it, and again when the reader asks. Other features approve the same way, through
+// `review.submissions`, as approve and ship does before it merges.
 
 import { YourReviewsDocument } from '@lo/github';
 
@@ -16,6 +15,7 @@ import { comparisons } from '../../revisions/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { submissions } from '../service.ts';
+import { PressedStore } from './pressed.ts';
 import { type ReviewNode, Submitter } from './submitter.ts';
 
 const log = (line: string) => console.error(`review: ${line}`);
@@ -34,25 +34,28 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      approve: (id, head, lost) =>
+      approve: (id, head, shown, lost) =>
         submitter
-          ? submitter.approve(id, head, lost)
+          ? submitter.approve(id, head, shown, lost)
           : Promise.resolve({ kind: 'refused', why: 'Lo is quitting.' }),
     }),
   ],
   handlers: {
-    dialog: ({ id }) => started().dialog(id),
+    dialog: ({ id, opens }) => started().dialog(id, opens),
+    names({ id, on }, { use }) {
+      use(tabs).stay(id, on);
+    },
     draft({ id, as, text }) {
       started().draft(id, as, text);
     },
     kept: ({ id, as }) => started().kept(id, as),
-    submit: ({ id, as, event, body }, { use }) =>
+    submit: ({ id, as, on, event, body, shown }, { use }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () => started().submit(id, event, body)),
+        use(tabs).sending(id, as, () => started().submit(id, on, event, body, shown)),
       ),
     check: ({ id }) => started().check(id),
   },
-  start({ use, publish }) {
+  start({ use, publish, database }) {
     const service = use(tabs);
     const made = new Submitter({
       view: (id) => service.pull(id),
@@ -64,6 +67,7 @@ export default defineFeature(contract, {
       poller: (login) => use(github).poller(login),
       reviews: use(reviews),
       drafts: use(drafts),
+      pressed: new PressedStore(database),
       async readReviews(login, pull) {
         const poller = await use(github).poller(login);
         const { owner, name } = pull.repo;
@@ -80,7 +84,15 @@ export default defineFeature(contract, {
         return {
           reviews: nodes.flatMap((node): ReviewNode[] =>
             node
-              ? [{ id: node.id, state: node.state, body: node.body, submittedAt: node.submittedAt }]
+              ? [
+                  {
+                    id: node.id,
+                    state: node.state,
+                    body: node.body,
+                    submittedAt: node.submittedAt,
+                    commit: node.commit?.oid ?? null,
+                  },
+                ]
               : [],
           ),
           ahead: read.ahead,
@@ -90,9 +102,14 @@ export default defineFeature(contract, {
       log,
     });
     submitter = made;
-    stops.push(service.onPull((id) => made.follow(id)));
-    // Once every feature has started, the comments' drafts among them: a review sent before Lo
-    // quit, whose answer was lost, is looked for.
+    stops.push(
+      service.onPull((id) => made.follow(id)),
+      use(github).onEvent((event) => {
+        if (event.kind === 'removed') made.forget(event.login);
+      }),
+    );
+    // Once every feature has started, the comments' drafts among them: a review pressed before Lo
+    // quit that never settled is taken up.
     queueMicrotask(() => {
       if (submitter !== made) return;
       made.resume();

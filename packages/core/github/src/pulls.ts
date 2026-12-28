@@ -71,9 +71,25 @@ export interface PullBody {
   etag: string | undefined;
 }
 
-/** Pull request `pull`'s GraphQL node ID, which a mutation names it by. */
-export function pullNodeId(client: GithubClient, pull: PullRef): Promise<string> {
-  return client.get(pull.restPath(), (json) => new Fields(json, 'pull').text('node_id'));
+/** What a write to a pull request needs to know of it. */
+export interface PullIdentity {
+  /** Its GraphQL node ID, which a mutation names it by. */
+  readonly id: string;
+  readonly head: string;
+  /** Who opened it, or nothing once GitHub no longer has them. */
+  readonly author: string | undefined;
+}
+
+/** Which pull request `pull` is, read alone, for a write to one Lo hasn't read yet, or keeps no more. */
+export function pullIdentity(client: GithubClient, pull: PullRef): Promise<PullIdentity> {
+  return client.get(pull.restPath(), (json) => {
+    const fields = new Fields(json, 'pull');
+    return {
+      id: fields.text('node_id'),
+      head: fields.fields('head').text('sha'),
+      author: fields.maybeFields('user')?.text('login'),
+    };
+  });
 }
 
 /** GitHub's answer for a pull request, read for its description: empty when it has none. */

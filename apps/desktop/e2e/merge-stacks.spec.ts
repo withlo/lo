@@ -15,7 +15,7 @@ import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
 
 /** The generation both were recorded on. */
 const { pulls } = MERGE_PULLS[8];
@@ -124,7 +124,7 @@ test('a GitHub stack’s top layer merges with the layer below it as one, showin
     new RegExp(`#${stack2.number} Fixture M8: stack, second layer`),
   ]);
 
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await sendAgain(page);
   // The dialog stays, its main button busy, until it says it's done; no toast says it meanwhile.
   await expect(dialog(page).getByRole('status').filter({ hasText: 'Merged 2 layers' })).toBeVisible(
     { timeout: MERGING },
@@ -183,7 +183,7 @@ test.describe('a chain that can’t be a GitHub stack', () => {
       'The layers above move once it has merged, while Lo is open.',
     );
 
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     // The dialog says it's done once the layers above have moved, and no toast does.
     await expect(
       dialog(page)

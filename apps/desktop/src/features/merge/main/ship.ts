@@ -54,6 +54,7 @@ import {
 } from '@lo/review';
 
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
+import type { ShownComments } from '../../review/contract.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -134,10 +135,16 @@ export interface ShippingOptions {
   /** What would go with an approval from view `id` as its summary. */
   readonly summary: (id: string) => SummaryKept;
   /**
-   * Approves `head` in view `id`, through the review feature; `lost` hears at once when GitHub's
-   * answer is lost, before a read of your reviews settles it.
+   * Approves `head` in view `id`, through the review feature, with the pending comments the
+   * confirmation has `shown`; `lost` hears at once when GitHub's answer is lost, before a read of
+   * your reviews settles it.
    */
-  readonly approve: (id: string, head: string, lost: () => void) => Promise<Approved>;
+  readonly approve: (
+    id: string,
+    head: string,
+    shown: ShownComments,
+    lost: () => void,
+  ) => Promise<Approved>;
   /**
    * Keeps auto-merge about to be turned on after your approval for the watch, and returns what
    * hears GitHub's answer to turning it on.
@@ -925,7 +932,9 @@ export class Shipping {
    * stopped waiting first for a read of your reviews to settle it.
    */
   #approval(run: Run): Promise<Approved | Unsettled> {
-    const { id, head } = run.plan;
+    const { id, head, approval } = run.plan;
+    // The confirmation counts them, and lists none.
+    const shown = { count: approval.kind === 'submitPending' ? approval.comments : 0, ids: [] };
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const done = () => {
@@ -943,7 +952,7 @@ export class Shipping {
         if (this.#stopped) unsettled('late');
         else if (!this.#options.view(id)) unsettled('closed');
       };
-      this.#options.approve(id, head, lost).then(
+      this.#options.approve(id, head, shown, lost).then(
         (answer) => {
           done();
           resolve(answer);

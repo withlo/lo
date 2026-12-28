@@ -14,6 +14,8 @@ test('runs what a test asks for with what it gives it, once nothing else is runn
   const app: Record<'evaluate' | 'evaluateHandle', Run> = onItsOwnTurn({
     evaluate: send,
     evaluateHandle: send,
+    once: () => undefined,
+    close: () => Promise.resolve(),
   });
   const order: string[] = [];
   const ran = app.evaluate((electron, given) => given.push(`asked of ${electron}`), order);
@@ -25,4 +27,32 @@ test('runs what a test asks for with what it gives it, once nothing else is runn
     throw new Error('it failed');
   }, order);
   await expect(failing).rejects.toThrow('it failed');
+});
+
+test('closes the app once nothing else is running, and only once however often it’s asked', async () => {
+  const order: string[] = [];
+  let gone: (() => void) | undefined;
+  const main = {
+    app: {
+      quit: () => {
+        order.push('quit');
+        gone?.();
+      },
+    },
+  };
+  const app = onItsOwnTurn({
+    evaluate: async (run: unknown, asked: unknown) => {
+      if (order.includes('quit')) throw new Error('the app has closed');
+      // oxlint-disable-next-line typescript/no-implied-eval
+      return new Function(`return (${String(run)})`)()(main, asked);
+    },
+    evaluateHandle: send,
+    once: (_event: 'close', listener: () => void) => (gone = listener),
+    close: () => Promise.reject(new Error('closed in the middle of something else')),
+  });
+  const closing = app.close();
+  order.push('under way');
+  await closing;
+  await app.close();
+  expect(order).toEqual(['under way', 'quit']);
 });

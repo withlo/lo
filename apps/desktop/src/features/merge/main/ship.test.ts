@@ -23,6 +23,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
+import type { ShownComments } from '../../review/contract.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergePlan, ShipPlan, ShipView, Together } from '../contract.ts';
@@ -186,7 +187,7 @@ function setup(options: Setup = {}) {
   let closed = false;
   let converting: number[] = [];
   const turns = new MergeTurns();
-  const approvals: [string, string][] = [];
+  const approvals: [string, string, ShownComments][] = [];
   const sent: MergePlan[] = [];
   const kept: Shipped[] = [];
   const heardKept: AutoAnswer[] = [];
@@ -247,8 +248,8 @@ function setup(options: Setup = {}) {
       },
     },
     summary: () => options.summary ?? 'none',
-    approve(id, head, heard) {
-      approvals.push([id, head]);
+    approve(id, head, shown, heard) {
+      approvals.push([id, head, shown]);
       return options.approve?.(id, head, heard) ?? Promise.resolve({ kind: 'approved' });
     },
     keep(shipped) {
@@ -565,7 +566,7 @@ describe('running', () => {
       approved: true,
       phase: { kind: 'sending', step: { kind: 'merge', method: 'SQUASH' } },
     });
-    expect(approvals).toEqual([[ID, HEAD]]);
+    expect(approvals).toEqual([[ID, HEAD, { count: 0, ids: [] }]]);
     expect(sent).toEqual([
       expect.objectContaining({ kind: 'merge', method: 'SQUASH', head: HEAD, number: 138 }),
     ]);
@@ -576,6 +577,19 @@ describe('running', () => {
       'sending',
     ]);
     expect(kept).toEqual([]);
+  });
+
+  it('submits your pending review with as many comments as the confirmation said', async () => {
+    const pendingReview = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 2 } };
+    const { shipping, plan, settled, approvals } = setup({
+      facts: waiting({ pendingReview }),
+      reads: [waiting({ pendingReview }), approved()],
+    });
+    const { key, approval } = await plan();
+    expect(approval).toEqual({ kind: 'submitPending', comments: 2 });
+    await shipping.confirm(key);
+    await settled();
+    expect(approvals).toEqual([[ID, HEAD, { count: 2, ids: [] }]]);
   });
 
   it('keeps its account from being switched until it’s over, done or stopped', async () => {

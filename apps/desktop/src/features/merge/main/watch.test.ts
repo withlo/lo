@@ -128,7 +128,7 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     async readOnce() {
       ids += 1;
       if (holding) await new Promise<void>((resolve) => held.push(resolve));
-      return 'PR_138';
+      return { id: 'PR_138', head: '', author: undefined };
     },
     readAfresh() {
       reads += 1;

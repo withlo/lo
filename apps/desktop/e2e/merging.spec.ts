@@ -17,7 +17,7 @@ import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
 
 /** The generation `app_merge_write` was recorded on. */
 const { pulls } = MERGE_PULLS[5];
@@ -112,7 +112,7 @@ async function done(page: Page, line: string): Promise<void> {
   });
   await expect(said(page, line)).toHaveCount(1);
   await expect(dialog(page).getByRole('button', { name: /^Done/ })).toBeVisible();
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await sendAgain(page);
   await expect(dialog(page)).toBeHidden();
 }
 
@@ -170,7 +170,7 @@ test('`⌘⏎` confirms a squash with the title typed, never on a held key, and 
   });
   await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
 
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await sendAgain(page);
   await done(page, `Merged #${number}`);
 });
 
@@ -186,7 +186,7 @@ test('a rebase goes with the method the panel shows', async ({ page }) => {
   expect(await facts(page)).toMatchObject({ Method: 'Rebase', Into: 'merge/5/base' });
   // The button names the pull request whatever the method.
   await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await sendAgain(page);
   await done(page, `Merged #${number}`);
 });
 
@@ -201,7 +201,7 @@ test.describe('with its head moved just before the press', () => {
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Merge #${number}`);
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText(`Couldn’t merge #${number}`);
     await expect(dialog(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
@@ -226,7 +226,7 @@ test.describe('with GitHub’s answer to the merge lost', () => {
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
     await asks(page, `Merge #${number}`);
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     const alert = dialog(page).getByRole('alert');
     await expect(alert).toContainText('Merge not confirmed');
     await expect(alert).toContainText(`#${number} is still open.`);
@@ -257,7 +257,7 @@ test.describe('into a branch with a merge queue', () => {
     await asks(page, `Add #${number} to merge queue`);
     await expect(dialog(page)).toContainText('set by the merge queue');
     expect(await facts(page)).toMatchObject({ Into: 'e4/queued' });
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     await done(page, `Added #${number} to merge queue`);
     // Where it is, as the queue read once it's there says, with GitHub's estimate.
     await expect(status(page)).toContainText('Queued, 1st', { timeout: MERGING });

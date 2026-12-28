@@ -70,7 +70,12 @@ const image = (bytes: Uint8Array<ArrayBuffer>, type = 'image/png') =>
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location } });
 
-const post = (address: string, view = 'tab-1'): ImageAsked => ({ kind: 'post', view, address });
+const post = (address: string, view = 'tab-1'): ImageAsked => ({
+  kind: 'post',
+  view,
+  address,
+  as: ACTING[view],
+});
 const avatar = (login: string, size = 56): ImageAsked => ({ kind: 'avatar', login, size });
 const bot = (login: string, size = 56): ImageAsked => ({ kind: 'bot', login, size });
 
@@ -647,7 +652,7 @@ describe('Images', () => {
       token: () => Promise.resolve(undefined),
       limits: { deadline: 10, waits: [1, 1] },
     });
-    expect(await refusal(loader.load(post(CAMO)))).toEqual({
+    expect(await refusal(loader.load(post(CAMO, 'tab-9')))).toEqual({
       reason: 'failed',
       message: 'it took longer than 0.01 s',
     });
@@ -678,6 +683,19 @@ describe('Images', () => {
       [ATTACHMENT, `token ${OTHER}`],
       [SIGNED, null],
     ]);
+  });
+
+  it('serves none in a tab that acts as another account than its address names', async () => {
+    const { loader, sent } = images(attachment);
+    const asked = { kind: 'post', view: 'tab-1', address: ATTACHMENT } as const;
+    for (const as of ['hubot', undefined]) {
+      expect(await refusal(loader.load({ ...asked, as }))).toEqual({
+        reason: 'refused',
+        message: 'the tab it’s in acts as another account now',
+      });
+    }
+    expect(sent).toEqual([]);
+    await loader.load({ ...asked, as: 'Octocat' });
   });
 
   it('fetches apart for an account and nobody asking at once', async () => {
