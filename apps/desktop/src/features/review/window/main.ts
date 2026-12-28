@@ -1,7 +1,6 @@
 import { client, type Client } from '../../../window/ipc.ts';
 import { contract as commentsContract } from '../../comments/contract.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
-import { contract as tabContract } from '../../tab/contract.ts';
 import { contract } from '../contract.ts';
 
 let connected: Client<typeof contract> | undefined;
@@ -20,9 +19,4 @@ export function comments(): Client<typeof commentsContract> {
 /** The revisions feature's client, for each view's revisions and what it compares. */
 export function revisions(): Client<typeof revisionsContract> {
   return client(revisionsContract);
-}
-
-/** The tab feature's client, to load a newer push. */
-export function tabs(): Client<typeof tabContract> {
-  return client(tabContract);
 }

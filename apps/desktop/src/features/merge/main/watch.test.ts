@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { Database } from '../../../main/database.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { Confirmed, Watched } from '../contract.ts';
+import type { Watched, Went } from '../contract.ts';
 import { Merging, type AutoAnswer } from './merging.ts';
 import { PressedStore } from './pressed.ts';
 import { database } from './test/database.ts';
@@ -134,7 +134,7 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
   };
   const turnedOff: string[] = [];
   let heard: ((answer: AutoAnswer) => void) | undefined;
-  let answer: Exclude<Confirmed, { kind: 'again' }> = { kind: 'sent' };
+  let answer: Went = { kind: 'sent' };
   const said: Watched[] = [];
   const over: string[] = [];
   const store = new ShippedStore(opened);
@@ -208,7 +208,7 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
     },
     /** GitHub answers turning auto-merge off. */
     answer: (each: AutoAnswer) => heard?.(each),
-    refuse: (refused: Exclude<Confirmed, { kind: 'again' }>) => {
+    refuse: (refused: Went) => {
       answer = refused;
     },
   };
@@ -429,6 +429,7 @@ async function realWatch() {
     remember: () => undefined,
     forest: () => undefined,
     placing: UNPLACED,
+    offered: () => undefined,
     converting: () => undefined,
     turns: new MergeTurns(),
     begin: (login, repo) => sends.begin(login, repo),

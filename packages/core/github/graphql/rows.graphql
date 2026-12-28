@@ -1,0 +1,70 @@
+# What the writes to a review answer with of what they made or changed: the fields the reads ask for
+# of the same things, so Lo keeps either the same way. A test holds each to its read's.
+
+# A thread as review_threads.graphql reads it, without its comments.
+fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}
+
+# A comment on the pull request itself, as timeline.graphql reads it.
+fragment CommentItem on IssueComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+}
+
+# A review, as timeline.graphql reads it.
+fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}
+
+# Which of a review's comments are replies: the timeline leaves out one that has nothing else.
+fragment ReviewReplies on PullRequestReview {
+  replies: comments(first: 100) {
+    nodes {
+      replyTo {
+        id
+      }
+    }
+  }
+}

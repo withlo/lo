@@ -4,21 +4,21 @@
     "url": "https://api.github.com/graphql",
     "operation": "SubmitPullRequestReview",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABaqBjrg",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGsmQ",
       "event": "COMMENT",
       "body": "Fixture E11: never submitted."
     },
-    "query_sha256": "09f05c43d9311123257a52ce71ebc91b5c94f41710b34da878f74f504c576acb"
+    "query_sha256": "82a9e65015654967a140585747da11fdb44074cef0c35d492dc757848f0045a2"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4947",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4907",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "53"
+      "x-ratelimit-used": "93"
     },
     "body": {
       "data": {
@@ -36,7 +36,7 @@
               "column": 3
             }
           ],
-          "message": "Could not resolve to a node with the global id of 'PRR_kwDOVleUfc8AAAABaqBjrg'."
+          "message": "Could not resolve to a node with the global id of 'PRR_kwDOVleUfc8AAAABhOGsmQ'."
         }
       ]
     }

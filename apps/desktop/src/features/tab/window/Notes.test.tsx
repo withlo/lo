@@ -16,7 +16,9 @@ import type { PullView } from '../contract.ts';
 import feature from './index.ts';
 import { blocked } from './banners.ts';
 import { Banners, TabFailed, useHeaderConnection } from './Notes.tsx';
+import { refreshingStore } from './refresh.ts';
 import { banners, type BannerSaid, type PullTab } from './shared.ts';
+import { showTabs } from './store.ts';
 
 vi.mock('./main.ts', () => ({ main: () => ({ reload: () => Promise.resolve() }) }));
 
@@ -297,6 +299,18 @@ const failedRead: PullView = {
   shown: '5530830f535b2947f1b50a184dc58a9c7b2845ad',
   newer: null,
 };
+
+it('the banner for a base branch that changed waits for a refresh, which shows it itself', () => {
+  const changed: PullView = { ...failedRead, problem: null, newStart: 'a'.repeat(40) };
+  const banner = (view: PullView) => <Banners tab={TAB} view={view} />;
+  showTabs({ tabs: [TAB], active: TAB.id });
+  refreshingStore.setState({ ids: new Set([TAB.id]) });
+  const host = draw(banner(changed));
+  expect(titleOf(host)).toBeUndefined();
+  // It only read, as while a comment's being written: the change is offered.
+  act(() => refreshingStore.setState({ ids: new Set() }));
+  expect(titleOf(host)).toBe('The base branch changed');
+});
 
 function Chip({ view }: { view: PullView }) {
   const chip = useHeaderConnection(TAB, view);

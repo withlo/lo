@@ -1186,13 +1186,6 @@
   height: calc(var(--lo-sp-12) - var(--lo-sp-2));
 }
 
-/* A panel's verdict, "Can't merge yet": reading size and a strong weight, on a 20 px line. */
-@utility verdict {
-  font: var(--lo-read-body);
-  font-weight: 700;
-  line-height: var(--lo-sp-20);
-}
-
 /* One reason in a checklist: an 18 px column for its icon, then what it is with its detail under
    it, then what's at its end. Its hairline is above it, 10 px from its text, which sits 10 px from
    its icon. It's inset 8 px beyond its list and pulled back out by as much, so the ring of the row

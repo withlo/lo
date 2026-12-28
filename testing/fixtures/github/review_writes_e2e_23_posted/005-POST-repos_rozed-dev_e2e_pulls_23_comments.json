@@ -8,20 +8,20 @@
     "status": 201,
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "etag": "\"9ee2f6d24e417884f59bdcd6c5acee6054359f4b96b7dc7d6198670f267dc9d2\"",
-      "location": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/4715984421",
+      "etag": "\"a17537ebd1b34a4b19865ef63d96daef508db49bc4c069d48b22dc9e251536ec\"",
+      "location": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/5068999771",
       "x-github-api-version-selected": "2022-11-28",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4998",
-      "x-ratelimit-reset": "1795760842",
+      "x-ratelimit-remaining": "4968",
+      "x-ratelimit-reset": "1798416622",
       "x-ratelimit-resource": "core",
-      "x-ratelimit-used": "2"
+      "x-ratelimit-used": "32"
     },
     "body": {
-      "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/4715984421",
-      "pull_request_review_id": 6083860959,
-      "id": 4715984421,
-      "node_id": "PRRC_kwDOVleUfc8AAAABGRg2JQ",
+      "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/5068999771",
+      "pull_request_review_id": 6524346648,
+      "id": 5068999771,
+      "node_id": "PRRC_kwDOVleUfc8AAAABLiLMWw",
       "diff_hunk": "",
       "path": "e11/notes.md",
       "commit_id": "5a48d2255817f0f19dfdfc3168925f0cdb85c630",
@@ -48,23 +48,23 @@
         "site_admin": false
       },
       "body": "Fixture E11: a file-level comment posted at once, through REST.",
-      "created_at": "2026-11-27T05:27:31Z",
-      "updated_at": "2026-11-27T05:27:31Z",
-      "html_url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715984421",
+      "created_at": "2026-12-27T23:15:56Z",
+      "updated_at": "2026-12-27T23:15:56Z",
+      "html_url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068999771",
       "pull_request_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/23",
       "_links": {
         "self": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/4715984421"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/5068999771"
         },
         "html": {
-          "href": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715984421"
+          "href": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068999771"
         },
         "pull_request": {
           "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/23"
         }
       },
       "reactions": {
-        "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/4715984421/reactions",
+        "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments/5068999771/reactions",
         "total_count": 0,
         "+1": 0,
         "-1": 0,

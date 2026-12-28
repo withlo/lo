@@ -204,6 +204,7 @@ export default defineFeature(contract, {
       // Checked too: the commit comes from GitHub.
       compareFrom: (id, commit, below) =>
         watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit), below),
+      ownStart: (id, commit) => watcher?.ownStart(id, commit),
       clone: (id) => watcher?.clone(id),
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
@@ -231,9 +232,7 @@ export default defineFeature(contract, {
         ? tabsOf(context).move(input.id, input.to, input.strip)
         : tabsOf(context).step(input.id, input.step, input.strip),
     state: ({ id }) => watching().snapshot(id),
-    reload({ id }) {
-      pullTab(id).reload(id);
-    },
+    reload: ({ id, head }) => pullTab(id).reload(id, head),
     takeStart({ id }) {
       pullTab(id).takeStart(id);
     },
