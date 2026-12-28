@@ -1,6 +1,6 @@
-// The open box (`⌘L`): the pull requests Lo knows, the one named or linked to in the field, and
-// those GitHub's search finds for what's typed; and under them, why one can't be opened, or the
-// search failed, and what to do about it.
+// The open box (`⌘L`): the pull requests Lo knows, the one named or linked to in the field, with what
+// to do about it where it can't be opened, and those GitHub's search finds for what's typed; and under
+// them, why one can't be opened, or the search failed.
 
 import {
   EmptyState,
@@ -12,6 +12,7 @@ import {
   Spinner,
   Ticks,
   withoutBidi,
+  type IconName,
 } from '@lo/ui';
 import { keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import type { ReactNode } from 'react';
@@ -32,7 +33,6 @@ import {
   searching,
   searchNow,
   submit,
-  takeWay,
   tryAgain,
   typeText,
   type BoxState,
@@ -47,6 +47,7 @@ import {
   SEARCH_FAILED,
   wayLabel,
   webWords,
+  type BlockedWay,
 } from './words.ts';
 
 /** A key written in Lo's notation, as this system shows it. */
@@ -57,6 +58,15 @@ function labels(keys: string): string[] {
 
 /** An account, as the box draws one beside its name. */
 const PERSON = <Icon name="user-round" size={14} className="text-fg-muted" />;
+
+/** The icon of each way on from a pull request that can't be opened. */
+const WAYS: Readonly<Record<BlockedWay['kind'], IconName>> = {
+  link: 'arrow-up-right',
+  openAnyway: 'git-pull-request',
+  signIn: 'user-round',
+  addAccount: 'user-round',
+  retry: 'refresh-cw',
+};
 
 /** A wait under the input: a turning ring and what's being done. */
 function Waiting({ children }: { children: string }) {
@@ -138,24 +148,10 @@ function messageFor(state: BoxState, on: Row | undefined): ReactNode {
     case 'blocked': {
       // Its row says all there is to say of one that doesn't exist.
       if (preview.why.kind === 'missing') return undefined;
-      const { title, reason, way } = blockedWords(preview.why, preview);
-      const onIt = on?.kind === 'pull' && on.blocked !== undefined;
+      const { title, reason } = blockedWords(preview.why, preview);
       return (
         <div className="min-w-0 flex-1">
-          <Problem
-            title={title}
-            reason={reason}
-            details={preview.details}
-            action={
-              way === undefined
-                ? undefined
-                : {
-                    label: wayLabel(way),
-                    onClick: fromField(() => takeWay(way)),
-                    keys: onIt ? labels('enter') : undefined,
-                  }
-            }
-          />
+          <Problem title={title} reason={reason} details={preview.details} />
         </div>
       );
     }
@@ -229,6 +225,14 @@ function RowView({
       </>
     );
   }
+  if (row.kind === 'way') {
+    return (
+      <>
+        <Icon name={WAYS[row.way.kind]} size={14} className="text-fg-muted" />
+        <span className="min-w-0 truncate">{wayLabel(row.way)}</span>
+      </>
+    );
+  }
   const { pull } = row;
   const repo = shared.has(pull.repo.toLowerCase()) ? `${pull.owner}/${pull.repo}` : pull.repo;
   const title = withoutBidi(pull.title ?? '');
@@ -249,6 +253,15 @@ function RowView({
     );
   }
   const { reading, note, blocked } = row;
+  if (note === 'unasked') {
+    return (
+      <>
+        <StateIcon state={pull.state} />
+        <span className="whitespace-nowrap">Open #{pull.number}</span>
+        <span className="min-w-0 truncate text-fg-muted text-small">{repo}</span>
+      </>
+    );
+  }
   return (
     <>
       <StateIcon state={pull.state} />

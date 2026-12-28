@@ -12,7 +12,7 @@ const REPO = { owner: 'rozed-dev', repo: 'e2e' };
 
 /** Pull request `number` of rozed-dev/e2e, as a list has it. */
 function pull(number: number, title = `Change ${number}`): FoundPull & ListedPull {
-  return { ...REPO, number, title, state: 'open', author: 'octocat' };
+  return { ...REPO, number, title, state: 'open', author: 'octocat', login: 'ada' };
 }
 
 const preview: Extract<Preview, { kind: 'pull' }> = {
@@ -25,6 +25,7 @@ const preview: Extract<Preview, { kind: 'pull' }> = {
 };
 
 const missing: Preview = { kind: 'blocked', ...REPO, number: 9, why: { kind: 'missing' } };
+const hidden: Preview = { ...missing, why: { kind: 'hidden', signedIn: true } };
 
 /** Accounts a and b both see it, and it opens as `first` unless the other is chosen. */
 function ask(first: string | null): Opener {
@@ -37,7 +38,7 @@ function listing(text: string, more: Partial<Listing> = {}): Listing {
     typed: readTyped(text, REPO, []),
     clipboard: undefined,
     preview: undefined,
-    unasked: false,
+    unasked: undefined,
     lately: [],
     layers: [],
     found: [],
@@ -51,6 +52,7 @@ function listing(text: string, more: Partial<Listing> = {}): Listing {
 /** What a row says: its number, account or words, and a mark for one still read, and for its note. */
 function short(row: Row): string {
   if (row.kind === 'as') return `as ${row.login}`;
+  if (row.kind === 'way') return row.way.kind;
   if (row.kind === 'search') return `search ${row.words}`;
   return [
     String(row.pull.number),
@@ -76,17 +78,17 @@ function pulls(...numbers: number[]) {
 
 describe('the open box with nothing typed', () => {
   it('lists the clipboard’s first, and under the others where main says it after them', () => {
-    const copied = { typed: readTyped('e2e#9', REPO, []), preview: undefined };
+    const copied = { ...REPO, number: 9 };
     const now = listing('', { lately: pulls(3), clipboard: copied, layers: pulls(1, 2) });
     expect(groups(now)).toEqual([
-      [undefined, ['9 reading clipboard']],
+      [undefined, ['9 clipboard']],
       ['Recent', ['3']],
       ['This stack', ['2']],
     ]);
     expect(groups({ ...now, clipboard: undefined }, now)).toEqual([
       ['Recent', ['3']],
       ['This stack', ['2']],
-      [undefined, ['9 reading clipboard']],
+      [undefined, ['9 clipboard']],
     ]);
   });
 
@@ -104,7 +106,7 @@ describe('the open box with nothing typed', () => {
 
   it('lists each pull request once, but the one on screen, with a stack’s layers after a few', () => {
     const lately = pulls(1, 3, 2, 4, 5, 6, 7, 8, 9);
-    const copied = { typed: readTyped('e2e#4', REPO, []), preview: undefined };
+    const copied = { ...REPO, number: 4 };
     const shown = groups(listing('', { lately, layers: pulls(1, 2, 10), clipboard: copied }));
     expect(shown).toEqual([
       [undefined, ['4 clipboard']],
@@ -166,10 +168,31 @@ describe('the open box with a pull request named', () => {
       [undefined, ['9 missing']],
       ['Recent', ['90']],
     ]);
-    expect(groups(asked, { ...asked, unasked: true })).toEqual([
+    expect(groups(asked, { ...asked, unasked: 'failed' })).toEqual([
       [undefined, ['9']],
       ['Recent', ['90']],
     ]);
+  });
+
+  it('puts what helps with one that can’t be opened in rows of its own, under those there', () => {
+    const asked = listing('9', { lately: pulls(90) });
+    expect(groups(asked, { ...asked, preview: hidden })).toEqual([
+      [undefined, ['9 hidden']],
+      ['Recent', ['90']],
+      [undefined, ['addAccount', 'link']],
+    ]);
+    expect(groups(listing('rozed-dev/e2e#9', { preview: hidden }))).toEqual([
+      [undefined, ['9 hidden', 'addAccount', 'link']],
+    ]);
+  });
+
+  it('reads nothing of a number that was pasted, unless Lo knows it', () => {
+    const pasted = listing('9', { lately: pulls(90), unasked: 'pasted' });
+    expect(groups(pasted)).toEqual([
+      [undefined, ['9 unasked']],
+      ['Recent', ['90']],
+    ]);
+    expect(groups({ ...pasted, lately: pulls(9) })).toEqual([[undefined, ['9']]]);
   });
 
   it('opens a row as the account it named, whoever it opens as by now', () => {

@@ -64,12 +64,13 @@ const restricted: Extract<Preview, { kind: 'blocked' }> = {
 
 /** Pull request `number` of rozed-dev/e2e, as GitHub's search finds it. */
 function found(number: number, title = `Change ${number}`): FoundPull {
-  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'open', author: 'octocat' };
+  const by = { author: 'octocat', login: 'rozed-bot' };
+  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'open', ...by };
 }
 
 /** The same, opened lately. */
 function recent(number: number, title?: string): RecentPull {
-  return { ...found(number, title), viewed: null, login: 'rozed-bot', openedAt: number };
+  return { ...found(number, title), viewed: null, openedAt: number };
 }
 
 /** What a search that found `pulls` replies. */
@@ -155,6 +156,11 @@ function changeTo(text: string, inputType: string, data: string | null = null): 
   typeText(text, new InputEvent('input', { inputType, data }));
 }
 
+/** Changes the text to `text` as an input method or a dead key does, once it has composed `data`. */
+function compose(text: string, data: string): void {
+  typeText(text, new CompositionEvent('compositionend', { data }));
+}
+
 /** The numbers of the pull requests GitHub's search has found. */
 function numbers(): number[] {
   return boxStore.getState().found.map(({ number }) => number);
@@ -189,16 +195,18 @@ describe('the open box as it opens', () => {
 
   it('puts the clipboard’s first when main says it within a frame, and under the others later', async () => {
     const copied = slowClipboard();
-    answering({ 'open.clipboard': copied.read, 'open.look': () => pull });
+    answering({ 'open.clipboard': copied.read });
     openBox();
     frame();
     copied.comes(E2E);
     await settle();
     expect(ids()).toEqual(['#78', '#80']);
-    expect(rows()[0]).toMatchObject({ note: 'clipboard', pull: { title: 'A title' } });
+    // Known by its name alone, since GitHub isn't asked about it before it opens.
+    expect(rows()[0]).toMatchObject({ note: 'clipboard', reading: false, pull: { title: null } });
+    expect(asked('open.look')).toEqual([]);
 
     const late = slowClipboard();
-    answering({ 'open.clipboard': late.read, 'open.look': () => pull });
+    answering({ 'open.clipboard': late.read });
     openBox();
     frame();
     frame();
@@ -210,7 +218,7 @@ describe('the open box as it opens', () => {
   it('puts it under the others once the reader has moved to another row, or typed', async () => {
     lately(recent(80), recent(3, 'Lexer'));
     const moved = slowClipboard();
-    answering({ 'open.clipboard': moved.read, 'open.look': () => pull });
+    answering({ 'open.clipboard': moved.read });
     openBox();
     highlight('rozed-dev/e2e#80');
     highlight('rozed-dev/e2e#3');
@@ -219,7 +227,7 @@ describe('the open box as it opens', () => {
     expect(ids()).toEqual(['#80', '#3', '#78']);
 
     const typed = slowClipboard();
-    answering({ 'open.clipboard': typed.read, 'open.look': () => pull });
+    answering({ 'open.clipboard': typed.read });
     openBox();
     typeText('lex');
     typed.comes(E2E);
@@ -229,7 +237,7 @@ describe('the open box as it opens', () => {
 
   it('opens the clipboard’s on ⏎ pressed at once, waiting a frame for it and no longer', async () => {
     const copied = slowClipboard();
-    const opens = { 'open.open': () => ({ kind: 'tab', id: 't1' }), 'open.look': () => pull };
+    const opens = { 'open.open': () => ({ kind: 'tab', id: 't1' }) };
     answering({ ...opens, 'open.clipboard': copied.read });
     openBox();
     enter();
@@ -254,7 +262,6 @@ describe('the open box as it opens', () => {
     const copied = slowClipboard();
     answering({
       'open.clipboard': copied.read,
-      'open.look': () => pull,
       'open.open': () => ({ kind: 'tab', id: 't1' }),
     });
     openBox();
@@ -271,10 +278,10 @@ describe('the open box', () => {
       'open.clipboard': () => E2E,
       'open.open': () => ({ kind: 'tab', id: 't1' }),
     });
-    lately(recent(78));
+    lately(recent(78, 'A title'));
     openBox();
     await settle();
-    expect(rows()).toMatchObject([{ id: 'rozed-dev/e2e#78', note: 'clipboard' }]);
+    expect(rows()).toMatchObject([{ note: 'clipboard', pull: { number: 78, title: 'A title' } }]);
     expect(asked('open.look')).toEqual([]);
     await openText(E2E);
     boxClosed();
@@ -390,6 +397,37 @@ describe('the open box', () => {
     expect(boxStore.getState().open).toBe(true);
   });
 
+  it('only says why on ⏎ just as main says it can’t open one, with what helps in rows under it', async () => {
+    const hidden: Preview = {
+      ...restricted,
+      repo: 'e2e',
+      number: 78,
+      why: { kind: 'hidden', signedIn: true },
+    };
+    lately(recent(781));
+    answering({
+      'open.look': () => hidden,
+      'open.open': () => ({ kind: 'tab', id: 't1' }),
+      'tab.openExternal': () => undefined,
+    });
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 1 };
+    openBox('78');
+    expect(rows().map(rowAction)).toEqual(['Open #78', 'Open #781']);
+    await settle();
+    expect(ids()).toEqual(['#78', '#781', 'way:addAccount', 'way:link']);
+    enter();
+    await settle();
+    expect(boxStore.getState()).toMatchObject({
+      open: true,
+      error: { title: 'Can’t open rozed-dev/e2e#78' },
+    });
+    expect(asked('open.open')).toEqual([]);
+    expect(asked('tab.openExternal')).toEqual([]);
+    enter('way:link');
+    await settle();
+    expect(asked('tab.openExternal')).toEqual([{ url: E2E }]);
+  });
+
   it('knows the names it has repositories of more than one owner by', () => {
     answering({});
     lately(recent(80), { ...recent(3), repo: 'fd' });
@@ -401,7 +439,8 @@ describe('the open box', () => {
 
   it('opens a row’s pull request, as the account it names, and has main remember one chosen', async () => {
     answering({ 'open.open': () => ({ kind: 'tab', id: 't1' }) });
-    const row: Row = { kind: 'pull', id: 'rozed-dev/e2e#78', pull: found(78), reading: false };
+    const unnamed = { ...found(78), login: null };
+    const row: Row = { kind: 'pull', id: 'rozed-dev/e2e#78', pull: unnamed, reading: false };
     const as: Row = { kind: 'as', id: 'as:b', pull: found(78), login: 'b', remember: 'repo' };
     expect([row, as].map(rowAction)).toEqual(['Open #78', 'Open as b']);
     openBox();
@@ -427,11 +466,12 @@ describe('the open box', () => {
     });
   });
 
-  it('opens GitHub’s page for asking an organization to approve Lo on ⏎, and nothing else', async () => {
+  it('opens GitHub’s page for asking an organization to approve Lo from its row, and nothing else', async () => {
     answering({ 'open.look': () => restricted, 'tab.openExternal': () => undefined });
     openBox('https://github.com/rozed-dev/restricted/pull/3');
     await settle();
-    enter();
+    expect(rows().map(rowAction)).toEqual([undefined, 'Request approval on GitHub']);
+    enter('way:link');
     await settle();
     expect(asked('tab.openExternal')).toEqual([
       { url: 'https://github.com/settings/connections/applications/x' },
@@ -439,7 +479,7 @@ describe('the open box', () => {
     expect(asked('open.open')).toEqual([]);
   });
 
-  it('looks a link up again on ⏎ when its account’s sign-in couldn’t be read', async () => {
+  it('looks a link up again from its row when its account’s sign-in couldn’t be read', async () => {
     const unreadable: Preview = {
       kind: 'blocked',
       owner: 'rozed-dev',
@@ -457,10 +497,12 @@ describe('the open box', () => {
     openBox(E2E);
     await settle();
     expect(currentPreview()).toEqual(unreadable);
-    enter();
+    enter('way:retry');
+    expect(rows()).toMatchObject([{ id: 'rozed-dev/e2e#78', reading: true }]);
     await settle();
     expect(asked('open.look')).toEqual([{ text: E2E }, { text: E2E }]);
     expect(currentPreview()).toEqual(pull);
+    expect(ids()).toEqual(['#78']);
     expect(boxStore.getState().open).toBe(true);
   });
 
@@ -543,6 +585,50 @@ describe('text pasted in the open box', () => {
     changeTo('r', 'insertText', 'r');
     changeTo('re', 'insertText', 'e');
     expect(await pause()).toEqual([{ text: 'ret' }, { text: 're' }]);
+  });
+
+  it('isn’t what an input method or a dead key composed, but for what was pasted before', async () => {
+    vi.useFakeTimers();
+    answering({ 'open.search': () => answer() });
+    openBox();
+    await settle();
+    const pause = async (): Promise<unknown[]> => {
+      vi.advanceTimersByTime(LOOK_AFTER);
+      await settle();
+      return asked('open.search');
+    };
+    changeTo('r', 'insertText', 'r');
+    compose('ré', 'é');
+    expect(await pause()).toEqual([{ text: 'ré' }]);
+    changeTo('hunter2', 'insertFromPaste');
+    compose('hunter2é', 'é');
+    expect(await pause()).toHaveLength(1);
+    // Composed over all of it, there's nothing left of what was pasted.
+    compose('再試行', '再試行');
+    expect(await pause()).toEqual([{ text: 'ré' }, { text: '再試行' }]);
+  });
+
+  it('is asked about where it names a pull request, but for a number alone before ⏎', async () => {
+    vi.useFakeTimers();
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 80 };
+    answering({ 'open.look': () => pull, 'open.open': () => ({ kind: 'tab', id: 't2' }) });
+    openBox();
+    await settle();
+    changeTo('482913', 'insertFromPaste');
+    vi.advanceTimersByTime(LOOK_AFTER);
+    await settle();
+    expect(asked('open.look')).toEqual([]);
+    expect(rows()).toMatchObject([{ note: 'unasked', reading: false }]);
+    expect(rows().map(rowAction)).toEqual(['Open #482913']);
+    changeTo('e2e#78', 'insertFromPaste');
+    vi.advanceTimersByTime(LOOK_AFTER);
+    await settle();
+    expect(asked('open.look')).toEqual([{ text: E2E }]);
+    changeTo('#482913', 'insertFromPaste');
+    enter();
+    await settle();
+    const text = 'https://github.com/rozed-dev/e2e/pull/482913';
+    expect(asked('open.open')).toEqual([{ text }]);
   });
 
   it('never goes to GitHub’s search with an address in it, typed or pasted', async () => {

@@ -115,10 +115,7 @@ export interface TabList {
    * nothing.
    */
   reopen(): void;
-  /**
-   * Forgets a removed account in the tabs closed: a pull request's works its account out again as it
-   * comes back, and the account's own merge queues and glossary don't come back.
-   */
+  /** Forgets the tabs closed that acted as a removed account, titles and all: none comes back. */
   forgetAccount(login: string): void;
   /** Shows a tab. A choice of no tab, such as a place past the last, changes nothing. */
   select(choice: Choice): void;
@@ -495,12 +492,10 @@ export function createTabs(options: TabListOptions): TabList {
 
     forgetAccount(login) {
       const had = nextClosed() !== undefined;
-      closed = closed.flatMap((each): Closed[] => {
-        const { tab } = each;
-        if (tab.kind === 'settings' || tab.login === undefined) return [each];
-        if (!sameLogin(tab.login, login)) return [each];
-        return tab.kind === 'pull' ? [{ ...each, tab: { ...tab, login: undefined } }] : [];
-      });
+      closed = closed.filter(
+        ({ tab }) =>
+          tab.kind === 'settings' || tab.login === undefined || !sameLogin(tab.login, login),
+      );
       // The strip only hears whether there's one to reopen.
       if (had && nextClosed() === undefined) changed(list());
     },

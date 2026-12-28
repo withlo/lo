@@ -239,7 +239,7 @@ describe('reopening a closed tab', () => {
     expect(tabs.list().closed).toBeUndefined();
   });
 
-  it('acts as no account that was removed, and leaves out the queue and the glossary it had', () => {
+  it('leaves out every tab a removed account had', () => {
     const { tabs, heard } = tabsOn(database());
     tabs.open(bat, { login: 'Ada' });
     tabs.open(queue('main', 'ada'));
@@ -250,11 +250,9 @@ describe('reopening a closed tab', () => {
     tabs.forgetAccount('ada');
     tabs.reopen();
     expect(names(tabs.list())).toEqual(['*fd queue main as tess']);
-    tabs.reopen();
-    expect(names(tabs.list())).toEqual(['*bat#7', 'fd queue main as tess']);
-    expect(tabs.kept(tabs.list().active).login).toBeUndefined();
+    expect(tabs.list().closed).toBeUndefined();
     // With none left to reopen, the strip hears so.
-    tabs.close('t4');
+    tabs.close();
     heard.length = 0;
     tabs.forgetAccount('elle');
     expect(heard).toEqual([]);

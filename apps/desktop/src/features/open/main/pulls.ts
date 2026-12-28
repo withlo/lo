@@ -15,7 +15,7 @@ import {
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import type { GithubAccess, OpenedPull } from '../../accounts/service.ts';
-import { accountsToOpen, detailsState, type TabService } from '../../tab/service.ts';
+import { accountsToOpen, accountToOpen, detailsState, type TabService } from '../../tab/service.ts';
 import { recentPull, type Found, type FoundPull, type RecentPull } from '../contract.ts';
 
 /** How many of the pull requests opened lately the lists show: all Lo keeps. */
@@ -94,8 +94,19 @@ export function followRecent(
   };
 }
 
-/** What searching needs of GitHub. */
-export type SearchGithub = Pick<GithubAccess, 'accounts' | 'poller' | 'recent'>;
+/** What searching needs: GitHub, and whom each repository's open tabs act as. */
+export interface SearchOptions {
+  readonly github: Pick<GithubAccess, 'accounts' | 'poller' | 'recent' | 'remembered'>;
+  readonly tabs: Pick<TabService, 'acting'>;
+  readonly log: (line: string) => void;
+}
+
+/** What one account's search found, or why it couldn't. */
+interface Answer {
+  readonly login: string;
+  readonly pulls: readonly FoundPullRequest[];
+  readonly failed: Found['failed'];
+}
 
 /**
  * The pull requests whose titles have every word of `text`, among the repositories each account
@@ -103,50 +114,60 @@ export type SearchGithub = Pick<GithubAccess, 'accounts' | 'poller' | 'recent'>;
  * in its poller's queue as someone waits on it, and none for one GitHub's rate limit still holds,
  * whose search says so.
  */
-export async function search(
-  text: string,
-  github: SearchGithub,
-  log: (line: string) => void,
-): Promise<Found> {
+export async function search(text: string, options: SearchOptions): Promise<Found> {
+  const { github, tabs, log } = options;
   const accounts = await github.accounts();
+  const signedIn = accounts.flatMap(({ account, signedOut }) =>
+    signedOut === undefined ? [account.login] : [],
+  );
   const opened = github.recent();
   const answers = await Promise.all(
-    accounts.flatMap(({ account: { login }, signedOut }) => {
+    signedIn.flatMap((login) => {
       const query = pullRequestSearch(text, reposOf(opened, login));
-      return signedOut === undefined && query !== undefined ? [searchAs(login, query)] : [];
+      return query === undefined ? [] : [searchAs(login, query)];
     }),
   );
 
-  async function searchAs(login: string, query: string): Promise<Found> {
+  async function searchAs(login: string, query: string): Promise<Answer> {
     try {
       const poller = await github.poller(login);
       const found = await poller.readOnce(
         async (client) => limitHolding(client) ?? searchPullRequests(client, query),
       );
       if ('detail' in found) return failure(new GithubError(found.detail), login, found.at);
-      return { pulls: found.map(shown), failed: null };
+      return { login, pulls: found, failed: null };
     } catch (error) {
       log(`searching as ${login}: ${String(error)}`);
       return failure(error, login);
     }
   }
 
-  const pulls = new Map<string, FoundPull>();
-  for (const pull of answers.flatMap((answer) => answer.pulls)) {
-    const key = `${pull.owner}/${pull.repo}#${pull.number}`.toLowerCase();
-    if (!pulls.has(key)) pulls.set(key, pull);
+  /** `found`, with the account it opens as: the one its link would, or else `finder`, who found it. */
+  async function listed(found: FoundPullRequest, finder: string): Promise<FoundPull> {
+    const { pull } = found;
+    const last = opened.find((each) => each.pull.equals(pull))?.login;
+    const kept = { signedIn, remembered: await github.remembered(pull.repo), last };
+    return shown(found, accountToOpen(tabs.acting(pull.repo), kept) ?? finder);
+  }
+
+  const pulls = new Map<string, Promise<FoundPull>>();
+  for (const { login, pulls: theirs } of answers) {
+    for (const pull of theirs) {
+      const { key } = pull.pull;
+      if (!pulls.has(key)) pulls.set(key, listed(pull, login));
+    }
   }
   return {
-    pulls: [...pulls.values()],
+    pulls: await Promise.all(pulls.values()),
     failed: answers.find((answer) => answer.failed !== null)?.failed ?? null,
   };
 }
 
 /** A search as `login` that found nothing for `error`, which GitHub gave at `now`. */
-function failure(error: unknown, login: string, now?: number): Found {
+function failure(error: unknown, login: string, now?: number): Answer {
   const said = detailsOf(saidBy(error));
   const cause = githubCause(causeOf(error, { login, now }));
-  return { pulls: [], failed: { cause, ...(said === undefined ? {} : { details: said }) } };
+  return { login, pulls: [], failed: { cause, ...(said === undefined ? {} : { details: said }) } };
 }
 
 /** The repositories `login` opened pull requests of, the latest first. */
@@ -158,8 +179,11 @@ function reposOf(opened: readonly OpenedPull[], login: string): RepoRef[] {
   return [...repos.values()];
 }
 
-/** A pull request a search found, as the box shows it. */
-function shown({ pull, title, state, isDraft, author }: FoundPullRequest): FoundPull {
+/** A pull request a search found, as the box shows it, which opens as `login`. */
+function shown(
+  { pull, title, state, isDraft, author }: FoundPullRequest,
+  login: string,
+): FoundPull {
   return {
     owner: pull.repo.owner,
     repo: pull.repo.name,
@@ -167,5 +191,6 @@ function shown({ pull, title, state, isDraft, author }: FoundPullRequest): Found
     title,
     state: detailsState({ state, isDraft }),
     author: author ?? null,
+    login,
   };
 }

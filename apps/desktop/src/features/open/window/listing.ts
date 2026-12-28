@@ -3,11 +3,13 @@
 // those that match, and what GitHub's search found. What's learned later is said in the row it's of,
 // and what comes later goes under all that's there: no row goes, or moves, while the text stays.
 
+import type { PullLink } from '@lo/review';
 import type { PaletteGroup } from '@lo/ui';
 
 import type { FoundPull, Opener, Preview } from '../contract.ts';
 import { matches, rowKey, type ListedPull } from './pulls.ts';
 import type { Typed } from './typed.ts';
+import { blockedWords, type BlockedWay } from './words.ts';
 
 /** How many of the pull requests opened lately come before the stack's: the rest come after. */
 export const LATELY = 6;
@@ -18,8 +20,8 @@ type Ask = Extract<Opener, { kind: 'ask' }>;
 export type BlockedPull = Extract<Preview, { kind: 'blocked' }>;
 
 /**
- * A row of the box: a pull request; another of the accounts that can open the one named; or
- * GitHub's search for the words typed.
+ * A row of the box: a pull request; another of the accounts that can open the one named; what the
+ * reader can do about one that can't be opened; or GitHub's search for the words typed.
  */
 export type Row =
   | {
@@ -28,8 +30,11 @@ export type Row =
       readonly pull: ListedPull;
       /** Whether main is yet to say what it is. */
       readonly reading: boolean;
-      /** That the clipboard links to it, or that it opens read only. */
-      readonly note?: 'clipboard' | 'readOnly' | undefined;
+      /**
+       * That the clipboard links to it, that it opens read only, or that it's a number GitHub isn't
+       * asked about before it opens.
+       */
+      readonly note?: 'clipboard' | 'readOnly' | 'unasked' | undefined;
       /** Why it can't be opened, once main has said it can't. */
       readonly blocked?: BlockedPull | undefined;
     }
@@ -40,6 +45,7 @@ export type Row =
       readonly login: string;
       readonly remember: Ask['remember'];
     }
+  | { readonly kind: 'way'; readonly id: string; readonly way: BlockedWay }
   | { readonly kind: 'search'; readonly id: string; readonly words: string };
 
 /** The box's rows, in runs under their labels. */
@@ -57,12 +63,15 @@ export interface Known {
 
 export interface Listing extends Known {
   readonly typed: Typed;
-  /** The pull request the clipboard links to, where the box offers it, and what main said of it. */
-  readonly clipboard: { readonly typed: Typed; readonly preview: Preview | undefined } | undefined;
+  /** The pull request the clipboard links to, where the box offers it. */
+  readonly clipboard: PullLink | undefined;
   /** What main said of the link typed, or of the pull request named. */
   readonly preview: Preview | undefined;
-  /** Whether main couldn't be asked about it, so nothing more is coming. */
-  readonly unasked: boolean;
+  /**
+   * Why nothing more is coming of it: main couldn't be asked, or it isn't, for a number that was
+   * pasted, which GitHub hears of only as it opens.
+   */
+  readonly unasked: 'failed' | 'pasted' | undefined;
   /** What GitHub's search found for the words typed, by {@link rowKey}, once it has. */
   readonly keys: ReadonlySet<string> | undefined;
   /**
@@ -100,7 +109,7 @@ export function groupsOf(listing: Listing): Groups {
   switch (typed.kind) {
     case 'empty': {
       if (onScreen !== undefined) listed.add(onScreen);
-      const offered = clipboard && named(clipboard.typed, clipboard.preview, listing);
+      const offered = clipboard && (knownRow(clipboard, listing) ?? nameRow(clipboard));
       const first = group(undefined, offered ? [{ ...offered, note: 'clipboard' }] : []);
       const elsewhere = new Set([...listed, ...layers.map(rowKey)]);
       const rest = lately.map(rowOf).filter(({ id }) => !elsewhere.has(id));
@@ -116,7 +125,7 @@ export function groupsOf(listing: Listing): Groups {
       const row = named(typed, preview, listing);
       const bare = typed.kind === 'pull' && typed.bare;
       return [
-        ...group(undefined, row ? [row] : []),
+        ...group(undefined, row ? [row, ...waysOn(row)] : []),
         ...group('Accounts', preview?.kind === 'pull' ? otherAccounts(preview) : []),
         // A number may be the start of a longer one, or a word of a title.
         ...(bare ? matching(String(typed.pull.number)) : []),
@@ -165,9 +174,22 @@ function learned(row: Row, now: Row | undefined): Row {
   return { ...now, pull: { ...now.pull, login: row.pull.login ?? now.pull.login } };
 }
 
+type PullRow = Extract<Row, { kind: 'pull' }>;
+
 /** The row of a pull request the box knows. */
-function rowOf(pull: ListedPull): Extract<Row, { kind: 'pull' }> {
+function rowOf(pull: ListedPull): PullRow {
   return { kind: 'pull', id: rowKey(pull), pull, reading: false };
+}
+
+/** The row of a pull request by its name alone. */
+function nameRow({ owner, repo, number }: PullLink): PullRow {
+  return rowOf({ owner, repo, number, title: null, state: null, author: null });
+}
+
+/** The row of `pull` as the box knows it, if it does. */
+function knownRow(pull: PullLink, known: Known): PullRow | undefined {
+  const row = knownPull(rowKey(pull), known);
+  return row && rowOf(row);
 }
 
 /**
@@ -178,23 +200,27 @@ function named(
   typed: Typed,
   preview: Preview | undefined,
   known: Known & Pick<Listing, 'unasked'>,
-): Extract<Row, { kind: 'pull' }> | undefined {
+): PullRow | undefined {
   const pull = typed.kind === 'pull' ? typed.pull : undefined;
-  const before = pull && knownPull(rowKey(pull), known);
-  if (before) return rowOf(before);
+  const before = pull && knownRow(pull, known);
+  if (before) return before;
   if (preview?.kind === 'pull') {
     const { owner, repo, number, title, state, as } = preview;
     const row = rowOf({ owner, repo, number, title, state, author: null, login: opensAs(as) });
     return as.kind === 'anonymous' ? { ...row, note: 'readOnly' } : row;
   }
-  if (preview?.kind === 'blocked') {
-    const { owner, repo, number } = preview;
-    const row = rowOf({ owner, repo, number, title: null, state: null, author: null });
-    return { ...row, blocked: preview };
-  }
+  if (preview?.kind === 'blocked') return { ...nameRow(preview), blocked: preview };
   if (!pull) return undefined;
-  const row = rowOf({ ...pull, title: null, state: null, author: null });
-  return { ...row, reading: !known.unasked };
+  const row = nameRow(pull);
+  if (known.unasked === 'pasted') return { ...row, note: 'unasked' };
+  return { ...row, reading: known.unasked === undefined };
+}
+
+/** A row for each way on from `row`'s pull request, where it can't be opened. */
+function waysOn({ blocked }: PullRow): Row[] {
+  if (!blocked) return [];
+  const { ways } = blockedWords(blocked.why, blocked);
+  return ways.map((way) => ({ kind: 'way', id: `way:${way.kind}`, way }));
 }
 
 /** The account a pull request opens as unless another is chosen, where Lo can tell. */
