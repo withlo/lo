@@ -62,6 +62,7 @@ import { UNFOCUSABLE } from '../focus.ts';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
+import { Fence } from './Fence.tsx';
 import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
 import type { Anchors } from './scope.ts';
@@ -324,6 +325,8 @@ export function firstImages<X extends Extension>(
       found.add(node);
       continue;
     }
+    // Code holds none, and can hold thousands of numbers (`tokens`).
+    if ('kind' in node && node.kind === 'code') continue;
     // What's inside, last first, so the stack gives it back in order.
     const inside: unknown[] = Object.values(node);
     for (let at = inside.length - 1; at >= 0; at--) stack.push(inside[at]);
@@ -364,7 +367,17 @@ export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>):
     case 'list':
       return list(plain, r);
     case 'code':
-      return r.extension.code ? r.extension.code(plain) : <Fence text={plain.text} />;
+      if (r.extension.code) return r.extension.code(plain);
+      return (
+        <Fence
+          node={plain}
+          copies={r.interactive && r.focusable !== false}
+          name={
+            plain.from &&
+            drawLink({ kind: 'web', url: plain.from.url }, withoutBidi(plain.from.file), r)
+          }
+        />
+      );
     case 'table':
       return table(plain, r);
     case 'rule':
@@ -600,19 +613,6 @@ function footnotes<X extends Extension>(node: Footnotes<X>, r: Rendering<X>): Re
         ))}
       </ol>
     </section>
-  );
-}
-
-/**
- * Code as written, never highlighted: Lo can't know it's the language it says. It takes the post's
- * whole width, where prose keeps to the read measure, and it's set as code in a comment is
- * (`code-small`).
- */
-function Fence({ text, bare = false }: { text: string; bare?: boolean }) {
-  return (
-    <pre className={`overflow-x-auto px-12 py-8 ${bare ? 'bg-bg' : 'rounded-md bg-hover'}`}>
-      <code className="rounded-none bg-transparent p-0 shadow-none code-small">{text}</code>
-    </pre>
   );
 }
 

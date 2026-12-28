@@ -18,7 +18,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   h5: ['id', 'tabindex', 'dir'],
   h6: ['id', 'tabindex', 'dir'],
   blockquote: [],
-  div: ['role'],
+  // `data-shy-scope` on a code block, whose Copy shows under the pointer.
+  div: ['role', 'data-shy-scope'],
   ul: [],
   ol: ['start'],
   li: ['id', 'tabindex', 'dir'],
@@ -26,6 +27,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   span: ['role', 'aria-label', 'aria-hidden'],
   pre: [],
   code: [],
+  // A code block's Copy.
+  button: ['type'],
   table: [],
   thead: [],
   tbody: [],

@@ -4,10 +4,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import syntax from '@lo/design/syntax.json' with { type: 'json' };
 import {
+  CODE_TOKENS,
   githubTree,
   markdownTree,
   type Block,
+  type Code,
   type Image,
   type Inline,
   type Tree,
@@ -17,6 +20,7 @@ import { act } from 'react';
 
 import { buildCss, hasRule } from '../../scripts/stylesheet.ts';
 import { cleanUp, click, disallowed, ids, press, render, rerender } from '../../test/dom.ts';
+import { CopyRoute } from '../CopyButton.tsx';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import {
@@ -75,7 +79,12 @@ const BLOCKS: { [K in Block['kind']]: Extract<Block, { kind: K }> } = {
       { checked: false, children: [paragraph(text('Not done'))] },
     ],
   },
-  code: { kind: 'code', language: 'ts', text: 'const a = 1;\nconst b = 2;' },
+  code: {
+    kind: 'code',
+    language: 'ts',
+    text: 'const a = 1;\nconst b = 2;',
+    tokens: [0, 5, CODE_TOKENS.indexOf('keyword')],
+  },
   table: {
     kind: 'table',
     align: ['left', 'right'],
@@ -227,6 +236,120 @@ describe('Markdown', () => {
     // Only prose keeps to the read measure.
     expect(block?.className).not.toContain('max-w-');
     expect(block?.querySelector('code')?.className).toContain('code-small');
+  });
+
+  it('colors code as its tree says, saying all it says, and only that', () => {
+    const [keyword, string] = ['keyword', 'string'].map((name) =>
+      CODE_TOKENS.findIndex((each) => each === name),
+    );
+    const code: Code = {
+      kind: 'code',
+      text: 'if x == "a" ',
+      tokens: [0, 2, keyword!, 8, 11, string!],
+    };
+    const page = render(<Markdown tree={tree([code])} />);
+    expect(page.querySelector('code')?.textContent).toBe(code.text);
+    expect(
+      [...page.querySelectorAll('code > span')].map((each) => [each.textContent, each.className]),
+    ).toEqual([
+      ['if', 'lo-syn-keyword'],
+      ['"a"', 'lo-syn-string'],
+    ]);
+  });
+
+  it('has a class in the design for each thing a stretch of code can be', () => {
+    expect(CODE_TOKENS.filter((token) => !syntax.includes(token))).toEqual([]);
+  });
+
+  it('draws code with much to color plain first, and colors it in place', () => {
+    const words = 500;
+    const tokens = Array.from({ length: words }, (_, at) => [3 * at, 3 * at + 2, 0]).flat();
+    const many: Code = { kind: 'code', text: 'if '.repeat(words), tokens };
+    const first = (code: Code) => renderToStaticMarkup(<Markdown tree={tree([code])} />);
+    expect(first(many)).not.toContain('lo-syn-');
+    expect(first({ ...many, tokens: tokens.slice(0, 300) })).toContain('lo-syn-');
+    const page = render(<Markdown tree={tree([many])} />);
+    expect(page.querySelectorAll('code > span')).toHaveLength(words);
+    expect(page.querySelector('code')?.textContent).toBe(many.text);
+    // Read again, saying the same, it's never plain between.
+    const word = page.querySelector('code > span');
+    rerender(page, <Markdown tree={tree([{ ...many }])} />);
+    expect(page.querySelector('code > span')).toBe(word);
+  });
+
+  it('draws code a permalink is to under a link to it, with its lines’ numbers', () => {
+    const code: Code = {
+      kind: 'code',
+      text: 'if (x) {\n\n  y()',
+      from: { url: 'https://github.com/o/r/blob/0123abc/a.ts#L7-L9', file: 'r/a.ts', line: 7 },
+    };
+    const follow = vi.fn<(target: Followed) => void>();
+    const page = render(<Markdown tree={tree([code])} onFollow={follow} />);
+    const link = page.querySelector<HTMLElement>('[role="link"]')!;
+    expect(link.textContent).toBe('r/a.ts');
+    act(() => link.click());
+    expect(follow.mock.calls[0]?.[0]).toEqual({ kind: 'web', url: code.from!.url });
+    expect(page.textContent).toContain('lines 7–9');
+    // The numbers are no part of the code, to a screen reader or a drag.
+    const numbers = page.querySelector('pre > [aria-hidden="true"]')!;
+    expect(numbers.textContent).toBe('7\n8\n9');
+    expect(numbers.classList).toContain('select-none');
+    expect(page.querySelector('code')?.textContent).toBe(code.text);
+    const one: Code = { ...code, text: 'x', from: { ...code.from!, commit: '0123abc' } };
+    expect(render(<Markdown tree={tree([one])} />).textContent).toContain('line 7 · 0123abc');
+  });
+
+  it('draws a diff as the diff draws a change, a row for each line', () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n kept\n\n--- gone\n+new\n';
+    const page = render(<Markdown tree={tree([{ kind: 'code', language: 'diff', text: diff }])} />);
+    const rows = [...page.querySelectorAll('code > span')];
+    const looks = ['text-fg-muted', 'bg-diff-add-bg', 'bg-diff-del-bg'];
+    expect(
+      rows.map((row) => [row.textContent, looks.find((look) => row.classList.contains(look))]),
+    ).toEqual([
+      ['--- a/x', 'text-fg-muted'],
+      ['+++ b/x', 'text-fg-muted'],
+      ['@@ -1,3 +1,3 @@', 'text-fg-muted'],
+      [' kept', undefined],
+      ['', undefined],
+      // A removed line that starts with dashes of its own.
+      ['--- gone', 'bg-diff-del-bg'],
+      ['+new', 'bg-diff-add-bg'],
+    ]);
+    // An empty line has a line's height.
+    expect(rows[4]?.querySelector('br')).not.toBeNull();
+  });
+
+  it('copies a code block as it’s written, and offers it only where a press can', async () => {
+    const copied: string[] = [];
+    const copy = async (words: string) => void copied.push(words);
+    const code: Code = { kind: 'code', language: 'ts', text: 'const a = 1;', tokens: [0, 5, 0] };
+    const page = render(
+      <CopyRoute copy={copy}>
+        <Markdown tree={tree([code])} />
+      </CopyRoute>,
+    );
+    await act(async () => {
+      page.querySelector<HTMLElement>('button')!.click();
+    });
+    expect(copied).toEqual(['const a = 1;']);
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Copied');
+    // In a copy of text, as a term's hover card has, and on a surface that takes no focus.
+    const quiet = (change: Partial<Rendering>) => {
+      const rendering: Rendering = {
+        anchors: new Anchors('q-', [code]),
+        follow: () => undefined,
+        extension: {},
+        interactive: true,
+        ...change,
+      };
+      return render(
+        <MarkdownProvider rendering={rendering}>{drawBlock(code, rendering)}</MarkdownProvider>,
+      );
+    };
+    expect(quiet({}).querySelectorAll('button')).toHaveLength(1);
+    expect(quiet({ interactive: false }).querySelector('button')).toBeNull();
+    expect(quiet({ focusable: false }).querySelector('button')).toBeNull();
   });
 
   it('draws a suggested change as the diff does: the lines it replaces over the lines it suggests', () => {

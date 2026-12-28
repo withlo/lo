@@ -9,9 +9,11 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   DEFAULT_LIMITS,
+  CODE_TOKENS,
   imageAddress,
   imageSize,
   videoAddress,
+  MAX_CODE_TOKENS,
   MAX_DIAGNOSTICS,
   webLink,
   type Limits,
@@ -25,6 +27,8 @@ export interface Walked {
   images: number;
   /** The characters in all its addresses and anchor names. */
   addresses: number;
+  /** The stretches of code it says are something. */
+  tokens: number;
 }
 
 type Shape = 'block' | 'inline';
@@ -92,6 +96,8 @@ const KINDS: Record<Shape, ReadonlyMap<string, Record<string, Field>>> = {
           optional: true,
         },
         text: string,
+        tokens: { check: isList, optional: true },
+        from: { check: isSource, optional: true },
       },
       table: {
         align: {
@@ -135,6 +141,35 @@ const KINDS: Record<Shape, ReadonlyMap<string, Record<string, Field>>> = {
   ),
 };
 
+/** Whether `value` says where code is from: its page, file and first line, and maybe its commit. */
+function isSource(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { url, file, line, commit, ...more } = value;
+  return (
+    isString(url) &&
+    webLink(url) === url &&
+    isString(file) &&
+    positive(line) &&
+    (commit === undefined ? !('commit' in value) : isString(commit)) &&
+    Object.keys(more).length === 0
+  );
+}
+
+/** Whether `tokens` are what stretches of code `length` long are, in order, none over another. */
+function areTokens(tokens: readonly unknown[], length: number): boolean {
+  if (tokens.length === 0 || tokens.length % 3 !== 0) return false;
+  const inText = whole(0, length);
+  const known = whole(0, CODE_TOKENS.length - 1);
+  let last = 0;
+  for (let at = 0; at < tokens.length; at += 3) {
+    const [from, to, token] = tokens.slice(at, at + 3);
+    if (!inText(from) || !inText(to) || !known(token)) return false;
+    if (Number(from) < last || Number(to) <= Number(from)) return false;
+    last = Number(to);
+  }
+  return true;
+}
+
 /** Kinds that hold no other nodes, and so add no level of nesting. */
 const LEAVES = new Set([
   'text',
@@ -168,7 +203,7 @@ export function walk(tree: unknown, limits: Limits = DEFAULT_LIMITS): Walked {
   const problem = (where: string, what: string): void => {
     if (found.length < 50) found.push(`${where}: ${what}`);
   };
-  const walked = { depth: 0, nodes: 0, images: 0, addresses: 0 };
+  const walked = { depth: 0, nodes: 0, images: 0, addresses: 0, tokens: 0 };
   if (!isRecord(tree)) return { problems: ['the tree is not a plain object'], ...walked };
   const keys = Object.keys(tree).toSorted();
   const expected = ['blocks', 'diagnostics', 'notes', ...(tree['raw'] === true ? ['raw'] : [])];
@@ -297,6 +332,13 @@ export function walk(tree: unknown, limits: Limits = DEFAULT_LIMITS): Walked {
         if (imageAddress(address) !== address) problem(where, `loads ${address}`);
       }
     }
+    if (kind === 'code' && isString(value['text']) && isList(value['tokens'])) {
+      if (!areTokens(value['tokens'], value['text'].length)) problem(where, 'says what no code is');
+      walked.tokens += value['tokens'].length / 3;
+    }
+    if (kind === 'code' && isRecord(value['from']) && isString(value['from']['url'])) {
+      walked.addresses += value['from']['url'].length;
+    }
     if (kind === 'video' && isString(url)) {
       walked.images += 1;
       walked.addresses += url.length;
@@ -317,6 +359,7 @@ export function walk(tree: unknown, limits: Limits = DEFAULT_LIMITS): Walked {
   }
   if (walked.nodes > limits.nodes) problem('tree', `has ${walked.nodes} nodes`);
   if (walked.images > limits.images) problem('tree', `shows ${walked.images} images`);
+  if (walked.tokens > MAX_CODE_TOKENS) problem('tree', `colors ${walked.tokens} stretches`);
   if (walked.addresses > limits.addresses)
     problem('tree', `holds ${walked.addresses} characters of addresses`);
   if (found.length === 0) {

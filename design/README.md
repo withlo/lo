@@ -1192,6 +1192,14 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
 
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground. Copy shows at a block's corner under the pointer and for focus
+in it, over the code, which keeps its room. A permalink to code shows the code, as GitHub does:
+under a head with a link by its file's name, then its lines and commit, "lines 12–14 · 0123abc", and
+with its lines' numbers beside it. The Markdown renderer draws them all (`Fence`).
+
 **An image that can't be shown** leaves its words in its place, or `image-off` when it has none. In
 a link, as a badge is, they're part of that link; elsewhere, they're one to the image itself. It's
 tried again once the network is back.

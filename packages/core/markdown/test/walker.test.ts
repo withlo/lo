@@ -2,7 +2,7 @@
 
 import { expect, test } from 'vitest';
 
-import { DEFAULT_LIMITS } from '../src/index.ts';
+import { CODE_TOKENS, DEFAULT_LIMITS } from '../src/index.ts';
 import { problems } from './walker.ts';
 
 function document(...blocks: unknown[]): unknown {
@@ -95,6 +95,19 @@ test('anything else fails', () => {
       ),
     ],
     ['a language that is markup', document({ kind: 'code', language: '"><script>', text: '' })],
+    ['a stretch past the code', document({ kind: 'code', text: 'a = 1', tokens: [4, 6, 0] })],
+    [
+      'a stretch over another',
+      document({ kind: 'code', text: 'a = 1', tokens: [0, 3, 0, 2, 4, 0] }),
+    ],
+    [
+      'a stretch of no kind',
+      document({ kind: 'code', text: 'a = 1', tokens: [0, 1, CODE_TOKENS.length] }),
+    ],
+    [
+      'code from a page Lo wouldn’t open',
+      document({ kind: 'code', text: '', from: { url: 'javascript:x', file: 'a', line: 1 } }),
+    ],
     ['an undefined field', document({ kind: 'code', language: undefined, text: '' })],
     [
       'a class instance',

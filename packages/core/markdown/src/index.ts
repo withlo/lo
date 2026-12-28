@@ -2,6 +2,7 @@ export * from './tree.ts';
 export {
   DEFAULT_LIMITS,
   MAX_ADDRESS,
+  MAX_CODE_TOKENS,
   MAX_DIAGNOSTICS,
   resolveLimits,
   type Limits,

@@ -1258,8 +1258,9 @@ results, labels, assignments, review requests, cross-references, merges, queue e
 deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
 it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
 tab's account, so attachments in private repos show. A video plays in its place once you play it,
-and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
-read-only in Lo.
+and `⏎` shows it large. Code has GitHub's colors, a `diff` block looks like one, each block has a
+Copy, and a permalink to code shows its lines. The PR's title, description, labels, reviewers and
+draft status are read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows

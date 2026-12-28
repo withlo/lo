@@ -5,9 +5,9 @@ import { describe, expect, test } from 'vitest';
 import { collect, textOf } from '../test/support.ts';
 import { isRecord, problems, walk } from '../test/walker.ts';
 import { githubTree, type Post } from './github.ts';
-import { DEFAULT_LIMITS, resolveLimits } from './limits.ts';
+import { DEFAULT_LIMITS, MAX_CODE_TOKENS, resolveLimits } from './limits.ts';
 import { markdownTree } from './markdown.ts';
-import type { Block, Inline, Tree } from './tree.ts';
+import { CODE_TOKENS, type Block, type Inline, type Tree } from './tree.ts';
 
 const GITHUB = new URL('../../../../testing/fixtures/markdown/github/', import.meta.url);
 const PAGE = 'https://github.com/rozed-dev/e2e/pull/23';
@@ -54,9 +54,62 @@ function captured(name: string, key: string): unknown[] {
   return list;
 }
 
+/** Blocks without what GitHub's highlighter says of their code, which Markdown alone can't. */
+function unlit(blocks: readonly Block[]): Block[] {
+  return JSON.parse(
+    JSON.stringify(blocks, (key, value: unknown) => (key === 'tokens' ? undefined : value)),
+  );
+}
+
 /** A tree's blocks, footnote names aside: GitHub gives each post's a suffix of its own. */
 function unsuffixed(made: Tree): unknown {
-  return JSON.parse(JSON.stringify(made.blocks).replaceAll(/-[0-9a-f]{32}"/g, '"'));
+  return JSON.parse(JSON.stringify(unlit(made.blocks)).replaceAll(/-[0-9a-f]{32}"/g, '"'));
+}
+
+/** Each stretch of `code` GitHub says is something, with what it is. */
+function lit(code: Block | undefined): [string, string | undefined][] {
+  if (code?.kind !== 'code') throw new Error(`Not code: ${code?.kind}`);
+  const { text: written, tokens = [] } = code;
+  return Array.from({ length: tokens.length / 3 }, (_, at) => {
+    const [from, to, token] = tokens.slice(3 * at, 3 * at + 3);
+    return [written.slice(from, to), CODE_TOKENS[token ?? -1]];
+  });
+}
+
+/** Code as GitHub draws it once it has highlighted it: `inside` is its own HTML. */
+function highlight(language: string, inside: string): string {
+  return `<div class="highlight highlight-${language}" dir="auto"><pre class="notranslate">${inside}</pre></div>`;
+}
+
+/** What GitHub shows in place of a permalink to `rows`, the lines of a file from the 7th. */
+function permalink(rows: string[], href = 'https://github.com/rozed-dev/e2e/blob/0123abc/a/b.ts') {
+  return `<p dir="auto"></p><div class="Box Box--condensed my-2">
+  <div class="Box-header f6">
+    <p class="mb-0 text-bold">
+      <a href="${href}#L7-L9">e2e/a/b.ts</a>
+    </p>
+    <p class="mb-0 color-fg-muted">
+        Lines 7 to 9
+      in
+      <a data-pjax="true" class="commit-tease-sha" href="/rozed-dev/e2e/commit/0123abc">0123abc</a>
+    </p>
+  </div>
+  <div itemprop="text" class="Box-body p-0 blob-wrapper blob-wrapper-embedded data">
+    <table class="highlight tab-size mb-0 js-file-line-container" data-tab-size="8">
+
+        <tbody>${rows
+          .map(
+            (row, at) => `<tr class="border-0">
+          <td id="L${7 + at}" class="blob-num border-0" data-line-number="${7 + at}"></td>
+          <td id="LC${7 + at}" class="blob-code border-0 blob-code-inner js-file-line"> ${row} </td>
+        </tr>
+`,
+          )
+          .join('\n')}
+    </tbody></table>
+  </div>
+</div>
+<p></p>`;
 }
 
 /** The blocks between the heading `title` and the next heading of its level or above. */
@@ -333,8 +386,73 @@ describe("GitHub's rendering", () => {
     ]);
   });
 
+  test("code with what GitHub's highlighter says its words are", () => {
+    const [typescript, diff, plain] = section(constructs, 'Code');
+    expect(lit(typescript)).toEqual([
+      ['const', 'keyword'],
+      ['=', 'operator'],
+      ['42', 'constant'],
+      [';', 'punctuation'],
+    ]);
+    // What a diff's lines are, their first character says.
+    expect([lit(diff), lit(plain)]).toEqual([[], []]);
+    const python = tree(
+      highlight(
+        'source-python',
+        '<span class="pl-c"># Wait</span>\n<span class="pl-en">wait</span><span class="pl-kos">(</span>' +
+          '<span class="pl-s">f"<span class="pl-s1"><span class="pl-kos">{</span>n<span class="pl-kos">}</span></span>s"</span><span class="pl-kos">)</span>\n',
+      ),
+    ).blocks[0];
+    expect(python).toMatchObject({ language: 'python', text: '# Wait\nwait(f"{n}s")' });
+    // A value put in a string is no part of it.
+    expect(lit(python)).toEqual([
+      ['# Wait', 'comment'],
+      ['wait', 'function'],
+      ['(', 'punctuation'],
+      ['f"', 'string'],
+      ['{', 'punctuation'],
+      ['}', 'punctuation'],
+      ['s"', 'string'],
+      [')', 'punctuation'],
+    ]);
+  });
+
+  test('a stretch GitHub cuts in two is one, and none holds the newline left off the end', () => {
+    const cut = highlight('text-x', '<span class="pl-s">a</span><span class="pl-pds">b\n</span>');
+    expect(tree(cut).blocks[0]).toMatchObject({ text: 'ab' });
+    expect(lit(tree(cut).blocks[0])).toEqual([['ab', 'string']]);
+    const last = highlight('text-x', '<span class="pl-k">if</span> x<span class="pl-c">\n</span>');
+    expect(lit(tree(last).blocks[0])).toEqual([['if', 'keyword']]);
+  });
+
+  test('the lines a permalink is to, with their file, first number and commit', () => {
+    const rows = ['<span class="pl-k">if</span> (x) {', '', '  <span class="pl-en">y</span>()'];
+    const { blocks } = tree(permalink(rows));
+    expect(unlit(blocks)).toEqual([
+      {
+        kind: 'code',
+        text: 'if (x) {\n\n  y()',
+        from: {
+          url: 'https://github.com/rozed-dev/e2e/blob/0123abc/a/b.ts#L7-L9',
+          file: 'e2e/a/b.ts',
+          line: 7,
+          commit: '0123abc',
+        },
+      },
+    ]);
+    expect(lit(blocks[0])).toEqual([
+      ['if', 'keyword'],
+      ['y', 'function'],
+    ]);
+    // A page Lo wouldn't open is named nowhere, and a box with no lines is only what's in it.
+    expect(tree(permalink(['x'], 'javascript:x')).blocks).toEqual([{ kind: 'code', text: 'x' }]);
+    expect(tree('<div class="Box Box--condensed"><p>One</p></div>').blocks).toEqual([
+      { kind: 'paragraph', children: [text('One')] },
+    ]);
+  });
+
   test('code, suggestions, diagrams and math as their text', () => {
-    expect(section(constructs, 'Code')).toEqual([
+    expect(unlit(section(constructs, 'Code'))).toEqual([
       { kind: 'code', language: 'ts', text: 'const answer: number = 42;' },
       { kind: 'code', language: 'diff', text: '- old\n+ new' },
       { kind: 'code', text: 'no language' },
@@ -578,6 +696,22 @@ describe("GitHub's rendering", () => {
 });
 
 describe('forged markup', () => {
+  test('a span outside highlighted code is only what’s in it, whatever its class', () => {
+    const forged =
+      '<span class="pl-k"><p>One</p></span><p>a <span class="pl-k">b</span> <span>c</span></p>' +
+      '<pre><span class="pl-k">const</span></pre>';
+    expect(tree(forged)).toEqual(tree(forged.replaceAll(/<\/?span[^>]*>/g, '')));
+  });
+
+  test('past the most stretches of code a post may colour, the rest is plain', () => {
+    const words = '<span class="pl-k">if</span> '.repeat(MAX_CODE_TOKENS - 1);
+    const made = tree(`${highlight('text-x', words)}${highlight('text-x', words)}`);
+    const [first, second] = made.blocks;
+    expect(lit(first)).toHaveLength(MAX_CODE_TOKENS - 1);
+    expect(lit(second)).toHaveLength(1);
+    expect(second).toMatchObject({ text: 'if '.repeat(MAX_CODE_TOKENS - 1) });
+  });
+
   test("a stray table part doesn't change how the rest reads", () => {
     expect(tree('<col><p>shown</p>').blocks).toEqual([
       { kind: 'paragraph', children: [text('shown')] },
