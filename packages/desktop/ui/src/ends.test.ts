@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { keepEnd } from './ends.ts';
+import { keepEnd, scrollWithEnd } from './ends.ts';
 
 let pane: HTMLElement;
 /** What the pane scrolls: as tall as `content`, `height` of it on screen, from `top`. */
@@ -82,6 +82,22 @@ it('is never further down than what the pane scrolls, so it makes no room of its
   scroll.top = 600.4;
   pane.dispatchEvent(new Event('scroll'));
   expect(held().foot).toBe(1000);
+});
+
+it('goes as far down as a scroll asks for, with the room that was under the content', () => {
+  keepEnd(pane);
+  scroll.top = 600;
+  pane.dispatchEvent(new Event('scroll'));
+  scrollWithEnd(pane, 80);
+  expect(scroll.top).toBe(680);
+  expect(held().foot).toBe(1080);
+});
+
+it('stays at the screen’s foot for a scroll that has the content to go through', () => {
+  keepEnd(pane);
+  scrollWithEnd(pane, 80);
+  expect(scroll.top).toBe(80);
+  expect(held().foot).toBe(400);
 });
 
 it('lets go once stopped: the pane’s scroll moves it no more', () => {

@@ -749,21 +749,23 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   where they're there unchanged and in the diff. Otherwise it goes on the file when the PR changes
   or deletes it, and on the PR itself when it doesn't touch the file. The box says where the comment
   goes and why: GitHub takes line comments only in the diff, the lines changed after the overview's
-  revision, or Lo can't tell where they are now. Once sent, a comment that won't show under the
-  block says where it went. A comment on the PR itself is posted at once, since it joins no review.
-  A draft keeps the block it was written from, and reopens there after a restart while the overview
-  still has that block; otherwise it opens where it would have without one, in the diff for lines
-  and files, and in the timeline's box for the PR. A draft opens in one box only, and an open box
-  keeps its draft, whatever the overview does. When the diff is drawn again without your asking, as
-  once the local copy's files replace GitHub's, a box open there comes back as it was, in the same
-  mode with the same caret and undo history, on its line. Where the diff drawn anew doesn't show
-  that line, as in a file closed as viewed, it goes under its file's header, still a comment on the
-  line; only where the diff has neither does the draft open under its block, if the overview has it.
-  Until one of them is shown, as while the diff is drawn anew, the draft is in no box, and the
-  status bar counts it as a kept draft: one item for all such drafts ("2 kept drafts"), which opens
-  their list, where each is ("retry.ts · line 41 · r2"). Focus comes back only to a box that had it,
-  and only if you've done nothing since. Threads that arrive, grow or go while a block is on screen
-  move nothing you're reading.
+  revision, or Lo can't tell where they are now. It goes where the box said as it was sent: where Lo
+  finds only then that it would go elsewhere, nothing is sent, and the box says where it goes now.
+  Once sent, a comment that won't show under the block says where it went. A comment on the PR
+  itself is posted at once, since it joins no review. A draft keeps the block it was written from,
+  and reopens there after a restart while the overview still has that block; otherwise it opens
+  where it would have without one, in the diff for lines and files, and in the timeline's box for
+  the PR. A draft opens in one box only, and an open box keeps its draft, whatever the overview
+  does. When the diff is drawn again without your asking, as once the local copy's files replace
+  GitHub's, a box open there comes back as it was, in the same mode with the same caret and undo
+  history, on its line. Where the diff drawn anew doesn't show that line, as in a file closed as
+  viewed, it goes under its file's header, still a comment on the line; only where the diff has
+  neither does the draft open under its block, if the overview has it. Until one of them is shown,
+  as while the diff is drawn anew, the draft is in no box, and the status bar counts it as a kept
+  draft: one item for all such drafts ("2 kept drafts"), which opens their list, where each is
+  ("retry.ts · line 41 · r2"). Focus comes back only to a box that had it, and only if you've done
+  nothing since. Threads that arrive, grow or go while a block is on screen move nothing you're
+  reading.
 - **From the block to the code.** Following a block jumps to the diff at that spot, or to the
   whole-file view when the code is outside the diff. `⌃o` returns to the same place in the overview.
   With code beside, the diff on the right goes there and the line Lands, nothing switches, and
@@ -1035,9 +1037,13 @@ trust.
   the lines it crosses, Shift with the click on the lines from the cursor's, and a right-click
   inside lines selected on those lines. `c` on a file's header, or on its row in the file tree,
   leaves a file-level comment, its box under the header, in the header's popover beside lines.
-  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so, and
-  `⏎` then comments on the file instead. Comments can also be written on an overview's code blocks
-  (section 8).
+  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so at
+  once, and `⏎` then comments on the file instead. The box opens at once and the next key goes in
+  it, before Lo has asked which lines take a comment: if it finds that these don't, the box says so
+  and offers the file, the text kept. On lines whose last comment is still being sent, `c` opens
+  another box. Otherwise it opens the draft kept on that line, or, where a comment there goes on the
+  file or the PR itself, the newest draft kept for it. Comments can also be written on an overview's
+  code blocks (section 8).
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1076,14 +1082,18 @@ trust.
   line you're on.
 - **Writing.** The comment box is a CodeMirror editor with Markdown highlighting, Vim keys and a
   preview toggle. Its head says where the comment goes and which account it's from, and its foot has
-  Vim's mode and the buttons that send. While a comment is sent, its text can't be changed. One
-  write to a PR goes at a time, so a second comment waits for the first's answer. When GitHub's
-  answer is lost, Lo reads your comments to find out whether it posted, after a restart too, and
-  until it knows, the comment can't be sent again. Lo never sends it again by itself. The same goes
-  for a lost answer to an edit, a resolve or a delete: Lo reads the comment or the thread again
-  after a while to see whether it went, says it's checking meanwhile, and if it can't tell, says so
-  and offers to try again. A comment that GitHub puts on a later revision than the one it was
-  written on is labeled with that revision: "On r5".
+  Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. While a
+  comment is sent, its text can't be changed, and focus goes back to its line, so the next key acts
+  on the code. Its popover stays until GitHub has the comment, and then closes if you've left the
+  line. A box you're writing in stays where it is as comments come and go above it. If it isn't
+  sent, focus comes back to the box only if you've done nothing since, and if the box is out of
+  sight, a toast says so and shows it. One write to a PR goes at a time, so a second comment waits
+  for the first's answer. When GitHub's answer is lost, Lo reads your comments to find out whether
+  it posted, after a restart too, and until it knows, the comment can't be sent again. Lo never
+  sends it again by itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo
+  reads the comment or the thread again after a while to see whether it went, says it's checking
+  meanwhile, and if it can't tell, says so and offers to try again. A comment that GitHub puts on a
+  later revision than the one it was written on is labeled with that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1215,15 +1225,17 @@ when it comes, what you were reading stays where it is. What your own comment, e
 changes shows as it comes.
 
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
-  `c` puts focus in it, and `⌘⏎` or its Comment button posts it at once, since it joins no review.
-  It's the same box as in the diff, with its draft kept through a restart, offline and pauses
-  handled the same way, and the same care when GitHub's answer is lost: Lo reads the timeline to
-  find out whether it posted, and never posts it again by itself. `Esc` gives focus back to the list
-  and keeps the draft. While your comment on the PR is on an overview's code block, open there or a
-  mark beside its lines, the box says so, and `c` brings it here. While Lo is still checking the
-  overview for that block, the box says that instead. A draft the box shows stays in it while it's
-  open, with your focus, whatever the overview does. It goes back to its block, if the overview has
-  it, only once the timeline goes, as after a restart.
+  `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
+  in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
+  as in the diff, with its draft kept through a restart, offline and pauses handled the same way,
+  and the same care when GitHub's answer is lost: Lo reads the timeline to find out whether it
+  posted, and never posts it again by itself. `Esc` gives focus back to the list and keeps the
+  draft. While your comment on the PR is on an overview's code block, open there or a mark beside
+  its lines, the box says so, and `c` brings it here. While Lo is still checking the overview for
+  that block, the box says that instead. A draft the box shows stays in it while it's open, with
+  your focus, whatever the overview does. It goes back to its block, if the overview has it, only
+  once the timeline goes, as after a restart. Of several drafts, the box shows the newest once the
+  one in it goes.
 - **Your comments.** Your own comments on the PR say so and have Edit and Delete in their menu, from
   a right-click or their `⋯`. `i` on one opens a box with its text in its card, and `dd` asks first,
   as a review comment's delete does. Each reads the comment again first and goes only if GitHub
@@ -1436,7 +1448,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                                        |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
-| Comment box     | `⌘⏎` add to review (in the timeline's box, comment), `⌥⏎` comment now, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                                                               |
+| Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
 | Merge panel     | `⌘⏎` merge or add to the merge queue, `a` turn auto-merge on or off, `⌥⏎` merge without the rules, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields              |
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
 | Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |

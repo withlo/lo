@@ -1085,7 +1085,7 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   "Comment on #264"; one whose head says it, as a reply's does, has none.
 - **Foot.** "Attach files…" as an icon button at the left, then "Discard draft"; the actions at the
   right, each with its key, always in one order, "Send now", then "Add to review", however the box
-  was opened. Only the fill moves, to the main one.
+  was opened. Only the fill moves, to the main one, and `⌘⏎` with it: `⌥⏎` is the other's.
 - **Narrow.** Between lines, side by side, a box is never narrower than 256px: where its side of the
   diff is, it takes both sides, over the room kept for it on the other. The head and the foot are
   one line each at any width, and give up what they must (`useGiveUp`): the foot its key chips, then
@@ -1096,8 +1096,12 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Actions.** "Add to review" and "Send now" under a line or a thread, "Send" under the pull
   request, "Save" in an edit. While a review is pending GitHub adds every comment to it, so the box
   has "Add to review" alone. A dimmed action says why in its tooltip.
-- **Sending.** A comment is its card from the moment it's sent, where that card will be: the box
-  draws the text as it will read, formatted from its first frame, with "Sending…" where its time
+- **Opening.** The box is open in the frame after the key, which waits for nothing: what Lo still
+  has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
+  of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
+- **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
+  line, or the list. A comment is its card from the moment it's sent, where that card will be: the
+  box draws the text as it will read, formatted from its first frame, with "Sending…" where its time
   will be (`SentPost`; "Saving…" for an edit), as tall as the card and no taller. A new thread's has
   the head row its thread will have, keeping the room of the buttons that row will hold, so it gives
   up what the thread's will, where the thread's will; and a reply is the next comment of its
@@ -1111,30 +1115,30 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   was, under a note that says what wasn't sent and why, in the danger tone. The box's own action
   sends it again: a note never offers a second button for what a button under it does. A screen
   reader hears each step from the comments' one live region (`tell`): that it's sending, that it was
-  sent, or the note. A note takes focus back into its box only from a reader still there, or with
-  focus nowhere: one who left for the code keeps their place.
+  sent, or the note. A note takes focus back into its box only where the reader has done nothing
+  since the send: one who went on keeps their place.
 - **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
   comment's text shows once, in the box: the thread's card draws without that comment and offers no
   reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. The box then says "Comment not confirmed" and
   offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
-  knows: found, the card takes the box's place; not found, the box's action sends it again. The card
-  that says "Checking…" comes on screen whole as Lo starts to look, unless the reader has left the
-  box. An edit and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check
-  again", and "Try again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows
-  as asked, its control at work (a comment being deleted says "Deleting…" in place of its `⋯`),
-  until the thread itself shows it, so a card never flips back between GitHub's answer and the next
-  read of its threads. If they don't show it in ten seconds the control is its own again, and the
-  card still shows what was asked until they're read again. One change to a thread at a time: while
-  one is at work, resolving it or deleting from it is dimmed, with what's at work as the reason
+  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
+  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
+  "Try again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked,
+  its control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the
+  thread itself shows it, so a card never flips back between GitHub's answer and the next read of
+  its threads. If they don't show it in ten seconds the control is its own again, and the card still
+  shows what was asked until they're read again. One change to a thread at a time: while one is at
+  work, resolving it or deleting from it is dimmed, with what's at work as the reason
   ("Resolving…").
 - **Said where it's seen.** A send, an edit, a resolve or a delete that fails, or can't be
   confirmed, where its card or box isn't on screen to say it, as beside lines once its popover has
-  closed, is said in one toast, in its note's tone, whose "Show thread" opens the thread where its
-  card or box says the rest. Once its tab has closed, the toast names the pull request, "Couldn’t
-  send the comment on #41", and its "Open draft" opens that again on the draft. Its thread's mark
-  has the dot while the card or box says it. Nothing is sent again from the toast.
+  closed, scrolled away or in another view or tab, is said in one toast, in its note's tone, whose
+  "Show thread" ("Show comment" in the timeline) shows it where its card or box says the rest. From
+  another tab the toast names the pull request, "Couldn’t send the comment on #41", and once its own
+  tab has closed, its "Open draft" opens that again on the draft. Its thread's mark has the dot
+  while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
   comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a

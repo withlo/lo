@@ -305,7 +305,7 @@ test('large, no key with a modifier acts on what’s behind it: not a comment bo
   }
   // In its place, they're the box's and the dialog's again.
   press(behind, 'Enter', { ctrlKey: true });
-  expect(submit).toHaveBeenCalledExactlyOnceWith('review');
+  expect(submit).toHaveBeenCalledExactlyOnceWith('main');
   press(over, 'Enter', { metaKey: true });
   expect(run).toHaveBeenCalledOnce();
   document.body.removeEventListener('paste', pasted);

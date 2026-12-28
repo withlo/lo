@@ -6,7 +6,26 @@
 //
 // An empty element out of the flow holds the end, as far down as the screen's foot, which the
 // scroll reaches as it reaches the rest. It's never further down than what the pane already
-// scrolls, so it never makes room of its own, only keeps what was there.
+// scrolls, so it never makes room of its own, only keeps what was there: under what's on screen,
+// too, as rows come in above it (`scrollWithEnd`).
+
+/** What holds a pane's end, as `keepEnd` puts it there. */
+const END = 'loEnd';
+
+/**
+ * Scrolls `pane`, whose end `keepEnd` keeps, by `by`, as far as that asks: what came above what's on
+ * screen moves nothing there, with what room was under it kept under it, where the browser would
+ * stop at the nearer end.
+ */
+export function scrollWithEnd(pane: HTMLElement, by: number): void {
+  const to = pane.scrollTop + by;
+  const end = pane.firstElementChild;
+  if (by > 0 && end instanceof HTMLElement && end.dataset[END] !== undefined) {
+    const foot = to + pane.clientHeight;
+    if (foot > pane.scrollHeight) end.style.top = `${foot - 1}px`;
+  }
+  pane.scrollTop = to;
+}
 
 /**
  * Keeps the end of what `pane` scrolls at least as far down as the screen's foot, so that what gets
@@ -18,7 +37,7 @@
 export function keepEnd(pane: HTMLElement): () => void {
   const end = pane.ownerDocument.createElement('div');
   end.setAttribute('aria-hidden', 'true');
-  end.dataset['loEnd'] = '';
+  end.dataset[END] = '';
   const { style } = end;
   style.position = 'absolute';
   style.left = '0';
