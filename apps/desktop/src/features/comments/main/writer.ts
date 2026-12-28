@@ -19,9 +19,9 @@
 // only while such a read finds the comment as the question showed it. Your comments on the pull
 // request itself are edited and deleted the same way, read from its timeline afresh. Each whose
 // answer is lost is settled the same way as a comment, and never sent again by itself. A comment on
-// the pull request itself, in its conversation, takes its turn
-// the same way and posts at once, joining no review; one whose answer was lost is looked for in the
-// timeline read afresh, only its newest page where Lo keeps it. Nothing here calls Electron.
+// the pull request itself, in its conversation, takes its turn the same way and posts at once,
+// joining no review; one whose answer was lost is looked for in the timeline read afresh, only its
+// newest page where Lo keeps it. Nothing here calls Electron.
 
 import {
   type Cached,

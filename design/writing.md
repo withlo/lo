@@ -339,6 +339,7 @@ One wording per cause:
 | Sign-in can’t be read  | ravi-k’s sign-in can’t be read from the Keychain. | Try again                  |
 | Missing or hidden      | It doesn’t exist, or ravi-k can’t see it.         | Add account…               |
 | Out of date            | This revision is out of date.                     | Show latest                |
+| Base branch changed    | The base branch changed.                          | Show latest                |
 | Single sign-on         | rozed-dev requires single sign-on.                | Authorize on GitHub        |
 | Lo not approved        | rozed-dev hasn’t approved Lo.                     | Request approval on GitHub |
 | Certificate            | GitHub’s certificate couldn’t be verified.        | Try again                  |
@@ -603,7 +604,7 @@ What an action did.
 - **Nothing for what shows in place.** A Copy button reads “Copied” for 2 s. A sent comment appears
   in its thread.
 - **A banner** reports a change to this pull request, in one line with one button and Dismiss:
-  “ravi-k pushed r5”, with “Show r5”.
+  “ravi-k pushed r5”, with “Show r5”; “The base branch changed”, with “Show latest”.
 
 `queue/window/acting.ts`:
 

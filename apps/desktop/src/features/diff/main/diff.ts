@@ -225,10 +225,10 @@ export class DiffTab {
    * Follows the tab as it is now, and what it compares: a new head on screen, another comparison
    * of revisions, or another commit a stack's layer is compared with, starts the diff again, and so
    * does another start for the same comparison, as once the reader asks for the one a changed base
-   * branch gives it. The whole pull request at the head on screen is read from the local copy once it's ready at that
-   * head, compared with that commit, and from GitHub's API until then, once GitHub has said the
-   * head is its own. Two revisions are compared in the local copy; until the revisions feature has
-   * both, if it says to wait, nothing is drawn.
+   * branch gives it. The whole pull request at the head on screen is read from the local copy once
+   * it's ready at that head, compared with that commit, and from GitHub's API until then, once
+   * GitHub has said the head is its own. Two revisions are compared in the local copy; until the
+   * revisions feature has both, if it says to wait, nothing is drawn.
    */
   update(info: PullTabInfo, screen: OnScreen = { kind: 'head' }): void {
     if (this.#closed) return;

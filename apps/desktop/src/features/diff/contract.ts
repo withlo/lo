@@ -193,8 +193,8 @@ export const contract = defineContract('diff', {
     versions: { input: z.strictObject({ id: tabId }), reply: reply<DiffState | undefined>() },
     /**
      * The texts of files of the diff on screen, in the order asked: both sides from the local copy,
-     * downloading those it lacks first, or GitHub's patches. Fails as `moved` once the diff is of another head, comparison, start, set of such
-     * files or source.
+     * downloading those it lacks first, or GitHub's patches. Fails as `moved` once the diff is of
+     * another head, comparison, start, set of `since`'s files or source.
      */
     texts: {
       input: textsAsked.extend({ id: tabId }),

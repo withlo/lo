@@ -226,7 +226,8 @@ async function takeBack(
   deleting: Promise<Done> | undefined,
 ): Promise<Sent | ReviewWriteRefusal> {
   const moved: ReviewWriteRefusal = { refusal: 'headMoved', head: sent.commit };
-  const flagged: Sent = { ...sent, landedOn: { head: sent.commit } };
+  // The reads don't hold what it left, as it was to be taken back: they're made again.
+  const flagged: Sent = { ...sent, landedOn: { head: sent.commit }, now: undefined };
   const { comment, thread } = sent;
   if (comment === undefined || deleting === undefined) return flagged;
   let deleted: Result<undefined | ReviewWriteRefusal>;
