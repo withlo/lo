@@ -137,7 +137,11 @@ test('approving and merging goes when your approval lets the merge follow, now o
   expect(shipFor({ mergeState: 'CLEAN', reviewDecision: undefined })).toEqual({ kind: 'ship' });
 
   const yours = { author: 'rozed-bot', commit: HEAD, authorCanPush: true, onBehalfOf: [] };
-  const pendingReview = { id: 'PRR_1', commit: 'c'.repeat(40), comments: 1 };
+  const pendingReview = {
+    id: 'PRR_1',
+    commit: { oid: 'c'.repeat(40) },
+    comments: { totalCount: 1 },
+  };
   const waits = { checks: [RUNNING], checksPending: true };
   const without: [Pull, string][] = [
     [{ state: 'MERGED' }, 'merged'],

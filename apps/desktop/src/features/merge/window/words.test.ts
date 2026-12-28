@@ -968,8 +968,8 @@ function shipping(change: Partial<Offer> = {}, approval: Partial<Approval> = {})
 
 /** What's left once you've approved: `ci` running, and with `more`, others' approvals. */
 function remaining(more: number): NonNullable<Offer['named']> {
-  const ci = { kind: 'check', check: { name: 'ci', state: 'running', url: null } } as const;
-  const others = { kind: 'approvals', more, codeOwners: [], codeOwnerRule: false } as const;
+  const ci: Blocker = { kind: 'check', check: { name: 'ci', state: 'running', url: null } };
+  const others: Blocker = { kind: 'approvals', more, codeOwners: [], codeOwnerRule: false };
   return {
     blockers: more > 0 ? [others, ci] : [ci],
     unchecked: [],
@@ -1010,7 +1010,7 @@ test('approving and merging is a step for each: the approval with what goes with
   expect(steps(queued)[1]).toEqual(['Merge #138 into main.', 'It’s in the merge queue.']);
 
   const after = [{ pr: 139, from: 'chain-1', to: 'main' }];
-  const chain = { kind: 'chain', before: null, after, needsRebase: [139] } as const;
+  const chain: Together = { kind: 'chain', before: null, after, needsRebase: [139] };
   expect(steps(shipping({ together: chain })).map(([title]) => title)).toEqual([
     'Approve r5.',
     'Merge #138 into main.',

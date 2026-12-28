@@ -1594,13 +1594,18 @@ function approving() {
   return { approve: () => promise, says: resolve };
 }
 
+/** Your pending review of `head`, with `comments` in it. */
+function pendingOn(head: string, comments: number) {
+  return { id: 'PRR_1', commit: { oid: head }, comments: { totalCount: comments } };
+}
+
 describe('approve and ship', () => {
   it('names what it approves with, and what follows as GitHub should have it by then', async () => {
     const plain = await setup({ facts: reviewing() }).offer('ship');
     const approval = { again: false, comments: null, summary: false, alone: false };
     expect(plain).toMatchObject({ kind: 'merge', head: HEAD, base: 'main', named: null, approval });
 
-    const pendingReview = { id: 'PRR_1', commit: HEAD, comments: 2 };
+    const pendingReview = pendingOn(HEAD, 2);
     const pending = setup({ facts: reviewing({ pendingReview }), summary: 'text' });
     expect((await pending.offer('ship')).approval).toEqual({
       ...approval,
@@ -1627,7 +1632,7 @@ describe('approve and ship', () => {
       reviewing({ reviews: mine('APPROVED') }),
       reviewing({ draft: true }),
       reviewing({ mergeable: 'CONFLICTING', mergeState: 'DIRTY' }),
-      reviewing({ pendingReview: { id: 'PRR_1', commit: NEWER, comments: 1 } }),
+      reviewing({ pendingReview: pendingOn(NEWER, 1) }),
     ];
     for (const facts of without) expect((await setup({ facts }).offers()).ship).toBeNull();
     // Its merge would take #137 with it, which you haven't approved.
@@ -1745,7 +1750,7 @@ describe('approve and ship', () => {
   it('asks again, approving nothing, when your pending review changed by the press', async () => {
     const run = setup({ facts: reviewing() });
     const offer = await run.offer('ship');
-    run.set.facts(reviewing({ pendingReview: { id: 'PRR_1', commit: HEAD, comments: 1 } }));
+    run.set.facts(reviewing({ pendingReview: pendingOn(HEAD, 1) }));
     expect(run.confirm(offer)).toEqual({ kind: 'again', why: 'Your pending review has changed.' });
     // Its check started since, so auto-merge would follow, not a merge.
     const started = setup({ facts: reviewing() });
