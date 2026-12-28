@@ -2051,8 +2051,8 @@ function onOldLine(number = 5): ThreadPlaceRow {
 }
 
 /**
- * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears `after` it went that the base
- * branch is on `base`, where its line is `now`.
+ * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears
+ * `after` it went that the base branch is on `base`, where its line is `now`.
  */
 async function saysMoved(
   now: ThreadPlaceRow | 'gone' | undefined,
