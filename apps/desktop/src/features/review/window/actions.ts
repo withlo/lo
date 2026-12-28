@@ -399,8 +399,8 @@ function takeKept(view: string, kept: KeptReview): void {
 
 /** The revision on screen in view `view`, the one its diff there draws, once it's known. */
 function shownOn(view: string): string | undefined {
-  const main = headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined;
-  return (headDrawn(view) ?? main)?.toLowerCase();
+  const said = headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined;
+  return (headDrawn(view) ?? said)?.toLowerCase();
 }
 
 /**

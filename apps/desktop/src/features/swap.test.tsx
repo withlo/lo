@@ -247,9 +247,11 @@ async function settled(): Promise<void> {
   });
 }
 
+/** No boxes on the page, as jsdom lays out nothing. */
+const noRects = () => Object.assign([], { item: () => null });
+
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  const noRects = () => Object.assign([], { item: () => null });
   Object.defineProperty(document, 'fonts', {
     value: { addEventListener() {}, removeEventListener() {} },
   });
@@ -507,6 +509,14 @@ test('`⌘R` shows the push that waits for a comment, which is kept as a draft',
       text: 'Why?',
     }),
   );
+  // Back on r4, writing it still: r5 waits again.
+  act(() => mainAt(R4, FILES));
+  await settled();
+  await commentOn(0, 20);
+  act(() => mainAt(R5, FILES));
+  await settled();
+  expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
 });
 
 test('the push waits for the lines of the file the reader has gone to', async () => {
@@ -593,7 +603,12 @@ test('the diff is said to be drawn once it’s of what the tab compares, not as 
 });
 
 test.each([
-  ['a thread', () => showThread(TAB.id, 'T2')],
+  [
+    'a thread',
+    () => {
+      showThread(TAB.id, 'T2');
+    },
+  ],
   ['a place', () => wantPlace(TAB.id, { kind: 'line', at: lineOn(2) }, drawnName(R4, null))],
 ])('%s only the push has doesn’t wait for the comment that the push waits for', async (_, ask) => {
   const { host } = await opened();
@@ -603,7 +618,7 @@ test.each([
   loads()();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  act(() => void ask());
+  act(ask);
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   expect(keptAway.get(TAB.id)).toHaveLength(1);

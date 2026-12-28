@@ -286,9 +286,9 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const waits = useSyncExternalStore(
     useCallback(
       (listener: () => void) => {
-        const stops = [onBoxes(tab.id, listener), onWanted(listener)];
+        const hearing = [onBoxes(tab.id, listener), onWanted(listener)];
         return () => {
-          for (const stop of stops) stop();
+          for (const unhear of hearing) unhear();
         };
       },
       [tab.id],

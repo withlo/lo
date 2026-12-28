@@ -140,9 +140,9 @@ export function filesOn(id: string): Loader {
  * comparison. One held that only starts elsewhere has the same lines on its newer side.
  */
 export function givesWay(id: string): boolean {
-  const drawn = drawnFor(id);
-  if (!drawn?.held) return false;
-  const { ready } = drawn.loader.snapshot();
+  const now = drawnFor(id);
+  if (!now?.held) return false;
+  const { ready } = now.loader.snapshot();
   const { state } = loaderOf(id).snapshot();
   return ready?.at !== state?.at || ready?.comparison !== state?.comparison;
 }
