@@ -1177,7 +1177,8 @@ export class Writer {
       if (!same) {
         // What the question showed may be older than GitHub's: the card is brought up to date.
         readAgain(poller, pull, thread);
-        return { kind: 'refused', refusal: { kind: 'changed' } };
+        const posted = asked.pending && now.state !== 'PENDING';
+        return { kind: 'refused', refusal: { kind: posted ? 'posted' : 'changed' } };
       }
       return async () => {
         try {

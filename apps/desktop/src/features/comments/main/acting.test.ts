@@ -911,7 +911,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     const posted = writer(fake);
     const removing = posted.made.remove('t1', THREAD, MINE, asked, page());
     const heard = follows(posted.made);
-    await expect(removing).resolves.toMatchObject({ kind: 'refused' });
+    await expect(removing).resolves.toEqual({ kind: 'refused', refusal: { kind: 'posted' } });
     expect(heard[0]).toEqual(held);
     expect(heard.at(-1)).toEqual(answered);
   });

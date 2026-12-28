@@ -630,12 +630,14 @@ describe('a review that waits for a comment, once another in it is deleted or ed
           await vi.advanceTimersByTimeAsync(5_000);
           const went = await review;
           const why = went.kind === 'refused' && 'why' in went.refusal && went.refusal.why;
-          ends.add(JSON.stringify([why || went.kind, (await deleted).kind, github.left]));
+          const comes = await deleted;
+          const says = comes.kind === 'refused' ? comes.refusal.kind : comes.kind;
+          ends.add(JSON.stringify([why || went.kind, says, github.left]));
         }
         const calledOff = ['deleted', 'done', { posted: [], pending: [other] }];
         // Published by then, it's gone only where the reader asked for a posted comment to go.
         const gone = pending
-          ? ['submitted', 'refused', { posted: ['First.', 'Second.'], pending: [] }]
+          ? ['submitted', 'posted', { posted: ['First.', 'Second.'], pending: [] }]
           : ['submitted', 'done', { posted: [other], pending: [] }];
         expect(ends).toEqual(new Set([JSON.stringify(calledOff), JSON.stringify(gone)]));
       }
