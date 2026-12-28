@@ -1,8 +1,24 @@
-import { expect, test } from 'vitest';
+import type { Json } from '@lo/testing';
+import { describe, expect, test } from 'vitest';
 
+import { GithubClient } from './client.ts';
 import type { GithubErrorDetail } from './errors.ts';
+import type { AddPullRequestReviewMutationVariables } from './generated/graphql.ts';
 import type { GraphQLError } from './graphql.ts';
-import { describeReviewRefusal, reviewRefusal, type ReviewWriteRefusal } from './review-writes.ts';
+import { PullRef } from './refs.ts';
+import {
+  addConversationComment,
+  deleteComment,
+  deletePendingReview,
+  describeReviewRefusal,
+  editComment,
+  resolveThread,
+  reviewRefusal,
+  sendReviewWrite,
+  type ReviewWrite,
+  type ReviewWriteRefusal,
+} from './review-writes.ts';
+import { Token } from './token.ts';
 
 const UNEXPLAINED: ReviewWriteRefusal = { refusal: 'unexplained' };
 
@@ -140,4 +156,232 @@ test('a rejection reads as a sentence the ui can show', () => {
   expect(describeReviewRefusal({ refusal: 'other', message: "Body can't be blank" })).toBe(
     "GitHub refused it: Body can't be blank",
   );
+});
+
+/** A client GitHub gives each of `answers` in turn, and the operations it was sent. */
+function answering(...answers: Json[]): { github: GithubClient; asked: string[] } {
+  const asked: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const body: unknown = await request.json();
+    asked.push(String(Reflect.get(Object(body), 'operationName')));
+    return Response.json(answers.shift() ?? { message: 'Asked once more' });
+  };
+  return { github: new GithubClient({ fetch, token: new Token('gho_FAKE') }), asked };
+}
+
+const PULL = new PullRef('rozed-dev', 'e2e', 94);
+const HEAD = 'a'.repeat(40);
+const LINE = {
+  path: 'src/backoff.ts',
+  line: 5,
+  side: 'RIGHT',
+  startLine: undefined,
+  startSide: undefined,
+  body: 'Hm',
+} as const;
+
+/** Starts your pending review with `threads`, or posts one with nothing in it for `event`. */
+function review(
+  threads: AddPullRequestReviewMutationVariables['threads'],
+  event?: 'COMMENT',
+): ReviewWrite {
+  const variables = {
+    pullRequestId: 'PR_1',
+    commitOID: HEAD,
+    event,
+    body: undefined,
+    threads,
+  };
+  return { kind: event ? 'review' : 'startReview', variables, head: HEAD };
+}
+
+const START = review([LINE]);
+const ADD: ReviewWrite = {
+  kind: 'addThread',
+  variables: {
+    ...LINE,
+    pullRequestReviewId: 'PRR_1',
+    subjectType: 'LINE',
+  },
+  head: HEAD,
+};
+const JOIN: ReviewWrite = {
+  kind: 'addReply',
+  variables: { pullRequestReviewThreadId: 'PRRT_1', pullRequestReviewId: 'PRR_1', body: 'Hm' },
+  head: HEAD,
+};
+const REPLY: ReviewWrite = {
+  kind: 'postReply',
+  variables: { pullRequestReviewThreadId: 'PRRT_1', pullRequestReviewId: undefined, body: 'Hm' },
+  head: HEAD,
+};
+const SUBMIT: ReviewWrite = {
+  kind: 'submitReview',
+  variables: { pullRequestReviewId: 'PRR_1', event: 'APPROVE', body: undefined },
+  head: HEAD,
+};
+const sends = (write: ReviewWrite) => (github: GithubClient) =>
+  sendReviewWrite(github, PULL, write);
+
+/** Every write but a thread and a reply in your pending review: what it's sent as, and its mutation. */
+const WRITES: [string, (github: GithubClient) => Promise<unknown>, string][] = [
+  ['a review started', sends(START), 'addPullRequestReview'],
+  ['a reply posted at once', sends(REPLY), 'addPullRequestReviewThreadReply'],
+  ['a review submitted', sends(SUBMIT), 'submitPullRequestReview'],
+  ['a resolve', (github) => resolveThread(github, 'PRRT_1', true), 'resolveReviewThread'],
+  ['an unresolve', (github) => resolveThread(github, 'PRRT_1', false), 'unresolveReviewThread'],
+  [
+    'an edit in a thread',
+    (github) => editComment(github, { kind: 'thread', id: 'PRRC_1' }, 'Hm'),
+    'updatePullRequestReviewComment',
+  ],
+  [
+    'an edit on the pull request',
+    (github) => editComment(github, { kind: 'conversation', id: 'IC_1' }, 'Hm'),
+    'updateIssueComment',
+  ],
+  [
+    'a delete in a thread',
+    (github) => deleteComment(github, { kind: 'thread', id: 'PRRC_1' }),
+    'deletePullRequestReviewComment',
+  ],
+  [
+    'a delete on the pull request',
+    (github) => deleteComment(github, { kind: 'conversation', id: 'IC_1' }),
+    'deleteIssueComment',
+  ],
+  [
+    'a pending review deleted',
+    (github) => deletePendingReview(github, 'PRR_1'),
+    'deletePullRequestReview',
+  ],
+  [
+    'a comment on the pull request',
+    (github) => addConversationComment(github, 'PR_1', 'Hm'),
+    'addComment',
+  ],
+];
+
+describe.each(WRITES)('%s', (_, send, mutation) => {
+  test('GitHub answers with nothing isn’t taken as done, and is sent once', async () => {
+    const { github, asked } = answering({ data: { [mutation]: null } });
+    expect(await send(github)).toEqual(UNEXPLAINED);
+    expect(asked).toHaveLength(1);
+  });
+
+  test('of what’s gone since says so, and is sent once', async () => {
+    const errors = [
+      { type: 'NOT_FOUND', path: [mutation], message: 'Could not resolve to a node' },
+    ];
+    const { github, asked } = answering({ data: { [mutation]: null }, errors });
+    expect(await send(github)).toEqual({ refusal: 'gone' });
+    expect(asked).toHaveLength(1);
+  });
+});
+
+/** GitHub's answer to what state a review is in. */
+const inState = (state: string) => ({
+  data: { node: { __typename: 'PullRequestReview', state } },
+});
+
+describe.each<[string, ReviewWrite, string, ReviewWriteRefusal]>([
+  ['a thread', ADD, 'addPullRequestReviewThread', { refusal: 'notInDiff' }],
+  ['a reply', JOIN, 'addPullRequestReviewThreadReply', UNEXPLAINED],
+])('%s in your pending review that GitHub answers with nothing', (_, write, mutation, pending) => {
+  const nothing = { data: { [mutation]: null } };
+  const missing = [{ type: 'NOT_FOUND', path: ['node'], message: 'Could not resolve to a node' }];
+
+  test.each<[string, Json, ReviewWriteRefusal]>([
+    ['is refused for itself while that’s pending', inState('PENDING'), pending],
+    ['is refused as the review was submitted since', inState('COMMENTED'), { refusal: 'gone' }],
+    ['is refused as the review was deleted since', { data: { node: null } }, { refusal: 'gone' }],
+    ['or as GitHub says of that', { data: { node: null }, errors: missing }, { refusal: 'gone' }],
+    ['is refused for itself where that can’t be read', { message: 'Odd' }, pending],
+  ])('%s', async (_name, state, refused) => {
+    const { github, asked } = answering(nothing, state);
+    expect(await sendReviewWrite(github, PULL, write)).toEqual(refused);
+    expect(asked).toHaveLength(2);
+  });
+});
+
+test('a review whose thread GitHub left out is refused for its lines, and one with none is done', async () => {
+  const started = {
+    data: { addPullRequestReview: { pullRequestReview: { id: 'PRR_1', comments: { nodes: [] } } } },
+  };
+  const refused = { refusal: 'notInDiff' };
+  expect(await sendReviewWrite(answering(started).github, PULL, START)).toEqual(refused);
+  // GitHub takes one thread in place of a list of them.
+  expect(await sendReviewWrite(answering(started).github, PULL, review(LINE))).toEqual(refused);
+  for (const threads of [undefined, null, []]) {
+    const sent = await sendReviewWrite(answering(started).github, PULL, review(threads));
+    expect(sent).toMatchObject({ review: 'PRR_1', comment: undefined });
+  }
+});
+
+test('a review refused without a word has nothing in it, and one only started isn’t explained', async () => {
+  const errors = [{ type: 'UNPROCESSABLE', path: ['addPullRequestReview'], message: '' }];
+  const answer = { data: { addPullRequestReview: null }, errors };
+  const empty = review(undefined, 'COMMENT');
+  expect(await sendReviewWrite(answering(answer).github, PULL, empty)).toEqual({
+    refusal: 'nothingToSubmit',
+  });
+  expect(await sendReviewWrite(answering(answer).github, PULL, START)).toEqual(UNEXPLAINED);
+});
+
+test('a resolve GitHub says it didn’t make isn’t taken as done', async () => {
+  const open = { thread: { isResolved: false }, now: null };
+  const { github } = answering({ data: { resolveReviewThread: open } });
+  expect(await resolveThread(github, 'PRRT_1', true)).toEqual(UNEXPLAINED);
+  const made = { thread: { isResolved: true }, now: null };
+  const done = answering({ data: { resolveReviewThread: made } });
+  expect(await resolveThread(done.github, 'PRRT_1', true)).toEqual({
+    now: { resolved: { thread: 'PRRT_1', resolved: true } },
+  });
+});
+
+/** What deleting a comment left, where the review it was in is one posted reply but for `changes`. */
+async function left(changes: Record<string, Json>): Promise<unknown> {
+  const now = {
+    id: 'PRR_1',
+    author: null,
+    body: '',
+    state: 'COMMENTED',
+    commit: { oid: HEAD },
+    comments: { totalCount: 1 },
+    replies: { nodes: [{ replyTo: { id: 'PRRC_0' } }] },
+    ...changes,
+  };
+  const { github } = answering({ data: { deletePullRequestReviewComment: { now } } });
+  return deleteComment(github, { kind: 'thread', id: 'PRRC_1' });
+}
+
+describe('a comment deleted from a review', () => {
+  test('leaves a pending one with what it holds, or with its summary, and otherwise none', async () => {
+    const pending = { state: 'PENDING', comments: { totalCount: 1 } };
+    expect(await left(pending)).toMatchObject({
+      now: { deleted: ['PRRC_1'], pending: { review: { id: 'PRR_1' } } },
+    });
+    const none = { totalCount: 0 };
+    expect(await left({ ...pending, comments: none, body: 'Hm' })).toMatchObject({
+      now: { pending: { review: { id: 'PRR_1' } } },
+    });
+    expect(await left({ ...pending, comments: none, body: ' ' })).toEqual({
+      now: { deleted: ['PRRC_1'], pending: { review: undefined } },
+    });
+  });
+
+  test('takes a posted one from the timeline once it has nothing to show there', async () => {
+    expect(await left({})).toEqual({ now: { deleted: ['PRRC_1', 'PRR_1'] } });
+    const shown: Record<string, Json>[] = [
+      { body: 'Hm' },
+      { state: 'APPROVED' },
+      { replies: { nodes: [{ replyTo: null }] } },
+    ];
+    for (const shows of shown) {
+      expect(await left(shows)).toMatchObject({
+        now: { deleted: ['PRRC_1'], changed: { kind: 'review', review: { id: 'PRR_1' } } },
+      });
+    }
+  });
 });
