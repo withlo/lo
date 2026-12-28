@@ -1087,6 +1087,20 @@ function askedKey(view: string, on: Numbering, path: string, previous: string | 
   return JSON.stringify([view, commit, comparison, compareFrom, start, path, previous]);
 }
 
+/** Who hears each time main has said which comments a file takes. */
+const hearingTaken = new Set<() => void>();
+
+/**
+ * Calls `listener` each time main has said which comments a file takes, which whether a box's lines
+ * can change ({@link linesChange}) waits for. Returns a function that stops it.
+ */
+export function onTaken(listener: () => void): () => void {
+  hearingTaken.add(listener);
+  return () => {
+    hearingTaken.delete(listener);
+  };
+}
+
 /**
  * Which comments GitHub takes on a file whose lines are numbered as `on` says, as main says, asked
  * once a view: asked again while main can't tell.
@@ -1111,6 +1125,7 @@ function commentableOf(
       .then((answer) => {
         entry.answer = answer;
         entry.when = performance.now();
+        for (const listener of hearingTaken) listener();
         return answer;
       }),
   };

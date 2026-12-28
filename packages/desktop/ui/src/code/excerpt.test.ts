@@ -1513,6 +1513,19 @@ describe('a new comment’s lines changing', () => {
     expect(inBox(document.activeElement)).toBe(true);
     expect(composer.move({ file: 'a0', side: 'new', from: 7, to: 30 })).toBe(false);
   });
+
+  test('beside lines, the cursor goes with its box from the box’s lines, and stays where the reader is off them', () => {
+    const { excerpt } = inScroll(1).shown[0]!;
+    const line = (number: number) => ({ file: 'a0', side: 'new', line: number }) as const;
+    const composer = excerpt.compose({ ...line(8) }, 'Hi', composerEvents());
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: line(8) });
+    expect(composer.move(line(10))).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: line(10) });
+    excerpt.reveal({ kind: 'line', at: line(13) });
+    expect(composer.move(line(9))).toBe(true);
+    expect(excerpt.popoverPinned()).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: line(13) });
+  });
 });
 
 /** A pointer event of `type` at height `y`, as the pointer that presses a handle sends it. */

@@ -113,6 +113,7 @@ import {
   leftTimeline,
   linesChange,
   linesTaken,
+  onTaken,
   changingLines,
   movingToFile,
   noteFocusIn,
@@ -4020,6 +4021,25 @@ describe('changing a new comment’s lines', () => {
     void changingLines('lineAbove').run(target);
     expect(moves.at(-1)).toEqual({ file: 'f0', side: 'new', from: 3, to: 6 });
     expect(changingLines('lineAbove').enabled!(target)).toBe('No line above takes a comment');
+  });
+
+  test('they can change again once main has said which lines take one, as after the diff starts elsewhere', async () => {
+    const { shown, id } = await openOn(4, 5);
+    const says: ((answer: Commentable) => void)[] = [];
+    answers['comments.commentable'] = () =>
+      new Promise<Commentable>((resolve) => {
+        says.push(resolve);
+      });
+    const told = vi.fn<() => void>();
+    onTestFinished(onTaken(told));
+    expect(linesChange(id)).toBe(true);
+    shown.start = LAYER;
+    expect(linesChange(id)).toBe(false);
+    await vi.waitFor(() => expect(says).toHaveLength(1));
+    expect(told).not.toHaveBeenCalled();
+    says[0]!(IN_DIFF);
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(linesChange(id)).toBe(true);
   });
 
   test('a row is refused, its reason its tooltip and a key’s toast: one line, a draft already there, or sending', async () => {
