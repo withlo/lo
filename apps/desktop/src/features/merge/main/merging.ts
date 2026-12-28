@@ -584,6 +584,12 @@ const APPROVED_LATE = 'Your approval took too long to confirm.';
 /** Why nothing approves while Lo can't tell whether GitHub took your last review. */
 const UNSURE = 'Your last review isn’t confirmed';
 
+/** Why auto-merge isn't turned on for a head you approved, where a later push would merge with that. */
+const UNWATCHED = 'It couldn’t be watched for later pushes.';
+
+/** Why a write didn't go that failed on its way, for no reason of GitHub's: Details has the error. */
+const FAILED = 'It couldn’t be sent.';
+
 /** Why nothing goes before Lo has read what its write names. */
 const UNREAD = 'The merge status isn’t read yet.';
 
@@ -1532,9 +1538,27 @@ export class Merging {
     return sent;
   }
 
-  /** Sends what `kept` asks for: a merge or a queue entry through the jobs, or auto-merge by itself. */
+  /**
+   * Sends what `kept` asks for: a merge or a queue entry through the jobs, or auto-merge by itself.
+   * It never throws, as nothing else would say how the press ended: what fails here fails before
+   * GitHub is asked, so it's refused, with its turn given back.
+   */
   #sendOne(kept: Kept, poller: MergingPoller): Went {
-    return isAuto(kept.plan.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
+    const { plan, pull } = kept;
+    const before = this.#sent.get(pull.key);
+    try {
+      return isAuto(plan.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
+    } catch (error) {
+      this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      const begun = this.#sent.get(pull.key);
+      if (begun && begun !== before) {
+        begun.turn?.give();
+        begun.chain?.run.stop();
+        this.#sent.delete(pull.key);
+        this.#record(() => this.#options.pressed.drop(plan.key));
+      }
+      return refused(own('failed', FAILED, { details: describe(error) }));
+    }
   }
 
   /**
@@ -2086,7 +2110,8 @@ export class Merging {
     } catch (error) {
       // What can't be watched doesn't go.
       turn.give();
-      throw error;
+      this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      return refused(own('unwatched', UNWATCHED, { details: describe(error) }));
     }
     const sent = this.#fresh({ plan, pull, at: options.at }, poller, turn);
     sent.own = { kind: 'sending' };
@@ -2162,13 +2187,14 @@ export class Merging {
    * on.
    */
   #mergeInstead(sent: Sent): Went {
-    const { plan, pull, poller, at } = sent;
+    const { plan, pull, poller, at, approval } = sent;
     if (at === undefined || (plan.kind !== 'autoMerge' && plan.kind !== 'whenReady')) {
       return refused(own('gone', STATUS_CHANGED));
     }
     const kind = plan.kind === 'whenReady' ? 'enqueue' : 'merge';
     const instead = { ...plan, kind, named: null } as const;
-    const went = this.#send({ plan: instead, pull, at, approved: true }, poller);
+    const approved = approval === 'done';
+    const went = this.#sendOne({ plan: instead, pull, at, approved }, poller);
     if (went.kind !== 'sent') this.#sent.set(pull.key, sent);
     return went;
   }

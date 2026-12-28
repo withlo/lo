@@ -1470,7 +1470,8 @@ plain one.
   if that went.
 - **The watch.** GitHub keeps auto-merge on after a push, and unless the base branch wants a new
   approval, the push merges with your approval. So Lo watches the auto-merge it turned on for a
-  revision you had approved, by the same press or before it, as with `A`. The watch survives a
+  revision you had approved, by the same press or before it, as with `A`. Where Lo can't keep the
+  watch, as on a full disk, it doesn't turn auto-merge on, and says why. The watch survives a
   restart, and reads the PR every 2 minutes, or 5 while Lo isn't in front, whether or not a tab
   shows it. On a push that would merge with your approval, Lo turns auto-merge off and says so in a
   banner on the PR's tab, or in a toast while another tab is on screen: "Lo turned off auto-merge:
