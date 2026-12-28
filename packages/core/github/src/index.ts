@@ -3,6 +3,7 @@ export * from './activity.ts';
 export * from './attachments.ts';
 export * from './bodies.ts';
 export * from './bots.ts';
+export * from './changes.ts';
 export * from './choice.ts';
 export * from './client.ts';
 export * from './comparisons.ts';
@@ -33,6 +34,7 @@ export {
   type Metadata,
   type RemovedMetadata,
 } from './metadata.ts';
+export * from './neighbours.ts';
 export * from './overviews.ts';
 export * from './pager.ts';
 export * from './patch.ts';

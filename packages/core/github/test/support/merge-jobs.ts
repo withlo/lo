@@ -38,7 +38,7 @@ export const LOGIN = 'rozed-bot';
 export const LOOKUP = 'GET /stacks';
 
 /** The branch every merge here goes into, as the pull request read with each lookup says it is. */
-export const INTO = { branch: 'e9b/base', trunk: true };
+export const INTO = { branch: 'e9b/base', known: 'other' } as const;
 
 /** When the test's wall clock starts, in milliseconds since the Unix epoch. */
 export const START = 1_794_100_000_000;
@@ -77,8 +77,8 @@ export async function settle(): Promise<void> {
  * replay of `interactions` and the recorded stack lookups. Each request is logged at the whole
  * second it was sent, by the monotonic clock, as its method and its path under the repository. The
  * next requests can be made to fail instead: the next stack lookups, or the next other requests. The
- * read of a pull request that goes with a merge's lookup, for its base branch, is answered with
- * {@link INTO} and not logged.
+ * reads that go with a merge's lookup, of the pull request, for its base branch, and of those from
+ * that branch, are answered with {@link INTO} and none, and not logged.
  */
 export class Harness {
   readonly jobs: MergeJobs;
@@ -132,6 +132,7 @@ export class Harness {
       if (number !== undefined && net.log.at(-1)?.[1] === LOOKUP) {
         return new Replay(name, [pullAnswer(Number(number), false)]).respond(request);
       }
+      if (what === 'GET /pulls' && net.log.at(-1)?.[1] === LOOKUP) return Response.json([]);
       const failure = what === LOOKUP ? net.lookupFailures.shift() : net.failures.shift();
       net.log.push([sent, what]);
       const delay = net.slow.get(what);

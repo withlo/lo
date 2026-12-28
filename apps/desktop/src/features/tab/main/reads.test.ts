@@ -32,6 +32,7 @@ const URLS = {
 const E2E = new PullRef('rozed-dev', 'e2e', 80);
 
 const summary = (change: Partial<PullSummary> = {}): PullSummary => ({
+  id: 'PR_80',
   number: 80,
   title: 'A title',
   state: 'open',
@@ -39,6 +40,8 @@ const summary = (change: Partial<PullSummary> = {}): PullSummary => ({
   updated_at: '2026-11-11T10:20:00Z',
   head: { ref: 'app/feature', sha: 'a'.repeat(40) },
   base: { ref: 'app/base', sha: 'b'.repeat(40) },
+  fromFork: false,
+  defaultBranch: 'main',
   ...change,
 });
 

@@ -43,6 +43,7 @@ import { mergeFactsComplete, openPullsFromHead, readMergeFacts, type MergeFacts 
 import { readPullSummary, type PullSummary } from './pulls.ts';
 import { PullRef, type RepoRef } from './refs.ts';
 import { validationMessage } from './review-writes.ts';
+import { branchPath } from './rules.ts';
 
 /** The write that would take a GitHub stack's layers below the pull request with it. */
 export type Via =
@@ -451,10 +452,11 @@ function expectCommit(sha: string): NotACommit | undefined {
 export interface Into {
   readonly branch: string;
   /**
-   * Whether it's a long-lived branch, as the default branch is. Any other may be a pull request's
-   * own, which merges first, so Lo also asks whether one is open from it.
+   * What Lo last had it as: the `default` branch; another long-lived one, which its rules protect
+   * (`protected`); or any `other`. All but the first may be a pull request's own by now, which merges
+   * first, so Lo asks whether one is open from it, and whether its rules still protect it.
    */
-  readonly trunk: boolean;
+  readonly known: 'default' | 'protected' | 'other';
 }
 
 /**
@@ -918,9 +920,9 @@ function stackOver(
 /**
  * Checks that what a merge would do is what was confirmed: the layers it takes with it, as
  * {@link layersRefusal} says; the branch it goes into, the GitHub stack's or the pull request's
- * own base, which is `into`'s and, unless that's a trunk, no open pull request's own; and for a merge
- * past the rules, `bypass`, the rules. Everything it asks GitHub, it asks at once. A refusal here
- * sends nothing.
+ * own base, which is `into`'s and, unless it's a long-lived one, no open pull request's own; and for
+ * a merge past the rules, `bypass`, the rules. Everything it asks GitHub, it asks at once. A refusal
+ * here sends nothing.
  */
 async function checkMerge(
   client: GithubClient,
@@ -931,26 +933,41 @@ async function checkMerge(
   into: Into,
   bypass?: Bypass,
 ): Promise<MergeRefusal | undefined> {
+  const { branch, known } = into;
+  const fromIt = () => openPullsFromHead(client, pull.repo, branch);
   const reads = await checkedWith(
     Promise.all([
       stacksHolding(client, pull.repo, pull.number),
       client.get(pull.restPath(), readPullSummary),
-      into.trunk ? undefined : openPullsFromHead(client, pull.repo, into.branch),
-      bypass && readMergeFacts(client, pull, bypass.login, bypass.known, into.branch),
+      known === 'default' ? undefined : fromIt(),
+      known === 'protected' && isProtected(client, pull.repo, branch),
+      bypass && readMergeFacts(client, pull, bypass.login, bypass.known, branch),
     ]),
   );
   if (isRefusal(reads)) return reads;
-  const [holding, summary, from, facts] = reads;
+  const [holding, summary, asked, longLived, facts] = reads;
   const stack = stackOver(holding, pull.number);
   const refused = layersRefusal(stack, pull.number, expected, head, way);
   if (refused) return refused;
   const now = stack?.base.ref ?? summary.base.ref;
-  if (now !== into.branch) return { refusal: 'baseChanged', now };
-  const other = from?.pullRequests.find(
-    (each) => each.sameRepository && each.number !== pull.number,
-  );
-  if (other) return { refusal: 'onAnother', pr: other.number };
+  if (now !== branch) return { refusal: 'baseChanged', now };
+  // A long-lived branch, such as a `develop` with its release open, is merged into all the same.
+  if (branch !== summary.defaultBranch && !longLived) {
+    // Asked for now where it was the default branch until someone changed that.
+    const from = asked ?? (await checkedWith(fromIt()));
+    if (isRefusal(from)) return from;
+    const other = from.pullRequests.find(
+      (each) => each.sameRepository && each.number !== pull.number,
+    );
+    if (other) return { refusal: 'onAnother', pr: other.number };
+  }
   return bypass && facts && bypassRefusal(bypass, facts, head);
+}
+
+/** Whether a protection rule or a ruleset covers `branch` of `repo` now. */
+function isProtected(client: GithubClient, repo: RepoRef, branch: string): Promise<boolean> {
+  const path = `/repos/${repo.owner}/${repo.name}/branches/${branchPath(branch)}`;
+  return client.get(path, (json) => new Fields(json, 'branch').flag('protected'));
 }
 
 /** Why a merge past the rules as `facts` have them isn't the one `bypass` was confirmed for, at `head`. */
@@ -1396,7 +1413,8 @@ export function readGithubStack(json: unknown): GithubStack {
   };
 }
 
-function readStacks(json: unknown): GithubStack[] {
+/** GitHub's answer for a repository's stacks. */
+export function readStacks(json: unknown): GithubStack[] {
   if (!Array.isArray(json))
     throw new GithubError({ kind: 'decode', message: "the stacks aren't a list" });
   return json.map(readGithubStack);
