@@ -19,7 +19,6 @@ import {
   holdThreads,
   isAhead,
   isGoing,
-  isReviewNamed,
   isSaving,
   note,
   outbox,
@@ -263,12 +262,6 @@ describe('a pending review with what’s on its way', () => {
   it('isn’t made up while Lo doesn’t know whether there’s one', () => {
     const loading: ReviewView = { id: 'view', review: { kind: 'loading' } };
     expect(reviewWith(loading, [going('one', { pending: true })])).toBe(loading);
-  });
-
-  it('is the one GitHub names once a comment it counts started it', () => {
-    expect(isReviewNamed(pending(2, ['two', 'one']), sentId('one'))).toBe(true);
-    expect(isReviewNamed(pending(2, ['two']), sentId('one'))).toBe(false);
-    expect(isReviewNamed(none, sentId('one'))).toBe(false);
   });
 });
 

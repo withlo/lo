@@ -29,6 +29,7 @@ import {
   usePostMedia,
   useRunLayers,
   useTabState,
+  waitLeft,
   type PullView,
 } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
@@ -75,6 +76,27 @@ describe('the tab on screen', () => {
     expect(shown.text()).toBe('fd#2212');
     act(() => showTabs({ tabs: [fd, bat], active: 'bat' }));
     expect(shown.text()).toBe('bat#7');
+  });
+});
+
+describe('a wait for a first read', () => {
+  it('counts from the view’s first coming on screen, and shows nothing at least', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    vi.advanceTimersByTime(400);
+    expect(waitLeft('fd', 1_000)).toBe(600);
+    // Not on screen yet, it begins now.
+    expect(waitLeft('bat', 1_000)).toBe(1_000);
+    showTabs({ tabs: [fd, bat], active: 'bat' });
+    vi.advanceTimersByTime(400);
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(LOADING_DELAY_MS);
+    expect(waitLeft('bat', 1_000)).toBe(600);
+    // Closed and opened again, it begins anew.
+    showTabs({ tabs: [bat], active: 'bat' });
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(1_000);
   });
 });
 

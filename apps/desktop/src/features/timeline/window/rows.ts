@@ -143,26 +143,42 @@ export type Row =
        * came since the threads were read, its card says how many comments it left.
        */
       readonly threads?: 'under' | 'reading' | 'unread';
+      /**
+       * The reader submitted it from here, and the timeline doesn't show it yet: how it stands on its
+       * way, in its time's place, until GitHub has it. GitHub's copy takes its place once the timeline
+       * has that. `url` is empty until then.
+       */
+      readonly sent?: { readonly going: CommentGoing | undefined } | undefined;
     } & Written)
-  /** A thread a review left a comment in, under the review: no `line` until it's read. */
+  /**
+   * A thread a review left a comment in, under the review: no `line` until it's read. Its `url` is
+   * the comment's, or until then the review's.
+   */
   | ({
       readonly kind: 'thread';
       readonly key: string;
+      readonly url: string;
       readonly line: ReviewLine | undefined;
     } & Gathered)
   /**
    * The rest of a review's threads: how many, how many unresolved once they're read, and whether they
-   * show, after it. Until they do, it stands for their lines.
+   * show, after it. Until they do, it stands for their lines. Its `url` is the review's.
    */
   | ({
       readonly kind: 'moreThreads';
       readonly key: string;
+      readonly url: string;
       readonly count: number;
       readonly unresolved: number | undefined;
       readonly open: boolean;
     } & Gathered)
-  /** The last line under a review some of whose comments couldn't be read: how many. */
-  | { readonly kind: 'unread'; readonly key: string; readonly count: number }
+  /** The last line under a review, at `url`, some of whose comments couldn't be read: how many. */
+  | {
+      readonly kind: 'unread';
+      readonly key: string;
+      readonly url: string;
+      readonly count: number;
+    }
   | ({
       readonly kind: 'push';
       readonly key: string;
@@ -284,6 +300,12 @@ function standing(state: string): TimelineReviewerState | undefined {
     default:
       return 'commented';
   }
+}
+
+/** The number of the revision whose head is `head`, once the revisions are settled. */
+export function numberOf(revisions: ComparisonView | undefined, head: string): number | undefined {
+  const found = revisions?.settled ? revisions.revisions.find((each) => each.head === head) : null;
+  return found?.number ?? undefined;
 }
 
 /** A review's state as its card says what it did. */

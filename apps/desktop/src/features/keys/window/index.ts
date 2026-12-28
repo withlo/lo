@@ -12,6 +12,7 @@ import {
   togglePalette,
 } from '../../../window/commands/overlays.tsx';
 import { canEscape, escapeToMiddle, here, registry } from '../../../window/commands/registry.ts';
+import { startUses } from '../../../window/commands/uses.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client, type Client } from '../../../window/ipc.ts';
 import { defineView } from '../../../window/slots.tsx';
@@ -98,6 +99,21 @@ function syncKeymap(file: Client<typeof contract>): void {
     .catch((error: unknown) => console.error("Lo couldn't read the keymap file:", error));
 }
 
+/** Starts from how many times main says each command was run from the palette, which it then keeps. */
+function syncUses(counts: Client<typeof contract>): void {
+  const keep = (id: string) => {
+    counts.use({ id }).catch((error: unknown) => {
+      console.error("Lo couldn't keep that a command was run:", error);
+    });
+  };
+  counts
+    .readUses()
+    .then((kept) => startUses(kept, keep))
+    .catch((error: unknown) => {
+      console.error("Lo couldn't read how often each command was run:", error);
+    });
+}
+
 /** Opens the keymap file, and says why in a toast if it can't be. */
 async function openKeymap(): Promise<void> {
   try {
@@ -156,6 +172,7 @@ export default {
   start() {
     const menu = main();
     syncKeymap(menu);
+    syncUses(menu);
     // A click in the app menu runs through the registry, on what has focus, as a key would. Only
     // the menu's own commands run this way.
     menu.subscribe('run', ({ id }) => {

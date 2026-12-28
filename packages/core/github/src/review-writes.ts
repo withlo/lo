@@ -275,6 +275,8 @@ export interface Now {
   readonly reply?: { readonly thread: string; readonly comment: ReviewThreadComment } | undefined;
   /** The thread it resolved or unresolved, without its comments. */
   readonly fields?: ThreadFieldsFragment | undefined;
+  /** That it resolved the thread `thread`, or unresolved it, where the answer leaves the thread out. */
+  readonly resolved?: { readonly thread: string; readonly resolved: boolean } | undefined;
   /** The comment it edited. */
   readonly edited?: ReviewThreadComment | undefined;
   /** The comment it deleted, in a thread or on the pull request itself, with the review it took with it. */
@@ -645,7 +647,7 @@ export async function resolveThread(
     made = answer.data.unresolveReviewThread;
   }
   if (made?.thread?.isResolved !== resolved) return UNEXPLAINED;
-  return { now: made.now ? { fields: made.now } : undefined };
+  return { now: made.now ? { fields: made.now } : { resolved: { thread, resolved } } };
 }
 
 /** Replaces `comment`'s text with `body`. Never sent again by itself ({@link GithubError.mayHavePosted}). */

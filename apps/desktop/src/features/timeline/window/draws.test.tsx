@@ -4,6 +4,7 @@
 // so not a row the kit draws again by itself, as where the context its rows read isn't kept the same.
 
 import type * as Ui from '@lo/ui';
+import type * as Code from '@lo/ui/code';
 import { act, type ReactNode, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
@@ -47,7 +48,10 @@ vi.mock('@lo/ui', async (original) => {
 });
 
 // Its box at the end isn't drawn, so nothing asks for an editor.
-vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined, plainKeys: {} }));
+vi.mock('@lo/ui/code', async (original) => ({
+  ...(await original<typeof Code>()),
+  createComposer: () => undefined,
+}));
 
 /** Hears what a test says the threads are, as {@link say} says it. */
 function hear(listener: () => void): () => void {

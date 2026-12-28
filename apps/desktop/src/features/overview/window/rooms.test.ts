@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { CodeRange } from '@lo/artifact';
 
-import { keepRoom, nearestTo, roomOf } from './rooms.ts';
+import { drawingOf, keepDrawing, keepRoom, nearestTo, roomOf } from './rooms.ts';
 
 const COMMIT = 'a'.repeat(40);
 
@@ -32,6 +32,25 @@ describe('the room of an overview’s code block', () => {
     keepRoom('t3', COMMIT, target(9), { at: 2, width: 600, height: 220 });
     expect(roomOf('t3', COMMIT, target(1), 640)).toBeUndefined();
     expect(roomOf('t3', COMMIT, target(9), 600)).toBe(220);
+  });
+
+  it('stays as it is while code in a tab that isn’t shown is drawn, with no size', () => {
+    keepRoom('t4', COMMIT, target(1), { at: 1, width: 640, height: 200 });
+    keepRoom('t4', COMMIT, target(9), { at: 1, width: 0, height: 0 });
+    expect(roomOf('t4', COMMIT, target(1), 640)).toBe(200);
+  });
+
+  it('has what its code was drawn as kept with it, at the overview’s commit', () => {
+    const drawn = { as: 'plain', changed: undefined };
+    keepDrawing('t5', COMMIT, target(1), drawn);
+    keepDrawing('t5', COMMIT, target(9), { as: undefined, changed: undefined });
+    expect(drawingOf('t5', COMMIT, target(1))).toEqual(drawn);
+    expect(drawingOf('t5', COMMIT, target(9))?.as).toBeUndefined();
+    expect(drawingOf('t6', COMMIT, target(1))).toBeUndefined();
+    // A newer overview's blocks are other code.
+    keepDrawing('t5', 'b'.repeat(40), target(9), drawn);
+    expect(drawingOf('t5', COMMIT, target(1))).toBeUndefined();
+    expect(drawingOf('t5', 'b'.repeat(40), target(9))).toEqual(drawn);
   });
 
   it('is kept across restarts for the 40 blocks nearest the reader’s place, whichever drew last', () => {

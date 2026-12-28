@@ -15,7 +15,7 @@ import { HintButton } from './HintButton.tsx';
 import { HintRow } from './HintRow.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { menuOpenedByKey, menuOpener } from './opener.ts';
-import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
 import { useControl } from './useControl.ts';
 
 const LINE: LineTarget = { kind: 'line', at: { file: 'a.ts', side: 'new', line: 3 } };
@@ -31,7 +31,7 @@ function draw(node: ReactNode): HTMLElement {
   host.className = 'lo-app';
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<TooltipGroup>{node}</TooltipGroup>));
+  act(() => root.render(node));
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();

@@ -674,10 +674,13 @@ async function dragToLine(
 
 /** The lines each draft with words in it on tab `tab` is on, as main keeps them: `3–6`, or `6`. */
 async function draftLines(page: Page, tab: string): Promise<string[]> {
-  const reply = await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab);
+  const reply = await page.evaluate(
+    (id) => window.lo.invoke('comments.currentDrafts', { id }),
+    tab,
+  );
   if (!reply.ok) return [];
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the contract says.
-  const { drafts } = reply.value as { drafts: DraftsView | undefined };
+  const drafts = reply.value as DraftsView | undefined;
   const lines: string[] = [];
   for (const { text, place } of drafts?.drafts ?? []) {
     if (text.trim() === '' || place.kind !== 'thread' || place.lines === null) continue;
@@ -1092,7 +1095,7 @@ test.describe('writing in a code block’s popover', () => {
   );
 
   onStacks(
-    '`c` on a code block’s line opens its box in the popover; closed with words, its mark stays beside the line, and opens it again',
+    '`c` on a code block’s line opens its box in the popover, as a click on the `+` beside one does; closed with words, its mark stays beside the line, and opens it again',
     async ({ page }) => {
       test.setTimeout(60_000);
       await open(page, STACK.b);
@@ -1114,6 +1117,14 @@ test.describe('writing in a code block’s popover', () => {
       await mark.click();
       const again = await popoverBox(page);
       await expect(again.locator('.cm-content')).toHaveText('A note');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(again).toHaveCount(0);
+      // The block shows lines 3 to 6: by the pointer, on its last.
+      await block.locator('.cm-line:visible').nth(3).hover();
+      await block.getByRole('button', { name: 'Comment', exact: true }).click();
+      const last = await popoverBox(page);
+      await expect(last.getByRole('button', { name: /^Lines? / })).toHaveText('Line 6');
     },
   );
 
@@ -1251,10 +1262,7 @@ onStacks(
     // as read with the layers.
     await expect(panel(page)).toContainText('No threads yet');
     // With nothing listed, there's nothing for Next and Previous to go to.
-    const foot = page.locator('[data-lo-threads-foot]');
-    for (const name of ['Next', 'Previous']) {
-      await expect(foot.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
-    }
+    await expect(page.locator('[data-lo-threads-foot]')).toHaveCount(0);
     await expect(stack.locator('[aria-current="true"]')).toHaveAttribute(
       'data-key',
       String(STACK.a),

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { notice } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
@@ -139,6 +140,12 @@ const STACK: StackView = {
   callout: null,
 };
 
+/** What main is asked for as the window shows layer `number` in `tab`, with what its row says. */
+const layerAsked = (tab: PullTab, number: number) => [
+  'tab.layer',
+  { id: tab.id, number, heading: { title: `#${number}`, state: 'open' } },
+];
+
 let views = 0;
 
 /** A view of pull request `number` on screen, new for each test, with `stack` its stack. */
@@ -216,6 +223,23 @@ describe('- in the file tree', () => {
     expect(tree.goToTree).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(drawn);
     expect(focused.get(tab.id)).toBe(84);
+  });
+});
+
+describe('a key on a layer whose row is scrolled out of sight', () => {
+  it('is told what brings it back', () => {
+    const tab = showing(82, STACK);
+    const drawn = document.body.appendChild(document.createElement('div'));
+    onTestFinished(() => drawn.remove());
+    drawn.dataset['loScope'] = 'stack';
+    const layer = drawn.appendChild(document.createElement('div'));
+    layer.dataset['key'] = '82';
+    scrollPast(drawn, layer);
+    const target = stackTarget(tab);
+    expect(target).toMatchObject({ kind: 'layer', layer: 82 });
+    if (target.kind === 'layer') target.away?.line?.();
+    expect(drawn.scrollTop).toBe(100);
+    expect(stackTarget(tab)).toEqual({ kind: 'layer', layer: 82 });
   });
 });
 
@@ -352,14 +376,11 @@ describe(']s and [s with a count', () => {
     walking(1).run(undefined, 2);
     walking(1).run(undefined, 9);
     await answered();
-    expect(bridge.calls).toEqual([
-      ['tab.layer', { id: tab.id, number: 84 }],
-      ['tab.layer', { id: tab.id, number: 85 }],
-    ]);
+    expect(bridge.calls).toEqual([layerAsked(tab, 84), layerAsked(tab, 85)]);
     const top = showing(85, STACK);
     walking(-1).run(undefined, 2);
     await answered();
-    expect(bridge.calls.at(-1)).toEqual(['tab.layer', { id: top.id, number: 83 }]);
+    expect(bridge.calls.at(-1)).toEqual(layerAsked(top, 83));
   });
 });
 
@@ -369,10 +390,15 @@ describe(']s again before main has answered', () => {
     walking(1).run();
     walking(1).run();
     await answered();
-    expect(bridge.calls).toEqual([
-      ['tab.layer', { id: tab.id, number: 83 }],
-      ['tab.layer', { id: tab.id, number: 84 }],
-    ]);
+    expect(bridge.calls).toEqual([layerAsked(tab, 83), layerAsked(tab, 84)]);
+  });
+
+  it('hands main nothing of a layer whose title isn’t known', async () => {
+    const unnamed = { ...row(83, [82]), title: '' };
+    const tab = showing(82, { ...STACK, rows: [row(82, []), unnamed] });
+    walking(1).run();
+    await answered();
+    expect(bridge.calls).toEqual([['tab.layer', { id: tab.id, number: 83 }]]);
   });
 });
 
@@ -424,7 +450,7 @@ describe('choosing a run of layers', () => {
     choose({ kind: 'layer', layer: 83 });
     showTarget({ kind: 'layer', layer: 83 });
     await answered();
-    expect(bridge.calls).toEqual([['tab.layer', { id: tab.id, number: 83 }]]);
+    expect(bridge.calls).toEqual([layerAsked(tab, 83)]);
   });
 
   it('shows the layers up to a layer from its bottom, and not from the bottom layer itself', async () => {
@@ -464,7 +490,7 @@ describe('a run of layers on screen', () => {
     const tab = showing(84, STACK, run);
     walking(1).run();
     await answered();
-    expect(bridge.calls).toEqual([['tab.layer', { id: tab.id, number: 84 }]]);
+    expect(bridge.calls).toEqual([layerAsked(tab, 84)]);
   });
 
   it('goes back to that layer with Esc once the diff has nothing of its own to close', async () => {

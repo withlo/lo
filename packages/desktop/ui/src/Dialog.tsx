@@ -451,7 +451,9 @@ export function Dialog(props: DialogProps) {
       }}
     >
       <Base.Portal container={container}>
-        {!hangs && <Base.Backdrop className="move-scrim fixed inset-0 z-dialog bg-scrim" />}
+        {!hangs && (
+          <Base.Backdrop data-lo-scrim="" className="move-scrim fixed inset-0 z-dialog bg-scrim" />
+        )}
         <Base.Viewport ref={place} className={viewport({ hangs })}>
           <Base.Popup
             ref={mounted}

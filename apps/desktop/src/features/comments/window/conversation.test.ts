@@ -320,10 +320,10 @@ describe('the box at the end of the timeline', () => {
   });
 
   test('asks main for the drafts once, after a reload, though the box was drawn first', async () => {
-    answers['comments.current'] = () => ({
-      threads: undefined,
-      review: undefined,
-      drafts: { id: VIEW, login: 'rozed-bot', drafts: [draft({ sending: 'notPosted' })] },
+    answers['comments.currentDrafts'] = () => ({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [draft({ sending: 'notPosted' })],
     });
     const box = ownBox();
     catchUpDrafts(VIEW);

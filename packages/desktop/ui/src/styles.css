@@ -752,6 +752,17 @@
   }
 }
 
+/* The find bar (`FindBar`): at the top right of its view, over all the view pins there, and never
+   wider than it. `FIND_ROOM` in `find.ts` is the height it takes from the view's top, with the room
+   around it. */
+@utility find-bar {
+  position: absolute;
+  inset-block-start: var(--lo-sp-8);
+  inset-inline-end: var(--lo-sp-16);
+  z-index: calc(var(--lo-z-sticky) + 1);
+  max-width: calc(100% - 2 * var(--lo-sp-16));
+}
+
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
    tall as its threads, up to the most the view lets it be (`--lo-pop-max`), past which they scroll
    inside it. */
@@ -1469,6 +1480,30 @@
     border-radius: 50%;
     background: var(--lo-accent);
   }
+}
+
+/* The timeline's row the keyboard is on: the same ball before its marker. What's read is never held
+   in place by it (`tl-row`). It's by the marker's middle, or a line's under a review (`tl-under`). */
+@utility tl-current {
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline-start: calc(var(--lo-sp-2) * -1.5);
+    top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-16)) - var(--lo-sp-6) / 2);
+    width: var(--lo-sp-6);
+    height: var(--lo-sp-6);
+    border-radius: 50%;
+    background: var(--lo-accent);
+    overflow-anchor: none;
+  }
+  @container (width < 480px) {
+    &::after {
+      top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-20) / 2) - var(--lo-sp-6) / 2);
+    }
+  }
+}
+@utility tl-under {
+  --tl-middle: var(--lo-sp-16);
 }
 
 /* What gives way first when a row runs out of room: a rename's old name, before the new one. */

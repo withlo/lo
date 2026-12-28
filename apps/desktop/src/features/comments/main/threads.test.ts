@@ -14,7 +14,8 @@ import {
 import { expect, test } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { Compared, ReviewView, ThreadsView } from '../contract.ts';
+import type { Compared, ReviewView, ThreadsSent, ThreadsView } from '../contract.ts';
+import { type AsOf, viewOf } from '../sendings.ts';
 import {
   reviewRow,
   ThreadReads,
@@ -163,7 +164,10 @@ function reads(
     sends?: ThreadReadsOptions['sends'];
   } = {},
 ) {
+  const sendings: ThreadsSent[] = [];
+  /** Each sending as a window that heard those before it has the view. */
   const threads: ThreadsView[] = [];
+  const heard = new Map<string, AsOf>();
   const reviews: ReviewView[] = [];
   const logged: string[] = [];
   const reading = new ThreadReads({
@@ -171,12 +175,18 @@ function reads(
     view: options.view ?? (() => info()),
     onScreen: options.onScreen ?? (() => 't1'),
     compared: options.compared ?? (() => null),
-    publishThreads: (view) => threads.push(view),
+    publishThreads(sent) {
+      const view = viewOf(sent, heard.get(sent.id));
+      if (!view) throw new Error(`Sending ${sent.turn} doesn’t go on from the one before it.`);
+      heard.set(sent.id, { turn: sent.turn, threads: view.threads });
+      sendings.push(sent);
+      threads.push(view);
+    },
     publishReview: (view) => reviews.push(view),
     ...(options.sends ? { sends: options.sends } : {}),
     log: (line) => logged.push(line),
   });
-  return { reading, threads, reviews, logged };
+  return { reading, sendings, threads, reviews, logged };
 }
 
 /** Lets the reads' promises settle. */
@@ -185,7 +195,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 test('reads a view’s threads and pending review once it’s on screen, and sends them', async () => {
   const github = fakePoller(list('T1'), { kind: 'read', review: undefined });
   let shown: string | undefined;
-  const { reading, threads, reviews } = reads(github.poller, { onScreen: () => shown });
+  const { reading, sendings, threads, reviews } = reads(github.poller, { onScreen: () => shown });
   reading.follow('t1');
   await settled();
   expect(github.asked).toEqual([]);
@@ -200,7 +210,11 @@ test('reads a view’s threads and pending review once it’s on screen, and sen
   expect(threads.at(-1)).toMatchObject({ status: 'ready', missing: 0, problem: null });
   expect(threads.at(-1)?.threads.map((thread) => thread.id)).toEqual(['T1']);
   expect(reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'none' } });
-  expect(reading.current('t1')).toEqual({ threads: threads.at(-1), review: reviews.at(-1) });
+  expect(reading.current('t1')).toEqual({
+    threads: threads.at(-1),
+    turn: sendings.at(-1)?.turn,
+    review: reviews.at(-1),
+  });
   expect(reading.current('t2')).toEqual({ threads: undefined, review: undefined });
   // The first read goes ahead of the account's other reads while the view is on screen, as the
   // diff's first draw waits on it.
@@ -388,6 +402,34 @@ test('sends the comparison of revisions a view shows as it changes', () => {
   expect(threads.at(-1)?.compared).toEqual(compared);
   reading.compared('t1');
   expect(threads).toHaveLength(sent + 1);
+});
+
+test('sends the threads that changed, and the others by their IDs', async () => {
+  const github = fakePoller(list('T1', 'T2', 'T3'), { kind: 'read', review: undefined });
+  let compared: Compared | null = null;
+  const { reading, sendings } = reads(github.poller, { compared: () => compared });
+  reading.follow('t1');
+  await settled();
+  const first = sendings.at(-1);
+  expect(first).toMatchObject({ after: null, threads: [{ id: 'T1' }, { id: 'T2' }, { id: 'T3' }] });
+  // The poller reads them all again, as it does once anything of them changed.
+  github.held.threads = {
+    nodes: [node('T1'), { ...node('T2'), isResolved: true }, node('T4')],
+    missing: 0,
+  };
+  github.send({ kind: 'read', name: REVIEW_THREADS.name, pull: PULL });
+  const next = sendings.at(-1);
+  expect(next).toMatchObject({
+    after: first?.turn,
+    threads: ['T1', { id: 'T2', resolved: true }, { id: 'T4' }],
+  });
+  compared = { key: 'r1..r2', from: HEAD, replayed: false };
+  reading.compared('t1');
+  expect(sendings.at(-1)).toMatchObject({
+    after: next?.turn,
+    threads: ['T1', 'T2', 'T4'],
+    compared,
+  });
 });
 
 test('a closed view is let go', async () => {

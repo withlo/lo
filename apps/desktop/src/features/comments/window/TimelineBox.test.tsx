@@ -117,7 +117,8 @@ vi.mock('../../overview/window/shared.ts', async (original) => ({
 
 const answers: Record<string, (input: unknown) => unknown> = {
   'app.info': () => ({ nonce: 'n0' }),
-  'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
+  'comments.current': () => ({ threads: undefined, turn: undefined, review: undefined }),
+  'comments.currentDrafts': () => undefined,
   'comments.draft': () => undefined,
 };
 installBridge(answers);

@@ -123,10 +123,10 @@ export default defineFeature(contract, {
     kept: async ({ id, posts, description }, { use }) =>
       forWindow(await use(bodies).kept(id, { posts, description: description ?? undefined })),
     sizes: () => started(keeping).sizes(),
-    current: ({ id }) => ({
-      ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
-      drafts: writer?.draftsOf(id),
-    }),
+    current: ({ id }) =>
+      reads?.current(id) ?? { threads: undefined, turn: undefined, review: undefined },
+    currentReview: ({ id }) => reads?.current(id).review,
+    currentDrafts: ({ id }) => writer?.draftsOf(id),
     async reread({ id }) {
       await reads?.reread(id);
     },
@@ -247,7 +247,7 @@ export default defineFeature(contract, {
         const from = old.head === now.base ? null : old.head;
         return { key, from, replayed: old.base !== now.base };
       },
-      publishThreads: (view) => publish('threads', view),
+      publishThreads: (sent) => publish('threads', sent),
       publishReview: (view) => publish('review', view),
       sends: {
         named: (login, pull, rows) => writing.named(login, pull, rows),

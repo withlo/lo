@@ -17,7 +17,7 @@ import { reveal } from '../../src/reveal.ts';
 import { SegmentedControl } from '../../src/SegmentedControl.tsx';
 import { Switch } from '../../src/Switch.tsx';
 import { ToastStack, type StackedToast } from '../../src/Toast.tsx';
-import { Tooltip, TooltipGroup } from '../../src/Tooltip.tsx';
+import { Tooltip } from '../../src/Tooltip.tsx';
 
 export type Theme = 'dark' | 'light';
 
@@ -69,7 +69,7 @@ function Scene() {
   const [row, setRow] = useState<HTMLElement | null>(null);
 
   return (
-    <TooltipGroup>
+    <>
       <div className="flex h-full flex-col items-start gap-16 overflow-clip bg-bg p-32 text-fg text-ui">
         <div className="flex items-center gap-8">
           <Button
@@ -290,7 +290,7 @@ function Scene() {
         toasts={toasts}
         onDismiss={(id) => setToasts((was) => was.filter((toast) => toast.id !== id))}
       />
-    </TooltipGroup>
+    </>
   );
 }
 

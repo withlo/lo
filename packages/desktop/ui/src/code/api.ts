@@ -16,6 +16,7 @@ import type {
   Target,
   VimKey,
 } from '../commands/index.ts';
+import type { ViewFinder } from '../find.ts';
 import type { IconName } from '../icons.ts';
 
 export type {
@@ -463,6 +464,9 @@ export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 /** How the reader went from the thread `]t` took them to: see `strayed`. */
 export type Strayed = 'moved' | 'jump';
 
+/** What a code view's own key that searches asks for: the find bar, or a match on or back. */
+export type FindKey = 'open' | 'next' | 'previous';
+
 /**
  * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
  * around it: `open` 20 more (`zo`), `all` of them (`zO`), or `close` them (`zc`). To the `file`,
@@ -762,6 +766,10 @@ export interface Probe {
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
   setDiff(file: string, diff: FileDiff): void;
+  /**
+   * Whether its files are only some of the diff's, the rest still to come: a search says so.
+   */
+  setPartial(partial: boolean): void;
   /** Shows the code the pull request moves. */
   setMoves(moves: readonly MovedCode[]): void;
   /** Highlights a side of a file from `@lo/syntax`'s `[from, to, token]` triples over its text. */
@@ -1088,9 +1096,10 @@ export interface DiffView extends KeySource {
    * changes of size, are their doing, as what comes under a sent comment box's line is. It comes
    * at once, and keeps the line where it is. That lasts until something comes there, the line goes
    * off screen, or the function returned is called, as when the write changed nothing. A thread the
-   * view doesn't have gets a function that does nothing.
+   * view doesn't draw is claimed `at` where it comes, as one deleted that's back since its delete
+   * failed; without that, it gets a function that does nothing.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /**
    * Shows `peek` under the line at `at`, with `frame` drawn around its code as it opens, or shows
    * what the peek there shows now, its frame kept; or, with `peek` undefined, closes the peek
@@ -1127,11 +1136,8 @@ export interface DiffView extends KeySource {
    */
   seen(): void;
   focus(): void;
-  /**
-   * Focuses the code where `focus` puts it and opens its search there, as `/` does: Vim's prompt
-   * with Vim keys on, the search field at the foot of the code with them off.
-   */
-  find(): void;
+  /** Finds text in it, for its find bar: what it shows, on both sides, and in either layout. */
+  readonly finder: ViewFinder;
   destroy(): void;
   readonly probe: Probe;
 }
@@ -1178,6 +1184,8 @@ export interface DiffEvents {
   load(file: string): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /**
    * The reader moved the edge between the sides somewhere new, side by side, and let go, or put it
    * back with a double-click: keep the old side's share for every side-by-side diff, or the
@@ -1452,8 +1460,8 @@ export interface FileView extends KeySource {
   /** Where the word at `at` is drawn, as the diff view finds it (`DiffView.anchor`). */
   anchor(at: Place): Anchor | undefined;
   focus(): void;
-  /** Focuses the code and opens its search, as the diff view does (`DiffView.find`). */
-  find(): void;
+  /** Finds text in it, for its find bar. */
+  readonly finder: ViewFinder;
   destroy(): void;
 }
 
@@ -1470,6 +1478,8 @@ export interface FileEvents {
   jumped(from: Spot, to: Spot): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
 }
@@ -1611,6 +1621,8 @@ export interface ExcerptView extends KeySource {
    * which a code view far from the window, whose lines it hasn't measured, may not be yet.
    */
   height(): number;
+  /** Whether its lines are all it draws: no thread, comment box or room one left is under them. */
+  linesOnly(): boolean;
   destroy(): void;
 }
 
@@ -1633,22 +1645,18 @@ export const plainKeys = {
 } as const;
 
 /**
- * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
- * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
- * A motion the registry gives that isn't here is refused, rather than left a dead key.
- */
-/**
- * The commands a diff view's own controls run, by id, on what they're drawn at: the viewed ball in
- * a file's header, the `+` that follows the pointer down the gutter, the button under the header
- * of a file that's closed, or too large to draw unasked, collapsed lines, a thread's bubble in
- * the gutter, which opens or collapses its thread, or its popover beside lines, and a draft's own
- * bubble beside lines, which opens its box. They run through
+ * The commands a code view's own controls run, by id, on what they're drawn at: the viewed ball in
+ * a file's header, the `+` that follows the pointer down the gutter, in the diff and in a block of
+ * code on a page, the button under the header of a file that's closed, or too large to draw unasked,
+ * collapsed lines, a thread's bubble in the gutter, which opens or collapses its thread, or its
+ * popover beside lines, and a draft's own bubble beside lines, which opens its box. They run through
  * the registry the window's keys go through (`runControl` in `@lo/ui/commands`), so a control does
  * what its key does and says what its command says.
  */
 export const viewControls = {
   viewed: 'diff.markViewed',
   comment: 'comments.comment',
+  commentOnBlock: 'comments.commentOnBlock',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
   openAll: 'diff.openAll',
@@ -1657,6 +1665,11 @@ export const viewControls = {
   draft: 'comments.openDraft',
 } as const;
 
+/**
+ * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
+ * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
+ * A motion the registry gives that isn't here is refused, rather than left a dead key.
+ */
 export const diffMotions: Readonly<Record<string, { to: JumpTo; forward: boolean }>> = {
   'diff.nextChange': { to: 'change', forward: true },
   'diff.previousChange': { to: 'change', forward: false },

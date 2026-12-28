@@ -7,7 +7,16 @@
 // nothing of it changes but its time's place.
 
 import { lineRefText, onLines } from '@lo/review';
-import { ago, Button, Callout, Problem, ReplySlot, Thread, type ThreadComment } from '@lo/ui';
+import {
+  ago,
+  Button,
+  Callout,
+  Problem,
+  ReplySlot,
+  type Resolving,
+  Thread,
+  type ThreadComment,
+} from '@lo/ui';
 import { keyLabels } from '@lo/ui/commands';
 import { useRef, type MouseEvent, type ReactNode } from 'react';
 
@@ -15,9 +24,8 @@ import { registry } from '../../../window/commands/registry.ts';
 import { avatarImage } from '../../../window/images.ts';
 import { revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
-import type { ActRow, ThreadCommentRow, ThreadRow } from '../contract.ts';
+import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
 import {
-  acting,
   actNote,
   type ActNote,
   checkAgain,
@@ -29,10 +37,9 @@ import {
   threw,
   type Threw,
   tryAgain,
-  underWay,
   unfailed,
-  unshown,
 } from './acts.ts';
+import { type Act, acting, underWay } from './asked.ts';
 import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
@@ -107,7 +114,6 @@ export function Card({
   // which.
   const hasDraft = useTabState(drafted, view, (ids) => popover && ids.has(id));
   const asked = useTabState(acting, view, (acts) => acts.get(id));
-  const kept = useTabState(unshown, view, (keys) => keys.has(id));
   const isClosed = useTabState(
     closedActs,
     view,
@@ -148,8 +154,7 @@ export function Card({
         row={row}
         lines={popover || onLines(ref) ? lineRefText(ref) : undefined}
         popover={popover ? { onClose } : undefined}
-        asked={asked}
-        atWork={!kept}
+        resolving={resolvingAs(asked)}
         open={open}
         focused={focused}
         onToggle={onToggle}
@@ -249,9 +254,10 @@ function then(act: () => void) {
 }
 
 /**
- * What a card says of a change asked of it that didn't go, or may not have: what wasn't done, why,
- * and "Try again", or "Check again" where nobody knows whether it went, and "Dismiss". Whoever
- * shows it says it to a screen reader: it's drawn with its words on it.
+ * What a card says of a change asked of it that was refused, didn't go, or may not have: what wasn't
+ * done, why, and "Try again", unless that could do no good, or "Check again" where nobody knows
+ * whether it went, and "Dismiss". Whoever shows it says it to a screen reader: it's drawn with its
+ * words on it.
  */
 export function ActCallout({
   note,
@@ -264,16 +270,18 @@ export function ActCallout({
 }): ReactNode {
   return (
     // Known not to have gone, it's a failure; nobody knowing whether it went, a wait.
-    <Callout tone={note.again === 'try' ? 'danger' : 'warning'}>
+    <Callout tone={note.again === 'check' ? 'warning' : 'danger'}>
       <div className="flex flex-wrap items-center gap-8">
         <span className="flex min-w-0 flex-1 flex-col">
           <b className="text-ui-strong">{note.title}</b>
           <span>{note.text}</span>
         </span>
         <span className="flex flex-none gap-4">
-          <Button size="sm" onClick={then(onAgain)}>
-            {note.again === 'check' ? 'Check again' : 'Try again'}
-          </Button>
+          {note.again && (
+            <Button size="sm" onClick={then(onAgain)}>
+              {note.again === 'check' ? 'Check again' : 'Try again'}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={then(onClose)}>
             Dismiss
           </Button>
@@ -284,6 +292,12 @@ export function ActCallout({
 }
 
 const NONE_GOING: readonly Going[] = [];
+
+/** How `asked` stands, while it's a resolve or an unresolve GitHub hasn't answered for. */
+function resolvingAs(asked: Act | undefined): Resolving | undefined {
+  if (!underWay(asked) || asked.done === true || asked.change === 'delete') return undefined;
+  return { since: asked.since, checking: asked.stands === 'checking' };
+}
 
 /** How `comment`, or its edit, stands on its way to GitHub, among `going`: nothing once it's there. */
 function goingAs({ id, sent }: ThreadCommentRow, going: readonly Going[]): ThreadComment['going'] {
@@ -303,12 +317,11 @@ export interface CardActions {
   readonly onResolve: () => void;
 }
 
-/** A thread's card, from what main sent of it. */
+/** A thread's card, from what the window holds of it. */
 export function ThreadCard({
   row,
   lines,
-  asked,
-  atWork = true,
+  resolving,
   open,
   focused = false,
   onToggle,
@@ -331,16 +344,8 @@ export function ThreadCard({
   lines?: string | undefined;
   /** Drawn in a popover over the code, with its Close, the popover's, on its first thread. */
   popover?: { readonly onClose?: (() => void) | undefined } | undefined;
-  /**
-   * The change asked of it that GitHub hasn't answered for: the card shows it done already, with
-   * its control at work, and goes back to what `row` says if it doesn't go.
-   */
-  asked?: ActRow | undefined;
-  /**
-   * Whether that change's control is still at work. It isn't once GitHub took the change and the
-   * threads didn't show it in time: the card still shows it done, until they're read again.
-   */
-  atWork?: boolean;
+  /** How its resolve or unresolve stands, while that's on its way: `row` has it as asked. */
+  resolving?: Resolving | undefined;
   open: boolean;
   /** The keyboard is on it: the code cursor is on its line, and its keys act on it. */
   focused?: boolean;
@@ -376,13 +381,7 @@ export function ThreadCard({
   now?: number;
 }): ReactNode {
   const inBox = edited !== undefined && row.comments.some((comment) => edited.has(comment.id));
-  // What was asked, while the card shows it done.
-  const done = underWay(asked) ? asked : undefined;
-  const toggled = done !== undefined && done.change !== 'delete';
-  // A comment GitHub deleted that the threads still hold isn't drawn.
-  const gone = done?.change === 'delete' && !atWork ? done.comment : null;
-  const kept = row.comments.filter((comment) => comment.id !== gone);
-  const comments = kept.map((comment): ThreadComment => ({
+  const comments = row.comments.map((comment): ThreadComment => ({
     id: comment.id,
     was: comment.sent === undefined ? undefined : sentId(comment.sent),
     going: goingAs(comment, going),
@@ -400,15 +399,11 @@ export function ThreadCard({
     mine: actions !== undefined && login !== undefined && same(comment.author, login),
     body: body(comment),
   }));
-  const resolving = toggled && atWork;
-  const resolved = toggled ? done.change === 'resolve' : row.resolved;
-  const deleting = done?.change === 'delete' && atWork ? done.comment : null;
   return (
     <Thread
       comments={comments}
-      resolved={resolved}
+      resolved={row.resolved}
       resolving={resolving}
-      deleting={deleting ?? undefined}
       editing={inBox ? edited : undefined}
       open={open}
       focused={focused}
@@ -421,8 +416,7 @@ export function ThreadCard({
       canResolve={
         actions !== undefined &&
         login !== undefined &&
-        // It's the control that was pressed, whatever the thread takes next.
-        (toggled || (row.resolved ? row.viewerCanUnresolve : row.viewerCanResolve))
+        (row.resolved ? row.viewerCanUnresolve : row.viewerCanResolve)
       }
       canReply={
         actions !== undefined && login !== undefined && row.viewerCanReply && !replied && !inBox

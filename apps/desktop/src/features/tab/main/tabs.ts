@@ -24,10 +24,10 @@ import {
   type Choice,
   type GlossaryOpening,
   type GlossaryTab,
+  type Heading,
   type Moved,
   type Opening,
   type PlacePart,
-  type PullState,
   type QueueOpening,
   type QueueTab,
   type Run,
@@ -69,12 +69,6 @@ export interface PullKept {
   readonly repository?: string | undefined;
 }
 
-/** What GitHub last said of a view's pull request. */
-interface Described {
-  readonly title: string;
-  readonly state: PullState;
-}
-
 /** The tabs main keeps, in order, and the one on screen: one of them, or none when there are none. */
 interface State {
   readonly kept: readonly Kept[];
@@ -104,9 +98,14 @@ export interface TabList {
    * opened in, at its layer; else one a tab's stack holds shows the first such tab, at that layer.
    * Settings when it's open shows its tab. A new pull request's tab keeps `as.login` as its
    * account, when given. A repository's merge queues open for an account shows their tab, at the
-   * branch asked for, and its glossary its tab.
+   * branch asked for, and its glossary its tab. A pull request's view made now shows `heading`, what
+   * the list it was opened from said of it, until GitHub says how it is.
    */
-  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
+  open(
+    opening: Opening | QueueOpening | GlossaryOpening,
+    as?: { login: string },
+    heading?: Heading,
+  ): string;
   /**
    * Closes `id`, or the tab on screen, with every view it has. Closing the tab on screen shows the
    * one shown last before it that's still open, as Settings closed goes back to the pull request it
@@ -128,9 +127,10 @@ export interface TabList {
   /**
    * Shows pull request's tab `id`, or the tab of view `id`, at layer `number`, and returns the id
    * of its view of it, which is made the first time and lives until the tab closes. Nothing for a
-   * tab that isn't a pull request's.
+   * tab that isn't a pull request's. A layer nothing has been said of yet shows `heading`, what its
+   * stack's row said, until GitHub says how it is.
    */
-  layer(id: string, number: number): string | undefined;
+  layer(id: string, number: number, heading?: Heading): string | undefined;
   /**
    * Shows a run of `run.layers` as one diff in pull request's tab `id`, or the tab of view `id`, in
    * place of the layer on screen, chosen from the layer view `id` shows: its view of that layer is
@@ -158,10 +158,11 @@ export interface TabList {
    */
   step(id: string | undefined, by: 1 | -1, strip?: readonly string[]): Moved | undefined;
   /**
-   * Keeps what GitHub said of view `id`'s pull request, so the strip shows it while that layer is
-   * on screen.
+   * Keeps what GitHub said of view `id`'s pull request, so its tab shows it while that layer is on
+   * screen. What Lo only `saved`, with GitHub yet to answer, takes the place of nothing the tab says
+   * already: a list the pull request was opened from may have it newer.
    */
-  describe(id: string, details: { title: string; state: PullState }): void;
+  describe(id: string, details: Heading & { saved?: boolean | undefined }): void;
   /** What's kept with a pull request's tab, or a view's: its account and repository, if known. */
   kept(id: string): PullKept;
   /**
@@ -227,9 +228,12 @@ export function createTabs(options: TabListOptions): TabList {
   const places = createTabPlaces(database);
   /** The tabs that were on screen before the one that is, the last first, while they're open. */
   let before: readonly string[] = [];
-  /** What GitHub said of each view's pull request, by the view's id, while its tab is open. */
-  const described = new Map<string, Described>();
-  /** Takes what a tab that comes back says of its pull request as what GitHub said. */
+  /**
+   * What GitHub last said of each view's pull request, or the list it was opened from, by the view's
+   * id, while its tab is open.
+   */
+  const described = new Map<string, Heading>();
+  /** Takes what a tab that opens or comes back says of its pull request as what GitHub said. */
   const recall = (tab: Kept): void => {
     if (tab.kind !== 'pull' || tab.title === undefined || tab.state === undefined) return;
     described.set(viewId(tab, layerOf(tab)), { title: tab.title, state: tab.state });
@@ -341,16 +345,22 @@ export function createTabs(options: TabListOptions): TabList {
 
   /**
    * Shows `tab`, the kept pull request's tab at `index`, at `layer`, making its view of it if it
-   * has none, and leaving the run of layers it shows, if any, and returns that view's id. `left` are
+   * has none, and leaving the run of layers it shows, if any, and returns that view's id. A layer
+   * that comes on screen with nothing said of it yet shows `heading`, if a list said it. `left` are
    * the tabs closed then.
    */
-  const showAt = ({ index, tab }: Placed, layer: number, left = closed): string => {
+  const showAt = (
+    { index, tab }: Placed,
+    layer: number,
+    { left = closed, heading }: { left?: readonly Closed[]; heading?: Heading | undefined } = {},
+  ): string => {
     const id = viewId(tab, layer);
     const same = layerOf(tab) === layer;
     if (same && tab.run === undefined) {
       show(tab.id, left);
       return id;
     }
+    if (heading && !same && !described.has(id)) described.set(id, heading);
     // Leaving a run for the layer it was chosen from, the strip shows what it showed.
     const kept =
       same && tab.title !== undefined && tab.state !== undefined
@@ -473,13 +483,23 @@ export function createTabs(options: TabListOptions): TabList {
 
     whole: () => give(new Set()),
 
-    open(opening, as) {
+    open(opening, as, heading) {
       switch (opening.kind) {
         case 'pull': {
           const { owner, repo, number } = opening;
           const holder = holderOf(number, [new RepoRef(owner, repo)]);
-          if (holder) return showAt(holder, number);
-          return add({ id: newId(), kind: 'pull', owner, repo, number, login: as?.login });
+          if (holder) return showAt(holder, number, { heading });
+          const tab: Kept = {
+            id: newId(),
+            kind: 'pull',
+            owner,
+            repo,
+            number,
+            login: as?.login,
+            ...heading,
+          };
+          recall(tab);
+          return add(tab);
         }
         case 'settings': {
           const found = state.kept.find((tab) => tab.kind === 'settings');
@@ -536,7 +556,7 @@ export function createTabs(options: TabListOptions): TabList {
       const left = closed.slice(at + 1);
       if (holder && tab.kind === 'pull') {
         places.move(tab.id, holder.tab.id);
-        showAt(holder, layerOf(tab), left);
+        showAt(holder, layerOf(tab), { left });
         return;
       }
       const back = comeBack(tab, newId());
@@ -556,9 +576,9 @@ export function createTabs(options: TabListOptions): TabList {
       if (chosen && chosen.kind !== 'recent') show(chosen.id);
     },
 
-    layer(id, number) {
+    layer(id, number, heading) {
       const found = viewOf(id);
-      return found && showAt(found, number);
+      return found && showAt(found, number, { heading });
     },
 
     openRun(id, { layers, start }) {
@@ -596,12 +616,14 @@ export function createTabs(options: TabListOptions): TabList {
       return moveTo(moving, Math.max(0, among.indexOf(moving) + by), among);
     },
 
-    describe(id, { title, state: pullState }) {
+    describe(id, { title, state: pullState, saved = false }) {
       const found = viewOf(id);
       // A run of layers is a view of its top layer, which the strip doesn't show.
       if (!found || found.run) return;
       const { index, tab, layer } = found;
-      described.set(viewId(tab, layer), { title, state: pullState });
+      const view = viewId(tab, layer);
+      if (saved && described.has(view)) return;
+      described.set(view, { title, state: pullState });
       // The strip shows the layer on screen's.
       if (layer !== layerOf(tab) || (tab.title === title && tab.state === pullState)) return;
       commit({ ...state, kept: state.kept.with(index, { ...tab, title, state: pullState }) });
@@ -711,9 +733,10 @@ function namesOf(tab: Kept): RepoRef[] {
 
 /**
  * `tab` at `layer`, which isn't the layer on screen, or with a run of layers on screen: with a view
- * of it, and the title and state GitHub gave it, `said`, until GitHub says them again, and no run.
+ * of it, and the title and state it was last `said` to have, until GitHub says them again, and no
+ * run.
  */
-function atLayer(tab: PullTab, layer: number, said: Described | undefined): PullTab {
+function atLayer(tab: PullTab, layer: number, said: Heading | undefined): PullTab {
   const { layer: _shown, layers: _views, title: _title, state: _state, run: _run, ...rest } = tab;
   const views = layersOf(tab);
   return {

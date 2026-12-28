@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { cause, details } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login } from '../accounts/contract.ts';
-import { helpLink, pullState } from '../tab/contract.ts';
+import { heading, helpLink, pullState } from '../tab/contract.ts';
 
 /** The longest text the window hands main to read as a link. */
 export const TEXT_LIMIT = 2048;
@@ -74,6 +74,7 @@ export { cause, type Cause } from '../../ipc/cause.ts';
  * - `unchecked`, GitHub couldn't be asked which account can see it, for a `cause`; opening it
  *   anyway asks again from its tab;
  * - `missing`, the account that can see its repository finds no such pull request;
+ * - `issue`, its number is an issue's, which opens on GitHub;
  * - `hidden`, no account can see it, as when it doesn't exist or it's private, with whether any
  *   account is `signedIn`;
  * - `refused`, the accounts that might see it couldn't check it, for a `cause`, with GitHub's
@@ -83,6 +84,7 @@ export { cause, type Cause } from '../../ipc/cause.ts';
 export const blocked = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unchecked'), cause }),
   z.strictObject({ kind: z.literal('missing') }),
+  z.strictObject({ kind: z.literal('issue') }),
   z.strictObject({ kind: z.literal('hidden'), signedIn: z.boolean() }),
   z.strictObject({
     kind: z.literal('refused'),
@@ -232,12 +234,14 @@ export const contract = defineContract('open', {
     /**
      * Opens `text`: a pull request in a tab, at once, as the account Lo chooses, or the one of the
      * row the reader `chose`, which is remembered for its owner, or for its repository alone, where
-     * the row was a choice between accounts; any other `https` link in the browser.
+     * the row was a choice between accounts; any other `https` link in the browser. The tab shows
+     * `heading`, what the row said of the pull request, until GitHub says how it is.
      */
     open: {
       input: z.strictObject({
         text: linkText,
         chose: z.strictObject({ login, remember: z.enum(['owner', 'repo']).optional() }).optional(),
+        heading: heading.optional(),
       }),
       reply: reply<Opened>(),
     },

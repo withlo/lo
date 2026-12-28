@@ -454,6 +454,7 @@ export class TimelineTab {
       case 'openPullRequests':
       case 'trunkRules':
       case 'failed':
+      case 'recovered':
         return;
       default:
         event satisfies never;

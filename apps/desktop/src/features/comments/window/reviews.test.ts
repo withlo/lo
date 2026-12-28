@@ -53,7 +53,6 @@ const OPTIONS = {
   order: ['src/b.ts', 'src/a.ts'],
   label: (head: string) => (head === FIRST ? 'r1' : head === HEAD ? 'r2' : undefined),
   excerpt: (markdown: string) => markdown,
-  resolved: (row: ThreadRow) => row.resolved,
 };
 
 it('has a line for each thread, in the files’ order, with what came of it', () => {

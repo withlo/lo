@@ -10,6 +10,7 @@ import { useRef, type ReactNode, type Ref } from 'react';
 import type { CodeRange } from '@lo/artifact';
 import type { Code } from '@lo/markdown';
 
+import { unsearched } from '../find.ts';
 import { useGiveUp } from '../giveUp.ts';
 import { Icon } from '../Icon.tsx';
 import { lineRange } from './placeholders.tsx';
@@ -155,13 +156,23 @@ export function CodeBody({
 }
 
 /**
+ * How lines of code in `body`, a {@link CodeBody}, are drawn, in words: their face, their size and
+ * height, and how many of the screen's pixels one of the page's is, which zooming the window changes.
+ */
+export function linesDrawnAs(body: Element): string {
+  const line = body.querySelector('.lo-codeblock__space .cm-line');
+  const { fontFamily, fontSize, lineHeight } = getComputedStyle(line ?? body);
+  return [fontFamily, fontSize, lineHeight, window.devicePixelRatio].join(' ');
+}
+
+/**
  * A code block's code while the local copy comes: a bar on each of its `rows` lines, laid out as
  * code is, in the room the code takes, which the code takes the place of. The block is busy until
  * then, so a screen reader waits for the code rather than reading the wait.
  */
 export function CodeSkeleton({ rows }: { rows: number }) {
   return (
-    <div className="lo-excerpt lo-codeblock__skeleton" aria-busy="true">
+    <div className="lo-excerpt lo-codeblock__skeleton" aria-busy="true" {...unsearched('code')}>
       <div className="cm-editor">
         <div className="cm-scroller">
           <div className="cm-content" aria-hidden="true">

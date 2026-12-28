@@ -16,6 +16,7 @@ import {
 
 import { drawnLane } from '../../test/lanes.ts';
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { SHOW_EVENT, shownIn } from '../reveal.ts';
 import type {
   ComposerEvents,
@@ -672,6 +673,11 @@ function drawnThreads(): (string | undefined)[] {
   );
 }
 
+/** What the block says a search of the page can't look in, if there's anything. */
+function leftOut(): string | null | undefined {
+  return parent!.querySelector(`[${UNSEARCHED_ATTRIBUTE}]`)?.getAttribute(UNSEARCHED_ATTRIBUTE);
+}
+
 /** The threads' lane by each line or block it marks: each stem's piece, the tick, the bubble. */
 function lane(): string[] {
   return drawnLane(parent, 'threads');
@@ -758,6 +764,35 @@ describe('threads and comment boxes', () => {
     shown.setThreads([], render);
     expect(drawnThreads()).toEqual([]);
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
+  });
+
+  test('its lines are all it draws until a thread or a comment box is between them', () => {
+    const shown = open();
+    const { render } = plain();
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreads([thread('here', 6), thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(false);
+    // Beside its lines, one takes no room there.
+    shown.setThreadsMode('beside');
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreadsMode('between');
+    shown.setThreads([thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(true);
+    shown.compose(at(9), '', composerEvents());
+    expect(shown.linesOnly()).toBe(false);
+  });
+
+  test('threads on its code, however they show, are said not to be in a search of the page', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const { render } = plain();
+    shown.setThreads([thread('elsewhere', 6, 'b')], render);
+    expect(leftOut()).toBeUndefined();
+    shown.setThreads([thread('here', 6)], render);
+    expect(leftOut()).toBe('comments');
+    shown.setThreadsMode('between');
+    expect(leftOut()).toBe('comments');
+    shown.setThreads([], render);
+    expect(leftOut()).toBeUndefined();
   });
 
   test('a thread given another id is the thread it was, in the card it had', () => {

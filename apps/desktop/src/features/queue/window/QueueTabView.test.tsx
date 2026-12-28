@@ -5,7 +5,7 @@
 // GitHub left part of it out; each row's `⋯`, what's at work in its place, and what went wrong
 // under it; and the status bar's hints, which run what they name.
 
-import { holdRegistry, menuSections, type Registry } from '@lo/ui/commands';
+import { findScope, holdRegistry, menuSections, scopeTarget, type Registry } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -14,6 +14,7 @@ import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Acted, Entry, QueueRead, QueueState } from '../contract.ts';
@@ -563,7 +564,9 @@ describe('a row’s actions', () => {
     act(() => void registry.run('queue.remove', { kind: 'row', row: 'queued-152' }));
     expect(acting.getState().dialog?.sketch).toMatchObject({ kind: 'remove', number: 152 });
     await until(() => calls('queue.plan').length === 1);
-    expect(calls('queue.plan')).toEqual([{ id: 'q', number: 152, kind: 'remove' }]);
+    expect(calls('queue.plan')).toEqual([
+      { id: 'q', as: 'rozed-bot', number: 152, kind: 'remove' },
+    ]);
   });
 
   it('turns auto-merge off from a waiting row’s menu, saying so in place of its `⋯` meanwhile, and a toast says it went', async () => {
@@ -597,6 +600,24 @@ describe('a row’s actions', () => {
     act(() => buttonOf(host.querySelector('[role="grid"]'), 'Try again')?.click());
     await until(() => calls('queue.autoMergeOff').length === 2);
     await until(() => host.querySelector('[role="alert"]') === null);
+  });
+
+  it('run by a key on a row scrolled out of sight, bring it back, and the next runs', async () => {
+    act(() => showQueue(stateOf(QUEUE)));
+    const host = render();
+    act(() => focusedRows.set(TAB.id, 'queued-152'));
+    const row = host.querySelector<HTMLElement>('[data-key="queued-152"]')!;
+    const pane = row.closest<HTMLElement>('.overflow-auto')!;
+    scrollPast(pane, row);
+    const press = () => {
+      act(() => void registry.run('queue.open', scopeTarget(findScope(row)), undefined, true));
+    };
+    press();
+    expect(pane.scrollTop).toBe(100);
+    expect(calls('queue.open')).toEqual([]);
+    press();
+    await until(() => calls('queue.open').length === 1);
+    expect(calls('queue.open')).toEqual([{ id: 'q', number: 152 }]);
   });
 
   it('opens a row’s pull request on a double click', async () => {
@@ -777,6 +798,8 @@ describe('a queue whose repo is switched to another account', () => {
         dialog: {
           sketch: {
             id: TAB.id,
+            owner: TAB.owner,
+            repo: TAB.repo,
             branch: TAB.branch,
             login: TAB.login,
             kind: 'remove',

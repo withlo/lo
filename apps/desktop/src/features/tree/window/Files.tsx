@@ -3,7 +3,7 @@
 // only some of the files can show.
 
 import { EmptyState, FileTree, FileTreePanel, Skeleton, type FileTreeRow } from '@lo/ui';
-import { keyLabels, setScopeSource, type Target } from '@lo/ui/commands';
+import { keyLabels, setScopeSource } from '@lo/ui/commands';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { currentMenu, openMenu } from '../../../window/commands/menus.tsx';
@@ -13,6 +13,7 @@ import { changeSetting, useSetting } from '../../settings/window/shared.ts';
 import { useBlocked, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { fileKey, type TreeState } from '../contract.ts';
 import { mode as modeSetting } from '../settings.ts';
+import { keyTarget } from './actions.ts';
 import { type FileThreads, useCounts } from './counts.ts';
 import { model as modelOf, type Row } from './model.ts';
 import { main } from './main.ts';
@@ -114,13 +115,6 @@ function noteOf(state: TreeState | undefined, omitted: number): ReactNode {
   ));
 }
 
-/** The target a key in the tree acts on: the file the keyboard is on, or nothing on a folder. */
-export function treeTarget(tab: string): Target {
-  const key = focus.get(tab);
-  const row = shown.get(tab)?.rows.find((each) => each.key === key);
-  return row?.kind === 'file' ? { kind: 'file', file: row.key } : { kind: 'none' };
-}
-
 /** Skeleton rows, while the files are on their way. */
 function Loading() {
   return (
@@ -192,7 +186,7 @@ export function Files({
     (tree: HTMLDivElement | null) => {
       element.current = tree;
       stop.current?.();
-      stop.current = tree ? setScopeSource(tree, { target: () => treeTarget(tab.id) }) : undefined;
+      stop.current = tree ? setScopeSource(tree, { target: () => keyTarget(tab.id) }) : undefined;
     },
     [tab.id],
   );

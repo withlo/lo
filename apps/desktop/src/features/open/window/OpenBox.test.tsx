@@ -219,6 +219,15 @@ describe('the open box’s rows', () => {
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('say of a number that’s an issue’s that it is, and what ⏎ does with it', async () => {
+    const lacks = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
+    answers['open.look'] = (): Preview => ({ ...lacks, why: { kind: 'issue' } });
+    await render('e2e#8');
+    expect(rows()).toEqual(['e2e #8 is an issue']);
+    expect(document.body.textContent).toContain('Open on GitHub');
+    expect(said()).toBeUndefined();
+  });
+
   it('have what helps with one that can’t be opened under it, and why under them all', async () => {
     const hidden = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
     answers['open.look'] = (): Preview => ({ ...hidden, why: { kind: 'hidden', signedIn: true } });

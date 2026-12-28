@@ -24,6 +24,7 @@ import { login as accountLogin } from '../../accounts/contract.ts';
 import {
   contract,
   glossaryOpening,
+  heading as headingSchema,
   isGithubPage,
   oid,
   opening as openingSchema,
@@ -182,7 +183,7 @@ export default defineFeature(contract, {
     provides(tabs, {
       list: () => viewsOnScreen(tabsOf(context).list()),
       // Checked as a request's input is: what another feature hands over may come from a link.
-      open: (opening, as) =>
+      open: (opening, as, heading) =>
         tabsOf(context).open(
           opening.kind === 'queue'
             ? queueOpening.parse(opening)
@@ -190,6 +191,7 @@ export default defineFeature(contract, {
               ? glossaryOpening.parse(opening)
               : openingSchema.parse(opening),
           as === undefined ? undefined : { login: accountLogin.parse(as.login) },
+          headingSchema.optional().parse(heading),
         ),
       acting: (repo) => tabsOf(context).acting(repo),
       // Checked too: the stack's numbers and branch come from GitHub.
@@ -242,7 +244,7 @@ export default defineFeature(contract, {
     select(choice, context) {
       tabsOf(context).select(choice);
     },
-    layer: ({ id, number }, context) => tabsOf(context).layer(id, number),
+    layer: ({ id, number, heading }, context) => tabsOf(context).layer(id, number, heading),
     move: (input, context) =>
       'to' in input
         ? tabsOf(context).move(input.id, input.to, input.strip)
@@ -344,8 +346,10 @@ export default defineFeature(contract, {
       store: {
         kept: (id) => list.kept(id),
         acting: (repo) => list.acting(repo),
-        keep(id, { title, state, login, repository }) {
-          if (title !== undefined && state !== undefined) list.describe(id, { title, state });
+        keep(id, { title, state, saved, login, repository }) {
+          if (title !== undefined && state !== undefined) {
+            list.describe(id, { title, state, saved });
+          }
           if (login !== undefined || repository !== undefined) {
             list.remember(id, { login, repository });
           }
