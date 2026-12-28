@@ -23,6 +23,15 @@ export default {
     // Its order checks compare selectors from separate components, which style different elements.
     'no-descending-specificity': null,
     'at-rule-no-unknown': [true, { ignoreAtRules: TAILWIND_AT_RULES }],
+    // An element hands these styles down to what's in it. A selector that names more has Chromium work
+    // them out for each element it matches, every highlight's with them, each time its style is.
+    'selector-disallowed-list': [
+      [/.::(?:selection|highlight\()/],
+      {
+        splitList: true,
+        message: (selector) => `Write ${selector.slice(selector.lastIndexOf('::'))} alone.`,
+      },
+    ],
     'color-no-hex': true,
     'color-named': 'never',
     'function-disallowed-list': [
