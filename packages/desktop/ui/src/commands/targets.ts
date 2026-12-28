@@ -99,7 +99,7 @@ export interface NoteTarget {
 export interface FileTarget {
   kind: 'file';
   file: string;
-  /** From a key on its own row, as the file tree's, the row is out of sight: its `line` brings it back. */
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
   away?: Away;
 }
 
@@ -137,6 +137,8 @@ export interface ThreadTarget {
 export interface LayerTarget {
   kind: 'layer';
   layer: number;
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /** A block of an overview. */
@@ -169,6 +171,8 @@ export interface TermTarget {
    * what its own Accept and Dismiss act on, where `a` and `x` take the oldest.
    */
   suggestion?: { readonly from: number; readonly at: string };
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /**
@@ -333,13 +337,7 @@ export function isOn(target: Target, kind: TargetKind | 'card'): boolean {
 
 /** What of `target` is out of sight, if any of it is. */
 export function awayOf(target: Target): Away | undefined {
-  return target.kind === 'line' ||
-    target.kind === 'header' ||
-    target.kind === 'file' ||
-    target.kind === 'thread' ||
-    target.kind === 'row'
-    ? target.away
-    : undefined;
+  return 'away' in target ? target.away : undefined;
 }
 
 /** What's at one line, a header or a row: out of sight as it is, but for a thread with its own card. */

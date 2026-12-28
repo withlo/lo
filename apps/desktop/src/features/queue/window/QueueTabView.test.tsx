@@ -14,6 +14,7 @@ import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Acted, Entry, QueueRead, QueueState } from '../contract.ts';
@@ -604,14 +605,7 @@ describe('a row’s actions', () => {
     act(() => focusedRows.set(TAB.id, 'queued-152'));
     const row = host.querySelector<HTMLElement>('[data-key="queued-152"]')!;
     const pane = row.closest<HTMLElement>('.overflow-auto')!;
-    pane.style.overflowY = 'auto';
-    Object.defineProperty(pane, 'clientHeight', { value: 400 });
-    Object.defineProperty(pane, 'scrollHeight', { value: 900 });
-    pane.scrollTop = 300;
-    pane.getBoundingClientRect = () => DOMRect.fromRect({ y: 0, width: 700, height: 400 });
-    row.getBoundingClientRect = () =>
-      DOMRect.fromRect({ y: 100 - pane.scrollTop, width: 700, height: 40 });
-    Reflect.set(row, 'getClientRects', () => [row.getBoundingClientRect()]);
+    scrollPast(pane, row);
     const press = () => {
       act(() => void registry.run('queue.open', scopeTarget(findScope(row)), undefined, true));
     };

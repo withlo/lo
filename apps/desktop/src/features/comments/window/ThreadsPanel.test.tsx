@@ -11,6 +11,7 @@ import { beforeAll, expect, onTestFinished, test } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { focusedRows } from './panel.ts';
 import { held, listed } from './threads.ts';
@@ -112,14 +113,7 @@ test('a key on a thread scrolled out of sight is told what brings its row back',
   act(() => root.render(<ThreadsPanel tab={tab} />));
   const row = host.querySelector<HTMLElement>('[data-key="T2"]')!;
   const pane = row.closest<HTMLElement>('.overflow-auto')!;
-  pane.style.overflowY = 'auto';
-  Object.defineProperty(pane, 'clientHeight', { value: 400 });
-  Object.defineProperty(pane, 'scrollHeight', { value: 900 });
-  pane.scrollTop = 300;
-  pane.getBoundingClientRect = () => DOMRect.fromRect({ width: 300, height: 400 });
-  row.getBoundingClientRect = () =>
-    DOMRect.fromRect({ y: 100 - pane.scrollTop, width: 300, height: 60 });
-  Reflect.set(row, 'getClientRects', () => [row.getBoundingClientRect()]);
+  scrollPast(pane, row);
   const on = () => scopeTarget(findScope(row));
   const target = on();
   expect(target).toMatchObject({ kind: 'thread', thread: 'T2' });

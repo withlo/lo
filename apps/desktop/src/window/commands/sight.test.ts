@@ -100,37 +100,52 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
   });
 });
 
-/** What a key in each list of rows acts on, by the list's scope, in sight and out of it. */
+/** What a key on a row of each list acts on, by the list's scope, in sight and out of it. */
 const LISTS: Readonly<Record<string, (back?: () => void) => Target>> = {
   timeline: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   queue: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   tree: (back) => ({ kind: 'file', file: 'f', ...(back && { away: { line: back } }) }),
+  stack: (back) => ({ kind: 'layer', layer: 1, ...(back && { away: { line: back } }) }),
   threads: (back) => ({ kind: 'thread', thread: 't', ...(back && { away: { thread: back } }) }),
+  glossary: (back) => ({
+    kind: 'term',
+    term: 't',
+    row: true,
+    onTerm: true,
+    ...(back && { away: { line: back } }),
+  }),
 };
 
 /** What `command`'s key does on a row that `on` gives, out of sight, then in it. */
-function onRow(command: Command, on: (back?: () => void) => Target): string[] {
+function onRow(command: Command, on: (back?: () => void) => Target): string {
   const did: string[] = [];
   const handler = { run: () => void did.push('acts') };
   const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
   const back = () => void did.push('brings the row');
   registry.run(command.id, on(back), undefined, true);
   registry.run(command.id, on(), undefined, true);
-  return did;
+  return did.join(', then ');
 }
 
 test('each key on a row of a list acts on one in sight, or brings it there', () => {
-  for (const [scope, on] of Object.entries(LISTS)) {
+  const atOnce = Object.entries(LISTS).map(([scope, on]) => {
     const { kind } = on();
-    const onRows = declared.filter(({ targets = [] }) => targets.includes(kind));
-    const inList = onRows.filter(({ when }) => listOf(when?.scope).includes(scope));
-    expect([scope, inList.length > 0]).toEqual([scope, true]);
-    for (const command of inList) {
-      expect([command.id, ...onRow(command, on)]).toEqual([command.id, 'brings the row', 'acts']);
-    }
-    // One that holds there and isn't about the row, as `m`, has nothing to bring back.
-    for (const command of onRows.filter(({ when }) => listOf(when?.scope).length === 0)) {
-      expect([command.id, ...onRow(command, on)]).toEqual([command.id, 'acts', 'acts']);
-    }
-  }
+    const held = declared.filter(({ targets = [], when }) => {
+      const scopes = listOf(when?.scope);
+      return targets.includes(kind) && (scopes.length === 0 || scopes.includes(scope));
+    });
+    const by = Map.groupBy(held, (command) => onRow(command, on));
+    expect([scope, by.get('brings the row, then acts')?.length ?? 0]).not.toEqual([scope, 0]);
+    return [scope, (by.get('acts, then acts') ?? []).map(({ id }) => id).toSorted()];
+  });
+  // What isn't about the row, as `m`, has nothing to bring back.
+  const ofPull = ['merge.askAgain', 'merge.panel', 'merge.ship', 'tab.chooseAccount'];
+  expect(Object.fromEntries(atOnce)).toEqual({
+    timeline: ofPull,
+    queue: ofPull,
+    tree: [],
+    stack: ['stacks.convert'],
+    threads: [],
+    glossary: [],
+  });
 });

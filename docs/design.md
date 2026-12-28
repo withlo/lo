@@ -644,8 +644,9 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
   and the next press acts. In sight means some of it can be seen: not under the header pinned at the
   top, nor behind anything over it. A popover over the line closes, keeping what's written in it. A
-  key on a row of a list, in the file tree, the threads panel, the timeline or the merge queue,
-  brings the row back the same way, and one that moves goes on from it wherever it is.
+  key on a row of a list, in the stack's tree, the file tree, the threads panel, the timeline, the
+  merge queue or a glossary, brings the row back the same way, and one that moves goes on from it
+  wherever it is.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common

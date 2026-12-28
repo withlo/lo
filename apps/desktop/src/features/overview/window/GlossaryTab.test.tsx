@@ -4,13 +4,14 @@
 // definitions were last checked and, only where the last check failed, why, in an item of its own,
 // but for GitHub giving no answer, which the chip says.
 
-import { commandsOf, holdRegistry } from '@lo/ui/commands';
+import { commandsOf, findScope, holdRegistry, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge, type FakeBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import glossaryKeys from '../../glossary/keys.ts';
 import type { GlossaryTab } from '../../tab/contract.ts';
 import type { Setting } from '../../settings/contract.ts';
@@ -337,6 +338,21 @@ describe('a glossary’s tab', () => {
     known(read());
     expect(list()).not.toBeNull();
     expect(document.activeElement).toBe(list());
+  });
+
+  it('says what brings the row a key is for back, once it’s scrolled out of sight', () => {
+    known(read());
+    const host = render();
+    const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    act(() => list.focus());
+    const pane = host.querySelector<HTMLElement>('[data-lo-page-body]')!;
+    scrollPast(pane, host.querySelector<HTMLElement>('[role="option"]')!);
+    const bucket = { kind: 'term', term: 'bucket', row: true, onTerm: true } as const;
+    const target = scopeTarget(findScope(list));
+    expect(target).toMatchObject(bucket);
+    if (target.kind === 'term') target.away?.line?.();
+    expect(pane.scrollTop).toBe(100);
+    expect(scopeTarget(findScope(list))).toEqual(bucket);
   });
 
   it('with overviews off, says so where its filter and Next suggestion are refused', () => {
