@@ -28,8 +28,11 @@ export interface Going {
   readonly send: string;
   readonly place: SentPlace;
   readonly text: string;
-  /** What the comment an edit is of said as it was saved, where that's known. */
-  readonly over?: string | undefined;
+  /**
+   * What GitHub may still have shown of the comment an edit is of as it was saved: what it last
+   * said, and the reader's edits of it before this one. None where that isn't known.
+   */
+  readonly over?: readonly string[];
   /** Who it's from: the account that sent it. */
   readonly author: string;
   /** The revision it was written on, by its head, where that's known. */
@@ -192,9 +195,25 @@ export function isSaving(view: string, comment: string): boolean {
 
 /** The edit of comment `comment` that's on its way, among `going`. */
 export function savingOf(going: readonly Going[], comment: string): Going | undefined {
-  return going.find(
-    ({ place, state }) => place.kind === 'edit' && place.comment === comment && state !== 'sent',
-  );
+  return going.find((each) => isEditOf(each, comment) && each.state !== 'sent');
+}
+
+/** Whether `each` is an edit of comment `comment`. */
+function isEditOf({ place }: Going, comment: string): boolean {
+  return place.kind === 'edit' && place.comment === comment;
+}
+
+/**
+ * Whether comment `comment` shows an edit of `going` that main's threads don't have yet: GitHub may
+ * still have another text of it.
+ */
+export function isAhead(going: readonly Going[], comment: string): boolean {
+  return going.some((each) => isEditOf(each, comment) && each.shown !== true);
+}
+
+/** The texts of view `view`'s edits of comment `comment` that main's threads don't have yet. */
+export function editsOver(view: string, comment: string): string[] {
+  return outbox.get(view).flatMap((each) => (isEditOf(each, comment) ? [each.text] : []));
 }
 
 /**
@@ -304,7 +323,8 @@ function mark(view: string, which: (each: Going) => boolean, change: Partial<Goi
 
 /**
  * Notes `sent` on its way from view `view`, with the pending review main had sent by then, `before`,
- * or how one noted already stands, and where it goes now.
+ * or how one noted already stands, and where it goes now. An edit GitHub took takes the place of
+ * those of its comment before it.
  */
 export function note(view: string, sent: Outgoing, before?: ReviewView): void {
   const was = outbox.get(view);
@@ -316,6 +336,17 @@ export function note(view: string, sent: Outgoing, before?: ReviewView): void {
   else if (JSON.stringify({ ...old, ...next }) !== JSON.stringify(old)) {
     mark(view, (each) => each === old, next);
   }
+  const { place, state, send: last } = sent;
+  if (place.kind !== 'edit' || state !== 'sent') return;
+  keep(
+    view,
+    outbox.get(view).filter((each) => each.send === last || !isEditOf(each, place.comment)),
+  );
+}
+
+/** Whether one of `going` that goes in the reader's pending review waits for a file to upload. */
+export function reviewWaits(going: readonly Going[]): boolean {
+  return going.some(({ state, pending }) => state === 'uploading' && pending);
 }
 
 /** Forgets the comment of send `send` from view `view`: it didn't go, or was waited for enough. */
@@ -359,18 +390,26 @@ export function asKept(text: string): string {
 }
 
 /**
- * Whether `rows` show edit `edit` of comment `comment`: its text; or, once GitHub took it, another
- * than the comment had before, which is newer, or no comment, as it was deleted since.
+ * Whether `rows` show edit `edit` of comment `comment`: its text, unless GitHub had that before and
+ * hasn't taken the edit yet; or, once it took it, a text GitHub didn't have before, which is newer,
+ * or no comment, as it was deleted since.
  */
 function showsEdit(
   rows: readonly ThreadRow[],
   comment: string,
-  { text, over, state }: Going,
+  { text, over = [], state }: Going,
 ): boolean {
+  const taken = state === 'sent';
   const body = textIn(rows, comment);
-  if (body !== undefined && asKept(body) === asKept(text)) return true;
-  if (state !== 'sent') return false;
-  return body === undefined || (over !== undefined && body !== over);
+  if (body === undefined) return taken;
+  const had = hasText(over, body);
+  if (asKept(body) === asKept(text)) return taken || !had;
+  return taken && over.length > 0 && !had;
+}
+
+/** Whether `text`, as GitHub keeps it, is one of `texts`. */
+export function hasText(texts: readonly string[], text: string): boolean {
+  return texts.some((each) => asKept(each) === asKept(text));
 }
 
 /** Main's pending review for view `view` is `review` now, and its threads `threads`: it counts some. */

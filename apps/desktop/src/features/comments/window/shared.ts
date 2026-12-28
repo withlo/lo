@@ -24,7 +24,6 @@ import {
   boxFocused,
   boxOpen,
   leavingFrom as leaving,
-  reviewAwaitsFile,
   takeBack as takeBackBox,
   takeOffer,
 } from './boxes.ts';
@@ -36,7 +35,8 @@ import {
   pullChangeRefusal,
   removeOnPull,
 } from './conversation.ts';
-import { Post as PostText, type PostProps } from './Post.tsx';
+import type { PostRef } from './bodies.ts';
+import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
 import {
   PullBox,
@@ -60,10 +60,11 @@ import {
   type Attachable,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
-import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
+import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed } from './outbox.ts';
-import { held, onReview, threadOfReview } from './threads.ts';
+import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
+import { readyPosts as ready } from './store.ts';
+import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -100,6 +101,14 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * The node IDs of `login`'s pending comments in view `view`'s threads, as {@link useThreads} has
+ * them: what goes with a review submitted from what's on screen.
+ */
+export function pendingIn(view: string, login: string): string[] {
+  return pendingOf(threadsOf(view), login);
+}
 
 /**
  * Tells `listener` of your pending review on each view as it changes, until the returned function:
@@ -142,12 +151,24 @@ export function typingIn(view: string): boolean {
  * A post's text, drawn as GitHub draws it, from its HTML, which the post asks main for as it comes
  * on screen or near it, as the view's account, and from its Markdown until then. A post whose
  * Markdown holds an HTML tag shows three skeleton lines until then instead, unless the window sent
- * or saved its text, or no HTML is coming. The HTML stays in the window's memory only, until the
- * view's tab closes, and is read again while the post's images are on screen, before their
- * addresses lapse. Links open through main.
+ * or saved its text, or no HTML is coming. Main keeps the HTML it reads, for the next time. Links
+ * open through main.
  */
 export function Post(props: PostProps): ReactNode {
   return createElement(PostText, props);
+}
+
+/**
+ * Makes ready the `posts` view `view` opens on, on pull request `pull`, so each draws in its first
+ * frame as it will stay: those main kept GitHub's rendering of, and those that need none. It settles
+ * within a tenth of a second, whatever isn't ready.
+ */
+export function readyPosts(
+  view: string,
+  pull: PostPull,
+  posts: readonly { readonly post: PostRef; readonly markdown: string }[],
+): Promise<void> {
+  return ready(view, pull, posts);
 }
 
 /**
@@ -287,7 +308,12 @@ export function takeBack(view: string, id: string): boolean {
 
 /** Whether a comment sent into view `view`'s pending review waits for a file in it to upload. */
 export function reviewUploading(view: string): boolean {
-  return reviewAwaitsFile(view);
+  return reviewWaits(outbox.get(view));
+}
+
+/** {@link reviewUploading}, again as it changes. */
+export function useReviewUploading(view: string): boolean {
+  return useTabState(outbox, view, reviewWaits);
 }
 
 /** Opens a box with your comment's text, in its card, to edit it, as `i` does. */
@@ -352,12 +378,11 @@ export function settleSent(view: string, keys: ReadonlySet<string>): void {
 }
 
 /**
- * Has `read` say what view `view`'s timeline on screen holds of the reader's comments with the
- * text `text`, as one is sent from the box at its end, which tells GitHub's copy of it: nothing
- * while it has none.
+ * Has `read` say what each view's timeline on screen holds as the reader sends a comment from the box
+ * at its end, or edits one there, which tells what GitHub shows of that from what it did before.
  */
-export function readSentBefore(read: (view: string, text: string) => SentBefore | undefined): void {
-  readBeforeWith(read);
+export function readTimelineOnScreen(read: OnScreen): void {
+  readOnScreenWith(read);
 }
 
 /**

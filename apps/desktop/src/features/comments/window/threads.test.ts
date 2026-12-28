@@ -16,6 +16,7 @@ import {
   liftComments,
   listed,
   onReview,
+  pendingOf,
   takeReview,
   takeThreads,
   threadOfReview,
@@ -467,4 +468,18 @@ describe('the thread a review’s first comment is in', () => {
     expect(threadOfReview(threads, 'PRR_gone')).toBeUndefined();
     expect(threadOfReview([], 'PRR_1')).toBeUndefined();
   });
+});
+
+it('the comments of your pending review are the ones only you see yet, replies among them', () => {
+  const mine = (body: string): ThreadCommentRow => ({
+    ...comment(body),
+    author: 'Rozed-Bot',
+    state: 'PENDING',
+  });
+  const threads = [
+    { ...thread('T1', 'a'), comments: [comment('a'), mine('b')] },
+    { ...thread('T2', 'c'), comments: [mine('c'), { ...mine('d'), author: 'jun-park' }] },
+    { ...thread('T3', 'e'), comments: [{ ...mine('e'), author: null }] },
+  ];
+  expect(pendingOf(threads, 'rozed-bot')).toEqual(['C_b', 'C_c']);
 });

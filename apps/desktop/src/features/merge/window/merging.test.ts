@@ -232,6 +232,29 @@ test('one that needs the reader is said once a tab is on screen, away from its o
   expect(notices()).toEqual([]);
 });
 
+test('one GitHub gives no answer about says so once, and how it ended once GitHub does', () => {
+  shown(RECENT);
+  const key = '00000000-0000-4000-8000-000000000017';
+  const silent = { kind: 'pending', trouble: 'offline' } as const;
+  // One confirmed since is still merging, as its tab's header says.
+  heardJob(job(key, 'merge', silent));
+  expect(notices()).toEqual([]);
+  heardJob(earlier(key, { kind: 'pending', trouble: null }));
+  expect(notices()).toEqual([]);
+  for (let ask = 0; ask < 2; ask++) heardJob(earlier(key, silent));
+  expect(notices()).toMatchObject([
+    {
+      title: 'Merge not confirmed',
+      body: 'GitHub didn’t respond.',
+      tone: 'warning',
+      action: { label: 'Open #225' },
+    },
+  ]);
+  notices()[0]?.action?.onClick();
+  heardJob(earlier(key, { kind: 'merged' }));
+  expect(notices()).toMatchObject([{ title: 'Merged #225', done: true }]);
+});
+
 test('a chain’s merge that left a layer says so, and that it moved once asked', async () => {
   shown(RECENT);
   const key = '00000000-0000-4000-8000-000000000014';
@@ -305,6 +328,17 @@ test('one whose tab is on screen without its header, as on a run of layers, says
   );
   expect(notices()).toMatchObject([
     { title: 'Merge not confirmed', action: { label: 'Open #225' } },
+  ]);
+});
+
+test('an approval that can only go from GitHub has a button that opens it there on its toast', () => {
+  shown(RECENT);
+  const text = 'Couldn’t read every comment in your pending review.';
+  const refusal = { kind: 'pendingUnread', text, rules: [], until: null, newer: null };
+  const key = '00000000-0000-4000-8000-000000000021';
+  heardJob({ ...job(key, 'merge', { kind: 'refused', refusal }), approval: 'failed' });
+  expect(notices()).toMatchObject([
+    { title: 'Couldn’t approve #225', body: text, action: { label: 'Submit it on GitHub' } },
   ]);
 });
 

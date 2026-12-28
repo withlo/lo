@@ -31,15 +31,14 @@ export function sentKey(sent: OnPull): string {
 /**
  * Whether `timeline` shows `login`'s comment `sent`: GitHub's copy, as GitHub's answer named it;
  * before that, one more of theirs with its text than the timeline on screen held as it was sent;
- * or, with nothing from then, once its answer was lost, one of theirs with its text made since it
- * was sent, by GitHub's clock, as main says.
+ * or, with nothing from then, one of theirs with its text made since it was sent, by GitHub's clock,
+ * once main says when that was.
  */
 function showsComment(timeline: Timeline, sent: OnPull, login: string): boolean {
   const { copy, before, sentAt } = sent;
   if (copy !== undefined) return pullComment(timeline, copy) !== undefined;
   if (before === undefined) {
-    // Its answer still to come names its copy.
-    if (sent.state === 'sending' || sentAt === undefined) return false;
+    if (sentAt === undefined) return false;
     return madeSince(timeline, sent.text, login, sentAt, CLOCK_SLACK);
   }
   return shows(timeline, {
@@ -52,17 +51,18 @@ function showsComment(timeline: Timeline, sent: OnPull, login: string): boolean 
 }
 
 /**
- * Whether `timeline` shows the edit `sent`, which GitHub took: its comment has its text, or was
- * edited when GitHub answered it or after, as elsewhere since, by GitHub's clock (or, its answer
- * lost, since it was sent), or is gone.
+ * Whether `timeline` shows the edit `sent`, which GitHub took: its comment has its text, or is gone,
+ * or has a text it didn't have before from when GitHub answered the edit or after, as edited
+ * elsewhere since, by GitHub's clock (or, its answer lost, from after it was sent).
  */
 function showsEdit(timeline: Timeline, sent: OnPull): boolean {
-  const { comment } = sent;
+  const { comment, over } = sent;
   if (comment === undefined) return true;
   const shown = pullComment(timeline, comment);
   if (shown === undefined) return true;
   const edited = { kind: 'edited', comment, text: sent.text } as const;
   if (shows(timeline, { write: edited, until: Number.POSITIVE_INFINITY, had: 0 })) return true;
+  if (over.some((text) => plain(text) === plain(shown.body))) return false;
   const since = sent.editedAt ?? sent.sentAt;
   if (since === undefined || shown.lastEditedAt === undefined) return false;
   return Date.parse(shown.lastEditedAt) >= since - CLOCK_SLACK;
@@ -102,9 +102,14 @@ export function sentRows(
   const edits = new Map<string, { text: string; going: CommentGoing | undefined }>();
   const shown = new Set<string>();
   const landed = new Map<string, string>();
-  for (const each of sent) {
+  for (const [at, each] of sent.entries()) {
     if (each.comment !== undefined) {
-      if (timeline && each.state === 'sent' && showsEdit(timeline, each)) shown.add(each.key);
+      // A later edit of it that GitHub took took its place.
+      const past = sent.some(
+        ({ comment, state }, i) => i > at && comment === each.comment && state === 'sent',
+      );
+      const taken = timeline && each.state === 'sent' && showsEdit(timeline, each);
+      if (past || taken) shown.add(each.key);
       else edits.set(each.comment, { text: each.text, going: goingOf(each) });
       continue;
     }

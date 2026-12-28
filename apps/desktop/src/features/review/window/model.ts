@@ -11,6 +11,7 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  APPROVED,
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
@@ -19,6 +20,7 @@ import {
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
+  UPLOADING,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
@@ -323,6 +325,8 @@ export function reasonOf(
       return 'Write a summary or a comment first';
     case 'ownPullRequest':
       return OWN;
+    case 'approved':
+      return APPROVED;
     case 'paused':
       return refusal.until > now ? pausedReason(refusal.until) : undefined;
     case 'signIn':
@@ -335,6 +339,8 @@ export function reasonOf(
       return CANT_READ;
     case 'summaryUnseen':
       return SUMMARY_UNSEEN;
+    case 'uploading':
+      return UPLOADING;
     case 'quit':
       return QUIT;
     case 'late':

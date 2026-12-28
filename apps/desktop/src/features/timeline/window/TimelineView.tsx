@@ -24,6 +24,7 @@ import {
   TimelineDescription,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -36,6 +37,7 @@ import {
   type ProblemAction,
   type TimelineCommit,
   type TimelineHidden,
+  type TimelineLinks,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
 import {
@@ -69,6 +71,7 @@ import {
   useEditsOnPull,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
+import { followLink } from '../../open/window/shared.ts';
 import {
   besideNow,
   focusNowhereFor,
@@ -110,7 +113,16 @@ import {
   type ReadingPlace,
   seenIn,
 } from './place.ts';
-import { rowNamed, type ForcePush, type Part, type Person, type Row } from './rows.ts';
+import {
+  commitPage,
+  GHOST,
+  isBot,
+  rowNamed,
+  type ForcePush,
+  type Part,
+  type Person,
+  type Row,
+} from './rows.ts';
 import { sentRows } from './sent.ts';
 import {
   comparisons,
@@ -120,6 +132,7 @@ import {
   lookAgain,
   newsIn,
   NO_ROWS,
+  places,
   rowsIn,
   shownHidden,
   shownTimelines,
@@ -286,8 +299,8 @@ function SignIn() {
 
 function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
-    if (shown) showTimeline(tab.id);
-  }, [tab.id, shown]);
+    if (shown) showTimeline(tab);
+  }, [tab, shown]);
   const view = useTabState(shownTimelines, tab.id);
   // What its rows are made from beside it (`rowsIn`).
   useTabState(sidebars, tab.id);
@@ -389,7 +402,8 @@ function useSent(
         ? left
         : left.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
-            return edited === undefined ? row : { ...row, body: edited.text, going: edited.going };
+            if (edited === undefined) return row;
+            return { ...row, body: edited.text, going: edited.going, ahead: true };
           });
     return { rows: [...rows, ...added.rows], landed: added.landed };
   }, [made, added, deleted]);
@@ -511,9 +525,7 @@ function useHolding(
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    if (kept && root.current) {
-      keepPlace(root.current, { ...kept, key: rowNamed(rows, kept.key)?.key ?? kept.key });
-    }
+    if (kept && root.current) keepPlace(root.current, kept, rows);
     if (shown) lookAgain(tab);
   }, [tab, shown, rows, root]);
   useLayoutEffect(findSpot, [findSpot, rows]);
@@ -524,11 +536,12 @@ function useHolding(
 const FOCUS = ['focusin', 'focusout'] as const;
 
 /**
- * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
- * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
- * never back to the first row. A comment just sent from the box at the end takes the keyboard as
- * it comes, while focus is in the timeline, `root`, as in that box: `Esc` there goes to it. GitHub's
- * copy of it, which takes its row's place (`landed`), takes the keyboard from it.
+ * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or on the one that stands for it
+ * with others since, or, once that's gone, as after your `dd` or a delete that came while you
+ * looked, moves to its neighbour, with nothing scrolled: never back to the first row. A comment just
+ * sent from the box at the end takes the keyboard as it comes, while focus is in the timeline,
+ * `root`, as in that box: `Esc` there goes to it. GitHub's copy of it, which takes its row's place
+ * (`landed`), takes the keyboard from it.
  */
 function useKeptRow(
   tab: string,
@@ -549,8 +562,42 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
+    const joined = rowNamed(rows, key);
+    if (joined) {
+      focusedRows.set(tab, joined.key);
+      return;
+    }
+    // Not drawn before either, as the row it was on before a restart while its rows are read.
+    if (!was.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
   }, [tab, rows, landed, root]);
+}
+
+/**
+ * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its `rows` are
+ * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
+ * from then on: as they stop scrolling, and as it goes from the screen.
+ */
+function useLastPlace(
+  tab: string,
+  root: RefObject<HTMLDivElement | null>,
+  rows: readonly Row[],
+  there: boolean,
+  ahead: boolean,
+): void {
+  useLayoutEffect(() => {
+    const own = root.current;
+    if (!there || !own) return undefined;
+    const last = places.get(tab);
+    if (last && !ahead) keepPlace(own, last, rows);
+    const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
+    own.addEventListener('scrollend', keep);
+    return () => {
+      own.removeEventListener('scrollend', keep);
+      keep();
+    };
+    // Only as they come: `rows` are those, and `ahead` says how the box was then.
+  }, [tab, root, there]);
 }
 
 /** The command that shows what's new and goes to it. */
@@ -624,15 +671,21 @@ function Rows({
   const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
-  const findSpot = useHolding(tab.id, shown, root, rows, end);
-  useKeptRow(tab.id, rows, landed, root);
-  useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
+  // Before what's on screen is looked at, for what the reader has seen of what's new.
+  useLastPlace(tab.id, root, rows, !waiting, ahead);
+  const findSpot = useHolding(tab.id, shown, root, rows, end);
+  useKeptRow(tab.id, rows, landed, root);
+  useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
+  const links = useMemo<TimelineLinks>(
+    () => ({ commit: (oid) => commitPage(`${owner}/${repo}`, oid), follow: followLink }),
+    [owner, repo],
+  );
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
   const latest = useRef<DrawnTimeline>(drawn);
   latest.current = drawn;
@@ -697,6 +750,7 @@ function Rows({
         listRef={list}
         tabIndex={0}
         focused={focused}
+        links={links}
         aria-label="Timeline"
         aria-busy={waiting || undefined}
         lead={lead}
@@ -748,7 +802,11 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
           case 'text':
             return <span key={at}>{part.text}</span>;
           case 'name':
-            return <TimelineName key={at}>{withoutBidi(part.name)}</TimelineName>;
+            return (
+              <TimelineName key={at} bot={part.bot}>
+                {withoutBidi(part.name)}
+              </TimelineName>
+            );
           case 'label':
             return (
               // With room between two lines of them, where a row that adds many wraps.
@@ -761,6 +819,15 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
               <span key={at} className="text-fg code-small">
                 {withoutBidi(part.text)}
               </span>
+            );
+          case 'link':
+            return (
+              <TimelineLink key={at} address={part.url}>
+                <span className="code-small">{withoutBidi(part.code)}</span>
+                {part.title !== undefined && (
+                  <span className="text-fg"> {withoutBidi(part.title)}</span>
+                )}
+              </TimelineLink>
             );
           case 'quote':
             return (
@@ -777,9 +844,23 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
   );
 }
 
-/** Where to load `person`'s avatar from, drawn at `size`: nothing keeps their initials. */
-function imageOf(person: Person | undefined, size: AvatarSize): string | undefined {
-  return person && avatarImage(person, size);
+/** Who wrote a post, as its card says them, with their avatar drawn at `size`. */
+function authorOf(author: Person = GHOST, size: AvatarSize = 'xl') {
+  return {
+    author: withoutBidi(author.login),
+    bot: isBot(author),
+    image: avatarImage(author, size),
+  };
+}
+
+/** Who did something, as a push's line says them. */
+function actorOf(actor: Person) {
+  return { actor: withoutBidi(actor.login), bot: isBot(actor) };
+}
+
+/** When a post was written, and last edited, as its card says it. */
+function writtenAt({ at, edited }: { at: string; edited: string | undefined }, now: number) {
+  return { when: when(at, now), at, edited };
 }
 
 /** A revision's number as a tag shows it. */
@@ -800,6 +881,7 @@ function forcedOf(
 ) {
   return {
     when: when(at, now),
+    at,
     before,
     after,
     revision: revisionOf(revision),
@@ -873,9 +955,8 @@ function RowOf({
       return (
         <TimelineDescription
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          {...authorOf(row.author)}
+          {...writtenAt(row, now)}
           draft={row.draft}
           body={
             row.body.trim() === '' ? undefined : (
@@ -885,7 +966,7 @@ function RowOf({
           labels={row.labels.map(labelOf)}
           reviewers={row.reviewers.map(({ person, state }) => ({
             login: withoutBidi(person.login),
-            image: imageOf(person, 'sm'),
+            image: avatarImage(person, 'sm'),
             state,
           }))}
           menu
@@ -916,9 +997,8 @@ function RowOf({
       return (
         <TimelineComment
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          {...authorOf(row.author)}
+          {...writtenAt(row, now)}
           byAuthor={row.byAuthor}
           hidden={hidden()}
           mine={yours?.mine}
@@ -932,6 +1012,7 @@ function RowOf({
                 view={tab}
                 post={{ kind: 'post', id: row.id }}
                 markdown={row.body}
+                ahead={row.ahead}
                 pull={pull}
               />
             </>
@@ -943,9 +1024,8 @@ function RowOf({
       return (
         <TimelineReview
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'sm')}
-          when={when(row.at, now)}
+          {...authorOf(row.author, 'sm')}
+          {...writtenAt(row, now)}
           verdict={row.verdict}
           dismissed={row.dismissed}
           revision={revisionOf(row.revision)}
@@ -969,8 +1049,9 @@ function RowOf({
       return (
         <TimelinePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
+          {...actorOf(row.actor)}
           when={when(row.at, now)}
+          at={row.at}
           revision={revisionOf(row.revision)}
           commits={commitsOf(row.commits)}
           menu
@@ -989,7 +1070,7 @@ function RowOf({
       return (
         <TimelineForcePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
+          {...actorOf(row.actor)}
           branch={row.branch}
           {...forcedOf(tab, row, now)}
           commits={commitsOf(row.commits)}
@@ -1012,6 +1093,7 @@ function RowOf({
           glyph={row.glyph}
           tone={row.tone}
           when={when(row.at, now)}
+          at={row.at}
           menu
         >
           <Sentence parts={row.parts} />
@@ -1024,9 +1106,9 @@ function RowOf({
         <TimelineComment
           {...attributes}
           data-sent=""
-          author={withoutBidi(row.author.login)}
-          image={imageOf(row.author, 'xl')}
+          {...authorOf(row.author)}
           when={when(row.at ?? new Date(now).toISOString(), now)}
+          at={row.at ?? ''}
           mine
           byAuthor={row.byAuthor}
           going={row.going}

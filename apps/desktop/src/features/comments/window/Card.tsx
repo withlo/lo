@@ -44,7 +44,7 @@ import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
 import { refOf } from './marks.ts';
-import { type Going, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
+import { type Going, isAhead, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
 import { held } from './threads.ts';
 
@@ -133,6 +133,7 @@ export function Card({
       post={{ kind: 'post', id: comment.id }}
       was={comment.sent === undefined ? undefined : sentId(comment.sent)}
       markdown={comment.body}
+      ahead={isAhead(going, comment.id)}
       pull={pull}
       replaced={replaced}
     />
@@ -384,11 +385,13 @@ export function ThreadCard({
     going: goingAs(comment, going),
     // GitHub shows a deleted account as "ghost".
     author: comment.author ?? 'ghost',
+    bot: comment.authorType === 'Bot',
     image:
       comment.author === null
         ? undefined
         : avatarImage({ login: comment.author, type: comment.authorType ?? '' }, 'sm'),
     when: ago(Date.parse(comment.createdAt), now),
+    at: comment.createdAt,
     byAuthor: same(comment.author, author),
     pending: comment.state === 'PENDING',
     mine: actions !== undefined && login !== undefined && same(comment.author, login),

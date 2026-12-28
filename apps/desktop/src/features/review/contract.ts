@@ -46,7 +46,9 @@ const heldReview = z.strictObject({
  * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
+ * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
+ * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
  *   couldn't tell (`unknown`), which only a look that finds it wasn't submitted moves on from;
@@ -69,7 +71,9 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('summaryUnseen') }),
+  z.strictObject({ kind: z.literal('uploading') }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
+  z.strictObject({ kind: z.literal('approved') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
   z.strictObject({
     kind: z.literal('busy'),
@@ -128,6 +132,12 @@ export const SIGN_IN = 'Sign in to submit a review';
 /** Why a run of a stack's layers can't take a review: each layer takes its own. */
 export const IN_A_LAYER = 'Show a single layer to submit a review';
 
+/** Why your review can't go yet: a file in what goes with it is on its way in. */
+export const UPLOADING = 'A file is still uploading';
+
+/** Why another approval doesn't go, right after one of the same revision. */
+export const APPROVED = 'You already approved this revision';
+
 /** Why a review pressed before Lo last quit didn't go. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
@@ -135,10 +145,10 @@ export const QUIT = 'It wasn’t sent before Lo quit';
 export const LATE = 'It took too long to send';
 
 /**
- * How long after GitHub took a verdict what it says of what the merge needs may still be from before
- * it, in milliseconds: from then on, what it says of your verdict is so.
+ * How long after GitHub took a review what it says may still be from before it, in milliseconds: a read
+ * sent sooner that doesn't show the review, or what it changed, says nothing of whether GitHub has it.
  */
-export const CATCHES_UP = 15_000;
+export const CATCHES_UP = 30_000;
 
 /** Why a review waits for another press: Lo keeps a summary the dialog hadn't got yet. */
 export const SUMMARY_UNSEEN = 'You have a draft summary you haven’t seen';
@@ -172,9 +182,9 @@ export interface KeptReview {
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
- * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for
- * or can't be told of (`busy`). Main answers any other submit only once it has said there that the
- * review was on its way (`sending`), then how it stands.
+ * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`, `uploading`), or while one is
+ * sent, looked for or can't be told of (`busy`). Main answers any other submit only once it has said
+ * there that the review was on its way (`sending`), then how it stands.
  */
 export function refusedAtOnce(refusal: SubmitRefusal): boolean {
   switch (refusal.kind) {
@@ -182,6 +192,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'run':
     case 'busy':
     case 'summaryUnseen':
+    case 'uploading':
       return true;
     case 'otherRevision':
     case 'nothingToSubmit':
@@ -189,6 +200,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'pendingUnseen':
     case 'pendingUnread':
     case 'ownPullRequest':
+    case 'approved':
     case 'paused':
     case 'quit':
     case 'late':

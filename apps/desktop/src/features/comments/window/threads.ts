@@ -3,6 +3,7 @@
 // that they don't show yet (`./asked.ts`), kept until the view's tab closes; and what places them in
 // the view's diff and counts them for its tree, as the diff and the tree ask.
 
+import { sameLogin } from '@lo/github';
 import type { ThreadView } from '@lo/ui/code';
 
 import { tabState } from '../../tab/window/shared.ts';
@@ -101,6 +102,16 @@ export function threadOfReview(threads: readonly ThreadRow[], review: string): s
     }
   }
   return first?.thread;
+}
+
+/** The node IDs of the comments of `login`'s pending review among `threads`. */
+export function pendingOf(threads: readonly ThreadRow[], login: string): string[] {
+  return threads
+    .flatMap(({ comments }) => comments)
+    .filter(
+      ({ state, author }) => state === 'PENDING' && author !== null && sameLogin(author, login),
+    )
+    .map(({ id }) => id);
 }
 
 /** What the reader did in a view that main's threads may not have yet. */

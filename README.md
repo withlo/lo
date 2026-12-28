@@ -71,7 +71,7 @@ Lo keeps to these rules. [`docs/design.md`](docs/design.md) has the detail.
   marked a file viewed, even across a rebase.
 - **Code.** Syntax-based navigation everywhere, plus types, hovers and exact references from
   language servers on repositories you trust.
-- **Merging.** Approve and ship on one key, a clear "why can't this merge" panel, and full merge
+- **Merging.** Approve and merge on one key, a clear "why can't this merge" panel, and full merge
   queue support.
 - **Keys.** Vim-style keys in the code, a command palette, `?` for every key, and a keymap file to
   change them.

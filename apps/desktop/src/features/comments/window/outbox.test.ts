@@ -17,11 +17,13 @@ import {
   type Going,
   holdReview,
   holdThreads,
+  isAhead,
   isGoing,
   isReviewNamed,
   isSaving,
   note,
   outbox,
+  reviewWaits,
   reviewWith,
   sentId,
   threadNamed,
@@ -63,7 +65,7 @@ function edit(box: string, comment: string, text: string, over: Partial<Going> =
   return going(box, {
     place: { kind: 'edit', thread: 'T1', comment },
     text,
-    over: 'Mine',
+    over: ['Mine'],
     ...over,
   });
 }
@@ -229,6 +231,8 @@ describe('a pending review with what’s on its way', () => {
 
   it('counts one that waits for its file in each review main sends, as none can have it', () => {
     const sent = [going('one', { pending: true, state: 'uploading' })];
+    expect(reviewWaits(sent)).toBe(true);
+    expect(reviewWaits([going('one', { state: 'uploading' })])).toBe(false);
     const missing = read([pendingThread('T1', ['C1'])], 1);
     expect(reviewWith(pending(2), sent, missing).review).toMatchObject({ comments: 3 });
     const behind = read([pendingThread('T1', ['C1'])]);
@@ -340,6 +344,47 @@ describe('what’s kept of a comment on its way', () => {
       holdThreads(view, newer);
       expect(kept()).toEqual([]);
     }
+  });
+
+  it('is an edit GitHub hasn’t shown yet until its threads do, taken or not', () => {
+    const ahead = () => isAhead(outbox.get(view), 'C1');
+    expect(ahead()).toBe(false);
+    note(view, edit('box', 'C1', 'Edited', { state: 'uploading' }));
+    expect(ahead()).toBe(true);
+    note(view, edit('box', 'C1', 'Edited', { state: 'sent' }));
+    expect(ahead()).toBe(true);
+    expect(isAhead(outbox.get(view), 'C2')).toBe(false);
+    holdThreads(view, saying('Edited'));
+    expect(ahead()).toBe(false);
+  });
+
+  it('is a second edit through what GitHub had before either, whichever it shows meanwhile', () => {
+    note(view, edit('one', 'C1', 'First', { state: 'sent' }));
+    const second = { over: ['Mine', 'First'] };
+    note(view, edit('two', 'C1', 'Second', second));
+    expect(threadsWith(saying('Mine'), outbox.get(view))).toEqual(saying('Second'));
+    // Taken, it's the only one: neither the text before the first nor the first is newer than it.
+    note(view, edit('two', 'C1', 'Second', { ...second, state: 'sent' }));
+    expect(kept()).toEqual(['two sent']);
+    for (const older of ['Mine', 'First']) {
+      holdThreads(view, saying(older));
+      expect(threadsWith(saying(older), outbox.get(view))).toEqual(saying('Second'));
+    }
+    holdThreads(view, saying('Second'));
+    expect(kept()).toEqual([]);
+  });
+
+  it('is an edit back to what it said through GitHub’s copy of that until GitHub took it', () => {
+    note(view, edit('one', 'C1', 'First', { state: 'sent' }));
+    const back = { over: ['Mine', 'First'] };
+    note(view, edit('two', 'C1', 'Mine', back));
+    // Read before the first was saved: it says nothing of this one.
+    holdThreads(view, saying('Mine'));
+    expect(kept()).toEqual(['one sent', 'two sending']);
+    note(view, edit('two', 'C1', 'Mine', { ...back, state: 'sent' }));
+    holdThreads(view, saying('Mine'));
+    // And the first doesn't come back.
+    expect(kept()).toEqual([]);
   });
 
   it('is done where it posted at once, the review it was to join submitted meanwhile', () => {

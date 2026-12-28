@@ -7,12 +7,13 @@
 // the queue. `a` turns auto-merge off at once for a pull request waiting to join, its row's button
 // at work meanwhile; for one that left the queue, it opens its tab, and asks there, through the
 // merge panel's own confirmation. What didn't go once the dialog was closed, and auto-merge that
-// didn't go off, shows under its row, with what can be done about it.
+// didn't go off, shows under its row, with what can be done about it. What didn't go as Lo last quit,
+// a toast says as it starts again.
 
 import { runControl, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
-import { announce } from '../../../window/commands/notices.tsx';
+import { announce, notify, withdraw } from '../../../window/commands/notices.tsx';
 import { explain } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import { askAutoMerge } from '../../merge/window/shared.ts';
@@ -26,9 +27,10 @@ import type {
   ActWhy,
   QueueRead,
   QueueState,
+  Unsaid,
 } from '../contract.ts';
 import { drawnQueue, numberOf, queueOnScreen, rowsIn } from './actions.ts';
-import { main } from './main.ts';
+import { main, tabs } from './main.ts';
 import { entryKey, type Row } from './rows.ts';
 import { queueOf, queuesStore } from './store.ts';
 
@@ -987,6 +989,12 @@ function turnOff(id: string, number: number, tab: QueueTab): void {
     });
 }
 
+/** What failed, for auto-merge that didn't go off. */
+const STILL_ON = 'Couldn’t turn off auto-merge';
+
+/** What isn't known, for auto-merge turned off with its answer lost. */
+const MAYBE_ON = 'Auto-merge not confirmed';
+
 /** How turning off auto-merge for pull request `number` in merge queue tab `id` went, `acted`. */
 function autoMergeAnswered(id: string, number: number, acted: Acted): void {
   switch (acted.kind) {
@@ -996,12 +1004,11 @@ function autoMergeAnswered(id: string, number: number, acted: Acted): void {
     case 'refused':
     case 'partly': {
       if (acted.next === 'gone' && acted.why === '') return;
-      const title = 'Couldn’t turn off auto-merge';
-      setProblem({ ...acted, title, id, number, asked: 'autoMergeOff' });
+      setProblem({ ...acted, title: STILL_ON, id, number, asked: 'autoMergeOff' });
       return;
     }
     case 'unknown': {
-      const title = 'Auto-merge not confirmed';
+      const title = MAYBE_ON;
       setProblem({ ...acted, title, id, number, asked: 'autoMergeOff', unknown: true });
       return;
     }
@@ -1012,6 +1019,39 @@ function autoMergeAnswered(id: string, number: number, acted: Acted): void {
     default:
       acted satisfies never;
   }
+}
+
+/** What went wrong with a change no window heard the end of, as its toast's title. */
+function unsaidTitle({ kind, number, unknown }: Unsaid): string {
+  if (kind === 'autoMergeOff') return unknown ? MAYBE_ON : STILL_ON;
+  return unknown ? unknownTitle(kind) : failedTitle(kind, number);
+}
+
+/** Says what was pressed that didn't go, or isn't known to have, and no window heard, as Lo last quit. */
+export function sayUnsaid(): void {
+  main()
+    .unsaid({})
+    .then((changes) => {
+      for (const change of changes) {
+        const { owner, repo, number, unknown, details } = change;
+        const title = unsaidTitle(change);
+        const why = reasonOf(change) ?? '';
+        const onClick = () => {
+          withdraw(title, why);
+          tabs()
+            .open({ kind: 'pull', owner, repo, number })
+            .catch((error: unknown) => console.error(`Lo couldn’t open #${number}:`, error));
+        };
+        notify(title, why, {
+          tone: unknown ? 'warning' : 'danger',
+          details,
+          action: { label: `Open #${number}`, onClick },
+        });
+      }
+    })
+    .catch((error: unknown) =>
+      console.error('Lo couldn’t ask how the queue’s changes went:', error),
+    );
 }
 
 /** Follows each merge queue's tab as main says it, for the dialog's question and the rows' problems. */

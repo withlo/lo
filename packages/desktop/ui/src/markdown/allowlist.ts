@@ -46,7 +46,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   sub: [],
   sup: [],
   kbd: [],
-  a: ['role', 'tabindex', 'aria-label'],
+  // The description is where it goes, which its words may not say.
+  a: ['role', 'tabindex', 'aria-label', 'aria-description'],
   // The size, in pixels, or the shape, of the box it holds.
   img: ['src', 'alt', 'width', 'height', 'loading', 'decoding', 'data-lo-width', 'data-lo-height'],
   // An image for each theme: the window's color scheme picks the source.

@@ -13,6 +13,7 @@ import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
+import type * as MergeShared from '../../merge/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
@@ -91,6 +92,14 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   reviewUploading: () => written.uploading,
 }));
 
+/** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
+const merges = vi.hoisted(() => ({ says: [] as unknown[] }));
+vi.mock('../../merge/window/shared.ts', async (original) => ({
+  ...(await original<typeof MergeShared>()),
+  saysApproval: (repo: string, number: number, head: string | undefined) =>
+    merges.says.includes(`${repo}#${number} at ${head ?? 'any'}`),
+}));
+
 const answers: Record<string, (input: unknown) => unknown> = {};
 const bridge = installBridge(answers);
 
@@ -157,6 +166,7 @@ beforeEach(() => {
   written.threads = [];
   tabs.open = [TAB];
   tabs.active = TAB;
+  merges.says = [];
   view.now = {};
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
@@ -609,6 +619,37 @@ test('a review found or submitted elsewhere says so in the header, and in a toas
   tabs.active = { ...TAB, id: 'v2', repo: 'other' };
   heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
   expect(toasts()).toContain('Approved #94');
+});
+
+test('an approval the merge status says has no toast of its own, and any other review has', () => {
+  tabs.active = undefined;
+  const approved = { ...standing(null), submitted: { event: 'APPROVE', on: HEAD } } as const;
+  merges.says = [`rozed-dev/e2e#94 at ${HEAD}`];
+  heard(approved);
+  heard({ ...approved, submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  expect(toasts()).toEqual(['Approved #94']);
+  // Once what followed it ended, a later review of that revision is said, whatever came of it.
+  merges.says = [];
+  heard({ ...approved, submitted: { event: 'REQUEST_CHANGES', on: HEAD } });
+  expect(toasts()).toContain('Requested changes on #94');
+});
+
+test('an approval a merge follows takes the place of a review that didn’t go, in the header', async () => {
+  const late = { kind: 'late' as const };
+  answers['review.submit'] = () => ({ kind: 'refused', refusal: late });
+  open('APPROVE');
+  submit();
+  await answered();
+  heard(standing('sending'));
+  heard(standing(null));
+  expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal: late });
+  const review = { event: 'APPROVE' as const, on: HEAD };
+  heard({ ...standing('sending'), review });
+  expect(sents.get('v0')).toEqual({ ...review, stage: 'going', followed: true });
+  // Refused, the merge status says so, and why.
+  heard(standing(null));
+  expect(sents.get('v0')).toBeUndefined();
+  expect(toasts()).toEqual([]);
 });
 
 test('a review sent right after a comment waits for it, and its tab’s closing for the review', async () => {

@@ -10,14 +10,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
+import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { takeTimeline } from './store.ts';
+import { focusedRows, places, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -58,21 +60,67 @@ const said = vi.hoisted(() => ({ pull: undefined as unknown, tab: undefined as u
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  namedIn: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
   useLogin: () => 'rozed-bot',
   runOf: () => undefined,
 }));
 
+/** What the comments feature says is on its way, where a test says it, and not the feature. */
+const going = vi.hoisted(() => ({
+  sent: undefined as readonly CommentsShared.OnPull[] | undefined,
+}));
+vi.mock('../../comments/window/shared.ts', async (original) => {
+  const real = await original<typeof CommentsShared>();
+  return {
+    ...real,
+    // Its first rows wait for their posts to be ready to draw, which `store.test.ts` tests: here
+    // they are.
+    readyPosts: () => Promise.resolve(),
+    useSentOnPull(view: string) {
+      const sent = real.useSentOnPull(view);
+      return going.sent ?? sent;
+    },
+  };
+});
+
+/**
+ * The text GitHub has of the reader's comment, what it had each time renderings were asked for, and
+ * what answers their edit.
+ */
+const github = {
+  text: '',
+  asked: [] as string[],
+  save: undefined as ((outcome: unknown) => void) | undefined,
+};
+
+/** What main was asked to open. */
+const opened: unknown[] = [];
+
 installBridge({
   'app.info': () => ({ nonce: 'n0' }),
   'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
   'comments.draft': () => undefined,
   'comments.send': () => new Promise(() => {}),
-  'comments.body': () => new Promise(() => {}),
+  'comments.bodies': () => {
+    const { text, asked } = github;
+    asked.push(text);
+    return { description: null, posts: [{ id: 'IC_9', html: `<p>${text}</p>` }], gone: [] };
+  },
+  'comments.kept': () => ({ description: null, posts: [] }),
+  'comments.editing': () => ({ kind: 'done' }),
+  'comments.edit': () =>
+    new Promise((resolve) => {
+      github.save = resolve;
+    }),
   'revisions.list': () => undefined,
   // GitHub hasn't answered.
   'timeline.show': () => new Promise(() => {}),
+  'open.open': (asked) => {
+    opened.push(asked);
+    return { kind: 'browser' };
+  },
 });
 
 function pull(): PullView {
@@ -110,6 +158,16 @@ function comment(id: string): Item {
       viewerCanDelete: false,
     },
   };
+}
+
+/** The timeline, read, with one comment, IC_9, the reader's, which says `body`. */
+function readMine(body: string): TimelineView {
+  const author = { login: 'rozed-bot', type: 'User' };
+  const url = 'https://github.com/rozed-dev/e2e/pull/94#IC_9';
+  const can = { viewerCanUpdate: true, viewerCanDelete: true };
+  const times = { createdAt: AT, lastEditedAt: undefined };
+  const mine = { id: 'IC_9', author, body, url, hidden: undefined, ...times, ...can };
+  return readWith([{ cursor: 'IC_9', item: { kind: 'comment', comment: mine } }]);
 }
 
 /** An event of one line. */
@@ -232,6 +290,8 @@ beforeEach(() => {
   nextView();
   editors.drawn.length = 0;
   editors.on.length = 0;
+  going.sent = undefined;
+  github.asked.length = 0;
 });
 
 afterEach(() => unmount());
@@ -259,6 +319,51 @@ test('`c` before the timeline is read opens its box at once, and its rows come a
   expect(editors.drawn).toHaveLength(1);
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe('Ship it');
+});
+
+test('it opens where the reader last was in it once its rows are there, and keeps where they rest', async () => {
+  layOut();
+  const rows = read('IC_1', 'IC_2', 'IC_3', 'IC_4');
+  const host = await drawTimeline();
+  act(() => takeTimeline(rows));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const keys = [...host.querySelectorAll<HTMLElement>('li[data-key]')].map(
+    (row) => row.dataset['key'] ?? '',
+  );
+  expect(pane.scrollTop).toBe(0);
+  expect(places.get(VIEW)).toBeUndefined();
+  pane.dispatchEvent(new Event('scrollend'));
+  expect(places.get(VIEW)).toEqual({ key: keys[0], offset: 0 });
+  unmount();
+
+  nextView();
+  const last = { key: keys[2]!, offset: 20 };
+  places.set(VIEW, last);
+  const back = await drawTimeline();
+  expect(places.get(VIEW)).toEqual(last);
+  act(() => takeTimeline({ ...rows, id: VIEW }));
+  await settle();
+  // The third row, 200 px down, goes 20 px under the top.
+  expect(back.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+});
+
+test('it opens on an event the reader was on, though that’s one with others by then, and the keyboard is on it', async () => {
+  layOut();
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  const pushed = ['c0', 'c1'].map((cursor) => ({
+    cursor,
+    item: { kind: 'forcePushed' as const, event, branch: 'head' as const },
+  }));
+  places.set(VIEW, { key: 'c1', offset: 20 });
+  focusedRows.set(VIEW, 'c1');
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([{ cursor: 'IC_1', item: comment('IC_1') }, ...pushed])));
+  await settle();
+  // The two are the third row, 200 px down, by the first's key.
+  expect(host.querySelectorAll('li[data-key]')).toHaveLength(3);
+  expect(host.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+  expect(focusedRows.get(VIEW)).toBe('c0');
 });
 
 test('a timeline that can’t be read leaves the box it was asked for with, under why', async () => {
@@ -309,6 +414,41 @@ test('force-pushes one after another are one event, which `za` expands and colla
     await expand.run(target);
   });
   expect(expand.labelled?.(target)).toBe('Expand event');
+});
+
+test('a mention and a commit are links, which main opens', async () => {
+  const host = await drawTimeline();
+  const event = { actor: { login: 'renovate', type: 'Bot' }, at: AT };
+  const url = 'https://github.com/rozed-dev/other/pull/7';
+  const source = { kind: 'pullRequest', repository: 'rozed-dev/other', number: 7 } as const;
+  act(() =>
+    takeTimeline(
+      readWith([
+        {
+          cursor: 'c0',
+          item: {
+            kind: 'crossReference',
+            event,
+            source: { ...source, title: 'Cache misses', url },
+            willClose: false,
+          },
+        },
+        { cursor: 'c1', item: { kind: 'merged', event, commit: HEAD, into: 'main' } },
+      ]),
+    ),
+  );
+  await settle();
+  const links = [...host.querySelectorAll<HTMLElement>('[role="option"] [role="link"]')];
+  expect(links.map((each) => each.textContent)).toEqual([
+    'rozed-dev/other#7 Cache misses',
+    HEAD.slice(0, 7),
+  ]);
+  expect(host.querySelector('[data-key="c1"]')?.textContent).toContain('renovate Bot merged');
+  for (const link of links) act(() => link.click());
+  expect(opened).toEqual([
+    { text: url },
+    { text: `https://github.com/rozed-dev/e2e/commit/${HEAD}` },
+  ]);
 });
 
 test('a force-push that joins the last event is new, and `j` there shows it', async () => {
@@ -392,6 +532,64 @@ test('a comment sent from the box is the last row from the press, where `Esc` th
   const list = host.querySelector('[role="listbox"]')!;
   expect(document.activeElement).toBe(list);
   expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
+});
+
+test('an edited comment says its new words from the press, and no rendering of them is asked for until GitHub has them', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  github.text = 'Old words.';
+  const host = await drawTimeline();
+  act(() => takeTimeline(readMine('Old words.')));
+  await settle();
+  const card = () => host.querySelector('[data-key="IC_9"]')?.textContent;
+  expect(card()).toContain('Old words.');
+  await act(() => vi.waitFor(() => expect(github.asked).toEqual(['Old words.'])));
+  await act(async () => {
+    await command('timeline.editComment').run({ kind: 'row', row: 'IC_9' });
+  });
+  const field = editors.drawn.at(-1)!;
+  field.value = 'New words.';
+  field.dispatchEvent(new Event('input'));
+  act(() => editors.on.at(-1)!.submit('main'));
+  await act(() => vi.waitFor(() => expect(github.save).toBeDefined()));
+  expect(card()).toContain('New words.');
+  github.text = 'New words.';
+  github.save?.({ kind: 'done', editedAt: Date.parse(AT) });
+  // As long as asking for its rendering takes: what Lo kept of it first, then GitHub's.
+  for (let turn = 0; turn < 3; turn += 1) await settle();
+  // GitHub took it, and the timeline hasn't been read since.
+  expect(card()).toContain('New words.');
+  expect(card()).not.toContain('Old words.');
+  expect(github.asked).toEqual(['Old words.']);
+});
+
+test('`i` on a comment whose file came in just now, so it went, says it’s being sent', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  going.sent = [
+    {
+      key: 'box-1',
+      comment: undefined,
+      text: 'Ship it.',
+      state: 'uploading',
+      wentAt: 0,
+      at: undefined,
+      send: 1,
+      sentAt: undefined,
+      before: undefined,
+      over: [],
+      copy: undefined,
+      editedAt: undefined,
+    },
+  ];
+  await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const target = { kind: 'row', row: 'sent:box-1' } as const;
+  // Its row still says it waits, and its box has nothing left to take back.
+  expect(command('timeline.editComment').enabled?.(target)).toBe(true);
+  await act(async () => {
+    await command('timeline.editComment').run(target);
+  });
+  expect(notice()?.title).toBe('Sending…');
 });
 
 test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {

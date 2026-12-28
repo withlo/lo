@@ -264,24 +264,36 @@ function isLeft(attaching: Attaching): boolean {
   return [...left.values()].includes(attaching);
 }
 
-/** Whether a file is still on its way into `box`. */
+/**
+ * The files still on their way into `box`'s text: not one whose placeholder the reader took out of
+ * it, which the text doesn't wait for.
+ */
+function comingInto(box: Attachable): Attachment[] {
+  const text = box.composer?.text ?? box.state.text;
+  const running = attachings.get(box)?.running ?? [];
+  return running.filter(({ token }) => text.includes(`lo-upload:${token}`));
+}
+
+/** Whether a file is still on its way into `box`'s text. */
 export function isUploading(box: Attachable): boolean {
-  return (attachings.get(box)?.running.length ?? 0) > 0;
+  return comingInto(box).length > 0;
 }
 
 /**
- * Settles once none of `box`'s files is on its way in, with whether each that was is in its text:
- * not where one was refused, failed or was given up, or another box has them now.
+ * Settles once each file on its way into `box`'s text is in it, with whether they all are: at once
+ * when one won't be, as it was refused, failed or was given up, or another box has them now, with
+ * the rest still on their way.
  */
 export function filesIn(box: Attachable): Promise<boolean> {
   const attaching = attachings.get(box);
-  const files = attaching?.running ?? [];
+  const files = comingInto(box);
   if (!attaching || files.length === 0) return Promise.resolve(true);
   return new Promise((resolve) => {
     const stop = attaching.subscribe(() => {
-      if (attaching.running.length > 0) return;
+      const all = files.every((file) => attaching.files.includes(file) && !file.unplaced);
+      if (all && files.some(({ stage }) => stage !== 'uploaded')) return;
       stop();
-      resolve(files.every((file) => file.stage === 'uploaded' && !file.unplaced));
+      resolve(all);
     });
   });
 }

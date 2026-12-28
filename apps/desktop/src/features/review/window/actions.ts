@@ -39,7 +39,7 @@ import {
   threadsOf,
   uploadsIn,
 } from '../../comments/window/shared.ts';
-import { shipShowing, yourVerdict } from '../../merge/window/shared.ts';
+import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
 import { showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
@@ -60,6 +60,7 @@ import {
   refusedAtOnce,
   SIGN_IN,
   SUBMIT_THERE,
+  UPLOADING,
   type KeptReview,
   type ReviewEventRow,
   type ShownComments,
@@ -105,9 +106,6 @@ import {
 
 /** What the dialog is titled: its command's name. */
 export const TITLE = 'Submit review';
-
-/** Why the dialog's main button is off while a file attached to the summary uploads. */
-export const UPLOADING = 'A file is still uploading';
 
 /** A pull request, as a tab names it. */
 type Named = NonNullable<ReturnType<typeof namedIn>>;
@@ -1035,8 +1033,9 @@ function landed(
           followed: sent?.followed,
         },
   );
-  // Approve and ship's dialog says what it approved, and nothing else says it again.
-  if (!onScreen(pull) && !shipShowing(view)) announce(toastOf(event, pull.number));
+  // What approves and merges says so once, with what came of the merge.
+  if (onScreen(pull) || saysApproval(pull.repo, pull.number, on ?? undefined)) return;
+  announce(toastOf(event, pull.number));
 }
 
 /**
@@ -1066,7 +1065,8 @@ export function heard(submission: Submission): void {
   const sent = sents.get(id);
   if (sent && state === 'notSubmitted') sents.set(id, { ...sent, stage: 'failed' });
   const as = loginOf(id);
-  if (as !== undefined && !onScreen(pull)) toldAway({ view: id, pull, as }, sent?.event, state);
+  if (as === undefined || onScreen(pull) || saysApproval(repo, number, sent?.on)) return;
+  toldAway({ view: id, pull, as }, sent?.event, state);
 }
 
 /**
