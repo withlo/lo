@@ -1714,18 +1714,22 @@ const REPLY: ReviewWrite = {
   },
 };
 
-/** GitHub's answer to a comment `PRRC_9` on a line, which starts a thread of its own. */
-function withThreadAnswered(like: Interaction): Interaction {
+/** The thread `id` GitHub's answer says a comment `comment` on a line started, whole. */
+function threadMade(id: string, comment: string): Json {
   const [thread] = pendingReviewThreads(1, 1).nodes;
   const [first] = thread?.comments.nodes ?? [];
-  const nodes = [{ ...first, id: 'PRRC_9', review: REVIEW }];
-  const now = { ...thread, id: 'PRRT_9', comments: { ...thread?.comments, nodes } };
+  const nodes = [{ ...first, id: comment, review: REVIEW }];
+  return unchecked<Json>({ ...thread, id, comments: { ...thread?.comments, nodes } });
+}
+
+/** GitHub's answer to a comment `PRRC_9` on a line, which starts a thread of its own. */
+function withThreadAnswered(like: Interaction): Interaction {
   const made = { id: 'PRRC_9', commit: { oid: HEAD }, pullRequestReview: { id: 'PRR_1' } };
   return mutation(like, 'AddPullRequestReviewThread', added(1), {
     data: {
       addPullRequestReviewThread: {
         thread: { id: 'PRRT_9', comments: { nodes: [made] } },
-        now: unchecked<Json>(now),
+        now: threadMade('PRRT_9', 'PRRC_9'),
       },
     },
   });
@@ -1738,7 +1742,10 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
   'what a write answers is in the reads with its answer, over one from before it, until the next: %s',
   async ([, write, answered]) => {
     const answers = [answered(at(recorded(), 1))];
-    const { t, runs } = await reviewing('write_answers_reads', answers, reviewThreads(1));
+    // The write's own check takes a while: until it's in, what's shown is what was answered.
+    const { t, runs } = await reviewing('write_answers_reads', answers, reviewThreads(1), {
+      delay: slowCheck,
+    });
     const comments = () =>
       t.poller
         .cachedRead(pr(1), REVIEW_THREADS)
@@ -1774,14 +1781,80 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
     reads[0]?.resolve(reviewThreads(1));
     await t.run();
     expect(comments()).toEqual(['PRRC_0', 'PRRC_9']);
-    // One made since the reply is believed: it was deleted on GitHub's page.
-    t.poller.readAfresh(pr(1), REVIEW_THREADS);
-    await t.run();
+    // What's read since the reply is believed: it was deleted on GitHub's page. Your pending review
+    // is read too, though the check has it as it was before the reply.
+    await t.runUntil(20);
     reads[1]?.resolve(reviewThreads(1));
     await t.run();
     expect(comments()).toEqual(['PRRC_0']);
+    expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
+      kind: 'read',
+      review: undefined,
+    });
+    expect([runs.threads, runs.pending]).toEqual([3, 2]);
   },
 );
+
+test('what a write answered is read again once, though the check after it says nothing changed', async () => {
+  const [thread] = reviewThreads(1).nodes;
+  const now = unchecked<Json>({ ...thread, isResolved: true });
+  const resolved = mutation(
+    at(recorded(), 1),
+    'ResolveReviewThread',
+    { threadId: 'PRRT_0' },
+    { data: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true }, now } } },
+  );
+  const { t, runs } = await reviewing('resolve_undone', [resolved], reviewThreads(1), {
+    delay: slowCheck,
+  });
+  const states = () =>
+    t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes.map(({ isResolved }) => isResolved);
+  await t.finish(t.poller.resolveThread(pr(1), 'PRRT_0', true));
+  expect(states()).toEqual([true]);
+  expect(runs.threads).toBe(1);
+  // Someone unresolved it on GitHub's page before the check, which has it as it was at first.
+  await t.runUntil(20);
+  expect(states()).toEqual([false]);
+  await t.runUntil(100);
+  expect([runs.threads, runs.pending]).toEqual([2, 1]);
+});
+
+test('a write github took answers as done though what hears of it throws', async () => {
+  const answers = [withReplyAnswered(at(recorded(), 1))];
+  const { t } = await reviewing('listener_throws', answers, reviewThreads(1));
+  const heard: string[] = [];
+  const throws = () => {
+    throw new Error('no such view');
+  };
+  t.poller.onEvent(throws);
+  t.poller.onChange(throws);
+  t.poller.onEvent((event) => heard.push(event.kind));
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY))).toMatchObject({ comment: 'PRRC_9' });
+  // Whoever is told after it hears all the same.
+  expect(heard).toContain('read');
+  expect(t.logs).toContain('following what changed: Error: no such view');
+});
+
+test.for<[string, number, string, boolean]>([
+  ['is gone with its last comment', 0, '', false],
+  ['stays with another comment', 1, '', true],
+  ['stays with its summary', 0, 'Nearly there.', true],
+])('your pending review %s, as a delete’s answer says', async ([, totalCount, body, stays]) => {
+  const now = { ...REVIEW, body, comments: { totalCount }, replies: { nodes: [] } };
+  const deleted = mutation(
+    at(recorded(), 1),
+    'DeletePullRequestReviewComment',
+    { id: 'PRRC_0' },
+    { data: { deletePullRequestReviewComment: { pullRequestReview: { id: 'PRR_1' }, now } } },
+  );
+  const threads = pendingReviewThreads(2, 2);
+  const { t } = await reviewing('delete_from_pending', [deleted], threads, { delay: slowCheck });
+  await t.finish(t.poller.deleteComment(pr(1), FIRST));
+  expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
+    kind: 'read',
+    review: stays ? { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount } } : undefined,
+  });
+});
 
 test('a write github took is taken when only what it left can’t be said', async () => {
   const answered = withReplyAnswered(at(recorded(), 1));
@@ -1890,6 +1963,7 @@ test('a thread github put on a newer head reads the threads and your pending rev
               nodes: [{ id, commit: { oid: pushed }, pullRequestReview: { id: 'PRR_1' } }],
             },
           },
+          now: threadMade(`PRRT_${line}`, id),
         },
       },
     });
@@ -1921,6 +1995,12 @@ test('a thread github put on a newer head reads the threads and your pending rev
   ];
   const { t, runs } = await reviewing('thread_on_newer_head', answers, reviewThreads(1));
   t.requests();
+  /** Every thread there was to show, whenever anything was said. */
+  const shown = new Set<string>();
+  t.poller.onEvent(() => {
+    const threads = t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes ?? [];
+    for (const { id } of threads) shown.add(id);
+  });
 
   // Taken back out and refused: the threads and your pending review are read again once the delete,
   // in the add's turn, is done.
@@ -1935,6 +2015,8 @@ test('a thread github put on a newer head reads the threads and your pending rev
   await t.runUntil(30);
   expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
+  // Neither showed where it wasn't meant to go, for a second or less.
+  expect([...shown]).toEqual(['PRRT_0']);
   const writes = t.requests().filter(([, what]) => /^(Add|Delete|Review)/.test(what));
   expect(writes.map(([, what]) => what)).toEqual([
     'AddPullRequestReviewThread',
@@ -2011,13 +2093,13 @@ test('deleting a pending comment leaves the timeline alone', async () => {
   const answers = [deleted('PRRC_0'), deleted('PRRC_1')];
   const { t, runs } = await reviewing('delete_pending', answers, pendingReviewThreads(2, 1));
 
-  // Your pending review isn't in the timeline: the check's count of its comments reads it again.
+  // Your pending review isn't in the timeline. The threads, which no longer have it, are read again.
   let deleting = t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_0' });
   await t.run();
   await t.runUntil(20);
   await t.finish(deleting);
   expect(runs.timeline()).toEqual([]);
-  expect(runs.threads).toBe(1);
+  expect(runs.threads).toBe(2);
   // A posted one's review is, and may be past the newest page.
   deleting = t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_1' });
   await t.run();

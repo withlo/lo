@@ -266,13 +266,14 @@ and the whole-file view.
   again at a time, it does.
 - **Reads and writes.** A comment, reply, edit, resolve, delete or review is done when GitHub
   answers it: the answer says what the PR holds now, and every view shows that before anything is
-  read back. Each write names what it changes, down to the thread or comment. What a read sent
-  before the write finished says of that never replaces what's on screen, but everything else it
-  brings does, so a push or someone else's reply shows as soon while you mark files or comment. The
-  read is then made again: at once the first time, and if writes overtake it again, after twice as
-  long as it took, so quick replies don't have GitHub read a large PR's threads without end. A PR's
-  head never goes back to the one before a push, a merged PR never goes back to open, and what's
-  read is as old as its request, not its answer.
+  read back. It's still read back, since it may have changed again on GitHub before Lo's next check.
+  Each write names what it changes, down to the thread or comment. What a read sent before the write
+  finished says of that never replaces what's on screen, but everything else it brings does, so a
+  push or someone else's reply shows as soon while you mark files or comment. The read is then made
+  again: at once the first time, and if writes overtake it again, after twice as long as it took, so
+  quick replies don't have GitHub read a large PR's threads without end. A PR's head never goes back
+  to the one before a push, a merged PR never goes back to open, and what's read is as old as its
+  request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
   else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
