@@ -21,11 +21,12 @@ import {
 import { cassette, graphqlBody, MemoryPollCache, replayFetch, type Json } from '@lo/testing';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { openDatabase, type Database } from '../../../main/database.ts';
-import { migrate } from '../../../main/migrations.ts';
+import type { Database } from '../../../main/database.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Confirmed, Watched } from '../contract.ts';
 import { Merging, type AutoAnswer } from './merging.ts';
+import { PressedStore } from './pressed.ts';
+import { database } from './test/database.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 import { UNPLACED } from './test/placing.ts';
 import { MergeTurns } from './turns.ts';
@@ -33,23 +34,6 @@ import { ShippedStore, ShipWatch, type WatchPoller } from './watch.ts';
 
 const NEWER = 'c'.repeat(40);
 const PULL = new PullRef('rozed-dev', 'e2e', 138);
-
-// The feature's migrations, named by their paths in the app, as main finds them.
-const migrations = Object.fromEntries(
-  Object.entries(
-    import.meta.glob<string>('../migrations/*.sql', {
-      eager: true,
-      query: '?raw',
-      import: 'default',
-    }),
-  ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/merge/'), sql]),
-);
-
-function database(): Database {
-  const opened = openDatabase(':memory:');
-  migrate(opened, migrations);
-  return opened;
-}
 
 /** #138, mira-chen's, with auto-merge on as rozed-bot turned it on, at `head`. */
 function on(
@@ -450,6 +434,7 @@ async function realWatch() {
     begin: (login, repo) => sends.begin(login, repo),
     undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
     jobs,
+    pressed: new PressedStore(database()),
     publish: () => undefined,
     log: () => undefined,
   });

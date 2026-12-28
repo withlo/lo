@@ -102,6 +102,7 @@ import {
   retargetIn,
   runConversionStepIn,
   unstackIn,
+  type MergeSendOptions,
 } from './merge-writes.ts';
 import {
   addConversationCommentOn,
@@ -2230,14 +2231,14 @@ export class Poller {
 
   /**
    * Asks GitHub to merge `pull` in the background ({@link mergeAsyncOn}). Only `MergeJobs` sends
-   * one. One given up on through `signal` while it waits for its turn is never sent.
+   * one.
    */
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    signal?: AbortSignal,
+    options?: MergeSendOptions,
   ): Promise<Submitted | MergeRefusal> {
-    return mergeAsyncOn(this, pull, request, signal);
+    return mergeAsyncOn(this, pull, request, options);
   }
 
   /** Where an async merge stands: a read in the account's queue ({@link mergeAsyncResultOf}). */
@@ -2275,13 +2276,18 @@ export class Poller {
     pull: PullRef,
     pullRequestId: string,
     request: AutoMergeRequest,
+    options?: MergeSendOptions,
   ): Promise<AutoMergeState | MergeRefusal> {
-    return enableAutoMergeOn(this, pull, pullRequestId, request);
+    return enableAutoMergeOn(this, pull, pullRequestId, request, options);
   }
 
   /** Turns auto-merge off for `pull` ({@link disableAutoMergeOn}). */
-  disableAutoMerge(pull: PullRef, pullRequestId: string): Promise<AutoMergeState | MergeRefusal> {
-    return disableAutoMergeOn(this, pull, pullRequestId);
+  disableAutoMerge(
+    pull: PullRef,
+    pullRequestId: string,
+    options?: MergeSendOptions,
+  ): Promise<AutoMergeState | MergeRefusal> {
+    return disableAutoMergeOn(this, pull, pullRequestId, options);
   }
 
   /**

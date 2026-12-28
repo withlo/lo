@@ -761,6 +761,45 @@ test('what a merge changed is there before anyone hears it ended, its layers bel
   expect(heard).toEqual([merged.length]);
 });
 
+test('a merge says it goes right before it does, once its stack lookup is answered', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_going', [recorded.sent, recorded.merged]);
+  const pull = recorded.pull();
+  harness.slow(LOOKUP, 2000);
+  const before: [number, string][][] = [];
+
+  const going = () => before.push(harness.requests());
+  expect(await harness.merge(pull, recorded.request(), going)).toBeUndefined();
+  await harness.runUntil(4);
+  expect(before).toEqual([[[0, LOOKUP]]]);
+  expect(harness.requests()).toEqual([
+    [2, recorded.put()],
+    [3, recorded.get()],
+  ]);
+});
+
+test('a lo started again follows a merge github took, and sends nothing', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_resumed', [recorded.pending, recorded.merged]);
+  const pull = recorded.pull();
+  const resume = () =>
+    harness.jobs.resume(harness.poller, pull, recorded.request(), recorded.uuid());
+
+  expect(resume()).toBeUndefined();
+  expect(harness.state(pull)).toEqual({ kind: 'pending', trouble: undefined });
+  // One job at a time for a pull request, as for a merge sent.
+  expect(resume()).toEqual({ refusal: 'alreadyMerging' });
+  expect(await harness.merge(pull, recorded.request())).toEqual({ refusal: 'alreadyMerging' });
+  await harness.runUntil(5);
+  expect(outcome(harness.state(pull), 'merged').sha).toBe(recorded.sha());
+  expect(harness.requests()).toEqual([
+    [1, recorded.get()],
+    [3, recorded.get()],
+  ]);
+  harness.jobs.stop();
+  expect(resume()).toEqual({ refusal: 'stopped' });
+});
+
 test('a merge stopped between its stack lookup and the merge is never sent', async () => {
   const recorded = new Recorded();
   const harness = await Harness.create('merge_jobs_stopped_after_lookup', [
@@ -769,13 +808,15 @@ test('a merge stopped between its stack lookup and the merge is never sent', asy
   ]);
   const pull = recorded.pull();
   harness.slow(LOOKUP, 2000);
+  const going = vi.fn<() => void>();
 
-  expect(await harness.merge(pull, recorded.request())).toBeUndefined();
+  expect(await harness.merge(pull, recorded.request(), going)).toBeUndefined();
   await vi.advanceTimersByTimeAsync(1000);
   harness.jobs.stop();
   await harness.runUntil(10);
   // The lookup was sent and answered; the merge after it in the same turn wasn't.
   expect(harness.requests()).toEqual([[0, LOOKUP]]);
+  expect(going).not.toHaveBeenCalled();
   expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
 });
 

@@ -806,16 +806,19 @@ function repoPath(repo: RepoRef): string {
  * nothing, when the open layers below aren't the ones `request` names, at the heads it names, since
  * GitHub would merge them too, or when the base branch isn't the one it names.
  * GitHub's state checks refuse at once with a `400`; its branch rules only when the merge runs, so
- * those come back as a `failed` status. Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * those come back as a `failed` status. `going` is called right before the merge itself goes: what
+ * comes before it only reads. Never sent again by itself ({@link GithubError.mayHavePosted}).
  */
 export async function mergeAsync(
   client: GithubClient,
   pull: PullRef,
   request: MergeRequest,
+  going?: () => void,
 ): Promise<Submitted | MergeRefusal> {
   const { layersBelow, sha, into } = request;
   const checked = await checkMerge(client, pull, layersBelow, sha, via(request), into);
   if (checked) return checked;
+  going?.();
   let response;
   try {
     response = await client.send('PUT', `${pull.restPath()}/merge-async`, {
@@ -1278,19 +1281,22 @@ function autoMergeState(pull: AutoMergeAnswer): AutoMergeState {
  * Turns on auto-merge for `pull`, whose node ID is `pullRequestId`, as `request` says. When
  * auto-merge merges a GitHub stack's layer, the layers below may merge with it, and this write can't
  * name them, so it reads the stack holding `pull` first and refuses a layer with open layers below;
- * and it reads the base branch, and refuses when it isn't the one `request` names.
- * Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * and it reads the base branch, and refuses when it isn't the one `request` names. `going` is
+ * called right before the write itself goes. Never sent again by itself
+ * ({@link GithubError.mayHavePosted}).
  */
 export async function enableAutoMerge(
   client: GithubClient,
   pull: PullRef,
   pullRequestId: string,
   request: AutoMergeRequest,
+  going?: () => void,
 ): Promise<AutoMergeState | MergeRefusal> {
   const refused =
     expectCommit(request.expectedHead) ??
     (await checkMerge(client, pull, [], request.expectedHead, 'autoMerge', request.into));
   if (refused) return refused;
+  going?.();
   const answer = await mergeMutation(client, EnablePullRequestAutoMergeDocument, {
     pullRequestId,
     mergeMethod: request.method,

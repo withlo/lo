@@ -724,6 +724,8 @@ export const job = z.strictObject({
    * so, rather than a toast.
    */
   watch: z.literal(true).optional(),
+  /** It was confirmed before Lo last quit, and how it ended wasn't said yet. */
+  earlier: z.literal(true).optional(),
 });
 export type JobView = z.output<typeof job>;
 

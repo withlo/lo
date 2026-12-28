@@ -540,7 +540,17 @@ test('auto merge is off in the merge facts as github answers turning it off', as
 
   const id = object(interaction.request.variables)['pullRequestId'];
   if (typeof id !== 'string') throw new Error('the recording names the pull request');
-  const answered = await t.finish(t.poller.disableAutoMerge(pr(1), id));
+  // Given up on before its turn, neither turning it off nor on goes.
+  const going = vi.fn<() => void>();
+  const given = { signal: AbortSignal.abort(new Error('Lo is quitting.')), going };
+  const into = { branch: 'main', trunk: true };
+  const turnOn = { expectedHead: FULL_SHA, into, method: 'SQUASH' as const };
+  await expect(t.poller.disableAutoMerge(pr(1), id, given)).rejects.toThrow('quitting');
+  await expect(t.poller.enableAutoMerge(pr(1), id, turnOn, given)).rejects.toThrow('quitting');
+  expect(going).not.toHaveBeenCalled();
+  const sending = { signal: new AbortController().signal, going };
+  const answered = await t.finish(t.poller.disableAutoMerge(pr(1), id, sending));
+  expect(going).toHaveBeenCalledOnce();
   expect(answered).toMatchObject({ autoMerge: undefined });
   expect(facts()).toMatchObject({
     autoMerge: undefined,

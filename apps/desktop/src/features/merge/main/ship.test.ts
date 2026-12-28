@@ -28,7 +28,9 @@ import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergePlan, ShipPlan, ShipView, Together } from '../contract.ts';
 import { Merging, type AutoAnswer, type Goes, type MergingPoller } from './merging.ts';
+import { PressedStore } from './pressed.ts';
 import { Shipping, type Shipped } from './ship.ts';
+import { database } from './test/database.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 import { UNPLACED } from './test/placing.ts';
 import { MergeTurns } from './turns.ts';
@@ -212,6 +214,7 @@ function setup(options: Setup = {}) {
     converting: () => undefined,
     turns,
     jobs,
+    pressed: new PressedStore(database()),
     publish: () => undefined,
     log: () => undefined,
     now: () => Date.now(),

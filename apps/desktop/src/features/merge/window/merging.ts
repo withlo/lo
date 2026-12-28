@@ -7,14 +7,15 @@
 // itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only with the pull
 // request's number typed, the same way; with auto-merge on, `a` asks main to turn it off at once.
 // When GitHub won't turn auto-merge on because nothing blocks the merge now, the dialog shows the
-// merge main planned in its place.
+// merge main planned in its place. How a merge confirmed before Lo last quit ended is said as Lo
+// starts: a toast says one that's done, and one that needs the reader where its tab isn't on screen.
 
-import { announce } from '../../../window/commands/notices.tsx';
+import { announce, notify, withdraw } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, onActiveTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
 import type {
   Asked,
   JobView,
@@ -53,6 +54,7 @@ import {
   doneLine,
   mergeLabel,
   mergeTitle,
+  outcomeDetail,
   outcomeTitle,
   placedLabel,
   placedWhy,
@@ -789,6 +791,7 @@ function settled(job: JobView | undefined): void {
     return;
   }
   const line = doneLine(job);
+  if (line === undefined && job.earlier === true) sayEarlier(job);
   if (line === undefined || toasted.has(job.key)) return;
   toasted.add(job.key);
   // What was typed went with it.
@@ -798,6 +801,45 @@ function settled(job: JobView | undefined): void {
   // approve and ship's dialog or toast what it did.
   if (shows(job.key) || job.watch === true || shipSent(job.key)) return;
   announce(withoutBidi(line));
+  // Said now: nothing more is kept of it.
+  if (job.earlier === true) seen(job.key);
+}
+
+/** The keys of merges from before Lo last quit that were said to need the reader. */
+const needing = new Set<string>();
+
+/**
+ * Says that `job`, confirmed before Lo last quit, needs the reader, once: its tab's banner does where
+ * that's on screen, and else a toast, with the button that opens it. Main says which tab is first.
+ */
+function sayEarlier(job: JobView): void {
+  const title = outcomeTitle(job);
+  if (title === undefined || needing.has(job.key)) return;
+  const tab = activeTab();
+  if (!tab) {
+    const stop = onActiveTab(() => {
+      stop();
+      settled(jobsByKey(job.key));
+    });
+    return;
+  }
+  needing.add(job.key);
+  const pull = pullKey(job.owner, job.repo, job.number);
+  if (tab.kind === 'pull' && pullKey(tab.owner, tab.repo, tab.number) === pull) return;
+  const said = withoutBidi(title);
+  const why = withoutBidi(outcomeDetail(job));
+  const { state } = job;
+  notify(said, why, {
+    tone: state.kind === 'refused' ? 'danger' : 'warning',
+    details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
+    action: {
+      label: `Open #${job.number}`,
+      onClick: () => {
+        withdraw(said, why);
+        openPull(job, job.number);
+      },
+    },
+  });
 }
 
 /** Forgets the squash text typed for `sent`'s view, which went with the merge. */
@@ -805,14 +847,17 @@ function forgetTyped(sent: MergePlan): void {
   panels.update(sent.id, (panel) => ({ ...panel, title: '', message: '' }));
 }
 
-/** Catches up on the merges main follows, as after the window loads again: no toasts. */
+/**
+ * Catches up on the merges main follows, as after the window loads again: no toasts but for those
+ * confirmed before Lo last quit.
+ */
 export function catchUpJobs(): void {
   main()
     .sent({})
     .then((jobs) => {
       for (const job of jobs) {
         if (!merging.getState().jobs.has(pullKey(job.owner, job.repo, job.number))) {
-          heardJob(job, true);
+          heardJob(job, job.earlier !== true);
         }
       }
     })

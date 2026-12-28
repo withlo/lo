@@ -20,7 +20,13 @@ import { vi } from 'vitest';
 import { Accounts, type Account } from '../../src/accounts.ts';
 import { RenewalError, type Grant } from '../../src/grant.ts';
 import { unchecked } from '../../src/json.ts';
-import { MergeJobs, type Job, type JobChanged, type JobState } from '../../src/merge-jobs.ts';
+import {
+  MergeJobs,
+  type Job,
+  type JobChanged,
+  type JobState,
+  type Unstarted,
+} from '../../src/merge-jobs.ts';
 import { directMerge, isRefusal, withCommit, type MergeRequest } from '../../src/merge-writes.ts';
 import { Poller } from '../../src/poll/poller.ts';
 import { PullRef } from '../../src/refs.ts';
@@ -157,12 +163,13 @@ export class Harness {
     return new Harness({ jobs: new MergeJobs(), poller, accounts, start }, net);
   }
 
-  /** Merges `pull` as `request` says, and lets what's ready run. */
+  /** Merges `pull` as `request` says, and lets what's ready run; `going` hears it go. */
   async merge(
     pull: PullRef,
     request: MergeRequest,
-  ): Promise<undefined | { refusal: 'alreadyMerging' | 'stopped' }> {
-    const merging = this.jobs.merge(this.poller, pull, request);
+    going?: () => void,
+  ): Promise<Unstarted | undefined> {
+    const merging = this.jobs.merge(this.poller, pull, request, going);
     await settle();
     return merging;
   }

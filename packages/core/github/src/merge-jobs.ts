@@ -10,7 +10,8 @@
  *
  * It's one for the whole app, not part of a tab, so a merge goes on being followed when the tab that
  * started it closes, and a tab that opens the pull request again finds it. Each pull request has at
- * most one job at a time. {@link MergeJobs.stop} ends them all, as when Lo quits.
+ * most one job at a time. {@link MergeJobs.stop} ends them all, as when Lo quits, and
+ * {@link MergeJobs.resume} follows one again once it starts.
  *
  * The merge itself is a write, sent once ({@link GithubError.mayHavePosted}): when its answer is
  * lost, the job ends not knowing (`noAnswer`) rather than sending it again. Asking how it's going is
@@ -37,6 +38,7 @@ import {
   type Submitted,
 } from './merge-writes.ts';
 import { asEnqueued, asMerged } from './merge.ts';
+import type { MergeSendOptions } from './poll/merge-writes.ts';
 import type { ReadPriority } from './poll/queue.ts';
 import { MERGE_FACTS } from './poll/reads.ts';
 import { took, type Took } from './poll/took.ts';
@@ -71,7 +73,7 @@ export interface MergePoller {
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    signal?: AbortSignal,
+    options?: MergeSendOptions,
   ): Promise<Submitted | MergeRefusal>;
   mergeAsyncResult(pull: PullRef, uuid: string, signal?: AbortSignal): Promise<AsyncMerge>;
   readOnce<T>(
@@ -202,6 +204,11 @@ interface Held {
 /** What to do after GitHub's answer: ask again, after the next wait and at least `atLeast` from now, or end. */
 type Next = { kind: 'ask'; atLeast: number | undefined } | { kind: 'end'; outcome: Outcome };
 
+/** Why a job didn't start: one for its pull request is running, or the jobs were stopped. */
+export interface Unstarted {
+  refusal: 'alreadyMerging' | 'stopped';
+}
+
 /** The async merges Lo started, by pull request. */
 export class MergeJobs {
   readonly #config: JobConfig;
@@ -240,14 +247,38 @@ export class MergeJobs {
 
   /**
    * Asks GitHub to merge `pull` as `request` says, as `poller`'s account, in its queue, and follows
-   * the merge until it ends. Refused while a job for `pull` is running, and once the jobs are
-   * stopped; an ended one is replaced.
+   * the merge until it ends; `going` is called right before the merge itself goes. Refused while a
+   * job for `pull` is running, and once the jobs are stopped; an ended one is replaced.
    */
   merge(
     poller: MergePoller,
     pull: PullRef,
     request: MergeRequest,
-  ): undefined | { refusal: 'alreadyMerging' } | { refusal: 'stopped' } {
+    going?: () => void,
+  ): Unstarted | undefined {
+    return this.#start(poller, pull, request, { going });
+  }
+
+  /**
+   * Follows a merge of `pull` GitHub took before Lo last quit, by the `uuid` it gave it, until it
+   * ends, as {@link MergeJobs.merge} would have: `request` is what Lo asked for. It only reads.
+   */
+  resume(
+    poller: MergePoller,
+    pull: PullRef,
+    request: MergeRequest,
+    uuid: string,
+  ): Unstarted | undefined {
+    return this.#start(poller, pull, request, { uuid });
+  }
+
+  /** Starts a job for `pull`: following the merge GitHub calls `uuid`, or else sending it. */
+  #start(
+    poller: MergePoller,
+    pull: PullRef,
+    request: MergeRequest,
+    { uuid, going }: { uuid?: string; going?: (() => void) | undefined },
+  ): Unstarted | undefined {
     if (this.#stopping.signal.aborted) return { refusal: 'stopped' };
     const known = this.#jobs.get(pull.key);
     if (known && isRunning(known.job)) return { refusal: 'alreadyMerging' };
@@ -258,8 +289,8 @@ export class MergeJobs {
         pull: { owner: pull.repo.owner, name: pull.repo.name, number: pull.number },
         login: poller.login,
         request,
-        state: { kind: 'sending' },
-        uuid: undefined,
+        state: uuid === undefined ? { kind: 'sending' } : { kind: 'pending', trouble: undefined },
+        uuid,
         running: undefined,
         answer: undefined,
         polls: 0,
@@ -267,7 +298,7 @@ export class MergeJobs {
     };
     this.#jobs.set(pull.key, held);
     this.#emit(pull, false);
-    void this.#follow(held, request);
+    void this.#follow(held, uuid === undefined ? { request, going } : undefined);
     return undefined;
   }
 
@@ -326,17 +357,21 @@ export class MergeJobs {
   }
 
   /**
-   * Sends `request`, if any, then asks about the merge until it ends, checks a `failed` answer
-   * against the pull request, and ends the job.
+   * Sends the merge, if it's `sending` one, then asks about it until it ends, checks a `failed`
+   * answer against the pull request, and ends the job.
    */
-  async #follow(held: Held, request: MergeRequest | undefined): Promise<void> {
+  async #follow(
+    held: Held,
+    sending: { request: MergeRequest; going: (() => void) | undefined } | undefined,
+  ): Promise<void> {
     const { poller, pullRef: pull } = held;
     const { signal } = this.#stopping;
     let ending: Outcome | undefined;
-    if (request) {
+    if (sending) {
+      const { request, going } = sending;
       let submitted: { ok: true; value: Submitted | MergeRefusal } | { ok: false; error: unknown };
       try {
-        submitted = { ok: true, value: await poller.mergeAsync(pull, request, signal) };
+        submitted = { ok: true, value: await poller.mergeAsync(pull, request, { signal, going }) };
       } catch (error) {
         submitted = { ok: false, error };
       }

@@ -9,7 +9,9 @@
 // (`./chains.ts`); for a pull request in a merge queue, its place there and why it left
 // (`./queued.ts`); approve and ship (`./ship.ts`), which approves through the review feature and
 // merges through the same jobs; and the watch over auto-merge it turned on after your approval
-// (`./watch.ts`), kept in `merge_shipped` for a Lo started again.
+// (`./watch.ts`), kept in `merge_shipped` for a Lo started again. A merge whose end the window hasn't
+// heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
+// started again says how it ended.
 
 import { MergeJobs, PullRef, squashText } from '@lo/github';
 import { app } from 'electron';
@@ -18,6 +20,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
 import { pollEvery } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
+import { quitLeft } from '../../../main/quitting.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { submissions } from '../../review/service.ts';
@@ -31,6 +34,7 @@ import { holdsIn } from './holds.ts';
 import { Merging } from './merging.ts';
 import { MethodStore } from './methods.ts';
 import { Placing } from './placing.ts';
+import { PressedStore } from './pressed.ts';
 import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
 import { Shipping } from './ship.ts';
@@ -173,6 +177,7 @@ export default defineFeature(contract, {
     reads = followed;
     const following = new MergeJobs();
     jobs = following;
+    const pressed = new PressedStore(database);
     const made = new Merging({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -188,10 +193,13 @@ export default defineFeature(contract, {
       // Off again as the account that turned it on, whoever the tabs act as since.
       undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
       jobs: following,
+      pressed,
       publish: (job) => publish('jobs', job),
       log,
     });
     merging = made;
+    // What was confirmed before Lo last quit, and nobody heard the end of.
+    made.resume();
     const watching = new ShipWatch({
       store: new ShippedStore(database),
       poller: (login) => use(github).poller(login),
@@ -224,6 +232,9 @@ export default defineFeature(contract, {
     // Auto-merge turned on after your approval before Lo last quit is watched again.
     watching.start();
     stops.push(
+      use(github).onEvent((event) => {
+        if (event.kind === 'removed') pressed.forget(event.login);
+      }),
       // A conversion to a GitHub stack doesn't change the base branches of what Lo is merging.
       stacks.holdConversions((repo, prs) => turns.busy(repo, prs)),
       service.onPull((id) => {
@@ -248,10 +259,12 @@ export default defineFeature(contract, {
       if (tab.kind === 'pull') followed.follow(tab.id);
     }
   },
-  stop() {
-    for (const stop of stops.splice(0)) stop();
+  async stop() {
     shipping?.stop();
     shipping = undefined;
+    // What was confirmed goes, before anything it needs stops.
+    await merging?.finish(quitLeft());
+    for (const stop of stops.splice(0)) stop();
     watch?.stop();
     watch = undefined;
     merging?.stop();
