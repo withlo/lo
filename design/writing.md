@@ -227,7 +227,9 @@ Never “mergeable”, “pending”, “dequeued” or “clean”.
 
 What a list holds has one noun, and stepping uses it: a block in the overview, a step in a
 walkthrough, an event on the timeline, a row in the files, a symbol in the outline, a group in
-Settings, a reason in the merge panel. “Next block”, “Previous event”.
+Settings, a reason in the merge panel. “Next block”, “Previous event”. What came to the timeline and
+hasn’t been seen is counted by what it is: “1 new comment”, “2 new reviews”, “3 new events” for a
+mix, and “1 changed event” for an edit or a deletion.
 
 Component names never reach the screen: banner, toast, dialog, popover, callout, notice, status
 item. Nor does “on screen”: write “this revision”, not “the revision on screen”.
