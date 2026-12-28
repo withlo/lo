@@ -243,13 +243,25 @@ function sameProblem(a: FileProblem, b: FileProblem): boolean {
 }
 
 /**
- * The runs of lines `diff` collapses around `keep`, by their first old line, which `zR` opens:
- * every run but those of placeholders, which have nothing to show until their lines come.
+ * `open`, with every run of lines `diff` collapses around `keep`, which `zR` opens: all but those
+ * of placeholders, which have nothing to show until their lines come.
  */
-function wholeRuns(diff: FileDiff, keep: Keep, gaps: readonly Gap[]): number[] {
-  return collapsedRuns(diff, keep, 2, gaps).flatMap((run) =>
-    inGap(run, gaps) ? [] : [run.old.first],
+function wholeOpen(open: Open, diff: FileDiff, keep: Keep, gaps: readonly Gap[]): Open {
+  return collapsedRuns(diff, keep, 2, gaps).reduce(
+    (opened, run) => (inGap(run, gaps) ? opened : opening(opened, run.old)),
+    open,
   );
+}
+
+/** A run of collapsed lines, by its file's lines on each side. */
+type Run = { old: LineRange; new: LineRange };
+
+/** How many of a run's collapsed lines `zo` or a click shows. */
+const FOLD_STEP = 20;
+
+/** Whether the lines of `run` are all among those of `whole`. */
+function isWithin(run: Run, whole: Run): boolean {
+  return whole.old.first <= run.old.first && run.old.last <= whole.old.last;
 }
 
 /** Whether two sets of lines are the same. */
@@ -588,8 +600,8 @@ class View implements DiffView {
   #hints = new Map<number, FileHints>();
   /** The hints given last, while they wait for the reader's next input. */
   #wantedHints: Map<number, FileHints> | undefined;
-  /** Each file's opened runs, by their first old line. */
-  readonly #open: Set<number>[];
+  /** The lines each file's collapsed runs opened. */
+  readonly #open: Open[];
   /**
    * Files the reader opened whole with `zR` and hasn't closed a run of since: every run of lines
    * each comes to have opens too, as its lines, its diff or the lines it keeps shown change.
@@ -638,6 +650,8 @@ class View implements DiffView {
   /** What the events last said, so each says only what changed. */
   #said: { cursor?: string; mode: Mode; file: number } = { mode: 'normal', file: -1 };
   readonly #stops: (() => void)[] = [];
+  /** Aborts as the view goes, for what listens to its box. */
+  readonly #gone = new AbortController();
   /**
    * The control that follows the pointer down the gutter, over its line's number and the threads'
    * lane, where it draws a `+`; the line it's at, and that line's document line in the pane it's
@@ -747,7 +761,7 @@ class View implements DiffView {
         new: triples.new && { tokens: triples.new, starts: lineStarts(lines.new) },
       };
     });
-    this.#open = init.files.map(() => new Set());
+    this.#open = init.files.map(() => []);
     this.#gaps = init.files.map((file) => file.gaps ?? []);
     this.#threads = init.files.map(() => new Map());
     this.#wanted = init.files.map(() => new Map());
@@ -819,7 +833,9 @@ class View implements DiffView {
       },
       { passive: true },
     );
-    this.dom.addEventListener('scroll', this.#watchFile, { passive: true });
+    // A scroll of the box as the view goes is heard once its editors have: these all stop first.
+    const scrolls = { passive: true, signal: this.#gone.signal } as const;
+    this.dom.addEventListener('scroll', this.#watchFile, scrolls);
     // When the box moves on the page, as a banner over it comes or goes, what's on screen stays
     // put: the scroll takes the move, as far as it can. At the very top it can't, and the first
     // file follows the box: it takes the room a banner leaves. That's from the first frame it's
@@ -828,8 +844,8 @@ class View implements DiffView {
     this.#scrolled = this.dom.scrollTop;
     this.#boxHeight = this.dom.clientHeight;
     if (!init.hidden) this.seen();
-    this.dom.addEventListener('scroll', this.#placeChosen, { passive: true });
-    this.dom.addEventListener('scroll', this.#trimRoom, { passive: true });
+    this.dom.addEventListener('scroll', this.#placeChosen, scrolls);
+    this.dom.addEventListener('scroll', this.#trimRoom, scrolls);
     for (const type of INPUT) {
       this.dom.addEventListener(type, this.#letGo, { passive: true, capture: true });
     }
@@ -849,7 +865,7 @@ class View implements DiffView {
     this.dom.addEventListener('pointermove', this.#followSeam, { passive: true, capture: true });
     this.dom.addEventListener('pointerup', this.#followSeam, { passive: true, capture: true });
     this.dom.addEventListener('pointerleave', this.#leaveSeam, { passive: true });
-    this.dom.addEventListener('scroll', this.#seamScrolled, { passive: true });
+    this.dom.addEventListener('scroll', this.#seamScrolled, scrolls);
     // The view's own controls: the viewed ball in a file's header, and a line's gutter, which the
     // `+` is in.
     this.#add.className = 'lo-gutteradd';
@@ -900,7 +916,7 @@ class View implements DiffView {
     this.dom.addEventListener('focusout', refocused);
     this.dom.addEventListener('mouseleave', this.#hideAdd);
     for (const type of ['wheel', 'scroll'] as const) {
-      this.dom.addEventListener(type, this.#hideAdd, { passive: true, capture: true });
+      this.dom.addEventListener(type, this.#hideAdd, { ...scrolls, capture: true });
     }
     // A key takes it away, but for a modifier alone, as Shift held for a click on it. The key
     // listener tells the view of a key before the view hears the key itself, so it looks after.
@@ -913,8 +929,8 @@ class View implements DiffView {
     });
     this.#stops.push(tips(this.dom, (control) => this.#tipOf(control)));
     this.dom.addEventListener('keydown', this.#escape, { capture: true });
-    this.dom.addEventListener('scroll', this.#letNotesGo, { passive: true });
-    this.dom.addEventListener('scroll', this.#noteInlineTop, { passive: true });
+    this.dom.addEventListener('scroll', this.#letNotesGo, scrolls);
+    this.dom.addEventListener('scroll', this.#noteInlineTop, scrolls);
     // `KEY_EVENT` comes before `#escape` hears the key, and `#afterInput` waits for the input to be
     // handled, so `Esc` closes the note the reader sees.
     for (const type of ['wheel', KEY_EVENT, 'click'] as const) {
@@ -1231,7 +1247,7 @@ class View implements DiffView {
     if (note || !this.#loaded.has(file)) return false;
     const keep = this.#keep[file]!;
     const open = this.#whole.has(file)
-      ? new Set([...this.#open[file]!, ...wholeRuns(diff, keep, [])])
+      ? wholeOpen(this.#open[file]!, diff, keep, [])
       : this.#open[file];
     const next = fileRows(
       { header: 0, count: lines.old.length },
@@ -2474,9 +2490,10 @@ class View implements DiffView {
    * Inline, once the editor's text has changed width since the view last settled, what's drawn has
    * moved as its lines wrapped anew: the line that was at the top goes back where it was, and is
    * held there. A comment box the reader writes in is what stays instead, whatever comes or goes
-   * above it, unless they asked for a `fold`.
+   * above it, unless they asked for a `fold`, which can name another line that `stays` where it is,
+   * while it's on screen.
    */
-  #keepTop(change: () => void, hold = true, fold = false): void {
+  #keepTop(change: () => void, hold = true, fold = false, stays?: At): void {
     // What the reader reads is kept instead.
     if (this.#keptForReader) {
       change();
@@ -2488,13 +2505,18 @@ class View implements DiffView {
       return;
     }
     const split = this.#pane === 'split';
-    if (split) this.#aligner.anchorTop();
+    const rewrapped = this.#rewrappedTop();
+    const kept = stays && !rewrapped && this.#lineOnScreen(stays) ? stays : undefined;
+    if (split && kept) {
+      const view = this.#viewOf(kept.side);
+      const line = view.state.doc.line(this.#docLine(kept.side, kept));
+      this.#aligner.anchorAt(kept.side, line.from);
+    } else if (split) this.#aligner.anchorTop();
     if (split && !fold) {
       change();
       return;
     }
-    const rewrapped = this.#rewrappedTop();
-    const top = rewrapped ?? this.viewport();
+    const top = rewrapped ?? (kept && this.#viewportAt(kept)) ?? this.viewport();
     const topOf = (): number | undefined => {
       const found = this.#atOf(top.at);
       if (!found) return undefined;
@@ -2523,6 +2545,15 @@ class View implements DiffView {
     }
     if (hold || rewrapped) this.#hold(top, false, fold);
     if (rewrapped) this.#inlineTop = this.#noted(rewrapped);
+  }
+
+  /** Where `place` is on screen, as `viewport()` says where what's at the top is, if it's drawn. */
+  #viewportAt(place: At): Viewport | undefined {
+    const at = this.#spot(place);
+    const top = this.#spotTop(at);
+    return top === undefined
+      ? undefined
+      : { at, offset: this.dom.getBoundingClientRect().top - top };
   }
 
   /** `at`, at the top of the screen now, as `#inlineTop` notes it. */
@@ -3576,17 +3607,22 @@ class View implements DiffView {
   fold(at: Target, how: Fold): void {
     const found = this.#atOf(at);
     if (!found) return;
+    if (how === 'open' || how === 'all' || how === 'close') {
+      this.#foldLines(found.place, how);
+      return;
+    }
     // What's at the top of the screen stays where it is, as does the header of a file there.
     this.#keepTop(() => this.#fold(found.place, how), true, true);
   }
 
-  #fold(place: At, how: Fold): void {
+  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean {
+    const found = this.#atOf(at);
+    return found !== undefined && this.#foldsAt(found.place, how).lines.length > 0;
+  }
+
+  #fold(place: At, how: 'file' | 'toggle'): void {
     const { file } = place;
     switch (how) {
-      case 'open':
-      case 'close':
-        this.#openRun(place, how === 'open');
-        return;
       case 'file': {
         // A file whose lines or diff are on their way opens whole once they come, as do its runs
         // of placeholders once their lines do.
@@ -3637,8 +3673,7 @@ class View implements DiffView {
     this.#holding = undefined;
     cancelAnimationFrame(this.#seenFrame);
     this.#boxWatch.disconnect();
-    this.dom.removeEventListener('scroll', this.#placeChosen);
-    this.dom.removeEventListener('scroll', this.#trimRoom);
+    this.#gone.abort();
     for (const type of INPUT) {
       this.dom.removeEventListener(type, this.#letGo, { capture: true });
     }
@@ -5922,9 +5957,8 @@ class View implements DiffView {
     const diff = this.#diffs[file];
     // A file opened whole opens the runs it comes to have.
     if (diff && this.#whole.has(file)) {
-      for (const first of wholeRuns(diff, this.#keep[file]!, this.#gaps[file]!)) {
-        this.#open[file]!.add(first);
-      }
+      const { [file]: keep } = this.#keep;
+      this.#open[file] = wholeOpen(this.#open[file]!, diff, keep!, this.#gaps[file]!);
     }
     return fileRows(
       lines.old,
@@ -6886,30 +6920,86 @@ class View implements DiffView {
     return found;
   }
 
-  /** `zo` and `zc`: opens the collapsed run at `place`, or closes the opened run it's in. */
-  #openRun(place: At, open: boolean): void {
-    const diff = this.#diffs[place.file];
-    if (!diff || place.line === 0 || this.#noteOf(place.file)) return;
-    const keep = this.#keep[place.file];
-    const opened = this.#open[place.file]!;
-    const gaps = this.#gaps[place.file];
-    const runs = open ? shownRuns(diff, keep, opened, gaps) : collapsedRuns(diff, keep, 2, gaps);
-    const run = runAt(runs, place.side, place.line);
-    // Lines the view has only as placeholders stay collapsed.
-    if (!run || opened.has(run.old.first) === open || this.#inGap(place.file, run)) return;
-    if (open) {
-      opened.add(run.old.first);
-    } else {
-      opened.delete(run.old.first);
-      // It stays closed as the file's lines or diff change: the file isn't opened whole anymore.
-      this.#whole.delete(place.file);
+  /**
+   * What `zo`, `zO` and `zc` do at `place`, as `how` says: the lines each opens or closes, and the
+   * line that stays where it is on screen. On collapsed lines, or among those opened out of them,
+   * it's them: `open` takes the 20 at the end `place` is nearer, and the line beyond that end
+   * stays. Anywhere else, it's the ones above and below what's shown there, from the ends that
+   * face it, and `place` stays: the change the cursor is in shows more lines around it, or as few
+   * as it had. Lines the view has only as placeholders stay collapsed.
+   */
+  #foldsAt(place: At, how: 'open' | 'all' | 'close'): { lines: LineRange[]; stays: At } {
+    const { file, side, line } = place;
+    const diff = this.#diffs[file];
+    if (!diff || line === 0 || this.#noteOf(file)) return { lines: [], stays: place };
+    const keep = this.#keep[file];
+    const open = this.#open[file]!;
+    const gaps = this.#gaps[file]!;
+    const real = (run: Run): boolean => !inGap(run, gaps);
+    const whole = collapsedRuns(diff, keep, 2, gaps).filter(real);
+    const shown = shownRuns(diff, keep, open, gaps).filter(real);
+    const own = runAt(whole, side, line);
+    const on = runAt(shown, side, line);
+    const around = (runs: readonly Run[]): Run[] =>
+      [
+        runs.findLast((run) => run[side].last < line),
+        runs.find((run) => run[side].first > line),
+      ].filter((run) => run !== undefined);
+    /** Whether `run` opens down from its first line, rather than up from its last. */
+    const down = (run: Run): boolean => {
+      // A file's first lines are read up from its first change, and its last ones down.
+      if (run.old.last === diff.oldLineCount && run.new.last === diff.newLineCount) return true;
+      if (run.old.first === 1 && run.new.first === 1) return false;
+      return 2 * (line - run[side].first) < run[side].last - run[side].first;
+    };
+    /** The line next to `run`, past the end `down` says. */
+    const beyond = (run: Run): At => {
+      if (!down(run)) {
+        return run.new.last < diff.newLineCount
+          ? { file, side: 'new', line: run.new.last + 1 }
+          : { file, side: 'old', line: run.old.last + 1 };
+      }
+      return run.old.first > 1
+        ? { file, side: 'old', line: run.old.first - 1 }
+        : { file, side: 'new', line: run.new.first - 1 };
+    };
+    if (how === 'close') {
+      const opened = (run: Run): boolean =>
+        open.some(({ first, last }) => first <= run.old.last && last >= run.old.first);
+      const runs = (own ? [own] : around(whole)).filter(opened);
+      return { lines: runs.map((run) => run.old), stays: own ? beyond(own) : place };
     }
-    this.#refresh(place.file);
+    const near = around(shown);
+    const left = own ? near.filter((run) => isWithin(run, own)) : [];
+    const runs = on ? [on] : left.length > 0 ? left : near;
+    const lines = runs.map((run) => {
+      const { first, last } = run.old;
+      if (how === 'all' || last - first < FOLD_STEP) return run.old;
+      return down(run)
+        ? { first, last: first + FOLD_STEP - 1 }
+        : { first: last - FOLD_STEP + 1, last };
+    });
+    return { lines, stays: on ? beyond(on) : place };
   }
 
-  /** Whether `run` takes in lines file `file` holds only as placeholders. */
-  #inGap(file: number, run: { old: LineRange; new: LineRange }): boolean {
-    return inGap(run, this.#gaps[file]!);
+  /** `zo`, `zO` and `zc` at `place`, as {@link #foldsAt} says. */
+  #foldLines(place: At, how: 'open' | 'all' | 'close'): void {
+    const { file } = place;
+    const { lines, stays } = this.#foldsAt(place, how);
+    if (lines.length === 0) return;
+    const fold = how === 'close' ? closing : opening;
+    this.#keepTop(
+      () => {
+        this.#open[file] = lines.reduce(fold, this.#open[file]!);
+        // What's closed stays closed as the file's lines or diff change: the file isn't opened
+        // whole anymore.
+        if (how === 'close') this.#whole.delete(file);
+        this.#refresh(file);
+      },
+      true,
+      true,
+      stays,
+    );
   }
 
   /** Moved code as the decorations take it, by the files' places in the view, if it has both. */

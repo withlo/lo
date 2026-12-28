@@ -15,8 +15,8 @@ export interface LineRange {
 /** What a file's document lines show. */
 export type FileState =
   /**
-   * Its diff, with unchanged code outside its hunks collapsed, except the lines in `keep` and the
-   * runs in `open`.
+   * Its diff, with unchanged code outside its hunks collapsed, except the lines in `keep` and in
+   * `open`.
    */
   | {
       kind: 'diff';
@@ -77,8 +77,31 @@ export interface Keep {
   new: ReadonlySet<number>;
 }
 
-/** The collapsed runs opened, by their first old line. */
-export type Open = ReadonlySet<number>;
+/** The lines the reader opened out of the collapsed runs, as old lines: ranges in order, apart. */
+export type Open = readonly LineRange[];
+
+/** `open` with `range`'s lines too. */
+export function opening(open: Open, range: LineRange): Open {
+  const apart = open.filter(({ first, last }) => last < range.first - 1 || first > range.last + 1);
+  const joined = open.filter((each) => !apart.includes(each));
+  return [
+    ...apart,
+    {
+      first: Math.min(range.first, ...joined.map(({ first }) => first)),
+      last: Math.max(range.last, ...joined.map(({ last }) => last)),
+    },
+  ].toSorted((a, b) => a.first - b.first);
+}
+
+/** `open` without `range`'s lines. */
+export function closing(open: Open, range: LineRange): Open {
+  return open.flatMap(({ first, last }) =>
+    [
+      { first, last: Math.min(last, range.first - 1) },
+      { first: Math.max(first, range.last + 1), last },
+    ].filter((left) => left.first <= left.last),
+  );
+}
 
 /** Lines, first to last, on one side, that a file holds only as placeholders. */
 export interface Gap {
@@ -149,17 +172,29 @@ export function inGap(run: { old: LineRange; new: LineRange }, gaps: readonly Ga
   return gaps.some((gap) => run[gap.side].first <= gap.to && run[gap.side].last >= gap.from);
 }
 
-/** The runs `collapsedRuns` gives, less those in `open`, which never take in a gap. */
+/**
+ * What stays collapsed of the runs `collapsedRuns` gives once the lines in `open` are shown: a
+ * single line left of one is shown too, and a gap's run is whole, whatever's open.
+ */
 export function shownRuns(
   diff: FileDiff,
   keep?: Keep,
-  open?: Open,
+  open: Open = [],
   gaps: readonly Gap[] = [],
 ): { old: LineRange; new: LineRange }[] {
   const runs = collapsedRuns(diff, keep, 2, gaps);
-  return open && open.size > 0
-    ? runs.filter((run) => !open.has(run.old.first) || inGap(run, gaps))
-    : runs;
+  if (open.length === 0) return runs;
+  return runs.flatMap((run) => {
+    if (inGap(run, gaps)) return [run];
+    const offset = run.new.first - run.old.first;
+    return open
+      .reduce<Open>((left, range) => closing(left, range), [run.old])
+      .filter(({ first, last }) => last > first)
+      .map((left) => ({
+        old: left,
+        new: { first: left.first + offset, last: left.last + offset },
+      }));
+  });
 }
 
 /** The run of `runs` with file line `line` on `side`, if there is one. */
