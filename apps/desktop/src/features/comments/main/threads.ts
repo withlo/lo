@@ -38,7 +38,7 @@ import {
 /** What the threads use of an account's poller: its two reads, its events and its status. */
 export interface ThreadsPoller extends Pick<
   Poller,
-  'reviewThreads' | 'pendingReview' | 'onEvent' | 'onChange' | 'status'
+  'reviewThreads' | 'pendingReview' | 'readAfresh' | 'onEvent' | 'onChange' | 'status'
 > {
   cachedRead<T>(pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined;
 }
@@ -56,6 +56,9 @@ export interface ThreadReadsOptions {
   readonly publishReview: (view: ReviewView) => void;
   readonly log: (line: string) => void;
 }
+
+/** The longest a read asked for again is waited on, in milliseconds. */
+const READ_WAIT = 30_000;
 
 /** A view followed: whose and which pull request, and what's been read of it. */
 interface Followed {
@@ -264,14 +267,45 @@ export class ThreadReads {
   }
 
   /**
-   * Reads view `id`'s threads and pending review again now, as from the start, after a read that
-   * failed: a read that's working, or done, is left as it is.
+   * Reads view `id`'s threads again now: with its pending review and as from the start after a read
+   * that failed, and keeping what's held after one GitHub left something out of, which settles once
+   * that read has answered. A read that's working, or gave everything, is left as it is.
    */
-  reread(id: string): void {
+  async reread(id: string): Promise<void> {
     const followed = this.#views.get(id);
-    if (!followed || followed.threads.status !== 'failed') return;
-    this.#drop(id);
-    this.follow(id);
+    if (followed?.threads.status === 'failed') {
+      this.#drop(id);
+      this.follow(id);
+    } else if (followed?.poller && followed.threads.missing > 0) {
+      await this.#readAfresh(followed, followed.poller);
+    }
+  }
+
+  /**
+   * Has `poller` read `followed`'s threads again at once, whatever wait its failures set, and settles
+   * once that read has answered, however it went. The network, the token or the rate limit can keep
+   * it from answering, so it also settles once the poller can't read, and after half a minute.
+   */
+  async #readAfresh(followed: Followed, poller: ThreadsPoller): Promise<void> {
+    const { pull, login = '' } = followed;
+    if (stallOf(poller.status(), login) !== undefined) return;
+    const stops: (() => void)[] = [];
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, READ_WAIT);
+      stops.push(
+        () => clearTimeout(timer),
+        poller.onEvent((event) => {
+          const isRead =
+            event.kind === 'read' || event.kind === 'confirmed' || event.kind === 'readFailed';
+          if (isRead && event.name === REVIEW_THREADS.name && event.pull.equals(pull)) resolve();
+        }),
+        poller.onChange(() => {
+          if (stallOf(poller.status(), login) !== undefined) resolve();
+        }),
+      );
+      if (poller.readAfresh(pull, REVIEW_THREADS) === undefined) resolve();
+    });
+    for (const stop of stops) stop();
   }
 
   /** What's held of view `id`'s threads and pending review now. */
