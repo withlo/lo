@@ -74,6 +74,9 @@ vi.mock('../../comments/window/shared.ts', async (original) => {
   const real = await original<typeof CommentsShared>();
   return {
     ...real,
+    // Its first rows wait for their posts to be ready to draw, which `store.test.ts` tests: here
+    // they are.
+    readyPosts: () => Promise.resolve(),
     useSentOnPull(view: string) {
       const sent = real.useSentOnPull(view);
       return going.sent ?? sent;
@@ -101,6 +104,7 @@ installBridge({
     asked.push(text);
     return { description: null, posts: [{ id: 'IC_9', html: `<p>${text}</p>` }], gone: [] };
   },
+  'comments.kept': () => ({ description: null, posts: [] }),
   'comments.editing': () => ({ kind: 'done' }),
   'comments.edit': () =>
     new Promise((resolve) => {
@@ -450,7 +454,7 @@ test('an edited comment says its new words from the press, and no rendering of t
   await settle();
   const card = () => host.querySelector('[data-key="IC_9"]')?.textContent;
   expect(card()).toContain('Old words.');
-  expect(github.asked).toEqual(['Old words.']);
+  await act(() => vi.waitFor(() => expect(github.asked).toEqual(['Old words.'])));
   await act(async () => {
     await command('timeline.editComment').run({ kind: 'row', row: 'IC_9' });
   });
@@ -462,7 +466,8 @@ test('an edited comment says its new words from the press, and no rendering of t
   expect(card()).toContain('New words.');
   github.text = 'New words.';
   github.save?.({ kind: 'done', editedAt: Date.parse(AT) });
-  await settle();
+  // As long as asking for its rendering takes: what Lo kept of it first, then GitHub's.
+  for (let turn = 0; turn < 3; turn += 1) await settle();
   // GitHub took it, and the timeline hasn't been read since.
   expect(card()).toContain('New words.');
   expect(card()).not.toContain('Old words.');

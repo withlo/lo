@@ -18,11 +18,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   attachmentPlace,
   avatarPlace,
-  MAX_PICTURE,
-  PictureFiles,
-  PICTURES_CAP,
+  KeptFiles,
+  PICTURES,
+  postPlace,
+  RENDERINGS,
   type Place,
-} from './pictures.ts';
+} from './kept.ts';
 
 const made: string[] = [];
 
@@ -34,12 +35,14 @@ afterEach(async () => {
 async function kept(cap?: number) {
   const outside = await mkdtemp(join(tmpdir(), 'lo-pictures-'));
   made.push(outside);
-  const folder = join(outside, 'cache', 'images');
+  const cacheFolder = join(outside, 'cache');
+  const folder = join(cacheFolder, 'images');
   const said: string[] = [];
-  const open = () => new PictureFiles({ folder, cap, log: (line) => said.push(line) });
+  const open = () => new KeptFiles(PICTURES, { cacheFolder, cap, log: (line) => said.push(line) });
   const pictures = open();
   return {
     outside,
+    cacheFolder,
     folder,
     said,
     pictures,
@@ -66,7 +69,7 @@ const named = (name: string) => attachmentPlace(name, undefined);
 /** Who may read, write and open what's at `path`. */
 const mode = async (path: string) => (await lstat(path)).mode & 0o777;
 
-describe('PictureFiles', () => {
+describe('KeptFiles', () => {
   it('keeps each picture for the next run, the last one kept at its place', async () => {
     const { pictures, again } = await kept();
     pictures.keep(OCTOCAT, bytes(3, 1));
@@ -81,12 +84,13 @@ describe('PictureFiles', () => {
   it('names nothing after what it was given, and lets only its owner read it', async () => {
     const { outside, pictures, all, at } = await kept();
     const odd = attachmentPlace('../../../x', '../..');
-    for (const place of [odd, OCTOCAT, AVATAR]) pictures.keep(place, bytes(1));
+    const post = postPlace('../..', '../../../x');
+    for (const place of [odd, post, OCTOCAT, AVATAR]) pictures.keep(place, bytes(1));
     await pictures.settled();
     const hash = '[0-9a-f]{64}';
     const one = new RegExp(`^(?:avatars/${hash}-56|account-${hash}/${hash})$`);
     const files = (await all()).filter((path) => path.includes('/'));
-    expect(files).toHaveLength(3);
+    expect(files).toHaveLength(4);
     for (const path of files) expect(path).toMatch(one);
     expect(await readdir(outside)).toEqual(['cache']);
     expect(await mode(at(AVATAR))).toBe(0o600);
@@ -111,14 +115,72 @@ describe('PictureFiles', () => {
     expect(await pictures.read(named('b'))).toBeUndefined();
     for (const name of ['a', 'c']) expect(await pictures.read(named(name))).toBeDefined();
     expect(await pictures.room()).toBe(7 * 4096);
-    expect(PICTURES_CAP).toBe(128 * 1024 * 1024);
+    expect([PICTURES.cap, RENDERINGS.cap]).toEqual([128 * 1024 * 1024, 32 * 1024 * 1024]);
 
-    const roomy = (await kept()).pictures;
-    roomy.keep(named('most'), bytes(MAX_PICTURE));
-    roomy.keep(named('more'), bytes(MAX_PICTURE + 1));
-    await roomy.settled();
-    expect(await roomy.read(named('most'))).toHaveLength(MAX_PICTURE);
-    expect(await roomy.read(named('more'))).toBeUndefined();
+    const { cacheFolder } = await kept();
+    expect([PICTURES.most, RENDERINGS.most]).toEqual([4 * 1024 * 1024, 1024 * 1024]);
+    for (const kind of [PICTURES, RENDERINGS]) {
+      const roomy = new KeptFiles(kind, { cacheFolder, log: () => {} });
+      roomy.keep(named('most'), bytes(kind.most));
+      roomy.keep(named('more'), bytes(kind.most + 1));
+      await roomy.settled();
+      expect(await roomy.read(named('most'))).toHaveLength(kind.most);
+      expect(await roomy.read(named('more'))).toBeUndefined();
+    }
+  });
+
+  it('counts posts and pictures apart, and neither pushes out the other', async () => {
+    const { cacheFolder } = await kept();
+    const opened = (kind: typeof PICTURES) =>
+      new KeptFiles(kind, { cacheFolder, cap: 4 * 4096, log: () => {} });
+    const [posts, pictures] = [opened(RENDERINGS), opened(PICTURES)];
+    pictures.keep(OCTOCAT, bytes(4 * 4096));
+    await pictures.settled();
+    for (const post of ['a', 'b', 'c', 'd', 'e']) {
+      posts.keep(postPlace('octocat', post), bytes(4096));
+      await posts.settled();
+    }
+    // Past the cap, down to seven eighths of it: three of five.
+    expect(await posts.room()).toBe(3 * 4096);
+    expect(await pictures.room()).toBe(4 * 4096);
+    expect(await pictures.read(OCTOCAT)).toBeDefined();
+  });
+
+  it('writes nothing anew that’s there already, which is used now all the same', async () => {
+    const { pictures, at } = await kept();
+    pictures.keep(OCTOCAT, bytes(3, 1));
+    await pictures.settled();
+    await utimes(at(OCTOCAT), 1, 1);
+    const before = await lstat(at(OCTOCAT));
+    pictures.keep(OCTOCAT, bytes(3, 1));
+    await pictures.settled();
+    const after = await lstat(at(OCTOCAT));
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
+    // Nor are the same bytes counted twice.
+    expect(await pictures.room()).toBe(4096);
+    pictures.keep(OCTOCAT, bytes(3, 2));
+    await pictures.settled();
+    expect(await pictures.read(OCTOCAT)).toEqual(bytes(3, 2));
+  });
+
+  it('lets go as Lo starts of what wasn’t used for a month', async () => {
+    const { pictures, again, at } = await kept();
+    const day = 24 * 60 * 60;
+    for (const [place, ago] of [
+      [OCTOCAT, 31],
+      [HUBOT, 29],
+    ] as const) {
+      pictures.keep(place, bytes(1));
+      await pictures.settled();
+      const used = Date.now() / 1000 - ago * day;
+      await utimes(at(place), used, used);
+    }
+    const next = again();
+    next.sweep(['octocat', 'hubot']);
+    await next.settled();
+    expect(await next.read(OCTOCAT)).toBeUndefined();
+    expect(await next.read(HUBOT)).toBeDefined();
   });
 
   it('lets go of one picture, or of a bot’s at every size, and of no other', async () => {
@@ -145,7 +207,7 @@ describe('PictureFiles', () => {
     pictures.keep(HUBOT, bytes(1));
     pictures.keep(OCTOCAT, bytes(1));
     await pictures.settled();
-    pictures.keep(attachmentPlace('another', 'octocat'), bytes(MAX_PICTURE));
+    pictures.keep(attachmentPlace('another', 'octocat'), bytes(PICTURES.most));
     pictures.forgetAccount('Octocat');
     await pictures.settled();
     expect(await pictures.read(HUBOT)).toEqual(bytes(1));
@@ -203,10 +265,10 @@ describe('PictureFiles', () => {
   });
 
   it('trims what earlier runs kept past the cap as it starts', async () => {
-    const { pictures, folder, all } = await kept();
+    const { pictures, cacheFolder, all } = await kept();
     for (const place of [OCTOCAT, HUBOT, NOBODY]) pictures.keep(place, bytes(4096));
     await pictures.settled();
-    const smaller = new PictureFiles({ folder, cap: 4096, log: () => {} });
+    const smaller = new KeptFiles(PICTURES, { cacheFolder, cap: 4096, log: () => {} });
     smaller.sweep(['octocat', 'hubot']);
     await smaller.settled();
     expect((await all()).filter((path) => path.includes('/')).length).toBeLessThan(2);

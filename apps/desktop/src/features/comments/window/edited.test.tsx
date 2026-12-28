@@ -9,7 +9,7 @@ import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import type { Bodies, ThreadRow } from '../contract.ts';
+import type { AskedPosts, Bodies, KeptBodies, ThreadRow } from '../contract.ts';
 import type { RenderInput, Rendered, WrittenInput } from '../jobs.ts';
 import { Card } from './Card.tsx';
 import type { Going } from './outbox.ts';
@@ -17,6 +17,8 @@ import { layComment, takeThreads } from './threads.ts';
 
 /** The text GitHub has of the comment, and what it had each time its rendering was asked for. */
 const github = vi.hoisted(() => ({ text: '', asked: [] as string[] }));
+/** What main keeps of each rendering, by the text the window asked for it with. */
+const kept = vi.hoisted(() => new Map<string, string>());
 
 /** Makes a post's tree as the background process does. */
 function render({ html, markdown, page }: RenderInput): Promise<Rendered> {
@@ -28,16 +30,25 @@ function render({ html, markdown, page }: RenderInput): Promise<Rendered> {
 
 vi.mock('./main.ts', () => ({
   main: () => ({
-    bodies({ posts }: { posts: string[] }): Promise<Bodies> {
+    bodies({ posts }: AskedPosts): Promise<Bodies> {
       const { text, asked } = github;
       asked.push(text);
       const html = `<p>${text}</p>`;
+      for (const { markdown } of posts) kept.set(markdown, html);
       return Promise.resolve({
         description: null,
-        posts: posts.map((id) => ({ id, html })),
+        posts: posts.map(({ id }) => ({ id, html })),
         gone: [],
       });
     },
+    kept: ({ posts }: AskedPosts): Promise<KeptBodies> =>
+      Promise.resolve({
+        description: null,
+        posts: posts.flatMap(({ id, markdown }) => {
+          const html = kept.get(markdown);
+          return html === undefined ? [] : [{ id, html }];
+        }),
+      }),
   }),
   commentsJobs: () => ({
     render,
@@ -165,4 +176,9 @@ test('an edited comment never says its old words again, though GitHub still has 
   expect(github.asked).toEqual(['Old words.', 'New words.']);
   expect(post.textContent).toBe('New words.');
   expect(texts.filter((text) => text.includes('Old words'))).toEqual([]);
+  // What's kept for the next time is the rendering of each text, too.
+  expect([...kept]).toEqual([
+    ['Old words.', '<p>Old words.</p>'],
+    ['New words.', '<p>New words.</p>'],
+  ]);
 });

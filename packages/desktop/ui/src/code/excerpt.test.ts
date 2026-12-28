@@ -239,6 +239,11 @@ function titled(lists: string[][]): (readonly [string, string[]])[] {
   return lists.map((keys) => [keys.join(''), keys] as const);
 }
 
+/** New line `line` of `a0`, the file the first excerpt of {@link inScroll} shows. */
+function onA0(line: number) {
+  return { file: 'a0', side: 'new', line } as const;
+}
+
 function at(line: number, side: 'old' | 'new' = 'new'): Place {
   return { file: 'a', side, line };
 }
@@ -1523,6 +1528,18 @@ describe('a new comment’s lines changing', () => {
     expect(excerpt.popoverPinned()).toBe(true);
     expect(inBox(document.activeElement)).toBe(true);
     expect(composer.move({ file: 'a0', side: 'new', from: 7, to: 30 })).toBe(false);
+  });
+
+  test('beside lines, the cursor goes with its box from the box’s lines, and stays where the reader is off them', () => {
+    const { excerpt } = inScroll(1).shown[0]!;
+    const composer = excerpt.compose(onA0(8), 'Hi', composerEvents());
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(8) });
+    expect(composer.move(onA0(10))).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(10) });
+    excerpt.reveal({ kind: 'line', at: onA0(13) });
+    expect(composer.move(onA0(9))).toBe(true);
+    expect(excerpt.popoverPinned()).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(13) });
   });
 });
 

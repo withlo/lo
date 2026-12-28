@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 
-import { queryHash, type Interaction, type Json } from './cassette.ts';
+import { isObject, queryHash, type Interaction, type Json } from './cassette.ts';
 import { replayFetch, type ReplayFetch } from './fetch.ts';
 import { nearestKey, Replay } from './replay.ts';
 
@@ -288,6 +288,10 @@ function changed(poll: 'time' | 'etag' | 'never'): Replay {
   ]);
 }
 
+/** What `replay` answers a request for the resource sent with `headers`. */
+const sends = (replay: Replay, headers: Record<string, string>) =>
+  replay.respond(new Request(RESOURCE, { headers }));
+
 test('a poll the recording ended before gets a 304 for the state it left, by its time', async () => {
   const fetch = replayFetch(changed('time'));
   expect(await get(fetch, RESOURCE)).toEqual([200, 'first', '"a"']);
@@ -309,6 +313,67 @@ test('a poll the recording ended before gets a 304 for the state it left, by its
   }
 });
 
+test('the etag of the state given last gets a 304 however it was recorded, until the next is given', async () => {
+  const replay = changed('time');
+  const glance = async (etag: string) => {
+    const response = await sends(replay, { 'If-None-Match': etag });
+    return [response.status, response.headers.get('etag')];
+  };
+  await sends(replay, {});
+  expect(await glance('"a"')).toEqual([304, '"a"']);
+  await sends(replay, { 'If-Modified-Since': FIRST });
+  expect(await glance('"a"')).toEqual([304, '"a"']);
+  await sends(replay, { 'If-Modified-Since': FIRST });
+  expect(await glance('"b"')).toEqual([304, '"b"']);
+  await expect(glance('"a"')).rejects.toThrow('has no response for');
+});
+
+test('what a test says changed since the recording is given once, and hasn’t changed after', async () => {
+  const pull = { updated_at: '2026-11-06T08:15:07Z', title: 'A title', comments: 1 };
+  const url = 'https://api.github.com/graphql';
+  const query = { query: 'query Pull { title }', operationName: 'Pull', variables: {} };
+  const replay = new Replay('t', [
+    {
+      request: { method: 'GET', url: RESOURCE },
+      response: { status: 200, headers: { etag: '"a"', 'last-modified': FIRST }, body: pull },
+    },
+    {
+      request: { method: 'POST', url, operation: 'Pull', variables: {} },
+      response: { status: 200, headers: {}, body: { title: 'A title' } },
+    },
+  ]);
+  /** Has the resource, or a GraphQL operation's answer, have `fields` from now on. */
+  const now = (what: string, fields: { [key: string]: Json }) =>
+    replay.now(what, (body) => {
+      if (isObject(body)) Object.assign(body, fields);
+    });
+  const read = async (headers: Record<string, string>) => {
+    const response = await sends(replay, headers);
+    const body: unknown = response.status === 200 ? await response.json() : undefined;
+    return { status: response.status, body, etag: response.headers.get('etag') ?? '' };
+  };
+  expect(await read({})).toEqual({ status: 200, body: pull, etag: '"a"' });
+  now(RESOURCE, { comments: 2 });
+  // By its time it hasn't changed, as nothing says it was updated.
+  expect((await read({ 'If-Modified-Since': FIRST })).status).toBe(304);
+  const second = await read({ 'If-None-Match': '"a"' });
+  expect(second).toMatchObject({ status: 200, body: { ...pull, comments: 2 } });
+  expect((await read({ 'If-None-Match': second.etag })).status).toBe(304);
+  const updated = { updated_at: '2026-11-07T01:04:21Z' };
+  now(RESOURCE, updated);
+  const third = await read({ 'If-Modified-Since': FIRST });
+  expect(third.body).toEqual({ ...pull, comments: 2, ...updated });
+  expect((await read({ 'If-Modified-Since': LATER })).status).toBe(304);
+  expect((await read({ 'If-None-Match': second.etag })).status).toBe(200);
+
+  now('Pull', { title: 'Another' });
+  const asked = new Request(url, { method: 'POST', body: JSON.stringify(query) });
+  expect(await (await replay.respond(asked)).json()).toEqual({ title: 'Another' });
+  const other = 'https://api.github.com/repos/o/r';
+  now(other, {});
+  await expect(replay.respond(new Request(other))).rejects.toThrow(`has no GET ${other} to change`);
+});
+
 test('that 304 has the headers of one from GitHub', async () => {
   const response = await replayFetch(changed('time'))(RESOURCE, {
     headers: { 'If-Modified-Since': LATER },
@@ -320,9 +385,6 @@ test('that 304 has the headers of one from GitHub', async () => {
     'x-ratelimit-remaining': '4990',
   });
 });
-
-const sends = (replay: Replay, headers: Record<string, string>) =>
-  replay.respond(new Request(RESOURCE, { headers }));
 
 test('a poll the recording never sent that way still fails the test', async () => {
   // An ETag where it only polled by time, a time where it only polled by ETag, and any poll of a

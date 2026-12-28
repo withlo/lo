@@ -6,17 +6,21 @@
  * main, at the address the document's `image` or `video` gives on Lo's scheme for it; without one,
  * each is a link.
  *
- * Links have no address on the page. Following one hands its target to the document, which opens
- * an `https://` page through main, moves to an anchor in itself, or gives an extension's target
- * (an overview's code or term) to whoever shows it. An anchor's name never becomes an id: the
- * document's `Anchors` give each one an id of Lo's own.
+ * Links have no address on the page, so each says where it goes in the document's tooltip
+ * (`LinkTip.tsx`), unless its words are that address. Following one hands its target to the document,
+ * which opens an `https://` page through main or has a plain `http://` one's address copied, as
+ * `links.ts` decides; moves to an anchor in itself; or gives an extension's target (an overview's code
+ * or term) to whoever shows it. An anchor's name never becomes an id: the document's `Anchors` give
+ * each one an id of Lo's own.
  */
 
 import {
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -57,17 +61,23 @@ import type {
 } from '@lo/markdown';
 import { imageSize } from '@lo/markdown';
 
+import { movedByKey } from '../commands/focus.ts';
+import type { CopySaid } from '../CopyButton.tsx';
 import { UNFOCUSABLE } from '../focus.ts';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import type { NodeKeys } from './keys.ts';
-import { secureLink } from './links.ts';
+import { goingTo, linkTip } from './links.ts';
+import { LinkTipProvider, useLinkTips } from './LinkTip.tsx';
 import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
 
-/** Where a reader followed a link: an `https://` page, a name in the document, or the extension's. */
+/**
+ * Where a reader followed a link: a page, by the `https://` address to open or the `http://` one to
+ * copy (`goingTo`), a name in the document, or the extension's.
+ */
 export type Followed<X extends Extension = Plain> =
   { kind: 'web'; url: string } | { kind: 'anchor'; name: string } | X['target'];
 
@@ -93,8 +103,8 @@ export interface MarkdownExtension<X extends Extension> {
 /** How a document draws: its anchors, where its links go, and its extension. */
 export interface Rendering<X extends Extension = Plain> {
   readonly anchors: Anchors;
-  /** A link was followed, from `from`. Web targets are only ever `https://` pages. */
-  follow(target: Followed<X>, from: Element): void;
+  /** A link was followed, from `from`. Where that copies its address, resolves with how it went. */
+  follow(target: Followed<X>, from: Element): void | Promise<CopySaid>;
   readonly extension: MarkdownExtension<X>;
   /**
    * Whether links can be followed. A copy of text from elsewhere in the document, such as a
@@ -160,7 +170,11 @@ export function MarkdownProvider<X extends Extension>({
   rendering: Rendering<X>;
   children: ReactNode;
 }) {
-  return <RenderingContext value={rendering}>{children}</RenderingContext>;
+  return (
+    <RenderingContext value={rendering}>
+      <LinkTipProvider>{children}</LinkTipProvider>
+    </RenderingContext>
+  );
 }
 
 /** The document's rendering, from the nearest `MarkdownProvider`. */
@@ -751,7 +765,7 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       return <code>{plain.value}</code>;
     case 'link': {
       const inside = drawInlines(plain.children, { ...r, linked: true });
-      const link = drawLink(plain.target, inside, r);
+      const link = drawLink(plain.target, inside, r, { words: wordsOf(plain.children) });
       // One that can't be followed is only what's in it, whose links are their own.
       return link === inside ? drawInlines(plain.children, r) : link;
     }
@@ -789,14 +803,15 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       const src = r.interactive && r.focusable !== false ? r.video?.(plain) : undefined;
       if (!src?.startsWith(MEDIA_SCHEME)) {
         // As a link to it, by its file's name, or as its Markdown has it, by its address.
-        return drawLink({ kind: 'web', url }, name === undefined ? url : withoutBidi(name), r);
+        const words = name === undefined ? url : withoutBidi(name);
+        return drawLink({ kind: 'web', url }, words, r, { words });
       }
       return (
         <Video
           key={src}
           src={src}
           name={name}
-          onOpen={(from) => r.follow({ kind: 'web', url }, from)}
+          onOpen={(from) => void r.follow({ kind: 'web', url }, from)}
         />
       );
     }
@@ -817,12 +832,9 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
     case 'footnoteReference':
       return (
         <sup>
-          {drawLink(
-            { kind: 'anchor', name: plain.name },
-            String(plain.number),
-            r,
-            `Footnote ${plain.number}`,
-          )}
+          {drawLink({ kind: 'anchor', name: plain.name }, String(plain.number), r, {
+            label: `Footnote ${plain.number}`,
+          })}
         </sup>
       );
     default:
@@ -850,25 +862,34 @@ export function textLines(value: string): ReactNode {
   ));
 }
 
+/** What `nodes` say, when they're only words. */
+function wordsOf<X extends Extension>(nodes: readonly Inline<X>[]): string | undefined {
+  const [only, ...rest] = nodes;
+  if (only === undefined || rest.length > 0 || !isPlainInline(only)) return undefined;
+  return only.kind === 'text' ? only.value : undefined;
+}
+
 /**
- * A link to `target` around `children`, or only `children` when it can't be followed: a page that
- * isn't `https://`, an anchor the document doesn't have, or any link in a copy of text.
+ * A link to `target` around `children`, or only `children` when it can't be followed: an address that
+ * isn't a web page's, an anchor the document doesn't have, or any link in a copy of text. `words` are
+ * what it shows, where that's words alone, and `label` what a screen reader says for it instead.
  */
 function drawLink<X extends Extension>(
   target: Target<X>,
   children: ReactNode,
   r: Rendering<X>,
-  label?: string,
+  { words, label }: { words?: string | undefined; label?: string } = {},
 ): ReactNode {
   if (!r.interactive) return children;
   if (!isPlainTarget(target))
     return r.extension.link ? r.extension.link(target, children) : children;
   const plain = target;
   if (plain.kind === 'web') {
-    const url = secureLink(plain.url);
-    if (url === undefined) return children;
+    const going = goingTo(plain.url);
+    if (going === undefined) return children;
+    const { url } = going;
     return (
-      <FollowLink target={{ kind: 'web', url }} label={label}>
+      <FollowLink target={{ kind: 'web', url }} label={label} tip={linkTip(going, words)}>
         {children}
       </FollowLink>
     );
@@ -890,6 +911,8 @@ export interface FollowLinkProps<X extends Extension> {
   children: ReactNode;
   /** What a screen reader says for it, when its text doesn't say it all. */
   label?: string | undefined;
+  /** Where it goes, for its tooltip, and as its description to a screen reader. */
+  tip?: string | undefined;
   className?: string | undefined;
 }
 
@@ -903,23 +926,42 @@ export function FollowLink<X extends Extension>({
   target,
   children,
   label,
+  tip,
   className,
 }: FollowLinkProps<X>) {
   const r = useRendering<X>();
+  const tips = useLinkTips();
+  const ref = useCallback(
+    (link: HTMLElement | null) => (link ? () => tips.gone(link) : undefined),
+    [tips],
+  );
+  const tipped = tip !== undefined && {
+    ref,
+    'aria-description': tip,
+    onMouseEnter: (event: MouseEvent<HTMLElement>) => tips.rest(event.currentTarget, tip, event),
+    onMouseLeave: (event: MouseEvent<HTMLElement>) => tips.leave(event.currentTarget),
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (movedByKey()) tips.focus(event.currentTarget, tip);
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => tips.leave(event.currentTarget),
+  };
   return (
     <a
       role="link"
       {...(r.focusable === false ? UNFOCUSABLE : { tabIndex: 0 })}
+      {...tipped}
       aria-label={label}
       className={className}
       onClick={(event) => {
         event.preventDefault();
-        r.follow(target, event.currentTarget);
+        const { currentTarget: link } = event;
+        tips.press(link, r.follow(target, link), event);
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || modified(event)) return;
         event.preventDefault();
-        r.follow(target, event.currentTarget);
+        const { currentTarget: link } = event;
+        tips.press(link, r.follow(target, link));
       }}
     >
       {children}

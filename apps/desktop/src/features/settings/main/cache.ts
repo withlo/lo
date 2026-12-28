@@ -1,4 +1,4 @@
-// What Settings asks of the cache: how much room the local copies and the images take, and clearing
+// What Settings asks of the cache: how much room the local copies and comments take, and clearing
 // them with the answers Lo saved from GitHub. Nothing here calls Electron, so it runs under unit
 // tests.
 
@@ -13,8 +13,8 @@ export interface Copies {
 }
 
 /**
- * How much room the local copies take against the cap, or why there are none, and how much the
- * images take, which is what `rooms` say in all. Before Lo has looked for git, and while it opens
+ * How much room the local copies take against the cap, or why there are none, and how much comments
+ * and images take, which is what `rooms` say in all. Before Lo has looked for git, and while it opens
  * the cache once it has found it, the answer is `checking`; with no git that works there is no
  * cache.
  */
@@ -23,10 +23,10 @@ export async function measure(
   rooms: Iterable<() => Promise<number>> = [],
 ): Promise<CacheUsage> {
   if (!cache && (status === undefined || status.status === 'found')) return { status: 'checking' };
-  let images = 0;
-  for (const room of rooms) images += await room();
-  if (!cache) return cacheUsage.parse({ status: 'unavailable', images });
-  return cacheUsage.parse({ status: 'ready', used: await cache.size(), cap: cache.cap, images });
+  let comments = 0;
+  for (const room of rooms) comments += await room();
+  if (!cache) return cacheUsage.parse({ status: 'unavailable', comments });
+  return cacheUsage.parse({ status: 'ready', used: await cache.size(), cap: cache.cap, comments });
 }
 
 /** What clears the answers Lo saved from GitHub, which are kept with the accounts. */

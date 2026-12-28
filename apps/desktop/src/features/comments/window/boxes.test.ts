@@ -4450,6 +4450,43 @@ describe('changing a new comment’s lines', () => {
     expect(asked('comments.send')).toMatchObject([{ place: onLines(4, 6), text: 'Look here' }]);
   });
 
+  test.each<[string, Commentable, 'drafted' | 'undrawn' | undefined, string]>([
+    ['main can’t tell', { kind: 'unknown' }, undefined, NO_LINES],
+    [
+      'no line there takes a comment',
+      { kind: 'diff', hunks: [{ old: 2, new: 2, kinds: '  -+' }] },
+      undefined,
+      'No line below takes a comment',
+    ],
+    ['a draft is there', IN_DIFF, 'drafted', 'A draft is already on lines 4–6'],
+    ['the diff doesn’t draw them', IN_DIFF, 'undrawn', 'Couldn’t change the comment’s lines'],
+  ])(
+    'where the lines it asked for can’t be, as %s, it doesn’t go: its box stays with its text, saying why once',
+    async (_, taken, there, why) => {
+      if (there === 'drafted') {
+        const other = await openOn(4, 6);
+        other.drawn.composer.replace(0, 0, 'Mine');
+        shut(other.drawn, true);
+      }
+      const { target, says, drawn, moves } = await openBeforeTaken();
+      if (there === 'undrawn') drawn.composer.move = () => false;
+      const box = boxIn(drawn);
+      const before = notice();
+      void changingLines('lineBelow').run(target);
+      const sent = send(box, 'review');
+      await says(taken);
+      await sent;
+      expect(moves).toEqual([]);
+      expect(asked('comments.send')).toEqual([]);
+      expect(drawn.composer.closed).toBeUndefined();
+      expect(box.state).toMatchObject({ busy: false, text: 'Look here' });
+      expect(notesOf(box.state)).toMatchObject([
+        { title: 'Couldn’t send the comment', text: `${why}.` },
+      ]);
+      expect(notice()).toBe(before);
+    },
+  );
+
   test('a row is refused, its reason its tooltip and a key’s toast: one line, a draft already there, or sending', async () => {
     const { target, moves } = await openOn(5, 5);
     expect(changingLines('dropLast').enabled!(target)).toBe('The comment is on one line');

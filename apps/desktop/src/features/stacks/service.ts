@@ -41,6 +41,11 @@ export interface Forest {
   /** The time between those lists now, in milliseconds. */
   readonly listEvery: number;
   /**
+   * Whether Lo reads them again by itself now: not while the rate limit is very low, when it reads one
+   * only for a merge someone pressed.
+   */
+  readonly listing: boolean;
+  /**
    * Whether the list holds every one around the tabs' pull requests: false over 1,000, when some
    * are left out and a layer above one of them may sit on its branch as a root.
    */
