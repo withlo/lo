@@ -11,19 +11,25 @@
  * else in the base repository. A stack overview is copied only for the stack's own fork: its id
  * must be the number of a pull request from the same fork, as a stack of a fork's branches is
  * numbered, so one fork can't move another's copy.
+ *
+ * Each pull request's fork is fetched into a repository of its own, removed after, and all that's
+ * done for it together has {@link FORK_LIMIT}: past it, git is stopped, and that's said.
  */
 
 import type { OnRef } from '@lo/artifact';
 
 import type { Log } from './actions.ts';
 import { keptRefOf, refOf, type Owner } from './commit.ts';
-import { GitError } from './git.ts';
-import type { GitHub, PullRequest } from './github.ts';
+import { GitError, Stopped } from './git.ts';
+import { messageOf, type GitHub, type PullRequest, type Repository } from './github.ts';
 import { judgeOverview, judgeShape, type Judged } from './judge.ts';
 import type { Remote, Workspace } from './remote.ts';
 
 /** The most commits a copy takes in one move: far more than an overview's history holds. */
 export const HISTORY = 1_000;
+
+/** How long all that's done for one pull request's fork may take together, in milliseconds. */
+export const FORK_LIMIT = 60_000;
 
 /** `keep` couldn't do its work, and why, in words. */
 export class WorkflowError extends Error {
@@ -36,15 +42,27 @@ export interface WorkflowOptions {
   pr: number;
   /** The base repository, the one the workflow runs in: its name, `owner/repo`, and its remote. */
   base: { name: string; remote: Remote };
-  /** The remote for the repository named `name`, `owner/repo`, a fork, which has only so long. */
+  /** The remote for the repository named `name`, `owner/repo`, a fork. */
   fork: (name: string) => Remote;
+  /** How long one pull request's fork has, in milliseconds: {@link FORK_LIMIT} unless it's given. */
+  forkLimit?: number;
+  /**
+   * What each ref of the base repository under `refs/lo/` points at, as GitHub listed them, once,
+   * and as the copies made since moved them.
+   */
+  refs: Map<string, string>;
   github: GitHub;
   log: Log;
+  /** What's fetched from the base repository goes here. */
   workspace: Workspace;
 }
 
 /** The pull request `options` name, as GitHub has it. Throws when it has none. */
-export async function pullOf({ pr, base, github }: WorkflowOptions): Promise<PullRequest> {
+export async function pullOf({
+  pr,
+  base,
+  github,
+}: Pick<WorkflowOptions, 'pr' | 'base' | 'github'>): Promise<PullRequest> {
   const pull = await github.pull(base.name, pr);
   if (!pull) throw new WorkflowError(`${base.name} has no pull request #${pr}.`);
   return pull;
@@ -56,7 +74,7 @@ export async function pullOf({ pr, base, github }: WorkflowOptions): Promise<Pul
  * base repository or GitHub failing throws.
  */
 export async function keep(options: WorkflowOptions, pull: PullRequest): Promise<void> {
-  const { pr, base, log, github } = options;
+  const { pr, log, forkLimit = FORK_LIMIT } = options;
   if (!pull.head) {
     log.info(`#${pr}'s fork was deleted, so there's no overview of it to copy.`);
     return;
@@ -65,15 +83,37 @@ export async function keep(options: WorkflowOptions, pull: PullRequest): Promise
     log.info(`#${pr} isn't from a fork, so there's no overview to copy.`);
     return;
   }
-  const fork = { name: pull.head.name, remote: options.fork(pull.head.name) };
+  const fork = { ...pull.head, remote: options.fork(pull.head.name) };
   log.info(`#${pr} is from ${fork.name}.`);
+  let workspace: Workspace | undefined;
+  try {
+    workspace = await options.workspace.another(AbortSignal.timeout(forkLimit));
+    await copies({ ...options, workspace }, fork);
+  } catch (error) {
+    if (!(error instanceof Stopped)) throw error;
+    log.warning(
+      `${fork.name} took more than ${forkLimit / 1000} s, so what's left of #${pr}'s overview isn't copied until #${pr} is next updated.`,
+    );
+  } finally {
+    workspace?.close();
+  }
+}
+
+/** A fork: the repository, and where to fetch it from. */
+interface Fork extends Repository {
+  remote: Remote;
+}
+
+/** Copies the overview of the pull request `options` name, which is from `fork`, and its stack's. */
+async function copies(options: WorkflowOptions, fork: Fork): Promise<void> {
+  const { pr, base, log, github } = options;
   const judged = await copy(options, fork, { pr });
   const stack = judged?.ok ? judged.header.stack : undefined;
   if (stack === undefined) return;
   if (stack !== pr) {
     // A fork's stack is numbered by its bottom layer, a pull request from the same fork.
     const bottom = await github.pull(base.name, stack);
-    if (bottom?.head?.id !== pull.head.id) {
+    if (bottom?.head?.id !== fork.id) {
       log.warning(
         `#${pr}'s overview names stack ${stack}, and #${stack} isn't a pull request from ${fork.name}, so its stack overview isn't copied.`,
       );
@@ -98,19 +138,16 @@ interface Read {
  */
 async function theirsOf(
   { log, workspace }: WorkflowOptions,
-  fork: { name: string; remote: Remote },
+  fork: Fork,
   owner: Owner,
   { from, to, kept }: { from: string; to: string; kept: string | undefined },
 ): Promise<Read | undefined> {
-  if (!(await workspace.list(fork.remote, [from])).has(from)) {
+  const on: OnRef = owner.stack === undefined ? { pr: owner.pr } : { stack: owner.stack };
+  const tip = await workspace.fetchIfThere(fork.remote, from, 'fork');
+  if (tip === undefined) {
     log.info(`${fork.name} has no ${from}, so there's nothing to copy.`);
     return undefined;
   }
-  const [name, on]: [string, OnRef] =
-    owner.stack === undefined
-      ? [`fork/pr/${owner.pr}`, { pr: owner.pr }]
-      : [`fork/stack/${owner.stack}`, { stack: owner.stack }];
-  const tip = (await workspace.fetch(fork.remote, [{ from, to: name }])).get(from)!;
   const judged = await judgeOverview(workspace.git, tip, on);
   const theirs = `${fork.name}'s ${from}, at ${tip},`;
   const stays = { tip, judged, forward: false };
@@ -159,23 +196,22 @@ async function theirsOf(
  */
 async function copy(
   options: WorkflowOptions,
-  fork: { name: string; remote: Remote },
+  fork: Fork,
   owner: Owner,
 ): Promise<Judged | undefined> {
-  const { base, log, workspace } = options;
+  const { base, log, refs, workspace } = options;
   const from = refOf(owner);
   const to = keptRefOf(owner);
   // The copy first, so the fork sends only what's new to it.
-  const kept = (await workspace.list(base.remote, [to])).has(to)
-    ? (await workspace.fetch(base.remote, [{ from: to, to: 'copy' }])).get(to)
-    : undefined;
+  const kept = refs.has(to) ? await workspace.fetchIfThere(base.remote, to, 'copy') : undefined;
   let read: Read | undefined;
   try {
     read = await theirsOf(options, fork, owner, { from, to, kept });
   } catch (error) {
-    // One that's gone, is private, sends what git refuses, or takes too long.
-    if (!(error instanceof GitError)) throw error;
-    log.warning(`${fork.name} couldn't be read, so its ${from} isn't copied. ${error.message}`);
+    // One that's gone, is private, sends what git refuses, or that fails some way of its own: never
+    // the run's failure.
+    if (error instanceof Stopped) throw error;
+    log.warning(`${fork.name} couldn't be read, so its ${from} isn't copied. ${messageOf(error)}`);
     return undefined;
   }
   if (!read?.forward) return read?.judged;
@@ -183,6 +219,7 @@ async function copy(
   const pushed = await workspace.push(base.remote, tip, to);
   switch (pushed.kind) {
     case 'pushed':
+      refs.set(to, tip);
       log.info(
         kept === undefined
           ? `Copied ${fork.name}'s ${from}, ${tip}, to ${to}.`
@@ -190,10 +227,7 @@ async function copy(
       );
       return judged;
     case 'moved':
-      log.warning(
-        `${to} moved as it was copied to, so it stays as it is (${pushed.said}). The next run copies it again.`,
-      );
-      return judged;
+      throw new GitError(`${to} moved as it was copied to, so it stays as it is: ${pushed.said}`);
     case 'refused':
       // For what the overview holds, such as something GitHub takes for a secret.
       log.warning(`${base.name} refused the copy to ${to}, so it isn't made: ${pushed.said}`);

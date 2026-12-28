@@ -13,7 +13,15 @@ import { git } from '@lo/testing/git';
 import { ATTEMPTS, fold, gitName, type FoldOptions } from '../src/fold.ts';
 import type { PullRequest } from '../src/github.ts';
 import { pullOf } from '../src/keep.ts';
-import { fakeGitHub, fromFork, keptLog, openWorkspace, overviewText, Repos } from './remotes.ts';
+import {
+  fakeGitHub,
+  fromFork,
+  keptLog,
+  openWorkspace,
+  overviewText,
+  refsIn,
+  Repos,
+} from './remotes.ts';
 import { scratch } from './support.ts';
 
 let root: ReturnType<typeof scratch>;
@@ -101,6 +109,7 @@ function setUp() {
       fork: () => {
         throw new Error('The fork is never read.');
       },
+      refs: refsIn(base),
       github: fakeGitHub(pulls, logins),
       log,
       workspace,

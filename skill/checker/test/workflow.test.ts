@@ -5,18 +5,21 @@
  * runner reads.
  */
 
-import { readFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+
+import { gitProgram } from '@lo/testing/git';
 
 import { actionsContext, actionsLog, ContextError } from '../src/actions.ts';
 import { BUDGET } from '../src/catchup.ts';
-import { gitHubApi, GitHubError, isRepositoryName, PAGE } from '../src/github.ts';
+import { gitHubApi, GitHubError, isRepositoryName, PAGE, RateLimitError } from '../src/github.ts';
 import { main } from '../src/main.ts';
 import { tokenHeader } from '../src/remote.ts';
 import { WORKFLOW_PATH, WORKFLOW_TEXT } from '../src/workflow.ts';
-import { MANIFEST } from './support.ts';
+import { MANIFEST, scratch } from './support.ts';
 
 const SOURCE = readFileSync(
   fileURLToPath(new URL('../workflow/lo-overview.yml', import.meta.url)),
@@ -53,13 +56,11 @@ describe('the workflow', () => {
       /^concurrency:\n {2}group: lo-overview-\$\{\{ .+ \}\}\n {2}cancel-in-progress: false\n/m,
     );
     const [minutes] = /^ {4}timeout-minutes: (\d+)$/m.exec(SOURCE)!.slice(1).map(Number);
-    expect(minutes! * 60_000 - BUDGET).toBeGreaterThanOrEqual(4 * 60_000);
+    expect(minutes! * 60_000 - BUDGET).toBeGreaterThanOrEqual(10 * 60_000);
   });
 
-  test('gives its token only what it needs: refs, and reading pull requests and its own runs', () => {
-    expect(SOURCE).toMatch(
-      /^permissions:\n {2}actions: read\n {2}contents: write\n {2}pull-requests: read\n\n/m,
-    );
+  test('gives its token only what it needs: refs, and reading pull requests', () => {
+    expect(SOURCE).toMatch(/^permissions:\n {2}contents: write\n {2}pull-requests: read\n\n/m);
     expect(SOURCE.match(/permissions:/g)).toHaveLength(1);
   });
 
@@ -122,11 +123,70 @@ describe('catch-up on the command line', () => {
       '::error::GITHUB_TOKEN is empty. The workflow passes it the token.',
     ]);
   });
+
+  test('asks the repository with the token, and its fork without', async () => {
+    const { dir, remove } = scratch('token');
+    // A git that writes down what each fetch is run with, and finds no ref there.
+    const log = join(dir, 'fetches');
+    const program = join(dir, 'git');
+    writeFileSync(
+      program,
+      `#!/bin/sh
+if [ "$1" = fetch ]; then
+  { echo "FETCH $*"; env; } >> "$FETCHES"
+  echo "fatal: couldn't find remote ref" >&2
+  exit 128
+fi
+exec "$REAL" "$@"
+`,
+    );
+    chmodSync(program, 0o755);
+    const merged = {
+      number: 5,
+      state: 'closed',
+      merged: true,
+      merged_at: before(0),
+      closed_at: before(0),
+      updated_at: before(0),
+      user: { login: 'forker' },
+      base: { repo: { id: 1, full_name: 'us/repo' } },
+      head: { repo: { id: 2, full_name: 'them/repo' } },
+    };
+    const { fetch } = fetcher((url) => ({ status: 200, body: url.endsWith('/5') ? merged : [] }));
+    vi.stubGlobal('fetch', fetch);
+    let got: Awaited<ReturnType<typeof ran>>;
+    let fetches: string[];
+    try {
+      got = await ran(['catch-up', '--pr', '5'], {
+        PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`,
+        REAL: gitProgram(),
+        FETCHES: log,
+        GITHUB_REPOSITORY: 'us/repo',
+        GITHUB_TOKEN: 'ghs_x',
+      });
+      fetches = readFileSync(log, 'utf8')
+        .split(/^FETCH /m)
+        .slice(1);
+    } finally {
+      vi.unstubAllGlobals();
+      remove();
+    }
+    expect(got).toMatchObject({ status: 0, err: '' });
+    const from = (name: string) => fetches.filter((each) => each.includes(`/${name}.git`));
+    const signed = tokenHeader('ghs_x');
+    expect(from('us/repo')).toHaveLength(1);
+    expect(from('us/repo')[0]).toContain(signed);
+    expect(from('them/repo')).toHaveLength(1);
+    for (const secret of [signed, 'ghs_x', 'Authorization']) {
+      expect(from('them/repo')[0]).not.toContain(secret);
+    }
+    // Nor does any reach the log.
+    expect(got.out).not.toContain('ghs_x');
+  });
 });
 
 describe('the workflow’s environment', () => {
   const env = { GITHUB_REPOSITORY: 'us/repo', GITHUB_TOKEN: 'ghs_x' };
-  const workflowOf = (ref: string) => actionsContext({ ...env, GITHUB_WORKFLOW_REF: ref }).workflow;
 
   test('names the repository, GitHub and its API, and the token', () => {
     expect(actionsContext(env)).toEqual({
@@ -134,7 +194,6 @@ describe('the workflow’s environment', () => {
       server: 'https://github.com',
       api: 'https://api.github.com',
       token: 'ghs_x',
-      workflow: undefined,
     });
     expect(
       actionsContext({
@@ -143,17 +202,6 @@ describe('the workflow’s environment', () => {
         GITHUB_API_URL: 'https://ghe.example.com/api/v3/',
       }),
     ).toMatchObject({ server: 'https://ghe.example.com', api: 'https://ghe.example.com/api/v3' });
-  });
-
-  test('names the workflow’s file and the branch it’s from', () => {
-    const file = 'us/repo/.github/workflows/lo-overview.yml';
-    expect(workflowOf(`${file}@refs/heads/main`)).toEqual({
-      file: 'lo-overview.yml',
-      branch: 'main',
-    });
-    expect(workflowOf(`${file}@refs/heads/release/2.x`)?.branch).toBe('release/2.x');
-    // Run by hand from a tag, it has no branch.
-    expect(workflowOf(`${file}@refs/tags/v1`)).toBeUndefined();
   });
 
   test('refuses anything but HTTPS addresses and a repository’s name', () => {
@@ -264,14 +312,22 @@ function commandsOf(out: string): string[] {
   return read;
 }
 
+/** What GitHub answers a request with, in a test. */
+interface Answer {
+  status: number;
+  body: unknown;
+  headers?: Record<string, string>;
+}
+
 /** A fetch that answers each request with what `answer` gives, and keeps what was asked. */
-function fetcher(answer: (url: string) => { status: number; body: unknown }) {
+function fetcher(answer: (url: string) => Answer) {
   const asked: { url: string; authorization: string | null }[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push({ url, authorization: new Headers(init?.headers).get('Authorization') });
-    const { status, body } = answer(url);
-    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+    const { status, body, headers = {} } = answer(url);
+    const text = typeof body === 'string' ? body : JSON.stringify(body);
+    return new Response(text, { status, headers });
   };
   return { asked, fetch };
 }
@@ -279,14 +335,14 @@ function fetcher(answer: (url: string) => { status: number; body: unknown }) {
 /** Waits for nothing. */
 const pause = async (): Promise<void> => {};
 
-/** What `updated` gives of `pages`, at most `most`, and which pages it asked for. */
-async function updatedOf(pages: unknown[], most = 1_000) {
+/** What `updated` gives of `pages`, and which pages it asked for. */
+async function updatedOf(pages: unknown[]) {
   const { asked, fetch } = fetcher((url) => ({
     status: 200,
     body: pages[Number(new URL(url).searchParams.get('page')) - 1] ?? [],
   }));
   const github = gitHubApi('https://api.github.com', 't', fetch);
-  const pulls = await github.updated('us/repo', new Date('2026-12-01T00:00:00Z'), most);
+  const pulls = await github.updated('us/repo', new Date('2026-12-01T00:00:00Z'));
   return { pulls, asked: asked.map(({ url }) => new URL(url)) };
 }
 
@@ -295,12 +351,11 @@ function before(seconds: number): string {
   return new Date(Date.UTC(2026, 11, 28, 12) - seconds * 1000).toISOString();
 }
 
-/** What `lastRun` gives of GitHub's answer `body`, and the address it asked. */
-async function lastOf(body: unknown) {
-  const { asked, fetch } = fetcher(() => ({ status: 200, body }));
-  const github = gitHubApi('https://api.github.com', 't', fetch);
-  const at = await github.lastRun('us/repo', 'lo-overview.yml', 'release/2.x');
-  return { at, url: new URL(asked[0]!.url) };
+/** The error `pull` fails with when GitHub answers with `answer`. */
+async function refusalOf(answer: Answer): Promise<unknown> {
+  const { fetch } = fetcher(() => answer);
+  const github = gitHubApi('https://api.github.com', 't', fetch, pause);
+  return github.pull('us/repo', 5).catch((error: unknown) => error);
 }
 
 describe('what GitHub says', () => {
@@ -310,6 +365,7 @@ describe('what GitHub says', () => {
     merged: true,
     merged_at: '2026-11-28T08:00:00Z',
     closed_at: '2026-11-28T08:00:01Z',
+    updated_at: '2026-11-29T10:00:00Z',
     user: { login: 'forker' },
     base: { repo: { id: 1, full_name: 'us/repo' } },
     head: { repo: { id: 2, full_name: 'them/repo' } },
@@ -331,6 +387,7 @@ describe('what GitHub says', () => {
       state: 'merged',
       mergedAt: '2026-11-28T08:00:00Z',
       closedAt: '2026-11-28T08:00:01Z',
+      updatedAt: '2026-11-29T10:00:00Z',
       author: 'forker',
     });
     expect(asked[0]!.url).toBe('https://api.github.com/repos/us/repo/pulls/5');
@@ -377,6 +434,7 @@ describe('what GitHub says', () => {
   test('refuses an answer of another shape, or another pull request', async () => {
     for (const body of [
       { ...PULL, number: 6 },
+      { ...PULL, updated_at: undefined },
       { ...PULL, base: { repo: { id: 1, full_name: '../x' } } },
       { ...PULL, head: { repo: { id: 'two', full_name: 'them/repo' } } },
       'not json',
@@ -388,7 +446,7 @@ describe('what GitHub says', () => {
     }
   });
 
-  test('asks again once after a server error, and says what a refusal says', async () => {
+  test('asks again once after a server error, or an answer that breaks off, and says what a refusal says', async () => {
     let calls = 0;
     const flaky = fetcher(() =>
       calls++ === 0 ? { status: 502, body: '' } : { status: 200, body: PULL },
@@ -399,6 +457,16 @@ describe('what GitHub says', () => {
       number: 5,
     });
     expect(calls).toBe(2);
+    let broken = 0;
+    const breaks: typeof globalThis.fetch = async () => {
+      if (broken++ > 0) return new Response(JSON.stringify(PULL));
+      const cut = new ReadableStream({ start: (stream) => stream.error(new Error('cut off')) });
+      return new Response(cut);
+    };
+    expect(
+      await gitHubApi('https://api.github.com', 't', breaks, pause).pull('us/repo', 5),
+    ).toMatchObject({ number: 5 });
+    expect(broken).toBe(2);
     const refused = fetcher(() => ({
       status: 403,
       body: { message: 'Resource not accessible by integration\n::error::x' },
@@ -406,6 +474,43 @@ describe('what GitHub says', () => {
     await expect(
       gitHubApi('https://api.github.com', 't', refused.fetch, pause).pull('us/repo', 5),
     ).rejects.toThrow('GitHub answered 403: Resource not accessible by integration ::error::x.');
+  });
+
+  test('tells GitHub’s rate limit, its own or the one on bursts, from any other refusal', async () => {
+    const body = { message: 'API rate limit exceeded' };
+    for (const answer of [
+      { status: 403, body, headers: { 'x-ratelimit-remaining': '0' } },
+      { status: 403, body, headers: { 'retry-after': '60' } },
+      { status: 429, body },
+    ]) {
+      expect(await refusalOf(answer)).toBeInstanceOf(RateLimitError);
+    }
+    const other = await refusalOf({ status: 403, body, headers: { 'x-ratelimit-remaining': '9' } });
+    expect(other).toBeInstanceOf(GitHubError);
+    expect(other).not.toBeInstanceOf(RateLimitError);
+  });
+
+  test('lists the overviews’ refs at once, by their prefix, and refuses a list of anything else', async () => {
+    const id = 'a'.repeat(40);
+    const ref = (name: string) => ({ ref: name, object: { type: 'commit', sha: id } });
+    const { asked, fetch } = fetcher(() => ({
+      status: 200,
+      body: [ref('refs/lo/pr/5'), ref('refs/lo/kept/pr/6')],
+    }));
+    const github = gitHubApi('https://api.github.com', 't', fetch);
+    expect([...(await github.refs('us/repo'))]).toEqual([
+      ['refs/lo/pr/5', id],
+      ['refs/lo/kept/pr/6', id],
+    ]);
+    expect(asked.map(({ url }) => url)).toEqual([
+      'https://api.github.com/repos/us/repo/git/matching-refs/lo/',
+    ]);
+    for (const body of [{}, [{}], [{ ref: 'refs/lo/pr/5', object: { sha: 'main' } }]]) {
+      const odd = fetcher(() => ({ status: 200, body }));
+      await expect(
+        gitHubApi('https://api.github.com', 't', odd.fetch).refs('us/repo'),
+      ).rejects.toThrow(GitHubError);
+    }
   });
 
   test('maps a commit to the account GitHub links its author to, if any', async () => {
@@ -452,11 +557,14 @@ describe('what GitHub says', () => {
     expect(asked[0]!.search).toBe('?state=all&sort=updated&direction=desc&per_page=100&page=1');
   });
 
-  test('lists no more than it’s asked for, and refuses a list of anything else', async () => {
-    const many = Array.from({ length: PAGE }, (_, at) => listed(500 - at, before(at)));
-    const { pulls, asked } = await updatedOf([many, many], 3);
-    expect(pulls.map(({ number }) => number)).toEqual([500, 499, 498]);
-    expect(asked).toHaveLength(1);
+  test('lists every one, however many, and refuses a list of anything else', async () => {
+    const pages = Array.from({ length: 12 }, (_, page) =>
+      Array.from({ length: PAGE }, (_each, n) => listed(5_000 - page * PAGE - n, before(page))),
+    );
+    const { pulls, asked } = await updatedOf(pages);
+    expect(pulls).toHaveLength(12 * PAGE);
+    // The last page was full, so one more is asked for.
+    expect(asked).toHaveLength(13);
     for (const page of [
       { message: 'no list' },
       [{ number: 5 }],
@@ -465,22 +573,6 @@ describe('what GitHub says', () => {
       [listed(5, before(0), { merged_at: undefined })],
     ]) {
       await expect(updatedOf([page])).rejects.toThrow(GitHubError);
-    }
-  });
-
-  test('says when the workflow last went through as something landed on a branch', async () => {
-    const { at, url } = await lastOf({ workflow_runs: [{ created_at: before(60) }] });
-    expect(at).toEqual(new Date(before(60)));
-    expect(url.pathname).toBe('/repos/us/repo/actions/workflows/lo-overview.yml/runs');
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      event: 'push',
-      status: 'success',
-      per_page: '1',
-      branch: 'release/2.x',
-    });
-    expect((await lastOf({ workflow_runs: [] })).at).toBeUndefined();
-    for (const body of [{}, { workflow_runs: [{}] }, { workflow_runs: [{ created_at: 'now' }] }]) {
-      await expect(lastOf(body)).rejects.toThrow(GitHubError);
     }
   });
 });

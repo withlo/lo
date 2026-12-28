@@ -81,13 +81,14 @@ Commands:
   done      Say the overview is written. When a push came in meanwhile, it says to write it again.
   catch-up  For the repository's workflow. Add the terms that wait for each pull request that has
             merged to the repository's definitions, refs/lo/terms, and drop those that wait for one
-            that closed without merging, however long ago. Then, for each pull request updated since
-            the workflow last went through, at most 90 days ago: when it comes from a fork, copy the
-            fork's refs/lo/pr/<number>, and the stack overview its header names, to
-            refs/lo/kept/pr/<number> and refs/lo/kept/stack/<id> in the repository, when it's an
-            overview Lo shows and the copy moves forward to it; and when it merged, suggest the
-            changes its overview marks (changed) in the definitions. With --pr, only pull request
-            <number>, however old.
+            that closed without merging, however long ago. Then, for each pull request the runs
+            before left, and each updated since the last one began, or in the last 90 days the first
+            time: when it comes from a fork, copy the fork's refs/lo/pr/<number>, and the stack
+            overview its header names, to refs/lo/kept/pr/<number> and refs/lo/kept/stack/<id> in
+            the repository, when it's an overview Lo shows and the copy moves forward to it; and
+            when it merged, suggest the changes its overview marks (changed) in the definitions.
+            After 6 minutes it leaves the rest to the next run, at refs/lo/left. With --pr, only
+            pull request <number>, however old.
 
             It runs in GitHub Actions, in the repository GITHUB_REPOSITORY names, with the token in
             GITHUB_TOKEN, and fetches nothing but git data, as data.
@@ -115,8 +116,8 @@ Options:
   --help          Print this.
 
 Exit status: check and commit exit 0 when the overview has no errors, 1 when it has errors, and 2
-when it can't be checked. catch-up exits 0 once it's done what there was to do, and 2 when it
-couldn't do all of it. The others exit 0 once they've done it, and 2 when they couldn't.
+when it can't be checked. catch-up exits 0 when nothing went wrong, though it may leave some to the
+next run, and 2 when something did. The others exit 0 once they've done it, and 2 when they couldn't.
 `;
 
 /** What the command line asks for. */
@@ -377,9 +378,6 @@ function numberOf(given: string | undefined, option: 'pr' | 'stack'): number | u
   return Number(given);
 }
 
-/** How long a fork has for each answer git waits for, in milliseconds: far more than one takes. */
-const FORK_LIMIT = 30_000;
-
 /**
  * Runs `catch-up`, as the repository's workflow does, for pull request `pr` alone when it's given,
  * in a repository of its own that's removed after, and returns the exit status: 2 for anything that
@@ -397,7 +395,6 @@ async function workflow(
     workspace = await Workspace.open(env);
     await catchUp({
       pr,
-      workflow: context.workflow,
       base: {
         name: context.repository,
         remote: {
@@ -406,7 +403,7 @@ async function workflow(
         },
       },
       // A fork is fetched from without the token, which is for the base repository alone.
-      fork: (name) => ({ url: repositoryUrl(context.server, name), limit: FORK_LIMIT }),
+      fork: (name) => ({ url: repositoryUrl(context.server, name) }),
       github: gitHubApi(context.api, context.token),
       log,
       workspace,

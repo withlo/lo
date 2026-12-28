@@ -21,6 +21,11 @@ export class NoGit extends GitError {
   override name = 'NoGit';
 }
 
+/** Git was stopped, or never started, since what {@link Git.signal} is of was over. */
+export class Stopped extends GitError {
+  override name = 'Stopped';
+}
+
 /** Reading an object would take git past the most it may write in one run. */
 export class TooMuch extends GitError {
   override name = 'TooMuch';
@@ -88,6 +93,8 @@ export interface Git {
   /** The folder git runs in, which sets the repository. */
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Once it's aborted, each git that's running is stopped, and none starts. */
+  signal?: AbortSignal | undefined;
 }
 
 /** Git in `cwd`, as the user has it, with the network closed. Throws when there's no git. */
@@ -98,16 +105,28 @@ export function gitIn(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = proc
 }
 
 /**
- * Starts git with `args`, which hold neither a commit nor a path: `alone` in a process group of its
- * own, so what it starts can be stopped with it.
+ * Starts git with `args`, which hold neither a commit nor a path. One that a signal may stop runs in
+ * a process group of its own, so what it starts is stopped with it.
  */
-function start(git: Git, args: readonly string[], alone = false): ChildProcess {
-  return spawn(git.program, args, {
-    cwd: git.cwd,
-    env: git.env,
+function start({ program, cwd, env, signal }: Git, args: readonly string[]): ChildProcess {
+  if (signal?.aborted) throw stopped(args);
+  const child = spawn(program, args, {
+    cwd,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
-    detached: alone,
+    detached: signal !== undefined,
   });
+  if (signal) {
+    const stop = () => stopGroup(child);
+    signal.addEventListener('abort', stop, { once: true });
+    child.on('close', () => signal.removeEventListener('abort', stop));
+  }
+  return child;
+}
+
+/** That git, run with `args`, was stopped. */
+function stopped([command = '']: readonly string[]): Stopped {
+  return new Stopped(`git ${command} was stopped.`);
 }
 
 /** Stops `child`, which runs in a process group of its own, and what it started. */
@@ -130,7 +149,7 @@ function startFailure(error: unknown): GitError {
  * words when it fails.
  */
 export async function run(git: Git, args: readonly string[], input?: Uint8Array): Promise<Buffer> {
-  const ran = await exec(git, args, { input });
+  const ran = await exec(git, args, input);
   if (ran.status === 0) return ran.out;
   throw new GitError(ran.err || `git ${args[0] ?? ''} failed without saying why.`);
 }
@@ -144,28 +163,15 @@ export interface Ran {
 
 /**
  * Runs git with `args`, giving it `input`, and returns what it did, whether it failed or not.
- * Rejects only when git doesn't start, writes more than Lo reads, or, given a `limit` in
- * milliseconds, takes longer, which stops it.
+ * Rejects only when git doesn't start, writes more than Lo reads, or is stopped.
  */
-export function exec(
-  git: Git,
-  args: readonly string[],
-  { input, limit }: { input?: Uint8Array | undefined; limit?: number | undefined } = {},
-): Promise<Ran> {
+export function exec(git: Git, args: readonly string[], input?: Uint8Array): Promise<Ran> {
   return new Promise((resolve, reject) => {
-    const child = start(git, args, limit !== undefined);
+    const child = start(git, args);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let length = 0;
     let said = 0;
-    let late = false;
-    const timer =
-      limit === undefined
-        ? undefined
-        : setTimeout(() => {
-            late = true;
-            stopGroup(child);
-          }, limit);
     child.stdout?.on('data', (chunk: Buffer) => {
       length += chunk.length;
       if (length > OUTPUT_LIMIT) child.kill();
@@ -176,17 +182,10 @@ export function exec(
       said += chunk.length;
       if (said <= OUTPUT_LIMIT) err.push(chunk);
     });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      reject(startFailure(error));
-    });
+    child.on('error', (error) => reject(startFailure(error)));
     child.on('close', (status) => {
-      clearTimeout(timer);
-      if (late) {
-        const seconds = Math.round((limit ?? 0) / 1000);
-        reject(
-          new GitError(`git ${args[0] ?? ''} took more than ${seconds} s, so it was stopped.`),
-        );
+      if (status !== 0 && git.signal?.aborted) {
+        reject(stopped(args));
         return;
       }
       if (length > OUTPUT_LIMIT) {
@@ -381,6 +380,7 @@ class Batch {
     this.#child = child;
     this.#output = new Output(child.stdout!, async () => {
       await closed;
+      if (this.#git.signal?.aborted) return stopped(['cat-file']);
       const said = Buffer.concat(err).toString('utf8').trim();
       return failed ?? new GitError(said || 'git cat-file stopped without saying why.');
     });

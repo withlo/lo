@@ -970,16 +970,22 @@ the same parser Lo uses, so an artifact that passes will render. It checks that:
 
 A repository with the skill installed has a workflow, `.github/workflows/lo-overview.yml`, unless
 each install passed `--no-workflow`. It runs the checker's `catch-up` on GitHub each time something
-lands on the default branch, by the skill's version, for every PR there's something to do for. Its
-file is always the default branch's, so its token, which can write, is never within a fork's reach,
-and it never checks out or runs a PR's code: it fetches git data alone, into an empty repository, as
-data. It doesn't run on `pull_request_target`, which GitHub blocks in public repos.
+lands on the default branch, by the skill's version, for every PR there's something to do for. A
+fork can neither change its file nor start it, so its token, which can write, is never within a
+fork's reach, and it never checks out or runs a PR's code: it fetches git data alone, into empty
+repositories, as data. It doesn't run on `pull_request_target`, which GitHub blocks in public repos.
 
 - **What it looks at.** First each PR that a term waits for, however long ago it ended. Then those
-  updated since the last run that went through, less an hour, and 90 days back at most, as the first
-  run looks. A run that fails doesn't count, so the next one looks as far back. A fork that's gone,
-  fails or is slow is said in the log, and fails nothing. What merges into another branch waits for
-  the next push to the default one.
+  the runs before it left, and those updated since the last one began, less an hour, or in the last
+  90 days the first time. What merges into another branch waits for the next push to the default
+  one.
+- **What it leaves.** It begins with no other PR after 6 minutes, and writes what's left, or went
+  wrong, to `refs/lo/left` in the base repo, which only it writes, for the next run. While there's
+  any, each run does some PR no run did before, whatever forks do: the repo's own first, then the
+  fork's that has waited longest, then a PR from each fork in turn, merged ones before open ones.
+  Between them it tries again what went wrong, so that holds back no other.
+- **What fails it.** GitHub or the base repo failing for a PR, at the run's end, the first time. A
+  fork that's gone, fails or takes over a minute for one PR is said in the log, and fails nothing.
 - **Forks' overviews.** For a PR from a fork, it copies the fork's overview, and the stack overview
   it names, to `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's
   one Lo shows. A copy only moves forward. Lo reads it when the base repo and the fork have none.

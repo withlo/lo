@@ -49,7 +49,7 @@ import {
 
 import { gitCode } from './code.ts';
 import { keptRefOf, refOf } from './commit.ts';
-import { run, type Git } from './git.ts';
+import { GitError, run, type Git } from './git.ts';
 import { plain, type PullRequest } from './github.ts';
 import { judgeOverview } from './judge.ts';
 import { HISTORY, pullOf, WorkflowError, type WorkflowOptions } from './keep.ts';
@@ -58,8 +58,13 @@ import type { CommitHeader } from './listing.ts';
 /** How many times the store is read and pushed before `fold` gives up on it moving. */
 export const ATTEMPTS = 5;
 
-/** Who commits the store: GitHub's own account for workflows. */
-const COMMITTER = 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>';
+/**
+ * The definitions can't take a change for what it holds: it would leave them too large, or not ones
+ * Lo reads, or the base repository refused it.
+ */
+export class ChangeError extends WorkflowError {
+  override name = 'ChangeError';
+}
 
 export interface FoldOptions extends WorkflowOptions {
   /** The time now: the store's commit's, and a suggestion's when GitHub doesn't say when it merged. */
@@ -69,6 +74,9 @@ export interface FoldOptions extends WorkflowOptions {
   /** Runs before each push of the store. */
   beforePush?: () => Promise<void>;
 }
+
+/** What folding the terms that wait takes: no overview, so none of the base repository's refs. */
+type WaitingOptions = Omit<FoldOptions, 'refs'>;
 
 /** What suggesting a definition of one term did. */
 export type Suggested =
@@ -99,9 +107,9 @@ export async function waitingIn({
   base,
   workspace,
 }: Pick<FoldOptions, 'base' | 'workspace'>): Promise<number[] | undefined> {
-  if (!(await workspace.list(base.remote, [STORE_REF])).has(STORE_REF)) return undefined;
-  const refs = await workspace.fetch(base.remote, [{ from: STORE_REF, to: 'terms' }]);
-  const store = await storeAt(workspace.git, refs.get(STORE_REF)!);
+  const tip = await workspace.fetchIfThere(base.remote, STORE_REF, 'terms');
+  if (tip === undefined) return undefined;
+  const store = await storeAt(workspace.git, tip);
   return [...store.waiting.keys()];
 }
 
@@ -109,7 +117,7 @@ export async function waitingIn({
  * Adds the terms that wait for `pull`, the pull request `options` name, once it merged, or drops
  * them once it closed without merging. They wait on while it's open.
  */
-export async function foldWaiting(options: FoldOptions, pull: PullRequest): Promise<void> {
+export async function foldWaiting(options: WaitingOptions, pull: PullRequest): Promise<void> {
   switch (pull.state) {
     case 'open':
       return;
@@ -126,7 +134,7 @@ export async function foldWaiting(options: FoldOptions, pull: PullRequest): Prom
 }
 
 /** Drops the terms waiting for the pull request `options` name, which closed without merging. */
-async function dropWaiting(options: FoldOptions): Promise<void> {
+async function dropWaiting(options: WaitingOptions): Promise<void> {
   const { pr } = options;
   await change(options, `Drop the terms waiting for pull request #${pr}`, async (store) => {
     const waiting = store.waiting.get(pr);
@@ -149,7 +157,7 @@ async function dropWaiting(options: FoldOptions): Promise<void> {
 }
 
 /** Adds the terms waiting for the pull request `options` name, which merged. */
-async function mergeWaiting(options: FoldOptions): Promise<void> {
+async function mergeWaiting(options: WaitingOptions): Promise<void> {
   const { pr } = options;
   await change(options, `Add the terms that waited for pull request #${pr}`, async (store) => {
     const { store: next, added } = addWaiting(store, pr);
@@ -162,16 +170,16 @@ async function mergeWaiting(options: FoldOptions): Promise<void> {
  * marks as changed.
  */
 export async function suggestChanges(options: FoldOptions, pull: PullRequest): Promise<void> {
-  const { pr, base, log, workspace } = options;
+  const { pr, base, log, refs, workspace } = options;
   const now = options.now ?? (() => new Date());
   const [own, kept] = [refOf({ pr }), keptRefOf({ pr })];
-  const listed = await workspace.list(base.remote, [own, kept]);
-  const ref = [own, kept].find((each) => listed.has(each));
-  if (ref === undefined) {
+  const ref = [own, kept].find((each) => refs.has(each));
+  // The overview Lo shows alone, without its history.
+  const id = ref && (await workspace.fetchIfThere(base.remote, ref, 'overview', { depth: 1 }));
+  if (ref === undefined || id === undefined) {
     log.info(`#${pr} has no overview, so it suggests no definitions.`);
     return;
   }
-  const id = (await workspace.fetch(base.remote, [{ from: ref, to: 'overview' }])).get(ref)!;
   const judged = await judgeOverview(workspace.git, id, { pr });
   if (!judged.ok) {
     log.warning(
@@ -225,7 +233,7 @@ function info(text: string): Line {
  * was given. When the ref moved meanwhile, it's read and made again, {@link ATTEMPTS} times in all.
  */
 async function change(
-  options: FoldOptions,
+  options: WaitingOptions,
   subject: string,
   make: (store: Store, tip: string) => Promise<{ next: Store; lines: readonly Line[] }>,
 ): Promise<void> {
@@ -248,17 +256,18 @@ async function change(
     }
     const text = fittedStoreText(next);
     if (text === undefined) {
-      throw new WorkflowError(
+      throw new ChangeError(
         `With #${pr}'s change, ${STORE_FILE} would be larger than ${STORE_LIMITS.size / 1024 / 1024} MiB, the most the store may be, so it isn't made.`,
       );
     }
     const reread = parseStore(text);
     if (!reread.ok) {
-      throw new WorkflowError(
+      throw new ChangeError(
         `With #${pr}'s change, ${STORE_FILE} wouldn't be one Lo reads, so it isn't made: ${reread.problem.message}`,
       );
     }
-    const commit = await storeCommit(workspace.git, text, tip, subject, now());
+    const file = { name: STORE_FILE, text };
+    const commit = await workspace.commit(file, { parent: tip, subject, date: now() });
     await options.beforePush?.();
     const pushed = await workspace.push(base.remote, commit, STORE_REF);
     switch (pushed.kind) {
@@ -272,13 +281,13 @@ async function change(
         );
         continue;
       case 'refused':
-        throw new WorkflowError(`${base.name} refused #${pr}'s change: ${pushed.said}`);
+        throw new ChangeError(`${base.name} refused #${pr}'s change: ${pushed.said}`);
       default:
         pushed satisfies never;
         throw new WorkflowError(`Pushing to ${STORE_REF} gave ${JSON.stringify(pushed)}.`);
     }
   }
-  throw new WorkflowError(
+  throw new GitError(
     `${STORE_REF} moved each of the ${ATTEMPTS} times #${pr}'s change was made, so it isn't. The workflow's next run makes it.`,
   );
 }
@@ -405,7 +414,7 @@ export function suggestInto(
     }
     const changed = withSuggestion(next, current.key, { definition, ...given });
     if (!changed) {
-      const why = `people wrote the ${STORE_LIMITS.suggestions} suggestions it has, the most it holds.`;
+      const why = `it has ${STORE_LIMITS.suggestions} suggestions, the most it holds, and each is a person's or newer.`;
       suggested.push({ kind: 'refused', name, why });
       continue;
     }
@@ -490,46 +499,4 @@ function named(name: string): string {
 /** `date` as the store writes a time, to the second, in UTC. */
 function timeOf(date: Date): string {
   return date.toISOString().replace(/\.\d+Z$/, 'Z');
-}
-
-/**
- * Writes `text` as `terms.json`, the one file of a new commit named `subject` whose parent is
- * `parent`, and returns the commit's id.
- */
-async function storeCommit(
-  git: Git,
-  text: string,
-  parent: string,
-  subject: string,
-  date: Date,
-): Promise<string> {
-  const blob = await objectId(
-    git,
-    ['hash-object', '-w', '--stdin', '--no-filters'],
-    Buffer.from(text),
-  );
-  const tree = await objectId(
-    git,
-    ['mktree', '-z'],
-    Buffer.from(`100644 blob ${blob}\t${STORE_FILE}\0`),
-  );
-  const when = `${Math.floor(date.getTime() / 1000)} +0000`;
-  const commit = [
-    `tree ${tree}`,
-    `parent ${parent}`,
-    `author ${COMMITTER} ${when}`,
-    `committer ${COMMITTER} ${when}`,
-    '',
-    subject,
-    '',
-  ].join('\n');
-  return objectId(git, ['hash-object', '-t', 'commit', '-w', '--stdin'], Buffer.from(commit));
-}
-
-async function objectId(git: Git, args: readonly string[], input: Uint8Array): Promise<string> {
-  const id = (await run(git, args, input)).toString('utf8').trim();
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) {
-    throw new WorkflowError(`git ${args[0] ?? ''} answered ${JSON.stringify(plain(id))}.`);
-  }
-  return id;
 }

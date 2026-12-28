@@ -128,6 +128,17 @@ export class Repos {
   }
 }
 
+/** The refs of the bare repository `repo` under `refs/lo/`, and what each points at. */
+export function refsIn(repo: string): Map<string, string> {
+  const listed = git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/lo/');
+  const refs = new Map<string, string>();
+  for (const line of listed.split('\n')) {
+    const [ref = '', id = ''] = line.split(' ');
+    if (ref !== '') refs.set(ref, id);
+  }
+  return refs;
+}
+
 /** An overview of `pr`'s `artifact.md`, with a tl;dr of `tldr` and then `body`. */
 export function overviewText(
   pr: number,
@@ -152,18 +163,20 @@ export function fromFork(number: number, more: Partial<PullRequest> = {}): PullR
     state: 'open',
     mergedAt: undefined,
     closedAt: undefined,
+    updatedAt: '2026-12-28T11:30:00Z',
     author: 'writer',
     ...more,
   };
 }
 
 /**
- * A GitHub that has `pulls`, all of them updated since any time it's asked about, and maps the
- * commits in `logins` to those accounts. No run of the workflow has gone through on it.
+ * A GitHub that has `pulls`, maps the commits in `logins` to those accounts, and has the refs of the
+ * bare repository `base`.
  */
 export function fakeGitHub(
   pulls: readonly PullRequest[],
   logins: Readonly<Record<string, string>> = {},
+  base?: string,
 ): GitHub & { asked: string[] } {
   const asked: string[] = [];
   return {
@@ -172,13 +185,15 @@ export function fakeGitHub(
       asked.push(`pull ${repo} ${number}`);
       return pulls.find((each) => each.number === number);
     },
-    updated: async (repo, since, most) => {
+    updated: async (repo, since) => {
       asked.push(`updated ${repo} ${since.toISOString()}`);
-      return pulls.slice(0, most);
+      return pulls
+        .filter(({ updatedAt }) => new Date(updatedAt) >= since)
+        .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     },
-    lastRun: async (repo, file, branch) => {
-      asked.push(`run ${repo} ${file} ${branch}`);
-      return undefined;
+    refs: async (repo) => {
+      asked.push(`refs ${repo}`);
+      return base === undefined ? new Map() : refsIn(base);
     },
     commitLogin: async (repo, id) => {
       asked.push(`commit ${repo} ${id}`);

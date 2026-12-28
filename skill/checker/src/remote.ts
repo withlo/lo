@@ -1,10 +1,11 @@
 /**
  * The workflow's git: an empty bare repository of its own, in a new folder, that `catch-up` fetches
- * git data into, as data, and pushes from. Nothing is ever checked out, so no file a fork holds
- * is written anywhere, and nothing a fork sends is run: git reads no config but what's set here, so
- * no hook, helper or other program a config could name runs, and every object fetched is checked as
- * it arrives. Only HTTPS reaches the network (a local folder, in tests), and only the base
- * repository's address is given the token, as a header git sends to it alone.
+ * git data into, as data, and pushes from, and another for each pull request from a fork, removed
+ * after it. Nothing is ever checked out, so no file a fork holds is written anywhere, and nothing a
+ * fork sends is run: git reads no config but what's set here, so no hook, helper or other program a
+ * config could name runs, and every object fetched is checked as it arrives. Only HTTPS reaches the
+ * network (a local folder, in tests), and only the base repository's address is given the token, as
+ * a header git sends to it alone.
  *
  * Every ref a remote names is fetched into this repository's own `refs/workflow/`, so what a remote
  * holds lands nowhere else, and `FETCH_HEAD` is never written.
@@ -12,7 +13,7 @@
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import {
   exec,
@@ -33,9 +34,10 @@ export interface Remote {
   url: string;
   /** The `Authorization` header to send it, or undefined to send none. */
   authorization?: string | undefined;
-  /** How long it has for each answer, in milliseconds, or undefined for as long as it takes. */
-  limit?: number | undefined;
 }
+
+/** Who writes the workflow's own commits: GitHub's own account for workflows. */
+const COMMITTER = 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>';
 
 /** What pushing a commit to a ref did. */
 export type Pushed =
@@ -48,6 +50,14 @@ export type Pushed =
 export interface Walked {
   id: string;
   parents: string[];
+}
+
+/** What git says of a ref that isn't there, fetched by its name. */
+const NO_REF = /^fatal: couldn't find remote ref /m;
+
+/** A ref that was fetched by its name isn't there. */
+class NoRef extends GitError {
+  override name = 'NoRef';
 }
 
 /** The `Authorization` header that signs git in to GitHub with `token`, as checkout's does. */
@@ -120,22 +130,32 @@ export class Workspace {
   readonly dir: string;
   /** Git in it, with the network closed, for reading objects. */
   readonly git: Git;
-  readonly #program: string;
   readonly #env: NodeJS.ProcessEnv;
 
-  private constructor(dir: string, program: string, env: NodeJS.ProcessEnv) {
+  private constructor(
+    dir: string,
+    program: string,
+    env: NodeJS.ProcessEnv,
+    signal?: AbortSignal | undefined,
+  ) {
     this.dir = dir;
-    this.#program = program;
     this.#env = env;
-    this.git = { program, cwd: dir, env: gitEnvironment(environment(env, dir, CONFIG)) };
+    this.git = { program, cwd: dir, env: gitEnvironment(environment(env, dir, CONFIG)), signal };
   }
 
-  /** A new, empty bare repository in a new folder under `parent`. Throws when there's no git. */
-  static async open(env: NodeJS.ProcessEnv = process.env, parent = tmpdir()): Promise<Workspace> {
+  /**
+   * A new, empty bare repository in a new folder under `parent`, whose git is stopped, and starts no
+   * more, once `signal` is aborted. Throws when there's no git.
+   */
+  static async open(
+    env: NodeJS.ProcessEnv = process.env,
+    parent = tmpdir(),
+    signal?: AbortSignal,
+  ): Promise<Workspace> {
     const program = findGit(env);
     if (program === undefined) throw new NoGit("Git isn't installed, or isn't on your PATH.");
     const dir = mkdtempSync(join(parent, 'lo-overview-'));
-    const workspace = new Workspace(dir, program, env);
+    const workspace = new Workspace(dir, program, env, signal);
     try {
       // No template, so not even git's sample hooks are copied in.
       await run(workspace.git, [
@@ -152,6 +172,11 @@ export class Workspace {
     return workspace;
   }
 
+  /** Another one, new and empty, beside this one, whose git `signal` stops. */
+  another(signal: AbortSignal): Promise<Workspace> {
+    return Workspace.open(this.#env, dirname(this.dir), signal);
+  }
+
   /** Git in this repository, able to reach `remote` and no other. */
   reaching(remote: Remote): Git {
     const config: (readonly [string, string])[] = [...CONFIG];
@@ -160,8 +185,7 @@ export class Workspace {
       config.push([`http.${remote.url}.extraHeader`, `Authorization: ${remote.authorization}`]);
     }
     return {
-      program: this.#program,
-      cwd: this.dir,
+      ...this.git,
       env: {
         ...environment(this.#env, this.dir, config),
         GIT_ALLOW_PROTOCOL: protocolOf(remote.url),
@@ -170,52 +194,34 @@ export class Workspace {
   }
 
   /**
-   * The refs `refs` in `remote` that it has, by their exact names, to the ids of what they point
-   * at. Throws with git's words when it can't be asked.
-   */
-  async list(remote: Remote, refs: readonly string[]): Promise<Map<string, string>> {
-    const ran = await exec(this.reaching(remote), ['ls-remote', '--', remote.url, ...refs], {
-      limit: remote.limit,
-    });
-    if (ran.status !== 0) throw new GitError(failure('ls-remote', ran.err));
-    const found = new Map<string, string>();
-    for (const line of ran.out.toString('utf8').split('\n')) {
-      const [id = '', name = ''] = line.split('\t');
-      // A pattern names a ref and the refs ending in it, so only an exact name counts.
-      if (!refs.includes(name)) continue;
-      if (!isId(id)) throw new GitError(`git ls-remote answered ${JSON.stringify(plain(line))}.`);
-      found.set(name, id);
-    }
-    return found;
-  }
-
-  /**
-   * Fetches each ref `from` names in `remote` into this repository's `refs/workflow/<to>`, and
-   * returns what each now points at. Throws with git's words when the fetch fails, as when a ref
-   * isn't there, or an object fetched is damaged.
+   * Fetches each ref `from` names in `remote` into this repository's `refs/workflow/<to>`, with its
+   * history or, given a `depth`, its last `depth` commits, and returns what each now points at.
+   * Throws with git's words when the fetch fails, as when a ref isn't there, or an object fetched is
+   * damaged.
    */
   async fetch(
     remote: Remote,
     refs: readonly { from: string; to: string }[],
+    { depth }: { depth?: number | undefined } = {},
   ): Promise<Map<string, string>> {
     const specs = refs.map(({ from, to }) => `+${from}:${local(to)}`);
-    const ran = await exec(
-      this.reaching(remote),
-      [
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-write-fetch-head',
-        '--no-recurse-submodules',
-        '--no-auto-gc',
-        '--no-auto-maintenance',
-        '--',
-        remote.url,
-        ...specs,
-      ],
-      { limit: remote.limit },
-    );
-    if (ran.status !== 0) throw new GitError(failure('fetch', ran.err));
+    const ran = await exec(this.reaching(remote), [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-write-fetch-head',
+      '--no-recurse-submodules',
+      '--no-auto-gc',
+      '--no-auto-maintenance',
+      ...(depth === undefined ? [] : [`--depth=${depth}`]),
+      '--',
+      remote.url,
+      ...specs,
+    ]);
+    if (ran.status !== 0) {
+      if (NO_REF.test(ran.err)) throw new NoRef(failure('fetch', ran.err));
+      throw new GitError(failure('fetch', ran.err));
+    }
     const ids = new Map<string, string>();
     for (const { from, to } of refs) {
       const target = await this.ref(to);
@@ -223,6 +229,24 @@ export class Workspace {
       ids.set(from, target);
     }
     return ids;
+  }
+
+  /**
+   * Fetches `from`, as {@link Workspace.fetch} does, and returns what it points at, or undefined when
+   * `remote` has no such ref. Only that ref is asked for, however many `remote` has.
+   */
+  async fetchIfThere(
+    remote: Remote,
+    from: string,
+    to: string,
+    options?: { depth?: number | undefined },
+  ): Promise<string | undefined> {
+    try {
+      return (await this.fetch(remote, [{ from, to }], options)).get(from);
+    } catch (error) {
+      if (error instanceof NoRef) return undefined;
+      throw error;
+    }
   }
 
   /** The commit this repository's `refs/workflow/<name>` points at, if it has that ref. */
@@ -290,6 +314,37 @@ export class Workspace {
     return walked.length > most ? undefined : walked;
   }
 
+  /**
+   * Writes a commit named `subject`, on `parent` if it's given, by GitHub's own account for
+   * workflows at `date`, that holds one file, `name`, whose text is `text`. Returns its id.
+   */
+  async commit(
+    { name, text }: { name: string; text: string },
+    { parent, subject, date }: { parent?: string | undefined; subject: string; date: Date },
+  ): Promise<string> {
+    const blob = await this.#write(['hash-object', '-w', '--stdin', '--no-filters'], text);
+    const tree = await this.#write(['mktree', '-z'], `100644 blob ${blob}\t${name}\0`);
+    const when = `${Math.floor(date.getTime() / 1000)} +0000`;
+    const commit = [
+      `tree ${tree}`,
+      ...(parent === undefined ? [] : [`parent ${parent}`]),
+      `author ${COMMITTER} ${when}`,
+      `committer ${COMMITTER} ${when}`,
+      '',
+      subject,
+      '',
+    ].join('\n');
+    return this.#write(['hash-object', '-t', 'commit', '-w', '--stdin'], commit);
+  }
+
+  /** The id of the object that git, run with `args`, writes from `input`. */
+  async #write(args: readonly string[], input: string): Promise<string> {
+    const id = (await run(this.git, args, Buffer.from(input))).toString('utf8').trim();
+    if (!isId(id))
+      throw new GitError(`git ${args[0] ?? ''} answered ${JSON.stringify(plain(id))}.`);
+    return id;
+  }
+
   /** Whether `ancestor` is `descendant`, or one of the commits it descends from. */
   async descends(descendant: string, ancestor: string): Promise<boolean> {
     // The commits reachable from the ancestor and not from the descendant: none, when it is one.
@@ -301,9 +356,9 @@ export class Workspace {
     return count.toString('utf8').trim() === '0';
   }
 
-  /** Removes the repository and its folder. */
+  /** Removes the repository and its folder. A git that was just stopped may still be ending in it. */
   close(): void {
-    rmSync(this.dir, { recursive: true, force: true });
+    rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

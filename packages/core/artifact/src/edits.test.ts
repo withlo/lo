@@ -38,9 +38,9 @@ function definition(text: string, from: number | 'lo' = 4797, at = AT): StoreDef
   return { definition: text, written: 'agent', by: { login: 'octocat' }, from, at };
 }
 
-/** A suggestion from pull request `from`, by octocat. */
-function suggestion(text: string, from: number): Suggestion {
-  return { definition: text, written: 'agent', by: { login: 'octocat' }, from, at: AT };
+/** A suggestion from pull request `from`, by octocat, made at `at`. */
+function suggestion(text: string, from: number, at = AT): Suggestion {
+  return { definition: text, written: 'agent', by: { login: 'octocat' }, from, at };
 }
 
 /** The store `text` reads as. Throws if it's refused. */
@@ -334,7 +334,11 @@ describe('changing the store', () => {
     }
     const { suggestions } = offering.terms.get('bucket')!;
     expect(suggestions).toHaveLength(STORE_LIMITS.suggestions);
-    expect(suggestions[0]!.from).toBe(STORE_LIMITS.suggestions + 5);
+    // After the one it had, which is newer.
+    expect(suggestions.slice(0, 2).map(({ from }) => from)).toEqual([
+      12,
+      STORE_LIMITS.suggestions + 5,
+    ]);
     expect(parseStore(storeText(offering)).ok).toBe(true);
   });
 
@@ -376,6 +380,26 @@ describe('changing the store', () => {
     const room = { ...full, terms: new Map([['bucket', term]]) };
     const next = suggested(room, 'bucket', { ...suggestion('New.', 6), written: 'human' });
     expect(offers(next, 'bucket')).toEqual(['New.', ...offers(room, 'bucket').toSpliced(20, 1)]);
+  });
+
+  test('keeps suggestions newest first, in whatever order they’re made', () => {
+    const [first, last] = ['2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z'];
+    let store = withTerm(emptyStore(), 'bucket', definition('B.'));
+    store = suggested(store, 'bucket', suggestion('Last.', 3, last));
+    store = suggested(store, 'bucket', suggestion('First.', 1, first));
+    store = suggested(store, 'bucket', suggestion('Between.', 2));
+    expect(offers(store, 'bucket')).toEqual(['Last.', 'Between.', 'First.']);
+
+    // One older than all it has room for is refused, and takes no newer one's place.
+    let full = store;
+    for (let n = 3; n < STORE_LIMITS.suggestions; n++) {
+      full = suggested(full, 'bucket', suggestion(`${n}.`, 100 + n));
+    }
+    const older = suggestion('Before.', 4, '2026-10-01T00:00:00Z');
+    expect(withSuggestion(full, 'bucket', older)).toBeUndefined();
+    expect(offers(suggested(full, 'bucket', suggestion('Now.', 4)), 'bucket')).not.toContain(
+      'First.',
+    );
   });
 
   test('refuses a suggestion of the same pull request and time as another', () => {

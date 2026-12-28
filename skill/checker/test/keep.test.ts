@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { git, testGitEnvironment } from '@lo/testing/git';
 
@@ -22,6 +22,7 @@ import {
   keptLog,
   openWorkspace,
   overviewText,
+  refsIn,
   Repos,
   stackText,
 } from './remotes.ts';
@@ -39,23 +40,31 @@ afterAll(() => root.remove());
 
 const PR = 5;
 
-/** A base repository and a fork, and a way to run `keep` for them with what GitHub says. */
+/**
+ * A base repository and a fork, and a way to run `keep` for them with what GitHub says, and `more`
+ * of its options.
+ */
 function setUp() {
   const base = repos.bare('base');
   const fork = repos.bare('fork');
-  const run = async (pulls: readonly PullRequest[] = [fromFork(PR)], pr = PR) => {
+  const run = async (
+    pulls: readonly PullRequest[] = [fromFork(PR)],
+    more: Partial<WorkflowOptions> = {},
+  ) => {
     const log = keptLog();
     const workspace = await openWorkspace();
     const options: WorkflowOptions = {
-      pr,
+      pr: PR,
       base: { name: 'us/repo', remote: { url: base } },
       fork: (name) => {
         expect(name).toBe('them/repo');
         return { url: fork };
       },
+      refs: refsIn(base),
       github: fakeGitHub(pulls),
       log,
       workspace,
+      ...more,
     };
     try {
       await keep(options, await pullOf(options));
@@ -129,34 +138,24 @@ describe('copying a fork’s overview', () => {
     expect(repos.ref(base, KEPT)).toBeUndefined();
   });
 
-  test('copies nothing, and says why, when the fork can’t be read, or takes too long', async () => {
-    const { base, fork } = setUp();
+  test('copies nothing, and says why, when the fork can’t be read', async () => {
+    const { base, run } = setUp();
+    const gone = { url: join(root.dir, 'no-such-fork.git') };
+    expect((await run([fromFork(PR)], { fork: () => gone })).at(-1)).toMatch(
+      /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5 isn't copied\. /,
+    );
+    expect(repos.ref(base, KEPT)).toBeUndefined();
+  });
+
+  test('fails, for the next run to copy it, when the copy moved since the run listed it', async () => {
+    const { base, fork, run } = setUp();
     repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
-    for (const [remote, why] of [
-      [{ url: join(root.dir, 'no-such-fork.git') }, /isn't copied\./],
-      [{ url: fork, limit: 0 }, /isn't copied\. git ls-remote took more than 0 s/],
-    ] as const) {
-      const log = keptLog();
-      const workspace = await openWorkspace();
-      const options: WorkflowOptions = {
-        pr: PR,
-        base: { name: 'us/repo', remote: { url: base } },
-        fork: () => remote,
-        github: fakeGitHub([]),
-        log,
-        workspace,
-      };
-      try {
-        await keep(options, fromFork(PR));
-      } finally {
-        workspace.close();
-      }
-      expect(log.lines.at(-1)).toMatch(
-        /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5/,
-      );
-      expect(log.lines.at(-1)).toMatch(why);
-      expect(repos.ref(base, KEPT)).toBeUndefined();
-    }
+    const other = repos.commit({ 'artifact.md': overviewText(PR, 'Another run’s.') });
+    repos.push(base, other, KEPT);
+    await expect(run([fromFork(PR)], { refs: new Map() })).rejects.toThrow(
+      `${KEPT} moved as it was copied to`,
+    );
+    expect(repos.ref(base, KEPT)).toBe(other);
   });
 
   test('copies nothing when the fork has no overview', async () => {
@@ -180,6 +179,66 @@ describe('copying a fork’s overview', () => {
   test('fails when GitHub has no such pull request', async () => {
     const { run } = setUp();
     await expect(run([])).rejects.toThrow('us/repo has no pull request #5.');
+  });
+});
+
+/** Runs `keep` for a fork whose time is up once `step` of the workspace's is, and what it said. */
+async function late(step: 'fetchIfThere' | 'walk') {
+  const { base, fork, run } = setUp();
+  repos.push(fork, repos.chain(3, PR), `refs/lo/pr/${PR}`);
+  const time = new AbortController();
+  const folders = new Set<string>();
+  const ended = (name: typeof step, { dir }: Workspace) => {
+    folders.add(dir);
+    if (name === step) time.abort();
+  };
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
+    ms === 7_000 ? time.signal : timeout(ms),
+  );
+  const { fetchIfThere, walk } = Workspace.prototype;
+  vi.spyOn(Workspace.prototype, 'fetchIfThere').mockImplementation(async function (
+    this: Workspace,
+    ...args
+  ) {
+    const got = await fetchIfThere.apply(this, args);
+    ended('fetchIfThere', this);
+    return got;
+  });
+  vi.spyOn(Workspace.prototype, 'walk').mockImplementation(async function (
+    this: Workspace,
+    ...args
+  ) {
+    const got = await walk.apply(this, args);
+    ended('walk', this);
+    return got;
+  });
+  let lines: string[];
+  try {
+    lines = await run([fromFork(PR)], { forkLimit: 7_000 });
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(repos.ref(base, KEPT)).toBeUndefined();
+  // A folder of its own, removed with what was fetched.
+  expect([...folders].map((dir) => existsSync(dir))).toEqual([false]);
+  return lines.at(-1);
+}
+
+describe('the time a pull request’s fork has', () => {
+  test('is one for all of it: past it, neither what was fetched nor what’s under it is checked', async () => {
+    const said =
+      "warning: them/repo took more than 7 s, so what's left of #5's overview isn't copied until #5 is next updated.";
+    expect(await late('fetchIfThere')).toBe(said);
+    expect(await late('walk')).toBe(said);
+  });
+
+  test('stops a git that’s running', async () => {
+    const { fork, run } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    expect((await run([fromFork(PR)], { forkLimit: 0 })).at(-1)).toMatch(
+      /^warning: them\/repo took more than 0 s/,
+    );
   });
 });
 

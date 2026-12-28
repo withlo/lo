@@ -1,13 +1,20 @@
 /**
- * What the workflow asks GitHub's REST API, with its token: when it last went through, the pull
- * requests updated since, each one's repositories and whether it's open, closed or merged, and the
- * account a commit's author maps to. Every answer is read for only the fields used, each checked for
- * its shape, so an answer of any other shape is a failure, never a guess.
+ * What the workflow asks GitHub's REST API, with its token: the pull requests updated since a time,
+ * each one's repositories and whether it's open, closed or merged, the overviews the repository has,
+ * and the account a commit's author maps to. Every answer is read for only the fields used, each
+ * checked for its shape, so an answer of any other shape is a failure, never a guess.
  */
+
+import { isId } from './git.ts';
 
 /** GitHub couldn't be asked, or answered with a failure, and why, in words. */
 export class GitHubError extends Error {
   override name = 'GitHubError';
+}
+
+/** GitHub takes no more requests with this token for a while: its rate limit is used up. */
+export class RateLimitError extends GitHubError {
+  override name = 'RateLimitError';
 }
 
 /** A repository, by its id, which never changes, and its name, `owner/repo`. */
@@ -29,6 +36,8 @@ export interface PullRequest {
   mergedAt: string | undefined;
   /** When it was closed, merged or not, written the same. */
   closedAt: string | undefined;
+  /** When it was last updated, written the same: pushed to, commented on, merged, say. */
+  updatedAt: string;
   /** The login of the account that opened it, if GitHub says. */
   author: string | undefined;
 }
@@ -37,13 +46,10 @@ export interface PullRequest {
 export interface GitHub {
   /** The pull request `number` of `repo`, or undefined when there's none. */
   pull(repo: string, number: number): Promise<PullRequest | undefined>;
-  /** `repo`'s pull requests updated at `since` or later, the last updated first, `most` at most. */
-  updated(repo: string, since: Date, most: number): Promise<PullRequest[]>;
-  /**
-   * When the newest run of `repo`'s workflow `file` that a push to `branch` started, and that went
-   * through, began, or undefined when there's none.
-   */
-  lastRun(repo: string, file: string, branch: string): Promise<Date | undefined>;
+  /** `repo`'s pull requests updated at `since` or later, every one. */
+  updated(repo: string, since: Date): Promise<PullRequest[]>;
+  /** The refs of `repo` under `refs/lo/`, by their full names, and what each points at. */
+  refs(repo: string): Promise<Map<string, string>>;
   /**
    * The login of the account GitHub maps the author of `repo`'s commit `id` to, or undefined when
    * it maps it to none, or has no such commit.
@@ -94,6 +100,7 @@ export function gitHubApi(
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await pause(2_000);
       let response: Response;
+      let text: string;
       try {
         response = await fetcher(`${base}${path}`, {
           headers: {
@@ -105,17 +112,20 @@ export function gitHubApi(
           redirect: 'error',
           signal: AbortSignal.timeout(TIMEOUT),
         });
+        text = await bounded(response);
       } catch (error) {
+        if (error instanceof GitHubError) throw error;
         failure = new GitHubError(`GitHub couldn't be reached: ${messageOf(error)}`);
         continue;
       }
-      const text = await bounded(response);
       if (response.status === 404 || response.status === 422) return undefined;
       if (response.status >= 500) {
         failure = new GitHubError(`GitHub answered ${response.status}${said(text)}`);
         continue;
       }
-      if (!response.ok) throw new GitHubError(`GitHub answered ${response.status}${said(text)}`);
+      const refusal = `GitHub answered ${response.status}${said(text)}`;
+      if (isLimited(response)) throw new RateLimitError(refusal);
+      if (!response.ok) throw new GitHubError(refusal);
       try {
         return JSON.parse(text);
       } catch {
@@ -131,7 +141,7 @@ export function gitHubApi(
       if (answer === undefined) return undefined;
       return pullOf(answer, number);
     },
-    async updated(repo, since, most) {
+    async updated(repo, since) {
       const found = new Map<number, PullRequest>();
       const query = `state=all&sort=updated&direction=desc&per_page=${PAGE}`;
       for (let page = 1; ; page++) {
@@ -140,30 +150,30 @@ export function gitHubApi(
           throw new GitHubError("GitHub's answer isn't a list of pull requests.");
         }
         for (const each of answer) {
-          const { number, at } = listedAt(each);
-          if (at < since) return [...found.values()];
+          const pull = pullOf(whole(each), numberOf(each));
+          if (new Date(pull.updatedAt) < since) return [...found.values()];
           // One updated as they're listed can come again, further down.
-          if (!found.has(number)) found.set(number, pullOf(whole(each), number));
-          if (found.size >= most) return [...found.values()];
+          if (!found.has(pull.number)) found.set(pull.number, pull);
         }
         if (answer.length < PAGE) return [...found.values()];
       }
     },
-    async lastRun(repo, file, branch) {
-      const query = `event=push&status=success&per_page=1&branch=${encodeURIComponent(branch)}`;
-      const path = `/repos/${repoPath(repo)}/actions/workflows/${encodeURIComponent(file)}/runs`;
-      const answer = await get(`${path}?${query}`);
-      const runs = isRecord(answer) ? answer['workflow_runs'] : undefined;
-      if (!Array.isArray(runs)) throw new GitHubError("GitHub's answer isn't a list of runs.");
-      const [last] = runs;
-      if (last === undefined) return undefined;
-      const at = isRecord(last) ? timeOf(last['created_at']) : undefined;
-      if (at === undefined) throw new GitHubError("GitHub's answer doesn't say when a run began.");
-      return new Date(at);
+    async refs(repo) {
+      const answer = await get(`/repos/${repoPath(repo)}/git/matching-refs/lo/`);
+      if (!Array.isArray(answer)) throw new GitHubError("GitHub's answer isn't a list of refs.");
+      const refs = new Map<string, string>();
+      for (const each of answer) {
+        const ref: unknown = isRecord(each) ? each['ref'] : undefined;
+        const id = isRecord(each) && isRecord(each['object']) ? each['object']['sha'] : undefined;
+        if (typeof ref !== 'string' || typeof id !== 'string' || !isId(id)) {
+          throw new GitHubError("GitHub's list holds something other than a ref.");
+        }
+        refs.set(ref, id);
+      }
+      return refs;
     },
     async commitLogin(repo, id) {
-      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id))
-        throw new GitHubError(`${id} isn't a commit.`);
+      if (!isId(id)) throw new GitHubError(`${id} isn't a commit.`);
       const answer = await get(`/repos/${repoPath(repo)}/commits/${id}`);
       if (!isRecord(answer)) return undefined;
       const author = answer['author'];
@@ -196,27 +206,30 @@ function pullOf(answer: unknown, number: number): PullRequest {
   }
   const user = isRecord(answer['user']) ? answer['user']['login'] : undefined;
   const author = typeof user === 'string' && LOGIN.test(user) ? user : undefined;
+  const updatedAt = timeOf(answer['updated_at']);
+  if (updatedAt === undefined) {
+    throw new GitHubError(`GitHub's answer doesn't say when #${number} was updated.`);
+  }
   const state = stateOf(answer, number);
-  const mergedAt = timeOf(answer['merged_at']);
-  return { number, base, head, state, mergedAt, closedAt: timeOf(answer['closed_at']), author };
+  const [mergedAt, closedAt] = [timeOf(answer['merged_at']), timeOf(answer['closed_at'])];
+  return { number, base, head, state, mergedAt, closedAt, updatedAt, author };
 }
 
 /** `value` when it's a time as GitHub writes one, such as `2026-11-27T10:30:00Z`. */
-function timeOf(value: unknown): string | undefined {
+export function timeOf(value: unknown): string | undefined {
   return typeof value === 'string' &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value)
     ? value
     : undefined;
 }
 
-/** The number of the pull request `value` is, in a list of them, and when it was last updated. */
-function listedAt(value: unknown): { number: number; at: Date } {
+/** The number of the pull request `value` is, in a list of them. */
+function numberOf(value: unknown): number {
   const number = isRecord(value) ? value['number'] : undefined;
-  const at = isRecord(value) ? timeOf(value['updated_at']) : undefined;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 || !at) {
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) {
     throw new GitHubError("GitHub's list holds something other than a pull request.");
   }
-  return { number, at: new Date(at) };
+  return number;
 }
 
 /**
@@ -253,8 +266,15 @@ function repositoryOf(value: unknown): Repository | undefined {
   return { id, name };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether `response` refuses a request for GitHub's rate limit: its own, or the one on bursts. */
+function isLimited({ status, headers }: Response): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  return headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after');
 }
 
 /** The text of `response`, at most {@link ANSWER_LIMIT} bytes of it. Throws past it. */
@@ -302,6 +322,7 @@ export function plain(text: string): string {
   return kept;
 }
 
-function messageOf(error: unknown): string {
+/** What `error` says, on one line. */
+export function messageOf(error: unknown): string {
   return plain(error instanceof Error ? error.message : String(error));
 }

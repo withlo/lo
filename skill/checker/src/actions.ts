@@ -26,8 +26,6 @@ export interface ActionsContext {
   api: string;
   /** The workflow's token, `GITHUB_TOKEN`. */
   token: string;
-  /** The workflow's file, and the branch it's from, or undefined where Actions doesn't say. */
-  workflow: { file: string; branch: string } | undefined;
 }
 
 /**
@@ -52,16 +50,11 @@ export function actionsContext(env: NodeJS.ProcessEnv): ActionsContext {
   if (token === undefined || token === '' || /\s/.test(token)) {
     throw new ContextError('GITHUB_TOKEN is empty. The workflow passes it the token.');
   }
-  // As `owner/repo/.github/workflows/lo-overview.yml@refs/heads/main`.
-  const [, file, branch] =
-    /\/\.github\/workflows\/([^/@]+)@refs\/heads\/(.+)$/.exec(env['GITHUB_WORKFLOW_REF'] ?? '') ??
-    [];
   return {
     repository,
     server: server.replace(/\/$/, ''),
     api: api.replace(/\/$/, ''),
     token,
-    workflow: file === undefined || branch === undefined ? undefined : { file, branch },
   };
 }
 
