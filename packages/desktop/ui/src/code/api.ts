@@ -802,7 +802,8 @@ export interface DiffView extends KeySource {
   ): void;
   /**
    * The box's room for two sides: `full` from 900 px, `tight` under that, and `none` under 480, where
-   * the diff is inline whatever was asked for.
+   * the diff is inline whatever was asked for. While an edge is dragged, `none` stays so until it's
+   * let go.
    */
   readonly room: SideRoom;
   /**

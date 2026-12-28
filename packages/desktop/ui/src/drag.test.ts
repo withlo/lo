@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { dragEdge, resizing } from './drag.ts';
+import { dragEdge, onceLetGo, resizing } from './drag.ts';
 
 /** What the drag said, in turn: `drag 360`, `drag 220 closing`, `end 360`, `cancel`, `close`. */
 const said: string[] = [];
@@ -55,6 +55,25 @@ describe('dragging an edge', () => {
     // Over, it follows nothing more.
     move(400);
     expect(said).toEqual(['drag 360', 'cancel']);
+  });
+
+  it('says once that it was let go, after its own end, to who still waits for that', () => {
+    onceLetGo(() => said.push('let go'));
+    onceLetGo(() => said.push('never'))();
+    for (let drags = 0; drags < 2; drags++) {
+      press();
+      move(360);
+      edge.dispatchEvent(pointer('pointerup', 360));
+    }
+    expect(said).toEqual([
+      'drag 360',
+      'drag 360',
+      'end 360',
+      'let go',
+      'drag 360',
+      'drag 360',
+      'end 360',
+    ]);
   });
 
   it('cancels as the window loses focus before the pointer has moved', () => {

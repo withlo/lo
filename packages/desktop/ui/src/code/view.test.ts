@@ -25,6 +25,7 @@ import {
   KEY_EVENT,
   Registry,
 } from '../commands/index.ts';
+import { dragEdge } from '../drag.ts';
 import { iconElement } from '../iconElement.ts';
 import { menuOpener } from '../opener.ts';
 import type {
@@ -2636,6 +2637,11 @@ function setWidth(sizes: ReturnType<typeof observers>, width: number, across: nu
   sizes.resize(scroller(), 600, width);
 }
 
+/** A pointer event of `type` on an edge, at `x`. */
+function pointer(type: string, x: number): PointerEvent {
+  return new PointerEvent(type, { button: 0, clientX: x, pointerId: 1 });
+}
+
 describe('keys', () => {
   test("keyState says Vim's mode and whether it's in the middle of a command", () => {
     const shown = open();
@@ -3590,6 +3596,40 @@ describe('the inline layout', () => {
     shown.setLayout('split', { tight: 'inline' });
     expect(shown.probe.layout).toBe('split');
   });
+
+  test.each([
+    [490, 'split'],
+    [470, 'inline'],
+  ] as const)(
+    'comes once while an edge is dragged back and forth over the width two sides need, and let go at %i px, is %s',
+    (last, layout) => {
+      const sizes = observers();
+      const roomed = vi.fn<NonNullable<DiffEvents['roomed']>>();
+      const shown = open({ ...events(), roomed });
+      setWidth(sizes, 640, 1280);
+      const edge = parent!.appendChild(document.createElement('div'));
+      // jsdom has no pointer capture.
+      Object.assign(edge, { setPointerCapture() {}, hasPointerCapture: () => false });
+      dragEdge(edge, pointer('pointerdown', 640), {
+        from: 640,
+        range: () => ({ min: 340, max: 980 }),
+        grows: 'end',
+        onDrag: (width) => setWidth(sizes, width, 1280),
+        onEnd() {},
+        onCancel() {},
+      });
+      const drawn = [481, 479, 480, 478, 481, 600, last].map((x) => {
+        edge.dispatchEvent(pointer('pointermove', x));
+        return shown.probe.layout;
+      });
+      expect(drawn).toEqual(['split', ...Array.from({ length: 6 }, () => 'inline')]);
+      edge.dispatchEvent(pointer('pointerup', last));
+      expect(shown.probe.layout).toBe(layout);
+      expect(roomed.mock.calls.flat()).toEqual(
+        layout === 'split' ? ['tight', 'none', 'tight'] : ['tight', 'none'],
+      );
+    },
+  );
 
   test.each([
     [undefined, 'inline'],

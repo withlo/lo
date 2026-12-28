@@ -893,10 +893,11 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   asked for side by side at such a width, which the window's layout keeps and Reset layout forgets,
   without writing the layout asked for (`diff.layout`). Its width counts as it comes on screen, as
   the window changes width and as its reader changes the layout, never for a panel beside it alone:
-  nothing they're reading changes for that. As a diff goes from one layout to the other with the
-  window's width, the line at the top of the screen stays where it is. As the seam moves, the first
-  row under the pinned header keeps its place and the rows stay level in every frame. Sides let go
-  at even keep no share, as the default.
+  nothing they're reading changes for that. Where a panel's edge is dragged until there's no room
+  for two sides, the diff turns inline once, and side by side again as the edge is let go. As a diff
+  goes from one layout to the other with the window's width, the line at the top of the screen stays
+  where it is. As the seam moves, the first row under the pinned header keeps its place and the rows
+  stay level in every frame. Sides let go at even keep no share, as the default.
 - Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives fades
   in with Swap. Nothing draws under its minimum: `fit` puts away the threads panel, then the left
   panel, then the view without focus, never what was asked for last, and brings each back when

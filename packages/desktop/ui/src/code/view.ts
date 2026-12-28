@@ -49,7 +49,7 @@ import {
   type Target,
 } from '../commands/index.ts';
 import { cutShort } from '../cut.ts';
-import { dragEdge, limitOf, resizing } from '../drag.ts';
+import { dragEdge, limitOf, onceLetGo, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
 import { fitSides, shareOf, sideRoom, type SideRoom } from '../fit.ts';
@@ -662,7 +662,9 @@ class View implements DiffView {
    */
   #laidFor: { readonly room: SideRoom; readonly window: number } | undefined;
   /** The frame after the window last changed width, until it comes. */
-  #resized = 0;
+  #widened = 0;
+  /** Stops waiting for the edge being dragged to be let go, while two sides wait for that. */
+  #edgeWait: (() => void) | undefined;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -1404,21 +1406,30 @@ class View implements DiffView {
    * Measures the box's room, which the diff is laid out for from now on as the window changes
    * width. In a window as wide as before, a panel beside the diff took the width, or gave it back,
    * and nothing the reader is reading changes for that. `anew` lays it out for the room it has now.
+   * Room for none while an edge is dragged is so until that's let go: dragged back and forth over
+   * the width two sides need, the layout would change at each pixel.
    */
   #takeRoom(anew: boolean): void {
     const room = this.#roomNow();
     if (room === undefined) return;
+    if (this.#room === 'none' && room !== 'none' && resizing(this.dom.ownerDocument)) {
+      this.#edgeWait ??= onceLetGo(() => {
+        this.#edgeWait = undefined;
+        this.#keepPlace();
+      });
+      return;
+    }
     this.#room = room;
     const { innerWidth } = window;
     const was = this.#laidFor;
     if (was && was.window !== innerWidth) {
       // The panels beside it may still take their widths, or go, later in this frame.
-      cancelAnimationFrame(this.#resized);
-      this.#resized = requestAnimationFrame(() => {
-        this.#resized = 0;
+      cancelAnimationFrame(this.#widened);
+      this.#widened = requestAnimationFrame(() => {
+        this.#widened = 0;
       });
     }
-    if (!anew && was && was.room !== 'none' && this.#resized === 0) return;
+    if (!anew && was && was.room !== 'none' && this.#widened === 0) return;
     this.#laidFor = { room, window: innerWidth };
   }
 
@@ -3935,7 +3946,8 @@ class View implements DiffView {
     // A hold's check still to come finds it over.
     this.#holding = undefined;
     cancelAnimationFrame(this.#seenFrame);
-    cancelAnimationFrame(this.#resized);
+    cancelAnimationFrame(this.#widened);
+    this.#edgeWait?.();
     this.#boxWatch.disconnect();
     this.#gone.abort();
     for (const type of INPUT) {
