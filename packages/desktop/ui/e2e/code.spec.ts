@@ -1075,6 +1075,17 @@ test('side by side and narrow, a box takes both sides, and two boxes, one on eac
   expect(Math.max(...both.map((each) => each.width))).toBeLessThan(280);
 });
 
+test('a comment box between two lines shows its own selection, with none of the browser’s over it', async () => {
+  const page = await open('split');
+  await page.evaluate(() => window.harness.compose(24, 'some words'));
+  const box = page.locator('.lo-diffcomposer .cm-content');
+  await expect(box).toBeFocused();
+  const browsers = await box
+    .locator('.cm-line')
+    .evaluate((line) => getComputedStyle(line, '::selection').backgroundColor);
+  expect(browsers).toBe('rgba(0, 0, 0, 0)');
+});
+
 for (const layout of ['split', 'inline'] as const) {
   test(`${layout}, beside lines, threads, a pinned popover and a comment box lay out every row as the same diff without them`, async () => {
     const page = await open(layout, { wrapped: 6 });

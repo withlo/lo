@@ -30,7 +30,7 @@ import {
   Prec,
   Transaction,
 } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
+import { EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
 import { classHighlighter } from '@lezer/highlight';
 import { getCM, Vim } from '@replit/codemirror-vim';
 
@@ -75,6 +75,7 @@ import {
 } from './keys.ts';
 import type { Side } from './layout.ts';
 import type { ModeName } from './mode.ts';
+import { blinkingSelection } from './selection.ts';
 import type { BoxHost } from './widgets.ts';
 
 /** The scope of the box's own keys, `⌘⏎`, `⌥⏎`, `⌘⇧V` and `⌘⇧A`, which its editor runs first. */
@@ -252,7 +253,7 @@ export class CommentBox implements BoxHost, KeySource {
       // Without Vim, the editor's own keys: typing, moving, selecting and undoing, as anywhere.
       switchVim(keymap.of([...historyKeymap, ...boxKeymap])),
       this.#held.of([]),
-      drawSelection(),
+      blinkingSelection,
       history(),
       markdown(),
       syntaxHighlighting(classHighlighter),
