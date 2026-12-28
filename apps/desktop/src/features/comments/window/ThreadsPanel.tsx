@@ -6,6 +6,7 @@
 
 import {
   EmptyState,
+  handOffFocus,
   HintButton,
   HintRow,
   Problem,
@@ -27,6 +28,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
@@ -185,6 +187,45 @@ function EmptyBody({ view, empty, onAsking }: EmptyProps): ReactNode {
   }
 }
 
+/**
+ * The panel's foot: what its keys do, on the thread the keyboard is on. One line always: the
+ * filter's key is on the filter itself, and a foot too narrow for its key chips gives them up, each
+ * hint giving its key in its tooltip. As it goes with focus in it, as once its Resolve takes the
+ * last thread off the list, focus goes to the list.
+ */
+function Foot({
+  target,
+  resolved,
+  list,
+}: {
+  target: Target;
+  /** Whether that thread is resolved, so its Resolve unresolves it. */
+  resolved: boolean;
+  list: RefObject<HTMLElement | null>;
+}): ReactNode {
+  const self = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => () => handOffFocus([self.current], () => [list.current]), [list]);
+  return (
+    <div ref={self} className="flex-none border-t border-border-subtle">
+      <HintRow
+        data-lo-threads-foot
+        className="min-w-0 items-center gap-2 px-8 py-4 text-fg-muted text-small"
+      >
+        <HintButton command="comments.nextThread">Next</HintButton>
+        <HintButton command="comments.previousThread">Previous</HintButton>
+        {/* "Show in diff" with its key is 31 px wider than the panel's 340: on the panel, "in
+            diff" goes, as "thread" does from Next and Previous. */}
+        <HintButton command="comments.showThread" target={target}>
+          Show
+        </HintButton>
+        <HintButton command="comments.resolveInPanel" target={target}>
+          {resolved ? 'Unresolve' : 'Resolve'}
+        </HintButton>
+      </HintRow>
+    </div>
+  );
+}
+
 /** The row of thread `id`, as `list` draws it. */
 function rowElement(list: HTMLElement, id: string): HTMLElement | undefined {
   const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
@@ -326,25 +367,8 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           data-lo-scope="threads"
         />
       </div>
-      {/* One line always: the filter's key is on the filter itself, and a foot too narrow for
-          its key chips gives them up, each hint giving its key in its tooltip. */}
-      <div className="flex-none border-t border-border-subtle">
-        <HintRow
-          data-lo-threads-foot
-          className="min-w-0 items-center gap-2 px-8 py-4 text-fg-muted text-small"
-        >
-          <HintButton command="comments.nextThread">Next</HintButton>
-          <HintButton command="comments.previousThread">Previous</HintButton>
-          {/* "Show in diff" with its key is 31 px wider than the panel's 340: on the panel, "in
-              diff" goes, as "thread" does from Next and Previous. */}
-          <HintButton command="comments.showThread" target={target}>
-            Show
-          </HintButton>
-          <HintButton command="comments.resolveInPanel" target={target}>
-            {onResolved ? 'Unresolve' : 'Resolve'}
-          </HintButton>
-        </HintRow>
-      </div>
+      {/* There while the panel lists threads for its hints to act on, or waits for them. */}
+      {(reading || keys.length > 0) && <Foot target={target} resolved={onResolved} list={list} />}
     </div>
   );
 }

@@ -35,7 +35,7 @@ import {
   stillSaid,
   type Standing,
 } from './model.ts';
-import { catchUp, pendingNow, pendings, revisions, sents, submitting } from './store.ts';
+import { catchUp, pendings, revisions, sents, submitting } from './store.ts';
 
 /** The command that opens the dialog, and the one that opens it on Approve. */
 const SUBMIT = 'review.submit';
@@ -236,17 +236,14 @@ function Opener({
 
 /** The status bar's item: how many comments your pending review holds, which opens the dialog. */
 export function PendingItem({ tab }: { tab: PullTab }) {
-  useTabState(sents, tab.id);
-  useTabState(submitting, tab.id);
-  const read = useTabState(pendings, tab.id);
-  const pending = pendingNow(tab.id);
+  const pending = useTabState(pendings, tab.id);
   const pull = usePull(tab.id);
   const run = useRun(tab.id);
   useKeymap();
   // A view drawn before main said anything of its pending review asks once.
   useEffect(() => {
-    if (read === undefined) catchUp(tab.id);
-  }, [read, tab.id]);
+    if (pending === undefined) catchUp(tab.id);
+  }, [pending, tab.id]);
   if (pull?.acting?.kind !== 'account' || run || !pending) return null;
   const count = pendingCount(pending);
   if (count === 0) return null;

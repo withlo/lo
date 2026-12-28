@@ -8,7 +8,6 @@ import {
   askPanel,
   closePanel,
   layout,
-  resetLayout,
   row,
   togglePanel,
   usePanelDrawn,
@@ -181,58 +180,6 @@ describe('focus in a panel', () => {
   });
 });
 
-describe('a panel arriving', () => {
-  it('fades in when it’s asked for, or put back by Reset layout', async () => {
-    layout.setState({ left: { open: false }, threads: { open: false } });
-    row.setState({ width: 1440 });
-    const tab = render();
-    await settle(() => askPanel('threads'));
-    expect(tab.right()?.classList.contains('move-swap')).toBe(true);
-    await settle(() => resetLayout());
-    expect(tab.left()?.classList.contains('move-swap')).toBe(true);
-  });
-
-  it('fades in back as its key closes the other panel, but not as a drag closes it', async () => {
-    layout.setState({ left: { open: true }, threads: { open: true } });
-    row.setState({ width: 720 });
-    const tab = render();
-    await settle(() => askPanel('threads'));
-    expect(tab.left()).toBeNull();
-    await settle(() => togglePanel('threads'));
-    expect(tab.left()?.classList.contains('move-swap')).toBe(true);
-    await settle(() => askPanel('threads'));
-    expect(tab.left()).toBeNull();
-    // As the edge's `onClose` does.
-    await settle(() => {
-      row.setState({ drag: undefined });
-      closePanel('threads');
-    });
-    expect(tab.left()?.classList.contains('move-swap')).toBe(false);
-  });
-
-  it('is just there back from being put away, as the window widens', async () => {
-    layout.setState({ left: { open: true }, threads: { open: true } });
-    row.setState({ width: 720 });
-    const tab = render();
-    expect(tab.right()).toBeNull();
-    await settle(() => row.setState({ width: 1440 }));
-    expect(tab.right()?.classList.contains('move-swap')).toBe(false);
-    expect(tab.left()?.classList.contains('move-swap')).toBe(false);
-  });
-
-  it('is just there once the one asked for couldn’t be drawn, when the window widens later', async () => {
-    layout.setState({ left: { open: false }, threads: { open: false } });
-    row.setState({ width: 600 });
-    const tab = render();
-    // Too cramped to draw: asked for, it opens in the layout, but isn't drawn.
-    await settle(() => askPanel('threads'));
-    expect(tab.right()).toBeNull();
-    await act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
-    await settle(() => row.setState({ width: 1440 }));
-    expect(tab.right()?.classList.contains('move-swap')).toBe(false);
-  });
-});
-
 interface Switch {
   readonly drawn: Sheet;
   readonly coming?: Sheet;
@@ -259,7 +206,7 @@ function Views({ drawn, coming, going }: Switch) {
 }
 
 describe('a switch to a view in the other sheet', () => {
-  it('keeps the sheet it leaves on screen, under the one coming, until that one has faded in', async () => {
+  it('keeps the sheet it leaves on screen, under the one coming, until that one has laid out', async () => {
     layout.setState({ left: { open: false }, threads: { open: false } });
     row.setState({ width: 1440 });
     const container = document.createElement('div');
@@ -286,18 +233,14 @@ describe('a switch to a view in the other sheet', () => {
     expect(sheet('reading').classList).toContain('-z-1');
     expect(sheet('reading').hasAttribute('inert')).toBe(true);
     expect(bars()).toEqual(['reading', 'code']);
-    // Laid out, it fades in over the overview, which stays under it.
-    await draw({ drawn: 'code', going: 'reading' });
-    expect(sheet('code').classList).not.toContain('opacity-0');
-    expect(sheet('code').classList).toContain('move-swap');
-    expect(sheet('reading').classList).not.toContain('invisible');
-    expect(bars()).toEqual(['reading', 'code']);
+    // Laid out, it takes the overview's place, whole.
     await draw({ drawn: 'code' });
+    expect(sheet('code').classList).not.toContain('opacity-0');
     expect(sheet('reading').classList).toContain('invisible');
     expect(bars()).toEqual(['code']);
   });
 
-  it('puts the sheet it left back with no move when it’s asked for again meanwhile', async () => {
+  it('puts the sheet it left back when it’s asked for again meanwhile', async () => {
     layout.setState({ left: { open: false }, threads: { open: false } });
     row.setState({ width: 1440 });
     const container = document.createElement('div');
@@ -313,7 +256,7 @@ describe('a switch to a view in the other sheet', () => {
     await draw({ drawn: 'reading' });
     await draw({ drawn: 'code', coming: 'code', going: 'reading' });
     await draw({ drawn: 'reading' });
-    expect(sheet('reading').classList).not.toContain('move-swap');
+    expect(sheet('reading').classList).not.toContain('invisible');
     expect(sheet('reading').hasAttribute('inert')).toBe(false);
     expect(sheet('code').classList).toContain('invisible');
   });

@@ -1,11 +1,11 @@
 // The panels in a pull request's tab's row, each as wide as the row lets it be, and the one view or
 // two between them, each a sheet, so only they draw again as a width changes: what they hold is
 // handed in, drawn by the tab, and stays as it was. Each panel has an edge to drag, on the middle's
-// side, and two views the gap between them. A panel asked for fades in as it arrives, and so does a
-// view that comes on screen, but for one the window's own widening brings back; focus in a panel
-// goes back to the middle view as it goes, whatever takes it away.
+// side, and two views the gap between them. A panel or a view that comes is there whole in the frame
+// that makes room for it, with no fade, which would show its room empty first; focus in a panel goes
+// back to the middle view as it goes, whatever takes it away.
 
-import { handOffFocus, Splitter, swapIn, type SplitterProps, type ViewFocus } from '@lo/ui';
+import { handOffFocus, Splitter, type SplitterProps, type ViewFocus } from '@lo/ui';
 import {
   useCallback,
   useLayoutEffect,
@@ -18,7 +18,6 @@ import {
 import { returnToMiddle } from '../../../window/commands/registry.ts';
 import { LEFT_SCROLL } from './heldAbove.ts';
 import {
-  arrives,
   closePanel,
   row,
   setReading,
@@ -58,18 +57,16 @@ function dragged(
 const MIDDLE = [{ focus: () => returnToMiddle() }];
 
 /**
- * The ref for panel `edge`'s element, which also goes to `forward`. As the panel is drawn it fades
- * in, if it was asked for. As it stops being drawn, by whatever route, closed, put away for room or
- * gone with its tab, focus in it goes back to the middle view, rather than falling to the page.
+ * The ref for a panel's element, which also goes to `forward`. As the panel stops being drawn, by
+ * whatever route, closed, put away for room or gone with its tab, focus in it goes back to the
+ * middle view, rather than falling to the page.
  */
-function usePanel(edge: Edge, forward?: Ref<HTMLElement>): (element: HTMLElement | null) => void {
+function usePanel(forward?: Ref<HTMLElement>): (element: HTMLElement | null) => void {
   const panel = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const element = panel.current;
-    // The move ends by itself, and takes itself off the panel, even once it's gone.
-    if (element && arrives(edge)) swapIn(element);
     return () => handOffFocus([element], () => MIDDLE);
-  }, [edge]);
+  }, []);
   return useCallback(
     (element: HTMLElement | null) => {
       panel.current = element;
@@ -136,7 +133,7 @@ export function LeftPanel({ there, failed, children }: LeftPanelProps) {
   const closing = useClosing('left');
   const width = drawn.left ?? 0;
   const held = useHeldWidth(width, closing);
-  const ref = usePanel('left');
+  const ref = usePanel();
   return (
     <>
       <aside
@@ -181,7 +178,7 @@ export function RightPanel({ there, failed, label, view, ref, children }: RightP
   const closing = useClosing('threads');
   const width = drawn.threads ?? 0;
   const held = useHeldWidth(width, closing);
-  const panel = usePanel('threads', ref);
+  const panel = usePanel(ref);
   return (
     <>
       {!failed && (
@@ -221,12 +218,12 @@ export interface ViewsRowProps {
   readonly drawn: Sheet | 'both';
   /**
    * A drawn sheet that a switch brings on screen, drawn unseen while the view it shows lays out:
-   * then it fades in over the sheet it replaces.
+   * then it takes the place of the sheet it replaces.
    */
   readonly coming?: Sheet | undefined;
   /**
    * A sheet no longer drawn that a switch leaves on screen, under the drawn ones and inert, until
-   * what replaces it has faded in over it.
+   * what replaces it has laid out.
    */
   readonly going?: Sheet | undefined;
   /** The pull request can't be shown: the edge between two views isn't there. */
@@ -265,9 +262,8 @@ function draggedViews(room: number): Omit<SplitterProps, 'label' | 'value' | 'ra
  * The middle of the row: one view, or with the code beside, the reading view's sheet and the
  * code's, `lo-sp-8` of chrome apart, that gap being the edge between them. The sheet not drawn
  * stays, unseen and inert, over the one that is, so what it holds keeps its place and is laid out
- * at the width it next comes at. A sheet that comes on screen fades in, unless the window's own
- * widening brought it back, or the tab is first drawn; one a switch brings, once what it shows has
- * laid out, over the one it replaces, which stays under it until then.
+ * at the width it next comes at. A sheet a switch brings takes the place of the one it replaces once
+ * what it shows has laid out.
  */
 export function ViewsRow({
   there,
@@ -287,22 +283,7 @@ export function ViewsRow({
   const stepped = useStepped('views');
   const both = drawn === 'both';
   const [readingWidth = 0, codeWidth = 0] = fitted.views;
-  const sheets = { reading: useRef<HTMLElement>(null), code: useRef<HTMLElement>(null) };
   const shows = (sheet: Sheet) => both || drawn === sheet;
-  // On screen: drawn and not still coming, or left by a switch, under the one coming.
-  const seen = (sheet: Sheet) => (shows(sheet) && sheet !== coming) || sheet === going;
-  const last = useRef<{ reading: boolean; code: boolean; width: number | undefined }>(undefined);
-  const width = row.getState().width;
-  useLayoutEffect(() => {
-    const now = { reading: seen('reading'), code: seen('code'), width };
-    const was = last.current;
-    last.current = now;
-    if (!was || was.width !== width) return;
-    for (const sheet of ['reading', 'code'] as const) {
-      const element = sheets[sheet].current;
-      if (!was[sheet] && now[sheet] && element) swapIn(element);
-    }
-  });
   const sheetClass = (sheet: Sheet) => {
     if (sheet === going) return 'absolute inset-0 -z-1 flex flex-col overflow-hidden sheet';
     if (!shows(sheet)) return 'invisible absolute inset-0 flex flex-col overflow-hidden sheet';
@@ -311,11 +292,10 @@ export function ViewsRow({
     return `flex min-h-0 flex-col overflow-hidden sheet ${grows} ${unseen}`;
   };
   // Over the code with two views, or the one view; while a switch goes from one sheet to the
-  // other, over both, so neither moves as one fades in over the other.
+  // other, over both, so neither moves as one takes the other's place.
   const overIn = (sheet: Sheet) => (both ? sheet === 'code' : sheet === drawn || sheet === going);
   const sheetOf = (sheet: Sheet, content: ReactNode) => (
     <section
-      ref={sheets[sheet]}
       className={sheetClass(sheet)}
       style={both && sheet === 'reading' ? { width: readingWidth } : undefined}
       aria-label={both ? labels[sheet] : 'Pull request'}

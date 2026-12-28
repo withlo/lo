@@ -152,7 +152,9 @@ export interface CommentBoxAttach {
 
 /** The control that discards a box's draft and closes it. */
 export interface CommentBoxDiscard {
-  /** There's nothing to discard, or it can't be discarded now. */
+  /** There's nothing to discard: it isn't there, and its room is kept for it. */
+  empty?: boolean | undefined;
+  /** It can't be discarded now. */
   disabled?: boolean | undefined;
   /** Why it can't, as its tooltip says while it's off. */
   why?: string | undefined;
@@ -419,7 +421,8 @@ function Attach({ attach }: { attach: CommentBoxAttach }) {
 
 /**
  * "Discard draft": its label beside its icon, and the icon alone, with a tooltip, in a narrow foot.
- * Off, as in a box with no text, its tooltip says why, and that text describes it.
+ * Off, as while a comment is on its way, its tooltip says why, and that text describes it. A box
+ * with no text keeps its room, so nothing in the foot moves at the first letter.
  */
 function Discard({
   discard,
@@ -722,7 +725,9 @@ export function CommentBoxFootBar({
       >
         {foot.attach !== undefined && <Attach attach={foot.attach} />}
         {foot.discard !== undefined && (
-          <Discard discard={foot.discard} reason={reasonId(id, reasons, foot.discard.why)} />
+          <div className={foot.discard.empty === true ? 'invisible flex' : 'flex'}>
+            <Discard discard={foot.discard} reason={reasonId(id, reasons, foot.discard.why)} />
+          </div>
         )}
         {vim && focused && foot.mode !== undefined && (
           <span className={`ms-4 ${mode({ kind: foot.mode.kind })}`}>{foot.mode.name}</span>

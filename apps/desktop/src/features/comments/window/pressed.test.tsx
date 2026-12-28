@@ -209,7 +209,7 @@ test('the last thread resolved goes as focus leaves the list, and not as the win
   onTestFinished(() => diff.remove());
   act(() => diff.focus());
   expect(listed(list)).toBe('');
-  expect(list.textContent).toContain('No matches');
+  expect(list.textContent).toContain('1 thread resolved');
 });
 
 test('"Try again" on a card asks for the change once, and stays where it can’t be asked', async () => {

@@ -43,15 +43,8 @@ import {
   summaryBox,
   typed,
 } from './actions.ts';
-import {
-  kepts,
-  pendingNow,
-  pendings,
-  reviewStore,
-  sents,
-  submitting,
-  takeReview,
-} from './store.ts';
+import { sentReview, settleReview } from './shared.ts';
+import { kepts, pendings, reviewStore, sents, submitting } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
 const TAB: PullTab = { id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
@@ -82,6 +75,8 @@ const written = vi.hoisted(() => ({
   /** A comment sent waits for a file in it to upload. */
   uploading: false,
   threads: [] as unknown[],
+  /** What the threads and their count were told of the pending review submitted, in turn. */
+  posted: [] as ({ readonly stands: string } | undefined)[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
@@ -91,6 +86,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
   reviewUploading: () => written.uploading,
+  submitPending: (_view: string, now: { stands: string } | undefined) => written.posted.push(now),
 }));
 
 /** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
@@ -154,7 +150,7 @@ function standing(state: Submission['state']): Submission {
 /** What main says as it answers a review submitted with `event`: on its way, then done. */
 function said(event: ReviewEventRow): void {
   heard(standing('sending'));
-  heard({ ...standing(null), submitted: { event, on: HEAD } });
+  heard({ ...standing(null), submitted: { event, on: HEAD, id: 'PRR_1' } });
 }
 
 const dialog = () => reviewStore.getState().dialog;
@@ -166,6 +162,7 @@ beforeEach(() => {
   written.moved.length = 0;
   written.leaving = undefined;
   written.threads = [];
+  written.posted = [];
   tabs.open = [TAB];
   tabs.active = TAB;
   merges.says = [];
@@ -173,6 +170,7 @@ beforeEach(() => {
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
     event: Reflect.get(Object(input), 'event') as unknown,
+    id: 'PRR_1',
   });
   answers['review.check'] = () => true;
   answers['review.dialog'] = () => NOTHING;
@@ -341,7 +339,7 @@ describe('a pending comment the dialog hadn’t shown', () => {
     });
     heard(standing('sending'));
     heard(standing(null));
-    answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE' });
+    answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
     submit();
     await answered();
     // The three its threads don't have yet are counted, and not said to be listed.
@@ -478,13 +476,13 @@ describe('a press heard once the dialog shows more than it did', () => {
 
   test('takes the pending review by the name GitHub gave it since, which nothing counts then', async () => {
     const review = { kind: 'pending' as const, commit: HEAD, comments: 1 };
-    takeReview({ id: 'v0', review: { ...review, id: 'sent:s1' } });
+    pendings.set('v0', { ...review, id: 'sent:s1' });
     open('APPROVE');
     const asked = stepNow();
-    takeReview({ id: 'v0', review: { ...review, id: 'PRR_1' }, sent: ['s1'] });
+    pendings.set('v0', { ...review, id: 'PRR_1' });
     runPrimary(asked);
     expect(sents.get('v0')).toMatchObject({ stage: 'going', pending: 'PRR_1' });
-    expect(pendingNow('v0')).toEqual({ kind: 'none' });
+    expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
     await answered();
     said('APPROVE');
   });
@@ -518,7 +516,7 @@ describe('a review pressed in a window that has closed', () => {
     heard(standing(null));
     expect(sents.get('v0')).toBeUndefined();
     heard({ ...standing('sending'), review });
-    heard({ ...standing(null), submitted: review });
+    heard({ ...standing(null), submitted: { ...review, id: 'PRR_1' } });
     expect(sents.get('v0')).toMatchObject({ ...review, stage: 'done' });
   });
 
@@ -646,25 +644,26 @@ test('its tab closed since, the review still goes, and a toast says how it went'
 });
 
 test('a review found or submitted elsewhere says so in the header, and in a toast away from it', () => {
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_7' } });
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'done' });
   expect(toasts()).not.toContain('Approved #94');
   // Another repository's pull request with its number isn't this one.
   tabs.active = { ...TAB, id: 'v2', repo: 'other' };
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: 'b'.repeat(40), id: 'PRR_8' } });
   expect(toasts()).toContain('Approved #94');
 });
 
 test('an approval the merge status says has no toast of its own, and any other review has', () => {
   tabs.active = undefined;
-  const approved = { ...standing(null), submitted: { event: 'APPROVE', on: HEAD } } as const;
+  const submitted = { event: 'APPROVE', on: HEAD, id: 'PRR_7' } as const;
+  const approved = { ...standing(null), submitted };
   merges.says = [`rozed-dev/e2e#94 at ${HEAD}`];
   heard(approved);
-  heard({ ...approved, submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  heard({ ...approved, submitted: { ...submitted, on: 'b'.repeat(40) } });
   expect(toasts()).toEqual(['Approved #94']);
   // Once what followed it ended, a later review of that revision is said, whatever came of it.
   merges.says = [];
-  heard({ ...approved, submitted: { event: 'REQUEST_CHANGES', on: HEAD } });
+  heard({ ...approved, submitted: { ...submitted, event: 'REQUEST_CHANGES' } });
   expect(toasts()).toContain('Requested changes on #94');
 });
 
@@ -787,53 +786,134 @@ test('while GitHub asks Lo to hold off nothing goes, and once it’s over the re
   said('APPROVE');
 });
 
-test('the pending review goes from the counts at the press, and is back if the review doesn’t go', async () => {
-  const pending: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 2 };
-  pendings.set('v0', pending);
+/** Your pending review on view `v0`, as main says it. */
+const PENDING: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 2 };
+
+test('the pending review’s comments go with the review from the press, and are back if it doesn’t go', async () => {
+  pendings.set('v0', PENDING);
   answers['review.submit'] = () => ({
     kind: 'refused',
     refusal: { kind: 'github', message: 'Unprocessable.' },
   });
   open('COMMENT');
-  expect(subjectOf('v0')?.pending).toEqual(pending);
+  expect(subjectOf('v0')?.pending).toEqual(PENDING);
   submit();
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
   await answered();
-  expect(pendingNow('v0')).toEqual(pending);
+  expect(written.posted.at(-1)).toBeUndefined();
   heard(standing('sending'));
   heard(standing(null));
-  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT' });
+
+  answers['review.submit'] = () => ({ kind: 'submitted', event: 'COMMENT', id: 'PRR_1' });
   open('COMMENT');
+  written.posted = [];
   submit();
   await answered();
-  // Until main has read that it's gone.
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  said('COMMENT');
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'taken', made: 'PRR_1' });
+  expect(written.posted).not.toContain(undefined);
+});
+
+/** How the pending review submitted has stood, as the threads and their count were told, in turn. */
+const stood = () => [...new Set(written.posted.map((now) => now?.stands))];
+
+test('its answer lost, the pending review stays gone while Lo looks, and once it’s found, and is back once it isn’t', async () => {
+  pendings.set('v0', PENDING);
+  answers['review.submit'] = () => ({ kind: 'lost' });
+  open('COMMENT');
+  submit();
+  heard(standing('sending'));
+  heard(standing('checking'));
+  await answered();
+  heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_1' } });
+  expect(stood()).toEqual(['going', 'checking', 'taken']);
+
+  open('COMMENT');
+  written.posted = [];
+  submit();
+  heard(standing('sending'));
+  heard(standing('checking'));
+  await answered();
+  // Nobody knows whether it went, until Lo looks again.
+  heard(standing('unknown'));
+  heard(standing('checking'));
+  expect(stood()).toEqual(['going', 'checking', 'unknown']);
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'checking' });
+  heard(standing('notSubmitted'));
+  expect(written.posted.at(-1)).toBeUndefined();
+});
+
+/** A thread of your pending review, its comment there a reply where `reply`. */
+function waiting(reply: boolean): unknown {
+  const mine = { id: 'C_1', author: 'rozed-bot', body: 'Why two?', state: 'PENDING' };
+  const theirs = { ...mine, id: 'C_0', author: 'mira-chen', state: 'SUBMITTED' };
+  return { subject: 'FILE', path: 'src/a.ts', comments: reply ? [theirs, mine] : [mine] };
+}
+
+test('the timeline has what was submitted from the press, until it shows it, or five minutes after GitHub took it', async () => {
+  pendings.set('v0', PENDING);
+  open('APPROVE', 'Ship it.');
+  const at = Date.now();
+  submit();
+  const wrote = { text: 'Ship it.', comments: 2, wentAt: at };
+  expect(sents.get('v0')).toMatchObject({ stage: 'going', wrote });
+  await answered();
+  expect(sents.get('v0')).toMatchObject({ stage: 'done', id: 'PRR_1', wrote });
+  settleReview('v0', at - 1);
+  expect(sents.get('v0')?.wrote).toEqual(wrote);
+  vi.advanceTimersByTime(5 * 60_000);
+  // The header goes on saying it.
+  expect(sents.get('v0')).toMatchObject({ stage: 'done', wrote: undefined });
+  said('APPROVE');
+});
+
+test('the timeline has the ID of the pending review submitted, where GitHub had named that', async () => {
+  for (const [id, pending] of [
+    ['PRR_1', 'PRR_1'],
+    ['sent:3', undefined],
+  ]) {
+    pendings.set('v0', { ...PENDING, id: id! });
+    open('APPROVE', 'Ship it.');
+    submit();
+    const review = sentReview(sents.get('v0'), null);
+    expect(review).toMatchObject({ text: 'Ship it.', comments: 2, state: 'sending' });
+    expect(review?.pending).toBe(pending);
+    await answered();
+    said('APPROVE');
+  }
+  expect(sentReview(sents.get('v0'), null)).toMatchObject({ state: 'sent', id: 'PRR_1' });
+});
+
+test('a review GitHub’s timeline never lists, only replies with no summary, isn’t drawn there', async () => {
+  pendings.set('v0', PENDING);
+  written.threads = [waiting(true)];
+  open('COMMENT', '');
+  submit();
+  expect(sents.get('v0')).toMatchObject({ stage: 'going', wrote: undefined });
+  await answered();
+  said('COMMENT');
+  // One that starts a thread is.
+  written.threads = [waiting(true), waiting(false)];
+  pendings.set('v0', PENDING);
+  open('COMMENT', '');
+  submit();
+  expect(sents.get('v0')?.wrote).toMatchObject({ text: '', comments: 2 });
+  await answered();
   said('COMMENT');
 });
 
-test('a pending review whose first comment is on its way goes with the review by either ID, and is back as GitHub names it', async () => {
-  let answer!: (outcome: unknown) => void;
-  answers['review.submit'] = () =>
-    new Promise((resolve) => {
-      answer = resolve;
-    });
-  takeReview({
-    id: 'v0',
-    review: { kind: 'pending', id: 'sent:s1', commit: HEAD, comments: 1 },
+test('a review submitted elsewhere says nothing of what was pressed here', async () => {
+  answers['review.submit'] = () => ({
+    kind: 'refused',
+    refusal: { kind: 'github', message: 'Unprocessable.' },
   });
-  open('COMMENT');
+  open('APPROVE', 'Ship it.');
   submit();
   await answered();
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
-  // GitHub made it as that comment got there, before the review did.
-  const review: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 };
-  takeReview({ id: 'v0', review, sent: ['s1'] });
-  expect(pendingNow('v0')).toEqual({ kind: 'none' });
-  answer({ kind: 'refused', refusal: { kind: 'github', message: 'Unprocessable.' } });
-  await answered();
-  expect(pendingNow('v0')).toEqual(review);
   heard(standing('sending'));
   heard(standing(null));
+  heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_7' } });
+  expect(sents.get('v0')).toMatchObject({ event: 'COMMENT', stage: 'done', wrote: undefined });
 });
 
 test('the dialog opens with the summary main keeps, untouched, or before what was typed by then', async () => {
@@ -1035,7 +1115,7 @@ test('a lost answer heard away from its header is said in a toast as its tab clo
   vi.advanceTimersByTime(60_000);
   submitting.set('v0', null);
   await lose();
-  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD } });
+  heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' } });
   tabs.open = [];
   leaveSummary('v0');
   expect(toasts()).toEqual(['Approved #94']);

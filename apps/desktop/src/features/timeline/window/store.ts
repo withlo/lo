@@ -9,16 +9,11 @@
 
 import { z } from 'zod';
 
-import {
-  type PostRef,
-  type PullWrite,
-  readyPosts,
-  type ReviewThreads,
-} from '../../comments/window/shared.ts';
+import { type PostRef, readyPosts, type ReviewThreads } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
-import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
+import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
 import {
   type Changes,
@@ -65,6 +60,11 @@ export const focusedRows = tabState<string | undefined, string>(() => undefined,
   write: (key) => key,
   read: (key) => key,
 });
+/**
+ * Whether a key moved the keyboard to that row since focus came to the list: only then is it ringed,
+ * and not where the timeline opens.
+ */
+export const ringedRows = tabState<boolean>(() => false);
 /** Where the reader last was in each view's timeline, to open it there again. */
 export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
   part: 'timeline',
@@ -78,6 +78,15 @@ export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 /** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
 export const fronts = tabState<Front>(() => new Map());
+
+/** The reviews view `id`'s timeline has, as main last sent it, by their IDs, once it's all read. */
+export function reviewsListed(id: string): ReadonlySet<string> | undefined {
+  const view = timelines.get(id);
+  if (view?.status !== 'ready' || !view.timeline) return undefined;
+  return new Set(
+    view.timeline.items.flatMap(({ item }) => (item.kind === 'review' ? [item.review.id] : [])),
+  );
+}
 
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
@@ -334,7 +343,7 @@ export function newsIn(id: string): News | undefined {
  * GitHub took the reader's `write` to view `view`'s pull request: what it changes in the timeline
  * goes on screen as it comes, and with it what came before, for a minute at most.
  */
-export function claim(view: string, write: PullWrite): void {
+export function claim(view: string, write: Write): void {
   const shown = shownTimelines.get(view)?.timeline;
   const by = loginOf(view);
   const had = write.kind === 'posted' ? holding(shown, write.text, by) : 0;

@@ -442,7 +442,7 @@ export function writeRefusal(refusal: ReviewWriteRefusal): SubmitRefusal {
  * Whether `reviews` hold the review sent with the summary `sent` at `sentAt`, by GitHub's clock, as
  * `asked`, if Lo knows: its pending review, submitted since, or one submitted no earlier than it
  * was sent, give or take {@link CLOCK_SLACK}, with that summary and verdict. Its verdict, when they
- * do, or `null` for one whose verdict Lo can't name, and its commit; nothing when they don't.
+ * do, or `null` for one whose verdict Lo can't name, its commit and its ID; nothing when they don't.
  */
 export function submittedAmong(
   reviews: readonly ReviewNode[],
@@ -457,7 +457,9 @@ export function submittedAmong(
     if (asked && review.state !== STATES[asked.event]) return false;
     return sent.trim() === '' || sameCommentText(review.body, sent);
   });
-  return found && { event: eventOf(found.state), on: found.commit?.toLowerCase() ?? null };
+  if (!found) return undefined;
+  const { id, state, commit } = found;
+  return { event: eventOf(state), on: commit?.toLowerCase() ?? null, id };
 }
 
 export class Submitter {
@@ -769,8 +771,9 @@ export class Submitter {
             this.#unsent(target, refused);
             return { kind: 'refused', refusal: refused };
           }
-          this.#submitted(target, body, sentAt, { event, on: at });
-          return { kind: 'submitted', event };
+          const { review: made = null } = sent;
+          this.#submitted(target, body, sentAt, { event, on: at, id: made });
+          return { kind: 'submitted', event, id: made };
         });
       } catch (error) {
         // Said already, and another may have been pressed since.

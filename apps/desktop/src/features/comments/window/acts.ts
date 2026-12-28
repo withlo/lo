@@ -367,6 +367,9 @@ export function atWork(view: string, key: string): string | undefined {
   return underWay(act) && act.done !== true ? AT_WORK[act.change] : undefined;
 }
 
+/** Why a thread can't be resolved yet: the review its comments came in is on its way. */
+const SUBMITTING = 'Submitting…';
+
 /** What a note is titled once a change is known not to have gone, or a toast once `count` are. */
 const NOT_DONE: Readonly<Record<ActRow['change'], (count?: number) => string>> = {
   resolve: (count = 1) => `Couldn’t resolve ${count === 1 ? 'the thread' : `${count} threads`}`,
@@ -978,6 +981,12 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
   const doing = resolved ? 'resolve' : 'unresolve';
   if (pendingOnly(row)) {
     refuse('Submit your review to resolve this thread');
+    return;
+  }
+  // Its review is on its way.
+  const read = rowsSaid(view).find(({ id }) => id === row.id);
+  if (read && pendingOnly(read)) {
+    refuse(SUBMITTING);
     return;
   }
   if (!(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {

@@ -1262,10 +1262,7 @@ onStacks(
     // as read with the layers.
     await expect(panel(page)).toContainText('No threads yet');
     // With nothing listed, there's nothing for Next and Previous to go to.
-    const foot = page.locator('[data-lo-threads-foot]');
-    for (const name of ['Next', 'Previous']) {
-      await expect(foot.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
-    }
+    await expect(page.locator('[data-lo-threads-foot]')).toHaveCount(0);
     await expect(stack.locator('[aria-current="true"]')).toHaveAttribute(
       'data-key',
       String(STACK.a),

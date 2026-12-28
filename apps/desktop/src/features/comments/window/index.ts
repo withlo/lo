@@ -120,8 +120,7 @@ import { KeptStatus } from './KeptStatus.tsx';
 import { StopStatus } from './StopStatus.tsx';
 import { main, tabs } from './main.ts';
 import {
-  canClearFilter,
-  clearFilter,
+  canShowAll,
   inPanel,
   lastStop,
   stoppedOn,
@@ -130,6 +129,7 @@ import {
   putKeyboard,
   renameRows,
   rowsListed,
+  showAll,
   showTarget,
   stepFilter,
   stopsAt,
@@ -404,7 +404,7 @@ export default {
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
     showThread: { run: showTarget, enabled: onThread },
     filterThreads: { run: stepFilter, enabled: inPanel },
-    clearFilter: { run: clearFilter, enabled: canClearFilter },
+    clearFilter: { run: showAll, enabled: canShowAll },
     resolveInPanel: {
       // Where the keyboard came by itself, as the first row's, it's the reader's from here on.
       run: actOn((tab, target) => {
