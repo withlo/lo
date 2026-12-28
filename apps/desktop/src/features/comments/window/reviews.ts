@@ -5,7 +5,6 @@
 import { lineRefText } from '@lo/review';
 import { useEffect, useMemo } from 'react';
 
-import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import { useFileOrder, useFilesListed } from '../../tree/window/shared.ts';
@@ -158,7 +157,7 @@ export function useReviewThreads(view: string): ReviewThreads {
   const kept = useTabState(unshown, view);
   useEffect(() => {
     // Main said nothing of them yet, as for a view just opened on its timeline.
-    if (listed.get(view) === undefined) catchUp(view, () => threadsChanged(view));
+    if (listed.get(view) === undefined) catchUp(view);
     catchUpRevisions(view);
   }, [view]);
   // The openings of first comments are read as threads come: these are what reviews replied.
