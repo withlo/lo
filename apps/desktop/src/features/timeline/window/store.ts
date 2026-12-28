@@ -16,7 +16,7 @@ import {
   type ReviewThreads,
 } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
-import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
+import { namedIn, type PullTab, pullOf, stillChoosing, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
@@ -191,22 +191,29 @@ export function takeTimeline(view: TimelineView): void {
   const { id } = view;
   const before = timelines.get(id);
   timelines.set(id, view);
-  noteNew(before, view);
+  const ask = asked.get(id);
+  // To a reader who has yet to come to it, nothing in it is newer than the rest.
+  if (!ask || ask.shown) noteNew(before, view);
   const go = atOnce(view, shownTimelines.get(id), looked.has(id), claims.get(id), Date.now());
-  const pull = asked.get(id);
   if (!go) showIfStill(id);
-  else if (!pull || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
-  else if (!readying.has(id)) {
-    readying.add(id);
-    void readyPosts(id, pull, firstPosts(view)).then(() => {
-      readying.delete(id);
-      showHeld(id);
-    });
-  }
+  else if (!ask || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
+  // One read before anyone comes to it waits to be drawn, unless its tab may be about to show it.
+  else if (ask.shown || stillChoosing(id)) makeReady(view, ask.tab);
 }
 
 /** The views whose first rows wait for their posts. */
 const readying = new Set<string>();
+
+/** Puts the first rows of `tab`'s timeline, `view`, on screen once the posts among them can draw. */
+function makeReady(view: TimelineView, tab: PullTab): void {
+  const { id } = tab;
+  if (readying.has(id)) return;
+  readying.add(id);
+  void readyPosts(id, tab, firstPosts(view)).then(() => {
+    readying.delete(id);
+    showHeld(id);
+  });
+}
 
 /** How many posts are made ready before a timeline's first rows: more than fill a tall window. */
 const FIRST_POSTS = 8;
@@ -355,27 +362,50 @@ export function takeRevisions(view: ComparisonView): void {
   comparisons.set(view.id, view);
 }
 
-/** The pull request of each view whose timeline main was asked for. */
-const asked = new Map<string, PullTab>();
+/** What main was asked of a view's timeline. */
+interface Ask {
+  readonly tab: PullTab;
+  /** The reader waits on it, or may be about to. */
+  readonly waited: boolean;
+  /** It has been on screen. */
+  readonly shown: boolean;
+}
 
-/**
- * The timeline of `tab` is shown: main reads it, the first time, and answers with what it has,
- * which fills in what it hasn't sent yet; the tab's revisions likewise.
- */
+/** The views whose timeline main was asked for. */
+const asked = tabState<Ask | undefined>(() => undefined);
+
+/** The timeline of `tab` is shown: what was read ahead of it goes on screen, and the rest as it comes. */
 export function showTimeline(tab: PullTab): void {
   const { id } = tab;
-  if (asked.has(id)) return;
-  asked.set(id, tab);
+  readTimeline(tab, true);
+  const ask = asked.get(id);
+  if (!ask || ask.shown) return;
+  asked.set(id, { ...ask, shown: true });
+  const view = timelines.get(id);
+  if (view?.timeline && !shownTimelines.get(id)?.timeline) makeReady(view, tab);
+}
+
+/**
+ * Has main read the timeline of `tab`, the first time, and answer with what it has, which fills in
+ * what it hasn't sent yet; the tab's revisions likewise. Until the reader waits on it (`waited`), it's
+ * read behind what's on screen.
+ */
+export function readTimeline(tab: PullTab, waited: boolean): void {
+  const { id } = tab;
+  const before = asked.get(id);
+  if (before && (before.waited || !waited)) return;
+  asked.set(id, { tab, waited, shown: false });
   main()
-    .show({ id })
+    .show({ id, waited })
     .then(({ timeline, sidebar }) => {
       if (timelines.get(id) === undefined) takeTimeline(timeline);
       if (sidebars.get(id) === undefined && sidebar.sidebar !== null) takeSidebar(sidebar);
     })
     .catch((error: unknown) => {
-      asked.delete(id);
+      asked.set(id, undefined);
       console.error("Lo couldn't ask for the timeline:", error);
     });
+  if (before) return;
   revisions()
     .list({ id })
     .then((view) => {

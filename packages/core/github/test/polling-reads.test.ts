@@ -28,6 +28,7 @@ import {
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
 import { MAX_PAGES } from '../src/files.ts';
+import type { ReadPriority } from '../src/poll/queue.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
 import { readPullSummary } from '../src/pulls.ts';
 import {
@@ -1147,6 +1148,39 @@ test('a read that waits for its place goes at once when someone comes to wait on
   await t.run();
   expect(ran).toEqual([0, 25]);
   release();
+});
+
+test('a first read nobody waits on goes at once when someone comes to, and never for a tab that was left', async () => {
+  const t = await Polling.start('waited_on_first', recorded());
+  const ran: string[] = [];
+  let waited = false;
+  const read = (name: string, first: () => ReadPriority) =>
+    void t.poller.readCached(
+      pr(1),
+      { name, watched: [] },
+      () => Promise.resolve(ran.push(name)),
+      first,
+    );
+  void t.poller.setOpen(pr(1));
+  // Enough is under way that nothing nobody waits on has a place.
+  const release = await hold(t.poller, 3);
+  read('Soon', () => (waited ? 'foreground' : 'background'));
+  read('Later', () => 'background');
+  await t.runUntil(1);
+  expect(ran).toEqual([]);
+  waited = true;
+  t.poller.look();
+  await t.run();
+  expect(ran).toEqual(['Soon']);
+
+  // The reader goes to another tab before there's a place for the other: it isn't asked for.
+  void t.poller.setOpen(undefined);
+  release();
+  await t.runUntil(20);
+  expect(ran).toEqual(['Soon']);
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(21);
+  expect(ran).toEqual(['Soon', 'Later']);
 });
 
 test('what a press waits on goes as soon, and once, though its tab is hidden', async () => {

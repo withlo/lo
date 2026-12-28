@@ -17,6 +17,7 @@ import {
   onClosed,
   onPullView,
   onTabSwitch,
+  onViewsShown,
   openedOn,
   pullOf,
   setViewsShown,
@@ -24,6 +25,7 @@ import {
   showInstead,
   showMiddle,
   showTabOf,
+  stillChoosing,
   tabState,
   useActiveTab,
   usePostMedia,
@@ -359,15 +361,35 @@ describe('the middle views', () => {
     setViewsShown('fd', ['overview.view']);
     const handler = showingMiddle('overview.view');
     expect(handler.checked?.(NO_TARGET)).toBe(false);
+    expect(stillChoosing('fd')).toBe(true);
     expect(showMiddle('fd', 'overview.view')).toBe(true);
     expect(chosen).toBe(true);
     expect(handler.checked?.(NO_TARGET)).toBe(true);
+    expect(stillChoosing('fd')).toBe(false);
     // A tab that opened on another view has chosen: it's on the overview as it's shown there.
     chosen = false;
     panels.set('fd', { middle: 'overview.view', opened: 'diff.view' });
     expect(handler.checked?.(NO_TARGET)).toBe(true);
+    expect(stillChoosing('fd')).toBe(false);
     expect(showMiddle('fd', 'overview.view')).toBe(true);
     expect(chosen).toBe(false);
+  });
+
+  it('are told as a tab first draws them, and each time it draws others', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    const heard: [string, readonly string[]][] = [];
+    const stop = onViewsShown((tab, ids) => heard.push([tab, ids]));
+    setViewsShown('fd', ['overview.view']);
+    setViewsShown('fd', ['overview.view']);
+    setViewsShown('fd', ['overview.view', 'diff.view']);
+    setViewsShown('bat', ['diff.view']);
+    stop();
+    setViewsShown('bat', ['timeline.view']);
+    expect(heard).toEqual([
+      ['fd', ['overview.view']],
+      ['fd', ['overview.view', 'diff.view']],
+      ['bat', ['diff.view']],
+    ]);
   });
 
   it('have the view switch go to the timeline at once where the tab goes there by itself before its wait shows', () => {
