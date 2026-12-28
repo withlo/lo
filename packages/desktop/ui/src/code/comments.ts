@@ -718,6 +718,11 @@ export class CommentBox implements BoxHost, KeySource {
     return this.#holding;
   }
 
+  /** Whether its text can't be changed: held, or taken to be sent, as from the press that sends it. */
+  get taken(): boolean {
+    return this.#holding || this.#frozen;
+  }
+
   /**
    * Holds the text as it is, leaving Vim's insert mode, or lets it go. Held, the box is the comment
    * it sent: its `sent` part shows in place of everything else, and the rest comes back, with the

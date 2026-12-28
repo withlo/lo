@@ -1131,7 +1131,8 @@ export class Beside {
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
     if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
-      if (!holds || (this.#box?.box.held === true && this.#host.cursorCovered())) this.#pop.close();
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+        this.#pop.close();
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);
