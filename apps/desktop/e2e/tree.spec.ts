@@ -166,9 +166,18 @@ test('a click puts the file’s start at the top of the diff, wherever it was, a
 
   await test.step('a scroll set from code to the very end pins the header of the file at the top edge, and the tree agrees', async () => {
     const view = page.locator('.lo-diffview');
-    await view.evaluate((each) => {
-      each.scrollTop = each.scrollHeight;
-    });
+    const toTheEnd = () =>
+      view.evaluate((each) => {
+        each.scrollTop = each.scrollHeight;
+      });
+    // The cursor's file is still on screen, below the one at the top edge, so it stays the tree's.
+    await toTheEnd();
+    await expect.poll(() => headerBelow(page, 'src/parser.ts')).toBeGreaterThan(0);
+    await expect(row(page, 'src/parser.ts')).toHaveClass(/tree-current/);
+    // From the first file, the cursor goes off screen, and the tree has the one at the top edge.
+    await row(page, 'assets/mark.png').click();
+    await expect.poll(() => headerBelow(page, 'assets/mark.png')).toBe(0);
+    await toTheEnd();
     // The file whose own header is the last at or above the top edge: what's at the top is its, on
     // one side or both.
     const atTop = () =>

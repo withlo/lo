@@ -19,20 +19,31 @@ import Cache from './Cache.tsx';
 import Keys from './Keys.tsx';
 import { rows, settingRow } from './shared.ts';
 import { cacheStore } from './storage.ts';
-import { showSettings } from './store.ts';
+import { settingsStore, showSettings } from './store.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 });
 
+/** How many states main has said, each newer than the last. */
+let version = 0;
+
 const settings = (values: SettingsState['values'] = {}) =>
   ({
+    version: (version += 1),
     file: '~/.config/lo/settings.json',
     values,
     inFile: Object.keys(values),
     problems: [],
   }) satisfies SettingsState;
+
+/** Main as it changes a setting, by `set`, with the settings as the window has them to read. */
+const changingMain = (set: () => unknown) =>
+  installBridge({
+    'settings.set': set,
+    'settings.read': () => settingsStore.getState().settings,
+  });
 
 beforeEach(() => {
   showSettings(settings());
@@ -111,6 +122,7 @@ async function sizeField() {
   const bridge = installBridge({
     'settings.cacheUsage': usage({ status: 'unavailable', comments: 0 }),
     'settings.set': () => undefined,
+    'settings.read': () => settingsStore.getState().settings,
   });
   const container = render(Cache);
   await settle();
@@ -145,11 +157,11 @@ describe('Appearance', () => {
   });
 
   it('asks main to change the theme to the one chosen, which then follows what main says', async () => {
-    const bridge = installBridge({ 'settings.set': () => undefined });
+    const bridge = changingMain(() => undefined);
     const container = render(Appearance);
     click(container.querySelector('[role="radiogroup"][aria-label="Theme"] [role="radio"]'));
     await settle();
-    expect(bridge.calls).toEqual([['settings.set', { key: 'theme', value: 'dark' }]]);
+    expect(sets(bridge.calls)).toEqual([['settings.set', { key: 'theme', value: 'dark' }]]);
     // Nothing changed until main says so.
     expect(themes(container).find(([, checked]) => checked === 'true')?.[0]).toBe('System');
     act(() => showSettings(settings({ theme: 'dark' })));
@@ -157,22 +169,20 @@ describe('Appearance', () => {
   });
 
   it('offers Reset while a setting isn’t its default, which puts the default back', async () => {
-    const bridge = installBridge({ 'settings.set': () => undefined });
+    const bridge = changingMain(() => undefined);
     const container = render(Appearance);
     expect(container.querySelector('[data-reset]')).toBeNull();
     act(() => showSettings(settings({ theme: 'dark' })));
     click(container.querySelector('[data-reset]'));
     await settle();
-    expect(bridge.calls).toEqual([['settings.set', { key: 'theme', value: 'system' }]]);
+    expect(sets(bridge.calls)).toEqual([['settings.set', { key: 'theme', value: 'system' }]]);
   });
 
   it('says a change main couldn’t save as a problem under the row, which tries it again, and keeps the value the file has', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     onTestFinished(() => quiet.mockRestore());
-    const bridge = installBridge({
-      'settings.set': () => {
-        throw new IpcError('unsaved', '\nEACCES');
-      },
+    const bridge = changingMain(() => {
+      throw new IpcError('unsaved', '\nEACCES');
     });
     const container = render(Appearance);
     click(container.querySelector('[role="radiogroup"][aria-label="Theme"] [role="radio"]'));
@@ -198,10 +208,8 @@ describe('Appearance', () => {
   it('offers nothing to try again for a change main refused outright', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     onTestFinished(() => quiet.mockRestore());
-    installBridge({
-      'settings.set': () => {
-        throw new IpcError('unwritable', 'theme is only the file’s to change.');
-      },
+    changingMain(() => {
+      throw new IpcError('unwritable', 'theme is only the file’s to change.');
     });
     const container = render(Appearance);
     click(container.querySelector('[role="radiogroup"][aria-label="Theme"] [role="radio"]'));
@@ -222,13 +230,11 @@ describe('Appearance', () => {
       problems: [{ message: 'Line 2, column 1 isn’t valid JSON.' }],
     } satisfies SettingsState;
     showSettings(broken);
-    installBridge({
-      'settings.set': () => {
-        throw new IpcError(
-          'settingsFile',
-          '`settings.json` isn’t valid JSON.\nPropertyNameExpected at line 2, column 1',
-        );
-      },
+    changingMain(() => {
+      throw new IpcError(
+        'settingsFile',
+        '`settings.json` isn’t valid JSON.\nPropertyNameExpected at line 2, column 1',
+      );
     });
     const container = render(Appearance);
     click(container.querySelector('[role="radiogroup"][aria-label="Theme"] [role="radio"]'));
@@ -592,7 +598,7 @@ describe('Keys', () => {
   });
 
   it('has nowhere to say where the file is until main says where the settings are', () => {
-    showSettings({ file: '', values: {}, inFile: [], problems: [] });
+    showSettings({ ...settings(), file: '' });
     const container = render(Keys);
     expect(container.textContent).toContain('keymap');
   });
