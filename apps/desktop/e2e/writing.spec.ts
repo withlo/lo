@@ -103,8 +103,6 @@ const test = base.extend<{
   unanswered: string | undefined;
   /** When it is by GitHub's clock as the test starts, where that matters. */
   clock: string | undefined;
-  /** How often Lo reads GitHub, in milliseconds, where that's not as it does. */
-  readEvery: number | undefined;
   gate: PromiseWithResolvers<void>;
   github: ReplayServer;
   front: BodiesServer;
@@ -117,7 +115,6 @@ const test = base.extend<{
   held: [undefined, { option: true }],
   unanswered: [undefined, { option: true }],
   clock: [undefined, { option: true }],
-  readEvery: [undefined, { option: true }],
   // oxlint-disable-next-line no-empty-pattern
   gate: async ({}, use) => {
     const gate = Promise.withResolvers<void>();
@@ -150,10 +147,8 @@ const test = base.extend<{
   remote: async ({}, use) => {
     await use(writeCommentsRemote(test.info().outputPath('remote')));
   },
-  launch: async ({ githubOrigin, remote, readEvery }, use) => {
-    const env = launchEnvironment(githubOrigin, remote);
-    if (readEvery !== undefined) env['LO_POLL_MS'] = String(readEvery);
-    await use({ args: [appFolder, ...KEYCHAIN], env });
+  launch: async ({ githubOrigin, remote }, use) => {
+    await use({ args: [appFolder, ...KEYCHAIN], env: launchEnvironment(githubOrigin, remote) });
   },
 });
 

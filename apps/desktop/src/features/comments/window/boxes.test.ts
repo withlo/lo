@@ -143,8 +143,8 @@ let VIEW = 'v0';
 // The background process prepares each file attached as it is.
 /** What a screen reader was told, in order. */
 const heard = vi.hoisted((): string[] => []);
-/** Whether a comment's tree takes longer than a send waits for it. */
-const trees = vi.hoisted(() => ({ slow: false }));
+/** Whether a comment's tree takes longer than a send waits for it, and what ends each that does. */
+const trees = vi.hoisted(() => ({ slow: false, ends: new Set<() => void>() }));
 vi.mock('./Said.tsx', async (original) => {
   const actual = await original<typeof SaidModule>();
   return {
@@ -160,11 +160,15 @@ vi.mock('./main.ts', async (original) => ({
   ...(await original<typeof Main>()),
   commentsJobs: () => ({
     // What's sent is drawn from a tree made of its text first, which comes here at once, or, as
-    // one that takes too long, never.
-    written: (): Promise<Rendered> =>
-      trees.slow
-        ? new Promise<Rendered>(() => {})
-        : Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
+    // one that takes too long, not before the test is over.
+    written: async (): Promise<Rendered> => {
+      if (trees.slow) {
+        await new Promise<void>((resolve) => {
+          trees.ends.add(resolve);
+        });
+      }
+      return { tree: { blocks: [], notes: [], diagnostics: [] } };
+    },
     excerpts: ({ bodies }: { bodies: string[] }): Promise<string[]> => Promise.resolve(bodies),
     prepare: ({ name, bytes }: PrepareInput): Promise<Prepared> =>
       Promise.resolve({
@@ -694,6 +698,9 @@ beforeEach(() => {
   overview.onScreen = true;
   threadsShow.mode = 'between';
   trees.slow = false;
+  // The window makes each text's tree once: the next test asks for its own.
+  for (const end of trees.ends) end();
+  trees.ends.clear();
   drawnInSight = true;
 });
 
