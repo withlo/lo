@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { EditorState } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { Decoration, EditorView } from '@codemirror/view';
 import { describe, expect, it } from 'vitest';
 
-import { hang, indentOf, leadOf } from './hang.ts';
+import { hang, indentOf, longFirst } from './hang.ts';
 
 describe('the hang of a wrapped line', () => {
   it('is past the line’s own indent, in columns, a tab to its next stop', () => {
@@ -24,15 +24,42 @@ describe('the hang of a wrapped line', () => {
     const lines = [...view.contentDOM.querySelectorAll<HTMLElement>('.cm-line')];
     expect(lines.map((line) => line.classList.contains('lo-hang'))).toEqual([true, true, true]);
     expect(lines.map((line) => line.style.getPropertyValue('--ind'))).toEqual(['0', '4', '4']);
-    // Its indent is marked, so the line doesn't break right after it (`.lo-indent`).
-    const indents = lines.map((line) => line.querySelector('.lo-indent')?.textContent);
-    expect(indents).toEqual([undefined, '    ', '\t']);
     view.destroy();
   });
 
-  it('has an indent to keep only where something follows it', () => {
-    expect(leadOf('return x;')).toBe('');
-    expect(leadOf(' \t return x;')).toBe(' \t ');
-    expect(leadOf('    ')).toBe('');
+  it('marks a first word that may be too long for its row, in one piece whatever its colors', () => {
+    const long = 'x'.repeat(13);
+    const colors = EditorView.decorations.of(
+      Decoration.set(Decoration.mark({ class: 'name' }).range(6, 8)),
+    );
+    const parent = document.createElement('div');
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: `    ${long} on\n    short on`,
+        extensions: [colors, hang()],
+      }),
+    });
+    const marked = [...view.contentDOM.querySelectorAll('.lo-first')].map(
+      (each) => each.textContent,
+    );
+    expect(marked).toEqual([long]);
+    view.destroy();
+  });
+
+  it('marks none that fits the narrowest side with its indent, which takes 16 columns', () => {
+    const at = (text: string) => longFirst(text, 4);
+    expect(at(`    ${'x'.repeat(12)}`)).toBeUndefined();
+    expect(at(`    ${'x'.repeat(13)} y`)).toEqual({ from: 4, to: 17 });
+    expect(at(`\t\t${'x'.repeat(9)}`)).toEqual({ from: 2, to: 11 });
+    expect(at('x'.repeat(16))).toBeUndefined();
+    expect(at('    return aLongerWordThanARowHasRoomFor;')).toBeUndefined();
+    expect(at(' '.repeat(40))).toBeUndefined();
+  });
+
+  it('marks a word up to its first hyphen, after which a line breaks', () => {
+    expect(longFirst(`  a-${'x'.repeat(30)}`, 4)).toBeUndefined();
+    expect(longFirst(`--${'x'.repeat(30)}-y`, 4)).toEqual({ from: 0, to: 32 });
+    expect(longFirst('-'.repeat(40), 4)).toBeUndefined();
   });
 });

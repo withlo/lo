@@ -25,7 +25,7 @@ import {
   type PeekView,
   type Place,
 } from './api.ts';
-import { leadOf } from './hang.ts';
+import { longFirst } from './hang.ts';
 import { lineStarts, tokenClass, tokensFrom } from './highlight.ts';
 
 /** How many lines show above the answer's, where the code has them, as a doc comment above it. */
@@ -449,7 +449,7 @@ function nameAt(text: string, column: number): { from: number; to: number } | un
 
 /**
  * The text of a line, starting at `start` in the code's text, in runs of one token's class each,
- * its indent and the name in runs of their own.
+ * the name in a run of its own.
  */
 function spans(
   text: string,
@@ -472,7 +472,11 @@ function spans(
       classes[at] = `${classes[at]} lo-diffpeek__name`.trim();
     }
   }
-  classes.fill('lo-indent', 0, leadOf(text).length);
+  // A tab's stops are eight columns apart, as a page has them.
+  const first = longFirst(text, 8);
+  if (first) {
+    for (let at = first.from; at < first.to; at++) classes[at] = `${classes[at]} lo-first`.trim();
+  }
   const out: Node[] = [];
   let from = 0;
   for (let at = 1; at <= text.length; at++) {

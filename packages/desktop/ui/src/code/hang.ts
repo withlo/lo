@@ -1,11 +1,11 @@
 // Code is drawn as written: a line too long for the view wraps, and what wraps continues four
 // columns past the line's own indent, so the wrap reads as the same line and never as a new one at
 // the line's edge. Each line the editor draws carries its indent as `--ind`, in columns, which the
-// hang rule in `design/css/code.css` (`.lo-hang`) reads. No line breaks right after its indent, which
-// would leave its first row empty and gain nothing, since no row after the first is wider: a long
-// first word starts on the first row and breaks inside instead (`.lo-indent`).
+// hang rule in `design/css/code.css` (`.lo-hang`) reads. No line breaks between its indent and a word
+// too long for the row, which would leave its first row empty and gain nothing, since no row after the
+// first is wider: the word starts on the first row and breaks inside instead (`.lo-first`).
 
-import { type Extension, RangeSetBuilder } from '@codemirror/state';
+import { type Extension, Prec, RangeSetBuilder } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -25,9 +25,26 @@ export function indentOf(text: string, tabSize: number): number {
   return columns;
 }
 
-/** The spaces and tabs `text` starts with, where there's something after them. */
-export function leadOf(text: string): string {
-  return /^[ \t]+(?=\S)/.exec(text)?.[0] ?? '';
+/**
+ * The columns of code the narrowest side of a diff has room for: `--lo-side-min-w`, 240 px, less line
+ * numbers of five digits, the threads' lane and the text's padding, at `--lo-code-size` in a wide
+ * typeface.
+ */
+const NARROWEST = 16;
+
+/**
+ * Where the first word of line `text` is, up to the first place a line breaks in one, after a hyphen,
+ * if it may be too long for the row it starts on: with its indent, it's more than the narrowest side
+ * has room for. Nothing for any other, which never breaks anywhere new.
+ */
+export function longFirst(
+  text: string,
+  tabSize: number,
+): { readonly from: number; readonly to: number } | undefined {
+  const [, indent, word] = /^([ \t]*)(-*[^\s-]+)/.exec(text) ?? [];
+  if (indent === undefined || word === undefined) return undefined;
+  if (indentOf(indent, tabSize) + word.length <= NARROWEST) return undefined;
+  return { from: indent.length, to: indent.length + word.length };
 }
 
 /** One decoration per indent, shared by every line that has it. */
@@ -42,10 +59,10 @@ function markOf(indent: number): Decoration {
   return mark;
 }
 
-/** The indent itself, which keeps what follows it on its row. */
-const lead = Decoration.mark({ class: 'lo-indent' });
+/** A long first word, which breaks wherever its row ends. */
+const first = Decoration.mark({ class: 'lo-first' });
 
-/** The hang on each line `view` draws, and its indent. */
+/** The hang on each line `view` draws, and its first word where that's long. */
 function hangs(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const { doc, tabSize } = view.state;
@@ -53,8 +70,8 @@ function hangs(view: EditorView): DecorationSet {
     for (let pos = from; pos <= to;) {
       const line = doc.lineAt(pos);
       builder.add(line.from, line.from, markOf(indentOf(line.text, tabSize)));
-      const { length } = leadOf(line.text);
-      if (length > 0) builder.add(line.from, line.from + length, lead);
+      const word = longFirst(line.text, tabSize);
+      if (word) builder.add(line.from + word.from, line.from + word.to, first);
       pos = line.to + 1;
     }
   }
@@ -63,7 +80,7 @@ function hangs(view: EditorView): DecorationSet {
 
 /** Wrapped lines continue four columns past their own indent, in a code view's editor. */
 export function hang(): Extension {
-  return ViewPlugin.fromClass(
+  const plugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
 
@@ -75,6 +92,8 @@ export function hang(): Extension {
         if (update.docChanged || update.viewportChanged) this.decorations = hangs(update.view);
       }
     },
-    { decorations: (plugin) => plugin.decorations },
+    { decorations: (each) => each.decorations },
   );
+  // Around the marks in the word, as its colors, so it's one element whatever those are.
+  return Prec.lowest(plugin);
 }
