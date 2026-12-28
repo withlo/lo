@@ -703,16 +703,18 @@ const postImage = (view: string, address: string) => inPost('lo-image', view, ad
 const postVideo = (view: string, address: string) => inPost('lo-media', view, address);
 
 /**
- * SVG files a post's images may lead to, on GitHub's image host. Each says it's 20 by 10; the first
- * would say otherwise if its script ran, and ask for more if anything it names were loaded.
+ * SVG files a post's images may lead to, on GitHub's image host. Each says it's 20 by 10, and all
+ * but the first hold what Lo draws no part of.
  */
 const SVGS = {
-  hostile: `<script>document.documentElement.setAttribute('width', '40')</script>
-    <style>@import url(https://example.com/a.css); rect { fill: url(https://example.com/a.svg#a) }</style>
-    <rect width="20" height="10" onload="document.documentElement.remove()"/>
-    <image href="https://example.com/a.png" width="20" height="10"/>
-    <use href="https://example.com/a.svg#a"/>`,
+  badge: '<rect width="20" height="10" fill="#4b0"/><text y="9" font-size="9">ok</text>',
+  script: `<script>document.documentElement.setAttribute('width', '40')</script><rect/>`,
+  event: '<rect width="20" height="10" onload="document.documentElement.remove()"/>',
+  style: '<style>@import url(https://example.com/a.css);</style><rect/>',
+  elsewhere: '<image href="https://example.com/a.png" width="20" height="10"/>',
   html: '<foreignObject width="20" height="10"><p xmlns="http://www.w3.org/1999/xhtml">a</p></foreignObject>',
+  // A line as wide as 90 pictures, in dashes of nothing: a window takes ten seconds for it.
+  dashes: `<path d="M0 0H20" stroke="red" stroke-width="900" stroke-dasharray="0 .0025" stroke-linecap="round"/>`,
   // Ten of ten of ten, eight times over: no window ever finishes drawing it.
   endless: Array.from(
     { length: 9 },
@@ -901,19 +903,16 @@ onGithub(
 );
 
 onGithub(
-  'an SVG runs and loads nothing, and holds no HTML and no more than a window can draw',
+  'an SVG as plain as a badge is drawn, and one that would run, load or hold more isn’t',
   async ({ page }) => {
     const asked: string[] = [];
     page.on('request', (request) => asked.push(request.url()));
     const addresses = Object.keys(SVGS).map((name) => postImage('nobody', svgAt(name)));
-    expect(await loaded(page, addresses)).toEqual(['20x10', 'refused', 'refused', 'refused']);
-    await page.evaluate(async (src) => {
-      const image = new Image();
-      image.src = src;
-      await image.decode();
-      document.createElement('canvas').getContext('2d')?.drawImage(image, 0, 0);
-    }, addresses[0]!);
-    // Neither read nor drawn has it asked for anything, by its script, its styles or what it names.
+    expect(await loaded(page, addresses)).toEqual([
+      '20x10',
+      ...Array<string>(addresses.length - 1).fill('refused'),
+    ]);
+    // Nor did the window ask for anything that one names.
     expect(asked.filter((url) => !url.startsWith('lo-image://post/'))).toEqual([]);
   },
 );

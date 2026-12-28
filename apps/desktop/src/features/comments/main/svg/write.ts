@@ -1,140 +1,121 @@
-// Draws an SVG file from a post anew. A few hundred bytes of SVG can hang a window for good, and no
-// check of a file is sure to read it as a browser does. So the window never gets the file. Main
-// reads the elements, attributes and values it knows (`read.ts`, `values.ts`) and writes a file of
-// its own from them, and stops as soon as that comes to more than a window draws in a moment.
+// Draws an SVG file from a post anew, when it's as plain as a badge. A few hundred bytes of SVG can
+// hang a window for good, and no check of a file is sure to read it as a browser does. So the window
+// never gets the file. Main reads it (`read.ts`, `values.ts`) and writes a file of its own.
 //
-// What it writes holds no script, no address but an image's own bytes, no name but Lo's, and nothing
-// that's drawn over and over: each `<use>` is written out in full, and what's named, as a gradient or
-// a mask is, names nothing but a gradient itself. The style sheets are worked out into attributes,
-// but for what the theme changes: colors, in rules of Lo's own, so an image on screen follows the
-// theme. What Lo doesn't know is left out when the picture stands without it, as a title or a shadow
-// is, or else the file isn't shown, as one that moves isn't.
+// It draws filled shapes, letters, thin lines of one color, gradients from one color to the next
+// along a line, a clip that's a rectangle, and small pictures. What a file has beyond that is a
+// reason to refuse all of it, never to leave something out: what's left might say something else. But
+// for one thing, words blurred under the same words, which are drawn anyway (`#isRepeated`). All it
+// draws counts toward one total, by how much of the picture each thing covers and how many
+// points and letters it has, and it's refused past that.
+//
+// What it writes holds no script, no style, no address but a picture's own bytes, no name but Lo's,
+// and nothing that's drawn over and over.
 
-import { DEPTH, Reader, type Node, type Said } from './read.ts';
-import { isHanded, Refused, Steps, type Value } from './values.ts';
+import { isDeepStrictEqual } from 'node:util';
+
+import {
+  ENDS,
+  isLook,
+  LINES,
+  LOOKS,
+  NAMED,
+  OWN,
+  PLACE,
+  SILENT,
+  SIZE,
+  START,
+  type Around,
+  type Look,
+} from './looks.ts';
+import { NOTES, Reader, says, unknown, type Node } from './read.ts';
+import {
+  after,
+  colorIn,
+  lengthIn,
+  namedIn,
+  numbersIn,
+  pathIn,
+  pointsIn,
+  Refused,
+  SAME,
+  shareIn,
+  Steps,
+  transformIn,
+  type Bounds,
+  type Length,
+  type Matrix,
+  type Outline,
+} from './values.ts';
 
 /** What an SVG in a post may be. */
 export interface SvgLimits {
-  /** The most bytes in it, and in the images it holds as they're written again. */
+  /** The most bytes in it. */
   readonly bytes: number;
   /** The most steps reading and writing it may take. */
   readonly steps: number;
-  /** The most it may draw: elements, and what else takes as long as one ({@link COSTS}). */
+  /** The most it may draw, in all ({@link COSTS}). */
   readonly drawn: number;
-  /** The longest side it may say it has. */
+  /** The longest side it may say it has, in pixels. */
   readonly side: number;
-  /** The most pixels in the images it holds. */
+  /** The most pixels in the pictures it holds. */
   readonly pixels: number;
 }
 
-/**
- * With room for all but one of 512 badges, logos and charts. The most any of the 203 from public pull
- * requests has is 38 kB, 7,700 steps and 800 drawn, and the next draws 360. The most any logo has is
- * 276 kB, 34,000 steps, which take main 8 ms, and 1,800 drawn. None is past 860 pixels a side.
- */
 export const SVG_LIMITS: SvgLimits = {
   bytes: 1024 * 1024,
-  steps: 50_000,
-  drawn: 2_000,
+  steps: 25_000,
+  drawn: 500,
   side: 4_096,
-  pixels: 40_000_000,
+  pixels: 4_000_000,
 };
 
-/** What takes a window as long to draw as this many shapes, each across the whole picture. */
+/** What each thing drawn comes to, by how long fifty files of nothing else held Lo's window. */
 const COSTS = {
-  /** Something drawn on its own first: a mask, a clip or a see-through group. */
-  layer: 15,
-  gradient: 10,
-  blur: 500,
-  pattern: 100,
-  image: 25,
-  /** An SVG file in it, which is a page of its own. */
-  file: 50,
-  /** One number of a path, and of one with a line along it. */
-  number: 1 / 25,
-  stroked: 1 / 8,
-  /** A line along a shape. */
-  line: 1 / 2,
-  letter: 4,
-  /** A font to look for by its name. */
-  font: 20,
-  dash: 1 / 8,
+  /** An element, whatever it is. */
+  element: 2,
+  /** As much of it as covers the whole picture once. */
+  picture: 20,
+  /** One number of an outline that reaches across the whole picture. */
+  number: 1 / 20,
+  /** The same with a line along it. */
+  lined: 1 / 8,
+  /** A text, or a part of one, before its letters. */
+  words: 6,
+  letter: 1,
+  /** A letter that's one of thousands, or a picture, the first time it's drawn. */
+  sign: 50,
+  /** Something drawn on its own first: a gradient, or a clip. */
+  layer: 20,
+  /** One color of a gradient. */
+  stop: 8,
+  /** A picture, before how much it covers. */
+  image: 150,
 };
 
-/** An image of pixels: what it is, and how many it has. */
+/** How much of an outline's reach counts at least: a point costs something however small it is. */
+const LEAST = 0.05;
+
+/** The most sides of the picture anything may be away from it. */
+const FAR = 10;
+
+/** The most sizes and kinds of letters a file may have. */
+const FACES = 6;
+
+/** What isn't of an alphabet. */
+const SIGN = /[^\0-\u058f\u2000-\u215f]/gu;
+
+/** The most fonts it may name. */
+const FONTS = 12;
+
+/** A picture of pixels: what it is, and how many it has. */
 export interface Pixels {
   readonly contentType: string;
   readonly count: number;
 }
 
-/** The images of pixels that don't move, unless a PNG has a chunk that says it does. */
+/** The pictures of pixels that don't move, unless a PNG has a chunk that says it does. */
 const STILL: ReadonlySet<string> = new Set(['image/png', 'image/jpeg']);
-
-/** What's in a file and never drawn: words about it, and another program's own. */
-const NOTES: ReadonlySet<string> = new Set(['desc', 'metadata', 'script', 'style', 'title']);
-
-/** What's drawn only where it's named. */
-const NAMED: ReadonlySet<string> = new Set([
-  'clipPath',
-  'defs',
-  'filter',
-  'linearGradient',
-  'mask',
-  'pattern',
-  'radialGradient',
-]);
-
-/**
- * How many times the picture's own side anything in it may be long, or away from its place. A line
- * drawn far larger than that takes a thousand times as long.
- */
-const FAR = 100;
-
-/** How far a blur may spread, in sides of the picture: one that spreads further takes far longer. */
-const SPREAD = 0.1;
-
-const SHAPES: ReadonlySet<string> = new Set([
-  'circle',
-  'ellipse',
-  'line',
-  'path',
-  'polygon',
-  'polyline',
-  'rect',
-]);
-
-/** What a theme may change. */
-const THEMED: ReadonlySet<string> = new Set([
-  'color',
-  'display',
-  'fill',
-  'fill-opacity',
-  'opacity',
-  'stop-color',
-  'stop-opacity',
-  'stroke',
-  'stroke-opacity',
-  'visibility',
-]);
-
-/** Where something is drawn: in the picture, or in what's drawn first for a part of it. */
-type Place = 'picture' | 'mask' | 'clip' | 'pattern';
-
-/** What an element is drawn in. */
-interface Around {
-  readonly place: Place;
-  readonly deep: number;
-  /** Whether shapes have a line along them here, and how long a dash and a gap of it are. */
-  readonly isStroked: boolean;
-  readonly dashes: number | undefined;
-  /** How many sides of the whole picture one pixel here comes to, at most. */
-  readonly scale: number;
-  /** How long a side of what's shown here is, and how wide a line or tall a letter, at most. */
-  readonly side: number;
-  readonly wide: number;
-  /** In a clip, which holds nothing but shapes, what the `<use>` it's drawn for says. */
-  readonly use?: ReadonlyMap<string, Value> | undefined;
-}
 
 /** Whether `bytes` are meant as an SVG file, by how they start. */
 export function isSvg(bytes: Uint8Array): boolean {
@@ -143,8 +124,8 @@ export function isSvg(bytes: Uint8Array): boolean {
 }
 
 /**
- * `bytes`, an SVG file, as Lo draws it anew, or why it doesn't. `pixels` says what an image in it is,
- * or what stops Lo from showing that one.
+ * `bytes`, an SVG file, as Lo draws it anew, or why it doesn't. `pixels` says what a picture in it
+ * is, or what stops Lo from showing that one.
  */
 export function redraw(
   bytes: Uint8Array,
@@ -159,47 +140,84 @@ export function redraw(
   }
 }
 
-/** What's left of what one file, with all it holds, may come to. */
+/** What the whole picture shows, by its own measure. */
+interface View {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** What's left of what one file, with the pictures in it, may come to. */
 class Drawing {
   readonly #limits: SvgLimits;
   readonly #pixels: (bytes: Uint8Array) => Pixels | string;
   readonly steps: Steps;
-  #drawn: number;
-  #bytes: number;
+  #left: number;
   #count: number;
+  readonly #faces = new Set<string>();
   readonly #fonts = new Set<string>();
+  readonly #signs = new Set<string>();
+  /** Whether it holds another file, which it may one of. */
+  #hasFile = false;
+  /** The picture it all goes in, once that's known. */
+  view: View | undefined;
 
   constructor(limits: SvgLimits, pixels: (bytes: Uint8Array) => Pixels | string) {
     this.#limits = limits;
     this.#pixels = pixels;
     this.steps = new Steps(limits.steps);
-    this.#drawn = limits.drawn;
-    this.#bytes = limits.bytes * 2;
+    this.#left = limits.drawn;
     this.#count = limits.pixels;
   }
 
-  /** What may still be drawn. */
-  get left(): number {
-    return this.#drawn;
-  }
-
-  /** Draws as much as `elements` do. */
-  draw(elements = 1): void {
-    this.#drawn -= elements;
+  /** Counts `cost` toward the total ({@link COSTS}). */
+  draw(cost: number): void {
+    this.#left -= cost;
     // Nor what comes to no number.
-    if (!(this.#drawn >= 0)) throw new Refused('draws more than Lo would');
+    if (!(this.#left >= 0)) throw new Refused('draws more than Lo would');
   }
 
-  /** Looks for each of `names`, fonts, the first time it's named. */
-  fonts(names: readonly string[]): void {
-    for (const name of names) {
-      if (!this.#fonts.has(name)) this.draw(COSTS.font);
-      this.#fonts.add(name);
+  /**
+   * How much of the picture what's in `bounds` reaches across and down, moved by `matrix`, where 1 is
+   * all of it.
+   */
+  reach({ left, top, right, bottom }: Bounds, matrix: Matrix): { across: number; down: number } {
+    const [a, b, c, d, e, f] = matrix;
+    const { x, y, width, height } = this.view ?? { x: 0, y: 0, width: 1, height: 1 };
+    const corners = [left, right].flatMap((h) => [top, bottom].map((v) => [h, v] as const));
+    const over = corners.map(([h, v]) => (a * h + c * v + e - x) / width);
+    const under = corners.map(([h, v]) => (b * h + d * v + f - y) / height);
+    // Nor what's nowhere.
+    if (![...over, ...under].every((far) => Math.abs(far) <= FAR)) {
+      throw new Refused('reaches further than Lo draws');
     }
+    return {
+      across: Math.max(...over) - Math.min(...over),
+      down: Math.max(...under) - Math.min(...under),
+    };
   }
 
-  /** `bytes`, a file, drawn anew: one in another that it's `held` sides long in, or not. */
-  file(bytes: Uint8Array, held?: number): string {
+  /** `length`, in the picture's own measure, squared, as a part of all of it. */
+  square(length: number): number {
+    const { width, height } = this.view ?? { width: 1, height: 1 };
+    return length ** 2 / (width * height);
+  }
+
+  /** Counts the letters of `words`, of `fonts` and of `face`, which their looks and size are in. */
+  letters(words: string, fonts: string, face: string): void {
+    for (const font of fonts.split(', ')) this.#fonts.add(font);
+    this.#faces.add(face);
+    if (this.#fonts.size > FONTS || this.#faces.size > FACES) {
+      throw new Refused('has more kinds of letters than Lo draws');
+    }
+    const known = this.#signs.size;
+    for (const [sign] of words.matchAll(SIGN)) this.#signs.add(face + sign);
+    this.draw(COSTS.letter * words.length + COSTS.sign * (this.#signs.size - known));
+  }
+
+  /** `bytes`, a file, drawn anew: one in another where `placed` says, or not. */
+  file(bytes: Uint8Array, placed?: (view: View) => Matrix): string {
     const { bytes: most, side } = this.#limits;
     if (bytes.length > most) throw new Refused(`is more than ${most} bytes`);
     let text: string;
@@ -208,15 +226,14 @@ class Drawing {
     } catch {
       throw new Refused('isn’t UTF-8');
     }
-    return new Writer(this, new Reader(text, this.steps), held).picture(side);
+    return new Writer(this, new Reader(text, this.steps), side, placed).picture();
   }
 
-  /**
-   * The image at `written`, an address that holds one. It's drawn anew when it's an SVG, if it may be
-   * one, `sides` of the picture long.
-   */
-  image(written: string, sides: number | undefined): string {
-    const [, type = '', content = ''] = /^data:([^,]{0,200}),([^#]*)/i.exec(written) ?? [];
+  /** The picture at `written`, an address that holds one, drawn anew when it's an SVG `placed` so. */
+  image(written: string, placed: ((view: View) => Matrix) | undefined): string {
+    this.steps.take(written.length / 64);
+    const [, type, content = ''] = /^data:([^,]{0,200}),([^#]*)$/i.exec(written.trim()) ?? [];
+    if (type === undefined) throw new Refused('holds a picture from elsewhere');
     let bytes: Uint8Array;
     try {
       const isBase64 = /;\s*base64\s*$/i.test(type);
@@ -225,501 +242,564 @@ class Drawing {
         isBase64 ? 'base64' : 'utf8',
       );
     } catch {
-      throw new Refused('holds an image that can’t be read');
+      throw new Refused('holds a picture that can’t be read');
     }
     if (isSvg(bytes)) {
-      if (sides === undefined) throw new Refused('holds an SVG where Lo draws none');
-      this.draw(COSTS.file);
-      return this.#held('image/svg+xml', Buffer.from(this.file(bytes, sides)));
+      if (!placed || this.#hasFile) throw new Refused('holds more SVGs than Lo draws');
+      this.#hasFile = true;
+      return held('image/svg+xml', Buffer.from(this.file(bytes, placed)));
     }
-    this.draw(COSTS.image);
     const pixels = this.#pixels(bytes);
     if (typeof pixels === 'string') throw new Refused(`holds ${pixels}`);
     // One that moves would have all of it drawn again for each of its frames.
     const isStill = STILL.has(pixels.contentType) && !Buffer.from(bytes).includes('acTL');
-    if (!isStill) throw new Refused('holds an image that may move');
+    if (!isStill) throw new Refused('holds a picture that may move');
     this.#count -= pixels.count;
     if (this.#count < 0) throw new Refused('holds more pixels than Lo shows');
-    return this.#held(pixels.contentType, bytes);
-  }
-
-  /** The address that holds `bytes`, as often as it's written. */
-  #held(contentType: string, bytes: Uint8Array): string {
-    this.#bytes -= bytes.length;
-    if (this.#bytes < 0) throw new Refused('holds more images than Lo shows');
-    return `data:${contentType};base64,${Buffer.from(bytes).toString('base64')}`;
+    return held(pixels.contentType, bytes);
   }
 }
 
-/** What's named, as it was written. */
-interface Made {
-  /** What Lo calls it. */
-  readonly id: string;
-  /** What it comes to each time it's drawn, and how far it reaches, in pixels where it's drawn. */
-  readonly drawn: number;
-  readonly far: number;
+/** The address that holds `bytes`. */
+function held(contentType: string, bytes: Uint8Array): string {
+  return `data:${contentType};base64,${Buffer.from(bytes).toString('base64')}`;
+}
+
+/** What an element says of itself. */
+interface Said {
+  /** Where it is, by {@link OWN}. */
+  readonly own: ReadonlyMap<string, string>;
+  /** Its look, as an attribute or in a style, which counts for more. */
+  readonly looks: ReadonlyMap<string, { written: string; isStyle: boolean }>;
+}
+
+/** Where in a text its letters go on from. */
+interface Pen {
+  across: number;
+  down: number;
 }
 
 /** Writes one file anew. */
 class Writer {
   readonly #drawing: Drawing;
   readonly #reader: Reader;
-  /** How many sides of the picture it's in it's long, when it's in one. */
-  readonly #held: number | undefined;
-  readonly #made = new Map<Node, Made>();
+  /** The longest side it may say it has. */
+  readonly #side: number;
+  /** Where in the picture it goes, when it's one in another. */
+  readonly #placed: ((view: View) => Matrix) | undefined;
+  /** What it shows, which shares of a length are of. */
+  #view: View = { x: 0, y: 0, width: 1, height: 1 };
+  /** What Lo calls each thing that's named, once it's written. */
+  readonly #made = new Map<Node, string>();
   #defs = '';
-  /** How far what's being written reaches, in sides of the picture, or in pixels where it's named. */
-  #far = 0;
-  /** The rules for each theme, and how many elements have one. */
-  readonly #themes = { dark: '', light: '' };
-  #themed = 0;
-  /** How long a side of what the file shows is. */
-  #side = 1;
 
-  constructor(drawing: Drawing, reader: Reader, held: number | undefined) {
+  constructor(
+    drawing: Drawing,
+    reader: Reader,
+    side: number,
+    placed: ((view: View) => Matrix) | undefined,
+  ) {
     this.#drawing = drawing;
     this.#reader = reader;
-    this.#held = held;
+    this.#side = side;
+    this.#placed = placed;
   }
 
-  /** The whole file, `side` pixels a side at most. */
-  picture(side: number): string {
+  /** The whole file. */
+  picture(): string {
     const { root } = this.#reader;
-    const said = this.#reader.said(root);
-    const always = new Map(said.always);
-    for (const name of ['width', 'height']) {
-      const size = Number(always.get(name)?.text);
-      if (size > side) throw new Refused(`is more than ${side} pixels a side`);
-      // It says none, or a share of what's around it, which an image has nothing of.
-      if (Number.isNaN(size)) always.delete(name);
-    }
-    this.#side = sideOf(always, sizeOf(always, 300));
-    const around = { ...START, side: this.#side, scale: 1 / this.#side };
-    const looks = this.#looks({ ...said, always }, around);
-    const inside = this.#ground(always) + this.#inside(root, within(around, { ...said, always }));
-    if (!(this.#far * (this.#held ?? 1) <= FAR)) throw new Refused('reaches further than Lo draws');
-    const themes = Object.entries(this.#themes).flatMap(([theme, rules]) =>
-      rules === '' ? [] : [`@media (prefers-color-scheme:${theme}){${rules}}`],
+    const said = this.#said(root);
+    const sizes = this.#frame(said.own);
+    const matrix = this.#placed?.(this.#view) ?? SAME;
+    this.#drawing.view ??= this.#view;
+    if (said.looks.has('mask') || said.looks.has('clip-path')) throw unknown('mask');
+    const { text, around } = this.#within({ ...START, matrix }, said);
+    const inside = this.#inside(root, around);
+    const start = ` xmlns="http://www.w3.org/2000/svg"${sizes}${text}`;
+    return tag('svg', start, inside + this.#defs);
+  }
+
+  /** How large the file is, as it's written again, and what it shows (`#view`). */
+  #frame(own: ReadonlyMap<string, string>): string {
+    const [width, height] = SIZE.map((name) => {
+      const length = this.#length(own, name);
+      const { pixels = 1, share = 1 } = length ?? {};
+      if (!(pixels > 0) || share !== 1) throw says(name);
+      if (pixels > this.#side) throw new Refused(`is more than ${this.#side} pixels a side`);
+      return length;
+    });
+    const written = own.get('viewBox');
+    const [x = 0, y = 0, wide = width?.pixels, tall = height?.pixels, ...more] =
+      written === undefined ? [] : (numbersIn(written, this.#drawing.steps, 4) ?? [0, 0, 0, 0]);
+    if (more.length > 0 || !wide || !tall || !(wide > 0) || !(tall > 0)) throw says('viewBox');
+    this.#view = { x, y, width: wide, height: tall };
+    const ratio = own.get('preserveAspectRatio')?.trim() ?? 'xMidYMid';
+    // As wide for as tall as what it shows is, it's the same either way.
+    const isWhole =
+      ratio === 'none' &&
+      width?.pixels !== undefined &&
+      height?.pixels !== undefined &&
+      Math.abs((width.pixels * tall) / (height.pixels * wide) - 1) < 0.01;
+    if (!isWhole && !/^xMidYMid(?:\s+meet)?$/.test(ratio)) throw says('preserveAspectRatio');
+    const sizes = [width, height].map((length, at) =>
+      length === undefined ? '' : ` ${SIZE[at]}="${length.text}"`,
     );
-    const style = themes.length === 0 ? '' : `<style>${themes.join('')}</style>`;
-    const all = style + inside + this.#defs;
-    return tag('svg', ` xmlns="http://www.w3.org/2000/svg"${looks}`, all);
+    return `${sizes.join('')} viewBox="${x} ${y} ${wide} ${tall}"`;
   }
 
-  /** The color behind the whole picture, if its root says one, as a shape that fills it. */
-  #ground(root: ReadonlyMap<string, Value>): string {
-    const ground = root.get('background');
-    if (!ground) return '';
-    const [x = 0, y = 0, width = '100%', height = '100%'] =
-      root.get('viewBox')?.text.split(' ') ?? [];
-    const place = ` x="${x}" y="${y}" width="${width}" height="${height}"`;
-    return tag('rect', `${place} fill="${ground.text}"`);
+  /** What `node` says of itself, all of which Lo knows. */
+  #said({ name, attributes }: Node): Said {
+    const own = new Map<string, string>();
+    const looks = new Map<string, { written: string; isStyle: boolean }>();
+    this.#drawing.steps.take(1 + attributes.size);
+    for (const [each, written] of attributes) {
+      if (OWN[name]?.includes(each)) own.set(each, written);
+      else if (isLook(each)) looks.set(each, { written, isStyle: false });
+      else if (each !== 'style' && !SILENT.test(each)) throw says(each);
+    }
+    const style = attributes.get('style') ?? '';
+    if (/["'][^"']*;|[\\/!]\*?/.test(style)) throw says('style');
+    for (const declared of style.split(';')) {
+      this.#drawing.steps.take();
+      if (declared.trim() === '') continue;
+      const [, each = '', written = ''] = /^\s*([\w-]+)\s*:(.*)$/s.exec(declared) ?? [];
+      // How far a gradient's stop is, only an attribute says, and where a shape is, Lo reads in one.
+      if (name === 'stop' && each.startsWith('stop-')) own.set(each, written);
+      else if (isLook(each)) looks.set(each, { written, isStyle: true });
+      else throw says(each);
+    }
+    return { own, looks };
   }
 
-  /** All that's in `node`. */
+  /** What's in an element, itself in `around`, that says `said`, and its look as Lo writes it. */
+  #within(around: Around, { own, looks }: Said): { text: string; around: Around } {
+    let text = '';
+    let inner = around;
+    const transform = own.get('transform');
+    if (transform !== undefined) {
+      const read = transformIn(transform, this.#drawing.steps);
+      if (!read) throw says('transform');
+      if (read.text !== '') text += ` transform="${read.text}"`;
+      inner = { ...inner, matrix: after(inner.matrix, read.matrix) };
+    }
+    for (const [name, { written, isStyle }] of looks) {
+      const line = Object.hasOwn(LINES, name) ? LINES[name]?.(written) : undefined;
+      const look = line
+        ? { ...line, around: { line: { ...inner.line, ...line.line } } }
+        : Object.hasOwn(LOOKS, name)
+          ? LOOKS[name]?.(written, isStyle)
+          : this.#paint(name, written, inner);
+      if (!look) throw says(name);
+      const clips = look.around?.clipped !== undefined;
+      if (look.text !== undefined) text += ` ${clips ? 'clip-path' : name}="${look.text}"`;
+      inner = { ...inner, ...look.around };
+    }
+    const weights = ['font-weight', 'font-style'].map((name) => looks.get(name)?.written);
+    if (weights.some((weight) => weight !== undefined)) {
+      inner = { ...inner, face: `${around.face} ${weights.join(' ')}` };
+    }
+    return { text, around: inner };
+  }
+
+  /** What a look says that names something in the file, or is of all that's in an element. */
+  #paint(name: string, written: string, { clipped }: Around): Look | undefined {
+    const called = namedIn(written);
+    switch (name) {
+      case 'fill': {
+        if (called !== undefined) {
+          return { text: `url(#${this.#gradient(called)})`, around: { fill: 'gradient' } };
+        }
+        if (written.trim() === 'none') return { text: 'none', around: { fill: 'none' } };
+        const color = colorIn(written);
+        return color === undefined ? undefined : { text: color, around: { fill: 'color' } };
+      }
+      case 'clip-path':
+      case 'mask': {
+        if (written.trim() === 'none') return {};
+        if (called === undefined) return undefined;
+        // So nothing is drawn for what's drawn for something.
+        if (clipped !== undefined) throw new Refused('has a clip in another');
+        this.#drawing.draw(COSTS.layer);
+        const id = this.#clip(name, called);
+        return { text: `url(#${id})`, around: { clipped: name === 'mask' ? 'mask' : 'clip' } };
+      }
+      case 'opacity':
+        return shareIn(written) === 1 ? {} : undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  /** All that's in `node`, but for notes, what's named and the one thing left out. */
   #inside(node: Node, around: Around): string {
     let text = '';
-    this.#drawing.steps.take(node.children.length);
-    for (const child of node.children) {
-      if (typeof child !== 'string') text += this.#element(child, around);
+    const parts = this.#parts(node);
+    for (const [at, child] of parts.entries()) {
+      if (child.name === 'defs') {
+        // What's drawn nowhere else, and nothing else: Lo reads each as it's named.
+        const [other] = this.#parts(child).filter(({ name }) => !NAMED.has(name));
+        if (other) throw unknown(other.name);
+      } else if (!NAMED.has(child.name) && !this.#isRepeated(child, parts[at + 1], around)) {
+        text += this.#element(child, around);
+      }
     }
     return text;
   }
 
-  /** `node`, with all that's in it, or nothing when it isn't drawn where it is. */
+  /**
+   * Whether `node` is a blurred text, and `next` the same text without the blur, as shields.io draws
+   * the shadow of its words. It's the only thing Lo leaves out, since the words are drawn anyway.
+   */
+  #isRepeated(node: Node, next: Node | undefined, { shows }: Around): boolean {
+    const filter = namedIn(node.attributes.get('filter') ?? '');
+    if (filter === undefined || node.name !== 'text' || next?.name !== 'text') return false;
+    if (!this.#isBlur(this.#reader.named(filter)) || next.attributes.has('filter')) return false;
+    // No fainter than shields.io's, or the words might not be seen without the blurred ones.
+    const isSeen = (shareIn(next.attributes.get('fill-opacity') ?? String(shows)) ?? 0) >= 0.3;
+    const isWords = node.children.every((child) => typeof child === 'string');
+    return isSeen && isWords && isDeepStrictEqual(unblurred(node), unblurred(next));
+  }
+
+  /** Whether `node` is a filter that blurs, and does nothing else. */
+  #isBlur(node: Node | undefined): boolean {
+    if (node?.name !== 'filter') return false;
+    const [blur, ...others] = this.#parts(node);
+    if (blur?.name !== 'feGaussianBlur' || others.length > 0) return false;
+    const said = [node, blur].map((each) => this.#said(each));
+    return this.#parts(blur).length === 0 && said.every(({ looks }) => looks.size === 0);
+  }
+
+  /** `node`, something drawn, with all that's in it. */
   #element(node: Node, around: Around): string {
     const { name } = node;
-    this.#drawing.steps.take(4);
-    if (NOTES.has(name) || NAMED.has(name)) return '';
-    if (around.deep > DEPTH) throw new Refused(`nests more than ${DEPTH} deep`);
-    const said = this.#reader.said(node);
-    const isShown = said.dark.has('display') || said.light.has('display');
-    if (said.always.get('display')?.text === 'none' && !isShown) return '';
-    if (name === 'use') return this.#use(node, said, around);
-    // A browser draws neither in a clip, which Lo draws of one shape, as it does a pattern of one image.
-    if (around.place === 'clip' && (name === 'g' || name === 'image')) return '';
-    const isDrawable = around.place !== 'clip' || SHAPES.has(name);
-    if (!isDrawable || (around.place === 'pattern' && name !== 'image')) throw unknown(name);
-    this.#drawing.draw();
-    const inner = within(around, said);
+    if (!Object.hasOwn(OWN, name)) throw unknown(name);
+    if (name === 'text') return this.#words(node, around, { across: 0, down: 0 });
+    this.#drawing.draw(COSTS.element);
+    const said = this.#said(node);
+    const { text, around: inner } = this.#within(around, said);
+    if (name === 'g') return tag('g', text, this.#inside(node, inner));
+    if (this.#parts(node).length > 0) throw unknown(this.#parts(node)[0]?.name ?? '');
+    if (name === 'image') return tag('image', text + this.#image(said.own, inner));
+    const shape = this.#shape(name, said.own);
+    this.#cover(shape, inner);
+    return tag(name, text + shape.text);
+  }
+
+  /** The outline of a shape, with its text as Lo writes it in the element. */
+  #shape(name: string, own: ReadonlyMap<string, string>): Outline {
+    const { steps } = this.#drawing;
+    const at = (each: string) => this.#at(own, each);
     switch (name) {
-      case 'a':
-      case 'g':
-        return tag('g', this.#looks(said, around), this.#inside(node, inner));
-      case 'svg':
-        return tag(
-          'svg',
-          this.#looks(said, around),
-          this.#inside(node, framed(inner, said.always)),
-        );
-      case 'image': {
-        const written = node.attributes.get('href') ?? '';
-        this.#drawing.steps.take(written.length / 64);
-        // A browser loads none from anywhere else in an image.
-        if (!/^\s*data:/i.test(written)) return '';
-        const held = this.#drawing.image(written.trim(), this.#sidesOf(said.always, around));
-        return tag('image', `${this.#looks(said, around)} href="${held}"`);
+      case 'path':
+      case 'polygon': {
+        const from = name === 'path' ? 'd' : 'points';
+        const written = own.get(from) ?? '';
+        const outline = name === 'path' ? pathIn(written, steps) : pointsIn(written, steps);
+        if (!outline) throw says(from);
+        return { ...outline, text: ` ${from}="${outline.text}"` };
       }
-      case 'text':
-        // As large as a browser writes it, unless it says.
-        return this.#words(node, 'text', said, { ...around, wide: Math.max(around.wide, 16) });
-      default:
-        if (!SHAPES.has(name) || this.#parts(node).length > 0) throw unknown(name);
-        this.#outline(name, said, inner);
-        return tag(name, this.#looks(said, around));
-    }
-  }
-
-  /** How many sides of the picture an image that says `said` is long, if it may be an SVG. */
-  #sidesOf(said: ReadonlyMap<string, Value>, { place, scale }: Around): number | undefined {
-    const [width, height] = [said.get('width')?.far, said.get('height')?.far];
-    const mayBe = this.#held === undefined && place === 'picture' && !fills(said);
-    if (!mayBe || width === undefined || height === undefined) return undefined;
-    return Math.max(width, height) * scale * (said.get('transform')?.grows ?? 1);
-  }
-
-  /** What `node`, a `<use>`, draws, written out. */
-  #use(node: Node, said: Said, around: Around): string {
-    const { href, x, y, transform, ...rest } = Object.fromEntries(said.always);
-    const target = this.#reader.named(href?.names ?? '');
-    if (!target || NOTES.has(target.name) || NAMED.has(target.name)) return '';
-    const [right, down] = [x, y].map((each) => Number(each?.text ?? 0));
-    if (Number.isNaN(right) || Number.isNaN(down)) throw unknown(node.name);
-    const by = right === 0 && down === 0 ? '' : `translate(${right} ${down})`;
-    const moved = `${transform?.text ?? ''}${by}`;
-    const always = new Map(Object.entries(rest));
-    if (moved !== '') always.set('transform', { text: moved, grows: transform?.grows ?? 1 });
-    const inner = within(around, { ...said, always });
-    if (around.place === 'clip') {
-      if (target.name === 'use') throw unknown(node.name);
-      return this.#element(target, { ...inner, scale: around.scale, use: always });
-    }
-    this.#drawing.draw();
-    return tag('g', this.#looks({ ...said, always }, around), this.#element(target, inner));
-  }
-
-  /** `node`, a text or a part of one, written as one called `name`. */
-  #words(node: Node, name: 'text' | 'tspan', said: Said, around: Around): string {
-    const inner = within(around, said);
-    // One as wide as the picture along a single letter takes seconds.
-    if (inner.isStroked) throw new Refused('draws lines along letters');
-    let text = '';
-    for (const list of ['x', 'y', 'dx', 'dy']) {
-      this.#drawing.draw((said.always.get(list)?.numbers ?? 0) * COSTS.number);
-    }
-    for (const child of node.children) {
-      if (typeof child === 'string') {
-        this.#drawing.steps.take(child.length / 4);
-        const words = child.replaceAll(/[\t\n\r ]+/g, ' ');
-        this.#drawing.draw(words.length * COSTS.letter);
-        text += words.replaceAll(/[&<>]/g, (each) => `&#${each.codePointAt(0)};`);
-      } else if (child.name === 'tspan' || child.name === 'a') {
-        this.#drawing.draw();
-        text += this.#words(child, 'tspan', this.#reader.said(child), inner);
-      } else if (!NOTES.has(child.name)) throw unknown(child.name);
-    }
-    return tag(name, this.#looks(said, around), text);
-  }
-
-  /** Counts what the outline of a shape comes to, and the dashes it's drawn with. */
-  #outline(name: string, { always }: Said, { isStroked, dashes }: Around): void {
-    const outline = always.get('d') ?? always.get('points');
-    const numbers = outline?.numbers ?? 0;
-    this.#drawing.draw(isStroked ? numbers * COSTS.stroked + COSTS.line : numbers * COSTS.number);
-    if (dashes === undefined) return;
-    const of = (...names: string[]) =>
-      names.reduce((sum, each) => sum + Math.abs(Number(always.get(each)?.text ?? 0)), 0);
-    const long: Readonly<Record<string, number>> = {
-      circle: 7 * of('r'),
-      ellipse: 7 * of('rx', 'ry'),
-      line: of('x1', 'x2', 'y1', 'y2'),
-      rect: 2 * of('width', 'height'),
-    };
-    this.#drawing.draw(((long[name] ?? outline?.length ?? 0) / dashes) * COSTS.dash);
-  }
-
-  /** What an element says of itself, drawn in `around`, as attributes. */
-  #looks(said: Said, around: Around): string {
-    const always = around.use ? together(around.use, said.always) : said.always;
-    const scale = around.scale * (always.get('transform')?.grows ?? 1);
-    let far = around.wide;
-    let text = '';
-    for (const [name, value] of always) {
-      const written = this.#look(name, value, around.place, scale);
-      if (written !== undefined) text += ` ${name}="${written}"`;
-      far = Math.max(far, value.far ?? 0, (value.share ?? 0) * around.side);
-    }
-    this.#far = Math.max(this.#far, far * scale);
-    if (said.dark.size === 0 && said.light.size === 0) return text;
-    this.#drawing.draw();
-    this.#themed += 1;
-    const name = `t${this.#themed}`;
-    for (const theme of ['dark', 'light'] as const) {
-      let rule = '';
-      for (const [look, value] of said[theme]) {
-        if (!THEMED.has(look)) throw new Refused('changes more than its colors with the theme');
-        const written = this.#look(look, value, around.place, scale);
-        if (written !== undefined) rule += `${look}:${written};`;
+      case 'circle': {
+        const [x, y, r] = [at('cx'), at('cy'), at('r')];
+        if (r < 0) throw says('r');
+        const bounds = { left: x - r, top: y - r, right: x + r, bottom: y + r };
+        const length = 2 * Math.PI * r;
+        return {
+          text: this.#lengths(own, ['cx', 'cy', 'r']),
+          numbers: 24,
+          pieces: 4,
+          bounds,
+          length,
+        };
       }
-      if (rule !== '') this.#themes[theme] += `.${name}{${rule}}`;
-    }
-    return `${text} class="${name}"`;
-  }
-
-  /** What `value`, of `name`, says in `place`, by Lo's own names, if it says anything there. */
-  #look(name: string, value: Value, place: Place, scale: number): string | undefined {
-    const { text, names } = value;
-    switch (name) {
-      case 'background':
-      case 'href':
-        return undefined;
-      case 'fill':
-      case 'stroke':
-        return place === 'clip' || names === undefined ? text : (this.#paint(names) ?? text);
-      case 'font-family':
-        this.#drawing.fonts(text.split(', '));
-        return text;
-      case 'opacity':
-        if (Number(text) < 1) this.#drawing.draw(COSTS.layer);
-        return text;
-      case 'clip-path':
-      case 'filter':
-      case 'mask': {
-        const target = names === undefined ? undefined : this.#reader.named(names);
-        if (!target) return undefined;
-        // So nothing is drawn for what's drawn for something.
-        if (place !== 'picture') throw new Refused('names more than Lo draws');
-        const id = name === 'filter' ? this.#blur(target, scale) : this.#layer(name, target, scale);
-        return id === undefined ? undefined : `url(#${id})`;
+      case 'line': {
+        const [x1, y1, x2, y2] = [at('x1'), at('y1'), at('x2'), at('y2')];
+        const [left, right] = [Math.min(x1, x2), Math.max(x1, x2)];
+        const [top, bottom] = [Math.min(y1, y2), Math.max(y1, y2)];
+        const bounds = { left, top, right, bottom };
+        const length = Math.hypot(right - left, bottom - top);
+        return { text: this.#lengths(own, ENDS), numbers: 4, pieces: 1, bounds, length };
+      }
+      case 'rect': {
+        const [rx, ry] = [at('rx'), at('ry')];
+        if (rx < 0 || ry < 0) throw says('rx');
+        const bounds = this.#box(own);
+        const length = 2 * (bounds.right - bounds.left + bounds.bottom - bounds.top);
+        const text = this.#lengths(own, [...PLACE, ...SIZE, 'rx', 'ry']);
+        return { text, numbers: rx + ry > 0 ? 32 : 8, pieces: 4, bounds, length };
       }
       default:
-        return text;
+        throw unknown(name);
     }
   }
 
-  /** The gradient or the pattern called `name`, as a color. */
-  #paint(name: string): string | undefined {
-    const target = this.#reader.named(name);
-    if (target?.name === 'pattern') return `url(#${this.#pattern(target)})`;
-    if (target?.name !== 'linearGradient' && target?.name !== 'radialGradient') return undefined;
-    this.#drawing.draw(COSTS.gradient);
-    return `url(#${this.#gradient(target)})`;
+  /** What a rectangle is in, or a picture. */
+  #box(own: ReadonlyMap<string, string>): Bounds {
+    const [left, top] = [this.#at(own, 'x'), this.#at(own, 'y')];
+    const [width, height] = [this.#at(own, 'width'), this.#at(own, 'height')];
+    if (width < 0 || height < 0) throw says('width');
+    return { left, top, right: left + width, bottom: top + height };
+  }
+
+  /** The lengths `own` says by `names`, as Lo writes them. */
+  #lengths(own: ReadonlyMap<string, string>, names: readonly string[]): string {
+    return names
+      .map((name) => {
+        const length = this.#length(own, name);
+        return length ? ` ${name}="${length.text}"` : '';
+      })
+      .join('');
+  }
+
+  #length(own: ReadonlyMap<string, string>, name: string): Length | undefined {
+    const written = own.get(name);
+    const length = written === undefined ? undefined : lengthIn(written);
+    if (written !== undefined && !length) throw says(name);
+    return length;
+  }
+
+  /** The length `own` says by `name`, in pixels here: 0 when it says none. */
+  #at(own: ReadonlyMap<string, string>, name: string): number {
+    const { pixels = 0, share } = this.#length(own, name) ?? {};
+    if (share === undefined) return pixels;
+    const { width, height } = this.#view;
+    if (name === 'r') return share * Math.sqrt((width ** 2 + height ** 2) / 2);
+    return share * (/^(?:d?x|cx|rx|width|x[12]|textLength)$/.test(name) ? width : height);
+  }
+
+  /** Counts how much of the picture a shape covers, and its points by how far they reach. */
+  #cover(outline: Outline, around: Around): void {
+    const { across, down } = this.#drawing.reach(outline.bounds, around.matrix);
+    const far = Math.max(LEAST, across, down);
+    this.#drawing.draw(COSTS.number * outline.numbers * far);
+    if (around.fill !== 'none') this.#drawing.draw(COSTS.picture * across * down);
+    if (around.fill === 'gradient') this.#drawing.draw(COSTS.picture * across * down);
+    if (around.line.isDrawn && around.line.width > 0) this.#line(outline, around, far);
   }
 
   /**
-   * What `node`, something named, is called, written by `write` the first time it's drawn: where one
-   * pixel in it is `scale` sides of the picture, or 0 where it takes no longer for reaching further.
+   * Counts the line along `outline`, which goes `far` in all: how long it is by how wide, with its
+   * corners and its ends. A window takes seconds for one that's wide, or that a transform makes wider
+   * one way than the other.
    */
-  #once(node: Node, scale: number, write: (id: string) => string): string {
-    let made = this.#made.get(node);
-    if (made) this.#drawing.draw(made.drawn);
-    else {
-      const id = `a${this.#made.size}`;
-      // Until it's written: one drawn for itself would never end.
-      this.#made.set(node, { id, drawn: Number.POSITIVE_INFINITY, far: 0 });
-      const { left } = this.#drawing;
-      const far = this.#far;
-      this.#far = 0;
-      this.#drawing.draw();
-      this.#defs += write(id);
-      made = { id, drawn: left - this.#drawing.left, far: this.#far };
-      this.#made.set(node, made);
-      this.#far = far;
+  #line(
+    { numbers, pieces, length }: Outline,
+    { matrix, line, clipped }: Around,
+    far: number,
+  ): void {
+    // A mask cuts what reaches past the shapes in it, as a line along them does.
+    if (clipped === 'mask') throw new Refused('has a line in a mask');
+    const [a, b, c, d] = matrix;
+    const sum = a ** 2 + b ** 2 + c ** 2 + d ** 2;
+    const area = Math.abs(a * d - b * c);
+    const larger = Math.sqrt((sum + Math.sqrt(Math.max(0, sum ** 2 - 4 * area ** 2))) / 2);
+    if (!(larger ** 2 <= area * 1.01)) throw new Refused('has a line that a transform bends');
+    const { width: across, height: down } = this.#drawing.view ?? this.#view;
+    const width = line.width * larger;
+    if (!(width <= Math.min(across, down) / 10))
+      throw new Refused('has a line wider than Lo draws');
+    const covers = length * larger * width + (pieces + 1) * width ** 2 * line.miter;
+    this.#drawing.draw(COSTS.picture * this.#drawing.square(Math.sqrt(covers)));
+    this.#drawing.draw(COSTS.lined * numbers * far);
+  }
+
+  /** Where a picture in it is, and the picture. */
+  #image(own: ReadonlyMap<string, string>, { matrix }: Around): string {
+    const box = this.#box(own);
+    const [wide, tall] = [box.right - box.left, box.bottom - box.top];
+    if (wide === 0 || tall === 0) throw says('width');
+    const ratio = own.get('preserveAspectRatio')?.trim() ?? 'xMidYMid';
+    if (!/^xMidYMid(?:\s+meet)?$/.test(ratio)) throw says('preserveAspectRatio');
+    const { across, down } = this.#drawing.reach(box, matrix);
+    this.#drawing.draw(COSTS.image + COSTS.picture * across * down);
+    const placed = ({ x, y, width, height }: View): Matrix => {
+      const scale = Math.min(wide / width, tall / height);
+      const right = box.left + (wide - width * scale) / 2 - x * scale;
+      const under = box.top + (tall - height * scale) / 2 - y * scale;
+      return after(matrix, [scale, 0, 0, scale, right, under]);
+    };
+    const written = own.get('href') ?? own.get('xlink:href') ?? '';
+    const address = this.#drawing.image(written, this.#placed ? undefined : placed);
+    return `${this.#lengths(own, [...PLACE, ...SIZE])} href="${address}"`;
+  }
+
+  /**
+   * `node`, a text or a part of one, with its letters, which go on from `pen`. See-through, its color
+   * is, since a window draws anything else that is on its own first.
+   */
+  #words(node: Node, around: Around, pen: Pen): string {
+    this.#drawing.draw(COSTS.words);
+    const said = this.#said(node);
+    const { own } = said;
+    const looks = new Map(said.looks);
+    let { veil } = around;
+    const opacity = node.name === 'text' ? looks.get('opacity') : undefined;
+    if (opacity) {
+      const shows = shareIn(opacity.written);
+      if (shows === undefined) throw says('opacity');
+      veil = shows;
+      looks.delete('opacity');
     }
-    if (scale > 0) this.#far = Math.max(this.#far, made.far * scale);
-    return made.id;
-  }
-
-  /** A gradient, with what it takes from those it names. */
-  #gradient(node: Node): string {
-    return this.#once(node, 0, (id) => {
-      const always = new Map<string, Value>();
-      let stops: Node[] = [];
-      for (let at: Node | undefined = node, count = 0; at && count < 8; count += 1) {
-        const said = this.#reader.said(at).always;
-        this.#drawing.steps.take(4 + 2 * said.size);
-        for (const [name, value] of said) if (!always.has(name)) always.set(name, value);
-        if (stops.length === 0) stops = this.#parts(at).filter(({ name }) => name === 'stop');
-        at = this.#reader.named(said.get('href')?.names ?? '');
-      }
-      const around: Around = { ...START, place: 'mask' };
-      let inside = '';
-      for (const stop of stops) {
-        this.#drawing.draw();
-        inside += tag('stop', this.#looks(this.#reader.said(stop), around));
-      }
-      const looks = this.#looks({ ...NOTHING, always }, around);
-      return tag(node.name, ` id="${id}"${looks}`, inside);
-    });
-  }
-
-  /** A pattern of one image. */
-  #pattern(node: Node): string {
-    return this.#once(node, 0, (id) => {
-      this.#drawing.draw(COSTS.pattern);
-      const around: Around = { ...START, place: 'pattern', deep: 1 };
-      const looks = this.#looks({ ...NOTHING, always: this.#reader.said(node).always }, around);
-      if (this.#parts(node).length !== 1) throw unknown(node.name);
-      return tag('pattern', ` id="${id}"${looks}`, this.#inside(node, around));
-    });
-  }
-
-  /** What `node`, called on as an element's `clip-path` or `mask`, is made of. */
-  #layer(name: 'clip-path' | 'mask', node: Node, scale: number): string | undefined {
-    const place = name === 'mask' ? 'mask' : 'clip';
-    if (node.name !== (name === 'mask' ? 'mask' : 'clipPath')) return undefined;
-    const said = this.#reader.said(node).always;
-    // One as large as what it's for takes what that is to be told, and one of several shapes hangs a
-    // window, which works out what they come to together.
-    const units = said.get(place === 'mask' ? 'maskContentUnits' : 'clipPathUnits')?.text;
-    if (units === 'objectBoundingBox' || (place === 'clip' && this.#parts(node).length > 1)) {
-      throw unknown(node.name);
+    const shown = shareIn(looks.get('fill-opacity')?.written ?? String(around.shows));
+    if (shown === undefined) throw says('fill-opacity');
+    if (veil < 1 && (opacity || looks.has('fill-opacity'))) {
+      looks.set('fill-opacity', { written: String(shown * veil), isStyle: false });
     }
-    return this.#once(node, scale, (id) => {
+    if (node.name === 'tspan' && (looks.has('clip-path') || looks.has('mask'))) throw says('mask');
+    const { text, around: within } = this.#within(around, { own, looks });
+    if (within.line.isDrawn) throw new Refused('has a line along letters');
+    if (within.fill === 'gradient') throw new Refused('has letters in a gradient');
+    const inner = { ...within, veil, long: Math.max(around.long, this.#at(own, 'textLength')) };
+    if (own.has('x')) pen.across = this.#at(own, 'x');
+    if (own.has('y')) pen.down = this.#at(own, 'y');
+    pen.across += this.#at(own, 'dx');
+    pen.down += this.#at(own, 'dy');
+    const adjust = own.get('lengthAdjust')?.trim();
+    if (adjust !== undefined && !/^spacing(?:AndGlyphs)?$/.test(adjust)) throw says('lengthAdjust');
+    const fits = adjust === undefined ? '' : ` lengthAdjust="${adjust}"`;
+    const place = this.#lengths(own, [...PLACE, 'dx', 'dy', 'textLength']) + fits;
+    let inside = '';
+    for (const child of node.children) {
+      if (typeof child === 'string') {
+        this.#letters(child, inner, pen);
+        inside += child.replaceAll(/[&<>]/g, (each) => `&#${each.codePointAt(0)};`);
+      } else if (child.name === 'tspan') {
+        inside += this.#words(child, inner, pen);
+      } else if (!NOTES.has(child.name)) throw unknown(child.name);
+    }
+    return tag(node.name, text + place, inside);
+  }
+
+  /** Counts `words` by how much of the picture their letters cover, and how many there are. */
+  #letters(words: string, around: Around, pen: Readonly<Pen>): void {
+    this.#drawing.steps.take(words.length / 4);
+    const { fonts, face, size, spacing, long, matrix } = around;
+    // However much space there is in one place, a window draws one.
+    const drawn = words.replaceAll(/[\t\n\r ]+/g, ' ');
+    if (drawn.trim() === '') return;
+    const wide = Math.max(long, drawn.length * (size + Math.abs(spacing)));
+    // Whichever way they go from where they start.
+    this.#drawing.reach(
+      {
+        left: pen.across - wide,
+        top: pen.down - 2 * size,
+        right: pen.across + wide,
+        bottom: pen.down + 2 * size,
+      },
+      matrix,
+    );
+    const [a, b, c, d] = matrix;
+    const larger = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+    this.#drawing.letters(drawn, fonts, `${fonts} ${face} ${(size * larger).toFixed(3)}`);
+    const covers = Math.max(drawn.length, long / Math.max(size, 1e-6)) * (size * larger) ** 2;
+    this.#drawing.draw(COSTS.picture * this.#drawing.square(Math.sqrt(covers)));
+  }
+
+  /** What `node`, something named, is called, written by `write` the first time it's drawn. */
+  #once(node: Node, write: (id: string) => string): string {
+    const made = this.#made.get(node);
+    if (made !== undefined) return made;
+    const id = `a${this.#made.size}`;
+    this.#made.set(node, id);
+    this.#defs += write(id);
+    return id;
+  }
+
+  /** The gradient called `name`, along a line, from one color to the next. */
+  #gradient(name: string): string {
+    const node = this.#reader.named(name);
+    if (node?.name !== 'linearGradient') throw unknown(node?.name ?? '');
+    return this.#once(node, (id) => {
       this.#drawing.draw(COSTS.layer);
-      const always = together(this.#handed(node), said);
-      const around: Around = { ...START, place, deep: 1, side: this.#side };
-      const looks = this.#looks({ ...NOTHING, always }, around);
-      const inside = this.#inside(node, within(around, { ...NOTHING, always }));
-      return tag(node.name, ` id="${id}"${looks}`, inside);
+      const { own, looks } = this.#said(node);
+      if (looks.size > 0) throw says([...looks.keys()][0] ?? '');
+      let text = this.#lengths(own, ENDS);
+      const units = own.get('gradientUnits')?.trim();
+      if (units === 'userSpaceOnUse') text += ` gradientUnits="${units}"`;
+      else if (units !== undefined && units !== 'objectBoundingBox') throw says('gradientUnits');
+      if ((own.get('spreadMethod')?.trim() ?? 'pad') !== 'pad') throw says('spreadMethod');
+      const transform = own.get('gradientTransform');
+      const moved =
+        transform === undefined ? undefined : transformIn(transform, this.#drawing.steps);
+      if (transform !== undefined && !moved) throw says('gradientTransform');
+      if (moved) text += ` gradientTransform="${moved.text}"`;
+      const stops = this.#parts(node).map((stop) => this.#stop(stop));
+      if (stops.length === 0) throw says('stop');
+      return tag('linearGradient', ` id="${id}"${text}`, stops.join(''));
     });
   }
 
-  /** `node`, a filter, when all it does is blur. Any other, as a shadow, a picture does without. */
-  #blur(node: Node, scale: number): string | undefined {
-    const [last, ...before] = this.#parts(node).toReversed();
-    const isBlur =
-      last?.name === 'feGaussianBlur' &&
-      last.attributes.get('in') !== 'SourceAlpha' &&
-      // As Figma writes one, on nothing.
-      (before.length === 0 || before.map(({ name }) => name).join(' ') === 'feBlend feFlood');
-    if (!isBlur || node.name !== 'filter') return undefined;
-    // One said to reach further takes far longer.
-    if (['x', 'y', 'width', 'height'].some((name) => node.attributes.has(name))) {
-      throw unknown(node.name);
+  /** One color of a gradient. */
+  #stop(node: Node): string {
+    if (node.name !== 'stop' || this.#parts(node).length > 0) throw unknown(node.name);
+    this.#drawing.draw(COSTS.stop);
+    const { own, looks } = this.#said(node);
+    if (looks.size > 0) throw says([...looks.keys()][0] ?? '');
+    let text = '';
+    for (const [name, written] of own) {
+      const said = name === 'stop-color' ? colorIn(written) : shareIn(written);
+      if (said === undefined) throw says(name);
+      text += ` ${name}="${said}"`;
     }
-    const spread = this.#reader.said(last).always.get('stdDeviation')?.far ?? 0;
-    if (!(spread * scale <= SPREAD)) {
-      throw new Refused('blurs further than Lo draws');
-    }
-    return this.#once(node, 0, (id) => {
-      this.#drawing.draw(COSTS.blur);
-      const around: Around = { ...START, place: 'mask' };
-      const [whole, blur] = [node, last].map((each) =>
-        this.#looks({ ...NOTHING, always: this.#reader.said(each).always }, around),
-      );
-      return tag('filter', ` id="${id}"${whole}`, tag('feGaussianBlur', blur ?? ''));
+    return tag('stop', text);
+  }
+
+  /**
+   * The clip called `name`, one rectangle. A mask is written as one when it shows all that a
+   * rectangle covers and nothing else.
+   */
+  #clip(as: 'clip-path' | 'mask', name: string): string {
+    const node = this.#reader.named(name);
+    if (!node || node.name !== (as === 'mask' ? 'mask' : 'clipPath'))
+      throw unknown(node?.name ?? '');
+    return this.#once(node, (id) => {
+      const { own, looks } = this.#said(node);
+      const units = own.get('clipPathUnits')?.trim() ?? 'userSpaceOnUse';
+      if (looks.size > 0 || units !== 'userSpaceOnUse') throw unknown(node.name);
+      const [rect, ...others] = this.#parts(node);
+      if (rect?.name !== 'rect' || others.length > 0 || this.#parts(rect).length > 0) {
+        throw new Refused(`has a ${as === 'mask' ? 'mask' : 'clip'} that isn’t a rectangle`);
+      }
+      const said = this.#said(rect);
+      if (as === 'mask' && !this.#showsAll(node, said)) {
+        throw new Refused('has a mask that isn’t a rectangle');
+      }
+      // Of a clip, only where it is counts, but what it says is read all the same.
+      for (const looked of ['clip-path', 'mask']) if (said.looks.has(looked)) throw says(looked);
+      this.#within(START, said);
+      const { text } = this.#within(START, { own: said.own, looks: new Map() });
+      return tag('clipPath', ` id="${id}"`, tag('rect', text + this.#shape('rect', said.own).text));
     });
+  }
+
+  /** Whether `mask` shows all that its rectangle, which says `said`, covers. */
+  #showsAll({ parent }: Node, { looks }: Said): boolean {
+    const isWhite = /^\s*(?:#fff|#ffffff|white)\s*$/i.test(looks.get('fill')?.written ?? '');
+    const isAlone = looks.size === 1 && isWhite;
+    const { root } = this.#reader;
+    const isFree = parent === root || (parent?.name === 'defs' && parent.parent === root);
+    // Nor does the root make it less.
+    const around = this.#said(root).looks;
+    const isLess = ['fill-opacity', 'opacity', 'stroke'].some((name) => around.has(name));
+    return isAlone && isFree && !isLess && (parent === root || parent?.attributes.size === 0);
   }
 
   /** The elements in `node`, but for notes. */
   #parts(node: Node): Node[] {
-    this.#drawing.steps.take(node.children.length);
+    this.#drawing.steps.take(1 + node.children.length);
     return node.children.filter(
       (child): child is Node => typeof child !== 'string' && !NOTES.has(child.name),
     );
   }
-
-  /** What all that `node` is in hands on to it. */
-  #handed(node: Node): ReadonlyMap<string, Value> {
-    const handed = new Map<string, Value>();
-    for (let at = node.parent; at; at = at.parent) {
-      const { always } = this.#reader.said(at);
-      this.#drawing.steps.take(2 * always.size);
-      for (const [name, value] of always) {
-        if (isHanded(name) && !handed.has(name)) handed.set(name, value);
-      }
-    }
-    return handed;
-  }
 }
 
-/** The element called `name` that says `looks`, its attributes, and holds `inside`. */
-function tag(name: string, looks: string, inside = ''): string {
-  return inside === '' ? `<${name}${looks}/>` : `<${name}${looks}>${inside}</${name}>`;
+/** What a text says and holds, but for what shields.io has differ between a blurred one and the next. */
+function unblurred({ attributes, children }: Node): unknown {
+  const all = new Map(attributes);
+  for (const name of ['filter', 'fill-opacity']) all.delete(name);
+  return [all, children];
 }
 
-const START: Around = {
-  place: 'picture',
-  deep: 0,
-  isStroked: false,
-  dashes: undefined,
-  scale: 1,
-  side: 1,
-  // As wide as a line is, unless it says.
-  wide: 1,
-};
-
-const NOTHING: Said = { always: new Map(), dark: new Map(), light: new Map() };
-
-/** Whether what `said` is of says it has a line along it. */
-function drawsLine(said: ReadonlyMap<string, Value>): boolean {
-  const { names, text = 'none' } = said.get('stroke') ?? {};
-  return names !== undefined || text !== 'none';
-}
-
-/** What's around what's in an element, itself in `around`, that says `said`. */
-function within(around: Around, { always, dark, light }: Said): Around {
-  const dashes = always.get('stroke-dasharray');
-  const sizes = ['font-size', 'stroke-width', 'letter-spacing', 'word-spacing'];
-  return {
-    ...around,
-    use: undefined,
-    deep: around.deep + 1,
-    isStroked: [always, dark, light].some(drawsLine) || (around.isStroked && !always.has('stroke')),
-    dashes: dashes ? dashes.length || undefined : around.dashes,
-    scale: around.scale * (always.get('transform')?.grows ?? 1),
-    wide: Math.max(around.wide, ...sizes.map((name) => always.get(name)?.far ?? 0)),
-  };
-}
-
-/** What's around what's in an `<svg>` in another, `around` as it is for any element. */
-function framed(around: Around, said: ReadonlyMap<string, Value>): Around {
-  const size = sizeOf(said, around.side);
-  const side = sideOf(said, size);
-  return { ...around, side, scale: (around.scale * size) / side };
-}
-
-/** How long the longer side is that an `<svg>` that says `said` has, in what's `side` long. */
-function sizeOf(said: ReadonlyMap<string, Value>, side: number): number {
-  const sizes = ['width', 'height'].map((name) => {
-    const { far, share = 1 } = said.get(name) ?? {};
-    return far ?? share * side;
-  });
-  return Math.max(...sizes);
-}
-
-/** How long a side is of what an `<svg>` that says `said`, itself `size` long, shows. */
-function sideOf(said: ReadonlyMap<string, Value>, size: number): number {
-  const view = said.get('viewBox')?.text.split(' ').slice(2).map(Number);
-  if (!view) return size;
-  return fills(said) ? Math.min(...view) : Math.max(...view);
-}
-
-/** Whether what `said` is of fills its place, whatever its own shape, where the rest fit in theirs. */
-function fills(said: ReadonlyMap<string, Value>): boolean {
-  return /none|slice/.test(said.get('preserveAspectRatio')?.text ?? '');
-}
-
-/** What an element says, `own`, with what it's handed: transforms go one in another. */
-function together(
-  handed: ReadonlyMap<string, Value>,
-  own: ReadonlyMap<string, Value>,
-): ReadonlyMap<string, Value> {
-  const all = new Map([...handed].filter(([name]) => name === 'transform' || isHanded(name)));
-  for (const [name, value] of own) {
-    const outer = name === 'transform' ? all.get(name) : undefined;
-    all.set(
-      name,
-      outer
-        ? { text: outer.text + value.text, grows: (outer.grows ?? 1) * (value.grows ?? 1) }
-        : value,
-    );
-  }
-  return all;
-}
-
-/** Why Lo doesn't draw a file with an element called `name` where it is. */
-function unknown(name: string): Refused {
-  return new Refused(name === 'foreignObject' ? 'holds HTML' : 'holds something Lo doesn’t draw');
+/** The element called `name` that says `text`, its attributes, and holds `inside`. */
+function tag(name: string, text: string, inside = ''): string {
+  return inside === '' ? `<${name}${text}/>` : `<${name}${text}>${inside}</${name}>`;
 }

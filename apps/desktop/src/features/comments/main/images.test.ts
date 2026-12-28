@@ -73,7 +73,11 @@ const image = (bytes: Uint8Array<ArrayBuffer>, type = 'image/png') =>
   new Response(bytes, { headers: { 'content-type': type } });
 /** An SVG file of `inside`, as a host sends it. */
 const drawing = (inside: string) =>
-  image(new Uint8Array(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${inside}</svg>`)));
+  image(
+    new Uint8Array(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}</svg>`),
+    ),
+  );
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location } });
 
@@ -581,13 +585,13 @@ describe('Images', () => {
   it('serves a post’s SVG drawn anew, and no avatar’s', async () => {
     const { loader } = images((url) => {
       if (url.endsWith('/html')) return drawing('<foreignObject><p>x</p></foreignObject>');
-      if (url.endsWith('/large')) return drawing(`<image href="${dataOf(png(16_385, 1))}"/>`);
-      return drawing(`<script>x</script><image href="${dataOf(png())}"/>`);
+      const address = dataOf(url.endsWith('/large') ? png(16_385, 1) : png());
+      return drawing(`<title>x</title><image width="9" height="9" href="${address}"/>`);
     });
     const { bytes, ...badge } = await loader.load(post(`${CAMO}/badge`));
     expect(badge).toEqual({ type: 'svg', contentType: 'image/svg+xml' });
     expect(Buffer.from(bytes).toString()).toBe(
-      `<svg xmlns="http://www.w3.org/2000/svg"><image href="${dataOf(png())}"/></svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image width="9" height="9" href="${dataOf(png())}"/></svg>`,
     );
     const refused = async (asked: ImageAsked) => (await refusal(loader.load(asked))).message;
     expect(await refused(post(`${CAMO}/html`))).toBe(

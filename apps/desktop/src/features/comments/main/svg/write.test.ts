@@ -3,18 +3,27 @@ import { describe, expect, it } from 'vitest';
 import { isSvg, redraw, SVG_LIMITS, type SvgLimits } from './write.ts';
 
 const bytes = (text: string) => new Uint8Array(Buffer.from(text));
-/** An SVG file of `inside`. */
-const svg = (inside: string, more = '') =>
-  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h="http://www.w3.org/1999/xhtml"${more}>${inside}</svg>`;
-const RECT = '<rect width="9" height="9"/>';
+/** An SVG file of `inside`, 100 by 100 unless `more` says. */
+const svg = (inside: string, more = ' width="100" height="100"') =>
+  `<svg xmlns="http://www.w3.org/2000/svg"${more}>${inside}</svg>`;
 const PNG = 'data:image/png;base64,iVBORw0KGgoA';
+const GIF = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
 /** `text` as an address that holds it. */
 const held = (text: string) => `data:image/svg+xml;base64,${Buffer.from(text).toString('base64')}`;
 /** An image of `text`, a file, 9 by 9 unless `more` says. */
 const image = (text: string, more = 'width="9" height="9"') =>
   `<image ${more} href="${held(text)}"/>`;
 
-const GIF = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+/** What shields.io gives for "build: passing" in its default style, and in another. */
+const FLAT =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="88" height="20" role="img" aria-label="build: passing"><title>build: passing</title><filter id="blur"><feGaussianBlur stdDeviation="16"/></filter><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient><clipPath id="r"><rect width="88" height="20" rx="3"/></clipPath><g clip-path="url(#r)"><rect width="37" height="20" fill="#555"/><rect x="37" width="51" height="20" fill="#4b0"/><rect width="88" height="20" fill="url(#s)"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110"><g transform="scale(.1)"><g aria-hidden="true" fill="#010101"><text x="195" y="150" fill-opacity=".8" filter="url(#blur)" textLength="270">build</text><text x="195" y="150" fill-opacity=".3" textLength="270">build</text></g><text x="195" y="140" textLength="270">build</text></g><g transform="scale(.1)"><g aria-hidden="true" fill="#010101"><text x="615" y="150" fill-opacity=".8" filter="url(#blur)" textLength="410">passing</text><text x="615" y="150" fill-opacity=".3" textLength="410">passing</text></g><text x="615" y="140" textLength="410">passing</text></g></g></svg>';
+const PLASTIC =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="88" height="18" role="img" aria-label="build: passing"><title>build: passing</title><filter id="blur"><feGaussianBlur stdDeviation="16"/></filter><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#fff" stop-opacity=".7"/><stop offset=".1" stop-color="#aaa" stop-opacity=".1"/><stop offset=".9" stop-color="#000" stop-opacity=".3"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient><clipPath id="r"><rect width="88" height="18" rx="4"/></clipPath><g clip-path="url(#r)"><rect width="37" height="18" fill="#555"/><rect x="37" width="51" height="18" fill="#4b0"/><rect width="88" height="18" fill="url(#s)"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110"><g transform="scale(.1)"><g aria-hidden="true" fill="#010101"><text x="195" y="140" fill-opacity=".8" filter="url(#blur)" textLength="270">build</text><text x="195" y="140" fill-opacity=".3" textLength="270">build</text></g><text x="195" y="130" textLength="270">build</text></g><g transform="scale(.1)"><g aria-hidden="true" fill="#010101"><text x="615" y="140" fill-opacity=".8" filter="url(#blur)" textLength="410">passing</text><text x="615" y="140" fill-opacity=".3" textLength="410">passing</text></g><text x="615" y="130" textLength="410">passing</text></g></g></svg>';
+
+/** A word of the first, as Lo writes it: its shadow, which is a pixel lower, and itself. */
+const word = (place: string, text: string) =>
+  `<g transform="scale(0.1)"><g fill="#010101"><text fill-opacity="0.3" ${place.replace('140', '150')}>${text}</text></g>` +
+  `<text ${place}>${text}</text></g>`;
 
 /** An image of pixels, of 100 by 100, unless it's in words. */
 function pixels(inside: Uint8Array) {
@@ -22,24 +31,16 @@ function pixels(inside: Uint8Array) {
   return kind === undefined ? 'something else' : { contentType: `image/${kind}`, count: 10_000 };
 }
 
-const VALUE = String.raw`(?:url\(#a\d+\)|[a-zA-Z]+\([\w ,.%-]*\)|'[\w .-]+'|[\w ,.%#-])*`;
+const VALUE = String.raw`(?:url\(#a\d+\)|[a-zA-Z]+\([\w ./-]*\)|'[\w .-]+'|[\w ,.%#-])*`;
 const TAG = new RegExp(`^</?[a-zA-Z]+(?: [\\w:-]+="${VALUE}")*/?>$`);
-const RULES = new RegExp(
-  `^(?:@media \\(prefers-color-scheme:(?:dark|light)\\)\\{(?:\\.t\\d+\\{(?:[a-z-]+:${VALUE};)+\\})+\\})+$`,
-);
 const HELD = / href="data:image\/(?:png|svg\+xml);base64,[\w+/=]*"/g;
 
-/** Holds `written` to what Lo writes: its own tags, names and rules, and the words of a text. */
+/** Holds `written` to what Lo writes: its own tags and names, and the words of a text. */
 function check(written: string): void {
-  const [, rules, rest = ''] = /^(?:<svg[^>]*><style>([^<]*)<\/style>)?(.*)$/s.exec(written)!;
-  if (rules !== undefined) expect(rules).toMatch(RULES);
   const start = '<svg xmlns="http://www.w3.org/2000/svg"';
-  for (const part of rest
-    .replace(start, '<svg')
-    .replaceAll(HELD, '')
-    .match(/<[^<>]*>|[^<>]+/g) ?? []) {
+  const parts = written.replace(start, '<svg').replaceAll(HELD, '');
+  for (const part of parts.match(/<[^<>]*>|[^<>]+/g) ?? []) {
     expect(part).toMatch(part.startsWith('<') ? TAG : /^(?:[^&]|&#(?:38|60|62);)*$/);
-    expect(part).not.toMatch(/^<\/?style/);
   }
 }
 
@@ -53,14 +54,7 @@ function said(text: string, limits?: Partial<SvgLimits>): string {
 
 /** What Lo writes for a file of `inside`, without the file's own tags. */
 const drawn = (inside: string) =>
-  said(svg(inside)).replace(/^<svg xmlns="[^"]*"(?:\/>|>(.*)<\/svg>)$/, '$1');
-
-/** The path Lo writes for `d`. */
-const path = (d: string) => /d="([^"]*)"/.exec(drawn(`<path d="${d}"/>`))?.[1];
-
-/** What Lo says of `inside` in a picture 100 a side, unless `more` says otherwise. */
-const square = (inside: string, more = ' viewBox="0 0 100 100" width="4096"') =>
-  said(svg(inside, more));
+  said(svg(inside)).replace(/^<svg [^>]*(?:\/>|>(.*)<\/svg>)$/, '$1');
 
 const many = (count: number, of: (at: number) => string) =>
   Array.from({ length: count }, (_, at) => of(at)).join('');
@@ -68,548 +62,563 @@ const many = (count: number, of: (at: number) => string) =>
 const long = (part: string, length = 950_000) => part.repeat(Math.floor(length / part.length));
 
 const MORE = 'draws more than Lo would';
+const FAR = 'reaches further than Lo draws';
 const SLOW = 'takes too long to read';
-const UNKNOWN = 'holds something Lo doesn’t draw';
-const LOOK = 'has a look Lo doesn’t draw';
-const STYLE = 'has a style Lo doesn’t read';
 const BROKEN = 'isn’t well formed';
-const LINES = 'draws lines along letters';
+const STYLE = 'has a style sheet';
+const says = (name: string) => `says “${name}” as Lo doesn’t read it`;
+const holds = (name: string) => `holds “${name}”`;
 
 describe('an SVG file', () => {
   it('is known by its start, whatever its host said it is', () => {
     const doctype = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/svg11.dtd">';
     const start = `﻿<?xml version="1.0" encoding="UTF-8"?>\n<!-- by > hand -->\n${doctype}\n`;
-    for (const text of [svg(RECT), start + svg(RECT), `<v:svg xmlns:v="x"><v:rect/></v:svg>`]) {
+    for (const text of [svg('<rect/>'), start + svg('<rect/>')]) {
       expect([isSvg(bytes(text)), said(text)]).toEqual([true, expect.stringContaining('<rect')]);
     }
     for (const text of ['', '<!doctype html><title>x</title>', 'GIF89a <svg>', '<svgs/>']) {
       expect(isSvg(bytes(text))).toBe(false);
     }
-    // A page may hold one, and isn't one.
-    expect(said('<html><svg/></html>')).toBe('isn’t an SVG');
-  });
-
-  it('is written anew, its style worked out and what it names by Lo’s own names', () => {
-    const badge = `<title>build: passing</title><filter id="blur"><feGaussianBlur stdDeviation="16"/></filter>
-      <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1"/></linearGradient>
-      <clipPath id="r"><rect width="88" height="20" rx="3" fill="#fff"/></clipPath>
-      <g clip-path="url(#r)" aria-hidden="true"><path fill="url(#s)" d="M0,0h30v20H0z"/></g>
-      <text x="195" textLength="270" transform="scale(.1)" filter="url(#blur)">a  &amp; <tspan dy="1.2em">b</tspan></text>`;
-    expect(said(svg(badge, ' width="88pt" height="20" viewBox="0 0 88 20" role="img"'))).toBe(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="117.33333333333333" height="20" viewBox="0 0 88 20">' +
-        '<g clip-path="url(#a0)"><path fill="url(#a1)" d="M0 0h30v20H0z"/></g>' +
-        '<text x="195" textLength="270" transform="scale(0.1)" filter="url(#a2)">a &#38; <tspan dy="1.2em">b</tspan></text>' +
-        '<clipPath id="a0"><rect width="88" height="20" rx="3" fill="#fff"/></clipPath>' +
-        '<linearGradient id="a1" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity="0.1"/><stop offset="1"/></linearGradient>' +
-        '<filter id="a2"><feGaussianBlur stdDeviation="16"/></filter></svg>',
-    );
-  });
-
-  it('has each rule of its style sheets where it counts, as a browser does', () => {
-    const css = `
-      /* rect{fill:pink} */ #i { fill: blue } .b { fill: green; stroke-width: 2PX }
-      .a, rect:hover { fill: red; fill: nonsense(1); FONT-WEIGHT: bold } rect { fill: gray; opacity: 50% }
-      * { stroke: white } @font-face { font-family: x; src: url(data:font/woff2;base64,AA) }
-      @import url("https://example.com/a.css"); @media (prefers-color-scheme: light) { .a { fill: #fff } }`;
-    const looks = (more: string) =>
-      /<rect ([^>]*)\/>/.exec(drawn(`<style><![CDATA[${css}]]></style><rect ${more}/>`))?.[1];
-    expect(looks('fill="lime"')).toBe('fill="gray" stroke="white" opacity="0.5"');
-    expect(looks('class="a  b"')).toBe(
-      'stroke="white" fill="red" opacity="0.5" stroke-width="2" font-weight="bold" class="t1"',
-    );
-    expect(looks('class="b" id="i"')).toContain('fill="blue"');
-    expect(looks('class="b" id="i" style="fill:rgba(1, 2, 3, .5) !important; -x-y: z"')).toContain(
-      'fill="rgba(1, 2, 3, .5)"',
-    );
-    // What it says of itself is for both themes, and so is a rule after the theme's.
-    expect(looks('class="a" style="fill:#000"')).not.toContain('class');
-  });
-
-  it('keeps a theme’s colors in a style of Lo’s own, which nothing in the file gets out of', () => {
-    const themed = (value: string) =>
-      drawn(`<style>@media(prefers-color-scheme:dark){.x{fill:${value}}}</style><rect class="x"/>`);
-    expect(themed('#0f0')).toBe(
-      '<style>@media (prefers-color-scheme:dark){.t1{fill:#0f0;}}</style><rect class="t1"/>',
-    );
-    for (const value of [
-      'red;}*{fill:url(https://example.com/a)',
-      'red&lt;/style>&lt;script>1&lt;/script>',
-      'red}&lt;/style&gt;&lt;rect/&gt;',
-      'url(#a0);background:url(https://example.com)',
-      'rgb(0,0,0));color:red',
-      'rgb(0;}*{x:1)',
-      '#fff/**/;content:"}"',
-      'red‮',
-    ]) {
-      // Refused, or the color alone: `drawn` checks all that's written.
-      const written = themed(value);
-      expect(written).not.toMatch(/example|script|content|‮|\*/);
+    // A page may hold one, and isn't one. Without its namespace, a browser doesn't draw one either.
+    for (const text of ['<html><svg/></html>', '<svg/>']) {
+      expect(said(text)).toBe('isn’t an SVG');
     }
-    // So with every other word of a file's own: `said` holds what's written to Lo's own tags.
-    const words = `"&gt;&lt;script&gt;alert(1)&lt;/script&gt;&quot; onload=&quot;x`;
-    for (const name of ['id', 'class', 'fill', 'font-family', 'transform', 'width', 'x', 'style']) {
-      drawn(`<g ${name}='${words.replaceAll("'", '')}'><rect ${name}='${words}'/></g>`);
-    }
-    expect(drawn(`<text>${words.replaceAll('"', '')}\u{1F600}</text>`)).toContain('&#60;script');
-    expect(
-      themed('red').length + said(svg('', ' data-x="1" onload="x" width="1" height="2"')).length,
-    ).toBeGreaterThan(0);
   });
 
-  it('may change nothing but its colors with the theme', () => {
-    const css = '<style>@media(prefers-color-scheme:dark){g{stroke-width:9}}</style><g/>';
-    expect(drawn(css)).toContain('changes more than its colors');
-  });
-
-  it('has each `use` written out, and hands on what it’s in', () => {
-    expect(
-      drawn(`<defs><g id="i" fill="none"><path d="M1 1"/></g></defs><use xlink:href="#i" x="4" fill="red"/>
-        <use href="#i" transform="scale(2)"/><use href="b.svg#i"/><use href="#none"/><use href="#i" x="9%"/>`),
-    ).toBe(UNKNOWN);
-    expect(
-      drawn(
-        '<defs><path id="i" d="M1 1"/></defs><use xlink:href="#i" x="4" fill="red"/><use href="#i"/>',
-      ),
-    ).toBe('<g fill="red" transform="translate(4 0)"><path d="M1 1"/></g><g><path d="M1 1"/></g>');
-    // A clip holds a shape alone, and a mask takes what's handed on where it is, not where it's used.
-    const inside = `<path id="p" d="M2 2" transform="scale(3)" clip-rule="nonzero"/><g fill="none" clip-rule="evenodd">
-      <clipPath id="c"><use href="#p" x="5"/></clipPath><mask id="m"><rect x="1"/></mask></g>
-      <g fill="red"><circle clip-path="url(#c)" mask="url( '#m' )"/></g>`;
-    expect(drawn(inside)).toContain(
-      '<clipPath id="a0" fill="none" clip-rule="evenodd"><path transform="translate(5 0)scale(3)" d="M2 2" clip-rule="nonzero"/></clipPath><mask id="a1" fill="none" clip-rule="evenodd"><rect x="1"/></mask>',
+  it('is written anew, what it names by Lo’s own names', () => {
+    expect(said(FLAT)).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="88" height="20" viewBox="0 0 88 20">' +
+        '<g clip-path="url(#a0)"><rect fill="#555" width="37" height="20"/>' +
+        '<rect fill="#4b0" x="37" width="51" height="20"/>' +
+        '<rect fill="url(#a1)" width="88" height="20"/></g>' +
+        `<g fill="#fff" text-anchor="middle" font-family="'Verdana', 'Geneva', 'DejaVu Sans', sans-serif" text-rendering="geometricPrecision" font-size="110">` +
+        word('x="195" y="140" textLength="270"', 'build') +
+        `${word('x="615" y="140" textLength="410"', 'passing')}</g>` +
+        '<clipPath id="a0"><rect width="88" height="20" rx="3"/></clipPath>' +
+        '<linearGradient id="a1" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity="0.1"/>' +
+        '<stop offset="1" stop-opacity="0.1"/></linearGradient></svg>',
     );
   });
 
-  it('has a gradient with what it takes from another, and a pattern of one image', () => {
-    const inside = `<linearGradient id="a" xlink:href="#b" x1="1"/><radialGradient id="b" x1="2" r="3" href="#a"><stop offset=".5"/></radialGradient>
-      <pattern id="p" width="1" height="1"><use href="#i"/></pattern><defs><image id="i" width="2" height="2" xlink:href="${PNG}"/></defs>
-      <rect fill="url(#a) red" stroke="url(#p)"/><rect fill="url(#gone) red" stroke="url(#gone)"/>`;
+  it('may have a mask that’s a rectangle, and words that show through, as Dependabot’s', () => {
+    const inside = `<mask id="m"><rect width="99" height="20" rx="3" fill="#fff"/></mask>
+      <g mask="url(#m)"><path d="M0 0h99v20H0z"/></g>
+      <g fill-opacity=".5"><text opacity=".5">a <tspan fill-opacity=".8">b</tspan></text></g>`;
     expect(drawn(inside)).toBe(
-      `<rect fill="url(#a0)" stroke="url(#a1)"/><rect fill="red" stroke="none"/><linearGradient id="a0" x1="1" r="3"><stop offset="0.5"/></linearGradient>` +
-        `<pattern id="a1" width="1" height="1"><g><image width="2" height="2" href="${PNG}"/></g></pattern>`,
+      '<g clip-path="url(#a0)"><path d="M0 0h99v20H0z"/></g>' +
+        '<g fill-opacity="0.5"><text fill-opacity="0.25">a <tspan fill-opacity="0.4">b</tspan></text></g>' +
+        '<clipPath id="a0"><rect width="99" height="20" rx="3"/></clipPath>',
     );
+  });
+
+  it('may say its look in a style, which counts for more', () => {
+    expect(drawn('<g fill="red" style="fill: rgba(1, 2, 3, .5);"/>')).toBe(
+      '<g fill="rgb(1 2 3 / .5)"/>',
+    );
+    // A length there needs its unit.
+    expect(drawn('<g style="font-size:12px;letter-spacing:0"/>')).toContain('font-size="12"');
+    expect(drawn('<g style="font-size:12"/>')).toBe(says('font-size'));
+  });
+
+  it('says how large it is, or leaves that to where it is', () => {
+    const size = (more: string) => /^<svg xmlns="[^"]*"(.*)\/>$/.exec(said(svg('', more)))?.[1];
+    expect(size(' width="75pt" height="20" viewBox="-1 0 100 20"')).toBe(
+      ' width="100" height="20" viewBox="-1 0 100 20"',
+    );
+    expect(size(' viewBox="0,0,9,9" width="100%"')).toBe(' width="100%" viewBox="0 0 9 9"');
+    for (const none of ['', ' width="9"', ' viewBox="0 0 0 9"', ' viewBox="0 0 9 9 9"']) {
+      expect(said(svg('', none))).toBe(says('viewBox'));
+    }
+    expect(said(svg('', ' width="50%" viewBox="0 0 9 9"'))).toBe(says('width'));
+    expect(said(svg('', ' width="4096" height="4097"'))).toBe('is more than 4096 pixels a side');
+    // A shape made wider than it is would make its lines so, too.
+    const wider = ' width="90" height="9" viewBox="0 0 9 9" preserveAspectRatio="none"';
+    expect(said(svg('', wider))).toBe(says('preserveAspectRatio'));
+  });
+
+  it('has all its words as they are, and none of them anything else', () => {
+    const words = `"&gt;&lt;script&gt;1&lt;/script&gt;&quot; onload=&quot;x`.replaceAll('"', '');
+    expect(drawn(`<text>${words}\u{1F600}<![CDATA[</text>]]></text>`)).toBe(
+      '<text>&#62;&#60;script&#62;1&#60;/script&#62;" onload="x\u{1F600}&#60;/text&#62;</text>',
+    );
+    for (const name of ['fill', 'font-family', 'transform', 'width', 'x', 'style', 'text-anchor']) {
+      expect(drawn(`<g><rect ${name}='${words}'/></g>`)).toBe(says(name));
+    }
+    // A name of its own says nothing, and isn't handed on.
+    expect(drawn(`<g id='${words}' class='${words}' data-x='${words}'/>`)).toBe('<g/>');
   });
 
   it('holds images of its own, one of them an SVG drawn anew too, and none from elsewhere', () => {
-    const inner = svg('<script>x</script><rect/>');
-    const inside = `${image(inner)}<image href="https://example.com/a.png"/><image/>`;
-    const { 1: written = '' } =
+    const inner = svg('<rect/>', ' viewBox="0 0 9 9"');
+    const [, written = ''] =
       /^<image width="9" height="9" href="data:image\/svg\+xml;base64,([^"]*)"\/>$/.exec(
-        drawn(inside),
-      )!;
+        drawn(image(inner)),
+      ) ?? [];
     expect(Buffer.from(written, 'base64').toString()).toBe(
-      '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect/></svg>',
     );
-    // Only where it's plain how large it is, and nothing draws it over and over.
-    const pattern = `<pattern id="p">${image(inner)}</pattern><g fill="url(#p)"/>`;
-    for (const none of [
-      image(svg(image(inner))),
-      image(inner, 'width="9"'),
-      image(inner, 'width="9" height="9%"'),
-      image(inner, 'width="9" height="9" preserveAspectRatio="xMidYMid slice"'),
-      pattern,
-    ]) {
-      expect(drawn(none)).toBe('holds an SVG where Lo draws none');
-    }
-    expect(drawn('<image href="data:image/svg+xml,%3Chtml/%3E"/>')).toBe('holds something else');
-    expect(drawn('<image width="1" height="1" href="data:image/svg+xml,%3Csvg/%3E"/>')).toContain(
-      'data:image/svg+xml',
-    );
-    expect(drawn(`<image href="data:,%"/>`)).toBe('holds an image that can’t be read');
+    const sized = (href: string) => drawn(`<image width="1" height="1" href="${href}"/>`);
+    expect(sized(PNG)).toContain(PNG);
+    expect(sized('https://example.com/a.png')).toBe('holds a picture from elsewhere');
+    expect(sized('#a')).toBe('holds a picture from elsewhere');
+    expect(sized('data:image/svg+xml,%3Chtml/%3E')).toBe('holds something else');
+    expect(sized('data:,%')).toBe('holds a picture that can’t be read');
+    // Nor one that's in one, or that would do more by itself than it says.
+    expect(drawn(image(svg(image(inner))))).toBe('holds more SVGs than Lo draws');
+    expect(drawn(image(inner).repeat(2))).toBe('holds more SVGs than Lo draws');
+    expect(drawn(image(svg('<script>x</script>')))).toBe(holds('script'));
+    expect(drawn(image(inner, 'width="9"'))).toBe(says('width'));
     // A browser would draw all of it again for each frame of one.
     const frames = Buffer.concat([Buffer.from([0x89]), Buffer.from('PNG…acTL')]).toString('base64');
     for (const moving of [GIF, `data:image/png;base64,${frames}`]) {
-      expect(drawn(`<image href="${moving}"/>`)).toBe('holds an image that may move');
+      expect(sized(moving)).toBe('holds a picture that may move');
     }
   });
 
-  it('is drawn on the color its root says, which is no other element’s', () => {
-    const rooted = said(svg('', ' style="background-color:#fff" viewBox="-1 -2 30 40"'));
-    expect(rooted).toContain('><rect x="-1" y="-2" width="30" height="40" fill="#fff"/></svg>');
-    expect(drawn('<g style="background:#fff"/>')).toBe('<g/>');
-    // A share of what's around it is no size, and a browser makes up its own.
-    expect(said(svg('', ' width="100%" height="9"'))).not.toContain('width');
-  });
-
-  it('has a path up to what can’t be read in it, however tightly it’s written', () => {
+  it('has a path however tightly it’s written, all of which can be read', () => {
+    const path = (d: string) => drawn(`<path d="${d}"/>`);
     expect(path('M.5.5-1e1,2 3 4zm1 1 2 2a1 1 0 01.5.5 1 1 0 1 0 3 3')).toBe(
-      'M0.5 0.5L-10 2L3 4zm1 1l2 2a1 1 0 0 1 0.5 0.5a1 1 0 1 0 3 3',
+      '<path d="M0.5 0.5L-10 2L3 4zm1 1l2 2a1 1 0 0 1 0.5 0.5a1 1 0 1 0 3 3"/>',
     );
-    expect(path('M0 0L1 1 2 x 3 3')).toBe('M0 0L1 1');
-    expect(path('M0 0z 1 1')).toBe('M0 0z');
-    expect([path('L1 1'), path(''), path('M1')]).toEqual(['', '', '']);
-    expect(path(`M0 0L1${'0'.repeat(9)} 1`)).toBe('M0 0');
-  });
-
-  it.each([
-    ['HTML', '<foreignObject><p>x</p></foreignObject>', 'holds HTML'],
-    ['a link to a style', '<link/>', UNKNOWN],
-    ['what moves', '<g><animate attributeName="x"/></g>', UNKNOWN],
-    ['a shape that moves', '<rect><title>x</title><animate/></rect>', UNKNOWN],
-    ['a style that moves', '<rect style="animation:a 1s"/>', LOOK],
-    ['a rule that moves', '<style>@keyframes a{to{fill:red}}</style>', STYLE],
-    ['a line with a length of its own', '<circle pathLength="100"/>', LOOK],
-    ['a transform in a style', '<g style="transform:scale(2)"/>', LOOK],
-    ['a font in short', '<text style="font:9px x"/>', LOOK],
-    ['a variable', '<style>*{--a:1;fill:var(--a)}</style>', LOOK],
-    ['a style in escapes', '<style>*{mask:\\75rl(#m)}</style>', LOOK],
-    ['a symbol', '<symbol id="a"/><use href="#a"/>', UNKNOWN],
-    ['a marker', '<marker id="a"/><path marker-end="url(#a)"/>', UNKNOWN],
-    ['text along a path', '<text><textPath href="#a">x</textPath></text>', UNKNOWN],
-    [
-      'text in a clip',
-      '<clipPath id="a"><text>x</text></clipPath><g clip-path="url(#a)"/>',
-      UNKNOWN,
-    ],
-    ['a pattern of shapes', '<pattern id="a"><rect/></pattern><g fill="url(#a)"/>', UNKNOWN],
-    ['a pattern of two', `<pattern id="a"><image/><image/></pattern><g fill="url(#a)"/>`, UNKNOWN],
-    [
-      'a mask on what’s in a mask',
-      '<mask id="a"/><mask id="b"><g mask="url(#a)"/></mask><g mask="url(#b)"/>',
-      'names more than Lo draws',
-    ],
-    [
-      'a blur that reaches further',
-      '<filter id="a" width="9"><feGaussianBlur/></filter><g filter="url(#a)"/>',
-      UNKNOWN,
-    ],
-    ['a rule for what’s in something', '<style>g rect{fill:red}</style>', STYLE],
-    ['a rule in a rule', '<style>g{rect{fill:red}}</style>', STYLE],
-    ['a rule for a size', '<style>@media(width>9px){g{fill:red}}</style>', STYLE],
-    ['a rule never closed', '<style>g{fill:red</style>', STYLE],
-    ['too deep a nest', `${'<g>'.repeat(65)}${'</g>'.repeat(65)}`, 'nests more than 64 deep'],
-    ['an entity', '&x;', BROKEN],
-    ['a character XML can’t hold', '&#0;', BROKEN],
-    ['an unclosed element', '<g>', BROKEN],
-    ['an attribute without quotes', '<g id=a/>', BROKEN],
-  ])('isn’t shown with %s', (_what, inside, why) => {
-    expect(drawn(inside)).toBe(why);
+    for (const odd of ['M0 0L1 1 2 x', 'M0 0z 1 1', 'L1 1', 'M1', `M0 0L1${'0'.repeat(9)} 1`]) {
+      expect(path(odd)).toBe(says('d'));
+    }
+    expect(drawn('<polygon points="0,0 9,0 9,9"/>')).toBe('<polygon points="0 0 9 0 9 9"/>');
+    expect(drawn('<polygon points="0,0 9"/>')).toBe(says('points'));
   });
 });
 
-/** Twelve of something, each drawing ten of the one before: by itself a window never ends one. */
-const row = (define: (at: number, inside: string) => string, draw: (at: number) => string) =>
-  many(12, (at) => define(at, at === 0 ? RECT : draw(at - 1).repeat(10))) + draw(11);
-const groups = (id: (at: number) => string, href: (at: number) => string) =>
-  row(
-    (at, inside) => `<g id="${id(at)}">${inside}</g>`,
-    (at) => `<use href="#${href(at)}"/>`,
-  );
-const masks = (mask: (at: number) => string) =>
-  row(
-    (at, inside) => `<mask id="c${at}">${inside}</mask>`,
-    (at) => `<rect width="99" height="99" ${mask(at)}/>`,
-  );
-const markers = (id: (at: number) => string, url: (at: number) => string) =>
-  row(
-    (at, inside) => `<marker id="${id(at)}">${inside}</marker>`,
-    (at) => `<line x2="9" marker-start="${url(at)}" marker-end="${url(at)}"/>`,
-  );
-const uses = (count: number) => '<use href="#p"/>'.repeat(count);
-const nested = (deep: number, selector: string): string =>
-  deep === 0 ? 'fill:red' : `${selector}{${nested(deep - 1, selector)}}`;
-const TWO = 'names more than Lo draws';
+/** What the words below are beside, so that a file without them would say something else. */
+const BESIDE = '<text x="80" y="34">failing</text>';
 
-describe('a file that would hang a window', () => {
+describe('what Lo doesn’t draw', () => {
   it.each([
+    ['HTML', '<foreignObject><p>x</p></foreignObject>', 'holds HTML'],
+    ['a script', '<script>x</script>', holds('script')],
+    ['a style sheet', '<style>text{display:none}</style>', STYLE],
+    ['a link to a style sheet', '<g><link href="data:text/css,*{}"/></g>', STYLE],
+    ['one by another name', '<v:style xmlns:v="http://www.w3.org/2000/svg">*{}</v:style>', STYLE],
+    ['words by another name', '<v:text xmlns:v="http://www.w3.org/2000/svg">a</v:text>', 'v:text'],
+    ['HTML by its own name', '<img xmlns="http://www.w3.org/1999/xhtml" src="x"/>', holds('img')],
+    ['a use', '<g id="a"/><use href="#a"/>', holds('use')],
+    ['a file in it', '<svg width="9" height="9"><rect/></svg>', holds('rect')],
+    ['what moves', '<g><animate attributeName="x"/></g>', holds('animate')],
+    ['a shape that moves', '<rect><title>x</title><animate/></rect>', holds('animate')],
+    ['words along a path', '<text><textPath href="#a">x</textPath></text>', holds('textPath')],
+    ['a drawn thing that’s only named', '<defs><path id="a" d="M0 0"/></defs>', holds('path')],
+    ['a pattern', '<pattern id="a"/><g fill="url(#a)"/>', holds('pattern')],
+    ['a round gradient', '<radialGradient id="a"/><g fill="url(#a)"/>', holds('radialGradient')],
     [
-      'ten of ten',
-      groups(
-        (at) => `c${at}`,
-        (at) => `c${at}`,
+      'a gradient from another',
+      '<linearGradient id="a" href="#b"/><g fill="url(#a)"/>',
+      says('href'),
+    ],
+    [
+      'a gradient over and over',
+      '<linearGradient id="a" spreadMethod="repeat"/><g fill="url(#a)"/>',
+      says('spreadMethod'),
+    ],
+    ['a gradient that isn’t there', '<g fill="url(#a) red"/>', says('fill')],
+    [
+      'a gradient a browser wouldn’t find',
+      '<metadata><g id="a"/></metadata><linearGradient id="a"><stop/></linearGradient><g fill="url(#a)"/>',
+      holds('metadata'),
+    ],
+    [
+      'a clip that isn’t a rectangle',
+      '<clipPath id="a"><circle r="9"/></clipPath><g clip-path="url(#a)"/>',
+      'has a clip that isn’t a rectangle',
+    ],
+    [
+      'a clip of two',
+      '<clipPath id="a"><rect/><rect/></clipPath><g clip-path="url(#a)"/>',
+      'has a clip that isn’t a rectangle',
+    ],
+    [
+      'a clip in another',
+      '<clipPath id="a"><rect/></clipPath><g clip-path="url(#a)"><g clip-path="url(#a)"/></g>',
+      'has a clip in another',
+    ],
+    [
+      'a clip that’s clipped',
+      '<clipPath id="a"><rect clip-path="url(#a)"/></clipPath><g clip-path="url(#a)"/>',
+      says('clip-path'),
+    ],
+    ['a clip in words', '<g clip-path="inset(0 9px 0 0)"/>', says('clip-path')],
+    [
+      'a mask that shows through',
+      '<mask id="a"><rect fill="#fff8"/></mask><g mask="url(#a)"/>',
+      'has a mask that isn’t a rectangle',
+    ],
+    [
+      'a mask made fainter by what it’s in',
+      '<g opacity="1"><mask id="a"><rect fill="#fff"/></mask></g><g mask="url(#a)"/>',
+      'has a mask that isn’t a rectangle',
+    ],
+    [
+      'a mask with a size of its own',
+      '<mask id="a" width="9"><rect fill="#fff"/></mask><g mask="url(#a)"/>',
+      says('width'),
+    ],
+    ['a mask in CSS', '<g style="mask-image:linear-gradient(#000,#000)"/>', says('mask-image')],
+    ['see-through groups', '<g opacity=".5"/>', says('opacity')],
+    ['a color the file doesn’t say', '<g fill="currentColor"/>', says('fill')],
+    ['a color of the theme', '<g style="fill:light-dark(#fff,#000)"/>', says('fill')],
+    ['a variable', '<g style="--a:red"/>', says('--a')],
+    ['an escape in a style', '<g style="mask:\\75rl(#a)"/>', says('style')],
+    ['what counts for more still', '<g style="fill:red!important"/>', says('style')],
+    ['a style that moves', '<rect style="animation:a 1s"/>', says('animation')],
+    ['a size in a style', '<rect width="9" height="9" style="width:90px"/>', says('width')],
+    ['a transform in a style', '<text style="translate:50px">a</text>', says('translate')],
+    ['a skew', '<g transform="skewX(9)"/>', says('transform')],
+    ['17 transforms', `<g transform="${'scale(1)'.repeat(17)}"/>`, says('transform')],
+    ['a length in letters', '<rect width="9em" height="9"/>', says('width')],
+    ['a size in shares', '<g font-size="30"><text font-size="50%">a</text></g>', says('font-size')],
+    ['places of each letter', '<text x="1 2 3">abc</text>', says('x')],
+    ['letters turned', '<text rotate="90">a</text>', says('rotate')],
+    [
+      'words struck through',
+      `<text text-decoration="line-through">passing</text>${BESIDE}`,
+      says('text-decoration'),
+    ],
+    [
+      'words struck through in a style',
+      `<text style="text-decoration:line-through">passing</text>${BESIDE}`,
+      says('text-decoration'),
+    ],
+    [
+      'words made larger',
+      '<text style="text-transform:uppercase">a</text>',
+      says('text-transform'),
+    ],
+    ['words from top to bottom', '<text writing-mode="tb">a</text>', says('writing-mode')],
+    ['words from right to left', '<text direction="rtl">a</text>', says('direction')],
+    [
+      'words in the middle of their line',
+      '<text dominant-baseline="middle">a</text>',
+      says('dominant-baseline'),
+    ],
+    [
+      'words for one language',
+      `<text systemLanguage="xx">passing</text>${BESIDE}`,
+      says('systemLanguage'),
+    ],
+    ['hidden words', `<g display="none"><text>passing</text></g>${BESIDE}`, says('display')],
+    [
+      'words nobody sees',
+      `<g visibility="hidden"><text>passing</text></g>${BESIDE}`,
+      says('visibility'),
+    ],
+    [
+      'words let through by a style',
+      `<g style="content-visibility:hidden"><text>a</text></g>`,
+      says('content-visibility'),
+    ],
+    [
+      'words in a gradient',
+      '<linearGradient id="a"><stop/></linearGradient><text fill="url(#a)">a</text>',
+      'has letters in a gradient',
+    ],
+    ['a filter', '<filter id="a"><feFlood/></filter><g filter="url(#a)"/>', says('filter')],
+    [
+      'a filter in words',
+      `<g style="filter:opacity(0)"><text>passing</text></g>${BESIDE}`,
+      says('filter'),
+    ],
+    ['too deep a nest', `${'<g>'.repeat(33)}${'</g>'.repeat(33)}`, 'nests more than 32 deep'],
+    ['an entity', '&x;', BROKEN],
+    ['a character XML can’t hold', '&#0;', BROKEN],
+    ['an unclosed element', '<g>', BROKEN],
+    ['an element closed by another’s name', '<g></x></g>', BROKEN],
+    ['an attribute without quotes', '<g id=a/>', BROKEN],
+    ['an attribute said twice', '<g x="1" x="2"/>', BROKEN],
+  ])('has all of a file refused, not left without it: %s', (_what, inside, why) => {
+    expect(drawn(`<rect/>${inside}`)).toContain(why);
+  });
+
+  it('may be around a file, too', () => {
+    const rect = svg('<rect/>');
+    expect(said(`<!DOCTYPE svg SYSTEM "a><svg/>">${svg('<use/>')}`)).toBe('isn’t an SVG');
+    expect(said(`<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa">]>${rect}`)).toBe('isn’t an SVG');
+    expect(said(`<?xml-stylesheet href="a.css"?>${rect}`)).toBe('isn’t an SVG');
+    expect(said(`${rect}<?xml-stylesheet href="a.css"?>`)).toBe(BROKEN);
+    expect(said(`<?xml version="1.0" encoding="latin1"?>${rect}`)).toBe('isn’t an SVG');
+    expect(said(svg('x'.repeat(SVG_LIMITS.bytes)))).toBe(`is more than ${SVG_LIMITS.bytes} bytes`);
+    expect(redraw(new Uint8Array([0x3c, 0x73, 0xff]), pixels)).toEqual({ why: 'isn’t UTF-8' });
+  });
+});
+
+const BLUR = '<filter id="b"><feGaussianBlur stdDeviation="16"/></filter>';
+const BLURRED = '<text x="9" filter="url(#b)" fill-opacity=".8">word</text>';
+const plain = (more = '', word = 'word') => `<text x="9" fill-opacity=".3"${more}>${word}</text>`;
+
+describe('words blurred under the same words', () => {
+  it('are the one thing left out, as in shields.io’s badges', () => {
+    expect(drawn(BLUR + BLURRED + plain())).toBe('<text fill-opacity="0.3" x="9">word</text>');
+    for (const badge of [FLAT, PLASTIC]) {
+      expect(said(badge).match(/<text/g)).toHaveLength(4);
+    }
+  });
+
+  it.each([
+    ['another letter', BLUR + BLURRED + plain('', 'ward')],
+    ['another place', BLUR + BLURRED + '<text x="8">word</text>'],
+    ['another size', BLUR + BLURRED + plain(' font-size="9"')],
+    ['another transform', BLUR + BLURRED + plain(' transform="scale(2)"')],
+    ['a part of its own', BLUR + BLURRED + plain('', '<tspan>word</tspan>')],
+    ['hardly any color', BLUR + BLURRED + plain().replace('.3', '.1')],
+    ['a blur too', BLUR + BLURRED + BLURRED],
+    ['a place before them', BLUR + plain() + BLURRED],
+    ['something between', BLUR + BLURRED + '<rect/>' + plain()],
+    ['no plain copy', BLUR + BLURRED],
+    [
+      'a filter of two',
+      BLUR.replace('</filter>', '<feOffset dy="9"/></filter>') + BLURRED + plain(),
+    ],
+    [
+      'a filter that isn’t a blur',
+      BLUR.replace('feGaussianBlur stdDeviation', 'feOffset dy') + BLURRED + plain(),
+    ],
+    ['no filter', BLURRED + plain()],
+    ['a blurred shape', `${BLUR}<rect filter="url(#b)"/><rect/>`],
+    ['a blurred group', `${BLUR}<g filter="url(#b)">${plain()}</g><g>${plain()}</g>`],
+  ])('are refused with %s', (_what, inside) => {
+    expect(drawn(inside)).toBe(says('filter'));
+  });
+});
+
+const line = (more: string) => `<path fill="none" stroke="red" d="M0 50H100" ${more}/>`;
+/** A line to a corner `far` away and back, `count` times. */
+const zigzag = (count: number, width: number, far = 100) =>
+  `<path fill="none" stroke="red" stroke-width="${width}" d="M0 0${`L${far} ${far}L0 0`.repeat(count)}"/>`;
+
+describe('a line', () => {
+  const WIDE = 'has a line wider than Lo draws';
+  const BENT = 'has a line that a transform bends';
+  const DASHED = says('stroke-dasharray');
+
+  it('is thin, solid and of one color', () => {
+    const look = 'stroke-width="2" stroke-linecap="round" stroke-dasharray="none"';
+    expect(drawn(`<g stroke="#00f"><line x2="9" y2="9" ${look}/></g>`)).toBe(
+      '<g stroke="#00f"><line stroke-width="2" stroke-linecap="round" x2="9" y2="9"/></g>',
+    );
+    expect(drawn(line('stroke-linejoin="bevel" stroke-miterlimit="4"'))).toContain('"bevel"');
+    for (const [more, why] of [
+      ['stroke-dasharray="9"', DASHED],
+      ['style="stroke-dasharray:0 .0126"', DASHED],
+      ['stroke-dashoffset="1"', says('stroke-dashoffset')],
+      ['vector-effect="non-scaling-stroke"', says('vector-effect')],
+      ['marker-end="url(#a)"', says('marker-end')],
+      ['pathLength="9"', says('pathLength')],
+      ['stroke-miterlimit="99"', says('stroke-miterlimit')],
+      ['stroke-width="1em"', says('stroke-width')],
+    ] as const) {
+      expect(drawn(line(more))).toBe(why);
+    }
+    expect(drawn(`<g stroke-dasharray="0 .0126">${line('')}</g>`)).toBe(DASHED);
+    const gradient = '<linearGradient id="a"><stop/></linearGradient>';
+    expect(drawn(`${gradient}<path stroke="url(#a)" d="M0 0H9"/>`)).toBe(says('stroke'));
+    expect(drawn('<g stroke="red"><text>a</text></g>')).toBe('has a line along letters');
+    // A mask cuts off what a line has past the shape it's along.
+    const mask = '<mask id="a"><rect width="99" height="99" fill="#fff"/></mask>';
+    expect(drawn(`${mask}<g mask="url(#a)">${line('')}</g>`)).toBe('has a line in a mask');
+  });
+
+  it.each([
+    ['as it says', line('stroke-width="10"'), line('stroke-width="10.1"')],
+    [
+      'in what’s made larger',
+      `<g transform="scale(5)">${line('stroke-width="2"').replace('H100', 'H20')}</g>`,
+      `<g transform="scale(5)scale(2)">${line('stroke-width="2"').replace('H100', 'H10')}</g>`,
+    ],
+    [
+      'in a picture made larger',
+      image(svg(line('stroke-width="1"'), ' viewBox="0 0 10 100"'), 'width="100" height="100"'),
+      image(
+        svg(line('stroke-width="9"').replace('50H100', '1H2'), ' viewBox="0 0 10 10"'),
+        'width="100" height="100"',
       ),
-      MORE,
     ],
-    ['itself', '<g id="a"><use href="#a"/></g>', 'nests more than 64 deep'],
-    ['twice itself', '<g id="a"><use href="#a"/><use href="#a"/></g>', 'nests more than 64 deep'],
-    ['a mask in itself', '<mask id="a"><rect mask="url(#a)"/></mask><g mask="url(#a)"/>', TWO],
-    ['masks', masks((at) => `mask="url(#c${at})"`), TWO],
-    ['masks beside another word', masks((at) => `style="marker:none;mask:url(#c${at})"`), TWO],
-    ['clips', masks((at) => `clip-path="url(#c${at})"`).replaceAll('mask', 'clipPath'), UNKNOWN],
+  ])('is no wider than a tenth of the picture, %s', (_how, thin, wide) => {
+    expect(drawn(thin)).toContain('<');
+    expect(drawn(wide)).toBe(WIDE);
+  });
+
+  it('is as wide all along, whatever transform it’s in', () => {
+    expect(drawn(line('transform="rotate(30)scale(.5 -.5)"'))).toContain('<path');
+    for (const bent of ['scale(1 .1)', 'scale(0 1)', 'matrix(1 0 1 1 0 0)']) {
+      expect(drawn(line(`transform="${bent}"`))).toBe(BENT);
+    }
+  });
+
+  it('counts in all of what’s drawn, by how long and wide it is and by its corners', () => {
+    for (const [few, lots] of [
+      [zigzag(50, 5), zigzag(500, 5)],
+      [zigzag(100, 0.1), zigzag(600, 0.1)],
+      [zigzag(50, 10, 1), zigzag(500, 10, 1)],
+    ] as const) {
+      expect(drawn(few)).toContain('<path');
+      expect(drawn(lots)).toBe(MORE);
+    }
+  });
+});
+
+/** All of the picture, in half a color. */
+const ALL = '<rect width="100" height="100" fill="#f008"/>';
+const GRADIENT = '<linearGradient id="g"><stop/><stop offset="1"/></linearGradient>';
+const CLIP = '<clipPath id="c"><rect width="99" height="99" rx="9"/></clipPath>';
+
+describe('what a file may draw', () => {
+  it.each<[string, (count: number) => string, few: number, lots: number]>([
+    ['shapes', (count) => '<rect/>'.repeat(count), 200, 400],
+    ['shapes over all of it', (count) => ALL.repeat(count), 10, 30],
     [
-      'a clip of two shapes, however few their points',
-      `<clipPath id="a"><path d="M0 0L9 9"/><path d="M0 9L9 0"/></clipPath><g clip-path="url(#a)"/>`,
-      UNKNOWN,
+      'gradients over all of it',
+      (count) => GRADIENT + ALL.replace('#f008', 'url(#g)').repeat(count),
+      5,
+      15,
     ],
-    [
-      'a clip on what’s in a clip',
-      '<clipPath id="a"/><clipPath id="b"><rect clip-path="url(#a)"/></clipPath><g clip-path="url(#b)"/>',
-      TWO,
-    ],
-    [
-      'a mask as large as what it’s for',
-      '<mask id="a" maskContentUnits="objectBoundingBox"/><g mask="url(#a)"/>',
-      UNKNOWN,
-    ],
-    [
-      'markers',
-      markers(
-        (at) => `c${at}`,
-        (at) => `url(#c${at})`,
-      ),
-      UNKNOWN,
-    ],
-    ['dashes of nothing', `<path stroke="red" stroke-dasharray=".001" d="M0 0H999"/>`, MORE],
-    [
-      'many dashes in one',
-      `<path stroke="red" stroke-dasharray="${'0 '.repeat(15)}.5" d="M0 0H999"/>`,
-      MORE,
-    ],
-    ['dashes handed on', `<g stroke-dasharray=".001"><circle r="99"/></g>`, MORE],
-    ['a path in a style', `<path style="d:path('M0 0${long('L9 9L0 5', 9_000)}')"/>`, LOOK],
-    ['numbers without spaces', `<path id="p" d="M0 0L${long('.1.9.7.3')}"/>`, SLOW],
-    ['one closed over and over', `<path stroke="red" d="M0 0L9 9${long('z', 20_000)}"/>`, MORE],
-    ['a long path, used', `<path id="p" d="M0 0${long('L1 1', 9_000)}"/>${uses(50)}`, MORE],
-    [
-      'shadows',
-      `<text style="text-shadow:${long('0 0 9px red,', 9_000)}0 0 1px red">a</text>`,
-      '<text>a</text>',
-    ],
-    ['blurs', `<g style="filter:${long('blur(9px)', 9_000)}"/>`, '<g/>'],
-    [
-      'a wide blur',
-      '<filter id="a"><feGaussianBlur stdDeviation="1 31"/></filter><g filter="url(#a)"/>',
-      'blurs further than Lo draws',
-    ],
-    [
-      'blurs of one',
-      `<filter id="a"><feGaussianBlur/></filter>${'<g filter="url(#a)"/>'.repeat(5)}`,
-      MORE,
-    ],
-    [
-      'noise',
-      '<filter id="a"><feTurbulence numOctaves="255"/></filter><g filter="url(#a)"/>',
-      '<g/>',
-    ],
-    ['blurs of all', `<style>*{filter:blur(40px)}</style><g/>`, '<g/>'],
-    ['grounds', `<g style="background:${long('linear-gradient(red,#0000),', 9_000)}red"/>`, '<g/>'],
-    ['transforms', `<g transform="${long('scale(1)')}"/>`, '<g/>'],
-    ['places of letters', `<text x="${long('1 ')}">a</text>`, SLOW],
-    ['letters', `<text>${long('word ', 9_000)}</text>`, MORE],
-    ['a line along a letter', `<g stroke="red" stroke-width="999"><text>a</text></g>`, LINES],
-    [
-      'a line along a letter in one theme',
-      '<style>@media(prefers-color-scheme:dark){g{stroke:red}}</style><g><text>a</text></g>',
-      LINES,
-    ],
-    ['letters nobody sees', `<text>${long('&#160;', 9_000)}</text>`, MORE],
-    ['places of letters, used', `<text id="p" x="${long('1 ', 9_000)}">a</text>${uses(50)}`, MORE],
-    ['fonts', many(200, (at) => `<text font-family="f${at}"/>`), MORE],
-    ['see-through groups', `${'<g opacity=".9">'.repeat(20)}${'</g>'.repeat(20)}`.repeat(20), MORE],
     [
       'stops',
-      `<linearGradient id="a">${'<stop/>'.repeat(3_000)}</linearGradient><g fill="url(#a)"/>`,
-      MORE,
+      (count) =>
+        `<linearGradient id="g">${'<stop/>'.repeat(count)}</linearGradient><g fill="url(#g)"/>`,
+      50,
+      120,
     ],
-    ['shapes', RECT.repeat(2_100), MORE],
-    ['words around comments, used', `<g id="p">${long('a<!---->', 90_000)}</g>${uses(50)}`, SLOW],
-    ['rules that say nothing', `<style>${long('*{}', 9_000)}</style>${'<g/>'.repeat(50)}`, SLOW],
+    ['clips', (count) => CLIP + '<g clip-path="url(#c)"/>'.repeat(count), 10, 40],
+    ['points far apart', (count) => `<path d="M0 0${'L99 99L0 9'.repeat(count)}"/>`, 200, 1_900],
+    ['letters', (count) => `<text font-size="1">${'a'.repeat(count)}</text>`, 200, 600],
+    ['large letters', (count) => '<text font-size="90">a</text>'.repeat(count), 10, 40],
+    // Each is counted once, since a badge has all its words again as their shadow.
     [
-      'an image’s address of nothing, used',
-      `<image id="p" href="${' '.repeat(900_000)}"/>${uses(50)}`,
-      SLOW,
-    ],
-    [
-      'an image’s bytes of nothing, used',
-      `<image id="p" href="${PNG}${'!'.repeat(900_000)}"/>${uses(50)}`,
-      SLOW,
-    ],
-    ['many files', image(svg(RECT)).repeat(40), MORE],
-    [
-      'a page’s image',
-      `<h:img src="${held(svg(RECT))}"/><h:video poster="${held(svg(RECT))}"/>`,
-      '',
-    ],
-    ['rules in rules', `<style><![CDATA[${nested(14, '&&&&, g')}]]></style><g/>`, STYLE],
-    ['a rule as deep', `<style>${long('x:is(')}</style>`, STYLE],
-    ['a value as deep', `<rect style="width:${long('calc(', 9_000)}1px"/>`, '<rect/>'],
-    ['words that double', `<style>*{--a:x;--b:var(--a)var(--a)}</style>`, LOOK],
-    [
-      'a name with a hash',
-      groups(
-        (at) => `c#${at}`,
-        (at) => `c#${at}`,
-      ),
-      MORE,
+      'words in another script',
+      (count) =>
+        `<text font-size="1">${many(200, (at) => String.fromCodePoint(0x4e00 + (at % count)))}</text>`,
+      5,
+      15,
     ],
     [
-      'a name with a space',
-      markers(
-        (at) => `c ${at}`,
-        (at) => `url('#c ${at}')`,
-      ),
-      UNKNOWN,
+      'emoji',
+      (count) =>
+        `<text font-size="1">${many(count, (at) => String.fromCodePoint(0x1f600 + at))}</text>`,
+      5,
+      15,
     ],
     [
-      'a name in tabs',
-      groups(
-        (at) => `c&#9;${at}`,
-        (at) => `c%20${at}`,
-      ),
-      `<g>${RECT}</g>${'<g/>'.repeat(11)}`,
+      'letters pulled apart',
+      (count) => `<text font-size="9" textLength="900"><tspan>ab</tspan></text>`.repeat(count),
+      1,
+      60,
     ],
-  ])('is refused, or drawn without them: %s', (_what, inside, why) => {
-    expect(drawn(inside)).toBe(why);
+    ['images', (count) => `<image width="9" height="9" href="${PNG}"/>`.repeat(count), 2, 5],
+  ])('is no more than so much in all: %s', (_what, make, few, lots) => {
+    expect(drawn(make(few))).toContain('<');
+    expect(drawn(make(lots))).toBe(MORE);
   });
 
-  it('is refused for what’s around it', () => {
-    const bomb = svg(
-      groups(
-        (at) => `c${at}`,
-        (at) => `c${at}`,
-      ),
-    );
-    expect(said(`<!DOCTYPE svg SYSTEM "a><svg/>">${bomb}`)).toBe(MORE);
-    expect(said(`<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa">]>${svg('&a;')}`)).toBe(BROKEN);
-    // A style sheet is only one in the file: `read` leaves the rest, and no window gets it.
-    const styled = `<?xml-stylesheet href="data:text/css,*{mask:url(#m)}"?>`;
-    expect(said(`${styled}${svg(RECT)}${styled}`)).toBe(said(svg(RECT)));
-    expect(said(svg('x'.repeat(SVG_LIMITS.bytes)))).toBe(`is more than ${SVG_LIMITS.bytes} bytes`);
-    expect(said(svg('', ' width="4096" height="4097"'))).toBe('is more than 4096 pixels a side');
-    const odd = redraw(new Uint8Array([0x3c, 0x73, 0xff]), pixels);
-    expect(odd).toEqual({ why: 'isn’t UTF-8' });
+  it('counts what an image holds with the rest', () => {
+    const inner = image(svg(ALL.repeat(12)), 'width="100" height="100"');
+    expect(drawn(inner)).toContain('<image');
+    expect(drawn(inner + ALL.repeat(12))).toBe(MORE);
   });
 
-  it('reaches no further than a hundred pictures, however it’s made larger', () => {
-    const line = '<circle r="60" stroke="red"/>';
-    const FAR = 'reaches further than Lo draws';
+  it('is of a few sizes and kinds of letters', () => {
+    const LETTERS = 'has more kinds of letters than Lo draws';
+    const sizes = (count: number) => many(count, (at) => `<text font-size="${at + 1}">a</text>`);
+    expect(drawn(sizes(6))).toContain('<text');
+    expect(drawn(sizes(7))).toBe(LETTERS);
+    const scales = many(7, (at) => `<g transform="scale(.${at + 1})"><text>a</text></g>`);
+    expect(drawn(scales)).toBe(LETTERS);
+    const fonts = Array.from({ length: 11 }, (_, at) => `f${at}`).join();
+    expect(drawn(`<text font-family="${fonts}">a</text>`)).toContain('<text');
+    const others = fonts.replaceAll('f', 'g');
+    expect(
+      drawn(`<text font-family="${fonts}">a</text><text font-family="${others}">a</text>`),
+    ).toBe(LETTERS);
+  });
+
+  it('is near the picture, however it’s made larger', () => {
     for (const [near, far] of [
-      ['<circle r="9999"/>', '<circle r="10001"/>'],
-      [`<g transform="scale(160)">${line}</g>`, `<g transform="scale(170)">${line}</g>`],
-      [
-        `<g transform="scale(9 .1)">${line}</g>`,
-        `<g transform="rotate(9)scale(.1 170)">${line}</g>`,
-      ],
-      [`<g transform="skewX(80)">${line}</g>`, `<g transform="skewY(-89.9)">${line}</g>`],
-      [
-        `<g transform="matrix(0 160 -160 0 9 9)">${line}</g>`,
-        `<g transform="matrix(0 170 -170 0 9 9)">${line}</g>`,
-      ],
-      [
-        `<g transform="scale(13)"><circle r="60" transform="scale(12)"/></g>`,
-        `<g transform="scale(13)"><circle r="60" transform="scale(13)"/></g>`,
-      ],
-      [
-        `<g stroke-width="99" transform="scale(99)"><circle r="1"/></g>`,
-        `<g stroke-width="999"><circle r="1" transform="scale(11)"/></g>`,
-      ],
-      [
-        `<svg width="100" height="50" viewBox="0 0 1 1">${line}</svg>`,
-        `<svg width="100" height="50" viewBox="0 0 .1 .1">${line}</svg>`,
-      ],
-      [
-        `<g id="p">${line}</g><use href="#p" transform="scale(160)"/>`,
-        `<g id="p">${line}</g><use href="#p" transform="scale(170)"/>`,
-      ],
-      [
-        `<mask id="m">${line}</mask><g mask="url(#m)"/><g transform="scale(160)" mask="url(#m)"/>`,
-        `<mask id="m">${line}</mask><g mask="url(#m)"/><g transform="scale(170)" mask="url(#m)"/>`,
-      ],
-      [
-        `<clipPath id="m"><use href="#p" transform="scale(160)"/></clipPath><g clip-path="url(#m)"><circle id="p" r="60"/></g>`,
-        `<clipPath id="m"><use href="#p" transform="scale(170)"/></clipPath><g clip-path="url(#m)"><circle id="p" r="60"/></g>`,
-      ],
+      ['<circle r="999"/>', '<circle r="1001"/>'],
+      ['<circle r="999%"/>', '<circle r="1001%"/>'],
+      ['<rect x="990" width="9" height="9"/>', '<rect x="999" width="9" height="9"/>'],
+      ['<path d="M0 0l999 0"/>', '<path d="M0 0l999 0 9 0"/>'],
       // A curve bends away from what the one before it bent to, and an arc too thin to reach its end
       // is made larger.
+      ['<path d="M0 0Q99 0 0 0T9 0"/>', `<path d="M0 0Q99 0 0 0${'T99 0T0 0'.repeat(9)}"/>`],
+      ['<path d="M0 0S999 0 9 9"/>', '<path d="M0 0S1001 0 9 9"/>'],
+      ['<path d="M0 0A9 9 0 0 0 9 0"/>', '<path d="M0 0A.01 9 0 0 0 99 0"/>'],
       [
-        `<circle/><path d="M0 0Q99 0 0 0${'T99 0T0 0'.repeat(20)}"/>`,
-        `<circle/><path d="M0 0Q99 0 0 0${'T99 0T0 0'.repeat(30)}"/>`,
+        '<g transform="rotate(9)scale(8)"><circle r="99"/></g>',
+        '<g transform="scale(11)"><circle r="99"/></g>',
       ],
-      ['<circle/><path d="M0 0S3300 0 9 9"/>', '<circle/><path d="M0 0S3400 0 9 9"/>'],
-      ['<circle/><path d="M0 0A9 9 0 0 0 99 0"/>', '<circle/><path d="M0 0A.1 9 0 0 0 99 0"/>'],
-      // Shares are of what they're drawn in.
+      ['<text x="800">abc</text>', '<text x="999">abc</text>'],
+      ['<text>abc</text>', '<text dx="600">a<tspan dx="600">b</tspan></text>'],
       [
-        `<circle r="99%"/><g transform="scale(99)"><circle r="99%"/></g>`,
-        `<circle r="99%"/><g transform="scale(102)"><circle r="99%"/></g>`,
-      ],
-      [
-        `<mask id="m"><circle r="99%"/></mask><svg viewBox="0 0 10 10"><g transform="scale(9)" mask="url(#m)"/></svg>`,
-        `<mask id="m"><circle r="99%"/></mask><svg viewBox="0 0 10 10"><g transform="scale(11)" mask="url(#m)"/></svg>`,
-      ],
-      // A line is a pixel wide, and a letter 16 tall, where nothing says.
-      [
-        `<g transform="scale(9999)"><circle r=".1"/></g>`,
-        `<g transform="scale(10001)"><circle r=".1"/></g>`,
-      ],
-      [
-        `<circle/><g transform="scale(620)"><text>a</text></g>`,
-        `<circle/><g transform="scale(630)"><text>a</text></g>`,
-      ],
-      [
-        `<circle/>${image(svg(line, ' viewBox="0 0 10 10"'), 'width="99" height="999"')}`,
-        `<circle/>${image(svg(line, ' viewBox="0 0 10 10"'), 'width="99" height="1999"')}`,
+        image(
+          svg('<circle r="99" fill="none"/>', ' viewBox="0 0 10 10"'),
+          'width="99" height="99"',
+        ),
+        image(svg('<circle r="102"/>', ' viewBox="0 0 10 10"'), 'width="99" height="99"'),
       ],
     ] as const) {
-      expect(square(near)).toContain('<circle');
-      expect([far, square(far)]).toEqual([far, FAR]);
+      const unfilled = (inside: string) => drawn(`<g fill="none">${inside}</g>`);
+      expect(unfilled(near)).toContain('<');
+      expect([far, unfilled(far)]).toEqual([far, FAR]);
     }
-    // It's told by the part it shows, whatever its size.
-    expect(square(line, ' viewBox="0 0 1 1"')).toContain('<circle');
-    expect(square(line, ' viewBox="0 0 .5 .5"')).toBe(FAR);
-    expect(square(line, ' viewBox="0 0 100 .5" preserveAspectRatio="none"')).toBe(FAR);
-    // Nor is it told by what a browser doesn't take, as a size of less than nothing.
-    const less = ' width="-.001" height="-.001" viewBox="0 0 .5 .5"';
-    expect(square(line, ' viewBox="0 0 100 0"')).toContain('<circle');
-    expect(square(`<circle/><svg${less}>${line}</svg>`)).toBe(FAR);
-    expect(drawn('<circle r="-9"/><rect width="-1%"/>')).toBe('<circle/><rect/>');
   });
 
-  it('holds no more pixels, and no more bytes of images however often one’s used, than Lo shows', () => {
-    const png = `<image id="p" href="${PNG}${'A'.repeat(600)}"/>`;
+  it('holds no more pixels than Lo shows', () => {
+    const png = `<image width="1" height="1" href="${PNG}"/>`;
     expect(said(svg(png.repeat(3)), { pixels: 30_000 })).toContain('<image');
     expect(said(svg(png.repeat(3)), { pixels: 20_000 })).toBe('holds more pixels than Lo shows');
-    expect(said(svg(png + uses(3)), { bytes: 1_000 })).toContain('<image');
-    expect(said(svg(png + uses(5)), { bytes: 1_000 })).toBe('holds more images than Lo shows');
+  });
+});
+
+describe('reading a file', () => {
+  it('is given up once it takes too long', () => {
+    for (const lots of ['<g/>', '<!---->', '&amp;']) {
+      expect(drawn(long(lots))).toBe(SLOW);
+    }
+    expect(drawn(`<text>${long(' ')}</text>`)).toBe(SLOW);
+    expect(drawn(`<path d="M0 0${long('L0 0')}"/>`)).toBe(SLOW);
   });
 
-  it('is read in a moment, however it’s written', () => {
+  it('takes a moment, however it’s written', () => {
     // One whose reading took the square of its length would run into this test's time limit.
     const texts = [
-      svg(long('<!---->')),
-      svg(long('&amp;')),
       svg(long('<')),
       svg(long('</')),
-      svg(long('<g/>')),
       svg(long('<g>')),
       `<svg a="${long('&')}"/>`,
       `<svg ${long(' ')}`,
       `<svg ${long('a:')}="b"/>`,
       `<svg ${many(110_000, (at) => `${at.toString(36)}="" `)}/>`,
       long('<?x?>'),
+      `<?xml version="1.0"${long(' ')}`,
       long('<!DOCTYPE '),
       `<!DOCTYPE ${long('a')}`,
       `<!DOCTYPE ${long('"')}`,
-      svg(`<style>${long('/*')}</style>`),
-      svg(`<style>${long('a,')}a{fill:red}</style>`),
-      svg(`<style>${long('a{}')}</style>`),
-      svg(`<style>*{${long('fill:red;')}}</style>`),
-      svg(`<style>*{fill:!${long(' ')}x}</style>`),
-      svg(`<style>@media (${long(' ')}{}</style>`),
-      svg(`<style>${long('*{fill:red}', 500_000)}</style>${long('<g/>', 400_000)}`),
-      svg(
-        `<g class="${many(150_000, (at) => `${at.toString(36)} `)}"/><style>.a{fill:red}</style>`,
-      ),
-      svg(
-        `${'<linearGradient id="a"/>'.repeat(3_900)}<style>x{fill:url(${'#a'.repeat(450_000)})}</style>`,
-      ),
-      svg(
-        many(
-          3_000,
-          (at) => `<linearGradient id="g${at}" href="#g${at + 1}"/><g fill="url(#g${at})"/>`,
-        ),
-      ),
-      svg(
-        `${'<g fill="red">'.repeat(60)}${many(900, (at) => `<mask id="m${at}"/><g mask="url(#m${at})"/>`)}${'</g>'.repeat(60)}`,
-      ),
       svg(`<g fill="${long('url(')}"/>`),
       svg(`<g fill="url(${long(' ')}"/>`),
       svg(`<g fill="${long('rgb(')}"/>`),
+      svg(`<g fill="${long(' ')}x"/>`),
       svg(`<g font-family="${long('a,')}"/>`),
+      svg(`<g font-family="${long('a ')},"/>`),
       svg(`<g transform="scale${long(' ')}"/>`),
-      svg(`<svg preserveAspectRatio="xMidYMid${long(' ')}x"/>`),
-      svg(`<path d="${long(' ')}"/><path d="M0 0${long(' ')}x"/>`),
-      svg(`<image href="data:${long(',')}"/>`),
-      svg(`<image href="data:image/png,${long('%41')}"/>`),
+      svg(`<g style="${long('fill:red;')}"/>`),
+      svg(`<g style="${long('"')}"/>`),
+      svg(`<g style="fill${long(' ')}"/>`),
+      svg(`<g data-${long('a')}!=""/>`),
+      svg('', ` viewBox="0 0 9 9" preserveAspectRatio="xMidYMid${long(' ')}x"`),
+      svg(`<path d="M0 0${long(' ')}x"/>`),
+      svg(`<path d="M0 0L${long('1')}"/>`),
+      svg(`<polygon points="${long('1e')}"/>`),
+      svg(`<image width="1" height="1" href="data:${long(',')}"/>`),
+      svg(`<image width="1" height="1" href="data:image/png,${long('%41')}"/>`),
+      svg(
+        `<filter id="b">${long('<g/>', 9_000)}</filter>${'<text filter="url(#b)"/>'.repeat(9_000)}`,
+      ),
     ];
     expect(texts.map((text) => said(text))).toHaveLength(texts.length);
   });

@@ -1,8 +1,11 @@
 // The values Lo knows in an SVG file: each read by its own grammar and written anew, so what the
-// window reads is what's read here. One that isn't of its grammar is nothing, as if it weren't there.
+// window reads is what's read here. One that isn't of its grammar is a reason to refuse the file.
 
 /** The largest number in a file: far past any picture, and near enough for a browser to be exact. */
 const MOST = 1_000_000;
+
+/** An SVG Lo doesn't show, and why. */
+export class Refused extends Error {}
 
 /** What reading may take, in all: each number, name and element read or written is a step. */
 export class Steps {
@@ -16,37 +19,34 @@ export class Steps {
     this.#left -= steps;
     if (this.#left < 0) throw new Refused('takes too long to read');
   }
-
-  /** The parts of `text` between what `separator` matches. */
-  split(text: string, separator: string | RegExp): string[] {
-    this.take(text.length / 8);
-    const parts = text.split(separator);
-    this.take(parts.length);
-    return parts;
-  }
 }
 
-/** An SVG Lo doesn't show, and why. */
-export class Refused extends Error {}
-
-/** A value read: as it's written, and what else the writer goes by. */
-export interface Value {
-  readonly text: string;
-  /** What it names in the file: a gradient a shape is filled with, or a mask. */
-  readonly names?: string;
-  /** How many numbers it has, when it's a shape's outline or the places of letters. */
-  readonly numbers?: number;
-  /** No less than its length, when it's a shape's outline, or how long a dash and a gap are. */
-  readonly length?: number;
-  /** How far from its place it reaches at most, or how large it is, when it's in pixels. */
-  readonly far?: number;
-  /** The same as a share of the side of what's shown around it, when it's in `%`. */
-  readonly share?: number;
-  /** How many times larger at most a transform makes anything. */
-  readonly grows?: number;
+/** Where something is: from the least to the most, across and down. */
+export interface Bounds {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
 }
 
-type Read = (written: string, steps: Steps) => Value | undefined;
+/** What a transform does: `x` goes to `a x + c y + e`, and `y` to `b x + d y + f`. */
+export type Matrix = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
+
+export const SAME: Matrix = [1, 0, 0, 1, 0, 0];
+
+/** `inner`, and then `outer`. */
+export function after(outer: Matrix, inner: Matrix): Matrix {
+  const [a, b, c, d, e, f] = outer;
+  const [g, h, i, j, k, l] = inner;
+  return [
+    a * g + c * h,
+    b * g + d * h,
+    a * i + c * j,
+    b * i + d * j,
+    a * k + c * l + e,
+    b * k + d * l + f,
+  ];
+}
 
 const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?/y;
 const GAP = /[\s,]*/y;
@@ -85,7 +85,7 @@ class Scan {
 }
 
 /** Every number in `written`, which is nothing but numbers, `most` of them at most. */
-function numbersIn(written: string, steps: Steps, most = MOST): number[] | undefined {
+export function numbersIn(written: string, steps: Steps, most = MOST): number[] | undefined {
   const scan = new Scan(written);
   const numbers: number[] = [];
   while (!scan.ended) {
@@ -102,170 +102,132 @@ const UNITS: Readonly<Record<string, number | undefined>> = {
   '': 1,
   px: 1,
   pt: 96 / 72,
-  pc: 16,
-  in: 96,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
 };
 
-/**
- * A length in pixels, or in one of `shares`, the units that are of something else, up to so many of
- * it.
- */
-const lengthIn =
-  (shares: Readonly<Record<string, number | undefined>>): Read =>
-  (written) => {
-    const scan = new Scan(written.trim());
-    const number = scan.number();
-    if (number === undefined) return undefined;
-    const unit = scan.text.slice(scan.at).toLowerCase();
-    const most = shares[unit];
-    if (most !== undefined) {
-      if (Math.abs(number) > most) return undefined;
-      return { text: `${number}${unit}`, share: unit === '%' ? Math.abs(number) / 100 : 0 };
-    }
-    const size = UNITS[unit];
-    if (size === undefined) return undefined;
-    return { text: String(number * size), far: Math.abs(number * size) };
-  };
-
-const pixels = lengthIn({});
-/** Where a shape is. */
-const length = lengthIn({ '%': 100 });
-
-/** How large something is: less than nothing, a browser takes as if it weren't said. */
-const size: Read = (written, steps) => {
-  const read = length(written, steps);
-  return read && !read.text.startsWith('-') ? read : undefined;
-};
-
-/** Where a gradient starts or ends, which may be far from what's filled with it. */
-const end = lengthIn({ '%': 1_000 });
-/** Where a letter goes, by the size of its font too: that moves it, and makes nothing larger. */
-const place = lengthIn({ '%': 100, em: 10 });
-
-/** One length for each letter of a text, or for as many as have one. */
-const places: Read = (written, steps) => {
-  const texts: string[] = [];
-  let far = 0;
-  let share = 0;
-  for (const each of steps.split(written.trim(), /[\s,]+/)) {
-    const read = place(each, steps);
-    if (!read) return undefined;
-    texts.push(read.text);
-    far = Math.max(far, read.far ?? 0);
-    share = Math.max(share, read.share ?? 0);
-  }
-  return { text: texts.join(' '), numbers: texts.length, far, share };
-};
-
-/** One of `words`. */
-const word = (words: string): Read => {
-  const known = new Set(words.split(' '));
-  return (written) => (known.has(written.trim()) ? { text: written.trim() } : undefined);
-};
-
-const COLOR = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|[a-z]{3,20})$/i;
-const COLOR_OF = /^((?:rgb|hsl)a?)\(([^()]*)\)$/i;
-const PART = /^[+-]?(?:\d{1,9}|\d{0,9}\.\d{1,20})(?:%|deg)?$/i;
-
-function colorOf(written: string): string | undefined {
-  const trimmed = written.trim();
-  if (COLOR.test(trimmed)) return trimmed;
-  const [, space, parts = ''] = COLOR_OF.exec(trimmed.slice(0, 200)) ?? [];
-  const read = parts.split(/[\s,/]+/).filter((each) => each !== '');
-  const fits = (read.length === 3 || read.length === 4) && read.every((each) => PART.test(each));
-  return space !== undefined && fits ? `${space.toLowerCase()}(${read.join(', ')})` : undefined;
+/** A length: in pixels, or in hundredths of what it's in. */
+export interface Length {
+  readonly text: string;
+  readonly pixels?: number;
+  readonly share?: number;
 }
 
-const color: Read = (written) => {
-  const text = colorOf(written);
-  return text === undefined ? undefined : { text };
-};
-
-/** `url(#name)`, and what may come after it. A name with a space or a quote in it is no name here. */
-const NAMED = /^url\(\s*(?:"#([^\s"'()\\]+)"|'#([^\s"'()\\]+)'|#([^\s"'()\\]+))\s*\)(.*)$/is;
-
-/** What `written` names in the file, and what's written after it. */
-function namedIn(written: string): { names: string; rest: string } | undefined {
-  const [, double, single, bare, rest = ''] = NAMED.exec(written.trim()) ?? [];
-  const names = double ?? single ?? bare;
-  return names === undefined ? undefined : { names, rest };
-}
-
-/** A color, or a gradient or a pattern in the file, with the color to use where there's none. */
-const paint: Read = (written) => {
-  const named = namedIn(written);
-  if (named) return { names: named.names, text: colorOf(named.rest) ?? 'none' };
-  const text = colorOf(written);
-  return text === undefined ? undefined : { text };
-};
-
-/** Something in the file that's drawn for a shape, as a mask is, or none. */
-const reference: Read = (written) => {
-  const named = namedIn(written);
-  if (named) return named.rest === '' ? { names: named.names, text: 'none' } : undefined;
-  return written.trim() === 'none' ? { text: 'none' } : undefined;
-};
-
-/** What `href` leads to in the file. */
-const target: Read = (written) => {
-  const [, name] = /^#(\S+)$/.exec(written.trim()) ?? [];
-  return name === undefined ? undefined : { names: name, text: '' };
-};
-
-/** How much of it shows, from 0 to 1. */
-const opacity: Read = (written) => {
+/** The length `written` is, if it's one Lo reads. */
+export function lengthIn(written: string): Length | undefined {
   const scan = new Scan(written.trim());
   const number = scan.number();
-  const unit = scan.text.slice(scan.at);
-  if (number === undefined || (unit !== '' && unit !== '%')) return undefined;
-  return { text: String(Math.min(1, Math.max(0, unit === '%' ? number / 100 : number))) };
+  if (number === undefined) return undefined;
+  const unit = scan.text.slice(scan.at).toLowerCase();
+  if (unit === '%') return { text: `${number}%`, share: number / 100 };
+  const size = UNITS[unit];
+  return size === undefined ? undefined : { text: String(number * size), pixels: number * size };
+}
+
+/** The colors with names. Not `currentColor`, nor a system's own, which aren't the file's to say. */
+const COLORS: ReadonlySet<string> = new Set(
+  `aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown
+   burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan
+   darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid
+   darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet
+   deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro
+   ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+   lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow
+   lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+   lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+   mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+   mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab
+   orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru
+   pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+   seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan
+   teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen`.split(
+    /\s+/,
+  ),
+);
+
+const HEX = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+/** `rgb(…)`, of whole numbers or shares, and how much of it shows. */
+const RGB =
+  /^rgba?\(\s*(\d{1,3}%?)\s*,\s*(\d{1,3}%?)\s*,\s*(\d{1,3}%?)\s*(?:,\s*(\d?\.?\d{1,9}%?)\s*)?\)$/i;
+/** A color of a wide screen's, as Figma writes each beside its nearest. */
+const WIDE =
+  /^color\(display-p3 (\d?\.?\d{1,9}) (\d?\.?\d{1,9}) (\d?\.?\d{1,9})(?: \/ (\d?\.?\d{1,9}))?\)$/;
+
+/** The color `written` is, if it's one Lo reads. */
+export function colorIn(written: string): string | undefined {
+  const text = written.trim().slice(0, 100);
+  if (HEX.test(text) || COLORS.has(text.toLowerCase())) return text;
+  const rgb = RGB.exec(text)?.slice(1);
+  // Each is a number, or each is a share.
+  if (rgb && new Set(rgb.slice(0, 3).map((part) => part.endsWith('%'))).size === 1) {
+    const [red, green, blue, shows] = rgb;
+    return `rgb(${red} ${green} ${blue}${shows === undefined ? '' : ` / ${shows}`})`;
+  }
+  const [, red, green, blue, shows] = WIDE.exec(text) ?? [];
+  if (red === undefined) return undefined;
+  return `color(display-p3 ${red} ${green} ${blue}${shows === undefined ? '' : ` / ${shows}`})`;
+}
+
+/** What `url(#name)` names, if that's all `written` is. */
+export function namedIn(written: string): string | undefined {
+  const [, double, single, bare] =
+    /^url\((?:"#([\w:.-]+)"|'#([\w:.-]+)'|#([\w:.-]+))\)$/.exec(written.trim()) ?? [];
+  return double ?? single ?? bare;
+}
+
+/** How much shows, from 0 to 1, if `written` says. */
+export function shareIn(written: string): number | undefined {
+  const { pixels, share } = lengthIn(written) ?? {};
+  const isBare = /[\d.]$/.test(written.trim());
+  const read = isBare ? pixels : share;
+  return read === undefined ? undefined : Math.min(1, Math.max(0, read));
+}
+
+/** How many numbers each transform takes, and what it does with them. */
+const TRANSFORMS: Readonly<
+  Record<string, { takes: readonly number[]; does: (of: readonly number[]) => Matrix } | undefined>
+> = {
+  matrix: { takes: [6], does: ([a = 1, b = 0, c = 0, d = 1, e = 0, f = 0]) => [a, b, c, d, e, f] },
+  rotate: {
+    takes: [1, 3],
+    does: ([angle = 0, x = 0, y = 0]) => {
+      const [sin, cos] = [Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)];
+      return [cos, sin, -sin, cos, x - cos * x + sin * y, y - sin * x - cos * y];
+    },
+  },
+  scale: { takes: [1, 2], does: ([across = 1, down = across]) => [across, 0, 0, down, 0, 0] },
+  translate: { takes: [1, 2], does: ([right = 0, down = 0]) => [1, 0, 0, 1, right, down] },
 };
 
-/** How many numbers each transform takes. */
-const TRANSFORMS: Readonly<Record<string, readonly number[] | undefined>> = {
-  matrix: [6],
-  rotate: [1, 3],
-  scale: [1, 2],
-  skewX: [1],
-  skewY: [1],
-  translate: [1, 2],
-};
-
-/** A few transforms, one after another. */
-const transform: Read = (written, steps) => {
+/** The transforms `written` is, one after another, if Lo reads each. */
+export function transformIn(
+  written: string,
+  steps: Steps,
+): { text: string; matrix: Matrix } | undefined {
   const read: string[] = [];
   const scan = new Scan(written);
-  let grows = 1;
+  let matrix = SAME;
   while (!scan.ended) {
     const [name = ''] = /^[a-z]*/i.exec(scan.take(/[a-z]{1,9}\s{0,9}\(/iy) ?? '') ?? [];
     const inside = scan.take(/[^()]{1,400}\)/y);
     const given = numbersIn(inside?.slice(0, -1) ?? '', steps, 6);
-    if (!given || TRANSFORMS[name]?.includes(given.length) !== true || read.length === 16) {
-      return undefined;
-    }
+    const transform = Object.hasOwn(TRANSFORMS, name) ? TRANSFORMS[name] : undefined;
+    if (!given || !transform?.takes.includes(given.length) || read.length === 16) return undefined;
     read.push(`${name}(${given.join(' ')})`);
-    grows *= growthOf(name, given);
+    matrix = after(matrix, transform.does(given));
   }
-  return { text: read.join(''), grows };
-};
+  return { text: read.join(''), matrix };
+}
 
-/** How many times larger transform `name` of `given` makes a line at most, whichever way it lies. */
-function growthOf(name: string, [a = 0, b = 0, c = 0, d = 0]: readonly number[]): number {
-  switch (name) {
-    case 'matrix': {
-      const [across, up] = [a * a + b * b, c * c + d * d];
-      return Math.sqrt((across + up + Math.hypot(across - up, 2 * (a * c + b * d))) / 2);
-    }
-    case 'scale':
-      return Math.max(Math.abs(a), Math.abs(b));
-    case 'skewX':
-    case 'skewY':
-      return 1 + Math.abs(Math.tan((a * Math.PI) / 180));
-    default:
-      return 1;
-  }
+/** The outline of a shape. */
+export interface Outline {
+  readonly text: string;
+  /** How many numbers it has. */
+  readonly numbers: number;
+  /** What it's all in, its curves' own bends too. */
+  readonly bounds: Bounds;
+  /** No less than how long it is all along. */
+  readonly length: number;
+  /** How many pieces it has. */
+  readonly pieces: number;
 }
 
 /** How many numbers each of a path's commands takes. */
@@ -282,16 +244,112 @@ const PATH: Readonly<Record<string, number | undefined>> = {
   Z: 0,
 };
 
-/** A path, up to what can't be read in it, which is as far as a browser draws one. */
-const path: Read = (written, steps) => {
+/** Follows an outline from point to point, with what it bends to on its way. */
+class Pen {
+  #x = 0;
+  #y = 0;
+  /** Where the part it's in started, and what its last piece bent to. */
+  #start: readonly [number, number] = [0, 0];
+  #bend: readonly [number, number] = [0, 0];
+  #last = '';
+  #left = Number.POSITIVE_INFINITY;
+  #top = Number.POSITIVE_INFINITY;
+  #right = Number.NEGATIVE_INFINITY;
+  #bottom = Number.NEGATIVE_INFINITY;
+  length = 0;
+
+  get bounds(): Bounds {
+    return { left: this.#left, top: this.#top, right: this.#right, bottom: this.#bottom };
+  }
+
+  /** Goes on by one piece: `command`, a letter of a path, of `numbers`. */
+  move(command: string, numbers: readonly number[]): void {
+    const general = command.toUpperCase();
+    const [x, y] = command === general ? [0, 0] : [this.#x, this.#y];
+    const at = (from: number): [number, number] => [
+      (numbers[from] ?? 0) + x,
+      (numbers[from + 1] ?? 0) + y,
+    ];
+    /** What the one before bent to, on its other side, where this one goes on as it did. */
+    const smooth = (of: string): [number, number] =>
+      of.includes(this.#last)
+        ? [2 * this.#x - this.#bend[0], 2 * this.#y - this.#bend[1]]
+        : [this.#x, this.#y];
+    switch (general) {
+      case 'M':
+        [this.#x, this.#y] = at(0);
+        this.#start = [this.#x, this.#y];
+        this.#reach([this.#start]);
+        break;
+      case 'L':
+        this.#reach([at(0)]);
+        break;
+      case 'H':
+        this.#reach([[at(0)[0], this.#y]]);
+        break;
+      case 'V':
+        this.#reach([[this.#x, (numbers[0] ?? 0) + y]]);
+        break;
+      case 'C':
+        this.#reach([at(0), at(2), at(4)]);
+        break;
+      case 'S':
+        this.#reach([smooth('CS'), at(0), at(2)]);
+        break;
+      case 'Q':
+        this.#reach([at(0), at(2)]);
+        break;
+      case 'T':
+        this.#reach([smooth('QT'), at(0)]);
+        break;
+      case 'A':
+        this.#arc(Math.abs(numbers[0] ?? 0), Math.abs(numbers[1] ?? 0), at(5));
+        break;
+      default:
+        this.#reach([this.#start]);
+    }
+    this.#last = general;
+  }
+
+  /** Goes through `points`, of which it bends to all but the last. */
+  #reach(points: readonly (readonly [number, number])[]): void {
+    for (const [x, y] of points) {
+      this.length += Math.hypot(x - this.#x, y - this.#y);
+      [this.#x, this.#y] = [x, y];
+      this.#take(x, y);
+    }
+    this.#bend = points.at(-2) ?? [this.#x, this.#y];
+  }
+
+  /** Goes round to `to`, on an ellipse of `across` and `down`, as large as that takes. */
+  #arc(across: number, down: number, to: readonly [number, number]): void {
+    const far = Math.hypot(to[0] - this.#x, to[1] - this.#y);
+    if (across > 0 && down > 0 && far > 0) {
+      const larger = Math.max(1, far / 2 / Math.min(across, down));
+      const wide = 2 * Math.max(across, down) * larger;
+      // All of it's within its own width of where it starts.
+      this.#take(this.#x - wide, this.#y - wide);
+      this.#take(this.#x + wide, this.#y + wide);
+      this.length += Math.PI * wide;
+    }
+    this.#reach([to]);
+  }
+
+  #take(x: number, y: number): void {
+    this.#left = Math.min(this.#left, x);
+    this.#top = Math.min(this.#top, y);
+    this.#right = Math.max(this.#right, x);
+    this.#bottom = Math.max(this.#bottom, y);
+  }
+}
+
+/** The path `written` is, if Lo reads all of it. */
+export function pathIn(written: string, steps: Steps): Outline | undefined {
   const scan = new Scan(written);
+  const pen = new Pen();
   let text = '';
   let count = 0;
-  let long = 0;
-  let widest = 0;
-  /** No nearer to the middle than any point it has named, and than what its last piece bends to. */
-  let far = 0;
-  let bend = 0;
+  let pieces = 0;
   let command = '';
   while (!scan.ended) {
     const next = scan.take(COMMAND);
@@ -302,263 +360,73 @@ const path: Read = (written, steps) => {
     const general = command.toUpperCase();
     const takes = PATH[general];
     // It starts with a move, and only a closed one takes nothing.
-    if (takes === undefined || (text === '' && general !== 'M')) break;
-    if (takes === 0 && next === undefined) break;
+    if (takes === undefined || (text === '' && general !== 'M')) return undefined;
+    if (takes === 0 && next === undefined) return undefined;
     steps.take(takes + 1);
-    const isArc = general === 'A';
     const read: number[] = [];
-    let most = 0;
     while (read.length < takes) {
-      const isFlag = isArc && (read.length === 3 || read.length === 4);
+      const isFlag = general === 'A' && (read.length === 3 || read.length === 4);
       const number = scan.number(isFlag ? FLAG : NUMBER);
-      if (number === undefined) break;
+      if (number === undefined) return undefined;
       read.push(number);
-      most = Math.max(most, Math.abs(number));
     }
-    if (read.length < takes) break;
     text += `${command}${read.join(' ')}`;
     count += takes + 1;
-    far = command === general ? Math.max(far, most) : far + most;
-    bend = bendOf(general, read, far, bend);
-    widest = Math.max(widest, bend);
-    // No piece is longer than the lines between what it bends to, three at most, each across it all.
-    long += 9 * bend;
+    pieces += 1;
+    pen.move(command, read);
   }
-  return { text, numbers: count, length: long, far: widest };
-};
-
-/**
- * How far from the middle a piece of a path, `command` of `numbers`, may bend, when no point it names
- * is further than `far`, and the piece before it bent to `before`.
- */
-function bendOf(command: string, numbers: readonly number[], far: number, before: number): number {
-  switch (command) {
-    case 'A': {
-      const [across = 0, up = 0] = numbers;
-      const [wide, tall] = [Math.abs(across), Math.abs(up)];
-      // One too small to reach its end is made as much larger as that takes.
-      const larger = Math.max(1, far / Math.min(wide, tall));
-      return wide === 0 || tall === 0 ? far : far + 2 * Math.max(wide, tall) * larger;
-    }
-    // These two bend away from what the one before bent to.
-    case 'S':
-      return 3 * far;
-    case 'T':
-      return before + 2 * far;
-    default:
-      return far;
-  }
+  if (text === '') return undefined;
+  return { text, numbers: count, pieces, bounds: pen.bounds, length: pen.length };
 }
 
-/** The points of a line of many parts, up to one without its other half. */
-const points: Read = (written, steps) => {
-  const read = numbersIn(written, steps) ?? [];
-  if (read.length % 2 === 1) read.pop();
-  let far = 0;
-  for (const number of read) far = Math.max(far, Math.abs(number));
-  return { text: read.join(' '), numbers: read.length, length: 2 * far * read.length, far };
-};
-
-/** The lengths of the dashes and gaps a line is drawn with, or none. */
-const dashes: Read = (written, steps) => {
-  if (written.trim() === 'none') return { text: 'none' };
-  const read = numbersIn(written.replaceAll(/px\b/g, ' '), steps, 16);
-  if (!read || read.length === 0 || read.some((number) => number < 0)) return undefined;
-  const sum = read.reduce((all, number) => all + number, 0);
-  return { text: read.join(' '), length: (2 * sum) / read.length };
-};
-
-/** How far a blur spreads, one way or each. */
-const deviation: Read = (written, steps) => {
-  const read = numbersIn(written, steps, 2) ?? [];
-  return read.length > 0 && read.every((number) => number >= 0)
-    ? { text: read.join(' '), far: Math.max(...read) }
-    : undefined;
-};
-
-/** How far a corner may reach, in widths of its line. */
-const miter: Read = (written, steps) => {
-  const [number = Number.NaN] = numbersIn(written, steps, 1) ?? [];
-  return number >= 1 && number <= 100 ? { text: String(number) } : undefined;
-};
+/** The points of a shape of straight sides, if `written` is that. */
+export function pointsIn(written: string, steps: Steps): Outline | undefined {
+  const read = numbersIn(written, steps);
+  if (!read || read.length === 0 || read.length % 2 === 1) return undefined;
+  const pen = new Pen();
+  for (let at = 0; at < read.length; at += 2)
+    pen.move(at === 0 ? 'M' : 'L', read.slice(at, at + 2));
+  pen.move('Z', []);
+  const pieces = read.length / 2 + 1;
+  return {
+    text: read.join(' '),
+    numbers: read.length,
+    pieces,
+    bounds: pen.bounds,
+    length: pen.length,
+  };
+}
 
 /** The names that stand for a font, and aren't one's own. */
 const FAMILIES: ReadonlySet<string> = new Set([
   '-apple-system',
   'BlinkMacSystemFont',
   'cursive',
+  'emoji',
+  'fangsong',
   'fantasy',
+  'math',
   'monospace',
   'sans-serif',
   'serif',
   'system-ui',
+  'ui-monospace',
+  'ui-rounded',
+  'ui-sans-serif',
+  'ui-serif',
 ]);
 
-/** The fonts to write in, by name. */
-const families: Read = (written) => {
-  const read = written
-    .slice(0, 1_000)
-    .split(',')
-    .map((each) => each.trim().replaceAll(/^["']|["']$/g, ''))
-    .filter((each) => /^[\w .-]{1,60}$/.test(each))
-    .slice(0, 12);
-  if (read.length === 0) return undefined;
-  return { text: read.map((each) => (FAMILIES.has(each) ? each : `'${each}'`)).join(', ') };
-};
+/** What stands for another value altogether, wherever one goes. */
+const GLOBAL = /^(?:default|inherit|initial|revert|revert-layer|unset)$/i;
 
-const weight: Read = (written) =>
-  /^(?:normal|bold|[1-9]\d\d)$/.test(written.trim()) ? { text: written.trim() } : undefined;
-
-/** What the space around a picture goes to, where it's of another shape than its place. */
-const ratio: Read = (written) => {
-  const [, how] =
-    /^\s*(none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)\s*$/.exec(written) ?? [];
-  return how === undefined ? undefined : { text: how };
-};
-
-const units = word('userSpaceOnUse objectBoundingBox');
-
-/**
- * What Lo knows of an element's look, which it may say as an attribute or in a style, and which goes
- * on to all that's in it but for {@link OWN}.
- */
-const LOOKS: Readonly<Record<string, Read>> = {
-  background: color,
-  color,
-  fill: paint,
-  'fill-opacity': opacity,
-  'fill-rule': word('nonzero evenodd'),
-  'clip-rule': word('nonzero evenodd'),
-  stroke: paint,
-  'stroke-dasharray': dashes,
-  'stroke-dashoffset': pixels,
-  'stroke-linecap': word('butt round square'),
-  'stroke-linejoin': word('miter round bevel'),
-  'stroke-miterlimit': miter,
-  'stroke-opacity': opacity,
-  'stroke-width': pixels,
-  'color-interpolation-filters': word('auto sRGB linearRGB'),
-  'dominant-baseline': word('auto middle central hanging alphabetic mathematical text-top'),
-  'font-family': families,
-  'font-size': pixels,
-  'font-style': word('normal italic oblique'),
-  'font-weight': weight,
-  'letter-spacing': pixels,
-  'paint-order': word('normal fill stroke markers'),
-  'shape-rendering': word('auto optimizeSpeed crispEdges geometricPrecision'),
-  'text-anchor': word('start middle end'),
-  'text-rendering': word('auto optimizeSpeed optimizeLegibility geometricPrecision'),
-  visibility: word('visible hidden collapse'),
-  'word-spacing': pixels,
-  'clip-path': reference,
-  display: word('none inline block'),
-  filter: reference,
-  mask: reference,
-  'mask-type': word('alpha luminance'),
-  opacity,
-  overflow: word('visible hidden auto scroll'),
-  'stop-color': color,
-  'stop-opacity': opacity,
-};
-
-/** What's an element's alone, whatever it holds. */
-const OWN: ReadonlySet<string> = new Set([
-  'background',
-  'clip-path',
-  'display',
-  'filter',
-  'mask',
-  'mask-type',
-  'opacity',
-  'overflow',
-  'stop-color',
-  'stop-opacity',
-]);
-
-/** Whether an element hands `look` on to what's in it. */
-export const isHanded = (name: string): boolean => name in LOOKS && !OWN.has(name);
-
-const PLACE = { x: length, y: length };
-const SIZE = { width: size, height: size };
-const TRANSFORM = { transform };
-const GRADIENT = {
-  gradientTransform: transform,
-  gradientUnits: units,
-  href: target,
-  spreadMethod: word('pad reflect repeat'),
-};
-/** The part of what it draws that an element shows, which isn't nothing. */
-const view: Read = (written, steps) => {
-  const read = numbersIn(written, steps, 4);
-  const [, , width = 0, height = 0] = read ?? [];
-  return read && width > 0 && height > 0 ? { text: read.join(' ') } : undefined;
-};
-
-const FRAME = { preserveAspectRatio: ratio, viewBox: view };
-const LETTERS = {
-  dx: places,
-  dy: places,
-  lengthAdjust: word('spacing spacingAndGlyphs'),
-  textLength: pixels,
-  x: places,
-  y: places,
-  'xml:space': word('default preserve'),
-};
-
-/** The elements Lo draws, and what it knows of each but its look. */
-const ELEMENTS: Readonly<Record<string, Readonly<Record<string, Read>> | undefined>> = {
-  a: TRANSFORM,
-  circle: { ...TRANSFORM, cx: length, cy: length, r: size },
-  clipPath: { ...TRANSFORM, clipPathUnits: units },
-  ellipse: { ...TRANSFORM, cx: length, cy: length, rx: size, ry: size },
-  feGaussianBlur: { stdDeviation: deviation },
-  filter: {},
-  g: TRANSFORM,
-  image: { ...TRANSFORM, ...PLACE, ...SIZE, preserveAspectRatio: ratio },
-  line: { ...TRANSFORM, x1: length, x2: length, y1: length, y2: length },
-  linearGradient: { ...GRADIENT, x1: end, x2: end, y1: end, y2: end },
-  mask: { ...PLACE, ...SIZE, maskContentUnits: units, maskUnits: units },
-  path: { ...TRANSFORM, d: path },
-  pattern: {
-    ...PLACE,
-    ...SIZE,
-    ...FRAME,
-    patternContentUnits: units,
-    patternTransform: transform,
-    patternUnits: units,
-  },
-  polygon: { ...TRANSFORM, points },
-  polyline: { ...TRANSFORM, points },
-  radialGradient: {
-    ...GRADIENT,
-    cx: end,
-    cy: end,
-    fr: end,
-    fx: end,
-    fy: end,
-    r: end,
-  },
-  rect: { ...TRANSFORM, ...PLACE, ...SIZE, rx: size, ry: size },
-  stop: { offset: length },
-  svg: { ...PLACE, ...SIZE, ...FRAME },
-  text: { ...TRANSFORM, ...LETTERS },
-  tspan: LETTERS,
-  use: { ...TRANSFORM, ...PLACE, href: target },
-};
-
-/** What `written`, look `name`, says, if it's one Lo knows and is well written. */
-export function look(name: string, written: string, steps: Steps): Value | undefined {
-  return Object.hasOwn(LOOKS, name) ? LOOKS[name]?.(written, steps) : undefined;
-}
-
-/** What `written`, an attribute called `name` of an `element`, says, if Lo knows it. */
-export function attribute(
-  element: string,
-  name: string,
-  written: string,
-  steps: Steps,
-): Value | undefined {
-  const known = ELEMENTS[element];
-  if (known && Object.hasOwn(known, name)) return known[name]?.(written, steps);
-  return look(name, written, steps);
+/** The fonts to write in that `written` names, if Lo reads each. */
+export function familiesIn(written: string): string[] | undefined {
+  const read = written.split(',', 20).map((each) => {
+    const [, double, single, bare] =
+      /^\s*(?:"([^"]*)"|'([^']*)'|([\w-]+(?: +[\w-]+)*))\s*$/.exec(each.slice(0, 100)) ?? [];
+    const name = double ?? single ?? bare;
+    if (name === undefined || !/^[\w .-]{1,60}$/.test(name) || GLOBAL.test(name)) return undefined;
+    return bare !== undefined && FAMILIES.has(bare) ? bare : `'${name}'`;
+  });
+  return read.length < 20 && read.every((each) => each !== undefined) ? read : undefined;
 }
