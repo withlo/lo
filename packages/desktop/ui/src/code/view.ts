@@ -49,11 +49,11 @@ import {
   type Target,
 } from '../commands/index.ts';
 import { cutShort } from '../cut.ts';
-import { dragEdge, limitOf, resizing } from '../drag.ts';
+import { dragEdge, limitOf, onceLetGo, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
 import type { Missed, Sought } from '../find.ts';
-import { fitSides, shareOf, SIDE_MIN } from '../fit.ts';
+import { fitSides, shareOf, sideRoom, type SideRoom } from '../fit.ts';
 import { openingFrom } from '../opener.ts';
 import { inSight, uncovered, type Down } from '../sight.ts';
 import {
@@ -399,6 +399,12 @@ interface EndDrag extends Pick {
 /** How long a line put back at the top stays there once it's settled, in milliseconds. */
 const HOLD_AFTER = 2_000;
 
+/** How long the window keeps its width before it's no longer being resized, in milliseconds. */
+const WINDOW_STILL = 150;
+
+/** The room a box can have for two sides, the least first. */
+const ROOMS: readonly SideRoom[] = ['none', 'tight', 'full'];
+
 /** How far the card `]t` landed on keeps clear of its pane's foot, in pixels (`lo-sp-8`). */
 const CARD_CLEAR = 8;
 
@@ -488,8 +494,9 @@ interface Reading {
 }
 
 /**
- * Inline, what was at the top of the screen as the view last settled, how wide the editor's text
- * was then, the scroll then, and how much of all it had scrolled the view had made itself.
+ * Inline, the line the reader was at as the view last settled, or what was at the top of the screen
+ * where that wasn't on it, how wide the editor's text was then, the scroll then, and how much of all
+ * it had scrolled the view had made itself.
  */
 interface InlineTop {
   at: Viewport;
@@ -701,13 +708,17 @@ class View implements DiffView {
   /** The sizes of the threads each side's editor draws. */
   readonly #sizes: Record<Side, ThreadSizes>;
   #pane: DiffLayout = 'split';
-  /** The layout asked for, which is drawn while the box is wide enough for it. */
+  /** The layout asked for where the box has room for two sides, and where they're tight. */
   #chosen: DiffLayout = 'split';
-  /**
-   * Whether the box is too narrow to draw side by side, under twice the narrowest a side is drawn,
-   * as last measured: a side-by-side diff draws inline meanwhile.
-   */
-  #narrow = false;
+  #tight: DiffLayout = 'split';
+  /** The box's room for two sides, as last measured: with none, the diff is inline. */
+  #room: SideRoom = 'full';
+  /** The window's width as the box was last measured. */
+  #window = window.innerWidth;
+  /** The wait for the window to keep its width, while it's changing it. */
+  #windowWait: ReturnType<typeof setTimeout> | undefined;
+  /** Stops waiting for the edge being dragged to be let go, while more room waits for that. */
+  #edgeWait: (() => void) | undefined;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -773,7 +784,7 @@ class View implements DiffView {
   readonly #headerCursor: HeaderCursor = { file: undefined, ringed: false };
   /** Whether what the reader last did in the code, since focus came to it, was a key. */
   #byKey = false;
-  /** The header of the file at the top of the scroll, pinned under the diff bar. */
+  /** The header of the file at the top of the scroll, pinned over it. */
   readonly #pin = new Pin();
   /** The row under the pointer that reads as one across both sides, by its key. */
   #hovered: string | undefined;
@@ -917,7 +928,17 @@ class View implements DiffView {
       old: new ThreadSizes(this.views.old.contentDOM),
       new: new ThreadSizes(this.views.new.contentDOM),
     };
-    this.#aligner = new Aligner(this.views, this.#layout, (file) => this.#rows[file]!, this.dom);
+    this.#aligner = new Aligner(
+      this.views,
+      this.#layout,
+      (file) => this.#rows[file]!,
+      this.dom,
+      () => {
+        const read = this.#reading(null);
+        return read && read.pane !== 'inline' ? { side: read.pane, pos: read.pos } : undefined;
+      },
+      () => this.#ownScroll,
+    );
     // What the wheel asks the scroll to do, for `movement()`.
     this.dom.addEventListener(
       'wheel',
@@ -942,7 +963,7 @@ class View implements DiffView {
     this.#placed = this.#contentTop();
     this.#scrolled = this.dom.scrollTop;
     this.#boxHeight = this.dom.clientHeight;
-    if (!init.hidden) this.seen();
+    if (!init.hidden) this.#holdFirst();
     this.dom.addEventListener('scroll', this.#placeChosen, scrolls);
     this.dom.addEventListener('scroll', this.#trimRoom, scrolls);
     for (const type of INPUT) {
@@ -1036,7 +1057,8 @@ class View implements DiffView {
     // Drawn inline from the start, as asked or with too little room, it takes no focus: only a
     // reader's change of layout does.
     this.#chosen = init.layout;
-    this.#narrow = this.#tooNarrow() ?? false;
+    this.#tight = init.tight ?? init.layout;
+    this.#takeRoom(true);
     if (this.#fitted() === 'inline') this.#toggleLayout(false);
     this.#watchFile();
 
@@ -1084,9 +1106,9 @@ class View implements DiffView {
   /** The scroll when the line held last settled, to tell a scroll since that the view didn't make. */
   #heldScroll = 0;
   /**
-   * Inline, what the view puts back at the top of the screen once the editor's text changes width
-   * and its lines wrap anew, as the spacer pass does side by side: a jump's line, or else the first
-   * line that starts on screen, as the view last settled.
+   * Inline, what the view puts back where it was once the editor's text changes width and its lines
+   * wrap anew, as the spacer pass does side by side: a jump's line, or else the line the reader was
+   * at, or else the first line that starts on screen, as the view last settled.
    */
   #inlineTop: InlineTop | undefined;
   /**
@@ -1094,9 +1116,9 @@ class View implements DiffView {
    * what's on screen in place: the rest of what the scroll moved is the reader's, or a script's.
    */
   #ownScroll = 0;
-  /** The scroll as the inline editor started taking what it measured, until it's done. */
+  /** The scroll as an editor started taking what it measured, until it's done. */
   #editorScroll: number | undefined;
-  /** The scroll as the inline editor started to bring a range on screen, until it's done. */
+  /** The scroll as an editor started to bring a range on screen, until it's done. */
   #intoViewFrom: number | undefined;
   /** Whether `#noteInlineTop` is to run once the editor's update is done. */
   #noting = false;
@@ -1160,6 +1182,13 @@ class View implements DiffView {
   #seenFrame = 0;
 
   seen(): void {
+    // The window changed width while it was out of sight, not under the reader's hand.
+    if (window.innerWidth !== this.#window) this.#fitLayout(true, () => this.#refitLayout());
+    this.#holdFirst();
+  }
+
+  /** Its place on the page is where it is in the next frame, the first it's seen in. */
+  #holdFirst(): void {
     if (this.#seen !== 'no') return;
     this.#seen = 'next';
     // Where the content is in that frame is its place, taken before the frame's resizes are told,
@@ -1226,7 +1255,7 @@ class View implements DiffView {
    * out of the box's top, as the first file's header at the top would go: the scroll stays.
    */
   readonly #keepPlace = (): void => {
-    this.#fitLayout();
+    this.#fitLayout(false, () => this.#refitLayout());
     this.#reach();
     this.#drawSeam();
     // A scroll whose event hasn't come yet is the reader's, or the view's, not the box's.
@@ -1275,13 +1304,13 @@ class View implements DiffView {
   }
 
   /**
-   * Scrolls the box by `by` pixels to show what opened under a line, as a thread's popover: a line
-   * the view holds where a jump put it goes along.
+   * Scrolls the box by `by` pixels to show what opened under a line, as a thread's popover: what's
+   * on screen moves with it, and a line the view holds where a jump put it goes along.
    */
   #scrollOn(by: number): void {
     const held = this.#heldTop();
     const jumped = this.#jumped !== undefined;
-    this.#scrollBy(by);
+    this.dom.scrollTop += by;
     if (held) this.#hold({ at: held.at, offset: held.offset + by }, jumped);
   }
 
@@ -1431,41 +1460,82 @@ class View implements DiffView {
     this.#watchFile();
   }
 
-  setLayout(layout: DiffLayout, options: { readonly focus?: boolean } = {}): void {
+  setLayout(
+    layout: DiffLayout,
+    options: { readonly focus?: boolean; readonly tight?: DiffLayout | undefined } = {},
+  ): void {
+    const tight = options.tight ?? layout;
+    // Measured again only for something else to draw: it's asked for as it's first drawn, too.
+    if (layout === this.#chosen && tight === this.#tight) return;
     this.#chosen = layout;
-    if (this.#fitted() !== this.#pane) this.#toggleLayout(options.focus ?? true);
+    this.#tight = tight;
+    this.#fitLayout(true, () => this.#toggleLayout(options.focus ?? true));
   }
 
-  get narrow(): boolean {
-    return this.#narrow;
+  get room(): SideRoom {
+    return this.#room;
   }
 
-  /** The layout to draw: the one asked for, or inline while the box is too narrow for two sides. */
+  /** The layout to draw: the one asked for in the room the box has, inline with room for none. */
   #fitted(): DiffLayout {
-    return this.#narrow ? 'inline' : this.#chosen;
+    if (this.#room === 'none') return 'inline';
+    return this.#room === 'tight' ? this.#tight : this.#chosen;
   }
 
   /**
-   * Whether the box is too narrow to draw side by side: under twice the narrowest a side is drawn.
-   * Its whole width counts, a scrollbar's too, so one coming or going as the layout changes can't
-   * change it back. Nothing while it's out of sight.
+   * The box's room for two sides. Its whole width counts, a scrollbar's too, so one coming or going
+   * as the layout changes can't change it back. Nothing while it's out of sight.
    */
-  #tooNarrow(): boolean | undefined {
+  #roomNow(): SideRoom | undefined {
     const width = this.dom.offsetWidth;
-    return width > 0 ? width < 2 * SIDE_MIN : undefined;
+    return width > 0 ? sideRoom(width) : undefined;
   }
 
   /**
-   * As the box changes width: a diff asked for side by side draws inline while the box is too
-   * narrow for two sides, and side by side again once it's wide enough, which `narrowed` tells the
-   * caller. The layout asked for stays as it was.
+   * Measures the box's room. Less counts at once. More, while an edge is dragged or the window is
+   * changing width, waits until that's let go, or the window has kept its width for a while: dragged
+   * back and forth over a width the layout changes at, it would change each time. `anew`, nothing
+   * waits.
    */
-  #fitLayout(): void {
-    const narrow = this.#tooNarrow();
-    if (narrow === undefined || narrow === this.#narrow) return;
-    this.#narrow = narrow;
-    if (this.#fitted() !== this.#pane) this.#refitLayout();
-    this.#on.narrowed?.(narrow);
+  #takeRoom(anew: boolean): void {
+    const room = this.#roomNow();
+    if (room === undefined) return;
+    const resized = window.innerWidth !== this.#window;
+    this.#window = window.innerWidth;
+    if (anew || resized) {
+      clearTimeout(this.#windowWait);
+      this.#windowWait = undefined;
+    }
+    if (resized && !anew) {
+      this.#windowWait = setTimeout(() => {
+        this.#windowWait = undefined;
+        this.#keepPlace();
+      }, WINDOW_STILL);
+    }
+    if (!anew && ROOMS.indexOf(room) > ROOMS.indexOf(this.#room)) {
+      if (this.#windowWait !== undefined) return;
+      if (resizing(this.dom.ownerDocument)) {
+        this.#edgeWait ??= onceLetGo(() => {
+          this.#edgeWait = undefined;
+          this.#keepPlace();
+        });
+        return;
+      }
+    }
+    this.#room = room;
+  }
+
+  /**
+   * As the box changes width, or the reader another layout: `draw` draws the one asked for in the
+   * room the box has (`#takeRoom`), if that's another, which `roomed` tells the caller. What was
+   * asked for in the others stays.
+   */
+  #fitLayout(anew: boolean, draw: () => void): void {
+    const was = this.#room;
+    this.#takeRoom(anew);
+    const fits = this.#fitted() === this.#pane;
+    if (!fits) draw();
+    if (!fits || this.#room !== was) this.#on.roomed?.(this.#room);
   }
 
   setSides(given: number | undefined): void {
@@ -2723,6 +2793,15 @@ class View implements DiffView {
     if (rewrapped) this.#inlineTop = this.#noted(rewrapped);
   }
 
+  /** Where the line the reader is at is, as `viewport()` says, while it starts on screen. */
+  #readerNow(): Viewport | undefined {
+    const reading = this.#reading(null);
+    if (!reading) return undefined;
+    const line = this.#viewOf(reading.pane).state.doc.lineAt(reading.pos).number;
+    const found = this.#viewportAt(this.#placeAt(reading.pane, line));
+    return found && found.offset <= 0 && -found.offset < this.dom.clientHeight ? found : undefined;
+  }
+
   /** Where `place` is on screen, as `viewport()` says where what's at the top is, if it's drawn. */
   #viewportAt(place: At): Viewport | undefined {
     const at = this.#spot(place);
@@ -2732,7 +2811,7 @@ class View implements DiffView {
       : { at, offset: this.dom.getBoundingClientRect().top - top };
   }
 
-  /** `at`, at the top of the screen now, as `#inlineTop` notes it. */
+  /** `at`, where it is now, as `#inlineTop` notes it. */
   #noted(at: Viewport): InlineTop | undefined {
     const width = this.#inlineWidth();
     if (width === undefined) return undefined;
@@ -2791,7 +2870,7 @@ class View implements DiffView {
   }
 
   /**
-   * Inline, the editor is about to bring a range on screen as it measures, as a cursor a key or
+   * An editor is about to bring a range on screen as it measures, as a cursor a key or
    * `reveal` moved: that scroll is the reader's, or Lo's, not one that keeps what's on screen in
    * place. What the editor scrolled before it counts as the view's own; what it scrolls from here
    * doesn't, until it measures again.
@@ -2816,7 +2895,7 @@ class View implements DiffView {
     if (!this.#jumped) this.#holding = undefined;
   }
 
-  /** Counts what the inline editor scrolled as it measured, since it started, as the view's own. */
+  /** Counts what an editor scrolled as it measured, since it started, as the view's own. */
   #tookEditorScroll(): void {
     const scroll = this.#editorScroll;
     this.#editorScroll = undefined;
@@ -2834,11 +2913,11 @@ class View implements DiffView {
   }
 
   /**
-   * What's at the top of the screen inline, to put back as the text changes width: a jump's line;
-   * or else the first line that starts on screen, as the spacer pass keeps side by side, so a line
-   * that runs on above the screen, which wraps onto more or fewer rows, moves nothing below it.
-   * While the view holds a line, that's the first on screen once the line held is back where it
-   * belongs.
+   * What to put back inline as the text changes width: a jump's line; or else the line the reader is
+   * at, while it's on screen; or else the first line that starts there, as the spacer pass keeps
+   * side by side, so a line that runs on above the screen, which wraps onto more or fewer rows,
+   * moves nothing below it. While the view holds a line, it's where that is once the line held is
+   * back where it belongs.
    */
   #inlineTopNow(): Viewport | undefined {
     const screen = this.dom.getBoundingClientRect();
@@ -2853,6 +2932,8 @@ class View implements DiffView {
     const drawn = holding ? this.#spotTop(held.at) : undefined;
     // How far everything is to move for the line held to be back: the screen as it shows then.
     const shift = held && drawn !== undefined ? drawn - this.#heldAt(held.at) : 0;
+    const reader = this.#readerNow();
+    if (reader) return { at: reader.at, offset: reader.offset + shift };
     const shown = new DOMRect(screen.x, screen.y + shift, screen.width, screen.height);
     const found = lineOnScreen(view, shown);
     if (!found) return undefined;
@@ -3985,23 +4066,41 @@ class View implements DiffView {
     return true;
   }
 
-  jump(to: JumpTo, count: number): void {
+  jump(to: JumpTo, count: number, file?: string): void {
     if (count === 0) return;
     const pane = this.#activePane();
     const view = this.#viewOf(pane);
     const cursor = (): number => view.state.doc.lineAt(view.state.selection.main.head).number;
-    const line = this.#jump(pane, to, count > 0, cursor(), Math.abs(count));
+    const from = this.#jumpsFrom(pane, cursor(), file, count > 0);
+    const line = this.#jump(pane, to, count > 0, from, Math.abs(count));
     if (line === undefined) return;
     this.#measured();
+    const aimed = this.#aimed;
     // It waits at the header it came to before.
-    if (this.#aimed) view.focus();
+    if (aimed && line === cursor()) view.focus();
     else {
       const short = this.#short;
       // Read again: a file that opened on the way can have moved it.
       this.#moveTo(pane, line, cursor());
       this.#short = short;
+      this.#aimed = aimed;
     }
     this.#bring(pane, line, landing(to));
+  }
+
+  /**
+   * The document line of `pane` a jump `forward` or back from the header of the file the caller calls
+   * `id` goes on from: `cursor`, the cursor's, in that file or with no `id`, and past that file, as
+   * the presses before took it, while it's on screen.
+   */
+  #jumpsFrom(pane: Pane, cursor: number, id: string | undefined, forward: boolean): number {
+    const file = id === undefined ? undefined : this.#index.get(id);
+    const at = this.#fileAt(pane, cursor);
+    if (file === undefined || file === at) return cursor;
+    const past = at > file === forward;
+    if (past && (this.#bringing || this.#cursorFile() !== undefined)) return cursor;
+    const top = this.#fileDown(0) === file ? this.#atOf(this.#topSpot())?.place : undefined;
+    return this.#docLine(pane, top ?? this.#headerOf(file));
   }
 
   otherSide(): void {
@@ -4196,6 +4295,8 @@ class View implements DiffView {
     // A hold's check still to come finds it over.
     this.#holding = undefined;
     cancelAnimationFrame(this.#seenFrame);
+    clearTimeout(this.#windowWait);
+    this.#edgeWait?.();
     this.#boxWatch.disconnect();
     this.#gone.abort();
     for (const type of INPUT) {
@@ -5937,6 +6038,27 @@ class View implements DiffView {
     };
     return [
       codeEditor(this.#nonce, moved),
+      // The scroll as the editor starts to take what it measured, which it then scrolls to keep
+      // what's at the top of its screen where it was, as the lines above change height: it counts
+      // as the view's own.
+      ViewPlugin.define(() => ({
+        update: (update) => {
+          if (update.transactions.length !== 0) return;
+          this.#broughtIntoView();
+          this.#editorScroll ??= this.dom.scrollTop;
+        },
+      })),
+      // As the editor brings the cursor, or what else it was asked for, on screen.
+      Prec.high(
+        EditorView.scrollHandler.of(() => {
+          this.#intoView();
+          return false;
+        }),
+      ),
+      EditorView.updateListener.of(() => {
+        this.#broughtIntoView();
+        this.#tookEditorScroll();
+      }),
       // A click in the code.
       EditorView.updateListener.of((update) => {
         if (update.transactions.some((each) => each.isUserEvent('select.pointer'))) {
@@ -6075,28 +6197,9 @@ class View implements DiffView {
             },
             tokens: (file, side) => this.#tokens[file]?.[side],
           }),
-          // The scroll as the editor starts to take what it measured, which it then scrolls to
-          // keep what's at the top of its screen where it was, as the lines above change height.
-          ViewPlugin.define(() => ({
-            update: (update) => {
-              if (update.transactions.length !== 0) return;
-              this.#broughtIntoView();
-              this.#editorScroll ??= this.dom.scrollTop;
-            },
-          })),
-          // As the editor brings the cursor, or what else it was asked for, on screen.
-          Prec.high(
-            EditorView.scrollHandler.of(() => {
-              this.#intoView();
-              return false;
-            }),
-          ),
           // What it drew moved or changed size, as it measured: what's at the top is noted again,
-          // or put back once the text has changed width. The editor's scroll as it measured keeps
-          // what's on screen in place, as the view's own does.
+          // or put back once the text has changed width.
           EditorView.updateListener.of((update) => {
-            this.#broughtIntoView();
-            this.#tookEditorScroll();
             if (update.heightChanged || update.viewportChanged || update.geometryChanged) {
               this.#noteAfterUpdate();
             }
@@ -6113,6 +6216,7 @@ class View implements DiffView {
       effects: [
         setFile.of({ file: -1, from: 0, to: 0, decorations: ranges }),
         ...this.#lanesOf('inline', marked, view.state.doc),
+        setLit.of(this.#litRowsIn('inline', this.#lit)),
       ],
     });
     return this.#inline;
@@ -6195,17 +6299,17 @@ class View implements DiffView {
 
   /**
    * Draws the layout the box now fits, as it changes width, keeping what the reader reads where it
-   * is: the line at the top of the screen as they saw it, or the line the view holds there, stays,
-   * and is held as the new layout settles, the rows level side by side; a jump's line stays a
-   * jump's. The cursor keeps its line and column, off screen or on, and focus stays where it was:
-   * in the code, it's in the code drawn now. Lines, threads and hints waiting to change on screen
-   * change with it, and the threads' popover closes, as with any change of layout.
+   * is: the line they're at while it's on screen, or else the line at the top as they saw it, or the
+   * line the view holds, stays, and is held as the new layout settles, the rows level side by side;
+   * a jump's line stays a jump's. The cursor keeps its line and column, off screen or on, and focus
+   * stays where it was: in the code, it's in the code drawn now. Lines, threads and hints waiting to
+   * change on screen change with it. What's pinned beside lines stays, by its lines.
    */
   #refitLayout(): void {
-    // What the reader saw at the top, before the new width wrapped the lines anew.
-    const top = this.#seenTop() ?? this.viewport();
+    // Where the reader saw it, before the new width wrapped the lines anew.
+    const top = this.#seenAt() ?? this.viewport();
     const jumped = this.#jumped !== undefined && this.#samePlace(this.#jumped.at, top.at);
-    this.#beside.close();
+    this.#beside.relaying();
     this.#letThreadsGo('all', false);
     this.#letHintsGo();
     this.#inlineTop = undefined;
@@ -6227,6 +6331,7 @@ class View implements DiffView {
     this.#lastPane = shown;
     this.#hold(top, jumped);
     this.#putBack(top);
+    this.#beside.place();
   }
 
   /**
@@ -6240,12 +6345,12 @@ class View implements DiffView {
   }
 
   /**
-   * What the reader saw at the top of the screen, though the lines may have wrapped anew at the
-   * box's new width since: a jump's line, where the jump put it; a line the view holds there; or
-   * the line the layout shown noted, if they've wrapped anew: side by side, the first line the
-   * spacer pass last left on screen, and inline, the one `#rewrappedTop` puts back.
+   * Where the reader saw what a change of layout keeps in place, though the lines may have wrapped
+   * anew at the box's new width since: a jump's line, where the jump put it; a line the view holds;
+   * or, if they've wrapped anew, the line they were at as the layout shown last noted it on screen,
+   * or else the first there; or the line they're at, if it's on screen.
    */
-  #seenTop(): Viewport | undefined {
+  #seenAt(): Viewport | undefined {
     const jumped = this.#jumped;
     if (jumped && this.#atOf(jumped.at)) {
       return {
@@ -6255,9 +6360,9 @@ class View implements DiffView {
     }
     const held = this.#heldTop();
     if (held) return held;
-    if (this.#pane === 'inline') return this.#rewrappedTop();
-    const kept = this.#aligner.seenTop();
-    if (!kept) return undefined;
+    if (this.#pane === 'inline') return this.#rewrappedTop() ?? this.#readerNow();
+    const kept = this.#aligner.seenAt();
+    if (!kept) return this.#readerNow();
     // Noted before any change to the file since, so no further than its end.
     const { doc } = this.#viewOf(kept.side).state;
     const line = doc.lineAt(Math.min(kept.pos, doc.length)).number;

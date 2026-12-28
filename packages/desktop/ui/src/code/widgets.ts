@@ -12,6 +12,7 @@ import { resizing } from '../drag.ts';
 import { EDIT_SLOT, NOTE_TEXT } from '../edits.ts';
 import { giveUp } from '../giveUp.ts';
 import { glyphNodes, iconElement } from '../iconElement.ts';
+import type { IconName } from '../icons.ts';
 import { type FileHeader, viewControls } from './api.ts';
 import { type Bubble, bubbleElement, type LaneTone, sameBubble } from './bubbles.ts';
 import type { NoteCard } from './notecards.ts';
@@ -146,7 +147,8 @@ function headerStart(info: HeaderInfo): HTMLElement[] {
 
 /**
  * A header's end, in this order: its tags, "Changed since viewed", its threads, the tree's letter
- * for its change, its viewed ball and the `⋯` that opens its menu. It never wraps. Its tags and
+ * for its change, its viewed ball, the arrows to the previous change and the next, and the `⋯` that
+ * opens its menu. It never wraps. Its tags and
  * "Changed since viewed" are part of the header's note, which it gives up first; the rest is never
  * cut.
  */
@@ -176,6 +178,12 @@ function headerEnd(info: HeaderInfo): HTMLElement {
     end.append(mark);
   }
   if (ball) end.append(ball.ball);
+  const jumps = element('span', 'lo-diffhead__jumps');
+  jumps.append(
+    jumpButton(viewControls.previousChange, 'arrow-up', 'Previous change'),
+    jumpButton(viewControls.nextChange, 'arrow-down', 'Next change'),
+  );
+  end.append(jumps);
   const more = element('button', 'lo-diffhead__more');
   more.type = 'button';
   more.tabIndex = -1;
@@ -186,6 +194,19 @@ function headerEnd(info: HeaderInfo): HTMLElement {
   more.append(iconElement('ellipsis', 16));
   end.append(more);
   return end;
+}
+
+/** A header's arrow that runs `command`, a change jump, as its key does. */
+function jumpButton(command: string, icon: IconName, label: string): HTMLElement {
+  const jump = element('button', 'lo-diffhead__jump');
+  jump.type = 'button';
+  jump.tabIndex = -1;
+  jump.dataset.command = command;
+  jump.setAttribute('aria-label', label);
+  jump.append(iconElement(icon, 16));
+  // A press leaves the cursor where it is, which the jump goes on from.
+  jump.addEventListener('mousedown', (event) => event.preventDefault());
+  return jump;
 }
 
 /**

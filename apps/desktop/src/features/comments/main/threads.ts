@@ -236,8 +236,8 @@ export class ThreadReads {
 
   /**
    * Follows view `id` as it is now: a new pull request or account starts it afresh, keeping the
-   * threads of one switched to another account, and once it's on screen with the head GitHub gave,
-   * its reads are asked for. A closed view is let go.
+   * threads of one switched to another account, and once it's on screen, its reads are asked for. A
+   * closed view is let go.
    */
   follow(id: string): void {
     if (this.#stopped) return;
@@ -279,15 +279,8 @@ export class ThreadReads {
       this.#sendThreads(followed);
     }
     this.compared(id);
-    // Read for the first time once it's on screen at the head GitHub gave: a pull request GitHub
-    // never answered for has nothing to read.
-    if (
-      login !== undefined &&
-      !run &&
-      !followed.started &&
-      info.shown !== undefined &&
-      this.#options.onScreen() === id
-    ) {
+    // Read for the first time once it's on screen, before GitHub says which head it's at.
+    if (login !== undefined && !run && !followed.started && this.#options.onScreen() === id) {
       followed.started = true;
       void this.#watch(followed, login);
     }
@@ -494,7 +487,8 @@ export class ThreadReads {
         if (!event.pull.equals(followed.pull)) return;
         if (event.name === REVIEW_THREADS.name) {
           const cached = poller.cachedRead(followed.pull, REVIEW_THREADS);
-          if (cached) this.#takeThreads(followed, cached.value);
+          const amends = event.kind === 'read' && event.amends;
+          if (cached) this.#takeThreads(followed, cached.value, amends);
         } else if (event.name === PENDING_REVIEW.name) {
           const cached = poller.cachedRead(followed.pull, PENDING_REVIEW);
           if (cached) this.#takeReview(followed, cached.value);
@@ -519,7 +513,8 @@ export class ThreadReads {
     }
   }
 
-  #takeThreads(followed: Followed, list: ReviewThreadList): void {
+  /** Takes `list`, the threads as last read, which `amends` the first ones read if that says so. */
+  #takeThreads(followed: Followed, list: ReviewThreadList, amends = false): void {
     if (followed.threadsRead === list) return;
     followed.threadsRead = list;
     followed.carried = false;
@@ -530,6 +525,7 @@ export class ThreadReads {
       missing: list.missing,
       problem: null,
       stall: undefined,
+      amends: amends || undefined,
     };
     this.#sendThreads(followed);
   }

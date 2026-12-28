@@ -17,6 +17,7 @@ import type {
   VimKey,
 } from '../commands/index.ts';
 import type { ViewFinder } from '../find.ts';
+import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
 
 export type {
@@ -198,6 +199,8 @@ export interface DiffInit {
   files: readonly DiffFile[];
   note?: DiffNote;
   layout: DiffLayout;
+  /** How it's laid out where two sides are tight (`room`): as `layout` says, unless this does. */
+  tight?: DiffLayout | undefined;
   /** The keys Vim runs Lo's motions with, and the keymap's `vim` lines, from the registry. */
   vimKeys: readonly VimKey[];
   /** The nonce the window's content security policy lets the view's style elements carry. */
@@ -811,22 +814,27 @@ export interface DiffView extends KeySource {
    * Lays the diff out again, keeping the cursor's line on screen: or, with focus in the peek, the
    * peek's line, where the cursor goes, as it does as the peek closes, and focus stays in the peek.
    * The reader changed it, so focus comes to the code, unless `focus` is false, as when the code
-   * goes beside another view: then focus stays where it is. Side by side is drawn only while the
-   * box is wide enough for it (`narrow`): until then the diff stays inline.
+   * goes beside another view: then focus stays where it is. `tight` is the layout where two sides
+   * are tight, `layout` unless given, and with room for none the diff is inline. It's the room the
+   * box has now (`room`) that counts.
    */
-  setLayout(layout: DiffLayout, options?: { readonly focus?: boolean }): void;
+  setLayout(
+    layout: DiffLayout,
+    options?: { readonly focus?: boolean; readonly tight?: DiffLayout | undefined },
+  ): void;
   /**
-   * Whether the box is too narrow to draw side by side: under 480 px, twice the narrowest a side is
-   * drawn. Meanwhile a diff asked for side by side draws inline, and is side by side again as soon
-   * as the box is 480 px, keeping the line at the top of the screen where it is; `narrowed` says
-   * when this changes.
+   * The box's room for two sides: `full` from 900 px, `tight` under that, and `none` under 480, where
+   * the diff is inline whatever was asked for. As it changes, the diff is drawn as asked for in it,
+   * and `roomed` says so. The line the reader is at stays where it is, or the line at the top of the
+   * screen where that's off it. More room, while an edge is dragged or the window changes width,
+   * counts once that's over: dragged back and forth over 900 px, the diff turns inline once.
    */
-  readonly narrow: boolean;
+  readonly room: SideRoom;
   /**
    * Shares the width between the sides, side by side: the old side `share` of it, or half with
    * none, as the reader keeps it for every side-by-side diff. Each side keeps its minimum, the
    * larger of 240 px and a quarter of the width, and at 480 px they split evenly, with no edge
-   * between them; narrower, the diff is inline (`narrow`). The code under the file's header pinned
+   * between them; narrower, the diff is inline (`room`). The code under the file's header pinned
    * at the top of the screen stays where it is, the rows level as the lines wrap anew.
    */
   setSides(share: number | undefined): void;
@@ -1035,11 +1043,15 @@ export interface DiffView extends KeySource {
   /**
    * `]c` and kin: `count` changes, files, threads or overview notes on, or back where it's
    * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
-   * `] o` lands on opens, as a thread `] t` lands on does. Stops in a file on its way aren't passed
-   * unseen: it goes as far as the file's header, and another from there waits for its lines, and
-   * goes on into them once they're in, unless the reader does something else first.
+   * `] o` lands on opens, as a thread `] t` lands on does. With `file`, as from the arrows in its
+   * header, it goes on from there where the cursor is in another: from the line at the top of the
+   * screen, or from the header while the file starts below it. Where the cursor is past that file
+   * already and on screen, as when the same arrow is pressed again, it goes on from the cursor.
+   * Stops in a file on its way aren't passed unseen: it goes as far as the file's header, and
+   * another from there waits for its lines, and goes on into them once they're in, unless the reader
+   * does something else first.
    */
-  jump(to: JumpTo, count: number): void;
+  jump(to: JumpTo, count: number, file?: string): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */
   otherSide(): void;
   /**
@@ -1131,8 +1143,8 @@ export interface DiffView extends KeySource {
    */
   otherEnd(at: Place): Place | undefined;
   /**
-   * It's on screen, drawn `hidden`: its place on the page is where it is in the next frame, the
-   * first it's seen in. Once it's been seen, nothing.
+   * It's on screen, drawn `hidden`, or back on it, where it's laid out for the width its box has now
+   * (`room`). As it's first seen, its place on the page is where it is in the next frame.
    */
   seen(): void;
   focus(): void;
@@ -1193,11 +1205,10 @@ export interface DiffEvents {
    */
   sides?(share: number | undefined): void;
   /**
-   * The box became too narrow to draw side by side, and the diff inline if it was side by side, or
-   * wide enough again (`narrow`): for what offers the layout, which says why it can't be side by
-   * side meanwhile.
+   * The box came to have another room for two sides (`room`), or the diff another layout: for what
+   * offers the layout, which says which it is, or why it can't be side by side.
    */
-  narrowed?(narrow: boolean): void;
+  roomed?(room: SideRoom): void;
   /**
    * Someone else's new thread came to a line on screen, where it waits for the reader's next
    * input with its line marked "New thread": for the host to tell a screen reader, which isn't
@@ -1645,15 +1656,18 @@ export const plainKeys = {
 } as const;
 
 /**
- * The commands a code view's own controls run, by id, on what they're drawn at: the viewed ball in
- * a file's header, the `+` that follows the pointer down the gutter, in the diff and in a block of
- * code on a page, the button under the header of a file that's closed, or too large to draw unasked,
- * collapsed lines, a thread's bubble in the gutter, which opens or collapses its thread, or its
- * popover beside lines, and a draft's own bubble beside lines, which opens its box. They run through
+ * The commands a code view's own controls run, by id, on what they're drawn at: the arrows and the
+ * viewed ball in a file's header, the `+` that follows the pointer down the gutter, in the diff and
+ * in a block of code on a page, the button under the header of a file that's closed, or too large to
+ * draw unasked, collapsed lines, a thread's bubble in the gutter, which opens or collapses its
+ * thread, or its popover beside lines, and a draft's own bubble beside lines, which opens its box.
+ * They run through
  * the registry the window's keys go through (`runControl` in `@lo/ui/commands`), so a control does
  * what its key does and says what its command says.
  */
 export const viewControls = {
+  previousChange: 'diff.previousChange',
+  nextChange: 'diff.nextChange',
   viewed: 'diff.markViewed',
   comment: 'comments.comment',
   commentOnBlock: 'comments.commentOnBlock',

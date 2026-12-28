@@ -1,6 +1,6 @@
 // What a file's header does across the diff view, besides being drawn in its column: its band
 // reaching through CodeMirror's gutters, so it reads as one band from the sheet's left edge to its
-// right, and the copy of it pinned under the diff bar while the file is scrolled into.
+// right, and the copy of it pinned at the top of the diff while the file is scrolled into.
 
 import { type Extension } from '@codemirror/state';
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
@@ -62,7 +62,7 @@ export interface Pinned {
 }
 
 /**
- * The header of the file at the top of the diff's scroll, pinned under the diff bar while that
+ * The header of the file at the top of the diff's scroll, pinned at the top of its box while that
  * file's own header is above the top edge: the same parts in the same places, which act on that
  * file. It's the view's own row, over the top of the scroll, taking no room. As files pass, the
  * next header pushes it up, in step with the scroll, and once that header reaches the top edge

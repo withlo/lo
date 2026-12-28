@@ -115,7 +115,9 @@ async function shown(page: Page): Promise<string> {
 test('the picker lists the revisions and compares two, across the rebase', async ({ page }) => {
   const id = await shown(page);
   await expect(button(page)).toContainText('base → r2');
-  await expect(note(page)).toContainText('base → r2 · whole pull request');
+  // The header says it, so no note over the diff says it again.
+  await expect(button(page)).toContainText('whole pull request');
+  await expect(note(page)).toHaveCount(0);
   await expect.poll(() => diffFiles(page)).toHaveLength(7);
 
   // `gv` from the diff opens the picker at the comparison on screen.
@@ -277,7 +279,7 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
     // The tree goes on with the rows it drew while the diff holds its view.
     await expect(tree).toHaveAttribute('aria-busy', 'true');
     expect(await tree.getByRole('treeitem').allTextContents()).toEqual(rows);
-    // Each frame drawn from here on, and what the page says of the bar's line, the tree and the
+    // Each frame drawn from here on, and what the page says of the note, the tree and the
     // diff in each.
     frames = await recordFrames(page);
   } finally {
@@ -291,7 +293,7 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
   await page.waitForTimeout(200);
   const { painted, states } = await frames.stop();
 
-  // The bar's line, the tree and the diff change in the same frame: while the diff is held, so are
+  // The note, the tree and the diff change in the same frame: while the diff is held, so are
   // the line and the tree, and the first frame it isn't, they aren't.
   const swap = states.findIndex((state) => !state.held);
   expect(swap).toBeGreaterThan(0);
@@ -418,7 +420,7 @@ interface FrameState {
 
 /**
  * Records each frame the window draws, as Chromium paints it, and in each, as it's about to be
- * drawn, whether the diff and the tree are held and what the bar's line says.
+ * drawn, whether the diff and the tree are held and what the note says.
  */
 async function recordFrames(page: Page): Promise<Frames> {
   const painted: string[] = [];

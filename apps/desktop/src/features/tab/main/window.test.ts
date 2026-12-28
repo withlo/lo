@@ -45,6 +45,7 @@ describe('the window’s layout, as main keeps it', () => {
       beside: true,
       reading: 0.4,
       sides: 0.35,
+      tight: true as const,
     };
     store.keepLayout(kept);
     // Read again as Lo starts next.

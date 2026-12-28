@@ -25,6 +25,7 @@ import {
   KEY_EVENT,
   Registry,
 } from '../commands/index.ts';
+import { dragEdge } from '../drag.ts';
 import { Finder, type Found } from '../find.ts';
 import { iconElement } from '../iconElement.ts';
 import { menuOpener } from '../opener.ts';
@@ -490,6 +491,34 @@ describe('jumps', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
     shown.jump('thread', 1);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+  });
+
+  test('from a file’s header, a change is the next in that file, or the one before it, and the cursor’s in the file it’s in', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 21));
+    shown.jump('change', 1, 'b');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+    shown.reveal(onLine('a', 'new', 5));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
+    shown.reveal(onLine('a', 'new', 5));
+    shown.jump('change', -1, 'c');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+  });
+
+  test('from the header of a file the cursor is past, as with the same arrow again, a change is the next after the cursor while that’s on screen', () => {
+    const shown = open();
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+    onScreen(['b 1']);
+    onTestFinished(() => void vi.restoreAllMocks());
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onHeader('c', 'new'));
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', -1, 'c');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 37));
   });
 
   test('side by side, a thread under the other column’s line is a stop beside it, and acts there', () => {
@@ -2607,6 +2636,26 @@ function observers() {
   };
 }
 
+/** Tells the view its box is `width` wide now, in a window `across` wide, or as wide as it was. */
+function setWidth(
+  sizes: ReturnType<typeof observers>,
+  width: number,
+  across = window.innerWidth,
+): void {
+  const was = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: across });
+  onTestFinished(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: was });
+  });
+  Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: width });
+  sizes.resize(scroller(), 600, width);
+}
+
+/** A pointer event of `type` on an edge, at `x`. */
+function pointer(type: string, x: number): PointerEvent {
+  return new PointerEvent(type, { button: 0, clientX: x, pointerId: 1 });
+}
+
 describe('keys', () => {
   test("keyState says Vim's mode and whether it's in the middle of a command", () => {
     const shown = open();
@@ -3368,6 +3417,23 @@ describe('files on their way', () => {
     },
   );
 
+  test('from the arrows in its header, with the cursor in another file, the change waits there too', async () => {
+    for (const [by, line] of [
+      [1, 5],
+      [2, 21],
+    ] as const) {
+      const shown = onTheWay();
+      shown.reveal(onLine('b', 'new', 10));
+      pressed();
+      shown.jump('change', by, 'a');
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      shown.setLines([brought(a)]);
+      await Promise.resolve();
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', line));
+      closeView(shown);
+    }
+  });
+
   test('back from its header, come to another way, goes on up', () => {
     const shown = onTheWay();
     shown.reveal(onHeader('a', 'new'));
@@ -3847,6 +3913,81 @@ describe('the inline layout', () => {
     shown.setLayout('split');
     expect(shown.probe.cursor()).toMatchObject({ at: onHeader('b', 'new'), pane: 'new' });
   });
+
+  test('takes the place of two sides, or gives it back, as the diff comes to have another width, for a panel beside it too', () => {
+    const sizes = observers();
+    const roomed = vi.fn<NonNullable<DiffEvents['roomed']>>();
+    const shown = open({ ...events(), roomed }, { tight: 'inline' });
+    for (const [width, layout] of [
+      [980, 'split'],
+      [899, 'inline'],
+      [440, 'inline'],
+      [640, 'inline'],
+      [900, 'split'],
+    ] as const) {
+      setWidth(sizes, width);
+      expect(shown.probe.layout).toBe(layout);
+    }
+    expect(roomed.mock.calls.flat()).toEqual(['tight', 'none', 'tight', 'full']);
+  });
+
+  test('takes the place of two sides at once as the window narrows, and gives it back once the window keeps its width', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const sizes = observers();
+    const shown = open(events(), { tight: 'inline' });
+    setWidth(sizes, 980, 1280);
+    vi.advanceTimersByTime(1000);
+    const drawn = [899, 901, 899, 940, 950].map((width) => {
+      setWidth(sizes, width, width + 300);
+      vi.advanceTimersByTime(100);
+      return shown.probe.layout;
+    });
+    expect(drawn).toEqual(Array.from({ length: 5 }, () => 'inline'));
+    vi.advanceTimersByTime(100);
+    expect(shown.probe.layout).toBe('split');
+    // Out of sight as the window widens, it comes back as it fits.
+    setWidth(sizes, 600, 900);
+    setWidth(sizes, 0, 900);
+    setWidth(sizes, 0, 1280);
+    Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: 980 });
+    shown.seen();
+    expect(shown.probe.layout).toBe('split');
+  });
+
+  test.each([
+    [900, 'inline', 910, 'split'],
+    [900, 'inline', 890, 'inline'],
+    [480, 'split', 490, 'split'],
+    [480, 'split', 470, 'inline'],
+  ] as const)(
+    'comes once while an edge is dragged back and forth over %i px, %s where two sides are tight, and let go at %i px, is %s',
+    (least, tight, last, layout) => {
+      const sizes = observers();
+      const shown = open(events(), { tight });
+      setWidth(sizes, 1000);
+      const edge = parent!.appendChild(document.createElement('div'));
+      // jsdom has no pointer capture.
+      Object.assign(edge, { setPointerCapture() {}, hasPointerCapture: () => false });
+      dragEdge(edge, pointer('pointerdown', 1000), {
+        from: 1000,
+        range: () => ({ min: 340, max: 1200 }),
+        grows: 'end',
+        onDrag: (width) => setWidth(sizes, width),
+        onEnd() {},
+        onCancel() {},
+      });
+      const drawn = [least + 1, least - 1, least, least - 2, least + 1, least + 80, last].map(
+        (x) => {
+          edge.dispatchEvent(pointer('pointermove', x));
+          return shown.probe.layout;
+        },
+      );
+      expect(drawn).toEqual(['split', ...Array.from({ length: 6 }, () => 'inline')]);
+      edge.dispatchEvent(pointer('pointerup', last));
+      expect(shown.probe.layout).toBe(layout);
+    },
+  );
 });
 
 /** A thread under the line at `place`, from line `from` of `side`, marked as `mark` says. */
@@ -4660,6 +4801,29 @@ describe('writing beside lines', () => {
     ]);
     expect(drawn).toHaveLength(times);
     expect(lane('After')).toEqual(['muted lit Draft · line 7']);
+  });
+
+  test('with room for two sides gone and back, the box stays open in its popover, focus in it', async () => {
+    const sizes = observers();
+    const shown = open(events(), { threads: 'beside', tight: 'inline' });
+    shown.setThreads([], plain().render, { popover: slotted().render });
+    const on = composerEvents();
+    shown.compose(at('a', 'new', 7), 'Half a thought', on);
+    for (const [width, layout] of [
+      [800, 'inline'],
+      [1000, 'split'],
+    ] as const) {
+      setWidth(sizes, width);
+      // A popover with no lines to be by goes just after.
+      await Promise.resolve();
+      expect(shown.probe.layout).toBe(layout);
+      expect(shown.popoverPinned()).toBe(true);
+      expect(boxSlot()).toBe('data-new-slot=');
+      expect(vimIn('Comment').text).toBe('Half a thought');
+      expect(vimIn('Comment').content.contains(document.activeElement)).toBe(true);
+      expect(litLines(layout === 'inline' ? 'Changes' : 'After')).toEqual(['line 7 picked']);
+    }
+    expect(on.close).not.toHaveBeenCalled();
   });
 
   test('Esc closes the box, keeping its draft, and the popover it opened, focus back on its line', () => {

@@ -251,7 +251,6 @@ test.each([
       offered: null,
       waitingFor: null,
       settled: true,
-      nothingNewSince: null,
       replay: null,
       conflicted: 0,
       uncertain: false,

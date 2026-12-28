@@ -389,6 +389,7 @@
   --lo-view-min-w: 340px; /* Narrowest a view is drawn: Overview, Diff or Timeline, alone or beside another. */
   --lo-reading-w: calc(var(--lo-timeline-w) + 2 * var(--lo-sp-24)); /* A reading view's default width with code beside: the timeline's column and lo-sp-24 either side. */
   --lo-side-min-w: 240px; /* Narrowest a side of a side-by-side diff is drawn. */
+  --lo-side-w: 450px; /* What a side of a side-by-side diff needs for about 45 characters of code: with less, the diff is inline unless it's asked for. */
   --lo-splitter-w: 8px; /* What an edge between panels, views or sides gives to grab: the gap between two views. */
   --lo-row-h: 24px; /* Rows in the tree and in lists. */
   --lo-control-h: 28px; /* Buttons and inputs. */

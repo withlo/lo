@@ -278,9 +278,9 @@ and the whole-file view.
   screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
   its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
   the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. Review threads, which GitHub takes longest over, come 50 a page where there are more,
-  several pages at once. A read that has waited half a minute goes next, whatever else waits, once
-  GraphQL's time allows it.
+  cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo knows there
+  are more, several pages at once. A read that has waited half a minute goes next, whatever else
+  waits, once GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -305,18 +305,23 @@ and the whole-file view.
   goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
   anything changed, and reads again only what that changed: a comment or a CI job that ends reads
   none of the details, which are its title, branches and state, and its files with your viewed
-  marks. REST calls use ETags, so unchanged answers don't count against the rate limit. Between its
-  checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds in front, and every
-  10 behind. A comment, a push, a new title, a merge or a close moves that, and has the PR checked
-  at once, so it shows within seconds of GitHub having it. One it doesn't answer within 10 seconds
-  is dropped, and the next check asks the same. A line comment that's only edited, or a file marked
-  viewed on github.com, moves nothing GitHub says of the PR, so the details are read again as Lo
-  comes back in front after a minute or more away, and every 5 minutes: each shows then. Nor does
-  GitHub say when it has gone over your marks for a push, so they're read once more about 20 seconds
-  after one. A PR in another tab is asked about every 30 seconds. A repo's stacks are checked every
-  2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
-  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
-  behind a locked screen.
+  marks. As a PR opens, its timeline, its threads and whether it can merge are read beside its first
+  check, not after it, and show as they come. Each is then held to that check, and to those of the
+  20 seconds after it: where one says something else than the read does, or dates a change to when
+  the read went or later, by GitHub's clock, it's read again. What puts it right takes its place
+  without being said to be new. While no check comes in, they're read again as they get old, like
+  the details, and by `⌘R`. REST calls use ETags, so unchanged answers don't count against the rate
+  limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds
+  in front, and every 10 behind. A comment, a push, a new title, a merge or a close moves that, and
+  has the PR checked at once, so it shows within seconds of GitHub having it. One it doesn't answer
+  within 10 seconds is dropped, and the next check asks the same. A line comment that's only edited,
+  or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the details are
+  read again as Lo comes back in front after a minute or more away, and every 5 minutes: each shows
+  then. Nor does GitHub say when it has gone over your marks for a push, so they're read once more
+  about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A repo's stacks
+  are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
+  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
+  minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -499,12 +504,11 @@ has its row, the one layer, and why there are no others.
   it can't tell and takes it to hold the layer below: if it was rebased, a run of both may show
   other PRs' changes. A run is chosen in the stack tree, and opens on its diff in a view of its own,
   with a bar that names its layers and goes back to the layer it was chosen from, as `Esc` does. The
-  diff's note names the run's ends ("Every change, #4819 → #4821"), and the tab names its top layer,
-  as the heading does, since a run's diff ends at its head. A run marks no file viewed, compares no
-  revisions and has no overview, since each of those is a layer's own. It isn't restored after a
-  restart. When GitHub can't compare a run from where its bottom layer starts, the bar says only the
-  top layer's pull request shows, and that the local copy's diff replaces it once it's ready,
-  without the run's branches and file count, which describe the run.
+  tab names its top layer, as the heading does, since a run's diff ends at its head. A run marks no
+  file viewed, compares no revisions and has no overview, since each of those is a layer's own. It
+  isn't restored after a restart. When GitHub can't compare a run from where its bottom layer
+  starts, the bar says only the top layer's pull request shows, and that the local copy's diff
+  replaces it once it's ready, without the run's branches and file count, which describe the run.
 - **After a merge.** When a lower layer is squash-merged, the layer above is compared against the
   merged layer's last commit. Changes that already landed stay hidden, and the layer is marked
   "needs rebase." A layer that needs a rebase shows its stack even when it's the only layer left.
@@ -635,15 +639,22 @@ Each file is a CodeMirror side-by-side diff, and all files sit in one scroll, in
 panel shows. Lo computes the diff itself, so the same view shows GitHub's diff, the local diff,
 rebase-aware comparisons and moved code. Both sides stay aligned, including around review threads.
 
-- **Layout.** Side-by-side by default. `⇥` switches sides, and one key switches to inline. The seam
-  between the sides drags to share the width between them, and `>`, `<` and `=` widen, narrow and
-  even the side the cursor is on. The share is the window's, kept for every diff and across
-  restarts. Each side keeps at least 240 px or a quarter of the diff, and a diff 480 px wide splits
-  evenly. A narrower one draws inline, keeping the layout chosen, and side by side again as soon as
-  it's 480 px, the line at the top of the screen staying where it is; meanwhile Side by side and
-  Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
-  them out. As the sides change width, the first row under the file's header stays where it is, and
-  the rows stay level.
+- **Layout.** Side by side by default, where each side has room for about 45 characters of code: in
+  a diff 900 px wide. A narrower one draws inline, where two sides would wrap every few words, and
+  keeps the layout chosen for when it's wide enough again. `gi` switches between the two, and in a
+  diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
+  across restarts, until you ask for inline, with `gi` in one or as the setting. A panel that opens
+  beside the diff can take it under 900 px, and closing it brings the two sides back. As the layout
+  changes with the width, the cursor's line stays where it is, or the line at the top of the screen
+  where the cursor is off it, and a thread or a comment box that's open stays open, with focus where
+  it was. While you drag a panel's edge or the window's, the diff turns inline once, and back only
+  as the drag ends. `⇥` switches sides. The seam between the sides drags to share the width between
+  them, and `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the
+  window's, kept for every diff and across restarts. Each side keeps at least 240 px or a quarter of
+  the diff, and a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side
+  and Inline both refuse, saying to widen the window first: the menu dims them and the palette
+  leaves them out. As the sides change width, the first row under the file's header stays where it
+  is, and the rows stay level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -656,10 +667,12 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   all at once, where you are by then. A comment box open goes on in it, with every letter you type.
   It waits for the lines of the file you're in, and for a comment you're writing on lines it doesn't
   have, until you close it, or GitHub has it: one GitHub doesn't take is in its box again, on its
-  lines. The bar says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
+  lines. The note says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
   "Show r5" anywhere else: the comment is kept as a draft. Going to a thread or a place that only
   the next one has shows it as well. A definition or a reference found in the code on screen opens
-  there, and the next goes on waiting; one found in another revision opens at the same code.
+  there, and the next goes on waiting; one found in another revision opens at the same code. Code
+  beside a reading view follows to the same code where the diff on screen has it, stays where it is
+  otherwise, and brings the next one in no sooner.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
@@ -727,8 +740,14 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
   seen here" (the newest revision on screen when you last left the PR, saved on this computer only).
 - **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
   haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
-  recent of those two markers with the latest revision. With neither marker, it shows the full diff.
-  If nothing changed since the marker, it shows the full diff with a note: "Nothing new since r4."
+  recent of those two markers with the latest revision. With neither marker, or with nothing changed
+  since it, it shows the full diff, and where the latest is the one you reviewed, the header says
+  "nothing new since your review".
+- **The note.** Over a diff of part of the PR, one line says what it compares and what to know of
+  it: "r3 → r5 · since last opened", that it compares across a rebase, why a comparison failed, or
+  one that came too late to be shown first. The full diff has none, since the PR's header says what
+  it is, so its code gets the room, but while a newer push waits for your comment. Lines on screen
+  stay where they are as the note comes and goes.
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
@@ -1512,9 +1531,11 @@ and `k` move between the rows, `gx` opens the page of the one you're on, or the 
 none, and `]t` goes to the next unresolved conversation.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
-beside it for the PR above it in its stack. A queue entry is "Queued" and auto-merge "Auto-merge is
-on" at once, with a ring while GitHub takes a while. One that didn't go stays, "Couldn't merge" with
-why, until you've opened the panel, which says it in the same words, and closed it.
+beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
+has no merge status, since its state, first in the header, says so. A queue entry is "Queued" and
+auto-merge "Auto-merge is on" at once, with a ring while GitHub takes a while. One that didn't go
+stays, "Couldn't merge" with why, until you've opened the panel, which says it in the same words,
+and closed it.
 
 Lo pieces this together from several API calls, for the view on screen only: a tab that isn't shown
 reads nothing, and a tab acting as nobody, or showing a run of layers, has no status. If GitHub

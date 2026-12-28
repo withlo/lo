@@ -140,7 +140,7 @@ export type Replies = ReadonlyMap<string, NewReplies>;
  * The new replies there are, with `unseen` those before, as the threads of `rows`' reviews go from
  * `before` to `after`: each on the line of the first review its thread is under. A reply of the
  * reader's, `login`, isn't new, and neither is what was in its thread before it, nor what GitHub had
- * left out and gives now.
+ * left out and gives now, nor what puts right its first answer.
  */
 export function repliesCame(
   rows: readonly Row[],
@@ -150,7 +150,7 @@ export function repliesCame(
   login: string | undefined,
 ): Replies {
   const me = login?.toLowerCase();
-  const filled = before.status === 'partly' && after.status === 'ready';
+  const filled = after.amends || (before.status === 'partly' && after.status === 'ready');
   const came = new Map<string, NewReplies>();
   const noted = new Set<string>();
   for (const row of rows) {

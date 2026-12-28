@@ -166,9 +166,10 @@ interface FilesPage {
   readonly last: string | undefined;
 }
 
-/** The REST path of the first page of the pull request's files, 100 a page. */
-function filesPath(pull: PullRef): string {
-  return `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+/** The REST path of page `page` of the pull request's files, 100 a page. */
+function filesPath(pull: PullRef, page: number): string {
+  const first = `${pull.restPath()}/files?per_page=${FILES_PER_PAGE}`;
+  return page === 1 ? first : `${first}&page=${page}`;
 }
 
 /** A pull request's files, as far as they were read. */
@@ -222,32 +223,37 @@ export async function pullFiles(client: GithubClient, pull: PullRef): Promise<Pu
 }
 
 /**
- * The pull request's files, as far as `limits` allow: the first page, then all the others it says
- * there are at once. To read each page in its turn in a request queue, pass a client gated by the
- * queue ({@link GithubClient.gated}).
+ * The pull request's files, as far as `limits` allow. With `count`, how many it changes as GitHub
+ * last said, every page those take is asked for at once; without, the first page is, and then all the
+ * others it says there are. Where the last of them says there are more, as after a push, those are
+ * read too. To read each page in its turn in a request queue, pass a client gated by the queue
+ * ({@link GithubClient.gated}).
  */
 export async function readPullFiles(
   client: GithubClient,
   pull: PullRef,
   limits: ReadFiles,
+  count = 0,
 ): Promise<PullFiles> {
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
   const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
-  if (mayRead() <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
-  const pages = [await filesPage(client, filesPath(pull))];
+  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, mayRead());
+  if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
+  const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
+  const pages = await Promise.all(known.map((path) => filesPage(client, path)));
   let cutShort: CutShort | undefined;
   for (let page = pages.at(-1); page?.next !== undefined; page = pages.at(-1)) {
     const next = client.url(page.next);
     const wanted = Math.min(Math.max(pageIn(page.last) ?? 0, pages.length + 1), most);
-    const count = Math.min(wanted - pages.length, mayRead());
-    if (count <= 0) {
+    const more = Math.min(wanted - pages.length, mayRead());
+    if (more <= 0) {
       if (wanted > pages.length) cutShort = 'rateLimit';
       else if (most < MAX_PAGES) cutShort = 'pages';
       break;
     }
     const from = pages.length + 1;
-    const rest = Array.from({ length: count }, (_, at) => pageAt(next, from + at));
+    const rest = Array.from({ length: more }, (_, at) => pageAt(next, from + at));
     pages.push(...(await Promise.all(rest.map((path) => filesPage(client, path)))));
   }
   const files = pages.flatMap((page) => page.files);
