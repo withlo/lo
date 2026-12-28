@@ -838,6 +838,7 @@ test('the timeline has the ID of the pending review submitted, where GitHub had 
     expect(review).toMatchObject({ text: 'Ship it.', comments: 2, state: 'sending' });
     expect(review?.pending).toBe(pending);
     await answered();
+    said('APPROVE');
   }
   expect(sentReview(sents.get('v0'), null)).toMatchObject({ state: 'sent', id: 'PRR_1' });
 });

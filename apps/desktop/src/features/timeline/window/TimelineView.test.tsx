@@ -656,7 +656,7 @@ function events(host: HTMLElement) {
 }
 
 /** `j`, `times` times. */
-async function down(times: number): Promise<void> {
+async function goDown(times: number): Promise<void> {
   for (let row = 0; row < times; row += 1) {
     await act(async () => {
       await command('timeline.down').run(NO_TARGET);
@@ -676,7 +676,7 @@ test('a review submitted is the last row from the press, and GitHub’s copy tak
   expect(last().textContent).toContain('Ship it.');
   const { wentAt } = reviews.sent!;
   expect(reviews.settled).not.toContain(wentAt);
-  await down(2);
+  await goDown(2);
   expect(events(host).on).toBe(last());
 
   act(() => takeTimeline(taken));
@@ -701,7 +701,7 @@ test('a review submitted has its comments’ threads under it from the press, an
     'retry.ts · line 41',
     'retry.ts · line 60',
   ]);
-  await down(4);
+  await goDown(4);
   expect(events(host).on).toBe(before[4]);
   expect(followed.mock.lastCall?.[1]).toBe('T2');
   followed.mockClear();
