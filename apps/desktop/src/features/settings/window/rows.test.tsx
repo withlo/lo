@@ -120,7 +120,7 @@ function leave(input: HTMLInputElement): void {
 /** The size limit's field, in a Cache that has been measured, and the requests made so far. */
 async function sizeField() {
   const bridge = installBridge({
-    'settings.cacheUsage': usage({ status: 'unavailable', images: 0 }),
+    'settings.cacheUsage': usage({ status: 'unavailable', comments: 0 }),
     'settings.set': () => undefined,
     'settings.read': () => settingsStore.getState().settings,
   });
@@ -288,12 +288,12 @@ describe('Appearance', () => {
   });
 });
 
-/** A cache that takes `used` bytes under the default limit, and `images` besides. */
-const ready = (used: number, images = 0): CacheUsage => ({
+/** A cache that takes `used` bytes under the default limit, and `comments` besides. */
+const ready = (used: number, comments = 0): CacheUsage => ({
   status: 'ready',
   used,
   cap: 10 * 1024 ** 3,
-  images,
+  comments,
 });
 
 describe('Cache', () => {
@@ -309,11 +309,11 @@ describe('Cache', () => {
     expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('10');
   });
 
-  it('says how much room the images take besides, which the limit doesn’t count', async () => {
+  it('says how much room comments and images take besides, which the limit doesn’t count', async () => {
     installBridge({ 'settings.cacheUsage': usage(ready(1024 ** 3, 84 * 1024 ** 2)) });
     const container = render(Cache);
     await settle();
-    expect(container.textContent).toContain('1 GB of 10 GB · 84 MB of images');
+    expect(container.textContent).toContain('1 GB of 10 GB · 84 MB of comments and images');
     const meter = container.querySelector('[role="meter"]');
     expect(meter?.getAttribute('aria-valuenow')).toBe(String(1024 ** 3));
   });
@@ -396,15 +396,15 @@ describe('Cache', () => {
   it('says there are no local copies without git, though the answers saved from GitHub can still be cleared', async () => {
     const bridge = installBridge({
       'settings.cacheUsage': usage(
-        { status: 'unavailable', images: 4096 },
-        { status: 'unavailable', images: 0 },
+        { status: 'unavailable', comments: 4096 },
+        { status: 'unavailable', comments: 0 },
       ),
       'settings.clearCache': () => ({ kept: 0 }),
     });
     const container = render(Cache);
     await settle();
     expect(container.textContent).toContain('No local copies');
-    expect(container.textContent).toContain('4 KB of images');
+    expect(container.textContent).toContain('4 KB of comments and images');
     expect(container.querySelector('[role="meter"]')).toBeNull();
     const clear = [...container.querySelectorAll('button')].find((button) =>
       button.textContent.startsWith('Clear cache'),
@@ -413,7 +413,7 @@ describe('Cache', () => {
     await settle();
     expect(bridge.calls.map(([channel]) => channel)).toContain('settings.clearCache');
     expect(container.querySelector('[role="status"]')).toBeNull();
-    expect(container.textContent).not.toContain('of images');
+    expect(container.textContent).not.toContain('of comments');
   });
 
   it('clears the cache, says how it went, and measures again', async () => {

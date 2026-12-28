@@ -27,7 +27,7 @@ import { useRunLayers, useTabState, withoutBidi, type PullTab } from '../../tab/
 import updates from '../../updates/keys.ts';
 import type { Problem as ReadProblem, SkillState } from '../contract.ts';
 import { answerCopies, copyPrompt, promptFor } from './copy.ts';
-import type { Standing } from './facts.ts';
+import { COULDNT_CHECK, type Standing } from './facts.ts';
 import { loadNewer } from './follow.ts';
 import { useNow } from './hooks.ts';
 import { keyOf } from './labels.ts';
@@ -157,17 +157,17 @@ export function readAction(problem: ReadProblem, again: ProblemAction): ProblemA
 }
 
 /**
- * Main couldn't fetch the overview, and has nothing to show: why, and when it's fetched again,
- * counted down. Try now reads it again without waiting, and is busy until main says how that went:
- * a problem with a new time to try again, or the overview.
+ * Main couldn't fetch the overview, or whether there's one, and has nothing to show: why, and when
+ * it's fetched again, counted down. Try now reads it again without waiting, and is busy until main
+ * says how that went: a problem with a new time to try again, or the overview.
  */
 export function ReadFailed({
   tab,
-  problem,
+  standing: { problem, there },
   subject = 'pull',
 }: {
   tab: PullTab;
-  problem: ReadProblem;
+  standing: Extract<Standing, { kind: 'failed' }>;
   /** Whose overview it is: the layer's own, or its stack's. */
   subject?: Showing;
 }) {
@@ -195,7 +195,7 @@ export function ReadFailed({
   return (
     <Problem
       layout="view"
-      title={subject === 'stack' ? STACK_TITLE : 'Can’t show the overview'}
+      title={subject === 'stack' ? STACK_TITLE : there ? 'Can’t show the overview' : COULDNT_CHECK}
       reason={
         <>
           {cause}

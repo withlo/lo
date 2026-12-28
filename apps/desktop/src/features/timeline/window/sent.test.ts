@@ -69,6 +69,7 @@ function rows(items: Item[]): Row[] {
             id: item.comment.id,
             author: item.comment.author,
             at: item.comment.createdAt,
+            edited: undefined,
             body: item.comment.body,
             url: item.comment.url,
             byAuthor: false,
@@ -92,6 +93,7 @@ function sent(changes: Partial<OnPull> = {}): OnPull {
     wentAt: SENT,
     sentAt: SENT,
     before: undefined,
+    over: [],
     copy: undefined,
     editedAt: undefined,
     ...changes,
@@ -168,28 +170,25 @@ describe('sentRows', () => {
     expect(landed.landed.get(sentKey(answered))).toBe('IC_7');
   });
 
-  test('while its answer is still to come, with nothing from before, nothing is taken for its copy', () => {
-    const mineSince = said('IC_6', 'Ship it.', { createdAt: since(1000) });
-    expect(drawn([mineSince], sent()).rows.map((row) => row.kind)).toEqual(['sent']);
-  });
-
-  test('its answer lost, with nothing from before, GitHub’s copy is one of theirs made since, by GitHub’s clock', () => {
+  test('with nothing from before, its answer still to come or lost, GitHub’s copy is one of theirs made since, by GitHub’s clock', () => {
     // Sent before the timeline was read, or found on its way as Lo started: an older comment of
     // theirs with its text isn't its copy, one made since is, there already or not, whatever this
     // computer's clock says.
-    eitherClock(() => {
-      const older = said('IC_1', 'Ship it.', { createdAt: since(-CLOCK_SLACK - 1000) });
-      const lost = sent({ state: 'checking' });
-      expect(drawn([older], lost).rows.map((row) => row.kind)).toEqual(['sent']);
-      const copy = said('IC_2', 'Ship it.', { createdAt: since(-1000) });
-      const landed = drawn([older, copy], lost);
-      expect(landed.rows).toEqual([]);
-      expect([...landed.shown]).toEqual(['box-1']);
-      expect(landed.landed.get(sentKey(lost))).toBe('IC_2');
-      // Until main says when it went, nothing is taken for its copy.
-      const unknown = drawn([older, copy], sent({ state: 'checking', sentAt: undefined }));
-      expect(unknown.rows.map((row) => row.kind)).toEqual(['sent']);
-    });
+    for (const state of ['sending', 'checking'] as const) {
+      eitherClock(() => {
+        const older = said('IC_1', 'Ship it.', { createdAt: since(-CLOCK_SLACK - 1000) });
+        const going = sent({ state });
+        expect(drawn([older], going).rows.map((row) => row.kind)).toEqual(['sent']);
+        const copy = said('IC_2', 'Ship it.', { createdAt: since(-1000) });
+        const landed = drawn([older, copy], going);
+        expect(landed.rows).toEqual([]);
+        expect([...landed.shown]).toEqual(['box-1']);
+        expect(landed.landed.get(sentKey(going))).toBe('IC_2');
+        // Until main says when it went, nothing is taken for its copy.
+        const unknown = drawn([older, copy], sent({ state, sentAt: undefined }));
+        expect(unknown.rows.map((row) => row.kind)).toEqual(['sent']);
+      });
+    }
   });
 
   test('someone else’s comment with the same text never takes its place', () => {
@@ -260,6 +259,30 @@ describe('sentRows', () => {
     });
   });
 
+  test('a second edit made seconds after the first shows through it, and through what was before either', () => {
+    const over = ['Looks right.', 'First.'];
+    const first = sent({ key: 'one', comment: 'IC_1', text: 'First.', state: 'sent', at: SENT });
+    const second = sent({
+      key: 'two',
+      comment: 'IC_1',
+      text: 'Second.',
+      over,
+      wentAt: SENT + 1000,
+    });
+    const taken = { ...second, state: 'sent' as const, editedAt: SENT + 1000 };
+    // GitHub's copy says it was edited just before the second was: that's the first.
+    const items = [said('IC_1', 'First.', { lastEditedAt: since(0) })];
+    const shows = (entries: OnPull[], now = items) =>
+      sentRows(entries, timeline(now), rows(now), ME, false);
+    expect(shows([first, second]).edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    expect([...shows([first, second]).shown]).toEqual(['one']);
+    expect(shows([taken]).edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    // Once GitHub took the second, the first never comes back, whatever's read late.
+    const late = shows([first, taken], [said('IC_1', 'Looks right.')]);
+    expect(late.edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    expect([...late.shown]).toEqual(['one']);
+  });
+
   test('with no account to have sent it, a comment or a review draws no row', () => {
     const items = [said('IC_1', 'Looks right.')];
     const both = { review: approved(), revision: 2 };
@@ -327,6 +350,7 @@ describe('a review the reader submitted', () => {
       id: 'PRR_1',
       author: ME,
       at: new Date(SENT).toISOString(),
+      edited: undefined,
       body: 'Ship it.',
       url: '',
       verdict: 'approved',

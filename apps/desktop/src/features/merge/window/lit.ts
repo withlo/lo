@@ -1,22 +1,29 @@
 // What the merge panel's main button does now, by what's on screen: merge, straight in or into the
-// merge queue; turn on auto-merge, while waits are all that's in the way; merge past the rules, once
-// the reader asked to; or check how a merge went that Lo can't tell of. It's the one thing `⌘⏎` does.
+// merge queue; turn on auto-merge, while waits are all that's in the way; approve first and then do
+// what GitHub allows, or merge past the rules, once the reader asked to; or check how one went that Lo
+// can't tell of. It's the one thing `⌘⏎` does.
 // It can be pressed; or it's busy, while Lo reads what a press takes, or as it's pressed; or it's dimmed,
 // and says why. A press names all the panel said, so one made while Lo is reading goes only for that.
 // Nothing here draws or reads a store.
 
-import type { Asked, MergeState, Method, PlanKind, Shown } from '../contract.ts';
+import { UPLOADING } from '../../review/contract.ts';
+import type { Asked, MergeState, Method, Offering, PlanKind, Shown } from '../contract.ts';
 import { listOf, typedUnder } from './bypass.ts';
-import { merges, type Sent } from './standing.ts';
+import { approving, merges, type Sent } from './standing.ts';
 import type { Panel } from './store.ts';
 import {
+  APPROVING,
   cantAutoMerge,
   cantMerge,
   cantOverride,
+  cantShip,
   confirmLabel,
   confirmWorking,
+  knownIn,
+  nothingToApprove,
   offerIn,
   panelLabel,
+  shipLabel,
   shownMethod,
   type Who,
 } from './words.ts';
@@ -61,13 +68,15 @@ export interface PanelNow {
   readonly who: Who;
   /** The head on screen, which is all that merges. */
   readonly head: string;
-  readonly panel: Pick<Panel, 'method' | 'bypass' | 'sending'>;
+  readonly panel: Pick<Panel, 'method' | 'bypass' | 'ship' | 'sending'>;
   /** The last merge write Lo sent of it. */
   readonly sent: Sent | undefined;
   /** GitHub is being asked again how that one went. */
   readonly checking: boolean;
   /** Why nothing is sent from the view now, whatever its status says. */
   readonly off: string | undefined;
+  /** Whether a comment that goes with your approval waits for a file in it to upload. */
+  readonly uploading: boolean;
   /** Why this revision can't merge: "Showing r3. r5 is newest". */
   readonly old: string | undefined;
 }
@@ -81,9 +90,16 @@ export const CHECK_AGAIN = 'Check again';
 /** Why nothing goes where main says the status has the reason, and it has none Lo knows. */
 const NOT_KNOWN = 'Merge status isn’t known';
 
-/** What the panel asks of main now: past the rules once the reader asked to, and else what goes. */
-export function askedOf(state: MergeState, bypass: unknown): Asked {
+/**
+ * What the panel asks of main now: past the rules, or your approval first, once the reader asked to,
+ * and else what goes, as where there's nothing of yours to approve.
+ */
+export function askedOf(
+  state: MergeState,
+  { bypass, ship }: Pick<Panel, 'bypass' | 'ship'>,
+): Asked {
   if (bypass !== undefined && state.override.kind === 'override') return 'override';
+  if (ship && !nothingToApprove(state)) return 'ship';
   return state.auto.kind === 'on' ? 'autoMerge' : 'merge';
 }
 
@@ -92,6 +108,7 @@ function kindOf(state: MergeState, asked: Asked): PlanKind {
   const queued = state.queue.required;
   switch (asked) {
     case 'merge':
+    case 'ship':
       return queued ? 'enqueue' : 'merge';
     case 'autoMerge':
       return queued ? 'whenReady' : 'autoMerge';
@@ -113,29 +130,50 @@ export function pressShown(
   { who, head, chosen }: { who: Who; head: string; chosen: Method | undefined },
 ): PressShown {
   const method = shownMethod(state, chosen, asked) ?? null;
-  const offer = offerIn(state.offers[asked]);
-  if (offer) {
-    const { login, kind, base, named, together, commits } = offer;
-    return { login, kind, method, base, head: offer.head, named, together, commits };
+  const known = knownIn(state.offers[asked]);
+  if (known) {
+    const { login, kind, base, named, together, approval, commits } = known;
+    return { login, kind, method, base, head: known.head, named, together, approval, commits };
   }
   const { blockers, unchecked, partial, afterPush, queue, commits } = state;
+  // What's left to wait for once you've approved isn't the status's to say.
+  const plain = asked === 'merge' || asked === 'ship';
   return {
     login: who.login,
     kind: kindOf(state, asked),
     method,
     base: state.base,
     head,
-    named: asked === 'merge' ? null : { blockers, unchecked, partial, afterPush, queue },
+    named: plain ? null : { blockers, unchecked, partial, afterPush, queue },
     together: null,
     commits,
   };
 }
 
+/** Why a press for what's `asked` isn't kept while Lo reads what `offering` takes, where it isn't. */
+function cantHold(offering: Offering, asked: Asked): string | undefined {
+  // Its number counts only under a list that's whole.
+  if (asked === 'override') return 'Rules are still being checked';
+  // Nothing is approved before the panel has said what.
+  return asked === 'ship' && !knownIn(offering)
+    ? 'What you’d approve is still being checked'
+    : undefined;
+}
+
 /** Whether what's `asked` can go now, or is still being read, or why not. */
-export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked: Asked): LitNow {
-  const cant = { merge: cantMerge, autoMerge: cantAutoMerge, override: cantOverride }[asked];
+export function goesNow(
+  { state, number, who, off, uploading, old, panel }: PanelNow,
+  asked: Asked,
+): LitNow {
+  const cant = {
+    merge: cantMerge,
+    autoMerge: cantAutoMerge,
+    override: cantOverride,
+    ship: cantShip,
+  }[asked];
   const why = cant(state, number, who) ?? off ?? old;
   if (why !== undefined) return { kind: 'off', why };
+  if (asked === 'ship' && uploading) return { kind: 'off', why: UPLOADING };
   const offering = state.offers[asked];
   switch (offering.kind) {
     case 'goes': {
@@ -145,10 +183,7 @@ export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked
         : { kind: 'ready' };
     }
     case 'reading':
-      // Its number counts only under a list that's whole.
-      return asked === 'override'
-        ? { kind: 'busy', working: CHECKING, why: 'Rules are still being checked' }
-        : { kind: 'busy', working: CHECKING };
+      return { kind: 'busy', working: CHECKING, why: cantHold(offering, asked) };
     case 'no':
       return { kind: 'off', why: offering.why };
     case 'old':
@@ -176,20 +211,24 @@ export function litOf(now: PanelNow): Lit | undefined {
       press: undefined,
     };
   }
-  if (panel.sending === undefined && sent?.going && merges(sent.job)) return undefined;
-  const asked = askedOf(state, panel.bypass);
+  const going = sent?.going === true && (merges(sent.job) || approving(sent.job));
+  if (panel.sending === undefined && going) return undefined;
+  const asked = askedOf(state, panel);
   if (asked === 'merge' && state.verdict !== 'ready') {
     if (state.verdict === 'queued' || state.autoMerge !== null) return undefined;
   }
   const offer = offerIn(state.offers[asked]);
   const shown = pressShown(state, asked, { who, head, chosen: panel.method });
   const label =
-    offer || asked !== 'merge'
-      ? confirmLabel({ ...shown, number })
-      : panelLabel(state.place ?? undefined, shown.kind === 'enqueue', number);
+    asked === 'ship'
+      ? shipLabel(shown.approval)
+      : offer || asked !== 'merge'
+        ? confirmLabel({ ...shown, number })
+        : panelLabel(state.place ?? undefined, shown.kind === 'enqueue', number);
   const held = sent?.held === true || panel.sending === 'hold';
   if (held || panel.sending !== undefined) {
-    const working = held ? CHECKING : confirmWorking(shown);
+    const sending = asked === 'ship' ? APPROVING : confirmWorking(shown);
+    const working = held ? CHECKING : sending;
     return { does: asked, label, now: { kind: 'busy', working }, press: undefined };
   }
   const typed =
@@ -199,8 +238,8 @@ export function litOf(now: PanelNow): Lit | undefined {
     label,
     now: goesNow(now, asked),
     press:
-      offer === undefined && asked === 'override'
-        ? undefined
-        : { asked, key: offer?.key, shown, typed },
+      offer || cantHold(state.offers[asked], asked) === undefined
+        ? { asked, key: offer?.key, shown, typed }
+        : undefined,
   };
 }

@@ -26,7 +26,7 @@ import {
   timelineEvents,
 } from './boxes.ts';
 import { editOnPull, type PullComment, pullChangeRefusal, removeOnPull } from './conversation.ts';
-import { onPull, readBeforeWith, settleOnPull } from './onpull.ts';
+import { onPull, readOnScreenWith, settleOnPull } from './onpull.ts';
 import { ON_PULL } from './writing.ts';
 
 let VIEW = 'p0';
@@ -334,8 +334,11 @@ describe('the box at the end of the timeline', () => {
 
 describe('what the timeline draws of a comment sent', () => {
   test('a comment sent says when it went, and what the timeline on screen held then', async () => {
-    readBeforeWith((view, text) => (view === VIEW ? { had: 2, after: `c-${text}` } : undefined));
-    onTestFinished(() => readBeforeWith(() => undefined));
+    readOnScreenWith({
+      before: (view, text) => (view === VIEW ? { had: 2, after: `c-${text}` } : undefined),
+      text: () => undefined,
+    });
+    onTestFinished(() => readOnScreenWith(undefined));
     let answer!: (outcome: unknown) => void;
     answers['comments.send'] = () =>
       new Promise((resolve) => {
@@ -399,6 +402,24 @@ describe('what the timeline draws of a comment sent', () => {
     });
     await sending;
     expect(onPull.get(VIEW)).toMatchObject([{ state: 'sent', copy: 'IC_9' }]);
+  });
+
+  test('an edit says what GitHub may still show of its comment: what the timeline held, and the edits since', async () => {
+    readOnScreenWith({ before: () => undefined, text: (_, id) => `${id} as it was` });
+    onTestFinished(() => readOnScreenWith(undefined));
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    answers['comments.edit'] = () => ({ kind: 'done', editedAt: 9_000 });
+    for (const text of ['First.', 'Second.']) {
+      await editOnPull(tab(), comment());
+      const box = timelineBoxes.get(VIEW).edits.get('IC_1');
+      if (!box) throw new Error('The edit’s box didn’t open.');
+      box.set({ text });
+      await send(box, 'review');
+    }
+    expect(onPull.get(VIEW)).toMatchObject([
+      { text: 'First.', over: ['IC_1 as it was'] },
+      { text: 'Second.', over: ['IC_1 as it was', 'First.'] },
+    ]);
   });
 
   test('an edit says when GitHub answered it, by GitHub’s clock', async () => {

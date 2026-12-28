@@ -52,7 +52,8 @@ export interface Wrote {
  * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
  * `had` is your verdict as GitHub had it at the press, and `id` the review's, once GitHub took it.
  * One that's `followed` wasn't pressed on the view in this window, but in another tab of its pull
- * request, in a window that has closed, or before Lo last quit, and goes as main says it does.
+ * request, in a window that has closed, before Lo last quit, or to be merged once approved, and goes
+ * as main says it does.
  */
 export interface Sent {
   readonly event: ReviewEventRow;
@@ -183,7 +184,8 @@ const FOLLOWED = {
 
 /**
  * Takes how submitting from view `view` stands, and the review that's of, where this window pressed
- * none on it: one it follows ({@link Sent}), which is over once main says nothing more of it.
+ * none on it, or the last it did is over as main sends another, as approve and ship does: one it
+ * follows ({@link Sent}), which is over once main says nothing more of it.
  */
 export function takeStanding(
   view: string,
@@ -191,7 +193,8 @@ export function takeStanding(
 ): void {
   setSubmitting(view, state);
   const sent = sents.get(view);
-  if (sent && sent.followed !== true) return;
+  const over = sent?.stage === 'done' || sent?.stage === 'failed';
+  if (sent && sent.followed !== true && !(over && state === 'sending')) return;
   if (state === null) {
     // One that didn't go is said until something else is, as one pressed here.
     if (sent?.stage === 'going' || sent?.stage === 'lost') setSent(view, undefined);

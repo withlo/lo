@@ -1,7 +1,9 @@
 // The files as the diff view is given them: in the left panel's order, each starting out as main
-// said, closed when it's viewed, with its viewed mark and what's been worked out of it so far; and
-// whether the middle shows the view drawn of them, or what it says in its place.
+// said, closed when it's viewed, with its viewed mark and what's been worked out of it so far;
+// whether the middle shows the view drawn of them, or what it says in its place; and why one is too
+// large to show.
 
+import { MAX_LINE_BYTES, MAX_SHOWN_BYTES, type TooLarge } from '@lo/review';
 import { bytes } from '@lo/ui';
 import type { DiffFile, FileHeader } from '@lo/ui/code';
 
@@ -10,6 +12,21 @@ import type { Changed } from '../../tree/contract.ts';
 import type { FileVersions, Start } from '../contract.ts';
 import type { Entry, Shown } from './loader.ts';
 import type { ThreadCounts } from './threads.ts';
+
+/** Why a file is too large to show, as a sentence: which limit it's over. */
+export function tooLargeReason(why: TooLarge): string {
+  const limit = bytes(MAX_SHOWN_BYTES);
+  switch (why.kind) {
+    case 'size':
+      return why.size === null
+        ? `It’s over the ${limit} limit.`
+        : `It’s ${bytes(why.size, 'up')}, over the ${limit} limit.`;
+    case 'longLine':
+      return `It has a line over ${bytes(MAX_LINE_BYTES)} long.`;
+    default:
+      throw new Error(`A limit Lo doesn’t know: ${JSON.stringify(why satisfies never)}`);
+  }
+}
 
 /** How a file starts out, with its viewed mark: one viewed that would show its lines starts closed. */
 export function startWith(versions: FileVersions, mark: Mark | undefined): Start {

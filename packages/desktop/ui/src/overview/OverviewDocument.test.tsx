@@ -215,18 +215,20 @@ describe('OverviewDocument', () => {
     const page = render(
       <OverviewDocument
         tree={overview(
-          'See [the store](code:src/store.ts#L4-L9), [the docs](https://example.com/docs) and [plain](http://example.com/).\n',
+          'See [the store](code:src/store.ts#L4-L9), [the docs](https://example.com/docs) and [the app](http://localhost:3000/).\n',
         )}
         onFollow={onFollow}
       />,
     );
     const links = [...page.querySelectorAll('a')];
-    expect(links.map((link) => link.textContent)).toEqual(['the store', 'the docs']);
+    expect(links.map((link) => link.textContent)).toEqual(['the store', 'the docs', 'the app']);
     press(links[0]!, 'Enter');
     click(links[1]!);
+    click(links[2]!);
     expect(onFollow.mock.calls).toEqual([
       [{ kind: 'code', path: 'src/store.ts', lines: { start: 4, end: 9 } }, links[0]],
       [{ kind: 'web', url: 'https://example.com/docs' }, links[1]],
+      [{ kind: 'web', url: 'http://localhost:3000' }, links[2]],
     ]);
   });
 
@@ -468,19 +470,19 @@ describe('blocks', () => {
     expect(linksIn(block).map((each) => each.textContent)).toEqual(['Cache']);
   });
 
-  it('stops at prose whose only links go to web pages, which can be followed, but not to http ones', () => {
-    const [, web, plain, insecure, section] = paragraphsOf(
+  it('stops at prose whose only links go to web pages, http ones too, which can be followed', () => {
+    const [, web, plain, http, section] = paragraphsOf(
       [
         'The [design notes](https://example.com/design) say why.',
         'Nothing here links anywhere.',
-        'The [old notes](http://example.com/old) aren’t opened.',
+        'The [app](http://localhost:3000/) runs here.',
         'As [the tl;dr](#tldr) says.',
       ].join('\n\n'),
     );
-    expect([web, plain, insecure, section].map((block) => block && isStop(block))).toEqual([
+    expect([web, plain, http, section].map((block) => block && isStop(block))).toEqual([
       true,
       false,
-      false,
+      true,
       true,
     ]);
   });
@@ -880,6 +882,24 @@ describe('terms', () => {
     );
     expect(card()).toBeNull();
     expect(document.activeElement).toBe(use);
+  });
+
+  it('keeps the card open for a link whose address is copied, which says so there', async () => {
+    const page = render(
+      <OverviewDocument
+        tree={overview(
+          'Uses [a cache](term:cache).\n\n## Glossary\n\n- **Cache**: see [the app](http://localhost:3000/).\n',
+        )}
+        onFollow={() => Promise.resolve('copied')}
+      />,
+    );
+    focus(term(page));
+    await act(async () => {
+      click(card()!.querySelector('a')!);
+      await Promise.resolve();
+    });
+    expect(card()?.textContent).toContain('see the app.');
+    expect(document.querySelector('.tooltip')?.textContent).toBe('Copied link');
   });
 
   it('copies only a definition’s opening words: no id, nothing that takes focus, no code view', () => {
@@ -1932,7 +1952,7 @@ function allowed(element: string, attribute?: string): boolean {
  */
 const CARD: Readonly<Record<string, readonly string[]>> = {
   div: [],
-  a: ['role', 'tabindex'],
+  a: ['role', 'tabindex', 'aria-description'],
   span: [],
   strong: [],
   em: [],

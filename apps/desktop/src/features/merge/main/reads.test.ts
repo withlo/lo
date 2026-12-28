@@ -141,6 +141,8 @@ function reads(
     view?: PullTabInfo | undefined;
     onScreen?: string | undefined;
     holds?: (tip: string, head: string) => boolean | undefined;
+    /** Whether GitHub took an approval of the head that a read may be from before of: no. */
+    given?: MergeReadsOptions<MergePoller>['given'];
     /** Where each pull request sits: not known yet by default. */
     known?: Placing['known'];
     /** What the merge panel offers: nothing by default. */
@@ -162,6 +164,7 @@ function reads(
       asked.push(`${tip}:${head}`);
       return Promise.resolve(options.holds?.(tip, head));
     },
+    given: options.given ?? (() => false),
     placing: { known: options.known ?? UNPLACED.known },
     offers: options.offers ?? (() => NO_OFFERS),
     publish: (status) => sent.push(status),
@@ -229,6 +232,49 @@ test('a first read that fails says why, and a later failure keeps what was read'
   await settled();
   kept.fake.fail();
   expect(kept.followed.current('t1').kind).toBe('known');
+});
+
+test('an approval GitHub took counts as soon as Lo is told, without a read', async () => {
+  const rule = {
+    requiredApprovals: 1,
+    codeOwnerReview: false,
+    conversationResolution: false,
+    dismissStaleReviews: false,
+    lastPushApproval: false,
+    allowedMethods: undefined,
+    requiredReviewers: false,
+    extraApprovalForCopilot: false,
+  };
+  const owed = factsOf(
+    {
+      author: 'mira-chen',
+      viewerDidAuthor: false,
+      mergeState: 'BLOCKED',
+      reviewDecision: 'REVIEW_REQUIRED',
+    },
+    { rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest', rule }] } },
+  );
+  const taken: string[] = [];
+  const poller = fakePoller(owed);
+  const { followed, fake } = reads({
+    poller,
+    given: (login, pull, { value }) => value === owed && taken.includes(`${login} ${pull.key}`),
+  });
+  followed.follow('t1');
+  await settled();
+  const now = () => {
+    const view = followed.current('t1');
+    return view.kind === 'known' ? view.state : undefined;
+  };
+  expect(now()).toMatchObject({ verdict: 'waiting', yours: null });
+  taken.push(`rozed-bot ${PULL.key}`);
+  followed.placed(PULL, 'rozed-bot');
+  expect(now()).toMatchObject({
+    verdict: 'ready',
+    yours: { event: 'APPROVE', on: HEAD },
+    approvedBy: ['rozed-bot'],
+  });
+  expect(fake.asked).toHaveLength(1);
 });
 
 /** #138 blocked, into a base whose rules want the head up to date with it. */
@@ -493,6 +539,35 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   // Once it's merged there's nothing to say.
   placed.fake.read(factsOf({ state: 'MERGED' }));
   expect(said()).toBeNull();
+});
+
+test('where a pull request sits is worked out only while its view is on screen', async () => {
+  let front = 't1';
+  const seen: (boolean | undefined)[] = [];
+  const known: Placing['known'] = (_poller, _pull, _facts, on) => {
+    seen.push(on);
+    return undefined;
+  };
+  const tab = reads({
+    known,
+    get onScreen() {
+      return front;
+    },
+  });
+  tab.followed.follow('t1');
+  await settled();
+  expect(new Set(seen)).toEqual(new Set([true]));
+  // Another tab is shown. This one is pushed to, and GitHub can't be reached for a while.
+  front = 't2';
+  seen.length = 0;
+  tab.setView(info({ latest: 'f'.repeat(40) }));
+  tab.followed.follow('t1');
+  tab.fake.offline('getaddrinfo ENOTFOUND api.github.com');
+  tab.fake.offline(undefined);
+  expect(seen).toEqual([false, false, false]);
+  front = 't1';
+  tab.followed.shown('t1');
+  expect(seen.at(-1)).toBe(true);
 });
 
 /** `facts` under the rules of main, which has a merge queue. */
