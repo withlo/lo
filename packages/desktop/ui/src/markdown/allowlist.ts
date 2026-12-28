@@ -11,12 +11,12 @@
  */
 export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   p: ['role', 'dir'],
-  h1: ['id', 'tabindex'],
-  h2: ['id', 'tabindex'],
-  h3: ['id', 'tabindex'],
-  h4: ['id', 'tabindex'],
-  h5: ['id', 'tabindex'],
-  h6: ['id', 'tabindex'],
+  h1: ['id', 'tabindex', 'dir'],
+  h2: ['id', 'tabindex', 'dir'],
+  h3: ['id', 'tabindex', 'dir'],
+  h4: ['id', 'tabindex', 'dir'],
+  h5: ['id', 'tabindex', 'dir'],
+  h6: ['id', 'tabindex', 'dir'],
   blockquote: [],
   div: ['role'],
   ul: [],
@@ -50,7 +50,7 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   // An image for each theme: the window's color scheme picks the source.
   picture: [],
   source: ['media', 'srcset'],
-  // Lo's own icons: the fold's chevron, and an alert's before its word.
+  // Lo's own icons: the fold's chevron, an alert's before its word, and a ticked task's tick.
   svg: ['viewBox', 'aria-hidden'],
   path: ['d'],
   circle: ['cx', 'cy', 'r'],

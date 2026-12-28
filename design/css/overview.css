@@ -124,14 +124,52 @@
  * in it or in anything in it, 16 px between blocks and under a heading, and 24 above a heading.
  * A quote's and an alert's blocks are 16 px apart too, but an alert's title, 8 px over the block
  * after it, which the renderer's `comment-blocks` sets. Headings past the reading scale's two take
- * its nearest.
+ * its nearest. A word longer than its line, such as an address, breaks where it must.
  */
+.lo-prose--comment { overflow-wrap: anywhere; }
 .lo-prose--comment > * + * { margin-top: 16px; }
 .lo-prose--comment :is(h1, h2, h3, h4, h5, h6) { margin: 24px 0 0; }
 .lo-prose--comment :is(h1, h2, h3, h4, h5, h6) + :not(h1, h2, h3, h4, h5, h6) { margin-top: 16px; }
 .lo-prose.lo-prose--comment :first-child { margin-top: 0; }
 .lo-prose--comment h1 { font: var(--lo-read-h2); letter-spacing: var(--lo-track-tight); text-wrap: balance; }
 .lo-prose--comment :is(h4, h5, h6) { font: inherit; font-weight: 650; }
+
+/*
+ * A comment's list goes by its level in the comment, though what holds the comment may be a list
+ * too. An item's bullet or number is in its own margin, on the side its text starts from.
+ */
+.lo-prose--comment :is(ul, ol) { padding-left: 0; }
+.lo-prose--comment li { margin-inline-start: 22px; }
+.lo-prose--comment li + li { margin-top: 4px; }
+.lo-prose--comment ul { list-style-type: disc; }
+.lo-prose--comment :is(ul, ol) ul { list-style-type: circle; }
+.lo-prose--comment :is(ul, ol) :is(ul, ol) ul { list-style-type: square; }
+.lo-prose--comment :is(ul, ol) ol { list-style-type: lower-roman; }
+.lo-prose--comment :is(ul, ol) :is(ul, ol) ol { list-style-type: lower-alpha; }
+
+/*
+ * A comment's table is as wide as its words need, up to all of the comment, with its headings as
+ * they're written. One wider than that scrolls in its own box, and no word in it is broken.
+ */
+.lo-prose--comment table { width: auto; max-width: none; overflow-wrap: break-word; }
+.lo-prose--comment th {
+  padding-bottom: 6px;
+  font: inherit; font-weight: 600; letter-spacing: normal; text-transform: none;
+  color: var(--lo-fg);
+}
+.lo-prose--comment td { padding-block: 6px; }
+
+/*
+ * A comment's fold is a line of its text: its chevron is on the text's edge, and so is what it
+ * holds, since most of a bot's comment is folds, in folds.
+ */
+.lo-prose--comment .lo-fold { max-width: none; border: 0; }
+.lo-prose--comment .lo-fold > summary {
+  gap: 4px;
+  min-height: 28px; margin-inline-start: -6px;
+  font: inherit;
+}
+.lo-prose--comment .lo-fold__body { padding: 4px 0 12px; }
 
 /* A defined term: dotted underline, definition on hover or focus */
 .lo-term {
