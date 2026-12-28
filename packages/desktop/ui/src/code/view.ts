@@ -235,12 +235,13 @@ import {
   CollapsedWidget,
   editSlot,
   type FoldEnd,
-  type HeaderCursor,
   type HeaderProblem,
   headerRow,
+  type HeadersShared,
   markHeader,
   MOVED_ATTRIBUTE,
   movedTo,
+  reachHeader,
   setFoldEnd,
   ThreadSizes,
 } from './widgets.ts';
@@ -780,8 +781,8 @@ class View implements DiffView {
   readonly #handleTips: HandleTips;
   /** The file the `+` last came to, whose lines that take a comment the caller was asked for. */
   #askedLines: number | undefined;
-  /** The file whose header the cursor is on, if any: every header reads it as it's drawn. */
-  readonly #headerCursor: HeaderCursor = { file: undefined, ringed: false };
+  /** What every file's header reads as it's drawn. */
+  readonly #headers: HeadersShared = { file: undefined, ringed: false, reach: 0 };
   /** Whether what the reader last did in the code, since focus came to it, was a key. */
   #byKey = false;
   /** The header of the file at the top of the scroll, pinned over it. */
@@ -5123,15 +5124,12 @@ class View implements DiffView {
       key: this.#watchFile,
       read: () => {
         const { file, pinned, shift } = this.#atTop(pane, view);
-        // The path starts where the left column's code does, and side by side, the end stops
-        // short of where the right column's does.
+        // The path starts where the left column's code does.
         const start = gutterWidth(pane === 'inline' ? view : this.views.old);
-        const end = pane === 'inline' ? undefined : gutterWidth(this.views.new);
-        return { file, pinned, shift, start, end, on: this.#cursorFile() ?? file };
+        return { file, pinned, shift, start, on: this.#cursorFile() ?? file };
       },
-      write: ({ file, pinned, shift, start, end, on }) => {
-        const shown = pinned ? { file, info: this.#files[file]!, shift } : undefined;
-        this.#pin.show(shown, start, end);
+      write: ({ file, pinned, shift, start, on }) => {
+        this.#pin.show(pinned ? { file, info: this.#files[file]!, shift } : undefined, start);
         if (on === this.#said.file) return;
         this.#said.file = on;
         this.#on.file(this.#ids[on]!);
@@ -6065,9 +6063,12 @@ class View implements DiffView {
           this.#stray('moved');
         }
       }),
-      // The threads' popover is placed again as what the editor draws changes size.
+      // As what the editor draws changes size, the threads' popover is placed again, and headers
+      // reach as far as the line numbers leave them.
       EditorView.updateListener.of((update) => {
-        if (update.geometryChanged) update.view.requestMeasure(this.#placePop);
+        if (!update.geometryChanged) return;
+        update.view.requestMeasure(this.#placePop);
+        update.view.requestMeasure(this.#reachHeads);
       }),
       fileField,
       // A file's header, and the row under it, draw a band through the gutters.
@@ -6416,6 +6417,27 @@ class View implements DiffView {
   }
 
   /**
+   * How far over the old side the new one's headers reach, for what they say to start where the old
+   * side's code does. It's set on each header, not on the view, whose every line would take it on.
+   */
+  readonly #reachHeads = {
+    read: (): number | undefined => {
+      if (this.#pane !== 'split' || this.dom.clientWidth === 0) return undefined;
+      const [from, to] = [this.views.old, this.views.new].map(
+        ({ contentDOM }) => contentDOM.getBoundingClientRect().left,
+      );
+      return to! - from!;
+    },
+    write: (reach: number | undefined): void => {
+      if (reach === undefined || reach === this.#headers.reach) return;
+      this.#headers.reach = reach;
+      for (const head of this.views.new.contentDOM.querySelectorAll('.lo-diffhead')) {
+        reachHeader(head, reach);
+      }
+    },
+  };
+
+  /**
    * Side by side, where a side is narrower than a comment box may be (`BOX_FLOOR`), every box on
    * that side takes both sides: it reaches over the other side, where the room kept for it is, and
    * over the gutters between (`view.css`). Each side is measured by its own width, as the edge
@@ -6424,6 +6446,7 @@ class View implements DiffView {
    */
   #reach(): void {
     if (this.dom.clientWidth === 0) return;
+    this.#reachHeads.write(this.#reachHeads.read());
     const old = this.views.old.contentDOM.getBoundingClientRect();
     const now = this.views.new.contentDOM.getBoundingClientRect();
     const narrow = (side: DOMRect): boolean =>
@@ -6900,7 +6923,7 @@ class View implements DiffView {
       gaps: this.#gaps[file]!,
       note: this.#noteOf(file),
       draw: this.#draw,
-      cursor: this.#headerCursor,
+      headers: this.#headers,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
       fileThreads: this.#headerThreads(file),
@@ -7735,17 +7758,17 @@ class View implements DiffView {
    * they're drawn.
    */
   #markHeader(file: number | undefined, focused: boolean): void {
-    const cursor = this.#headerCursor;
-    const was = cursor.file;
-    const ringed = focused && (file === was ? cursor.ringed : this.#byKey);
-    if (file === was && ringed === cursor.ringed) return;
-    cursor.file = file;
-    cursor.ringed = ringed;
+    const headers = this.#headers;
+    const was = headers.file;
+    const ringed = focused && (file === was ? headers.ringed : this.#byKey);
+    if (file === was && ringed === headers.ringed) return;
+    headers.file = file;
+    headers.ringed = ringed;
     for (const { contentDOM } of this.#editors()) {
       for (const at of new Set([was, file])) {
         if (at === undefined) continue;
         for (const head of contentDOM.querySelectorAll(`[data-row="${headerRow(at)}"]`)) {
-          markHeader(head, at, cursor);
+          markHeader(head, at, headers);
         }
       }
     }
