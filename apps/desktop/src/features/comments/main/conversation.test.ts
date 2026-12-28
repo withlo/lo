@@ -150,9 +150,18 @@ function poller(answers: Answer[]) {
   const listeners = new Set<(event: PollEvent) => void>();
   const client = {
     githubAhead: () => clock.ahead,
-    graphqlWithErrors() {
+    graphqlWithErrors(_document: unknown, { ids }: { ids?: readonly string[] }) {
       const { now, leftOut } = timeline;
       if (now instanceof Error) return Promise.reject(now);
+      if (ids) {
+        // By ID, each is found however many are left out.
+        const nodes = ids.map((id) => now.find((said) => said.id === id) ?? null);
+        const errors = nodes.flatMap((node, at) =>
+          node ? [] : [{ type: 'NOT_FOUND', path: ['nodes', at], message: 'gone' }],
+        );
+        const repository = { pullRequest: { id: 'PR_94' } };
+        return Promise.resolve({ data: { repository, nodes }, errors });
+      }
       const pullRequest = {
         author: { __typename: 'User', login: 'mona' },
         body: 'Adds the cache.',
@@ -439,9 +448,10 @@ describe('deleting your comment on the pull request', () => {
     expect(fake.sent).toHaveLength(1);
   });
 
-  test('an answer that was lost is settled by whether the timeline read after holds it', async () => {
+  test('an answer that was lost is settled by whether GitHub has it after, however old it is', async () => {
     vi.useFakeTimers();
     const fake = poller([lost()]);
+    fake.timeline.leftOut = 300;
     const { made, stands } = writer(fake);
     fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
     expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'lost' });

@@ -53,6 +53,8 @@ import {
   reviewThreads,
   TIMELINE,
   tookOf,
+  type WrittenNow,
+  writtenNow,
 } from '@lo/github';
 import {
   afterLostEdit,
@@ -287,14 +289,18 @@ function mayHaveGone({ stands }: ActRow, sentAt: number | null): boolean {
   return sentAt !== null || stands === 'unknown' || stands === 'notShown';
 }
 
+/** The ID of what `asked` changes: a comment to delete, or a thread. */
+function changedBy({ thread, comment }: ActAsked): string {
+  return comment ?? thread ?? '';
+}
+
 /**
- * Whether `list`, a read of the threads, shows what `asked` wanted of its thread. One that's gone
- * has nothing left to resolve; nothing's known where the read left some out.
+ * Whether `now`, what GitHub has of what `asked` changes, shows it as asked. A comment to delete is
+ * gone, and a thread that's gone has nothing left to resolve. Nothing where GitHub didn't say.
  */
-function shownIn(list: ReviewThreadList, { thread, change }: ActAsked): boolean | undefined {
-  const found = list.nodes.find(({ id }) => id === thread);
-  if (found) return found.isResolved === (change === 'resolve');
-  return list.missing > 0 ? undefined : true;
+function shows(now: WrittenNow | undefined, { change }: ActAsked): boolean | undefined {
+  if (now?.kind !== 'thread') return now && now.kind === 'gone';
+  return now.fields.isResolved === (change === 'resolve');
 }
 
 /** What an account's writes to a pull request are known by. */
@@ -1946,37 +1952,15 @@ export class Writer {
     }
   }
 
-  /**
-   * Those of `acts`, changes to `target`'s pull request, that reads of it made now show done: a read
-   * that fails says nothing of its own alone.
-   */
+  /** Those of `acts`, changes to `target`'s pull request, that a read of them made now shows done. */
   async #doneOf({ login, pull }: Target, acts: readonly ActRow[]): Promise<ReadonlySet<ActRow>> {
     const poller = await this.#options.poller(login);
-    const signal = AbortSignal.timeout(FIRST_LOOK);
-    const list = acts.some(({ comment }) => comment === null)
-      ? poller.readOnce((client) => reviewThreads(client, pull), signal, 'next')
-      : undefined;
-    const isDone = async (act: ActRow): Promise<boolean> => {
-      const { thread, comment } = act;
-      if (comment === null) return list !== undefined && shownIn(await list, act) === true;
-      const now = await poller.readOnce(
-        (client) => readYours(client, pull, thread, comment, login),
-        signal,
-        'next',
-      );
-      return now === undefined;
-    };
-    const reads = await Promise.allSettled(acts.map(isDone));
-    const why = reads.flatMap((read) => ('reason' in read ? [describe(read.reason)] : []));
-    if (why.length > 0) {
-      this.#options.log(`reading whether changes never sent are done: ${why.join('; ')}`);
-    }
-    return new Set(
-      acts.filter((_, at) => {
-        const read = reads[at];
-        return read?.status === 'fulfilled' && read.value;
-      }),
+    const now = await poller.readOnce(
+      (client) => writtenNow(client, pull, acts.map(changedBy)),
+      AbortSignal.timeout(FIRST_LOOK),
+      'next',
     );
+    return new Set(acts.filter((act) => shows(now.get(changedBy(act)), act)));
   }
 
   /** Does `write` to what Lo keeps of the changes pressed, and says whether it could: they go on. */
@@ -2043,26 +2027,14 @@ export class Writer {
     };
     const { thread, comment } = asked;
     const look = async (poller: WriterPoller): Promise<'again' | undefined> => {
-      let done: boolean | 'again';
-      let went: Now | undefined;
-      if (comment !== null) {
-        const now = await poller.readOnce((client) =>
-          readYours(client, pull, thread, comment, login),
-        );
-        done = now === undefined;
-        went = { deleted: [comment] };
-      } else {
-        const list = await poller.readOnce((client) => reviewThreads(client, pull));
-        const found = list.nodes.find((each) => each.id === thread);
-        done = shownIn(list, asked) ?? 'again';
-        if (found) {
-          const { comments: _, ...fields } = found;
-          went = { fields };
-        }
-      }
-      if (!still() || done === 'again') return done === 'again' ? 'again' : undefined;
+      const id = changedBy(asked);
+      const now = (await poller.readOnce((client) => writtenNow(client, pull, [id]))).get(id);
+      const done = shows(now, asked);
+      if (!still()) return undefined;
+      if (done === undefined) return 'again';
       if (done) {
-        poller.took(pull, tookOf(went));
+        const fields = now?.kind === 'thread' ? now.fields : undefined;
+        poller.took(pull, tookOf(comment === null ? { fields } : { deleted: [comment] }));
         this.#actDone(target, asked);
         readAgain(poller, pull, thread);
       } else ended(earlier === true && comment === null ? 'notShown' : 'notDone');
