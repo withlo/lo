@@ -42,6 +42,7 @@ import type {
   DiffState,
   FileText,
   FileVersions,
+  Listed,
   Source,
   Version,
   WholeText,
@@ -412,25 +413,17 @@ export class DiffTab {
     this.#options.drawn(head);
   }
 
-  /**
-   * The texts of the files at places `files` of the diff at `head`, of `comparison`, compared with
-   * `compareFrom`, with `since`'s files from where they left off, from `from`.
-   */
-  async texts(
-    head: string,
-    comparison: string | null,
-    compareFrom: string | null,
-    since: string | null,
-    from: Source,
-    files: readonly number[],
-  ): Promise<FileText[]> {
+  /** The texts of the files at places `files` of the diff, while its files are still `listed`. */
+  async texts(listed: Listed, files: readonly number[]): Promise<FileText[]> {
     const at = this.#at;
+    const { from } = listed;
     if (
       !at ||
-      at.head !== head ||
-      (at.comparing?.key ?? null) !== comparison ||
-      (at.compareFrom ?? null) !== compareFrom ||
-      (at.since ?? null) !== since ||
+      at.head !== listed.at ||
+      (at.comparing?.key ?? null) !== listed.comparison ||
+      (at.compareFrom ?? null) !== listed.compareFrom ||
+      (at.start ?? null) !== listed.start ||
+      (at.since ?? null) !== listed.since ||
       at.from !== from ||
       !at.files
     ) {
@@ -509,6 +502,9 @@ export class DiffTab {
     if (version === 'new') {
       rev = at.head;
     } else {
+      // Until the local copy has listed the files, it's still working out what they start from.
+      const starts = local?.kind === 'ready' && local.mergeBase !== null;
+      if (!comparing && starts && at.start === undefined && !at.problem) return { kind: 'waiting' };
       // The base's files only as the comparison names them: a file it changes, where it was.
       const known = at.files?.some((file) => {
         const was = basePath(file);
@@ -525,7 +521,7 @@ export class DiffTab {
       } else if (local?.kind !== 'ready' || local.mergeBase === null) {
         return { kind: 'refused', why: 'unrelated' };
       } else {
-        rev = parseOid(local.mergeBase);
+        rev = at.start ?? parseOid(local.mergeBase);
       }
     }
     const opening = this.#options.reads.clone();

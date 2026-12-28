@@ -306,9 +306,10 @@ and the whole-file view.
 - **A PR read before** opens on what Lo saved of it, without waiting for GitHub or for a fetch of
   another tab's: its header, timeline and threads as GitHub last gave them, and its files and diff
   from the copy, at the revision GitHub last named. After a restart, offline, or while GitHub is
-  slow to answer, it can be read all the same. What GitHub then says changes in place, and a push Lo
-  hadn't seen waits in its banner once the diff is drawn, as one made while you read does. Loading
-  it shows what changed since you last looked, as opening there does.
+  slow to answer, it can be read all the same. What GitHub then says changes in place, the files and
+  their diff together where the PR's base has moved, and a push Lo hadn't seen waits in its banner
+  once the diff is drawn, as one made while you read does. Loading it shows what changed since you
+  last looked, as opening there does.
 - **Before the copy is ready.** Lo shows GitHub's own diff, builds the file tree from GitHub's API
   and shows the overview. A stack's layer shows GitHub's comparison with the layer below instead,
   which lists 300 files at most. When GitHub can't compare them, the layer shows its own pull

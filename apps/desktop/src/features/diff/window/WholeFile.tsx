@@ -55,6 +55,7 @@ import {
   readWhole,
   setWholeDrawn,
   tooLargeReason,
+  wholeFrom,
   wholeWork,
 } from './whole.ts';
 
@@ -135,9 +136,15 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const local = useLocalCopy(tab.id);
   const page = usePage();
   const head = state?.at ?? undefined;
-  // A stack's layer's base side starts where its diff does.
-  const from = state?.compareFrom ?? null;
+  const from = wholeFrom(state, open?.version);
   const copyReady = local?.kind === 'ready' && local.head === head;
+  // Main reads the base's version of a file once it knows where the diff starts, or that it can't.
+  const settled =
+    open?.version !== 'old' ||
+    state?.start != null ||
+    state?.comparison != null ||
+    state?.problem != null;
+  const readable = copyReady && settled;
   const change = open && changedIn(state?.files, open.key);
   const path = open && pathIn(change, open.version, () => open.path);
   const hints = useTabState(hintsShown, tab.id, (each) => each.file);
@@ -162,19 +169,19 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     if (shown && key !== undefined) followFile(tab.id, key);
   }, [tab.id, key, shown]);
 
-  // Read anew for another file, version, head or start; again once the local copy has the head,
-  // and after a failure when the file is asked for again.
+  // Read anew for another file, version, head or start; again once the local copy has it, and after
+  // a failure when the file is asked for again.
   useEffect(() => {
     const filePath = latest.current.path;
     if (!open || head === undefined || !filePath) return;
     const now = reads.get(tab.id);
     if (readOf(now, open, head, from)) {
-      const again = (now.content.kind === 'waiting' && copyReady) || now.content.kind === 'failed';
+      const again = (now.content.kind === 'waiting' && readable) || now.content.kind === 'failed';
       if (!again) return;
     }
     const large = readOf(now, open, head, from) && now.large;
     readWhole(tab.id, { ...open, path: filePath }, head, from, large, wholeWork(tab.id));
-  }, [tab.id, open, head, from, copyReady]);
+  }, [tab.id, open, head, from, readable]);
 
   // What keys act on while there's no code to act on.
   useEffect(() => {

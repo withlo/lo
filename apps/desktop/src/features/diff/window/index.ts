@@ -55,6 +55,7 @@ import {
   readWhole,
   WHOLE_VIEW,
   wholeDrawn,
+  wholeFrom,
   wholeWork,
 } from './whole.ts';
 
@@ -114,7 +115,7 @@ interface WholeOn {
   readonly path: TreePath;
   /** The head on screen. */
   readonly head: string | undefined;
-  /** The commit a stack's layer's diff starts from, if any. */
+  /** Where the version shown is read from, as {@link wholeFrom} says. */
   readonly from: string | null;
   readonly read: Read | undefined;
 }
@@ -134,7 +135,7 @@ function wholeOnScreen(): WholeOn | undefined {
     change,
     path,
     head: state?.at ?? undefined,
-    from: state?.compareFrom ?? null,
+    from: wholeFrom(state, open.version),
     read: reads.get(tab.id),
   };
 }

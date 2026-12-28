@@ -374,6 +374,7 @@ describe('a tab’s diff in the window', () => {
               at: HEAD,
               comparison: null,
               compareFrom: null,
+              start: null,
               since: null,
               from,
               files: places,
@@ -600,6 +601,68 @@ describe('a tab’s diff in the window', () => {
     expect(loader.snapshot().ready?.compareFrom).toBe(from);
     // No file's lines went into the view drawn before.
     expect(heard.filter((line) => line.startsWith('lines'))).toEqual([]);
+  });
+
+  it('starts again, never in place, when a head’s changes start elsewhere than they did', async () => {
+    const [first, second] = ['e'.repeat(40), 'f'.repeat(40)];
+    const files = [versions('a.ts'), versions('z.ts')];
+    const { done, list } = work();
+    list(files);
+    const asked: { start: string | null; files: number[] }[] = [];
+    const loader = new Loader({
+      ...done,
+      texts: (input) => {
+        asked.push({ start: input.start, files: input.files });
+        return done.texts(input);
+      },
+    });
+    loader.setWhitespace(true);
+    // GitHub's files, which don't say where they start, and then the local copy's in their place.
+    loader.take(state(files, 'github'));
+    await settle(loader);
+    loader.take({ ...state(files), start: first });
+    await settle(loader);
+    const drawn = loader.snapshot().ready;
+    expect(drawn).toMatchObject({ from: 'local', start: null });
+    const { made, heard } = sink();
+    loader.attach(made);
+
+    // Main works the files out again from another start, and nothing of the last list is asked for.
+    loader.take(state(null, null));
+    expect(loader.snapshot()).toMatchObject({ ready: undefined, held: drawn });
+    loader.load('d0');
+    // The same file has another place in the next list.
+    const next = [versions('a.ts'), versions('b.ts'), versions('z.ts')];
+    list(next);
+    loader.take({ ...state(next), start: second });
+    expect(loader.snapshot()).toMatchObject({ ready: undefined, held: drawn });
+    await settle(loader);
+
+    expect(asked).toEqual([
+      { start: null, files: [0, 1] },
+      { start: first, files: [0, 1] },
+      { start: second, files: [0, 1, 2] },
+    ]);
+    expect(loader.snapshot()).toMatchObject({ ready: { start: second }, held: undefined });
+    expect(loader.shown(loader.ids.of('z.ts'))?.lines.new).toEqual(['z.ts', 'new']);
+    // No file's lines went into the view drawn before.
+    expect(heard.filter((line) => line.startsWith('lines'))).toEqual([]);
+  });
+
+  it('starts again when it’s told of the next start’s files alone', async () => {
+    const files = [versions('a.ts')];
+    const { done, list } = work();
+    list(files);
+    const loader = new Loader(done);
+    loader.setWhitespace(true);
+    loader.take({ ...state(files), start: 'e'.repeat(40) });
+    await settle(loader);
+    const drawn = loader.snapshot().ready;
+
+    loader.take({ ...state(files), start: 'f'.repeat(40) });
+    expect(loader.snapshot()).toMatchObject({ ready: undefined, held: drawn });
+    await settle(loader);
+    expect(loader.snapshot().ready?.start).toBe('f'.repeat(40));
   });
 
   it('loads a large file when it’s asked for, and says when it can’t', async () => {
