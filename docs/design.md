@@ -18,7 +18,7 @@ talks to GitHub directly and has no backend of its own.
   last review".
 - **Code.** Syntax-based navigation everywhere, plus types, hovers and exact references from
   language servers on repos you trust.
-- **Merging.** Approve and ship on one key, a clear "why can't this merge" panel, and full merge
+- **Merging.** Approve and merge on one key, a clear "why can't this merge" panel, and full merge
   queue support.
 
 ### Principles
@@ -252,8 +252,8 @@ and the whole-file view.
   for the whole repo: every open tab of it, its merge queue and its glossary. It's there on a page
   that can't be read too. Lo remembers that for the repo, over its owner's answer. Drafts stay with
   the account that wrote them, and nothing is sent as an account other than the one shown, but for
-  one thing: auto-merge that Approve and ship turned on is turned off again after a push as the
-  account that turned it on.
+  one thing: auto-merge turned on with your approval is turned off again after a push as the account
+  that turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -1280,14 +1280,15 @@ trust.
   pending review publishes every comment in it, so right before, Lo reads which it holds: with one
   the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the dialog comes back
   with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
-  list it, the dialog says so, with "Submit it on GitHub", and so does Approve and ship's. Ones you
-  wrote in Lo since go. A review that hasn't left within 30 seconds of the press, sleep included,
-  never goes: one that landed hours later would be a surprise. A pull request's tabs share one
-  summary. If it fails, the header says so and opens the dialog again, your summary in it, with why,
-  until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
-  header, or once its tab closes or its repo's account is switched with GitHub's answer lost, a
-  toast says how it went. If the window closes while a review is on its way, the next one shows it
-  so, and says if it didn't go: in the header, or in a toast where that isn't on screen.
+  list it, the dialog says so, with "Submit it on GitHub", and so does the merge panel for an
+  approval that goes before a merge. Ones you wrote in Lo since go. A review that hasn't left within
+  30 seconds of the press, sleep included, never goes: one that landed hours later would be a
+  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
+  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
+  give it on github.com. Away from that header, or once its tab closes or its repo's account is
+  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
+  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
+  where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
@@ -1296,9 +1297,9 @@ trust.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
-  So Submit review… and the timeline's comment box stay, and only what merges, Approve and ship
+  So Submit review… and the timeline's comment box stay, and only what merges, Approve and merge…
   among it, is dimmed, saying the PR is merged or closed.
-- **Approve and ship.** `⌘⇧⏎`, described in section 11.
+- **Approve and merge.** `⌘⇧⏎`, described in section 11.
 
 ### Threads panel
 
@@ -1472,11 +1473,13 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   still checking), or a block Lo may not see all of, the main button turns on auto-merge. GitHub
   then merges the PR, or adds it to the queue, once they clear. The panel says what GitHub waits
   for, and warns when a push before then would merge too, as when the base branch keeps approvals
-  through a push. It goes only for a PR alone or a GitHub stack's bottom layer: for a stack's upper
-  layers, whose merge would take the layers below, for any layer of a chain, and where Lo doesn't
-  know where the PR sits, Lo refuses and says why. `a` in the panel turns it on too, or off when
-  it's on, and leaves the panel open. If nothing blocks the merge by the time it's sent, GitHub
-  refuses auto-merge, and the panel offers the merge itself in its place.
+  through a push. Once you've approved the revision on screen, Lo watches for that push (see "The
+  watch" under "Approve and merge"), and the panel says so. It goes only for a PR alone or a GitHub
+  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, for any
+  layer of a chain, and where Lo doesn't know where the PR sits, Lo refuses and says why. `a` in the
+  panel turns it on too, or off when it's on, and leaves the panel open. If nothing blocks the merge
+  by the time it's sent, GitHub refuses auto-merge, and the panel offers the merge itself in its
+  place.
 - **Admin override.** "Bypass rules…" merges past the base branch's rules. It's offered only to an
   account GitHub lets bypass them, for a PR that rules block rather than a draft or conflicts, that
   isn't queued, and that sits alone or as a GitHub stack's bottom layer, as for auto-merge. It has
@@ -1489,11 +1492,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
   there is to it. If there's more, such as a layer that would move, or another account, branch,
   revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
-  another press. Nothing goes later than 15 seconds after the press, by the clock, so a merge
-  pressed before the computer slept doesn't go as it wakes. `Esc` in the panel, or its Cancel, takes
-  the press back until it's sent; closing the panel by a click elsewhere, or switching tabs,
-  doesn't, and the panel opened again still can. A PR has one press held at a time, and a merge past
-  the rules is never held.
+  another press. After 15 seconds nothing goes either: "Couldn't check it in time." `Esc` in the
+  panel, or its Cancel, takes the press back until it's sent; closing the panel by a click
+  elsewhere, or switching tabs, doesn't, and the panel opened again still can. A PR has one press
+  held at a time, and a merge past the rules is never held.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1501,6 +1503,12 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   the panel adds "May include commits from other open pull requests Lo couldn’t read". A press held
   until then isn't sent, since you hadn't seen that. The next one is, and nothing about it blocks
   the merge.
+- **Soon after the press, or not at all.** Whatever a press sends that merges goes within 30 seconds
+  of it, by the clock, held or not: the merge, the queue entry or auto-merge, a merge in
+  auto-merge's place, and what follows an approval or a chain layer's move. So nothing merges as a
+  computer that slept wakes, or long after you went on. Past that nothing goes: the header says so,
+  with "It took too long.", and the panel waits for another press. The layers a chain's merge leaves
+  to move still do, once it went.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
@@ -1525,61 +1533,85 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   `mergePullRequest`, untried there. The GitHub client refuses to send either, and
   `lo/no-older-merge` says so where one is written.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
-  entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on
-  whatever tab is on screen. On its own tab the header says how it goes, and the panel, opened
-  again, how far it has got. Whenever that status isn't on screen, as with another tab, a run of
-  layers or nobody signed in, a toast says how it ended, with "Open #4821" for one that needs you. A
-  merge whose answer was lost is "Merge not confirmed", and the panel's button is "Check again",
-  which only looks.
+  entry, auto-merge, a removal from the queue, and an approval with what follows it take turns. A
+  merge goes on whatever tab is on screen. On its own tab the header says how it goes, and the
+  panel, opened again, how far it has got. Whenever that status isn't on screen, as with another
+  tab, a run of layers or nobody signed in, a toast says how it ended, with "Open #4821" for one
+  that needs you. A merge whose answer was lost is "Merge not confirmed", and the panel's button is
+  "Check again", which only looks.
 - **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
   8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then, or no
   window was open to say, it says when it next starts, in a toast, or on the PR's tab if that's on
   screen: "Merged #4821", "Merged #4820 only" for a stack that landed in part, "Couldn't merge
   #4821" with why, or "Merge not confirmed". It looks at GitHub first, by the ID GitHub gave the
-  merge, or by reading the PR, and never sends the merge again. A press it still held is "#4821 not
-  merged", since it wasn't sent before Lo quit, and isn't sent after. A chain's layers above don't
-  move once Lo has quit: those GitHub didn't move itself are named, "#4822 wasn't moved onto main",
-  with "Move #4822".
+  merge, or by reading the PR, and never sends the merge again. While GitHub can't be reached, it's
+  "Merge not confirmed". A press it still held is "#4821 not merged", since it wasn't sent before Lo
+  quit, and isn't sent after. A chain's layers above don't move once Lo has quit: those GitHub
+  didn't move itself are named, "#4822 wasn't moved onto main", with "Move #4822".
 - **Branches.** Lo never deletes branches. The repo's own auto-delete setting applies.
 - **Out-of-date branches.** Lo shows that a branch is out of date but doesn't offer GitHub's "Update
   branch," because that adds a commit to the PR. The author or agent updates it.
 
-### Approve and ship
+### Approve and merge
 
-`⌘⇧⏎` opens one confirmation that lists each step: check that the revision on screen is still the
-newest push, approve (with your summary and pending comments, and skipped on your own PRs), then
-what Lo expects to follow: merge, join the queue, or turn on auto-merge. Lo checks with GitHub for
-20 seconds at most before it shows that, and otherwise says GitHub took too long. If it's only
-waiting on checks or other approvals, that is auto-merge, so the PR goes in once ready. If something
-waiting won't fix blocks it (conflicts, failed checks, changes requested), Lo stops after approving
-and shows why. Your approval stays.
+`⌘⇧⏎` opens the merge panel on approving first, and so does its "Approve and merge…" button, there
+whenever your approval is what's missing. The panel then lists each step: "Approve r5.", with your
+summary and pending comments, which go with it, then what follows, "Merge #4821 into main.", its
+entry in the queue, or "Merge #4821 into main once ci passes.", which is auto-merge. `⌘⏎` does all
+of it, and the panel closes. The header says "Approving…" until GitHub has taken the approval, and
+then what a merge, a queue entry or auto-merge says. While the panel is on that, `a` turns nothing
+on. With nothing of yours to approve, on your own PR or one you already approved, the panel is the
+plain one.
 
-- **What it approves.** Only the revision on screen, so it merges only a PR alone or the bottom
-  layer of a GitHub stack, and nothing with it. Where a merge would take others along, as for a
-  GitHub stack's layer above the bottom, or a chain's layers, or where the merge panel wouldn't
-  merge from, Lo approves and stops, says why, and leaves the merge to the merge panel (`m`).
-- **Running it.** Lo reads GitHub again as you confirm. If anyone pushed since the revision you saw,
-  it stops before approving and offers "See r2 → r3". Otherwise it approves, waits until GitHub
-  shows the approval, and goes on only if GitHub then allows what you confirmed, into the branch you
-  confirmed. The merge, queue entry or auto-merge goes through the same checks as the merge panel's.
-  An approval whose answer is lost is settled by reading your reviews, and nothing more is sent
-  until it is. Lo waits a minute at most for that, and only while the tab is open: then it stops,
-  says it can't tell whether GitHub took the approval, and merges nothing.
+- **What it goes for.** What would be left once you've approved: only that, and what waiting clears.
+  Where something else is in the way (conflicts, failed checks, changes someone else requested), the
+  button is dimmed and the panel says what, and `A` still approves alone. You approve only the
+  revision on screen, so it merges only a PR alone, the bottom layer of a GitHub stack, or a chain's
+  bottom layer that sits on the root already. Where a merge would take others along, the panel says
+  which, and leaves the merge to a press of its own.
+- **Running it.** The approval goes at the press, for the revision on screen, and the rest right
+  after GitHub's answer, through the checks the merge panel's go through. A merge waits a moment for
+  GitHub to count your approval, since GitHub would refuse it otherwise. If auto-merge can't be
+  turned on because nothing blocks the PR any more, Lo merges it, as you asked. Your approval stays,
+  whatever comes of the rest: "Couldn't merge", with "Approved." before why. A press made while Lo
+  is still reading where the PR sits, or whose commits it takes, is held as a merge's is, once the
+  panel has listed what it approves. If it never goes, nothing was approved: "Not approved", with
+  why.
+- **How long the rest has.** The approval and the rest share the press's 30 seconds. Past that the
+  header says "Not merged", with "Approved. It took too long.", and the merge waits for a press of
+  its own.
+- **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
+  reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
+  approves that revision again until GitHub says your approval was dismissed, not even a Lo quit
+  before the rest went and started again. What the merge needs leaves a dismissed review out, as it
+  does one GitHub doesn't show yet, so where your approval isn't there 30 seconds on, Lo asks GitHub
+  for your reviews, which say which it is. Only the review dialog approves again, with a summary or
+  comments to go with it.
+- **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
+  until it knows. If they don't show it 30 seconds on, GitHub didn't take it: "Couldn't approve".
+  Where Lo can't read them for a minute, the header says "Approval not confirmed", and "Check again"
+  only looks, and nothing in the panel approves. If it finds your approval, the merge still waits
+  for a press of its own.
+- **Quitting.** Lo waits for it as for a merge, and says once, when it next starts, what didn't go:
+  "#4821 not approved" for an approval it never sent, "Couldn't approve #4821" with why for one
+  GitHub refused, or "Approved #4821, but couldn't merge it". An approval whose answer was lost it
+  looks for first, as it does any review's.
 - **The watch.** GitHub keeps auto-merge on after a push, and unless the base branch wants a new
-  approval, the push merges with your approval. So Lo watches the auto-merge it turned on after
-  approving someone else's PR. The watch survives a restart, and reads the PR every 2 minutes, or 5
-  while Lo isn't in front, whether or not a tab shows it. On a push that would merge with your
-  approval, Lo turns auto-merge off and says so in a banner on the PR's tab, or in a toast while
-  another tab is on screen: "Lo turned off auto-merge: mira-chen pushed r4 2 min ago after you
-  approved r3." The banner offers the merge panel. The watch ends when the PR merges or closes, when
-  auto-merge stops being the one Lo turned on, when GitHub refused to turn it on, and when the base
-  branch wants a new approval after a push, so a push can't merge with yours. It also ends, and Lo
-  says so, once GitHub refuses the PR to the account that turned it on at two of those reads in a
-  row. Lo tries again after a restart, and once you dismissed the banner, says the same again only
-  after it could watch in between. That banner also goes when the PR merges or closes; one about a
-  push stays, put in the past, since it may be the only word of a push that merged with your
-  approval. Any of them goes once another watch of the PR starts, and once auto-merge reads as off
-  with the PR open and not in the queue.
+  approval, the push merges with your approval. So Lo watches the auto-merge it turned on for a
+  revision you had approved, by the same press or before it, as with `A`. Where Lo can't keep the
+  watch, as on a full disk, it doesn't turn auto-merge on, and says why. The watch survives a
+  restart, and reads the PR every 2 minutes, or 5 while Lo isn't in front, whether or not a tab
+  shows it. On a push that would merge with your approval, Lo turns auto-merge off and says so in a
+  banner on the PR's tab, or in a toast while another tab is on screen: "Lo turned off auto-merge:
+  mira-chen pushed r4 2 min ago after you approved r3." The banner offers the merge panel. The watch
+  ends when the PR merges or closes, when auto-merge stops being the one Lo turned on, when GitHub
+  refused to turn it on, and when the base branch wants a new approval after a push, so a push can't
+  merge with yours. It also ends, and Lo says so, once GitHub refuses the PR to the account that
+  turned it on at two of those reads in a row. Lo tries again after a restart, and once you
+  dismissed the banner, says the same again only after it could watch in between. That banner also
+  goes when the PR merges or closes; one about a push stays, put in the past, since it may be the
+  only word of a push that merged with your approval. Any of them goes once another watch of the PR
+  starts, and once auto-merge reads as off with the PR open and not in the queue.
 
 ### Stacks
 
@@ -1658,6 +1690,9 @@ the main button says "Checking…". Where it can't tell, the panel says why.
   entry left, got a newer push or the tab changed branch, asks again if the layers that leave with
   it changed, and refuses `J` once the account is no longer an admin. A change takes its PR's turn
   among merge writes, so it never races a merge.
+- **Quitting.** What you confirmed right before you quit, or auto-merge turned off, gets the wait a
+  merge does. What didn't go by then, or may not have, Lo says in a toast when it next starts, with
+  "Open #264", and never sends it again.
 
 ## 12. Keyboard, windows and opening links
 
@@ -1677,7 +1712,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                             |
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
-| Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                        |
+| Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                       |
 | Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                   |
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
@@ -1701,11 +1736,15 @@ so marks and formatting have no use there. The merge panel and the merge queue a
 anywhere in what holds it. In a pull request's tab with nothing in front, it opens your review. In
 every dialog it presses the main button and `Esc` leaves. Only a fresh press sends, never a held
 key, and only what was on screen as it was pressed: one made while a dialog still checks waits for
-the check, and goes only if nothing it showed has changed. Pressed twice in a moment it counts once,
-so a doubled `⌘⏎` never sends what the first one opened, as a double click doesn't; opened by
-another key, as with `A ⌘⏎` or `m ⌘⏎`, it goes as fast as you type it. A panel that opens under the
-pointer, as the merge panel and Submit review do, takes no click in its first 350 ms, and never a
-double click, however slow. Plain `⏎` opens, goes to or picks something, and never sends.
+the check, and goes only if nothing it showed has changed. It's never lost in silence. `Esc` and
+Cancel take it back until it's sent, a click elsewhere or another tab doesn't, and one that can't go
+says why. The merge panel's, which main holds, is the pattern. The shared dialog does its half for
+any other: it passes on every press as it was drawn (`keeps`), and says how it was left (`by`, in
+`onOpenChange`). Pressed twice in a moment it counts once, so a doubled `⌘⏎` never sends what the
+first one opened, as a double click doesn't; opened by another key, as with `A ⌘⏎` or `m ⌘⏎`, it
+goes as fast as you type it. A panel that opens under the pointer, as the merge panel and Submit
+review do, takes no click in its first 350 ms, and never a double click, however slow. Plain `⏎`
+opens, goes to or picks something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code
@@ -1828,8 +1867,7 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **Merges** also carry the commit you were looking at. If someone pushed after it, GitHub refuses
   the merge, and "Show r6" loads the new revision, as the tab's banner does, ready to merge. GitHub
   doesn't check the branch, so Lo does, right before it sends the merge.
-- **Approve and ship** checks for a newer push before it does anything, and if there is one it stops
-  before approving.
+- **Approve and merge** approves the commit you were looking at, and merges that one or nothing.
 
 ### GitHub
 
@@ -1940,7 +1978,7 @@ a server stops once its PR hasn't been on screen for 10 minutes.
 
 - **Logic.** Unit tests cover the packages that make decisions, each fed from fixtures: stacks,
   revisions, moved-code detection, review order, PR links, why a PR can't merge, and every outcome
-  of approve and ship.
+  of approving and merging at once.
 - **Git.** Tests build real repos in temporary folders and script commits, rebases, force-pushes and
   squash merges. They check rebase-aware comparison, fetching PR refs into a partial clone, and that
   fetched revisions survive a force-push.

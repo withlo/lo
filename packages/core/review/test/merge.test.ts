@@ -32,9 +32,8 @@ import {
   STATUS_STATES,
 } from '../src/merge/github.ts';
 import {
-  afterApproving,
   approveAndShip,
-  planWording,
+  countsYourApproval,
   type Approval,
   type ApproveAndShip,
   type Plan,
@@ -121,35 +120,8 @@ function you(fields: Partial<Viewer> = {}): Viewer {
   });
 }
 
-function plan(approval: Approval, likely: Ship): ApproveAndShip {
-  return {
-    kind: 'plan',
-    plan: {
-      head: HEAD,
-      approval,
-      likely,
-      staleApprovalWarning: false,
-      approvalOutlivesPush: false,
-    },
-  };
-}
-
-/** The plan, with the confirmation warning that a later push could merge without a new review. */
-function warned(given: ApproveAndShip): ApproveAndShip {
-  const outlives = outlived(given);
-  return outlives.kind === 'plan'
-    ? { kind: 'plan', plan: { ...outlives.plan, staleApprovalWarning: true } }
-    : outlives;
-}
-
-/**
- * The plan, where a push after the approval would still count it: the base branch's rules keep
- * approvals, and it isn't your own pull request.
- */
-function outlived(given: ApproveAndShip): ApproveAndShip {
-  return given.kind === 'plan'
-    ? { kind: 'plan', plan: { ...given.plan, approvalOutlivesPush: true } }
-    : given;
+function plan(approval: Approval, follows: Ship): ApproveAndShip {
+  return { kind: 'plan', plan: { head: HEAD, approval, follows, approved: expect.anything() } };
 }
 
 /** The plan for a snapshot that gets one. */
@@ -217,20 +189,18 @@ test('a dependency bump waits on ci and an approval', () => {
   expect(mergeStatus(bump)).toMatchObject({ kind: 'waiting', autoMerge: false });
   expect(mergeAction(bump)).toEqual({ kind: 'notPossible', reason: { kind: 'blocked' } });
   expect(approveAndShip(bump)).toEqual(
-    warned(
-      plan(APPROVE, {
-        kind: 'autoMerge',
-        method: 'SQUASH',
-        waitingOn: [
-          check(checkRun('test (ubuntu)', 'IN_PROGRESS')),
-          check(checkRun('test (macos)', 'QUEUED')),
-        ],
-      }),
-    ),
+    plan(APPROVE, {
+      kind: 'autoMerge',
+      method: 'SQUASH',
+      waitingOn: [
+        check(checkRun('test (ubuntu)', 'IN_PROGRESS')),
+        check(checkRun('test (macos)', 'QUEUED')),
+      ],
+    }),
   );
 });
 
-test('a dependency bump with ci done merges once github agrees after you approve', () => {
+test('a dependency bump with ci done merges once github counts your approval', () => {
   const bump = dependencyBump({
     requiredChecks: bumpChecks({
       1: checkRun('test (ubuntu)', 'COMPLETED', 'SUCCESS'),
@@ -240,14 +210,8 @@ test('a dependency bump with ci done merges once github agrees after you approve
   const given = thePlan(bump);
 
   expect(given.approval).toEqual(APPROVE);
-  expect(given.likely).toEqual({ kind: 'merge', method: 'SQUASH' });
-  expect(planWording(given)).toBe(
-    'will likely merge. While auto-merge is on, a push could merge without a new review',
-  );
-  expect(afterApproving(approvedByYou(bump, 'APPROVED', 'CLEAN'), given)).toEqual({
-    kind: 'merge',
-    method: 'SQUASH',
-  });
+  expect(given.follows).toEqual({ kind: 'merge', method: 'SQUASH' });
+  expect(countsYourApproval(approvedByYou(bump, 'APPROVED', 'CLEAN'), HEAD)).toBe(true);
 });
 
 test('a dependency bump whose tests failed stops after approving', () => {
@@ -265,10 +229,7 @@ test('a dependency bump whose tests failed stops after approving', () => {
     check(commitStatus('license/cla', 'EXPECTED')),
   ];
   expect(given.approval).toEqual(APPROVE);
-  expect(given.likely).toEqual(blocked(expected));
-  expect(afterApproving(approvedByYou(bump, 'APPROVED', 'BLOCKED'), given)).toEqual(
-    blocked(expected),
-  );
+  expect(given.follows).toEqual(blocked(expected));
 });
 
 test('a failing status beside a passing check run of the same name blocks it', () => {
@@ -362,11 +323,8 @@ test('your approval covers your team and auto merge waits for the other', () => 
     more: 0,
     codeOwners: [{ kind: 'team', slug: 'acme/platform' }],
   };
-  const given = thePlan(change);
 
-  expect(given.likely).toEqual({ kind: 'autoMerge', method: 'SQUASH', waitingOn: [otherTeam] });
-  expect(planWording(given)).toBe('will likely wait for approvals, with auto-merge on');
-  expect(afterApproving(approvedForPayments(change), given)).toEqual({
+  expect(thePlan(change).follows).toEqual({
     kind: 'autoMerge',
     method: 'SQUASH',
     waitingOn: [otherTeam],
@@ -381,7 +339,7 @@ test('once the other team approved your approval merges it', () => {
   expect(approveAndShip(change)).toEqual(plan(APPROVE, { kind: 'merge', method: 'SQUASH' }));
 });
 
-test('a code owner who only commented is waited on rather than merged past', () => {
+test('a code owner who only commented keeps your approval from counting', () => {
   // The platform team's owner left a comment. GitHub dropped the team's request, and a comment
   // isn't an opinionated review, so nothing in the snapshot names the owner GitHub still needs.
   const original = checkoutChange();
@@ -389,14 +347,10 @@ test('a code owner who only commented is waited on rather than merged past', () 
     ...original,
     reviewRequests: original.reviewRequests.filter((_, index) => index !== 1),
   };
-  const given = thePlan(change);
 
-  expect(given.likely).toEqual({ kind: 'merge', method: 'SQUASH' });
-  expect(afterApproving(approvedForPayments(change), given)).toEqual({
-    kind: 'autoMerge',
-    method: 'SQUASH',
-    waitingOn: [{ kind: 'approvals', more: 0, codeOwners: [] }],
-  });
+  // GitHub refuses the merge, then: Lo asks it to skip no rule.
+  expect(thePlan(change).follows).toEqual({ kind: 'merge', method: 'SQUASH' });
+  expect(countsYourApproval(approvedForPayments(change), HEAD)).toBe(false);
 });
 
 test('unresolved conversations stop it after approving', () => {
@@ -455,16 +409,9 @@ function approvedInQueuedRepository(): MergeSnapshot {
 
 test('a queue branch joins the queue once you approve', () => {
   const queued = queuedRepository();
-  const given = thePlan(queued);
 
-  expect(approveAndShip(queued)).toEqual(warned(plan(APPROVE, { kind: 'enqueue' })));
-  expect(planWording(given)).toBe(
-    'will likely join the merge queue. While auto-merge is on, a push could merge without a ' +
-      'new review',
-  );
-  expect(afterApproving(approvedByYou(queued, 'APPROVED', 'CLEAN'), given)).toEqual({
-    kind: 'enqueue',
-  });
+  expect(approveAndShip(queued)).toEqual(plan(APPROVE, { kind: 'enqueue' }));
+  expect(countsYourApproval(approvedByYou(queued, 'APPROVED', 'CLEAN'), HEAD)).toBe(true);
 });
 
 test('an approved pull request on a queue branch offers the queue', () => {
@@ -472,9 +419,7 @@ test('an approved pull request on a queue branch offers the queue', () => {
 
   expect(mergeAction(ready)).toEqual({ kind: 'enqueue', method: 'SQUASH' });
   expect(mergeStatus(ready)).toEqual({ kind: 'ready' });
-  expect(approveAndShip(ready)).toEqual(
-    outlived(plan({ kind: 'alreadyApproved' }, { kind: 'enqueue' })),
-  );
+  expect(approveAndShip(ready)).toEqual(plan({ kind: 'alreadyApproved' }, { kind: 'enqueue' }));
 });
 
 test('a queued pull request shows its position and ships nothing more', () => {
@@ -487,7 +432,7 @@ test('a queued pull request shows its position and ships nothing more', () => {
     reason: { kind: 'queued', position: 3 },
   });
   expect(approveAndShip(queued)).toEqual(
-    outlived(plan({ kind: 'alreadyApproved' }, { kind: 'alreadyQueued' })),
+    plan({ kind: 'alreadyApproved' }, { kind: 'alreadyQueued' }),
   );
 });
 
@@ -495,12 +440,10 @@ test('a queue branch with another approval missing joins when ready', () => {
   const short = queuedRepository({ rules: reviewRules({ requiredApprovals: 3 }) });
 
   expect(approveAndShip(short)).toEqual(
-    warned(
-      plan(APPROVE, {
-        kind: 'enqueueWhenReady',
-        waitingOn: [{ kind: 'approvals', more: 1, codeOwners: [] }],
-      }),
-    ),
+    plan(APPROVE, {
+      kind: 'enqueueWhenReady',
+      waitingOn: [{ kind: 'approvals', more: 1, codeOwners: [] }],
+    }),
   );
 });
 
@@ -647,7 +590,7 @@ test('a block github reports without a reason links to the pull request', () => 
   const why: Blocker = { kind: 'unexplained', url: 'https://github.com/acme/shop/pull/4390' };
 
   expect(blockers(unexplained)).toEqual([why]);
-  expect(approveAndShip(unexplained)).toEqual(outlived(plan(APPROVE, blocked([why]))));
+  expect(approveAndShip(unexplained)).toEqual(plan(APPROVE, blocked([why])));
 });
 
 test('a merged pull request has nothing to do', () => {

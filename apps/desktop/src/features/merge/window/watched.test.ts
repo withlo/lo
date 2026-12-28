@@ -7,8 +7,8 @@ import { beforeEach, expect, it } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Watched } from '../contract.ts';
-import { dismissWatched, heardWatched, watchedOver } from './shipping.ts';
-import { pullKey, shipping } from './store.ts';
+import { pullKey, watches } from './store.ts';
+import { dismissWatched, heardWatched, watchedOver } from './watched.ts';
 
 const HEAD = 'a'.repeat(40);
 const KEY = '00000000-0000-4000-8000-000000000001';
@@ -16,7 +16,7 @@ const KEY = '00000000-0000-4000-8000-000000000001';
 const bridge = installBridge({ 'merge.dismissWatched': () => undefined });
 
 /** What's kept, by its pull request. */
-const kept = () => [...shipping.getState().watched.keys()];
+const kept = () => [...watches.getState().keys()];
 
 function watched(number: number): Watched {
   return {
@@ -35,7 +35,7 @@ function watched(number: number): Watched {
 
 beforeEach(() => {
   bridge.calls.length = 0;
-  shipping.setState({ watched: new Map() });
+  watches.setState(new Map(), true);
 });
 
 it('forgets what the watch said once the reader dismisses it, and tells main, once', () => {

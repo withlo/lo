@@ -6,7 +6,7 @@
 
 import { about } from '@lo/ui';
 
-import type { Ahead, InQueue, LeftQueue, MergeState, Method } from '../contract.ts';
+import type { Ahead, Asked, InQueue, LeftQueue, MergeState, Method } from '../contract.ts';
 import {
   counted,
   listed,
@@ -261,4 +261,13 @@ export function panelRows(
   who?: Who,
 ): Row[] {
   return [...queueRows(state, queue), ...rowsOf(state, now, who)];
+}
+
+/**
+ * Those of `rows` the panel shows for what's `asked` of it: approving first says itself what's still in
+ * the way once you have, a step each, so with that going only what else there is to know is left.
+ */
+export function shownRows(rows: readonly Row[], state: MergeState, asked: Asked): Row[] {
+  const steps = asked === 'ship' && state.ship.kind === 'ship';
+  return rows.filter((row) => !steps || !row.inTheWay);
 }
