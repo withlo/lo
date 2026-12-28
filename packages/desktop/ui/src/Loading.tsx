@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from './Button.tsx';
 import { Key } from './Key.tsx';
@@ -170,16 +170,21 @@ export function Loading({
 
 /**
  * Whether a wait that began at `since`, or as this was first drawn, has run long enough for what
- * stands in for its content to show: a quick load shows none of it.
+ * stands in for its content to show: a quick load shows none of it. One that begins at another time
+ * is another wait, and `null` none.
  */
-export function useWaited(since?: number): boolean {
+export function useWaited(since?: number | null): boolean {
   const [drawn] = useState(Date.now);
-  const began = since ?? drawn;
-  const [waited, setWaited] = useState(() => Date.now() - began >= LOADING_DELAY_MS);
+  const began = since === undefined ? drawn : since;
+  // One that had run long enough as it's first heard of shows it in that frame.
+  const already = useMemo(() => began !== null && Date.now() - began >= LOADING_DELAY_MS, [began]);
+  /** When the last wait that ran long enough here began. */
+  const [long, setLong] = useState<number>();
+  const waited = already || long === began;
   useEffect(() => {
-    if (waited) return undefined;
+    if (waited || began === null) return undefined;
     const timer = setTimeout(
-      () => setWaited(true),
+      () => setLong(began),
       Math.max(0, began + LOADING_DELAY_MS - Date.now()),
     );
     return () => clearTimeout(timer);

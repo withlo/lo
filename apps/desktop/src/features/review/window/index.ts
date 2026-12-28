@@ -40,7 +40,7 @@ import { pendingDetail } from './model.ts';
 import { OtherRevisionBanner, otherRevisionSwitch } from './OtherRevision.tsx';
 import { readNonce } from './page.ts';
 import { PendingItem, ReviewButtons } from './Status.tsx';
-import { pendingNow, takeReview, takeRevisions } from './store.ts';
+import { pendings, takeReview, takeRevisions } from './store.ts';
 import { SubmitDialog } from './SubmitDialog.tsx';
 
 export default {
@@ -67,7 +67,7 @@ export default {
       // "Submit review · 3 pending", while your pending review holds comments.
       detail: () => {
         const tab = pullOnScreen();
-        return typeof tab === 'string' ? undefined : pendingDetail(pendingNow(tab.id));
+        return typeof tab === 'string' ? undefined : pendingDetail(pendings.get(tab.id));
       },
     },
   }),

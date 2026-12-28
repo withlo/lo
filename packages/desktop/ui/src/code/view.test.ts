@@ -1978,6 +1978,18 @@ describe('threads', () => {
     expect(() => shown.claimThread('none')()).not.toThrow();
   });
 
+  test('a thread claimed where it was, as a deleted one GitHub kept, comes back at once, and no other', () => {
+    const shown = open();
+    const { render } = plain();
+    const one = thread('one', at('a', 'new', 22));
+    shown.setThreads([one], render);
+    onScreen(['line 4', 'line 6', 'added two'], ['one']);
+    const back = thread('back', at('a', 'new', 4));
+    shown.claimThread('back', back.at);
+    shown.setThreads([one, back, thread('late', at('a', 'new', 6))], render);
+    expect(new Set(drawnThreads())).toEqual(new Set(['back', 'one']));
+  });
+
   test("a file's threads go under its header, in the newer column, whether or not its lines show", () => {
     const shown = open();
     const { render, asked } = plain();
@@ -2851,24 +2863,46 @@ describe('headers and notes', () => {
     expect(halves()).toHaveLength(0);
   });
 
-  test('the keyboard on a header rings its band in both columns, focus there or not, and on a line in neither', async () => {
+  test('the cursor on a header marks its band in both columns, focus there or not, and on a line in neither', async () => {
     const shown = open();
     shown.reveal(onHeader('a', 'new'));
     shown.focus();
-    expect(rungHeaders()).toBe(2);
-    // Focus going elsewhere, as to the tree, leaves the ring where the keys go back to, and it
+    expect(headersThat('is-keyed')).toEqual(['h:0', 'h:0']);
+    // Focus going elsewhere, as to the tree, leaves the mark where the keys go back to, and it
     // follows the cursor there.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     await Promise.resolve();
-    expect(rungHeaders()).toBe(2);
+    expect(headersThat('is-keyed')).toEqual(['h:0', 'h:0']);
     shown.reveal(onHeader('b', 'new'));
-    expect(rungHeaders()).toBe(0);
-    expect(
-      document.querySelectorAll('.cm-content[aria-label="After"] [data-row="h:1"].is-keyed'),
-    ).toHaveLength(1);
+    expect(new Set(headersThat('is-keyed'))).toEqual(new Set(['h:1']));
     shown.focus();
     shown.reveal(onLine('a', 'new', 3));
-    expect(document.querySelectorAll('.is-keyed')).toHaveLength(0);
+    expect(headersThat('is-keyed')).toEqual([]);
+  });
+
+  test('a header is ringed once a key brings the cursor to it, and until focus leaves the code', async () => {
+    const shown = open();
+    shown.reveal(onHeader('a', 'new'));
+    shown.focus();
+    await Promise.resolve();
+    // Where the diff opens, or goes for a press in the tree, it's marked and no more.
+    expect(headersThat('is-ringed')).toEqual([]);
+    const content = document.activeElement!;
+    content.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    expect(headersThat('is-ringed')).toEqual([]);
+    shown.reveal(onHeader('b', 'new'));
+    expect(new Set(headersThat('is-ringed'))).toEqual(new Set(['h:1']));
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await Promise.resolve();
+    expect(headersThat('is-ringed')).toEqual([]);
+    expect(new Set(headersThat('is-keyed'))).toEqual(new Set(['h:1']));
+    // Back in the code, by a click on another header.
+    shown.focus();
+    await Promise.resolve();
+    content.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    shown.reveal(onHeader('a', 'new'));
+    expect(headersThat('is-keyed')).toEqual(['h:0', 'h:0']);
+    expect(headersThat('is-ringed')).toEqual([]);
   });
 
   test('a note on the comparison sits above the sides', () => {
@@ -6217,9 +6251,11 @@ function halves(): NodeListOf<Element> {
   return document.querySelectorAll('[data-row="h:0"].lo-diffhead.is-hover');
 }
 
-/** How many columns ring the first file's header. */
-function rungHeaders(): number {
-  return document.querySelectorAll('[data-row="h:0"].is-keyed').length;
+/** The headers each column draws with class `name`, by their rows' keys. */
+function headersThat(name: string): (string | undefined)[] {
+  return [...document.querySelectorAll<HTMLElement>(`.lo-diffhead.${name}`)].map(
+    ({ dataset }) => dataset['row'],
+  );
 }
 
 /** A thread's card with one comment, `c1`, and its `⋯`. */

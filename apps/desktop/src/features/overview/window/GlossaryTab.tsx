@@ -49,6 +49,7 @@ import {
 import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { offlineLabel } from '../../../window/explain.ts';
 import { useSetting } from '../../settings/window/shared.ts';
@@ -708,19 +709,22 @@ export function GlossaryTabView({ tab }: { tab: GlossaryTab }) {
       </Page>
       <StatusBar
         start={
-          <PageStatus
-            checkedAt={state?.checkedAt ?? null}
-            now={now}
-            failed={
-              failed && failed.kind !== 'offline'
-                ? {
-                    label: 'Glossary',
-                    details: <NotChecked tab={tab} problem={failed} />,
-                    container: container(),
-                  }
-                : undefined
-            }
-          />
+          <>
+            <PageStatus
+              checkedAt={state?.checkedAt ?? null}
+              now={now}
+              failed={
+                failed && failed.kind !== 'offline'
+                  ? {
+                      label: 'Glossary',
+                      details: <NotChecked tab={tab} problem={failed} />,
+                      container: container(),
+                    }
+                  : undefined
+              }
+            />
+            <RefusedStatus />
+          </>
         }
         end={
           empty ? (

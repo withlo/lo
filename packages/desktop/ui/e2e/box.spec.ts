@@ -34,7 +34,7 @@ function foot(page: Page, width: number, vim: boolean) {
       const controls = [...frame.querySelectorAll<HTMLElement>('button, .mode-chip')].filter(
         (each) => each.getClientRects().length > 0,
       );
-      const row = frame.querySelector('button[aria-label="Discard draft"]')!.parentElement!;
+      const row = frame.querySelector('button[aria-label="Discard draft"]')!.closest('.give-up')!;
       const head = frame.querySelector('[role="tablist"]')!.closest('.give-up')!;
       /** How many lines `within`'s controls sit on. */
       const lines = (within: Element) =>

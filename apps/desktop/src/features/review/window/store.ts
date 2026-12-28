@@ -5,7 +5,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { PendingReviewRow, ReviewView } from '../../comments/contract.ts';
-import { isPendingNamed } from '../../comments/window/shared.ts';
+import { submitPending } from '../../comments/window/shared.ts';
 import type { YourVerdict } from '../../merge/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
@@ -20,27 +20,42 @@ import { comments, revisions as revisionsClient } from './main.ts';
 
 /**
  * Your pending review on each view, as main last sent it, with the comments you sent into it since:
- * one they start goes by an ID of Lo's until GitHub gives it its own.
+ * one they start goes by an ID of Lo's until GitHub gives it its own. It's gone from the press that
+ * submits it, and back if that didn't go.
  */
 export const pendings = tabState<PendingReviewRow | undefined>(() => undefined);
 
 /** Each view's revisions and what it compares, as main last sent them, for their labels. */
 export const revisions = tabState<ComparisonView | undefined>(() => undefined);
 
-/** How submitting from each view stands, as main last said. */
+/** How submitting from each view stands, as main last said: {@link setSubmitting} changes it. */
 export const submitting = tabState<Submitting | null>(() => null);
 
 /** The banners each view's reader dismissed, by what they said. */
 export const dismissed = tabState<ReadonlySet<string>>(() => new Set());
 
+/** What a review pressed in this window says, for the timeline to draw until it has GitHub's. */
+export interface Wrote {
+  /** Its summary. */
+  readonly text: string;
+  /** How many comments went with it. */
+  readonly comments: number;
+  /** When it was pressed, by this computer's clock. */
+  readonly wentAt: number;
+  /** The reviews the timeline had by then ({@link reviewsListed}), none of which is this one. */
+  readonly listed: ReadonlySet<string> | undefined;
+}
+
 /**
  * The review last sent from a view in this window: its verdict, the revision it's `on`, and the
- * pending review that went with it, by its ID. The header says it from the press. `going` until
+ * pending review that went with it, by the ID it was counted under. The header says it from the
+ * press, and so does the timeline, what it `wrote`, until that shows GitHub's. `going` until
  * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
  * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
- * `had` is your verdict as GitHub had it at the press. One that's `followed` wasn't pressed on the
- * view in this window, but in another tab of its pull request, in a window that has closed, before Lo
- * last quit, or to be merged once approved, and goes as main says it does.
+ * `had` is your verdict as GitHub had it at the press, and `id` the review's, once GitHub took it.
+ * One that's `followed` wasn't pressed on the view in this window, but in another tab of its pull
+ * request, in a window that has closed, before Lo last quit, or to be merged once approved, and goes
+ * as main says it does.
  */
 export interface Sent {
   readonly event: ReviewEventRow;
@@ -50,26 +65,88 @@ export interface Sent {
   readonly at?: number | undefined;
   readonly refusal?: SubmitRefusal | undefined;
   readonly had?: YourVerdict | null | undefined;
+  readonly wrote?: Wrote | undefined;
+  readonly id?: string | undefined;
   readonly followed?: boolean | undefined;
 }
 
+/** The review last sent from each view: {@link setSent} changes it. */
 export const sents = tabState<Sent | undefined>(() => undefined);
+
+/**
+ * Whether the review `sent` went, as far as the window shows, while submitting stands as `state`:
+ * it's on its way, GitHub took it, or its answer was lost and Lo looks for it.
+ */
+export function goesOn({ stage }: Sent, state: Submitting | null): boolean {
+  return stage === 'going' || stage === 'done' || (stage === 'lost' && state === 'checking');
+}
+
+/** Has view `view`'s pending comments, and what counts them, follow the review that took them. */
+function follow(view: string): void {
+  const sent = sents.get(view);
+  const pending = sent?.pending;
+  if (sent === undefined || pending === undefined || sent.stage === 'failed') {
+    submitPending(view, undefined);
+    return;
+  }
+  const { stage, id } = sent;
+  // One nobody knows about may still be found, with the comments it had.
+  const lost = goesOn(sent, submitting.get(view)) ? 'checking' : 'unknown';
+  const stands = stage === 'done' ? 'taken' : stage === 'going' ? 'going' : lost;
+  submitPending(view, { id: pending, stands, made: id });
+}
+
+/** How long one GitHub took waits for the timeline to show it before it's let go. */
+const WROTE_KEPT = 5 * 60_000;
+
+/** The review last sent from view `view` is `sent` now, or none. */
+export function setSent(view: string, sent: Sent | undefined): void {
+  sents.set(view, sent);
+  follow(view);
+  if (sent?.stage !== 'done') return;
+  const { wrote, id } = sent;
+  if (wrote) setTimeout(() => letGo(view, wrote.wentAt), WROTE_KEPT);
+  if (id !== undefined) for (const listener of takenListeners) listener(view, id);
+}
+
+/** Submitting from view `view` stands as `state` now. */
+export function setSubmitting(view: string, state: Submitting | null): void {
+  if (submitting.get(view) === state) return;
+  submitting.set(view, state);
+  follow(view);
+}
+
+/** The timeline shows the review pressed on view `view` at `wentAt`, or waits for it no more. */
+export function letGo(view: string, wentAt: number): void {
+  const sent = sents.get(view);
+  if (sent?.wrote?.wentAt === wentAt) sents.set(view, { ...sent, wrote: undefined });
+}
+
+/** What says which reviews each view's timeline has: nothing until the timeline feature does. */
+let listedIn: (view: string) => ReadonlySet<string> | undefined = () => undefined;
+
+/** Has `read` say which reviews each view's timeline has. */
+export function listReviewsWith(read: typeof listedIn): void {
+  listedIn = read;
+}
+
+/** The reviews view `view`'s timeline has now, by their IDs: nothing until it's all read. */
+export function reviewsListed(view: string): ReadonlySet<string> | undefined {
+  return listedIn(view);
+}
+
+const takenListeners = new Set<(view: string, id: string) => void>();
+
+/** Tells `listener` of each review GitHub takes, by its ID, until the returned function. */
+export function onTaken(listener: (view: string, id: string) => void): () => void {
+  takenListeners.add(listener);
+  return () => {
+    takenListeners.delete(listener);
+  };
+}
 
 /** What main keeps for each view's dialog, as it last said: read as the view is first drawn. */
 export const kepts = tabState<KeptReview | undefined>(() => undefined);
-
-/**
- * Your pending review on view `view` as it stands now: gone with the review it was sent with, from
- * the press, before main has read that, and back if that didn't go.
- */
-export function pendingNow(view: string): PendingReviewRow | undefined {
-  const pending = pendings.get(view);
-  const sent = sents.get(view);
-  if (pending?.kind !== 'pending' || pending.id !== sent?.pending) return pending;
-  const gone =
-    sent.stage === 'going' || sent.stage === 'done' || submitting.get(view) === 'checking';
-  return gone ? { kind: 'none' } : pending;
-}
 
 /**
  * The submit dialog, for view `view` of pull request `number`, `over` the control it opened from,
@@ -110,21 +187,8 @@ export function changeDialog(view: string, change: Partial<Dialog>): void {
   reviewStore.setState({ dialog: { ...dialog, ...change } });
 }
 
-/**
- * Takes your pending review as it is now. The one a review going from here goes with is told by the
- * ID GitHub gave it, once that's known.
- */
+/** Takes your pending review as it is now. */
 export function takeReview(view: ReviewView): void {
-  const sent = sents.get(view.id);
-  const names = sent?.stage === 'going' || sent?.stage === 'lost' ? sent.pending : undefined;
-  if (
-    sent &&
-    names !== undefined &&
-    view.review.kind === 'pending' &&
-    isPendingNamed(view, names)
-  ) {
-    sents.set(view.id, { ...sent, pending: view.review.id });
-  }
   if (pendings.get(view.id) !== view.review) pendings.set(view.id, view.review);
 }
 
@@ -150,17 +214,17 @@ export function takeStanding(
   view: string,
   { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
 ): void {
-  if (submitting.get(view) !== state) submitting.set(view, state);
+  setSubmitting(view, state);
   const sent = sents.get(view);
   const over = sent?.stage === 'done' || sent?.stage === 'failed';
   if (sent && sent.followed !== true && !(over && state === 'sending')) return;
   if (state === null) {
     // One that didn't go is said until something else is, as one pressed here.
-    if (sent?.stage === 'going' || sent?.stage === 'lost') sents.set(view, undefined);
+    if (sent?.stage === 'going' || sent?.stage === 'lost') setSent(view, undefined);
     return;
   }
   if (!review) return;
-  sents.set(view, {
+  setSent(view, {
     ...review,
     pending: undefined,
     stage: FOLLOWED[state],
@@ -179,8 +243,8 @@ export function catchUp(view: string): void {
   if (asked.has(view)) return;
   asked.add(view);
   comments()
-    .current({ id: view })
-    .then(({ review }) => {
+    .currentReview({ id: view })
+    .then((review) => {
       if (review && pendings.get(view) === undefined) takeReview(review);
     })
     .catch((error: unknown) => console.error("Lo couldn't ask about a pending review:", error));

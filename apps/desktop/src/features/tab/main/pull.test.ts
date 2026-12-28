@@ -658,7 +658,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       git: gone,
       login: 'rozed-bot',
       repository: 'rozed-dev/e2e',
-      offlineAfter: 2_000,
     });
     after.tab.show();
     // Not at once: one failed poll in a blip says nothing.
@@ -678,7 +677,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
     expect(after.sent.pull?.shown).toBe(APP_PULL.head);
-    await expect.poll(() => after.sent.pull?.connection.kind, { timeout: 10_000 }).toBe('offline');
+    expect(after.sent.pull?.connection.kind).toBe('live');
+    // At once, where the reader asks for what's new.
+    await after.tab.refresh();
+    expect(after.sent.pull?.connection.kind).toBe('offline');
     expect(after.sent.pull?.checked).toEqual(expect.any(Number));
     expect(after.sent.pull?.problem).toBe(null);
     after.tab.close();
@@ -935,6 +937,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(after.tab.info()).toMatchObject({ provisional: false });
     expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
+    // What GitHub says is kept as its own though Lo had saved the same, and its poll changes nothing.
+    const titled = after.kept.filter((each) => each.title !== undefined);
+    expect(titled[0]).toEqual({ title: TITLE, state: 'open', saved: true });
+    expect(titled.at(-1)).toEqual({ title: TITLE, state: 'open' });
     after.tab.close();
   });
 
@@ -1408,6 +1414,28 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     reachable = true;
     await expect.poll(() => sent.pull?.header?.title, { timeout: 10_000 }).toBe(TITLE);
     expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    tab.close();
+  });
+
+  it('says at once that GitHub is out of reach where the reader asks for what’s new', async () => {
+    const github: TabGithub = {
+      ...replayGithub('app_e2e').github,
+      anonymous: new GithubClient({
+        fetch: () =>
+          Promise.reject(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })),
+        urls: GITHUB,
+      }),
+      accounts: () => Promise.resolve([]),
+    };
+    const { tab, sent, lines } = tabFor({ github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => lines.some((line) => line.startsWith('reading'))).toBe(true);
+    expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    await tab.refresh();
+    expect(sent.pull).toMatchObject({
+      problem: { kind: 'failed', cause: { kind: 'offline' } },
+      connection: { kind: 'offline' },
+    });
     tab.close();
   });
 

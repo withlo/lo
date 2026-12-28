@@ -6,7 +6,7 @@ import { COPIED_MS, type CopySaid } from '@lo/ui';
 import { createStore } from 'zustand/vanilla';
 
 import { menuStale } from '../../../window/commands/bar.ts';
-import { announce, fail, notify, refuse } from '../../../window/commands/notices.tsx';
+import { announce, fail, notify, remark } from '../../../window/commands/notices.tsx';
 import type { Agent, SkillResult, SkillState } from '../contract.ts';
 import { main, tabs } from './main.ts';
 import { agentsToInstall, installWords, notSetUp, refusalWords } from './words.ts';
@@ -119,7 +119,7 @@ export async function installSkill(
     const none = done.find((each) => each.kind === 'refused' && each.agent === null);
     if (none?.kind === 'refused') {
       const why = notSetUp(before) ?? refusalWords(none.why, before);
-      tell = () => refuse(why);
+      tell = () => remark(why);
     } else if (from === 'command') {
       // Each agent named where it went one way for some and the other for the rest.
       const said = installWords(done, before);

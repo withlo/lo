@@ -7,7 +7,7 @@
 import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 
-import { refuse } from '../../../window/commands/notices.tsx';
+import { remark } from '../../../window/commands/notices.tsx';
 import { activeTab, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
 import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
@@ -79,13 +79,13 @@ export function askAutoMerge(id: string, number: number): () => void {
     if (asked === undefined) return;
     if (asked.kind === 'said' && !asked.panel) {
       stop();
-      refuse(withoutBidi(asked.why));
+      remark(withoutBidi(asked.why));
       return;
     }
     if (activeTab()?.id !== id) return;
     stop();
     openPanel(id, number);
-    if (asked.kind === 'said') refuse(withoutBidi(asked.why));
+    if (asked.kind === 'said') remark(withoutBidi(asked.why));
   };
   const looking = setInterval(look, LOOK_EVERY);
   // What went wrong shows in the panel it would have opened, never in a toast.

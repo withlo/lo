@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // A timeline's first rows wait for the posts among them to be ready to draw, so none changes its size
 // once it's drawn. One read before the reader comes to it waits for them, and nothing in it is new.
+// And which reviews it has, as one is submitted.
 
 import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
@@ -8,10 +9,12 @@ import { type FakeBridge, installBridge } from '../../../window/test/bridge.ts';
 import type * as Comments from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import type { TimelineView } from '../contract.ts';
+import type { Item, TimelineView } from '../contract.ts';
 import {
+  claim,
   places,
   readTimeline,
+  reviewsListed,
   showTimeline,
   shownTimelines,
   takeTimeline,
@@ -88,6 +91,29 @@ function read(body: string, said: readonly string[] = []): TimelineView {
   };
 }
 
+/** An approval of mona's, as review `name`. */
+function review(name: string): { cursor: string; item: Item } {
+  return {
+    cursor: name,
+    item: {
+      kind: 'review',
+      review: {
+        id: name,
+        author: { login: 'mona', type: 'User' },
+        body: '',
+        state: 'APPROVED',
+        createdAt: at,
+        submittedAt: at,
+        lastEditedAt: undefined,
+        url: `https://github.com/rozed-dev/e2e/pull/94#${name}`,
+        hidden: false,
+        commit: undefined,
+        comments: 0,
+      },
+    },
+  };
+}
+
 /** What main answers when it's asked for a timeline: nothing yet, unless a test says. */
 let answer: () => unknown = () => new Promise(() => undefined);
 
@@ -153,6 +179,21 @@ test('a timeline read behind another view is there as the reader comes to it, as
   expect(unseen.get(id).size).toBe(1);
 });
 
+test('one read behind the diff has the review they submit there, and still waits for its posts', async () => {
+  readTimeline(tab(), false);
+  const all = read('Plain words.', ['First']);
+  const timeline = { ...all.timeline!, items: [...all.timeline!.items, review('PRR_1')] };
+  const view = { ...all, timeline };
+  takeTimeline(view);
+  expect([...reviewsListed(id)!]).toEqual(['PRR_1']);
+  claim(id, { kind: 'reviewed', review: 'PRR_1' });
+  expect(shownTimelines.get(id)).toBeUndefined();
+  showTimeline(tab());
+  expect(posts.asked).toEqual([['Plain words.', 'First']]);
+  posts.ready();
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBe(view));
+});
+
 test('one that failed before the reader came loads as they come, and says why again only once main does', async () => {
   const failed: TimelineView = { ...read(''), status: 'failed', timeline: null };
   readTimeline(tab(), true);
@@ -182,4 +223,15 @@ test('one read while its tab finds out what to open on is made ready at once', (
   readTimeline(tab(), true);
   takeTimeline(read('Plain words.'));
   expect(posts.asked).toEqual([['Plain words.']]);
+});
+
+test('the reviews a timeline has are known once it’s all read, those it holds for the reader too', () => {
+  expect(reviewsListed(id)).toBeUndefined();
+  const all = read('Plain words.', ['Looks right.']);
+  const timeline = { ...all.timeline!, items: [review('PRR_1'), ...all.timeline!.items] };
+  // Its newest page, while the older ones are read.
+  takeTimeline({ ...all, status: 'loading', timeline });
+  expect(reviewsListed(id)).toBeUndefined();
+  takeTimeline({ ...all, timeline: { ...timeline, items: [review('PRR_0'), ...timeline.items] } });
+  expect([...reviewsListed(id)!]).toEqual(['PRR_0', 'PRR_1']);
 });

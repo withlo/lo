@@ -766,6 +766,22 @@ describe('threads and comment boxes', () => {
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
   });
 
+  test('its lines are all it draws until a thread or a comment box is between them', () => {
+    const shown = open();
+    const { render } = plain();
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreads([thread('here', 6), thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(false);
+    // Beside its lines, one takes no room there.
+    shown.setThreadsMode('beside');
+    expect(shown.linesOnly()).toBe(true);
+    shown.setThreadsMode('between');
+    shown.setThreads([thread('out', 19)], render);
+    expect(shown.linesOnly()).toBe(true);
+    shown.compose(at(9), '', composerEvents());
+    expect(shown.linesOnly()).toBe(false);
+  });
+
   test('threads on its code, however they show, are said not to be in a search of the page', () => {
     const shown = open(events(), { threads: 'beside' });
     const { render } = plain();

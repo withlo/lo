@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+// Changes asked from what's drawn, each by its key or its button: `x` in the threads panel's list,
+// which acts on the thread the keyboard was put on however often it's pressed, and "Try again" on a
+// card whose change was refused, which asks for it once, and keeps saying so where it can't.
+
+import { listen } from '@lo/ui/commands';
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
+
+import { createRegistry } from '../../../window/commands/registry.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
+import type { ActOutcome, ThreadRow } from '../contract.ts';
+import { leaveActs } from './acts.ts';
+import { Card } from './Card.tsx';
+import feature from './index.ts';
+import { focusedRows, leftRows } from './panel.ts';
+import { takeThreads } from './threads.ts';
+import { ThreadsPanel } from './ThreadsPanel.tsx';
+
+const TAB: PullTab = {
+  id: 'view-pressed',
+  kind: 'pull',
+  owner: 'rozed-dev',
+  repo: 'e2e',
+  number: 94,
+};
+
+/** Whether GitHub answers, as the view's connection has it. */
+let connection: 'live' | 'offline' = 'live';
+/** What main answers a resolve with. */
+let outcome: ActOutcome = { kind: 'done' };
+
+const bridge = installBridge({ 'comments.resolve': () => outcome });
+
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => TAB,
+  pullOf: () => ({ acting: { kind: 'account', login: 'rozed-bot' } }),
+  usePull: () => ({ acting: { kind: 'account', login: 'rozed-bot' } }),
+  runOf: () => undefined,
+  sendsOff: () => (connection === 'live' ? undefined : 'Offline'),
+}));
+
+let stopKeys: () => void = () => {};
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  stopKeys = listen(window, createRegistry(feature.commands, 'mac'));
+});
+
+afterAll(() => stopKeys());
+
+beforeEach(() => {
+  connection = 'live';
+  outcome = { kind: 'done' };
+  bridge.calls.length = 0;
+});
+
+afterEach(() => {
+  leaveActs(TAB.id);
+  focusedRows.set(TAB.id, undefined);
+  leftRows.set(TAB.id, undefined);
+});
+
+/** Thread `id`, of one comment of the reader's, resolved or not. */
+function row(id: string, resolved = false): ThreadRow {
+  return {
+    id,
+    path: 'src/retry.ts',
+    subject: 'LINE',
+    side: 'RIGHT',
+    startSide: null,
+    line: 4,
+    startLine: null,
+    originalLine: 4,
+    originalStartLine: null,
+    outdated: false,
+    resolved,
+    currentOn: null,
+    writtenOn: null,
+    comments: [
+      {
+        id: `C${id}`,
+        author: 'rozed-bot',
+        authorType: 'User',
+        body: '',
+        state: 'SUBMITTED',
+        createdAt: '2026-11-13T11:55:00Z',
+        url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+        hidden: null,
+        viewerCanUpdate: true,
+        viewerCanDelete: true,
+        review: null,
+      },
+    ],
+    viewerCanReply: true,
+    viewerCanResolve: !resolved,
+    viewerCanUnresolve: resolved,
+  };
+}
+
+/** Main's threads are `threads`. */
+function mainHas(...threads: ThreadRow[]): void {
+  act(() => {
+    takeThreads({
+      id: TAB.id,
+      status: 'ready',
+      threads,
+      missing: 0,
+      compared: null,
+      problem: null,
+    });
+  });
+}
+
+/** Draws `node` on the page until the test ends. */
+function render(node: ReactNode): HTMLElement {
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    element.remove();
+  });
+  act(() => root.render(node));
+  return element;
+}
+
+/** Draws the panel, with focus in its list. */
+function panel(): HTMLElement {
+  const list = render(<ThreadsPanel tab={TAB} />).querySelector<HTMLElement>(
+    '[data-lo-scope="threads"]',
+  )!;
+  act(() => list.focus());
+  return list;
+}
+
+/** The threads `list` lists, the one the keyboard is on in brackets. */
+function listed(list: HTMLElement): string {
+  const on = list.getAttribute('aria-activedescendant');
+  return [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+    .map(({ id, dataset: { key = '' } }) => (id === on ? `[${key}]` : key))
+    .join(' ');
+}
+
+/** Does `press`, and lets main answer what it asks. */
+function pressed(press: () => void): Promise<void> {
+  return act(async () => {
+    press();
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+}
+
+/** Presses `x` where focus is. */
+function pressX(): Promise<void> {
+  const x = { key: 'x', code: 'KeyX', bubbles: true, cancelable: true };
+  return pressed(() => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', x));
+  });
+}
+
+/** What main was asked to resolve, or not to: the thread, after `un` where it's to unresolve it. */
+function asked(): string[] {
+  return bridge.calls.flatMap(([channel, input]) => {
+    if (channel !== 'comments.resolve') return [];
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the contract's own.
+    const { thread, resolved } = input as { thread: string; resolved: boolean };
+    return [resolved ? thread : `un ${thread}`];
+  });
+}
+
+test('`x` twice in the panel resolves a thread and takes it back, though its filter lists it no more', async () => {
+  mainHas(row('T1'), row('T2'));
+  const list = panel();
+  expect(listed(list)).toBe('[T1] T2');
+  await pressX();
+  expect(listed(list)).toBe('[T1] T2');
+  mainHas(row('T1', true), row('T2'));
+  expect(listed(list)).toBe('[T1] T2');
+  await pressX();
+  expect(asked()).toEqual(['T1', 'un T1']);
+});
+
+test('the last thread resolved goes as focus leaves the list, and not as the window loses it', async () => {
+  mainHas(row('T1'));
+  const list = panel();
+  await pressX();
+  mainHas(row('T1', true));
+  expect(listed(list)).toBe('[T1]');
+  // The window goes behind another: the list has focus still.
+  act(() => {
+    list.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  expect(listed(list)).toBe('[T1]');
+  const diff = document.createElement('button');
+  document.body.append(diff);
+  onTestFinished(() => diff.remove());
+  act(() => diff.focus());
+  expect(listed(list)).toBe('');
+  expect(list.textContent).toContain('1 thread resolved');
+});
+
+test('"Try again" on a card asks for the change once, and stays where it can’t be asked', async () => {
+  mainHas(row('T1'));
+  const card = render(<Card tab={TAB} id="T1" open onToggle={() => undefined} />);
+  outcome = { kind: 'refused', refusal: { kind: 'github', message: 'GitHub refused it.' } };
+  const button = (name: string) =>
+    [...card.querySelectorAll('button')].find((each) => each.textContent.startsWith(name));
+  await pressed(() => button('Resolve')?.click());
+  expect(card.textContent).toContain('GitHub refused it.');
+  connection = 'offline';
+  await pressed(() => button('Try again')?.click());
+  expect(asked()).toEqual(['T1']);
+  expect(card.textContent).toContain('GitHub refused it.');
+  connection = 'live';
+  outcome = { kind: 'done' };
+  await pressed(() => button('Try again')?.click());
+  expect(asked()).toEqual(['T1', 'T1']);
+  expect(card.textContent).not.toContain('GitHub refused it.');
+  expect(button('Try again')).toBeUndefined();
+});

@@ -461,7 +461,7 @@ test.describe('a comment GitHub has made, its answer yet to come', () => {
     const tab = await open(page);
     const drafts = async () =>
       JSON.stringify(
-        await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+        await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
       );
     await onLineTwo(page);
     await page.keyboard.press('c');
@@ -655,7 +655,7 @@ test.describe('when the connection drops once a comment has gone', () => {
       .poll(
         async () =>
           JSON.stringify(
-            await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
           ),
         { timeout: 20_000 },
       )
@@ -946,11 +946,13 @@ test.describe('between lines', () => {
     await page.keyboard.press('c');
     const kept = boxes(page);
     await expect(kept).toHaveCount(1);
-    // The box opens in view, all of it, with its controls for closing and discarding.
+    // The box opens in view, all of it, with its control for closing. The one for discarding comes
+    // with the first letter.
     await expect(kept).toBeInViewport({ ratio: 1 });
     await expect(kept.getByRole('button', { name: 'Close comment box' })).toBeVisible();
-    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeVisible();
+    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     await page.keyboard.type('Kept for later.');
+    await expect(kept.getByRole('button', { name: 'Discard draft' })).toBeVisible();
     // One `Esc` closes it, and keeps the draft.
     await page.keyboard.press('Escape');
     await expect(kept).toHaveCount(0);
@@ -958,7 +960,7 @@ test.describe('between lines', () => {
     await expect
       .poll(async () =>
         JSON.stringify(
-          await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+          await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
         ),
       )
       .toContain('Kept for later.');
@@ -986,7 +988,10 @@ test.describe('between lines', () => {
       await expect
         .poll(async () =>
           JSON.stringify(
-            await again.page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await again.page.evaluate(
+              (id) => window.lo.invoke('comments.currentDrafts', { id }),
+              tab,
+            ),
           ),
         )
         .toMatch(/"text":"Kept for later\.".*"sending":null/);
@@ -1006,13 +1011,11 @@ test.describe('between lines', () => {
       await expect(box).toHaveCount(1);
       await expect(box.locator('.cm-content')).toHaveText('Kept for later.');
       await expect(discarded).toHaveCount(0);
-      // Emptied, the box has nothing to discard, and says so.
+      // Emptied, the box has nothing to discard.
       await box.locator('.cm-content').click();
       await again.page.keyboard.press(`${cmd}+a`);
       await again.page.keyboard.press('Backspace');
-      const discard = box.getByRole('button', { name: 'Discard draft' });
-      await expect(discard).toBeDisabled();
-      await expect(discard).toHaveAccessibleDescription('Nothing to discard');
+      await expect(box.getByRole('button', { name: 'Discard draft' })).toBeHidden();
     } finally {
       await again.app.close();
     }

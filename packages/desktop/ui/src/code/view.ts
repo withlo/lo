@@ -235,12 +235,12 @@ import {
   CollapsedWidget,
   editSlot,
   type FoldEnd,
+  type HeaderCursor,
   type HeaderProblem,
-  type HeaderRing,
   headerRow,
+  markHeader,
   MOVED_ATTRIBUTE,
   movedTo,
-  RING_CLASS,
   setFoldEnd,
   ThreadSizes,
 } from './widgets.ts';
@@ -769,8 +769,10 @@ class View implements DiffView {
   readonly #handleTips: HandleTips;
   /** The file the `+` last came to, whose lines that take a comment the caller was asked for. */
   #askedLines: number | undefined;
-  /** The file whose header's band takes the keyboard's ring: every header reads it as drawn. */
-  readonly #ring: HeaderRing = { file: undefined };
+  /** The file whose header the cursor is on, if any: every header reads it as it's drawn. */
+  readonly #headerCursor: HeaderCursor = { file: undefined, ringed: false };
+  /** Whether what the reader last did in the code, since focus came to it, was a key. */
+  #byKey = false;
   /** The header of the file at the top of the scroll, pinned under the diff bar. */
   readonly #pin = new Pin();
   /** The row under the pointer that reads as one across both sides, by its key. */
@@ -1788,8 +1790,10 @@ class View implements DiffView {
     return undefined;
   }
 
-  claimThread(id: string): () => void {
-    const place = this.#threadPlace(id);
+  claimThread(id: string, at?: ThreadView['at']): () => void {
+    const file = at && this.#index.get(at.file);
+    const place =
+      this.#threadPlace(id) ?? (at && file !== undefined ? { file, ...placeOf(at) } : undefined);
     if (!place) return () => {};
     const key = waitKey(place.file, `${place.side}:${place.line}`);
     const claim = Symbol(id);
@@ -1952,8 +1956,9 @@ class View implements DiffView {
     else host.letGo();
   }
 
-  /** The reader's pointer or key in a thread: what becomes of its size next is their doing. */
+  /** The reader's pointer or key: in a thread, what becomes of its size next is their doing. */
   readonly #touched = (event: Event): void => {
+    this.#byKey = event.type === KEY_EVENT;
     const { target } = event;
     const host = target instanceof Element ? this.#hosts.around(target) : undefined;
     if (!host) return;
@@ -5945,7 +5950,7 @@ class View implements DiffView {
       fileField,
       // A file's header, and the row under it, draw a band through the gutters.
       gutterReach(),
-      // The cursor on a file's header, or the row under it, shows as the ring around the band: the
+      // The cursor on a file's header, or the row under it, shows as the mark on the band: the
       // cursor itself shows none there.
       EditorView.editorAttributes.of((view) =>
         this.#onHeader(pane, view) ? { class: 'lo-onheader' } : null,
@@ -6790,7 +6795,7 @@ class View implements DiffView {
       gaps: this.#gaps[file]!,
       note: this.#noteOf(file),
       draw: this.#draw,
-      ring: this.#ring,
+      cursor: this.#headerCursor,
       problem: this.#problemOf(file),
       tones: this.#beside.tones,
       fileThreads: this.#headerThreads(file),
@@ -7564,10 +7569,11 @@ class View implements DiffView {
     }
     // Only while the keys are the code's: with focus elsewhere, as in a box, no card's keys work.
     const focused = this.#panes().some((pane) => this.#viewOf(pane).hasFocus);
-    // On a file's header, or the row under it, the ring goes round the header's band, and stays
-    // there while focus is elsewhere, as in the tree, as where the keys go back to.
+    if (!focused) this.#byKey = false;
+    // On a file's header, or the row under it, the header's band is marked, and stays so while focus
+    // is elsewhere, as in the tree, as where the keys go back to.
     const header = place.line === 0 || this.#noteOf(place.file) !== undefined;
-    this.#setRing(header ? place.file : undefined);
+    this.#markHeader(header ? place.file : undefined, focused);
     this.#markFold(focused);
     const next = focused ? this.#threadAt(place) : undefined;
     if (this.#keyed !== undefined && this.#keyed !== next) {
@@ -7618,23 +7624,23 @@ class View implements DiffView {
   }
 
   /**
-   * Puts the keyboard's ring around file `file`'s header band, in every column that draws it, and
-   * takes it from the one that had it. Headers drawn later read it as they're drawn.
+   * Marks file `file`'s header as the one the cursor is on, in every column that draws it, and no
+   * other. It's ringed too once a key brought the cursor there, until focus leaves the code: not for
+   * a header the diff opened at, or a click or the tree went to. Headers drawn later read it as
+   * they're drawn.
    */
-  #setRing(file: number | undefined): void {
-    const was = this.#ring.file;
-    if (file === was) return;
-    this.#ring.file = file;
-    for (const view of this.#editors()) {
-      const { contentDOM } = view;
-      if (was !== undefined) {
-        for (const head of contentDOM.querySelectorAll(`[data-row="${headerRow(was)}"]`)) {
-          head.classList.remove(RING_CLASS);
-        }
-      }
-      if (file !== undefined) {
-        for (const head of contentDOM.querySelectorAll(`[data-row="${headerRow(file)}"]`)) {
-          head.classList.add(RING_CLASS);
+  #markHeader(file: number | undefined, focused: boolean): void {
+    const cursor = this.#headerCursor;
+    const was = cursor.file;
+    const ringed = focused && (file === was ? cursor.ringed : this.#byKey);
+    if (file === was && ringed === cursor.ringed) return;
+    cursor.file = file;
+    cursor.ringed = ringed;
+    for (const { contentDOM } of this.#editors()) {
+      for (const at of new Set([was, file])) {
+        if (at === undefined) continue;
+        for (const head of contentDOM.querySelectorAll(`[data-row="${headerRow(at)}"]`)) {
+          markHeader(head, at, cursor);
         }
       }
     }

@@ -730,9 +730,9 @@ export const contract = defineContract('comments', {
     /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
     sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**
-     * What main has of a view's review threads, your pending review and your drafts now, which
-     * `threads`, `review` and `drafts` then keep up to date: nothing for a view main doesn't
-     * follow. `turn` is the sending of `threads` that said the same.
+     * What main has of a view's review threads and your pending review now, which `threads` and
+     * `review` then keep up to date: nothing for a view main doesn't follow. `turn` is the sending of
+     * `threads` that said the same.
      */
     current: {
       input: z.strictObject({ id: tabId }),
@@ -740,8 +740,20 @@ export const contract = defineContract('comments', {
         threads: ThreadsView | undefined;
         turn: number | undefined;
         review: ReviewView | undefined;
-        drafts: DraftsView | undefined;
       }>(),
+    },
+    /**
+     * Your pending review alone, as `current` has it, for what draws none of the threads: a large
+     * pull request's are half a megabyte.
+     */
+    currentReview: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<ReviewView | undefined>(),
+    },
+    /** What main has of your drafts on a view now, which `drafts` then keeps up to date. */
+    currentDrafts: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<DraftsView | undefined>(),
     },
     /**
      * Reads view `id`'s review threads again now: with your pending review, after a read that failed,

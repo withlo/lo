@@ -400,7 +400,8 @@ the commands ([README](README.md#empty-states)).
 - **No line that the row above says.** A list in a Settings row is described by the row: its empty
   state is the title alone.
 - **A filter with nothing left:** “No matches”, with “Clear filter”. A search names what was typed:
-  No commands match “queue”
+  No commands match “queue”. A filter that's on by itself says what's true instead, with what shows
+  the rest: “All 3 threads resolved”, with “Show all threads”.
 - **Never:** “Nothing to show yet”, a paragraph on what the feature is.
 
 `open/window/Recent.tsx`:
@@ -468,9 +469,10 @@ carries a risk.
 A command that can’t run now.
 
 - **Its control is dimmed,** and the reason is its tooltip or its menu row.
-- **A key pressed with no control in view** gets a toast with the reason alone.
+- **A key pressed with no control in view** has the reason alone in the status bar, until the next
+  press.
 - **Where the dimmed control says it all, say nothing:** Back with no history.
-- **Several reasons** are a list, one line each.
+- **Several reasons** are a list, one line each, in a toast.
 
 | Reason             | Limit                          | Example                         |
 | ------------------ | ------------------------------ | ------------------------------- |

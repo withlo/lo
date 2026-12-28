@@ -454,7 +454,7 @@ describe('submitting', () => {
     made.draft('t1', 'rozed-bot', 'Two small things inline.');
     expect(summary()?.text).toBe('Two small things inline.');
     const outcome = await made.submit('t1', HEAD, 'APPROVE', 'Two small things inline.');
-    expect(outcome).toEqual({ kind: 'submitted', event: 'APPROVE' });
+    expect(outcome).toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
     expect(sent).toEqual([
       {
         kind: 'submitReview',
@@ -475,7 +475,7 @@ describe('submitting', () => {
       review: null,
       refusal: null,
       untold: false,
-      submitted: { event: 'APPROVE', on: HEAD },
+      submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' },
     });
   });
 
@@ -485,7 +485,7 @@ describe('submitting', () => {
     // Its tab closes before then: Lo lets go of the pull request.
     await Promise.resolve();
     details.closed = true;
-    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE' });
+    await expect(went).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
     expect(sent).toMatchObject([{ variables: { commitOID: OLDER, event: 'APPROVE' } }]);
   });
 
@@ -804,7 +804,7 @@ describe('a lost answer', () => {
     expect(summary()).toBeUndefined();
     expect(published.at(-1)).toMatchObject({
       state: null,
-      submitted: { event: 'REQUEST_CHANGES', on: HEAD },
+      submitted: { event: 'REQUEST_CHANGES', on: HEAD, id: 'PRR_1' },
     });
   });
 
@@ -825,7 +825,7 @@ describe('a lost answer', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(state()).toBe('notSubmitted');
     expect(summary()).toMatchObject({ text: 'Reads well.', sent: null });
-    await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toEqual({
+    await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toMatchObject({
       kind: 'submitted',
       event: 'COMMENT',
     });
@@ -1108,7 +1108,7 @@ describe('a review pressed as Lo quits', () => {
     const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
     expect(pressed.list()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
     made.stop();
-    await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE' });
+    await expect(went).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
     expect(sent).toHaveLength(1);
     expect(summary()).toBeUndefined();
     expect(pressed.list()).toEqual([]);
@@ -1325,19 +1325,20 @@ test('a review is found by its pending review, or else by when it was submitted,
   const at = Date.parse('2026-11-13T10:00:10Z');
   const asked = { event: 'COMMENT' as const, pending: undefined };
   const one = review({ submittedAt: '2026-11-13T10:00:06Z' });
-  expect(submittedAmong([one], 'Reads well.', at, asked)).toEqual({ event: 'COMMENT', on: HEAD });
+  const found = { event: 'COMMENT', on: HEAD, id: one.id };
+  expect(submittedAmong([one], 'Reads well.', at, asked)).toEqual(found);
   expect(submittedAmong([one], 'Reads well.', at + 5_000, asked)).toBeUndefined();
   expect(submittedAmong([one], 'Other words', at, asked)).toBeUndefined();
   expect(
     submittedAmong([one], 'Reads well.', at, { event: 'APPROVE', pending: undefined }),
   ).toBeUndefined();
   // A blank summary leaves a summary written on GitHub's page.
-  expect(submittedAmong([one], ' ', at, asked)).toEqual({ event: 'COMMENT', on: HEAD });
+  expect(submittedAmong([one], ' ', at, asked)).toEqual(found);
   const pending = { event: 'COMMENT' as const, pending: 'PRR_1' };
   expect(submittedAmong([one], 'Reads well.', at, pending)).toBeUndefined();
   expect(
     submittedAmong([review({ id: 'PRR_1', state: 'DISMISSED', body: '' })], 'x', at, pending),
-  ).toEqual({ event: null, on: HEAD });
+  ).toEqual({ event: null, on: HEAD, id: 'PRR_1' });
 });
 
 test('a comment is unseen unless it was listed or written here, whatever was counted', () => {

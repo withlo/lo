@@ -67,6 +67,7 @@ import type {
 } from '../contract.ts';
 import type { PrepareInput, Prepared, Rendered } from '../jobs.ts';
 import * as acts from './acts.ts';
+import { underWay } from './asked.ts';
 import {
   act,
   boxNamed,
@@ -356,9 +357,8 @@ function composerOf(draft: string, on: ComposerEvents): Drawn['composer'] {
  */
 function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false) {
   const drawn: Drawn[] = [];
-  /** The threads claimed, and those of them let go since. */
+  /** The threads claimed. */
   const claimed: string[] = [];
-  const released: string[] = [];
   const toggled: string[] = [];
   /** The threads drawn under each line or header, by `where`. */
   const onScreen = new Map<string, string[]>();
@@ -418,13 +418,13 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
     closePopover: () => false,
     claimThread: (id) => {
       claimed.push(id);
-      return () => released.push(id);
+      return () => {};
     },
     threadsDrawn: (at) => onScreen.get(where(at)) ?? [],
     hasFocus: () => false,
   };
   diff.current = writing;
-  return { drawn, writing, vim, claimed, released, toggled, onScreen, shown, drafts, pinned };
+  return { drawn, writing, vim, claimed, toggled, onScreen, shown, drafts, pinned };
 }
 
 /** Whether a box asked for at `at` goes on a line, which a closed file draws none of. */
@@ -6153,45 +6153,6 @@ describe('acting on a thread', () => {
     expect(asked('comments.editing')).toEqual([]);
   });
 
-  test('a change GitHub took stays as asked until the threads show it, or the wait ends', () => {
-    vi.useFakeTimers();
-    try {
-      const going = { thread: 'T2', comment: null, change: 'resolve', stands: 'sending' } as const;
-      withThreads(threadRow('T2', 2));
-      heard.length = 0;
-      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [going] });
-      // Main is done as GitHub answers; the threads still say unresolved.
-      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-      expect(acts.acting.get(VIEW).get('T2')).toEqual(going);
-      // Their next read shows it: the card is its threads' again.
-      threadsCome(threadRow('T2', 2, { resolved: true }));
-      acts.settleActs(VIEW);
-      expect(acts.acting.get(VIEW).size).toBe(0);
-      expect(heard).toEqual(['Resolving…', 'Resolved thread']);
-      // One the threads don't show in time: its control is its own again as the wait ends, and
-      // its card still shows what was asked, never what the threads said before.
-      const back = { ...going, change: 'unresolve' } as const;
-      const resolved = threadRow('T2', 2, { resolved: true });
-      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [back] });
-      acts.takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-      acts.settleActs(VIEW);
-      expect(acts.acting.get(VIEW).get('T2')).toEqual(back);
-      expect(acts.atWork(VIEW, 'T2')).toBe('Unresolving…');
-      vi.advanceTimersByTime(acts.SETTLE_WAIT);
-      expect(acts.acting.get(VIEW).get('T2')).toEqual(back);
-      expect(acts.atWork(VIEW, 'T2')).toBeUndefined();
-      expect(acts.resolvedNow(VIEW, resolved)).toBe(false);
-      expect(heard.at(-1)).toBe('Unresolved thread');
-      // The threads read again are what it is, whatever they say.
-      acts.settleActs(VIEW);
-      expect(acts.acting.get(VIEW).size).toBe(0);
-      expect(acts.unshown.get(VIEW).size).toBe(0);
-      expect(acts.resolvedNow(VIEW, resolved)).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   test('a note closed stays closed while main says the same, and comes back when it changes', () => {
     withThreads(threadRow('T2', 2));
     const lost = { thread: 'T2', comment: null, change: 'resolve', stands: 'unknown' } as const;
@@ -6219,25 +6180,29 @@ describe('acting on a thread', () => {
     expect(notice()?.title).toMatch(/ can’t reply to this thread$/);
   });
 
-  test('`x` claims the thread and resolves it; a refusal says why and lets the claim go', async () => {
-    const { claimed, released } = withThreads(threadRow('T2', 2));
+  test('`x` resolves the thread at the press, in the diff at once; a refusal says why and takes it back', async () => {
+    const { claimed } = withThreads(threadRow('T2', 2));
     answers['comments.resolve'] = (): ActOutcome => ({ kind: 'done' });
     acts.resolve(tab(), ON_TWO);
-    await vi.waitFor(() =>
-      expect(asked('comments.resolve')).toEqual([{ id: VIEW, thread: 'T2', resolved: true }]),
-    );
     expect(claimed).toEqual(['T2']);
-    expect(released).toEqual([]);
+    expect(shownRows()[0]?.resolved).toBe(true);
+    await vi.waitFor(() => expect(acts.atWork(VIEW, 'T2')).toBeUndefined());
+    expect(asked('comments.resolve')).toEqual([{ id: VIEW, thread: 'T2', resolved: true }]);
+    expect(shownRows()[0]?.resolved).toBe(true);
+    const taken = { resolved: true, viewerCanResolve: false, viewerCanUnresolve: true };
+    threadsCome(threadRow('T2', 2, taken));
     answers['comments.resolve'] = (): ActOutcome => ({
       kind: 'refused',
       refusal: { kind: 'paused', until: new Date(2026, 10, 13, 14, 5).getTime() },
     });
     acts.resolve(tab(), ON_TWO);
-    await vi.waitFor(() => expect(released).toEqual(['T2']));
-    expect(notice()?.title).toMatch(/^GitHub’s rate limit resets at [^.]+$/);
+    expect(shownRows()[0]?.resolved).toBe(false);
+    await vi.waitFor(() => expect(shownRows()[0]?.resolved).toBe(true));
+    expect(notice()?.title).toBe('Couldn’t unresolve the thread');
+    expect(notice()?.body).toMatch(/^GitHub’s rate limit resets at [^.]+\.$/);
   });
 
-  test('while a change to a thread is at work, nothing else is asked of it', async () => {
+  test('while a change to a thread is on its way, nothing else is asked of it', async () => {
     const thread = threadRow('T2', 2);
     withThreads(thread);
     acts.takeActs({
@@ -6245,11 +6210,10 @@ describe('acting on a thread', () => {
       login: 'rozed-bot',
       acts: [{ thread: 'T2', comment: null, change: 'resolve', stands: 'sending' }],
     });
-    // Its card shows it resolved, and its commands say what's at work.
-    expect(acts.atWork(VIEW, 'T2')).toBe('Resolving…');
-    expect(acts.resolvedNow(VIEW, thread)).toBe(true);
+    expect(shownRows()[0]?.resolved).toBe(true);
     await acts.resolveThread(tab(), thread);
     acts.remove(tab(), ON_TWO);
+    expect(notice()?.title).toBe('Resolving…');
     expect(asked('comments.resolve')).toEqual([]);
     expect(acts.deleteAsking()).toBeUndefined();
   });
@@ -6487,7 +6451,13 @@ describe('acting on a thread', () => {
     acts.cancelDelete();
     expect(acts.deleteAsking()).toBeUndefined();
     acts.remove(tab(), ON_TWO);
-    await acts.confirmDelete();
+    const question = acts.deleteAsking()!;
+    acts.cancelDelete();
+    const going = acts.confirmDelete(question);
+    // Gone from the diff at the press, its thread with it.
+    expect(claimed).toEqual(['T2']);
+    expect(shownRows()).toEqual([]);
+    await going;
     expect(acts.deleteAsking()).toBeUndefined();
     expect(asked('comments.remove')).toEqual([
       {
@@ -6497,7 +6467,6 @@ describe('acting on a thread', () => {
         asked: { body: 'Start a little higher?\nIt waits.', pending: false, onlyComment: true },
       },
     ]);
-    expect(claimed).toEqual(['T2']);
   });
 
   test('`dd` offline says so at once, asking nothing', () => {
@@ -6510,10 +6479,10 @@ describe('acting on a thread', () => {
     expect(notice()?.title).toBe('Offline');
   });
 
-  test('a change on its way says nothing on the card, whose control is at work; one that didn’t go, or may not have, says so until the thread shows it', () => {
+  test('a change on its way says nothing on the card; one that didn’t go, or may not have, says so until the thread shows it', () => {
     const unresolved = threadRow('T2', 2);
     for (const stands of ['waiting', 'sending', 'checking'] as const) {
-      expect(acts.underWay(standing(stands))).toBe(true);
+      expect(underWay(standing(stands))).toBe(true);
       expect(acts.actNote(standing(stands), unresolved, false)).toBeUndefined();
     }
     expect(acts.actNote(standing('notDone'), unresolved, false)).toEqual({
@@ -6523,7 +6492,7 @@ describe('acting on a thread', () => {
     });
     // Nobody knows whether it went: only a look is offered.
     expect(acts.actNote(standing('unknown'), unresolved, false)?.again).toBe('check');
-    expect(acts.underWay(standing('notDone'))).toBe(false);
+    expect(underWay(standing('notDone'))).toBe(false);
     expect(acts.actNote(standing('unknown'), unresolved, false)?.title).toBe(
       'Resolve not confirmed',
     );
