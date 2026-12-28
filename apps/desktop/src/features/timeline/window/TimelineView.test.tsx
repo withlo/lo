@@ -760,10 +760,12 @@ test('comments read after all take the keyboard from the line that said they cou
   act(() => takeTimeline(readWith([review(3), { cursor: 'c1', item: comment('IC_1') }])));
   await settle();
   act(() => focusedRows.set(VIEW, 'R1/unread'));
-  const read = shownThreads.get(VIEW);
-  const [line] = read.lines.get('R1')!;
+  const partly = shownThreads.get(VIEW);
+  const [line] = partly.lines.get('R1')!;
   const lines = ['T1', 'T2', 'T3'].map((id) => ({ ...line!, thread: id }));
-  act(() => takeReviewThreads(VIEW, { ...read, status: 'ready', lines: new Map([['R1', lines]]) }));
+  act(() =>
+    takeReviewThreads(VIEW, { ...partly, status: 'ready', lines: new Map([['R1', lines]]) }),
+  );
   const on = host.querySelector('[aria-selected="true"]');
   expect(on?.getAttribute('data-key')).toBe('R1/T2');
   expect(followed).not.toHaveBeenCalled();
