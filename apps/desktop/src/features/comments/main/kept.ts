@@ -11,8 +11,8 @@
 //   whatever the disk holds, so it's checked as if it had just come.
 // - **What goes:** an account's folder as the account is removed, renamed out of reach before what's
 //   in it is deleted, or deleted where it is when it can't be; if Lo quits before that, it goes as Lo
-//   next starts (`sweep`). All of it, as the cache is cleared. And past a cap, what was used least
-//   recently.
+//   next starts (`sweep`), and so does what wasn't used for a month. All of it, as the cache is
+//   cleared. And past a cap, what was used least recently.
 // - **Only what Lo made:** nothing is written, renamed or deleted through a link, and a file or a
 //   folder with a name Lo gives none is left alone.
 
@@ -54,6 +54,9 @@ export const RENDERINGS: KeptKind = {
   most: 1024 * 1024,
 };
 
+/** How long what isn't used is kept, in ms: it may be of something deleted since. */
+const UNUSED_FOR = 30 * 24 * 60 * 60_000;
+
 /** What a file's room on disk is counted in, in bytes. */
 const BLOCK = 4096;
 
@@ -85,9 +88,12 @@ export function avatarPlace(kind: 'avatar' | 'bot', login: string, size: number)
   return { folder: AVATARS, name: `${avatarName(kind, login)}-${size}` };
 }
 
+/** The version of what's in a post's file. Raised as that changes, so older ones are never read. */
+const POST_VERSION = 1;
+
 /** Where a post is kept as account `login` read it, by its node ID, or a description by its pull. */
 export function postPlace(login: string, post: string): Place {
-  return { folder: accountFolder(login), name: hash(post) };
+  return { folder: accountFolder(login), name: hash(`${POST_VERSION} ${post}`) };
 }
 
 /** A folder Lo made: `removed-` for one on its way out. */
@@ -144,10 +150,13 @@ export class KeptFiles {
     }
   }
 
-  /** Keeps `bytes` at `place`, for the next time. */
+  /** Keeps `bytes` at `place`, for the next time: written only when they aren't what's there. */
   keep({ folder, name }: Place, bytes: Uint8Array): void {
     if (bytes.length > this.#most) return;
     this.#quietly('one could not be kept', async () => {
+      // Read, it's used now.
+      const there = await this.read({ folder, name });
+      if (there !== undefined && Buffer.compare(there, bytes) === 0) return;
       await mkdir(this.#root, { recursive: true, mode: 0o700 });
       const into = join(this.#root, folder);
       if (!(await this.#has(folder))) await mkdir(into, { mode: 0o700 });
@@ -165,10 +174,10 @@ export class KeptFiles {
   }
 
   /** Keeps what's at `place` no more. */
-  forget(place: Place): void {
-    this.#quietly('one could not be deleted', () =>
-      this.#delete(place.folder, (name) => name === place.name),
-    );
+  forget({ folder, name }: Place): void {
+    this.#quietly('one could not be deleted', async () => {
+      if (await this.#has(folder)) await gone(join(this.#root, folder, name));
+    });
   }
 
   /** Keeps bot `slug`'s picture no more, at any size. */
@@ -196,7 +205,8 @@ export class KeptFiles {
 
   /**
    * Deletes what earlier runs left: that of accounts that aren't among `logins`, folders on their
-   * way out, files never written whole, and past the cap, what was used least recently.
+   * way out, files never written whole, what wasn't used for a month, and past the cap, what was
+   * used least recently.
    */
   sweep(logins: readonly string[]): void {
     const wanted = new Set([AVATARS, NOBODY, ...logins.map(accountFolder)]);
@@ -205,7 +215,7 @@ export class KeptFiles {
       try {
         await forEach(left, (folder) => this.#remove(folder));
       } finally {
-        await this.#trim();
+        await this.#trim(Date.now() - UNUSED_FOR);
       }
     });
   }
@@ -283,17 +293,18 @@ export class KeptFiles {
   }
 
   /**
-   * Counts the room the files take, and past the cap deletes those used least recently, down to a
-   * little under it, so that isn't done again for each one kept. Nothing is being written meanwhile,
-   * so a file that isn't whole never will be.
+   * Counts the room the files take, but for those not used `since` a time, which it deletes, and past
+   * the cap deletes those used least recently, down to a little under it, so that isn't done again
+   * for each one kept. Nothing is being written meanwhile, so a file that isn't whole never will be.
    */
-  async #trim(): Promise<void> {
+  async #trim(since = Number.NEGATIVE_INFINITY): Promise<void> {
     const files: { path: string; room: number; used: number }[] = [];
     for (const folder of await this.#folders()) {
       for (const { name, path } of await this.#files(folder)) {
         const found = PART.test(name) ? undefined : await lstat(path).catch(() => undefined);
-        if (found) files.push({ path, room: roomOf(found.size), used: found.mtimeMs });
-        else await gone(path);
+        if (found && found.mtimeMs >= since) {
+          files.push({ path, room: roomOf(found.size), used: found.mtimeMs });
+        } else await gone(path);
       }
     }
     this.#room = files.reduce((sum, { room }) => sum + room, 0);

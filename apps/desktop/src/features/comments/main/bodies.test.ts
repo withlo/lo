@@ -52,6 +52,7 @@ function files(): ConstructorParameters<typeof Renderings>[0] {
       return Promise.resolve(bytes && new Uint8Array(bytes));
     },
     keep: (place, bytes) => kept.set(pathOf(place), bytes),
+    forget: (place) => kept.delete(pathOf(place)),
     forgetAccount(login) {
       const { folder } = postPlace(login, '');
       for (const path of kept.keys()) if (path.startsWith(folder)) kept.delete(path);
@@ -204,5 +205,78 @@ describe('keptBodies', () => {
     renderings.forgetAccount('rozed-bot');
     await last;
     expect(await as({ kind: 'account', login: 'rozed-bot' })).toBe(0);
+  });
+
+  it('gives each post its own, and each pull request’s description, though they all say the same', async () => {
+    const { sources, renderedBodies } = sourcesOf(undefined, read);
+    renderedBodies.mockImplementation((pull, ids) =>
+      Promise.resolve({
+        description: pull.key,
+        bodies: new Map(ids.map((id) => [id, `${pull.key} ${id}`])),
+        gone: [],
+      }),
+    );
+    const repository = { owner: 'rozed-dev', name: 'playground' };
+    const pulls = [info(), info({ number: 24 }), info({ repository })].map((tab, at) => ({
+      from: { ...sources, pull: () => tab },
+      same: {
+        posts: [`IC_${at}1`, `IC_${at}2`].map((id) => ({ id, markdown: 'Same' })),
+        description: 'Same',
+      },
+    }));
+    const were: RenderedBodies[] = [];
+    for (const { from, same } of pulls) were.push(await readBodies(from, 't1', same));
+    const said = were.flatMap(({ description, bodies }) => [description, ...bodies.values()]);
+    expect(new Set(said).size).toBe(9);
+    for (const [at, { from, same }] of pulls.entries()) {
+      expect({ ...(await keptBodies(from, 't1', same)), gone: [] }).toEqual(were[at]);
+    }
+  });
+
+  it('keeps none that still holds an address GitHub signed, as in its words', async () => {
+    const signed = signedAt(1, 'a.b.c');
+    const { sources } = sourcesOf(info(), () =>
+      Promise.resolve({
+        description: `<p>${signed}</p>`,
+        bodies: new Map([
+          ['IC_1', `<img alt="${signed}" src="${signed}">`],
+          ['IC_2', `<img alt="a" src="${signed}">`],
+        ]),
+        gone: [],
+      }),
+    );
+    await readBodies(sources, 't1', asked('IC_1', 'IC_2'));
+    const { description, bodies } = await keptBodies(sources, 't1', asked('IC_1', 'IC_2'));
+    expect([description, [...bodies.keys()]]).toEqual([undefined, ['IC_2']]);
+  });
+
+  it('lets go of a post GitHub has none of any more, and of them all once it refuses them', async () => {
+    const { sources } = sourcesOf(info(), read);
+    const everything = asked('IC_1', 'IC_2');
+    const left = async () => {
+      const { description, bodies } = await keptBodies(sources, 't1', everything);
+      return [description, ...bodies.keys()];
+    };
+    /** Reads them once more, as `answer` has GitHub say. */
+    const again = async (answer: () => Promise<RenderedBodies>) => {
+      const { poller } = sourcesOf(info(), answer);
+      await readBodies({ ...sources, poller }, 't1', everything);
+    };
+    await again(read);
+    await again(async () => ({ ...(await read()), bodies: new Map(), gone: ['IC_1'] }));
+    expect(await left()).toEqual(['<p>Hi</p>', 'IC_2']);
+    await again(async () => ({ description: undefined, bodies: new Map(), gone: [] }));
+    expect(await left()).toEqual([undefined, 'IC_2']);
+
+    await again(read);
+    const failing = (error: GithubError) => again(() => Promise.reject(error));
+    await expect(
+      failing(new GithubError({ kind: 'api', status: 502, message: 'Bad Gateway', errors: [] })),
+    ).rejects.toThrow('Bad Gateway');
+    expect(await left()).toHaveLength(3);
+    await expect(
+      failing(new GithubError({ kind: 'notFound', message: 'Not Found' })),
+    ).rejects.toThrow('Not Found');
+    expect(await left()).toEqual([undefined]);
   });
 });

@@ -184,7 +184,8 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   store, are in that folder too.
 - **Images and comments.** Avatars, the images attached to comments and the HTML GitHub rendered for
   posts are in Lo's cache folder too, for you alone to read, in folders of each account that fetched
-  them. Their names are hashes. Removing an account deletes its folders.
+  them. Their names are hashes. Removing an account deletes its folders, and what isn't used for a
+  month goes too.
 
 ### Per-system code
 

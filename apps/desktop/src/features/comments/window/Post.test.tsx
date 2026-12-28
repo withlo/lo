@@ -543,23 +543,23 @@ test('a post whose rendering was kept draws it in its first frame once it’s ma
 test('making posts ready waits for none that GitHub has to render, nor long for a tree', async () => {
   // GitHub never answers, and nor does the background.
   fake.held = new Promise(() => undefined);
-  await readyPosts('v1', PULL, [{ post: { kind: 'post', id: 'P1' }, markdown: TAGGED }]);
-  expect(sources()).toEqual([]);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  let ready = false;
-  void readyPosts('v1', PULL, [
-    { post: { kind: 'post', id: 'P2' }, markdown: 'Plain **words**.' },
-  ]).then(() => {
-    ready = true;
-  });
+  const ready: string[] = [];
+  const readying = (id: string, markdown: string) =>
+    void readyPosts('v1', PULL, [{ post: { kind: 'post', id }, markdown }]).then(() =>
+      ready.push(id),
+    );
+  readying('P1', TAGGED);
   await pass(READY_WITHIN - 1);
-  expect(sources()).toEqual(['markdown']);
-  expect(ready).toBe(false);
+  expect([ready, sources()]).toEqual([['P1'], []]);
+  readying('P2', 'Plain **words**.');
+  await pass(READY_WITHIN - 1);
+  expect([ready, sources()]).toEqual([['P1'], ['markdown']]);
   await pass(1);
-  expect(ready).toBe(true);
+  expect(ready).toEqual(['P1', 'P2']);
 });
 
 test('a link to somewhere https can’t stand in for has its address copied, and says so', async () => {

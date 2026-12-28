@@ -280,9 +280,11 @@ describe('BodyStore', () => {
     expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>a</p>');
   });
 
-  it('keeps what main kept while GitHub can’t be read', async () => {
-    const { store, tick } = storeOf(
-      () => Promise.reject(new Error('offline')),
+  it('keeps what main kept while GitHub can’t be read, and asks for it again all the same', async () => {
+    let fail = 1;
+    const { store, asks, tick } = storeOf(
+      (posts, description) =>
+        fail-- > 0 ? Promise.reject(new Error('offline')) : answered(posts, description),
       async () => ({ description: null, posts: [{ id: 'a', html: '<p>Kept</p>' }] }),
     );
     store.want('v1', post('a'), TEXT);
@@ -291,5 +293,11 @@ describe('BodyStore', () => {
     expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>Kept</p>');
     expect(store.missing('v1', post('a'), TEXT)).toBe(false);
     expect(store.missing('v1', post('b'), TEXT)).toBe(true);
+    await tick();
+    expect(asks.map(({ posts }) => posts)).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+    expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>a</p>');
   });
 });

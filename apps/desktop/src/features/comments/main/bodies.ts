@@ -18,7 +18,7 @@ export interface BodiesSources {
   pull(id: string): PullTabInfo | undefined;
   poller(login: string): Promise<Pick<Poller, 'renderedBodies'>>;
   readonly signatures: Pick<Signatures, 'take'>;
-  readonly renderings: Pick<Renderings, 'read' | 'keeping'>;
+  readonly renderings: Pick<Renderings, 'read' | 'keeping' | 'forget'>;
 }
 
 /** The HTML kept of posts on view `id`, as {@link BodiesService.kept} says. */
@@ -79,6 +79,10 @@ export async function readBodies(
       ]),
     );
     const { description: markdown } = asked;
+    sources.renderings.forget(login, [
+      ...gone,
+      ...(markdown !== undefined && described === undefined ? [pull.key] : []),
+    ]);
     keep([
       ...(described === undefined || markdown === undefined
         ? []
@@ -91,6 +95,9 @@ export async function readBodies(
     return { description: described, bodies: made, gone };
   } catch (error) {
     if (error instanceof GithubError) {
+      if (error.refusesAccess()) {
+        sources.renderings.forget(login, [pull.key, ...asked.posts.map(({ id: post }) => post)]);
+      }
       throw new IpcError('failed', `Couldn’t read the comments: ${error.message}`);
     }
     throw error;
