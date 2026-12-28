@@ -327,16 +327,23 @@ test('the diff takes every key until the comparison is there, and a comment open
 }) => {
   const id = await shown(page);
   await expect.poll(() => diffFiles(page)).toHaveLength(7);
-  // To the first line src/parser.ts changes, which the comparison has too.
+  // The first push whole, so the second comes as a newer push does, and the note over the diff goes.
+  const compare = (from: string | null, to: string) =>
+    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from, to });
+  expect(await compare(null, APP_PULL.firstHead)).toMatchObject({ ok: true });
+  await expect(note(page)).toHaveText(/^base → r1/);
+  await expect(held(page)).toHaveCount(0);
+  // To a line of src/text/wrap.ts, which both have just the same, with files before it and after:
+  // what comes can be scrolled to have the line where it was, as one short file couldn't be.
   await keysToDiff(page);
   await expect(async () => {
     await page.keyboard.press(']');
     await page.keyboard.press('f');
-    expect(await page.evaluate(cursorNow)).toBe('src/parser.ts header');
+    expect(await page.evaluate(cursorNow)).toBe('src/text/wrap.ts header');
   }).toPass({ timeout: 20_000 });
   await page.keyboard.press(']');
   await page.keyboard.press('c');
-  await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 7');
+  await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 1');
   const background = await app.evaluate(
     ({ app: main }) => main.getAppMetrics().find((metric) => metric.name === 'Lo background')?.pid,
   );
@@ -344,17 +351,12 @@ test('the diff takes every key until the comparison is there, and a comment open
   process.kill(background, 'SIGSTOP');
   const box = page.locator('[data-lo-diff] .lo-diffcomposer .cm-content');
   try {
-    expect(
-      await page.evaluate(
-        ([tab, from, to]) => window.lo.invoke('revisions.compare', { id: tab, from, to }),
-        [id, APP_PULL.firstHead, APP_PULL.head],
-      ),
-    ).toMatchObject({ ok: true });
+    expect(await compare(null, APP_PULL.head)).toMatchObject({ ok: true });
     await expect(held(page)).toBeVisible();
     await page.keyboard.press('j');
-    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 8');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 2');
     await page.keyboard.press('k');
-    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 7');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 1');
     await page.keyboard.press('c');
     await expect(box).toBeFocused();
     await page.keyboard.type('Does an empty file ');
@@ -367,40 +369,51 @@ test('the diff takes every key until the comparison is there, and a comment open
   }
   // Typed on as the comparison takes the diff's place.
   await page.keyboard.type('count as no lines, or as one that is empty?', { delay: 40 });
-  await expect.poll(() => diffFiles(page), { timeout: 20_000 }).toEqual(['src/parser.ts']);
+  await expect(note(page)).toHaveCount(0, { timeout: 20_000 });
   await expect(held(page)).toHaveCount(0);
   await expect(box).toHaveText('Does an empty file count as no lines, or as one that is empty?');
   await expect(box).toBeFocused();
-  // Nothing of the box moves as it goes across, nor does its ring go: it's one box throughout.
+  // The box stays where it is as it goes across and the note goes, but for the part of a pixel the
+  // diff can't scroll by, and its ring never goes: it's one box throughout.
   await expect.poll(() => page.locator('[data-lo-diff] .lo-diffview').count()).toBe(1);
   const boxes = await page.evaluate(() => window.loBoxes ?? []);
-  expect(new Set(boxes).size, JSON.stringify([...new Set(boxes)])).toBe(1);
-  expect(boxes[0]).toMatch(/^\d+ ringed$/);
+  const tops = boxes.map(({ top }) => top);
+  expect(boxes.filter(({ ringed }) => !ringed)).toEqual([]);
+  expect(
+    Math.max(...tops) - Math.min(...tops),
+    JSON.stringify([...new Set(tops)]),
+  ).toBeLessThanOrEqual(1);
 });
 
 declare global {
   interface Window {
     /** Where each comment box drawn was in each frame, and whether it was ringed, by `watchBox`. */
-    loBoxes?: string[];
+    loBoxes?: { top: number; ringed: boolean }[];
   }
 }
 
 /**
  * In the page: has each frame from now say where the comment boxes that can be seen in the diff are,
- * in the view that goes as in the one that comes, and whether they're ringed.
+ * in the view that goes as in the one that comes, and whether they're ringed. It's read once the
+ * frame is drawn: as one starts, the diff hasn't yet scrolled for the note that comes or goes.
  */
 function watchBox(): void {
-  const seen: string[] = [];
+  const seen: { top: number; ringed: boolean }[] = [];
   window.loBoxes = seen;
-  const look = () => {
+  const drawn = new MessageChannel();
+  drawn.port1.addEventListener('message', () => {
     const boxes = [...document.querySelectorAll('[data-lo-diff] .lo-diffcomposer')].filter(
       (box) => !box.closest('.opacity-0'),
     );
-    if (boxes.length === 0) seen.push('none');
+    if (boxes.length === 0) seen.push({ top: Number.NaN, ringed: false });
     for (const box of boxes) {
-      const ring = box.classList.contains('is-focused') ? 'ringed' : 'bare';
-      seen.push(`${Math.round(box.getBoundingClientRect().top)} ${ring}`);
+      const { top } = box.getBoundingClientRect();
+      seen.push({ top, ringed: box.classList.contains('is-focused') });
     }
+  });
+  drawn.port1.start();
+  const look = () => {
+    drawn.port2.postMessage(undefined);
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
