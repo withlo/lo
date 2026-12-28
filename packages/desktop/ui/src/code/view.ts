@@ -692,6 +692,8 @@ class View implements DiffView {
   readonly #loading = new Set<number>();
   /** Files whose lines are on their way, with nobody asking. */
   readonly #coming = new Set<number>();
+  /** Whether more files are to come than it has ({@link DiffView.setPartial}). */
+  #partial = false;
   /** Of the files loading, those read again after a read that failed, not asked to show. */
   readonly #rereading = new Set<number>();
   /** Files kept out whose lines couldn't be loaded, and why, which `za` tries again. */
@@ -1359,6 +1361,12 @@ class View implements DiffView {
     // A range across the sides lines up by the diff's rows, and inline, the file has new lines.
     if (this.#hasMarks(file)) this.#laneDirty.add(file);
     this.#refresh(file, [tokensChanged.of(null)], { inline });
+  }
+
+  setPartial(partial: boolean): void {
+    if (this.#partial === partial) return;
+    this.#partial = partial;
+    this.#findAgain();
   }
 
   setMoves(moves: readonly MovedCode[]): void {
@@ -4156,7 +4164,7 @@ class View implements DiffView {
 
   /** What the diff has that a search can't look in, by what keeps each file's lines from it. */
   #unsearched(): Missed {
-    const counts = { reading: 0, large: 0, failed: 0, unchanged: 0 };
+    const counts = { reading: 0, leftOut: 0, large: 0, failed: 0, unchanged: 0 };
     for (const file of this.#files.keys()) {
       // One on its way is still to come closed, too.
       const note = this.#coming.has(file) ? 'loading' : this.#noteOf(file);
@@ -4183,7 +4191,9 @@ class View implements DiffView {
           note satisfies never;
       }
     }
-    return (['reading', 'large', 'failed', 'unchanged'] as const).flatMap((what) =>
+    // Those it knows of already say that more is to come.
+    if (this.#partial && counts.reading === 0) counts.leftOut = 1;
+    return (['reading', 'leftOut', 'large', 'failed', 'unchanged'] as const).flatMap((what) =>
       counts[what] === 0 ? [] : [{ what, count: counts[what] }],
     );
   }

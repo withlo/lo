@@ -139,7 +139,9 @@ export function stepReady(): true | string {
   const on = searched();
   if (typeof on === 'string') return on;
   if (!underBar()) return true;
-  const { count, more, looking, missed } = on.finder.found;
+  const { found } = on.finder;
+  if (found === undefined) return '';
+  const { count, more, looking, missed } = found;
   return count > 0 || more > 0 || looking || isComing(missed) || '';
 }
 
@@ -163,9 +165,10 @@ export function step(by: 1 | -1): void {
   on.finder.step(by);
 }
 
-/** Whether what the view has collapsed holds more matches. */
+/** Whether what the view has collapsed holds more matches, or may, while it's being searched. */
 export function moreReady(): true | string {
-  return (underBar()?.finder.found.more ?? 0) > 0 || '';
+  const found = underBar()?.finder.found;
+  return (found !== undefined && (found.looking || found.more > 0)) || '';
 }
 
 /** Shows the matches in what the view has collapsed, and goes to the first. */

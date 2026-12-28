@@ -9,24 +9,32 @@ import {
   type FindSource,
   fold,
   type Found,
+  inPieces,
   type Part,
   Sought,
 } from './find.ts';
 
 /**
  * A finder of a view with `texts`, a part each, for a reader at `here`: in one, `|` starts what's
- * collapsed, and one that's undefined is still on its way.
+ * collapsed, and one that's undefined is still on its way. With `lines`, each line is a piece.
  */
-function open(texts: readonly (string | undefined)[], here: FindPlace = { part: 0, at: 0 }) {
+function open(
+  texts: readonly (string | undefined)[],
+  here: FindPlace = { part: 0, at: 0 },
+  lines = false,
+) {
   const read = new Set<string>();
   const partOf = (text: string | undefined): Part | undefined => {
     if (text === undefined) return undefined;
     const from = text.indexOf('|');
-    const folded = fold(text.replace('|', ''));
+    const pieces = lines ? text.replace('|', '').split('\n') : [text.replace('|', '')];
+    const upTo = (end: number) =>
+      pieces.slice(0, end).reduce((sum, { length }) => sum + length + 1, 0);
     return {
-      get text() {
-        read.add(text);
-        return folded;
+      pieces: pieces.map((_piece, index) => upTo(index)),
+      text: (piece) => {
+        read.add(lines ? pieces[piece]! : text);
+        return fold(pieces[piece]!);
       },
       collapsed: from === -1 ? [] : [{ from, to: Infinity }],
     };
@@ -47,7 +55,8 @@ function open(texts: readonly (string | undefined)[], here: FindPlace = { part: 
     },
     open: (starts) => {
       for (const part of starts.keys()) {
-        view.parts[part] = { text: view.parts[part]!.text, collapsed: [] };
+        const { pieces, text } = view.parts[part]!;
+        view.parts[part] = { pieces, text, collapsed: [] };
       }
     },
   });
@@ -182,7 +191,7 @@ describe('a search', () => {
     finder.find('a');
     finder.step(1);
     finder.end();
-    expect([at(), finder.found, finder.went]).toEqual([2, found(0, 0), false]);
+    expect([at(), finder.found, finder.went]).toEqual([2, undefined, false]);
     expect(draw).toHaveBeenLastCalledWith(undefined);
   });
 });
@@ -192,7 +201,7 @@ describe('a view that changes', () => {
     const { finder, view, read, show } = open(['a-a', '--']);
     const said = vi.fn<() => void>();
     show(1, '-b');
-    expect([finder.found, read()]).toEqual([found(0, 0), []]);
+    expect([finder.found, read()]).toEqual([undefined, []]);
     finder.find('a');
     expect(read()).toEqual(['a-a', '-b']);
     finder.subscribe(said);
@@ -236,21 +245,46 @@ describe('a view that changes', () => {
 });
 
 describe('a long view', () => {
-  /** Over half of what's searched at a time. */
-  const LONG = '-'.repeat(600_000);
+  /** Over half of what's searched before the time is looked at. */
+  const LONG = '-'.repeat(60_000);
   const texts = [0, 1, 2, 3].map((part) => `${LONG}a${part}`);
+  const LOOKING = { looking: true };
+  /** Where the match on line `line` of all of them, joined, starts. */
+  const matchOn = (line: number) => line * (LONG.length + 3) + LONG.length;
 
-  beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
+  /** Has a slice end each time it looks at the time, so each searches two of the texts. */
+  beforeEach(() => {
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
 
-  it('has the part the reader is in searched first and at once, and the rest a slice at a time', () => {
+  it('is searched from where the reader is on, a slice at a time', () => {
     const { finder, view, read } = open(texts, { part: 2, at: 0 });
     finder.find('a');
     expect(view.here).toEqual({ part: 2, at: LONG.length });
-    expect([ends(read()), finder.found]).toEqual([['a2', 'a3'], found(0, 0, 0, { looking: true })]);
+    expect([ends(read()), finder.found]).toEqual([['a2', 'a3'], found(0, 0, 0, LOOKING)]);
     vi.runOnlyPendingTimers();
     expect([ends(read()), finder.found]).toEqual([['a0', 'a1'], found(4, 3)]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('has a long part searched a piece at a time, from the one the reader is in', () => {
+    const { finder, view, read } = open([texts.join('\n')], { part: 0, at: matchOn(2) - 5 }, true);
+    finder.find('a');
+    expect([view.here.at, ends(read())]).toEqual([matchOn(2), ['a2', 'a3']]);
+    finder.step(-1);
+    expect(view.here.at).toBe(matchOn(2));
+    vi.runAllTimers();
+    expect([view.here.at, ends(read()), finder.found]).toEqual([
+      matchOn(1),
+      ['a1', 'a0'],
+      found(4, 2),
+    ]);
   });
 
   it('drops what’s left at the next letter', () => {
@@ -263,15 +297,64 @@ describe('a long view', () => {
     expect([ends(read()), finder.found]).toEqual([['a0', 'a1'], found(1, 1)]);
   });
 
-  it('has a step search what’s on its way', () => {
+  it('keeps each step pressed meanwhile, until what’s searched says where it goes', () => {
     const { finder, view, read } = open(texts, { part: 2, at: 0 });
     finder.find('a');
     read();
-    finder.step(-1);
-    expect([view.here, ends(read())]).toEqual([{ part: 1, at: LONG.length }, ['a1']]);
+    for (const by of [1, 1, 1] as const) finder.step(by);
+    // The first of them went to a match that's found already, and none of them searched more.
+    expect([view.here.part, read()]).toEqual([3, []]);
+    // A key in the code is one that steps, too.
+    finder.stay();
     vi.runAllTimers();
-    expect([ends(read()), finder.found]).toEqual([['a0'], found(4, 2)]);
+    expect([view.here.part, finder.found]).toEqual([1, found(4, 2)]);
   });
+
+  it('shows what’s collapsed once all of it is searched, however soon that’s asked', () => {
+    const { finder, view } = open([texts[0], '--', `${LONG}|a`, `${LONG}|a`]);
+    finder.find('a2');
+    finder.find('a');
+    finder.showMore();
+    expect(finder.found).toEqual(found(0, 0, 0, LOOKING));
+    vi.runAllTimers();
+    expect([view.here, finder.found]).toEqual([{ part: 0, at: LONG.length }, found(3, 1)]);
+  });
+
+  it('goes to a match still to be searched unless the reader does something else first', () => {
+    const { finder, view } = open([LONG, LONG, `${LONG}a`, LONG]);
+    finder.find('a');
+    expect(finder.found).toEqual(found(0, 0, 0, LOOKING));
+    finder.stay();
+    vi.runAllTimers();
+    expect([view.here, finder.found]).toEqual([{ part: 0, at: 0 }, found(1, 0)]);
+    finder.find('b');
+    finder.find('a');
+    vi.runAllTimers();
+    expect([view.here, finder.found]).toEqual([{ part: 2, at: LONG.length }, found(1, 1)]);
+  });
+});
+
+it('cuts a long text into pieces at its lines, each put together as it’s searched', () => {
+  const lines = ['A'.repeat(70_000), 'B'.repeat(70_000), 'C', 'D'.repeat(150_000), 'E'];
+  const text = lines.join('\n');
+  const slice = vi.fn<(from: number, to: number) => string>((from, to) => text.slice(from, to));
+  const { pieces, text: textOf } = inPieces(
+    text.length,
+    (at) => (text[at - 1] === '\n' ? at : text.indexOf('\n', at) + 1 || text.length),
+    slice,
+  );
+  expect(pieces.map((at) => text[at])).toEqual(['A', 'C', 'E']);
+  expect(slice).not.toHaveBeenCalled();
+  expect(pieces.map((_at, piece) => textOf(piece)).join('\n')).toBe(fold(text));
+  textOf(1);
+  expect(slice).toHaveBeenCalledTimes(3);
+  expect(
+    inPieces(
+      3,
+      () => 3,
+      () => 'One',
+    ).pieces,
+  ).toEqual([0]);
 });
 
 it('folds text to lower case without moving anything in it', () => {

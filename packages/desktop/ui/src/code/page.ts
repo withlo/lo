@@ -12,7 +12,7 @@ import {
   FIND_ROOM,
   Finder,
   type FindPlace,
-  fold,
+  inOne,
   type Marks,
   type Missed,
   type Part,
@@ -71,9 +71,6 @@ const INLINE = new Set(
 );
 
 const SKIPPED = new Set('INPUT TEXTAREA SELECT SCRIPT STYLE VIDEO AUDIO IFRAME'.split(' '));
-
-/** The comments drawn between the lines of a code block. */
-const COMMENTS = '.cm-editor .lo-diffthread__thread';
 
 const SHOWS: Around = { collapsed: [], panels: [] };
 const COLLAPSED: Part['collapsed'] = [{ from: 0, to: Infinity }];
@@ -142,7 +139,7 @@ function partsOf(root: HTMLElement): PagePart[] {
   const end = (): void => {
     // A line that wraps in the page's source is one on it.
     if (text.trim() !== '') {
-      parts.push({ ...around, text: fold(text.replaceAll(/\s/g, ' ')), nodes });
+      parts.push({ ...around, ...inOne(text.replaceAll(/\s/g, ' ')), nodes });
     }
     text = '';
     nodes = [];
@@ -163,7 +160,7 @@ function partsOf(root: HTMLElement): PagePart[] {
         end();
         const was = around;
         around = within;
-        if (code) parts.push({ ...around, text: fold(code.state.doc.toString()), code });
+        if (code) parts.push({ ...around, ...inOne(code.state.doc.toString()), code });
         else walk(child);
         end();
         around = was;
@@ -230,7 +227,7 @@ function placeUnder(part: PagePart, edge: number): number {
     return part.code.lineBlockAtHeight(edge - part.code.documentTop).from - 1;
   }
   let low = 0;
-  let high = part.text.length;
+  let high = part.text(0).length;
   while (low < high) {
     const middle = (low + high) >>> 1;
     // Space that's folded into the space before it is nowhere.
@@ -316,7 +313,7 @@ export function pageFinder(host: PageHost): PageFind {
 
   /** Where the match at `place` is on screen: its text, or its line in a code block. */
   const rectAt = ({ part, at }: PagePlace) => {
-    if ('nodes' in part) return rectOf(part.nodes, at, sought?.end(part.text, at) ?? at + 1);
+    if ('nodes' in part) return rectOf(part.nodes, at, sought?.end(part.text(0), at) ?? at + 1);
     const line = part.code.coordsAtPos(at);
     if (line) return line;
     const { top, height } = part.code.lineBlockAt(at);
@@ -363,7 +360,7 @@ export function pageFinder(host: PageHost): PageFind {
     for (const { part: index, at } of near) {
       const part = all[index]!;
       if (!('nodes' in part)) continue;
-      const range = rangeOf(part.nodes, at, marks.sought.end(part.text, at));
+      const range = rangeOf(part.nodes, at, marks.sought.end(part.text(0), at));
       if (current?.part === index && current.at === at) one.push(range);
       else ranges.push(range);
     }
@@ -483,10 +480,7 @@ function missedIn(root: HTMLElement | null): Missed {
     each.getAttribute(UNSEARCHED_ATTRIBUTE),
   );
   return UNSEARCHED.flatMap((what) => {
-    const count =
-      what === 'comments'
-        ? (root?.querySelectorAll(COMMENTS).length ?? 0)
-        : said.filter((each) => each === what).length;
+    const count = said.filter((each) => each === what).length;
     return count === 0 ? [] : [{ what, count }];
   });
 }

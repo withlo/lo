@@ -6,7 +6,7 @@
 import type { FindKey } from '@lo/ui/code';
 import { createElement, type ReactNode } from 'react';
 
-import { useTabState } from '../../tab/window/shared.ts';
+import { useMiddle, useTabState } from '../../tab/window/shared.ts';
 import { bars, pressed } from './bar.ts';
 import {
   FindIn as Over,
@@ -31,9 +31,11 @@ export function FindInPage(props: FindInPageProps): ReactNode {
   return createElement(OverPage, props);
 }
 
-/** Whether the find bar is open over middle view `view` of tab `tab`. */
+/** Whether the find bar is open over middle view `view` of tab `tab`, and the view on screen. */
 export function useSearching(tab: string, view: string): boolean {
-  return useTabState(bars, tab, ({ over }) => over === view);
+  const { onScreen } = useMiddle(tab);
+  const over = useTabState(bars, tab, (bar) => bar.over === view);
+  return over && onScreen.includes(view);
 }
 
 /** Does what a key that searches, pressed in a code view with Vim keys off, asks for. */

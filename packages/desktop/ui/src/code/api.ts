@@ -776,6 +776,10 @@ export interface Probe {
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
   setDiff(file: string, diff: FileDiff): void;
+  /**
+   * Whether its files are only some of the diff's, the rest still to come: a search says so.
+   */
+  setPartial(partial: boolean): void;
   /** Shows the code the pull request moves. */
   setMoves(moves: readonly MovedCode[]): void;
   /** Highlights a side of a file from `@lo/syntax`'s `[from, to, token]` triples over its text. */

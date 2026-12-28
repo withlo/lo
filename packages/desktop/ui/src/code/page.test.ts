@@ -91,7 +91,8 @@ afterEach(() => {
 
 function count(text: string): [shown: number, more: number] {
   find.finder.find(text);
-  return [find.finder.found.count, find.finder.found.more];
+  const found = find.finder.found!;
+  return [found.count, found.more];
 }
 
 test('text runs across links and code, and ends at a block’s edge', () => {
@@ -143,7 +144,7 @@ test('a tab that isn’t shown is searched as the rest is, and going to a match 
   expect(count('retry')).toEqual([2, 0]);
   expect(panel.hidden).toBe(true);
   find.finder.step(1);
-  expect([find.finder.found.at, panel.hidden]).toEqual([2, false]);
+  expect([find.finder.found?.at, panel.hidden]).toEqual([2, false]);
 });
 
 test('it says what the page has that isn’t searched, by what says so itself', () => {
@@ -151,7 +152,7 @@ test('it says what the page has that isn’t searched, by what says so itself', 
     '<section data-lo-unsearched="section">Retries</section><p data-lo-unsearched="older">312 more</p>' +
     '<section data-lo-unsearched="section">Logs</section>';
   expect(count('retry')).toEqual([0, 0]);
-  expect(find.finder.found.missed).toEqual([
+  expect(find.finder.found?.missed).toEqual([
     { what: 'older', count: 1 },
     { what: 'section', count: 2 },
   ]);
@@ -164,7 +165,7 @@ test('halfway down a long block, it goes on from the first line on screen', () =
   boxes.set(block, new DOMRect(0, -400, 400, 800));
   texts.set(block, (at) => new DOMRect(0, Math.floor(at / 6) * 20 - 400, 40, 20));
   expect(count('retry')).toEqual([40, 0]);
-  expect(find.finder.found.at).toBe(21);
+  expect(find.finder.found?.at).toBe(21);
 });
 
 test('a match a box around it cuts off scrolls that box too', () => {
@@ -177,7 +178,7 @@ test('a match a box around it cuts off scrolls that box too', () => {
   expect(box.scrollTop).toBe(0);
   find.finder.step(1);
   // In the middle of it.
-  expect([find.finder.found.at, box.scrollTop]).toEqual([2, 270]);
+  expect([find.finder.found?.at, box.scrollTop]).toEqual([2, 270]);
 });
 
 test('every match is counted, and the browser given no more to paint than those near the reader', () => {
@@ -200,7 +201,7 @@ test('a code block’s lines are found among the text around it, and marked in t
   expect(count('retry')).toEqual([3, 0]);
   expect(find.on()).toBe(page.querySelector('p'));
   find.finder.step(1);
-  expect(find.finder.found.at).toBe(2);
+  expect(find.finder.found?.at).toBe(2);
   expect(find.on()).toBe(code.dom);
   expect(code.dom.querySelector('.lo-match.is-current')?.textContent).toBe('retry');
   expect(highlighted('lo-match')).toEqual(['retry', 'retry']);
@@ -214,13 +215,13 @@ test('a search under way follows what the page draws, and one that ended doesn�
   page.innerHTML = '<p>retry</p>';
   expect(count('retry')).toEqual([1, 0]);
   page.insertAdjacentHTML('beforeend', '<p>retry</p>');
-  await vi.waitFor(() => expect(find.finder.found.count).toBe(2));
+  await vi.waitFor(() => expect(find.finder.found?.count).toBe(2));
   // The reader is where they were.
-  expect(find.finder.found.at).toBe(1);
+  expect(find.finder.found?.at).toBe(1);
   page.insertAdjacentHTML('beforeend', '<details><summary>Logs</summary>retry</details>');
-  await vi.waitFor(() => expect(find.finder.found.more).toBe(1));
+  await vi.waitFor(() => expect(find.finder.found?.more).toBe(1));
   page.querySelector('details')!.open = true;
-  await vi.waitFor(() => expect([find.finder.found.count, find.finder.found.more]).toEqual([3, 0]));
+  await vi.waitFor(() => expect(find.finder.found).toMatchObject({ count: 3, more: 0 }));
   find.finder.end();
-  expect(find.finder.found.count).toBe(0);
+  expect(find.finder.found).toBeUndefined();
 });

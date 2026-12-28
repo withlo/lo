@@ -16,6 +16,7 @@ import {
 
 import { drawnLane } from '../../test/lanes.ts';
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { SHOW_EVENT, shownIn } from '../reveal.ts';
 import type {
   ComposerEvents,
@@ -758,6 +759,20 @@ describe('threads and comment boxes', () => {
     shown.setThreads([], render);
     expect(drawnThreads()).toEqual([]);
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
+  });
+
+  test('threads on its code, however they show, are said not to be in a search of the page', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const said = () => shown.dom.getAttribute(UNSEARCHED_ATTRIBUTE);
+    const { render } = plain();
+    shown.setThreads([thread('elsewhere', 6, 'b')], render);
+    expect(said()).toBeNull();
+    shown.setThreads([thread('here', 6)], render);
+    expect(said()).toBe('comments');
+    shown.setThreadsMode('between');
+    expect(said()).toBe('comments');
+    shown.setThreads([], render);
+    expect(said()).toBeNull();
   });
 
   test('a thread given another id is the thread it was, in the card it had', () => {

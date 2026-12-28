@@ -5542,7 +5542,7 @@ describe('finding text', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
     expect([matched('Before'), matched('After')]).toEqual([['[line 5]'], ['line 5']]);
     shown.finder.step(1);
-    expect(shown.finder.found.at).toBe(2);
+    expect(shown.finder.found?.at).toBe(2);
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
     expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
     // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
@@ -5615,6 +5615,19 @@ describe('finding text', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 22) });
   });
 
+  test('with only some of its files listed, it says more are to come until they all are', async () => {
+    const shown = open();
+    shown.setPartial(true);
+    const [large] = counts(0, 0).missed;
+    expect(foundFor(shown, 'nowhere')).toEqual({
+      ...counts(0, 0),
+      missed: [{ what: 'leftOut', count: 1 }, large],
+    });
+    shown.setPartial(false);
+    await Promise.resolve();
+    expect(shown.finder.found).toEqual(counts(0, 0));
+  });
+
   test('one that comes above the reader’s match leaves them on it, its number going up', async () => {
     const above = { ...files[1]!, id: 'd', lines: { old: [], new: numbered(10) } };
     const shown = open(events(), { files: [onItsWay(above), files[0]!] });
@@ -5633,7 +5646,7 @@ describe('finding text', () => {
     foundFor(shown, 'line 5');
     shown.finder.end();
     expect(matched('Before')).toEqual([]);
-    expect(shown.finder.found.count).toBe(0);
+    expect(shown.finder.found).toBeUndefined();
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
   });
 });

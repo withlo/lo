@@ -67,6 +67,8 @@ describe('the find bar', () => {
     expect(foundWords(none)).toBe('No matches');
     expect(foundWords(none, 'code')).toBe('No matches in code');
     expect(foundWords({ ...none, missed: READING })).toBe('No matches so far');
+    const partly = [{ what: 'leftOut', count: 1 }] as const;
+    expect(foundWords({ ...none, missed: partly }, 'code')).toBe('No matches so far');
     expect(foundWords({ ...none, more: 5 })).toBe('None shown');
   });
 
@@ -80,13 +82,14 @@ describe('the find bar', () => {
       ]),
     ).toBe('1 file too large · 1,204 files not read · unchanged code not read');
     expect(missedWords([{ what: 'older', count: 1 }])).toBe('Older events not read');
+    expect(missedWords([{ what: 'leftOut', count: 1 }])).toBe('More files still to come');
   });
 
   it('says nothing with nothing typed, and what’s collapsed only when there’s some', () => {
     const none = { ...FOUND, count: 0, at: 0, missed: READING };
     const host = render(<FindBar {...PROPS} text="" found={none} />);
     expect(says(host)).toBe('');
-    expect(host.textContent).not.toMatch(/collapsed|reading/);
+    expect(host.textContent).not.toMatch(/collapsed|to come/);
     const more = render(<FindBar {...PROPS} found={{ ...FOUND, more: 5, missed: READING }} />);
     expect(more.textContent).toContain('5 more collapsed');
     expect(more.textContent).toContain('2 files still to come');

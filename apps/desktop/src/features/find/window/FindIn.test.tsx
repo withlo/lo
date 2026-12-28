@@ -16,10 +16,11 @@ import {
 } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { PullTab } from '../../tab/window/shared.ts';
+import { type PullTab, setViewsShown } from '../../tab/window/shared.ts';
 import { bars } from './bar.ts';
 import { FindIn } from './FindIn.tsx';
 import feature from './index.ts';
+import { useSearching } from './shared.ts';
 
 const VIEW = 'timeline';
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 94 };
@@ -42,12 +43,12 @@ installBridge({});
 function finderOf(more = 0) {
   const listeners = new Set<() => void>();
   let went = false;
-  let found: Found = { count: 0, at: 0, more: 0, looking: false, missed: [] };
-  const say = (next: Partial<Found>) => {
-    found = { ...found, ...next };
+  let found: Found | undefined;
+  const say = (next: Partial<Found> | undefined) => {
+    const none: Found = { count: 0, at: 0, more: 0, looking: false, missed: [] };
+    found = next && { ...none, ...found, ...next };
     for (const listener of listeners) listener();
   };
-  const nothing = { count: 0, at: 0, more: 0 };
   return {
     get found() {
       return found;
@@ -62,19 +63,26 @@ function finderOf(more = 0) {
     },
     find: vi.fn<ViewFinder['find']>((text, options) => {
       went ||= text !== '' && options?.stay !== true;
-      say(text === '' ? nothing : { count: 3, at: options?.stay === true ? 0 : 1, more });
+      say(text === '' ? undefined : { count: 3, at: options?.stay === true ? 0 : 1, more });
     }),
     step: vi.fn<ViewFinder['step']>((by) => {
       went = true;
-      say({ at: found.at + by });
+      say({ at: (found?.at ?? 0) + by });
     }),
     showMore: vi.fn<ViewFinder['showMore']>(() => say({ count: 3 + more, more: 0 })),
     stay: vi.fn<ViewFinder['stay']>(),
     end: vi.fn<ViewFinder['end']>(() => {
       went = false;
-      say(nothing);
+      say(undefined);
     }),
   };
+}
+
+/** One that's still searching once it's asked to find something, as in a large diff. */
+function slowFinder() {
+  const finder = finderOf();
+  finder.find.mockImplementation(() => finder.say({ looking: true }));
+  return finder;
 }
 
 /** Does what the command `id` does, or says why it can't. */
@@ -122,6 +130,8 @@ function draw(finder?: ViewFinder) {
     redraw,
     field: () => host.querySelector('input'),
     bar: () => host.textContent,
+    /** What it says of the matches. */
+    says: () => host.querySelector('[role="status"]')?.textContent,
   };
 }
 
@@ -306,6 +316,40 @@ test('it comes back with its view, on what’s in it by then, and takes no focus
   expect(next.find.mock.calls).toEqual([['retries', { stay: true }]]);
   expect(bar()).toContain('3 matches');
   expect(document.activeElement).toBe(text);
+});
+
+test('one that comes back, or is drawn anew, and is still being searched has nothing said of it', () => {
+  const finder = finderOf();
+  const { redraw, field, says } = draw(finder);
+  run('open');
+  typeIn(field()!, 'retries');
+  redraw({ shown: false, finder });
+  const back = slowFinder();
+  redraw({ shown: true, finder: back });
+  expect([says(), run('next'), run('more')]).toEqual(['', true, true]);
+  act(() => back.say({ count: 3, at: 0, looking: false }));
+  expect(says()).toBe('3 matches');
+  redraw({ shown: true, finder: slowFinder() });
+  expect(says()).toBe('');
+});
+
+test('a view is searched while it’s on screen with the bar over it', () => {
+  const seen: boolean[] = [];
+  const Searched = () => {
+    seen.push(useSearching(TAB.id, VIEW));
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  onTestFinished(() => act(() => root.unmount()));
+  const last = (change: () => void) => {
+    act(change);
+    return seen.at(-1);
+  };
+  setViewsShown(TAB.id, [VIEW]);
+  expect(last(() => root.render(<Searched />))).toBe(false);
+  expect(last(() => bars.update(TAB.id, (bar) => ({ ...bar, over: VIEW })))).toBe(true);
+  expect(last(() => setViewsShown(TAB.id, ['diff']))).toBe(false);
+  expect(last(() => setViewsShown(TAB.id, [VIEW, 'diff']))).toBe(true);
 });
 
 test('⌘F says why it can’t search: a view with nothing to, or no pull request', () => {

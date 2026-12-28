@@ -41,6 +41,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
 import type {
@@ -880,6 +881,9 @@ class Excerpt implements ExcerptView {
     if (options.popover) this.#beside.render = options.popover;
     this.#rename(threads);
     const next = this.#placed(threads);
+    // A search of the page looks at its code, and not at what's said on it.
+    if (next.size > 0) this.dom.setAttribute(UNSEARCHED_ATTRIBUTE, 'comments');
+    else this.dom.removeAttribute(UNSEARCHED_ATTRIBUTE);
     if (this.#mode === 'beside') {
       this.#placeBeside(next);
       return;

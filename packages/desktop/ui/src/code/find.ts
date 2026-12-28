@@ -16,7 +16,7 @@ import {
 } from '@codemirror/view';
 import type { FileDiff } from '@lo/diff';
 
-import { FIND_ROOM, Finder, fold, type Missed, type Part, type Sought } from '../find.ts';
+import { FIND_ROOM, Finder, fold, inPieces, type Missed, type Part, type Sought } from '../find.ts';
 import type { FindKey } from './api.ts';
 import { lineStarts } from './highlight.ts';
 import { type InlineLines, inlineLines, inlineText } from './inline.ts';
@@ -138,11 +138,9 @@ export interface FileShown {
 }
 
 /** A file read inline, as one text. */
-interface Inline {
+interface Inline extends Pick<Part, 'pieces' | 'text'> {
   readonly of: FileShown['lines'];
   readonly lines: InlineLines;
-  /** Its lines, folded, each on its own. */
-  readonly text: string;
   /** Where each line starts in it. */
   readonly starts: Int32Array;
 }
@@ -155,7 +153,19 @@ function inlineOf({ lines: of, diff }: FileShown): Inline {
   if (made?.of === of) return made;
   const lines = inlineLines(diff);
   const text = inlineText(lines, of.old, of.new);
-  const inline = { of, lines, text: fold(text.join('\n')), starts: lineStarts(text) };
+  const starts = lineStarts(text);
+  const length = (starts.at(-1) ?? 0) + (text.at(-1)?.length ?? 0);
+  const inline = {
+    of,
+    lines,
+    starts,
+    ...inPieces(
+      length,
+      (at) => starts[lastAtOrBefore(starts, at - 1) + 1] ?? length,
+      (from, to) =>
+        text.slice(lastAtOrBefore(starts, from), lastAtOrBefore(starts, to) + 1).join('\n'),
+    ),
+  };
   inlines.set(diff, inline);
   return inline;
 }
@@ -187,8 +197,12 @@ export class FilePart implements Part {
     this.#file = file;
   }
 
-  get text(): string {
-    return inlineOf(this.#file).text;
+  get pieces(): readonly number[] {
+    return inlineOf(this.#file).pieces;
+  }
+
+  text(piece: number): string {
+    return inlineOf(this.#file).text(piece);
   }
 
   get collapsed(): Part['collapsed'] {
@@ -314,6 +328,14 @@ export function diffFinder(host: DiffHost): Finder {
   );
 }
 
+function piecesOf(doc: Text): Pick<Part, 'pieces' | 'text'> {
+  const lineFrom = (at: number): number => {
+    const line = doc.lineAt(at);
+    return line.from === at ? at : line.to + 1;
+  };
+  return inPieces(doc.length, lineFrom, (from, to) => doc.sliceString(from, to));
+}
+
 /**
  * Finds text in `view`, whose one document is all there is: the reader is at `here`, and `go` takes
  * them to a match.
@@ -327,7 +349,7 @@ export function docFinder(
     parts: () => 1,
     part() {
       const { doc } = view.state;
-      if (made?.of !== doc) made = { of: doc, part: { text: fold(doc.toString()), collapsed: [] } };
+      if (made?.of !== doc) made = { of: doc, part: { ...piecesOf(doc), collapsed: [] } };
       return made.part;
     },
     missed: () => [],

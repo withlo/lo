@@ -14,15 +14,18 @@ const lines = {
 };
 const diff = diffText(`${lines.old.join('\n')}\n`, `${lines.new.join('\n')}\n`);
 
-/** Where each match of `text` in `part` starts. */
+/** Where each match of `text` in `part` starts, a piece at a time. */
 function startsOf(part: FilePart, text: string): number[] {
   const sought = new Sought(text);
-  const starts: number[] = [];
-  for (let at = sought.next(part.text, 0); at !== -1;) {
-    starts.push(at);
-    at = sought.next(part.text, sought.end(part.text, at));
-  }
-  return starts;
+  return part.pieces.flatMap((from, piece) => {
+    const within = part.text(piece);
+    const starts: number[] = [];
+    for (let at = sought.next(within, 0); at !== -1;) {
+      starts.push(from + at);
+      at = sought.next(within, sought.end(within, at));
+    }
+    return starts;
+  });
 }
 
 /** A file of `count` lines, none of them changed, with a match on each of `at`, all collapsed. */
@@ -81,7 +84,10 @@ test('collapsed lines with a match open, with a few around each', () => {
   ]);
 });
 
-test('a run with matches all over it opens whole', () => {
-  expect(openingIn(longFile(60_000, every(250)))).toHaveLength(240);
+test('a run with matches all over it opens whole, and a long file is searched in pieces', () => {
+  const long = longFile(60_000, every(250));
+  expect(long.pieces.length).toBeGreaterThan(1);
+  expect(startsOf(long, 'retry').map((at) => long.placeAt(at).line)).toEqual(every(250));
+  expect(openingIn(long)).toHaveLength(240);
   expect(openingIn(longFile(60_000, every(20)))).toEqual([{ first: 1, last: 60_000 }]);
 });

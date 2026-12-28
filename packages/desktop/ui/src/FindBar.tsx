@@ -23,7 +23,7 @@ export interface FindBarProps {
   open: boolean;
   text: string;
   onText: (text: string) => void;
-  /** What the view found: nothing for a view with nothing to search yet. */
+  /** What the view found: nothing for one that hasn't searched yet, or has nothing to. */
   found: Found | undefined;
   /** What of the view is searched, where that isn't all there is to read in it. */
   within?: 'code' | undefined;
@@ -143,7 +143,7 @@ function counted(count: number): string {
   return count.toLocaleString('en-US');
 }
 
-/** What the bar says of what was found: nothing with nothing typed, or nothing to search yet. */
+/** What the bar says of what was found: nothing with nothing typed, or nothing searched yet. */
 function wordsOf(text: string, found: Found | undefined, within: 'code' | undefined) {
   if (text === '' || found === undefined) return { says: '', more: '', missed: '' };
   const { count, more, missed } = found;
@@ -170,6 +170,7 @@ export function foundWords({ count, at, more, missed }: Found, within?: 'code'):
 /** Each thing that isn't searched, for one of it and for more: the same words where they don't count. */
 const MISSED: Readonly<Record<Unsearched, readonly [one: string, more: string]>> = {
   reading: ['1 file still to come', '# files still to come'],
+  leftOut: ['more files still to come', 'more files still to come'],
   code: ['1 code block still to come', '# code blocks still to come'],
   olderReading: ['older events still to come', 'older events still to come'],
   large: ['1 file too large', '# files too large'],

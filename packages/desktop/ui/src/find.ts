@@ -1,16 +1,19 @@
 // Finding text in a view, which its find bar (`FindBar.tsx`) drives: every match counted and marked,
 // one of them the one the reader is at, and steps from there to the next and the one before, round
 // the ends. `Finder` is the same for every view. A view is searched in parts, a diff's files, say,
-// the one the reader is in first and at once, and the rest a slice at a time, so no letter holds a
-// frame however much there is; and a part that changes is searched again alone. What a view has to
-// say is its `FindSource`: each part's text, where the reader is, and how it shows a match. The code
-// views have one each (`code/find.ts`), and `code/page.ts` is one for a view drawn as text on the
-// page.
+// and a long part in pieces, from where the reader is on, for as long as a frame has time for, and
+// then a slice at a time: no letter or key holds a frame however much there is. What the reader asks
+// for meanwhile is done once what's searched says how. A part that changes is searched again alone.
+// What a view has to say is its `FindSource`: each part's text, where the reader is, and how it shows
+// a match. The code views have one each (`code/find.ts`), and `code/page.ts` is one for a view drawn
+// as text on the page.
 
 /** What a view may have that a search of it can't look in, as it's said, first to last. */
 export const UNSEARCHED = [
   /** A diff's files still being read, or compared. */
   'reading',
+  /** A diff's files GitHub left out of its list, which the local copy has. */
+  'leftOut',
   /** An overview's code blocks still being read. */
   'code',
   /** The older events of a timeline still being read. */
@@ -31,7 +34,7 @@ export const UNSEARCHED = [
   'row',
   /** A walkthrough's steps that aren't the one it's at, whose code isn't shown. */
   'step',
-  /** Comments drawn between the lines of an overview's code. */
+  /** The threads on an overview's code, however they show. */
   'comments',
 ] as const;
 
@@ -51,7 +54,7 @@ export function unsearched(what: Unsearched): Record<typeof UNSEARCHED_ATTRIBUTE
 /** How many of each a view has, in the order of {@link UNSEARCHED}. */
 export type Missed = readonly { readonly what: Unsearched; readonly count: number }[];
 
-const COMING: ReadonlySet<Unsearched> = new Set(['reading', 'code', 'olderReading']);
+const COMING: ReadonlySet<Unsearched> = new Set(['reading', 'leftOut', 'code', 'olderReading']);
 
 /** Whether some of what a search can't look in is still on its way, to be searched as it comes. */
 export function isComing(missed: Missed): boolean {
@@ -74,8 +77,8 @@ export interface Found {
 
 /** What a find bar does in the view it's over. */
 export interface ViewFinder {
-  /** What's found now: the same object until it changes. */
-  readonly found: Found;
+  /** What's found now, the same object until it changes: nothing until something's searched for. */
+  readonly found: Found | undefined;
   /** Whether the search has taken the reader to a match since it began. */
   readonly went: boolean;
   /** What of the view is searched, where that isn't all the reader reads in it: `code` in a diff. */
@@ -88,11 +91,20 @@ export interface ViewFinder {
    * With `stay`, it only marks them, the reader staying where they are.
    */
   find(text: string, options?: { readonly stay?: boolean }): void;
-  /** Goes to the next match, or the one before, from where the reader is, round the end. */
+  /**
+   * Goes to the next match, or the one before, from where the reader is, round the end: once what's
+   * searched says which it is, each press counting.
+   */
   step(by: 1 | -1): void;
-  /** Opens what the view has collapsed with more matches in it, and goes to the next of them all. */
+  /**
+   * Opens what the view has collapsed with more matches in it, once all of it is searched, and goes
+   * to the next of them all.
+   */
   showMore(): void;
-  /** The reader did something else: a match still to come takes them nowhere. */
+  /**
+   * The reader did something else: a match still to come takes them nowhere. While the view is being
+   * searched, the steps they've asked for are still done, a key in the view being one itself.
+   */
   stay(): void;
   /** Ends the search: nothing's highlighted, and the reader stays where it took them. */
   end(): void;
@@ -100,8 +112,13 @@ export interface ViewFinder {
 
 /** A part of a view as it's searched, the same object for as long as nothing in it changes. */
 export interface Part {
-  /** Its text, folded as {@link fold} does. */
-  readonly text: string;
+  /**
+   * Where each piece of its text starts, first to last: a long text is searched a piece at a time
+   * ({@link inPieces}). Each starts a line, and no match runs across lines.
+   */
+  readonly pieces: readonly number[];
+  /** The text of piece `piece`, folded as {@link fold} does. */
+  readonly text: (piece: number) => string;
   /** The stretches of it that are collapsed, first to last, each up to `to`. */
   readonly collapsed: readonly { readonly from: number; readonly to: number }[];
 }
@@ -144,21 +161,44 @@ export interface FindSource {
  */
 export const FIND_ROOM = 52;
 
-/**
- * How much text is searched at a time, in characters, past the part the reader is in: a few
- * milliseconds' worth.
- */
-export const SLICE = 1_000_000;
+/** How long is searched at a time, in milliseconds: half a frame. */
+const SLICE = 8;
 
-/** What a search that hasn't started has found. */
-const NOTHING: Found = { count: 0, at: 0, more: 0, looking: false, missed: [] };
+/** How much text is searched before the time is looked at, in characters: less than a millisecond's. */
+const LEAST = 100_000;
 
-/** What a search found in a part: where each match that shows starts, and how many are collapsed. */
+/** About how long a piece of a long text is, in characters. */
+const PIECE = 100_000;
+
+/** What a search that's just started has found. */
+const NOTHING: Found = { count: 0, at: 0, more: 0, looking: true, missed: [] };
+
+/** Where each match in a piece of a part starts, of those that show and those that are collapsed. */
+interface Matches {
+  readonly shown: readonly number[];
+  readonly collapsed: readonly number[];
+}
+
+/** What a search has of a part: the matches in each of its pieces, once that's searched. */
 interface Hits {
   readonly of: Part | undefined;
-  readonly starts: readonly number[];
-  readonly more: number;
+  readonly pieces: (Matches | undefined)[];
 }
+
+/** A piece of a view, in its part. */
+interface Spot {
+  readonly part: number;
+  readonly piece: number;
+  readonly hits: Hits;
+  /** Whether it's the one a walk from a place starts in, as it starts. */
+  readonly first: boolean;
+}
+
+/**
+ * What the reader asks of a search: the first match at or after where they are (0), the next one or
+ * the one before, or what's collapsed shown.
+ */
+type Ask = 0 | 1 | -1 | 'more';
 
 const NONE: readonly number[] = [];
 
@@ -167,28 +207,29 @@ export class Finder implements ViewFinder {
   readonly within: 'code' | undefined;
   readonly #source: FindSource;
   readonly #listeners = new Set<() => void>();
-  #found = NOTHING;
+  #found: Found | undefined;
   #sought: Sought | undefined;
-  /** What each part searched so far has. */
+  /** What it has of each part, once it has come to it. */
   #hits: (Hits | undefined)[] = [];
-  /** The parts still to be searched, the next first, from place `#next` of the list. */
-  #left: readonly number[] = [];
-  #next = 0;
+  /** Where the search goes from, and which way, while some of it's left: from a place, all round. */
+  #left: { readonly from: FindPlace; readonly way: 1 | -1 } | undefined;
   #slicing: ReturnType<typeof setTimeout> | undefined;
   #current: FindPlace | undefined;
   /** Where the reader was as they started typing, which each letter searches from again. */
   #from: FindPlace | undefined;
   /** The match the search took them to last. */
   #went: FindPlace | undefined;
-  /** Where the search has yet to take them on from: to the first match at or after it. */
-  #goal: FindPlace | undefined;
+  /** What they've asked for that's still to do, first to last. */
+  #asked: readonly Ask[] = [];
+  /** Where the first of those goes on from, where that isn't where they are. */
+  #origin: FindPlace | undefined;
 
   constructor(source: FindSource, within?: 'code') {
     this.#source = source;
     this.within = within;
   }
 
-  get found(): Found {
+  get found(): Found | undefined {
     return this.#found;
   }
 
@@ -219,44 +260,33 @@ export class Finder implements ViewFinder {
     this.#sought = sought;
     this.#hits = [];
     this.#current = undefined;
-    this.#goal = stay ? undefined : this.#from;
+    this.#asked = stay ? [] : [0];
+    this.#origin = taken && !stay ? this.#from : undefined;
     // What's on screen is marked before anything moves, the bar's room counting from then on.
     this.#draw();
-    this.#search((stay ? here : this.#from).part);
+    this.#search(this.#origin ?? here);
   }
 
   step(by: 1 | -1): void {
     if (this.#sought === undefined) return;
-    this.#goal = undefined;
-    const here = this.#source.here();
-    // The parts on the way there are searched now, those not searched yet.
-    const next = this.#nearest(here, by, (part) => this.#hits[part] ?? this.#read(part));
-    if (next) {
-      this.#take(next);
-      // Typing goes on from here.
-      this.#from = undefined;
-    } else if (this.#more() > 0) {
-      this.showMore();
-      return;
-    } else if (isComing(this.#source.missed())) this.#goal = here;
-    this.#say();
+    // With all that's here searched, and nothing to go to, the first match still to come is next.
+    const waits = this.#left === undefined && this.#asked.length > 0;
+    this.#asked = waits ? [by === -1 ? -1 : 0] : [...this.#asked, by];
+    if (waits) this.#origin = undefined;
+    // Those before the reader are searched first now.
+    if (by === -1 && this.#left) this.#left = { from: this.#source.here(), way: -1 };
+    this.#settle();
   }
 
   showMore(): void {
     if (this.#sought === undefined) return;
-    while (this.#next < this.#left.length) this.#readNext();
-    if (this.#more() === 0) return;
-    const starts = new Map<number, readonly number[]>();
-    for (const [part, hits] of this.#hits.entries()) {
-      if (hits?.of && hits.more > 0) starts.set(part, collapsedIn(hits.of, this.#sought));
-    }
-    this.#goal = this.#source.here();
-    this.#source.open(starts);
-    this.changed();
+    this.#asked = [...this.#asked, 'more'];
+    this.#settle();
   }
 
   stay(): void {
-    this.#goal = undefined;
+    this.#asked = this.#left ? this.#asked.filter((ask) => ask !== 0) : [];
+    this.#origin = undefined;
   }
 
   end(): void {
@@ -271,11 +301,7 @@ export class Finder implements ViewFinder {
    * nothing.
    */
   changed(): void {
-    if (this.#sought === undefined) return;
-    const here = this.#source.here();
-    // What it has yet to go on from is where the reader still is, whatever has come above it.
-    if (this.#goal !== undefined && this.#went === undefined) this.#goal = here;
-    this.#search(here.part);
+    if (this.#sought !== undefined) this.#search(this.#source.here());
   }
 
   /** Forgets what's searched for. Nothing's highlighted. */
@@ -283,106 +309,143 @@ export class Finder implements ViewFinder {
     clearTimeout(this.#slicing);
     this.#sought = undefined;
     this.#hits = [];
-    this.#left = [];
-    this.#next = 0;
+    this.#left = undefined;
     this.#current = undefined;
-    this.#goal = undefined;
+    this.stay();
     this.#source.draw(undefined);
-    this.#tell(NOTHING);
+    this.#tell(undefined);
   }
 
-  /** Searches the parts that aren't yet as they are now: part `first` at once, then those after it. */
-  #search(first: number): void {
-    clearTimeout(this.#slicing);
+  /** Searches what hasn't been as it is now, from the piece `from` is in on. */
+  #search(from: FindPlace): void {
     // What a part had is known by the part, wherever it is by now.
     const known = new Map(this.#hits.map((hits) => [hits?.of, hits]));
-    const count = this.#source.parts();
-    this.#hits = Array.from<Hits | undefined>({ length: count });
-    const left: number[] = [];
-    for (let away = 0; away < count; away++) {
-      const part = (first + away) % count;
+    this.#hits = Array.from({ length: this.#source.parts() }, (_none, part) => {
       const of = known.size === 0 ? undefined : this.#source.part(part);
-      this.#hits[part] = of && known.get(of);
-      if (this.#hits[part] === undefined) left.push(part);
-    }
-    this.#left = left;
-    this.#next = 0;
+      return of && known.get(of);
+    });
+    this.#left = { from, way: this.#asked[0] === -1 ? -1 : 1 };
     this.#slice();
   }
 
-  /** Searches as many of the parts left as a frame has time for, and the rest after it. */
+  /** Searches as many of the pieces left as a slice has time for, and the rest after it. */
   #slice(): void {
-    for (let read = 0; read < SLICE && this.#next < this.#left.length;) read += this.#readNext();
+    const { from, way } = this.#left!;
+    const until = performance.now() + SLICE;
+    let read = 0;
+    for (const { hits, piece } of this.#round(from, way)) {
+      if (!hits.of || hits.pieces[piece]) continue;
+      const text = hits.of.text(piece);
+      hits.pieces[piece] = matchesIn(text, hits.of, piece, this.#sought!);
+      read += text.length;
+      if (read >= LEAST && performance.now() >= until) break;
+    }
+    if (this.#hits.every((hits) => hits?.pieces.every(Boolean))) this.#left = undefined;
     this.#settle();
-    if (this.#next < this.#left.length) this.#slicing = setTimeout(() => this.#slice(), 0);
+    clearTimeout(this.#slicing);
+    if (this.#left) this.#slicing = setTimeout(() => this.#slice(), 0);
   }
 
-  /** Searches the next part left, unless a step did, and says how much text that was. */
-  #readNext(): number {
-    const part = this.#left[this.#next++]!;
-    return this.#hits[part] === undefined ? (this.#read(part).of?.text.length ?? 0) : 0;
-  }
-
-  /** Searches part `part`. */
-  #read(part: number): Hits {
+  /** What it has of part `part`: none of its pieces searched, as it comes to it. */
+  #hitsOf(part: number): Hits {
+    const has = this.#hits[part];
+    if (has) return has;
     const of = this.#source.part(part);
-    const hits = of === undefined ? { of, starts: NONE, more: 0 } : hitsIn(of, this.#sought!);
+    const hits: Hits = { of, pieces: Array.from({ length: of?.pieces.length ?? 0 }) };
     this.#hits[part] = hits;
     return hits;
   }
 
   /**
-   * With what's searched by now, takes the reader to where the search is to, once that's known. With
-   * nowhere to take them, the match they're at is the one right where they are.
+   * Every piece of the view, from the one `place` is in on, or back, round to that one again, whose
+   * matches on the other side of `place` come last.
+   */
+  *#round({ part: from, at }: FindPlace, way: 1 | -1): Generator<Spot, undefined> {
+    const count = this.#source.parts();
+    if (count === 0) return undefined;
+    for (let away = 0; away <= count; away++) {
+      const part = (((from + way * away) % count) + count) % count;
+      const hits = this.#hitsOf(part);
+      if (!hits.of) continue;
+      const last = hits.pieces.length - 1;
+      const own = pieceAt(hits.of, at);
+      const start = away === 0 ? own : way === 1 ? 0 : last;
+      const end = away === count ? own : way === 1 ? last : 0;
+      for (let piece = start; (end - piece) * way >= 0; piece += way) {
+        yield { part, piece, hits, first: away === 0 && piece === own };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * With what's searched by now, does what the reader asked for, as far as that says how: the rest
+   * waits for more. Taken nowhere, they're at the match right where they are, if there's one.
    */
   #settle(): void {
-    if (this.#goal !== undefined) {
-      const next = this.#nearest(this.#goal, 0, (part) => this.#hits[part]);
+    let gone = false;
+    while (this.#asked.length > 0) {
+      const [ask, ...rest] = this.#asked;
+      const next =
+        ask === 'more' ? undefined : this.#nearest(this.#origin ?? this.#source.here(), ask!);
       if (next) {
-        this.#goal = undefined;
         this.#take(next);
-      } else if (this.#next === this.#left.length && !isComing(this.#source.missed())) {
-        this.#goal = undefined;
+        gone = true;
+        // Typing goes on from where a step went.
+        if (ask !== 0) this.#from = undefined;
+      } else if (this.#left) {
+        break;
+      } else if (ask !== 0 && this.#more() > 0) {
+        this.#open(rest);
+        return;
+      } else if (ask !== 'more' && isComing(this.#source.missed())) {
+        break;
       }
-    } else {
-      const here = this.#source.here();
-      const found = this.#hits[here.part]?.starts[this.#firstFrom(here)] === here.at;
-      this.#current = found ? here : undefined;
+      this.#asked = rest;
+      this.#origin = undefined;
     }
-    this.#draw();
+    if (!gone) {
+      this.#current = this.#matchHere();
+      this.#draw();
+    }
     this.#say();
   }
 
-  /** The first match in part `place.part` at `place` or after it, by its place among them. */
-  #firstFrom({ part, at }: FindPlace): number {
-    return firstAtLeast(this.#hits[part]?.starts ?? NONE, at);
+  /** Opens what's collapsed with matches in it, and goes to the next of them all, and then `rest`. */
+  #open(rest: readonly Ask[]): void {
+    const starts = new Map<number, readonly number[]>();
+    for (const [part, hits] of this.#hits.entries()) {
+      const collapsed = hits?.pieces.flatMap((matches) => matches?.collapsed ?? []) ?? [];
+      if (collapsed.length > 0) starts.set(part, collapsed);
+    }
+    this.#asked = [0, ...rest];
+    this.#origin = undefined;
+    this.#source.open(starts);
+    this.changed();
   }
 
   /**
    * The match nearest `from` that shows, round the ends: the one after it, or before it, or with 0
-   * the one there or after. `hitsOf` says what each part has: nothing for one not searched yet, past
-   * which there's no saying which it is.
+   * the one there or after. Nothing where there's none, or a piece on the way there is still to be
+   * searched.
    */
-  #nearest(
-    from: FindPlace,
-    by: 1 | -1 | 0,
-    hitsOf: (part: number) => Hits | undefined,
-  ): FindPlace | undefined {
-    const count = this.#source.parts();
-    if (count === 0) return undefined;
-    const way = by === -1 ? -1 : 1;
-    // Round to the part it starts in, whose matches on the other side of `from` come last.
-    for (let away = 0; away <= count; away++) {
-      const part = (((from.part + way * away) % count) + count) % count;
-      const starts = hitsOf(part)?.starts;
-      if (starts === undefined) return undefined;
-      const first = way === 1 ? 0 : starts.length - 1;
-      const own =
-        by === -1 ? firstAtLeast(starts, from.at) - 1 : firstAtLeast(starts, from.at + by);
-      const at = starts[away === 0 ? own : first];
+  #nearest(from: FindPlace, by: 0 | 1 | -1): FindPlace | undefined {
+    for (const { part, piece, hits, first } of this.#round(from, by === -1 ? -1 : 1)) {
+      const shown = hits.pieces[piece]?.shown;
+      if (shown === undefined) return undefined;
+      const own = by === -1 ? firstAtLeast(shown, from.at) - 1 : firstAtLeast(shown, from.at + by);
+      const at = shown[first ? own : by === -1 ? shown.length - 1 : 0];
       if (at !== undefined) return { part, at };
     }
     return undefined;
+  }
+
+  /** The match right where the reader is, if there's one. */
+  #matchHere(): FindPlace | undefined {
+    const here = this.#source.here();
+    const hits = this.#hits[here.part];
+    const shown = hits?.of && hits.pieces[pieceAt(hits.of, here.at)]?.shown;
+    return shown?.[firstAtLeast(shown, here.at)] === here.at ? here : undefined;
   }
 
   /** Makes the match at `place` the one the reader is at, and takes them there. */
@@ -399,50 +462,71 @@ export class Finder implements ViewFinder {
     this.#source.draw({
       sought,
       current: this.#current,
-      starts: (part) => this.#hits[part]?.starts ?? NONE,
+      starts: (part) => {
+        const pieces = this.#hits[part]?.pieces ?? [];
+        if (pieces.length === 1) return pieces[0]?.shown ?? NONE;
+        return pieces.flatMap((matches) => matches?.shown ?? []);
+      },
     });
   }
 
   /** How many matches found so far are in what's collapsed. */
   #more(): number {
-    return this.#hits.reduce((sum, hits) => sum + (hits?.more ?? 0), 0);
+    let count = 0;
+    for (const hits of this.#hits) {
+      for (const matches of hits?.pieces ?? []) count += matches?.collapsed.length ?? 0;
+    }
+    return count;
   }
 
   /** Says what's found now, if that's changed. */
   #say(): void {
-    const looking = this.#next < this.#left.length;
     // While it looks, what was said last stays, but for that.
-    if (looking) {
-      this.#tell({ ...this.#found, looking });
+    if (this.#left) {
+      this.#tell({ ...(this.#found ?? NOTHING), looking: true });
       return;
     }
+    const on = this.#current;
     let count = 0;
     let at = 0;
     for (const [part, hits] of this.#hits.entries()) {
-      if (part === this.#current?.part) at = count + this.#firstFrom(this.#current) + 1;
-      count += hits?.starts.length ?? 0;
+      if (!hits?.of) continue;
+      const own = part === on?.part ? pieceAt(hits.of, on.at) : -1;
+      for (const [piece, matches] of hits.pieces.entries()) {
+        const shown = matches?.shown ?? NONE;
+        if (on && piece === own) at = count + firstAtLeast(shown, on.at) + 1;
+        count += shown.length;
+      }
     }
-    this.#tell({ count, at, more: this.#more(), looking, missed: this.#source.missed() });
+    this.#tell({ count, at, more: this.#more(), looking: false, missed: this.#source.missed() });
   }
 
-  #tell(found: Found): void {
-    const before = this.#found;
-    if (
-      before.count === found.count &&
-      before.at === found.at &&
-      before.more === found.more &&
-      before.looking === found.looking &&
-      before.missed.length === found.missed.length &&
-      before.missed.every(({ what, count }, at) => {
-        const now = found.missed[at];
-        return now?.what === what && now.count === count;
-      })
-    ) {
-      return;
-    }
+  #tell(found: Found | undefined): void {
+    if (isAsFound(this.#found, found)) return;
     this.#found = found;
     for (const listener of this.#listeners) listener();
   }
+}
+
+/** Whether a search has found the same as `before` by `now`. */
+function isAsFound(before: Found | undefined, now: Found | undefined): boolean {
+  if (before === undefined || now === undefined) return before === now;
+  return (
+    before.count === now.count &&
+    before.at === now.at &&
+    before.more === now.more &&
+    before.looking === now.looking &&
+    before.missed.length === now.missed.length &&
+    before.missed.every(({ what, count }, index) => {
+      const other = now.missed[index]!;
+      return other.what === what && other.count === count;
+    })
+  );
+}
+
+/** Which piece of `part` place `at` in its text is in. */
+function pieceAt({ pieces }: Part, at: number): number {
+  return Math.max(0, firstAtLeast(pieces, at + 1) - 1);
 }
 
 function isSame(one: FindPlace, other: FindPlace): boolean {
@@ -461,33 +545,49 @@ function firstAtLeast(sorted: ArrayLike<number>, least: number): number {
   return low;
 }
 
-/** Has `each` hear where each match of `sought` in `part` starts, and whether that's collapsed. */
-function eachIn(part: Part, sought: Sought, each: (start: number, collapsed: boolean) => void) {
-  const { text, collapsed } = part;
+/** The matches of `sought` in `text`, piece `piece` of `part`. */
+function matchesIn(text: string, part: Part, piece: number, sought: Sought): Matches {
+  const from = part.pieces[piece]!;
+  const shown: number[] = [];
+  const collapsed: number[] = [];
   let run = 0;
   for (let at = sought.next(text, 0); at !== -1; at = sought.next(text, sought.end(text, at))) {
-    while (run < collapsed.length && collapsed[run]!.to <= at) run++;
-    each(at, (collapsed[run]?.from ?? Infinity) <= at);
+    const start = from + at;
+    while (run < part.collapsed.length && part.collapsed[run]!.to <= start) run++;
+    if ((part.collapsed[run]?.from ?? Infinity) <= start) collapsed.push(start);
+    else shown.push(start);
   }
+  return { shown, collapsed };
 }
 
-function hitsIn(part: Part, sought: Sought): Hits {
-  const starts: number[] = [];
-  let more = 0;
-  eachIn(part, sought, (start, collapsed) => {
-    if (collapsed) more++;
-    else starts.push(start);
-  });
-  return { of: part, starts, more };
+/** `text`, as a part's in one piece. */
+export function inOne(text: string): Pick<Part, 'pieces' | 'text'> {
+  const folded = fold(text);
+  return { pieces: [0], text: () => folded };
 }
 
-/** Where each match of `sought` that's collapsed in `part` starts, first to last. */
-function collapsedIn(part: Part, sought: Sought): number[] {
-  const starts: number[] = [];
-  eachIn(part, sought, (start, collapsed) => {
-    if (collapsed) starts.push(start);
-  });
-  return starts;
+/**
+ * A text `length` characters long in pieces, each put together once it's searched: `slice` gives the
+ * lines from one place in it to the end of another, and `lineFrom` says where the first line at a
+ * place or after it starts, or `length` or more for none.
+ */
+export function inPieces(
+  length: number,
+  lineFrom: (at: number) => number,
+  slice: (from: number, to: number) => string,
+): Pick<Part, 'pieces' | 'text'> {
+  const pieces = [0];
+  for (let at = PIECE; at < length; at += PIECE) {
+    at = lineFrom(at);
+    if (at < length) pieces.push(at);
+  }
+  const folded: string[] = [];
+  return {
+    pieces,
+    // Its last line's end isn't in a piece, nothing going past it.
+    text: (piece) =>
+      (folded[piece] ??= fold(slice(pieces[piece]!, (pieces[piece + 1] ?? length + 1) - 1))),
+  };
 }
 
 /**

@@ -1805,8 +1805,10 @@ of it.
   matches", and the first match takes you there as its file comes, unless you've done something else
   since. A diff's bar finds code, and not the comments on it or the files' names, so there it's "No
   matches in code".
-- **However much there is,** the file you're in is searched at once and the rest a slice at a time
-  after it, so typing waits for nothing, and every match is counted.
+- **However much there is,** it's searched from where you are on, a few milliseconds at a time, so
+  typing waits for nothing, and every match is counted. `⏎`, `⇧⏎` or `⌘⏎` pressed before it's done
+  goes where it would have, as soon as that's known. Until a view that comes back has been searched,
+  the bar says nothing of it.
 - **Where it starts.** On the text selected in the view, if it's within a line, or on what you
   searched for last in the tab. The first match is the first from where you are, and where you were
   goes in the tab's history, so `⌃o` comes back from a search.
