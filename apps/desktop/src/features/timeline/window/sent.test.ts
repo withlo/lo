@@ -16,7 +16,7 @@ const SENT = Date.parse(AT) + 60_000;
 const ME = { login: 'rozed-bot', type: 'User' };
 const MONA = { login: 'mona', type: 'User' };
 /** How a write's card says it's on its way. */
-const GOING = { since: SENT, uploading: false, checking: false, edit: false };
+const GOING = { since: SENT, uploading: false, checking: false, edit: false, after: false };
 
 function said(
   id: string,
@@ -118,6 +118,27 @@ function eitherClock(check: () => void): void {
 }
 
 describe('sentRows', () => {
+  test('what’s sent as a review waits goes after it, and what was sent before doesn’t', () => {
+    const edit = sent({ key: 'box-2', comment: 'IC_1', text: 'Looks right to me.' });
+    const items = [said('IC_1', 'Looks right.')];
+    const after = (since: number | undefined) => {
+      const writes = [sent(), edit];
+      const { rows: added, edits } = sentRows(
+        writes,
+        timeline(items),
+        rows(items),
+        ME,
+        false,
+        undefined,
+        since,
+      );
+      return [added[0]?.kind === 'sent' && added[0].going?.after, edits.get('IC_1')?.going?.after];
+    };
+    expect(after(SENT - 1)).toEqual([true, true]);
+    expect(after(SENT)).toEqual([false, false]);
+    expect(after(undefined)).toEqual([false, false]);
+  });
+
   test('a comment on its way is the last row, drawn from its text, with how it stands', () => {
     const items = [said('IC_1', 'Looks right.')];
     const shown = timeline(items);

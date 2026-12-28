@@ -95,6 +95,7 @@ import {
   lastDiscarded,
   leaveBoxes,
   leavingFrom,
+  leftOut,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -132,6 +133,7 @@ import {
   timelineBox,
   timelineBoxes,
   type Box,
+  unsentAmong,
   waitsForFile,
 } from './boxes.ts';
 import { landed } from './landed.ts';
@@ -5683,6 +5685,69 @@ describe('beside lines', () => {
       title: 'Couldn’t send the comment',
       tone: 'danger',
       action: { label: 'Show thread' },
+    });
+  });
+
+  describe('in a review pressed since', () => {
+    /** A comment of a review that waits, its answer lost: `standsAs` has main say how it stands. */
+    async function reviewed() {
+      mainHas();
+      const { drawn, box } = await opened();
+      const { answer, done } = await sendLater(box);
+      threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
+      onTestFinished(() => threads.layPosting(VIEW, undefined));
+      answer({ kind: 'lost' });
+      await done;
+      const standsAs = (sending: 'checking' | 'notPosted' | 'unknown') =>
+        standsOnFive({ sending, ...(sending !== 'notPosted' && { sent: 'Ship it?' }) });
+      standsAs('checking');
+      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+      return { drawn, box, id: sentId(box.send!), standsAs };
+    }
+
+    test.each([
+      ['notPosted', { unsent: 1, unconfirmed: 0 }],
+      ['unknown', { unsent: 0, unconfirmed: 1 }],
+    ] as const)(
+      'it says nothing itself as it’s %s, is left out, and can be shown',
+      async (how, left) => {
+        const { drawn, box, id, standsAs } = await reviewed();
+        const [told, toast, boxes] = [heard.length, notice(), drawn.length];
+        standsAs(how);
+        expect([heard.length, notice()]).toEqual([told, toast]);
+        expect(drawn.slice(boxes).every(({ composer }) => composer.focused === 0)).toBe(true);
+        expect(leftOut.get(VIEW)).toEqual(left);
+        expect(unsentAmong(VIEW, ['C_other', id])).toBe(box);
+        expect(unsentAmong(VIEW, ['C_other'])).toBeUndefined();
+        // Discarded, there's nothing left out, nor to show.
+        act(box, 'discard');
+        expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+        expect(unsentAmong(VIEW, [id])).toBeUndefined();
+      },
+    );
+
+    test('it says so itself where the review isn’t the one it went with', async () => {
+      const { standsAs } = await reviewed();
+      threads.layPosting(VIEW, undefined);
+      const before = notice();
+      standsAs('notPosted');
+      expect(notice()).not.toBe(before);
+      // Nor where the review didn't go for another comment.
+      standsAs('checking');
+      threads.layPosting(VIEW, { id: 'R1', stands: 'left', without: ['C_other'] });
+      const next = notice();
+      standsAs('unknown');
+      expect(notice()).not.toBe(next);
+    });
+
+    test('one sent after it says that it goes after', async () => {
+      threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
+      onTestFinished(() => threads.layPosting(VIEW, undefined));
+      const { box } = await opened();
+      const { answer, done } = await sendLater(box);
+      expect(heard.at(-1)).toBe('After your review');
+      answer({ kind: 'lost' });
+      await done;
     });
   });
 

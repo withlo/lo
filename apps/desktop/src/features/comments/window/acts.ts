@@ -56,7 +56,7 @@ import {
   type ThreadRow,
   type UnsaidAct,
 } from '../contract.ts';
-import { type Act, acting, showsDone, underWay } from './asked.ts';
+import { type Act, acting, isBack, showsDone, underWay } from './asked.ts';
 import {
   canWrite,
   claimBriefly,
@@ -77,6 +77,7 @@ import { main } from './main.ts';
 import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
 import { canEnter, enterThread } from './panel.ts';
 import { threadOf } from './placing.ts';
+import { saysReview } from './posting.ts';
 import { tell } from './Said.tsx';
 import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
@@ -113,6 +114,9 @@ const DID: Readonly<Record<ActRow['change'], string>> = {
   unresolve: 'Unresolved thread',
   delete: 'Deleted comment',
 };
+
+/** What a screen reader hears as a comment deleted is on its card again, where Lo looks for it. */
+const LOOKED_FOR = 'Delete not confirmed yet';
 
 /**
  * View `view`'s change `key` stands as `act` from here on, or, with nothing, is done with or lifted:
@@ -275,7 +279,7 @@ function leftOf(view: string, before: Act): Act | undefined {
   if (before.open === true || before.done === true) return before;
   if (before.refusal !== undefined) return shows(view, before) ? undefined : before;
   if (before.stands !== 'checking' || shows(view, before)) return undefined;
-  return { ...before, done: true };
+  return { ...before, done: true, back: undefined };
 }
 
 /**
@@ -309,7 +313,8 @@ export function takeActs(view: ActsView): void {
   const moved = [...new Set([...was.keys(), ...now.keys()])].flatMap((key) => {
     const [before, after] = [was.get(key), now.get(key)];
     const about = after ?? before;
-    return about && before?.stands !== after?.stands ? [{ about, before, after }] : [];
+    const moves = before?.stands !== after?.stands || isBack(before) !== isBack(after);
+    return about && moves ? [{ about, before, after }] : [];
   });
   for (const { about } of moved) claim(view.id, about);
   layActs(view.id, now);
@@ -317,6 +322,9 @@ export function takeActs(view: ActsView): void {
   // that didn't, or may not have, with its card off screen, in a toast. One that had ended before
   // this view knew of it was said then, or a toast says it ({@link sayUnsaidActs}).
   for (const { before, after } of moved) {
+    // Its card came back, or goes for good.
+    if (isBack(after)) tell(LOOKED_FOR);
+    else if (isBack(before) && (!after || after.done === true)) tell(DID.delete);
     if (!after) continue;
     if (underWay(before)) sayBack(view.id, after);
     else if (saysSo(view.id, after)) hear(noteOf(after, false, false));
@@ -663,8 +671,9 @@ const DRAWN_AGAIN = 100;
 /**
  * Says that `act`, a change of view `view`'s the reader saw go, didn't, or may not have, once what
  * it was asked of is drawn as it was: on its card, which a screen reader hears, or in a toast where
- * the card isn't on screen. Nothing where the thread shows what was asked anyway, nor where a toast
- * says it already ({@link sayUnsaidActs}), unless it's `anew`, as one asked again and refused again.
+ * the card isn't on screen. Nothing where the thread shows what was asked anyway, nor where the review
+ * that waited for it says it ({@link saysReview}), or a toast already ({@link sayUnsaidActs}), unless
+ * it's `anew`, as one asked again and refused again.
  */
 function sayBack(view: string, act: Act, anew = false): void {
   // Asked again since, or dismissed with its tab.
@@ -673,7 +682,7 @@ function sayBack(view: string, act: Act, anew = false): void {
     return !now || now.change !== act.change || now.stands !== act.stands;
   };
   const say = () => {
-    if (isOver(actKey(act))) return;
+    if (isOver(actKey(act)) || saysReview(view, act.comment)) return;
     const row = held.get(view).threads?.threads.find(({ id }) => id === act.thread);
     const note = act.thread === null ? noteOf(act, false, false) : row && actNote(act, row, false);
     if (!note) return;
@@ -770,7 +779,7 @@ function showUnsaid({ pull, as, view }: UnsaidAct, thread: string | undefined): 
  * A toast's "Show thread": the thread in its view's diff, which comes on screen first, its popover
  * pinned, focus on its line ({@link enterOnce}).
  */
-function showActed(view: string, thread: string): void {
+export function showActed(view: string, thread: string): void {
   const inputs = inputsSoFar();
   showTabOf(view).then(
     () => enterOnce(view, thread, inputs),
@@ -1074,7 +1083,8 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
 /**
  * Your comment in `row` that `change` acts on: `comment` where its menu or the ring names it, or
  * your newest. Why there's none otherwise, in the words that refuse it, as for one on its way,
- * unless that waits for a file, which an edit takes back; nothing while the view acts as nobody.
+ * unless that waits for a file, which an edit takes back, or one Lo looks whether it deleted; nothing
+ * while the view acts as nobody.
  */
 function chosenIn(
   view: string,
@@ -1097,6 +1107,8 @@ function chosenIn(
   if (!('refusal' in chosen)) {
     if (change === 'edit' && waitsForFile(view, chosen.id)) return chosen;
     if (isGoing(chosen.id)) return AT_WORK.comment;
+    const act = acting.get(view).get(row.id);
+    if (isBack(act) && act?.comment === chosen.id) return AT_WORK.delete;
     return isSaving(view, chosen.id) ? AT_WORK.edit : chosen;
   }
   switch (chosen.refusal) {

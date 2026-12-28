@@ -84,7 +84,12 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 }));
 
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
-const written = vi.hoisted(() => ({ uploading: false, heard: new Set<() => void>() }));
+const written = vi.hoisted(() => ({
+  uploading: false,
+  /** What goes with a review now, of which `checked` are looked for. */
+  review: { threads: [], checked: new Set<string>(), left: { unsent: 0, unconfirmed: 0 } },
+  heard: new Set<() => void>(),
+}));
 
 /** Tells `listener` as that changes, until the returned function. */
 function hearUploads(listener: () => void): () => void {
@@ -96,11 +101,17 @@ function isUploading(): boolean {
   return written.uploading;
 }
 
+function goesNow(): typeof written.review {
+  return written.review;
+}
+
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
   reviewUploading: isUploading,
   useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
+  reviewNow: goesNow,
+  useReviewNow: () => useSyncExternalStore(hearUploads, goesNow),
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -165,6 +176,7 @@ beforeEach(() => {
   trying = () => true;
   kept = undefined;
   written.uploading = false;
+  written.review = { ...written.review, checked: new Set() };
   on.shown = HEAD;
   on.newer = null;
   on.compared = undefined;
@@ -220,6 +232,14 @@ function says(state: MergeState): void {
 function uploads(now: boolean): void {
   act(() => {
     written.uploading = now;
+    for (const listener of written.heard) listener();
+  });
+}
+
+/** Lo looks for `ids`, comments that go in your pending review. */
+function looksFor(...ids: string[]): void {
+  act(() => {
+    written.review = { ...written.review, checked: new Set(ids) };
     for (const listener of written.heard) listener();
   });
 }
@@ -1076,6 +1096,24 @@ it('approves nothing while a comment that goes with it waits for a file, and can
   await later();
   send();
   await until(() => asked('merge.confirm').length === 1);
+});
+
+it('approves nothing while Lo looks for a comment that goes with it, says so, and merges as ever', async () => {
+  await opened(owedOf());
+  looksFor('PRRC_1');
+  // Merging waits for none.
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  act(() => ship());
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(panel()?.textContent).toContain('1 comment isn’t confirmed yet.');
+  await later();
+  send();
+  await later();
+  expect(asked('merge.confirm')).toEqual([]);
+  looksFor('PRRC_1', 'PRRC_2');
+  expect(panel()?.textContent).toContain('2 comments aren’t confirmed yet.');
+  looksFor();
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
 });
 
 it('says at once why it can’t approve from there, and merges where there’s nothing to approve', async () => {

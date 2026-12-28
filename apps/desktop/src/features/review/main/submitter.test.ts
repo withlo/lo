@@ -172,11 +172,11 @@ function answered({ not, ...but }: Stands = {}): GoesWith {
     deleted: [],
     changed: [],
   };
-  return { left: 0, checking: 0, ...but, not: { ...none, ...not } };
+  return { left: 0, checking: [], ...but, not: { ...none, ...not } };
 }
 
 /** One comment of a review whose answer was lost, and that Lo looks for. */
-const ONE_CHECKED = { left: 1, checking: 1 };
+const ONE_CHECKED = { left: 1, checking: ['PRRC_1'] };
 
 /** Settles once `ms` have passed: at once for none. */
 function past(ms: number): Promise<void> {
@@ -1278,7 +1278,7 @@ describe('a review of a comment whose answer was lost', () => {
       answers: [{ review: 'PRR_1' }],
     });
     expect(state()).toBe('sending');
-    stands({ left: 2, checking: 1 });
+    stands({ left: 2, checking: ['PRRC_1'] });
     expect(state()).toBe('waiting');
     stands({ left: 1 });
     expect(state()).toBe('sending');
@@ -1289,14 +1289,22 @@ describe('a review of a comment whose answer was lost', () => {
   });
 
   test.each([
-    ['wasn’t sent', { unsent: ['PRRC_1'] }, { why: 'unsent', count: 1 }],
-    ['has an edit that wasn’t saved', { unsaved: ['PRRC_1'] }, { why: 'unsaved', count: 1 }],
-    ['was deleted, and is still there', { undeleted: ['PRRC_9'] }, { why: 'undeleted', count: 1 }],
-    ['can’t be told of', { unconfirmed: holding(2) }, { why: 'unconfirmed', count: 2 }],
+    ['wasn’t sent', { unsent: ['PRRC_1'] }, { why: 'unsent', comments: ['PRRC_1'] }],
+    [
+      'has an edit that wasn’t saved',
+      { unsaved: ['PRRC_1'] },
+      { why: 'unsaved', comments: ['PRRC_1'] },
+    ],
+    [
+      'was deleted, and is still there',
+      { undeleted: ['PRRC_9'] },
+      { why: 'undeleted', comments: ['PRRC_9'] },
+    ],
+    ['can’t be told of', { unconfirmed: holding(2) }, { why: 'unconfirmed', comments: holding(2) }],
     [
       'wasn’t sent, though others can’t be told of',
       { unsent: ['PRRC_1'], unconfirmed: holding(2) },
-      { why: 'unsent', count: 1 },
+      { why: 'unsent', comments: ['PRRC_1'] },
     ],
   ] as const)('never goes where one %s, then or later', async (_, not, why) => {
     const { made, press, sent, state, stands, summary, pressed, followed } = waiting();
@@ -1328,7 +1336,7 @@ describe('a review of a comment whose answer was lost', () => {
     stands({ ...now, not: { [why]: ['PRRC_1'] } });
     await expect(press).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'comments', why, count: 1 },
+      refusal: { kind: 'comments', why, comments: ['PRRC_1'] },
     });
     expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
     stands();
@@ -1344,7 +1352,7 @@ describe('a review of a comment whose answer was lost', () => {
       stands({ left: 1, not });
       stands({ ...(waits ? ONE_CHECKED : {}), not });
       await expect(press).resolves.toMatchObject(
-        waits ? { refusal: { why: 'deleted', count: 1 } } : { kind: 'submitted' },
+        waits ? { refusal: { why: 'deleted', comments: ['PRRC_1'] } } : { kind: 'submitted' },
       );
     }
   });
@@ -1461,7 +1469,7 @@ describe('a review of a comment whose answer was lost', () => {
     await press;
     expect(told.times).toBe(1);
     expect(pressed.list()).toMatchObject([
-      { event: 'APPROVE', refusal: { kind: 'comments', why: 'unsent', count: 1 } },
+      { event: 'APPROVE', refusal: { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] } },
     ]);
   });
 

@@ -373,7 +373,7 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
     case 'uploading':
       return `${UPLOADING}.`;
     case 'comments':
-      return `${howComments(refusal.why, refusal.count)}.`;
+      return `${howComments(refusal.why, refusal.comments.length)}.`;
     case 'ownPullRequest':
       return 'Authors can’t approve their own pull request.';
     case 'approved':
@@ -751,7 +751,6 @@ export class Submitter {
       return { kind: 'refused', refusal: { kind: 'uploading' } };
     }
     this.#press(target, { event, on: at, pending: undefined }, press);
-    this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const identity = this.#pullOf(target);
     // Said once its turn comes.
@@ -790,17 +789,18 @@ export class Submitter {
     let waited = false;
     const heard = ({ left, checking, not }: GoesWith): void => {
       const waits = this.#submitting.get(key) === 'waiting';
-      const stays = waited || checking > 0;
+      const looks = checking.length > 0;
+      const stays = waited || looks;
       const why = WITHOUT.find((each) => not[each].length > 0 && (stays || !SINCE.has(each)));
-      if (why) never({ kind: 'comments', why, count: not[why].length });
-      else if (checking > 0 && press.asker) {
-        never({ kind: 'comments', why: 'checking', count: checking });
-      } else if (checking > 0 && this.#stopped) never(QUITTING);
-      else if (checking > 0 && !waits) {
+      if (why) never({ kind: 'comments', why, comments: [...not[why]] });
+      else if (looks && press.asker) {
+        never({ kind: 'comments', why: 'checking', comments: [...checking] });
+      } else if (looks && this.#stopped) never(QUITTING);
+      else if (looks && !waits) {
         waited = true;
         goesBy(press.at + WAITS_IN);
         this.#settled(target, 'waiting', null);
-      } else if (checking === 0 && waits) {
+      } else if (!looks && waits) {
         goesBy(Math.min(this.#now() + GOES_IN, press.at + WAITS_IN));
         this.#settled(target, 'sending', null);
       }
@@ -813,6 +813,8 @@ export class Submitter {
       goesWith.stop();
       if (this.#staying.get(key) === never) this.#staying.delete(key);
     };
+    // One that waits from the press never says it's on its way first.
+    if (goesWith.now.checking.length === 0) this.#settled(target, 'sending', null);
     heard(goesWith.now);
     const stillGoes = () => {
       if (over) throw new NeverLeft();
@@ -891,6 +893,13 @@ export class Submitter {
     } finally {
       leaves();
     }
+  }
+
+  /** The number of view `id`'s pull request, while the review pressed on it is `waiting`. */
+  waitingOn(id: string): number | undefined {
+    const target = this.#targetOf(id);
+    const waits = target && this.#submitting.get(keyOf(target)) === 'waiting';
+    return waits ? target.pull.number : undefined;
   }
 
   /**

@@ -8,6 +8,7 @@ import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/
 import { ago, clock } from '@lo/ui';
 
 import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
@@ -25,7 +26,7 @@ import {
   type SubmitRefusal,
   type Submitting,
 } from '../contract.ts';
-import type { Sent } from './store.ts';
+import { missingIn, type Sent } from './store.ts';
 
 /** Why nothing goes while the pull request hasn't been read. */
 export const READING = 'Reading pull request…';
@@ -139,6 +140,29 @@ export function pendingComments(
         : [],
     ),
   );
+}
+
+/** What the row of a comment the review waits for ends in. */
+export const CHECKED = 'Checking…';
+
+/**
+ * What the dialog says under the comments it lists: that a review waits for `checked` of them, or of
+ * the deletes of others, and what's `left` out of it.
+ */
+export function pendingLines(
+  checked: number,
+  { unsent, unconfirmed }: ReviewNow['left'],
+): readonly string[] {
+  const leaves = (why: 'unsent' | 'unconfirmed', count: number) =>
+    count === 0
+      ? []
+      : [`${howComments(why, count)}, so ${count === 1 ? 'it’s' : 'they’re'} left out.`];
+  const waits = `The review waits for ${checked === 1 ? 'it' : 'them'}.`;
+  return [
+    ...(checked === 0 ? [] : [`${howComments('checking', checked)}. ${waits}`]),
+    ...leaves('unsent', unsent),
+    ...leaves('unconfirmed', unconfirmed),
+  ];
 }
 
 /** The line over the summary's foot for a summary kept from before: "Draft from 12 min ago". */
@@ -342,7 +366,7 @@ export function reasonOf(
     case 'uploading':
       return UPLOADING;
     case 'comments':
-      return howComments(refusal.why, refusal.count);
+      return howComments(refusal.why, refusal.comments.length);
     case 'quit':
       return QUIT;
     case 'late':
@@ -370,6 +394,8 @@ export interface Why {
   readonly details?: string | undefined;
   /** It can go on github.com, and not from here. */
   readonly onGithub?: true;
+  /** The comments it didn't go for ({@link missingIn}), to show the first of. */
+  readonly missing?: readonly string[] | undefined;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -384,7 +410,9 @@ export function whyOf(
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
   const why = { reason: reason && `${reason}.` };
-  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
+  if (refusal.kind === 'pendingUnread') return { ...why, onGithub: true };
+  const missing = missingIn(refusal);
+  return missing ? { ...why, missing } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */
@@ -535,6 +563,8 @@ export interface Standing {
   readonly event: ReviewEventRow | undefined;
   readonly going: boolean;
   readonly text: string;
+  /** Why one that `failed` didn't go, with no full stop, where Lo knows. */
+  readonly why?: string | undefined;
 }
 
 /** What each verdict did, as the header says it: "You approved r5". */
@@ -598,16 +628,18 @@ export function standingOf(
     readonly read: VerdictRead | undefined;
   },
   label: (head: string) => string,
+  now = Date.now(),
 ): Standing | undefined {
   if (state === 'checking' || state === 'unknown') {
     const text = notConfirmed(sent?.event);
     return { kind: 'unknown', event: sent?.event, going: state === 'checking', text };
   }
-  if (sent?.stage === 'failed') {
-    return { kind: 'failed', event: sent.event, going: false, text: couldntOn(sent, label) };
+  const problem = lastProblem(sent, state, label, now);
+  if (problem) {
+    const event = sent?.stage === 'failed' ? sent.event : undefined;
+    const why = problem.reason?.replace(/\.$/u, '');
+    return { kind: 'failed', event, going: false, text: problem.title, why };
   }
-  if (state === 'notSubmitted')
-    return { kind: 'failed', event: undefined, going: false, text: COULDNT };
   const did = (event: ReviewEventRow, head: string, going: boolean): Standing => ({
     kind: 'yours',
     event,

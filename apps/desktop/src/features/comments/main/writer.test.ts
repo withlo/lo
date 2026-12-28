@@ -521,7 +521,7 @@ function goes(
     deleted: [],
     changed: [],
   };
-  return { left: 0, checking: 0, ...but, not: { ...none, ...not } };
+  return { left: 0, checking: [], ...but, not: { ...none, ...not } };
 }
 
 const SEND = '00000000-0000-4000-8000-000000000001';
@@ -551,7 +551,7 @@ describe('what a review pressed goes with', () => {
   test('is told as its answer is lost, and as a read has it', async () => {
     const { fake, made, heard } = pressedWith([lost()]);
     await vi.advanceTimersByTimeAsync(0);
-    const checked = goes({ left: 1, checking: 1 });
+    const checked = goes({ left: 1, checking: [sentId(SEND)] });
     expect(heard).toEqual([goes({ left: 1 }), checked]);
     // A review pressed by now waits as well.
     const later = follows(made, [sentId(SEND)]);
@@ -583,7 +583,7 @@ describe('what a review pressed goes with', () => {
     const { fake, made, heard, last } = pressedWith([lost()]);
     fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
     await vi.advanceTimersByTimeAsync(69_000);
-    expect(heard.at(-1)).toEqual(goes({ left: 1, checking: 1 }));
+    expect(heard.at(-1)).toEqual(goes({ left: 1, checking: [sentId(SEND)] }));
     expect(last()).toMatchObject([{ sending: 'checking' }]);
     await vi.advanceTimersByTimeAsync(1_000);
     const unconfirmed = goes({}, { unconfirmed: [sentId(SEND)] });
@@ -595,7 +595,7 @@ describe('what a review pressed goes with', () => {
     fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
     made.check('t1', onLine());
     const again = follows(made, [sentId(SEND)]);
-    expect(again.heard).toEqual([goes({ left: 1, checking: 1 })]);
+    expect(again.heard).toEqual([goes({ left: 1, checking: [sentId(SEND)] })]);
     await vi.advanceTimersByTimeAsync(0);
     expect(again.heard.at(-1)).toEqual(goes());
   });

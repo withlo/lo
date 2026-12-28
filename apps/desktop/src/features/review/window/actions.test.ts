@@ -17,7 +17,13 @@ import type * as MergeShared from '../../merge/window/shared.ts';
 import { showsRevision } from '../../revisions/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { KeptReview, ReviewEventRow, Submission, SubmitOutcome } from '../contract.ts';
+import type {
+  KeptReview,
+  ReviewEventRow,
+  Submission,
+  SubmitOutcome,
+  SubmitRefusal,
+} from '../contract.ts';
 import {
   approvable,
   checkAgain,
@@ -36,6 +42,7 @@ import {
   runPrimary,
   sayUnsaid,
   showRevision,
+  showsMissing,
   stepNow,
   stepVerdict,
   subjectOf,
@@ -77,12 +84,28 @@ const written = vi.hoisted(() => ({
   /** A comment sent waits for a file in it to upload. */
   uploading: false,
   threads: [] as unknown[],
+  /** The comments Lo looks for, which a review pressed waits for. */
+  checked: new Set<string>(),
+  /** The comments that can be shown, to send again, and those that were. */
+  unsent: [] as string[],
+  shown: [] as string[],
+  /** A box has focus. */
+  typing: false,
   /** What the threads and their count were told of the pending review submitted, in turn. */
   posted: [] as ({ readonly stands: string } | undefined)[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
-  threadsOf: () => written.threads,
+  reviewNow: () => ({
+    threads: written.threads,
+    checked: written.checked,
+    left: { unsent: 0, unconfirmed: 0 },
+  }),
+  showing: (_view: string, ids: readonly string[]) => {
+    const id = ids.find((each) => written.unsent.includes(each));
+    return id === undefined ? undefined : () => written.shown.push(id);
+  },
+  typingIn: () => written.typing,
   endUploads: (box: unknown) => written.ended.push(box),
   leaveUploads: (box: unknown) => written.moved.push({ left: box }),
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
@@ -167,6 +190,10 @@ beforeEach(() => {
   written.moved.length = 0;
   written.leaving = undefined;
   written.threads = [];
+  written.checked = new Set();
+  written.unsent = [];
+  written.shown = [];
+  written.typing = false;
   written.posted = [];
   tabs.open = [TAB];
   tabs.active = TAB;
@@ -960,6 +987,55 @@ describe('a review that waits for a comment in it', () => {
     expect(takesBack()).toHaveLength(1);
   });
 
+  test('says so from the press, before main does, and to a dialog opened again at once', async () => {
+    written.checked = new Set(['C_1']);
+    const review = Promise.withResolvers<SubmitOutcome>();
+    answers['review.submit'] = () => review.promise;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    expect(stepNow()).toMatchObject({ takes: true, busy: false, off: undefined });
+    submit();
+    expect(submitting.get('v0')).toBe('waiting');
+    expect(stood()).not.toContain('going');
+    openDialog(TAB, 'COMMENT');
+    expect(stepNow()).toMatchObject({ label: 'Approve', busy: true, takes: false });
+    leave();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(takesBack()).toHaveLength(1);
+    // Main says it waits only then, and that it's over.
+    heard(standing('waiting'));
+    heard(standing(null));
+    review.resolve({ kind: 'takenBack' });
+    await answered();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+  });
+
+  test('taken back before main has it, as a comment sent just before goes first, never goes', async () => {
+    written.checked = new Set(['C_1']);
+    const before = Promise.withResolvers<undefined>();
+    written.leaving = before.promise;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    submit();
+    openDialog(TAB, 'APPROVE');
+    leave();
+    before.resolve(undefined);
+    await answered();
+    expect([sent(), takesBack()]).toEqual([[], []]);
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+  });
+
+  test('waits no more, as far as the window says, once asking main failed', async () => {
+    written.checked = new Set(['C_1']);
+    answers['review.submit'] = () => Promise.reject(new Error('Main is gone.'));
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    submit();
+    await answered();
+    expect(submitting.get('v0')).toBeNull();
+    expect(sents.get('v0')).toMatchObject({ stage: 'failed' });
+  });
+
   test('that left just as it’s taken back says it did', async () => {
     waits();
     openDialog(TAB, 'APPROVE');
@@ -975,16 +1051,25 @@ describe('a review that waits for a comment in it', () => {
     expect(summaryBox('v0').state.text).toBe('');
   });
 
+  const toast = ['Couldn’t approve #94'];
   test.each([
-    ['comes back in its dialog where the comment wasn’t sent', 'unsent', false, 'APPROVE'],
-    ['stays closed then for a reader who has gone on', 'unsent', true, undefined],
-    ['stays closed where the reader deleted the comment', 'deleted', false, undefined],
-    ['stays closed where they changed it', 'changed', false, undefined],
-  ] as const)('%s', async (_, why, goneOn, event) => {
-    const refusal = { kind: 'comments', why, count: 1 } as const;
+    ['comes back in its dialog where the comment wasn’t sent', 'unsent', 'APPROVE', []],
+    ['and where its edit wasn’t saved', 'unsaved', 'APPROVE', []],
+    ['and where the reader had deleted it', 'undeleted', 'APPROVE', []],
+    ['and where nobody can tell', 'unconfirmed', 'APPROVE', []],
+    ['says it in a toast to a reader who has gone on', 'unsent', undefined, toast, 'clicks'],
+    ['and to one who types in a box', 'unsent', undefined, toast, 'types'],
+    ['and to one on another tab', 'unsent', undefined, toast, 'leaves'],
+    ['stays closed where the reader deleted the comment', 'deleted', undefined, []],
+    ['stays closed where they changed it', 'changed', undefined, []],
+  ] as const)('%s', async (_, why, event, says, does?: 'clicks' | 'types' | 'leaves') => {
+    const refusal: SubmitRefusal = { kind: 'comments', why, comments: ['PRRC_1'] };
+    written.unsent = ['PRRC_1'];
     inputsSoFar();
     waits();
-    if (goneOn) window.dispatchEvent(new Event('pointerdown'));
+    if (does === 'clicks') window.dispatchEvent(new Event('pointerdown'));
+    written.typing = does === 'types';
+    if (does === 'leaves') tabs.active = { ...TAB, id: 'v1', number: 95 };
     heard(standing(null));
     // Nor is it said to have gone meanwhile.
     expect(submitting.get('v0')).toBe('waiting');
@@ -993,7 +1078,22 @@ describe('a review that waits for a comment in it', () => {
     expect(submitting.get('v0')).toBeNull();
     expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal });
     expect(dialog()?.event).toBe(event);
+    expect(dialog()?.back).toBe(event && true);
     expect(stepNow()?.takes).toBe(event && true);
+    expect(toasts()).toEqual(says);
+    // The toast's button shows the comment, and lets the toast go.
+    notices()[0]?.action?.onClick();
+    expect(written.shown).toEqual(says.length > 0 ? ['PRRC_1'] : []);
+    expect(toasts()).toEqual([]);
+  });
+
+  test('that came back shows the comment in its dialog’s place, while there’s one left to show', () => {
+    written.unsent = ['PRRC_2'];
+    open('APPROVE');
+    expect(showsMissing('v0', ['PRRC_1'])).toBeUndefined();
+    showsMissing('v0', ['PRRC_1', 'PRRC_2'])?.();
+    expect(dialog()).toBeUndefined();
+    expect(written.shown).toEqual(['PRRC_2']);
   });
 
   test('says nothing more once its account is removed', async () => {

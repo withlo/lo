@@ -49,7 +49,8 @@ const heldReview = z.strictObject({
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
- * - `comments`: `count` comments keep it from going as it was pressed, for `why` ({@link howComments});
+ * - `comments`: `comments` keep it from going as it was pressed, for `why` ({@link howComments}), by
+ *   the IDs the dialog listed them by;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
@@ -86,7 +87,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
       'deleted',
       'changed',
     ]),
-    count: z.number().int().positive(),
+    comments: z.array(z.string()).nonempty(),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('approved') }),

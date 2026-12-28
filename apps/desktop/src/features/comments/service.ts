@@ -70,8 +70,8 @@ export interface WriteTurn {
 export interface GoesWith {
   /** How many comments, edits and deletes it still hasn't. */
   readonly left: number;
-  /** How many of those had their answer lost, and are looked for on GitHub. */
-  readonly checking: number;
+  /** The comments of those whose answer was lost, which are looked for on GitHub. */
+  readonly checking: readonly string[];
   /** What keeps it from going as it was pressed: the comments that's so of, by the IDs it shows. */
   readonly not: Readonly<Record<NotWith, readonly string[]>>;
 }

@@ -1326,7 +1326,7 @@ export class Writer {
       [...not].flatMap(([comment, each]) => (each === why ? [comment] : []));
     return {
       left: left.size,
-      checking: [...left.keys()].filter(looked).length,
+      checking: [...left].flatMap(([key, { comment }]) => (looked(key) ? [comment] : [])),
       not: {
         unsent: of('unsent'),
         unsaved: of('unsaved'),

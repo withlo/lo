@@ -440,13 +440,14 @@ describe('a comment whose answer was lost', () => {
   test('that GitHub never got keeps the review from going, and the next press sends what its dialog lists by then', async () => {
     const { github, add, approve, stands, drafts } = main();
     github.comes.push('lost, never got');
-    const review = approve([FIRST, add('Second.')]);
+    const second = add('Second.');
+    const review = approve([FIRST, second]);
     await vi.advanceTimersByTimeAsync(29_000);
     expect(stands()).toBe('waiting');
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(review).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'comments', why: 'unsent', count: 1 },
+      refusal: { kind: 'comments', why: 'unsent', comments: [second] },
     });
     expect(drafts()).toMatchObject([{ text: 'Second.', sending: 'notPosted' }]);
     expect(github.writes).toEqual(['add Second.']);
@@ -457,7 +458,8 @@ describe('a comment whose answer was lost', () => {
   test('that nobody can tell of keeps it from going too, once Lo has looked three times', async () => {
     const { github, add, approve, stands, drafts } = main();
     github.comes.push('lost, taken');
-    const review = approve([FIRST, add('Second.')]);
+    const second = add('Second.');
+    const review = approve([FIRST, second]);
     await vi.advanceTimersByTimeAsync(1_000);
     github.up = false;
     await vi.advanceTimersByTimeAsync(68_000);
@@ -465,7 +467,7 @@ describe('a comment whose answer was lost', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(review).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'comments', why: 'unconfirmed', count: 1 },
+      refusal: { kind: 'comments', why: 'unconfirmed', comments: [second] },
     });
     expect(drafts()).toMatchObject([{ text: 'Second.', sending: 'unknown' }]);
     expect(github.writes).toEqual(['add Second.']);
@@ -555,7 +557,7 @@ describe('the delete of a comment, its answer lost', () => {
       await vi.advanceTimersByTimeAsync(31_000);
       await expect(review).resolves.toEqual({
         kind: 'refused',
-        refusal: { kind: 'comments', why: 'undeleted', count: 1 },
+        refusal: { kind: 'comments', why: 'undeleted', comments: ['C_2'] },
       });
       expect(github.writes).toEqual(['add Second.', 'delete Second.']);
       expect(github.published).toEqual([]);
@@ -602,7 +604,7 @@ describe('a review that waits for a comment, once another in it is deleted or ed
     await expect(asking).resolves.toMatchObject({ kind: 'done' });
     await expect(review).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'comments', why, count: 1 },
+      refusal: { kind: 'comments', why, comments: [FIRST] },
     });
     await vi.advanceTimersByTimeAsync(200_000);
     expect(github.published).toEqual([]);
@@ -654,7 +656,7 @@ test('an edit in a review that GitHub refuses keeps the review from going, and s
   await expect(saved).resolves.toMatchObject({ kind: 'refused' });
   await expect(review).resolves.toEqual({
     kind: 'refused',
-    refusal: { kind: 'comments', why: 'unsaved', count: 1 },
+    refusal: { kind: 'comments', why: 'unsaved', comments: [FIRST] },
   });
   expect(github.published).toEqual([]);
 });

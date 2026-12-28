@@ -404,6 +404,8 @@ describe('what i and dd act on', () => {
     // An edit of it is on its way.
     const saving = row({ going: { since: 0, edit: true } });
     expect(changeTarget(saving, false, 'rozed-bot', 'delete')).toBe('Saving…');
+    const deleted = row({ going: { since: 0, checking: true } });
+    expect(changeTarget(deleted, false, 'rozed-bot', 'edit')).toBe('Deleting…');
     const older: Row = { kind: 'older', key: 'older', count: 3, reading: false };
     expect(commentIn(older, false)).toBe('This event isn’t a comment');
   });

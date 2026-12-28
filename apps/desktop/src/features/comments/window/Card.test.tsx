@@ -2,7 +2,7 @@
 // A review thread's card in the diff: its comments with their authors' avatars, when each was
 // written and its text, as the caller draws it, and its one line while it's collapsed.
 
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
@@ -83,6 +83,7 @@ function drawn(
   onToggle: () => void = () => undefined,
   excerpt?: string,
   going?: readonly Going[],
+  more: Partial<ComponentProps<typeof ThreadCard>> = {},
 ) {
   const element = document.createElement('div');
   document.body.append(element);
@@ -98,6 +99,7 @@ function drawn(
         excerpt={excerpt}
         going={going}
         now={NOW}
+        {...more}
       />,
     ),
   );
@@ -380,6 +382,34 @@ test('a comment on its way is the card it will be, which is that card still once
   expect(drew?.dataset['comment']).toBe('C9');
   draw('T9');
   expect(comments()).toEqual([drew]);
+});
+
+test('a comment, or its edit, sent as a review waits says it goes after that, and one sent before doesn’t', () => {
+  const at = Date.now();
+  const place = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+  const sent = { send: 'box', place, text: 'Edited', author: 'rozed-bot', on: null, at };
+  const says = (since: number | undefined, state: Going['state'] = 'sending') => {
+    const going = [{ ...sent, pending: false, state }];
+    return drawn(row(), true, undefined, undefined, going, { since }).querySelector(
+      '[data-gives="time"]',
+    )?.textContent;
+  };
+  expect(says(at - 1)).toBe('After your review');
+  expect(says(at)).toContain('Saving…');
+  expect(says(undefined)).toContain('Saving…');
+  // What it waits for first, or that it may be there, says more.
+  expect(says(at - 1, 'uploading')).toContain('Uploading…');
+  expect(says(at - 1, 'checking')).toBe('Checking…');
+});
+
+test('a comment that’s back on its card while Lo looks for its delete says so, and no other does', () => {
+  const since = Date.now();
+  const deleting = { thread: 'T1', comment: 'C2', change: 'delete', stands: 'checking' } as const;
+  const card = drawn(row(), true, undefined, undefined, undefined, {
+    deleting: { ...deleting, back: true, since },
+  });
+  const times = [...card.querySelectorAll('[data-gives="time"]')].map((time) => time.textContent);
+  expect(times).toEqual(['5 min ago', 'Checking…']);
 });
 
 test('a comment whose edit is on its way says so in its time’s place, and no other does', () => {

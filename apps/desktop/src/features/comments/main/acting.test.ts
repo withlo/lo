@@ -827,8 +827,8 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     deleted: [],
     changed: [],
   };
-  const held: GoesWith = { left: 1, checking: 0, not: none };
-  const checked = { ...held, checking: 1 };
+  const held: GoesWith = { left: 1, checking: [], not: none };
+  const checked = { ...held, checking: [MINE] };
   const answered = { ...held, left: 0 };
 
   test('is an edit of a comment it shows, until a read has it, and one that wasn’t taken wasn’t sent', async () => {

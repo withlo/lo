@@ -9,6 +9,9 @@ import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { ThreadRow } from '../../comments/contract.ts';
+import type * as CommentsShared from '../../comments/window/shared.ts';
+import type { ReviewNow } from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
 import { summaryBox } from './actions.ts';
@@ -31,6 +34,22 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   tabHolding: () => ({ id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 }),
 }));
 
+/** What goes with a review now, and the comments that can be shown, to send again, and those that were. */
+const written = vi.hoisted(() => ({
+  now: { threads: [], checked: new Set(), left: { unsent: 0, unconfirmed: 0 } } as ReviewNow,
+  unsent: [] as string[],
+  shown: [] as string[],
+}));
+vi.mock('../../comments/window/shared.ts', async (original) => ({
+  ...(await original<typeof CommentsShared>()),
+  reviewNow: () => written.now,
+  useReviewNow: () => written.now,
+  showing: (_view: string, ids: readonly string[]) => {
+    const id = ids.find((each) => written.unsent.includes(each));
+    return id === undefined ? undefined : () => written.shown.push(id);
+  },
+}));
+
 // The summary's editor is the comment box's, tested with it.
 vi.mock('./Summary.tsx', () => ({ Summary: () => null }));
 
@@ -47,6 +66,9 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  written.now = { threads: [], checked: new Set(), left: { unsent: 0, unconfirmed: 0 } };
+  written.unsent = [];
+  written.shown = [];
   act(() => {
     reviewStore.setState({ dialog: undefined });
     sents.set('v0', undefined);
@@ -56,9 +78,15 @@ afterEach(() => {
 
 /**
  * Draws the dialog on `event`, on a pull request `by` someone, with `comments` pending, as the key
- * `opener` opens it.
+ * `opener` opens it, or `back` by itself.
  */
-function render(event: ReviewEventRow, by = 'mira-chen', comments = 2, opener = OPEN): void {
+function render(
+  event: ReviewEventRow,
+  by = 'mira-chen',
+  comments = 2,
+  opener = OPEN,
+  back = false,
+): void {
   author.now = by;
   const host = document.createElement('div');
   host.id = 'root';
@@ -85,6 +113,7 @@ function render(event: ReviewEventRow, by = 'mira-chen', comments = 2, opener = 
         event,
         text: '',
         tried: false,
+        back,
       },
     });
     root.render(<SubmitDialog />);
@@ -211,6 +240,81 @@ test.each([
   expect(reviewStore.getState().dialog).toBeUndefined();
   expect(sents.get('v0')).toBeUndefined();
   expect(bridge.calls).toEqual([['review.takeBack', { id: 'v0' }]]);
+});
+
+/** A thread on line `line` of one pending comment of the reader's, `id`. */
+function pendingThread(id: string, line: number): ThreadRow {
+  const comment = { id, author: 'rozed-bot', body: `Says ${id}.`, state: 'PENDING' };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the dialog lists only these.
+  return { path: 'src/a.ts', side: 'RIGHT', line, comments: [comment] } as unknown as ThreadRow;
+}
+
+/** What the dialog says goes with it, a row of the list or a line under it each. */
+const pendingSays = () =>
+  [...(dialog()?.querySelectorAll('section :is(li, [role="status"] p)') ?? [])].map(
+    ({ textContent }) => textContent,
+  );
+
+test('it says which comment the review waits for, and what’s left out, and still submits', () => {
+  written.now = {
+    threads: [pendingThread('C_1', 5), pendingThread('C_2', 9)],
+    checked: new Set(['C_2']),
+    left: { unsent: 1, unconfirmed: 0 },
+  };
+  render('APPROVE');
+  expect(pendingSays()).toEqual([
+    'a.ts · 5Says C_1.',
+    'a.ts · 9Says C_2.Checking…',
+    '1 comment isn’t confirmed yet. The review waits for it.',
+    '1 comment wasn’t sent, so it’s left out.',
+  ]);
+  press('Enter', { metaKey: true });
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(submitting.get('v0')).toBe('waiting');
+});
+
+test('it says what’s left out where nothing goes with it, too', () => {
+  written.now = { ...written.now, left: { unsent: 0, unconfirmed: 2 } };
+  render('APPROVE', 'mira-chen', 0);
+  expect(pendingSays()).toEqual(['2 comments aren’t confirmed, so they’re left out.']);
+  expect(dialog()?.textContent).not.toContain('pending comment');
+});
+
+/** Draws the dialog of an approval that didn't go for comment `C_1`, `back` by itself or not. */
+async function renderFailed(back: boolean): Promise<void> {
+  written.unsent = ['C_1'];
+  const refusal = { kind: 'comments', why: 'unsent', comments: ['C_1'] } as const;
+  sents.set('v0', { event: 'APPROVE', on: HEAD, pending: 'PRR_1', stage: 'failed', refusal });
+  render('APPROVE', 'mira-chen', 1, OPEN, back);
+  // Focus goes in once it's drawn.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+const showsComment = () =>
+  [...(dialog()?.querySelectorAll('button') ?? [])].find(
+    ({ textContent }) => textContent === 'Show comment',
+  );
+
+test('back for a comment that wasn’t sent, it starts on what shows that, and `⌘⏎` submits from there', async () => {
+  await renderFailed(true);
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+    'Couldn’t approve aaaaaaa 1 comment wasn’t sent.',
+  );
+  expect(showsComment()).toBeDefined();
+  expect(document.activeElement).toBe(showsComment());
+  press('Enter', { metaKey: true });
+  expect(sents.get('v0')).toMatchObject({ stage: 'going' });
+});
+
+test('opened by the reader, it offers the same, and starts where it always does', async () => {
+  await renderFailed(false);
+  expect(document.activeElement).not.toBe(showsComment());
+  act(() => showsComment()?.click());
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(written.shown).toEqual(['C_1']);
 });
 
 test('a press that can’t go says why in the dialog', () => {

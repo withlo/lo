@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReviewView, ThreadCommentRow, ThreadRow } from '../contract.ts';
-import { type Act, changedWith, reviewWithout } from './asked.ts';
+import { type Act, changedWith, isBack, reviewWithout } from './asked.ts';
 
 function comment(id: string, state: ThreadCommentRow['state'] = 'SUBMITTED'): ThreadCommentRow {
   return {
@@ -88,6 +88,22 @@ describe('threads with the changes asked of them', () => {
     expect(changedWith(rows, by(asked('unresolve')))).toBe(rows);
     expect(changedWith(rows, by(asked('delete', 'C9')))).toBe(rows);
   });
+});
+
+it('a comment whose delete Lo still looks for is there once a look found it, but goes with no review', () => {
+  const rows = [thread('T1', comment('C1'), comment('C2'))];
+  const looked = asked('delete', 'C2', { stands: 'checking' });
+  const ids = (act: Act, goes = false) =>
+    changedWith(rows, by(act), goes).flatMap(({ comments }) => comments.map(({ id }) => id));
+  expect(ids(looked)).toEqual(['C1']);
+  const back = { ...looked, back: true };
+  expect([ids(back), ids(back, true)]).toEqual([['C1', 'C2'], ['C1']]);
+  expect(isBack(back)).toBe(true);
+  // Not once that's known, either way, nor once it's asked again.
+  for (const over of [{ done: true }, { stands: 'notDone' }, { stands: 'sending' }] as const) {
+    expect(isBack({ ...back, ...over })).toBe(false);
+  }
+  expect(ids({ ...back, done: true })).toEqual(['C1']);
 });
 
 describe('a pending review with a comment of it deleted', () => {

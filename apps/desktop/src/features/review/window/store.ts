@@ -84,12 +84,32 @@ export function goesOn({ stage }: Sent, state: Submitting | null): boolean {
   return stage === 'done' || (stage === 'lost' && state === 'checking');
 }
 
+/** What a review is stopped by that its reader settles where they wrote it, one key away. */
+const THEIRS_TO_SETTLE: ReadonlySet<string> = new Set([
+  'unsent',
+  'unsaved',
+  'undeleted',
+  'unconfirmed',
+]);
+
+/**
+ * The comments a review didn't go for, by the IDs its dialog showed them by, as `refusal` says: those
+ * that weren't sent, whose edit wasn't saved or whose delete didn't go, or nobody can say did. None
+ * where it didn't go for anything else.
+ */
+export function missingIn(refusal: SubmitRefusal): readonly string[] | undefined {
+  if (refusal.kind !== 'comments' || !THEIRS_TO_SETTLE.has(refusal.why)) return undefined;
+  return refusal.comments;
+}
+
 /** Has view `view`'s pending comments, and what counts them, follow the review that took them. */
 function follow(view: string): void {
   const sent = sents.get(view);
   const pending = sent?.pending;
   if (sent === undefined || pending === undefined || sent.stage === 'failed') {
-    submitPending(view, undefined);
+    const without = sent?.refusal && missingIn(sent.refusal);
+    const left = pending !== undefined && without;
+    submitPending(view, left ? { id: pending, stands: 'left', without: left } : undefined);
     return;
   }
   const { stage, id } = sent;
@@ -157,8 +177,8 @@ export const kepts = tabState<KeptReview | undefined>(() => undefined);
  * The submit dialog, for view `view` of pull request `number`, `over` the control it opened from,
  * and which opening of it this is (`round`): `as`, who it's from; `on`, the revision it reviews;
  * `event`, the verdict chosen; `text`, the summary as it stands; `tried`, once it was pressed while
- * it couldn't go, which says why; and `checking`, once the reader asked Lo to look again for the
- * review last sent.
+ * it couldn't go, which says why; `checking`, once the reader asked Lo to look again for the review
+ * last sent; and `back`, where it opened by itself, for a review that didn't go.
  */
 export interface Dialog {
   readonly view: string;
@@ -175,6 +195,7 @@ export interface Dialog {
   readonly text: string;
   readonly tried: boolean;
   readonly checking?: boolean | undefined;
+  readonly back?: boolean | undefined;
   /** A revision "Show r3" couldn't show, and what went wrong. */
   readonly unshown?: { readonly head: string; readonly details: string } | undefined;
 }

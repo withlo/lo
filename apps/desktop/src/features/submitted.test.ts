@@ -206,7 +206,10 @@ test('while it waits for one of them, they’re pending with those sent since, a
   says('sending');
   expect(pending()).toEqual({ threads: [sentId('two')], counted: 1 });
   says('waiting');
-  await answers({ kind: 'refused', refusal: { kind: 'comments', why: 'unsent', count: 1 } });
+  await answers({
+    kind: 'refused',
+    refusal: { kind: 'comments', why: 'unsent', comments: ['T1'] },
+  });
   expect(pending()).toEqual({ threads: ['T1', sentId('two')], counted: 2 });
 });
 

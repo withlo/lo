@@ -76,6 +76,7 @@ import {
   useDeletedOnPull,
   useEditsOnPull,
   useReviewThreads,
+  useReviewWaits,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
 import { FindInPage } from '../../find/window/shared.ts';
@@ -440,8 +441,8 @@ const NONE_LANDED: WithSent['landed'] = new Map();
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
  * from the box at its end, and the review they submitted, that it doesn't show yet as its last rows,
  * and their comments there with the text of edits it doesn't show yet: each until it shows GitHub's
- * copy, which takes its place with nothing moving. Those they deleted are gone. `author` opened the
- * pull request.
+ * copy, which takes its place with nothing moving. Those they deleted are gone, unless Lo has looked
+ * for one and still found it. `author` opened the pull request.
  */
 function useSent(
   tab: string,
@@ -452,14 +453,15 @@ function useSent(
   const sent = useSentOnPull(tab);
   const review = useSentReview(tab);
   const revision = useTabState(revisionsIn, tab, (now) => review && numberOf(now, review.on));
+  const waits = useReviewWaits(tab);
   const login = useLogin(tab);
   const added = useMemo(() => {
     if (sent.length === 0 && !review) return undefined;
     const me = login === undefined ? undefined : { login, type: 'User' };
     const byAuthor = login !== undefined && login.toLowerCase() === author?.toLowerCase();
     const submitted = review && { review, revision };
-    return sentRows(sent, timeline, made, me, byAuthor, submitted);
-  }, [sent, review, revision, timeline, made, login, author]);
+    return sentRows(sent, timeline, made, me, byAuthor, submitted, waits);
+  }, [sent, review, revision, timeline, made, login, author, waits]);
   // The ones it shows are let go.
   useLayoutEffect(() => {
     if (!added) return;
@@ -471,7 +473,11 @@ function useSent(
     const left =
       deleted.size === 0
         ? made
-        : made.filter((row) => row.kind !== 'comment' || !deleted.has(row.id));
+        : made.flatMap((row) => {
+            if (row.kind !== 'comment' || !deleted.has(row.id)) return [row];
+            const going = deleted.get(row.id);
+            return going ? [{ ...row, going }] : [];
+          });
     if (!added) return { rows: left, landed: NONE_LANDED };
     const { edits } = added;
     const rows =
@@ -480,7 +486,8 @@ function useSent(
         : left.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
             if (edited === undefined) return row;
-            return { ...row, body: edited.text, going: edited.going, ahead: true };
+            const going = (row.kind === 'comment' && row.going) || edited.going;
+            return { ...row, body: edited.text, going, ahead: true };
           });
     return { rows: [...rows, ...added.rows], landed: added.landed };
   }, [made, added, deleted]);

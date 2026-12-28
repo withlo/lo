@@ -565,13 +565,18 @@ export function notesOf(
   return notes.filter((each, at) => notes.findIndex((other) => other.key === each.key) === at);
 }
 
-/** What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`. */
+/**
+ * What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`; `after` a
+ * review that waits, as it goes once that has.
+ */
 export function sentLabel(
   { sending, uploading }: { readonly sending: Sending | null; readonly uploading: boolean },
   edit: boolean,
+  after = false,
 ): string {
   if (uploading) return 'Uploading…';
   if (sending === 'checking') return 'Checking…';
+  if (after) return 'After your review';
   return edit ? 'Saving…' : 'Sending…';
 }
 

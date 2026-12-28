@@ -163,7 +163,7 @@ export interface SentRows {
  * The reader's writes `sent` as the timeline `timeline` on screen, drawn as `rows`, adds to them:
  * each comment it doesn't show as a row of `author`'s, the account that wrote them, `byAuthor`
  * when they opened the pull request, each edit it doesn't show as the comment's new text, and the
- * review they `submitted`.
+ * review they `submitted`. What was sent after one that waits `since` its press goes after it.
  */
 export function sentRows(
   sent: readonly OnPull[],
@@ -172,6 +172,7 @@ export function sentRows(
   author: Person | undefined,
   byAuthor: boolean,
   submitted?: Submitted,
+  since?: number,
 ): SentRows {
   const extra: { readonly wentAt: number; readonly row: Row }[] = [];
   const edits = new Map<string, { text: string; going: CommentGoing | undefined }>();
@@ -185,7 +186,7 @@ export function sentRows(
       );
       const taken = timeline && each.state === 'sent' && showsEdit(timeline, each);
       if (past || taken) shown.add(each.key);
-      else edits.set(each.comment, { text: each.text, going: goingOf(each) });
+      else edits.set(each.comment, { text: each.text, going: goingOf(each, since) });
       continue;
     }
     // Who sent it is the tab's account: with none, nothing could have been sent.
@@ -205,7 +206,7 @@ export function sentRows(
       author,
       body: each.text,
       byAuthor,
-      going: goingOf(each),
+      going: goingOf(each, since),
       at: each.at === undefined ? undefined : new Date(each.at).toISOString(),
     };
     extra.push({ wentAt: each.wentAt, row });
@@ -226,14 +227,21 @@ export function sentRows(
   return { rows: extra.map(({ row }) => row), edits, shown, landed };
 }
 
-/** How `sent` stands on its way, in its card's time's place: nothing once GitHub took it. */
-function goingOf({ state, wentAt, comment }: OnPull): CommentGoing | undefined {
+/**
+ * How a write stands on its way, in its card's time's place, after a review that waits `since` its
+ * press: nothing once GitHub took it.
+ */
+function goingOf(
+  { state, wentAt, comment }: OnPull,
+  since: number | undefined,
+): CommentGoing | undefined {
   if (state === 'sent') return undefined;
   return {
     since: wentAt,
     uploading: state === 'uploading',
     checking: state === 'checking',
     edit: comment !== undefined,
+    after: since !== undefined && wentAt > since,
   };
 }
 
