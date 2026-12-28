@@ -45,6 +45,9 @@ function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[
 }
 
 if (isMainThread) {
+  // It logs where main does, and so do its workers through it: an error from writing to nobody, once
+  // what started Lo went away, would stop it.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
   // Jobs wait for a worker: one per core, as many as fit under the process's memory cap. Main sets
   // the cap in the process's environment, so without a valid one this throws, which reports it and
   // stops the process, and main starts it again.

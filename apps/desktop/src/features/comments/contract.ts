@@ -263,6 +263,8 @@ export const draftHome = z.strictObject({
   path,
   block: z.strictObject({ start: lineNumber, end: lineNumber }),
   at: z.strictObject({ side: z.enum(['old', 'new']), from: lineNumber, to: lineNumber }),
+  /** For lines on the older side, the commit they're of, where the block's changes started then. */
+  start: oid.optional(),
   why: blockWhy.nullable(),
   head: oid,
 });
@@ -344,10 +346,26 @@ export interface HunkRow {
  * Which comments GitHub takes on a file at a revision: line comments on the lines of `hunks`, and
  * a comment on the file (`diff`, with no hunks for a file whose patch has none, such as a binary
  * one); none, for a file not in the pull request's diff there (`notInDiff`); or a comment on the
- * file only, when Lo has neither GitHub's patch nor the local copy's (`unknown`).
+ * file only, when Lo has neither GitHub's patch nor the local copy's, or the diff has come to start
+ * elsewhere since it was asked about (`unknown`).
  */
 export type Commentable =
   { kind: 'diff'; hunks: HunkRow[] } | { kind: 'notInDiff' } | { kind: 'unknown' };
+
+/**
+ * What numbers the lines on screen, in a diff or a code block: the revision on the newer side,
+ * `commit`; and on the older, where that revision's changes start, `start`, or none where that isn't
+ * known, as in GitHub's files. A revision's changes can come to start elsewhere while its tab is
+ * open, as when a stack's layer is compared with another commit, `compareFrom`, or when two
+ * revisions, `comparison`, are compared: its older side's lines have other numbers then.
+ */
+export const numbering = z.strictObject({
+  commit: oid,
+  comparison: comparisonKey.nullable(),
+  compareFrom: oid.nullable(),
+  start: oid.nullable(),
+});
+export type Numbering = z.output<typeof numbering>;
 
 /**
  * Why a comment wasn't sent, as the box says it, with what to do:
@@ -653,11 +671,12 @@ export const contract = defineContract('comments', {
     openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
-     * request renames it) at revision `commit`, as view `id` shows it: from GitHub's patch at the
-     * latest head, or else the local copy's from where that revision branched off.
+     * request renames it), as view `id` shows it, its lines numbered as `on` says: from the local
+     * copy's diff of it, or GitHub's patch at the latest head until the copy is in. Where the view
+     * starts elsewhere by now, `unknown`.
      */
     commentable: {
-      input: z.strictObject({ id: tabId, commit: oid, path, previous: path.nullable() }),
+      input: z.strictObject({ id: tabId, on: numbering, path, previous: path.nullable() }),
       reply: reply<Commentable>(),
     },
     /**

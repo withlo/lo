@@ -12,6 +12,7 @@ import { holdsIn } from './holds.ts';
 import { MergeReads, type MergePoller } from './reads.ts';
 import { testClone } from './test/clone.ts';
 import { factsOf } from './test/facts.ts';
+import { UNPLACED } from './test/placing.ts';
 
 let server: RepoServer;
 /** The base's tip the head was cut from, the head, and the base's tip once it moved on. */
@@ -65,6 +66,10 @@ it('a head behind a base whose rules want it up to date is out of date, from the
       },
     );
     const poller: MergePoller = {
+      login: 'rozed-bot',
+      listAgain: () => undefined,
+      openPullRequests: () => undefined,
+      readMergeFactsAgain: () => undefined,
       mergeFacts: () => Promise.resolve({ value: facts, fetchedAt: 1 }),
       cachedRead: () => undefined,
       onEvent: () => () => undefined,
@@ -107,6 +112,7 @@ it('a head behind a base whose rules want it up to date is out of date, from the
         setTimeout(answered.resolve, 0);
         return said;
       },
+      placing: UNPLACED,
       publish({ view }) {
         if (view.kind === 'known')
           statuses.set(

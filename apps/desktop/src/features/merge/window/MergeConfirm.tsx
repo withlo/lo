@@ -35,7 +35,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } fr
 import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
-import { pullOf, usePull, useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import { pullOf, usePull, withoutBidi } from '../../tab/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { JobView, MergePlan, MoveStatus, Progress, Refusal, Together } from '../contract.ts';
 import { withBranch } from './chips.tsx';
@@ -46,6 +46,7 @@ import {
   confirmMerge,
   jobsByKey,
   leaveDialog,
+  moveLayers,
   newerLabel,
   newerOf,
   openPull,
@@ -53,8 +54,7 @@ import {
   seeNewer,
   typeNumber,
 } from './merging.ts';
-import { shapes } from './placing.ts';
-import { merging, panels, statuses, type MergeDialog, type Sketch } from './store.ts';
+import { merging, panels, placeIn, statuses, type MergeDialog, type Sketch } from './store.ts';
 import {
   chainSteps,
   confirmLabel,
@@ -64,7 +64,9 @@ import {
   doneLine,
   layerLine,
   layersOf,
+  leftLayers,
   methodLabel,
+  moveLabel,
   numbers,
   onceLine,
   outcomeDetail,
@@ -625,9 +627,15 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
     primary,
   });
   const reason = outcomeDetail(job);
-  // A chain's run that stopped after its merge went: nothing to send again.
+  // A chain's run that stopped after its merge went: nothing to send again but the moves it left.
   if (chain?.phase === 'stopped' && (state.kind === 'merged' || state.kind === 'enqueued')) {
-    return failed({ title: outcomeTitle(job) ?? failedTitle(plan), reason }, undefined);
+    const left = leftLayers(job).length > 0;
+    return failed(
+      { title: outcomeTitle(job) ?? failedTitle(plan), reason },
+      left
+        ? { label: moveLabel(job), run: () => moveLayers(plan.id, job), busy: false }
+        : undefined,
+    );
   }
   // A chain's bottom layer in the merge queue: what was asked is done, and the layers above move
   // once it merges, while Lo is open, which may be a while. The dialog can be left meanwhile.
@@ -906,21 +914,21 @@ const REPLAN_AFTER = 30_000;
 
 /**
  * While main is still finding out what the merge in `dialog` takes, asks it again whenever the
- * pull request's stack changes, as its branches are looked up, and after a while if it doesn't.
+ * pull request's status says where it sits anew, and after a while if it doesn't.
  */
 function useReplan(dialog: MergeDialog | undefined): void {
   const waiting =
     dialog?.kind === 'planning' && dialog.failed?.again === true ? dialog.id : undefined;
-  const shape = useTabState(shapes, waiting ?? '');
+  const place = useStore(statuses, (all) => placeIn(waiting ?? '', all));
   useEffect(() => {
     if (waiting === undefined) return undefined;
     // Each answer that it's still finding out is a dialog of its own, so the wait starts again.
     const timer = setTimeout(planAgain, REPLAN_AFTER);
     return () => clearTimeout(timer);
   }, [waiting, dialog]);
-  const last = useRef(shape);
+  const last = useRef(place);
   useEffect(() => {
-    if (waiting !== undefined && last.current !== shape) planAgain();
-    last.current = shape;
-  }, [waiting, shape]);
+    if (waiting !== undefined && last.current !== place) planAgain();
+    last.current = place;
+  }, [waiting, place]);
 }

@@ -256,8 +256,6 @@ export interface DrawOptions {
   comparison: string | null;
   /** The commit a stack's layer is compared with, when it's that. */
   compareFrom: string | null;
-  /** The commit its changes start from, once the local copy has said. */
-  start?: string | null | undefined;
   layout: 'split' | 'inline';
   nonce: string;
   packaged: boolean;
@@ -593,13 +591,29 @@ export function draw(options: DrawOptions): Drawing {
     hints = next;
     view.setMarks([...explained, ...hints]);
   };
+  const drawnAs = loader.snapshot().ready;
+  let start = drawnAs?.start ?? null;
+  /**
+   * The commit its older side's lines are of, once that's known: the local copy's files say, as they
+   * take the place of GitHub's. What the loader has ready next isn't this diff's, nor where it starts.
+   */
+  const startNow = (): string | null => {
+    const { ready } = loader.snapshot();
+    const same =
+      ready?.at === at &&
+      ready.comparison === comparison &&
+      ready.compareFrom === compareFrom &&
+      ready.first === drawnAs?.first;
+    if (same) ({ start } = ready);
+    return start;
+  };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
   const threaded = (): DrawnDiff => ({
     at,
     comparison,
     compareFrom,
-    start: options.start,
+    start: startNow(),
     files: threadFiles(latest),
   });
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
@@ -722,6 +736,7 @@ export function draw(options: DrawOptions): Drawing {
       parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
     },
+    loader.subscribe(startNow),
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),
     onThreads(tab.id, () => showThreads()),

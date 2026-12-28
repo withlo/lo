@@ -41,8 +41,11 @@ export interface DrawnDiff {
   readonly comparison: string | null;
   /** The commit a stack's layer is compared with, when it's that. */
   readonly compareFrom: string | null;
-  /** The commit its older column shows, once the local copy has said where its changes start. */
-  readonly start?: string | null | undefined;
+  /**
+   * The commit its files' changes start from, whose lines its older side's are, once the local copy
+   * has worked that out: none for GitHub's files, which don't say, and for two revisions.
+   */
+  readonly start: string | null;
   readonly files: readonly ThreadedFile[];
 }
 

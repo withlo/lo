@@ -1360,13 +1360,13 @@ export function queueLine(method: Method | null): string {
 
 /**
  * What a merge's result says once it's done, in its dialog or its toast: "Merged #4821", "Merged 3
- * layers", "Added #4821 to merge queue". For a chain, once it has moved the layers on it. Nothing
- * before then.
+ * layers", "Added #4821 to merge queue". For a chain, once it has moved the layers on it, and where
+ * they moved for those the reader had moved after: "Moved #4822 onto main". Nothing before then.
  */
 export function doneLine(job: JobView): string | undefined {
   const { together } = job;
   if (together?.kind === 'chain') {
-    return together.phase === 'done' ? `Merged #${job.number}` : undefined;
+    return together.phase === 'done' ? (together.text ?? `Merged #${job.number}`) : undefined;
   }
   const what = together?.kind === 'stack' ? `${together.layers.length} layers` : `#${job.number}`;
   switch (job.state.kind) {
@@ -1389,6 +1389,23 @@ export function doneLine(job: JobView): string | undefined {
   }
 }
 
+/** The layers that `job`, a chain's merge that landed, stopped without moving onto its base branch. */
+export function leftLayers(job: JobView) {
+  const { state, together } = job;
+  if (state.kind !== 'merged' || together?.kind !== 'chain' || together.phase !== 'stopped') {
+    return [];
+  }
+  return together.moves.filter(
+    ({ before, status }) => !before && status !== 'done' && status !== 'unchanged',
+  );
+}
+
+/** The button that moves the layers `job` left where they were: "Move #4822", "Move 2 layers". */
+export function moveLabel(job: JobView): string {
+  const left = leftLayers(job);
+  return left.length === 1 ? `Move #${left[0]?.move.pr}` : `Move ${left.length} layers`;
+}
+
 /**
  * What a merge that needs the reader says, as the title of what went wrong: it was refused, or its
  * end isn't confirmed. Nothing for one that doesn't.
@@ -1397,7 +1414,12 @@ export function outcomeTitle(job: JobView): string | undefined {
   const { together } = job;
   if (together?.kind === 'chain' && together.phase === 'stopped') {
     if (job.state.kind === 'merged' || job.state.kind === 'enqueued') {
-      return `Couldn’t move the layers above #${job.number}`;
+      const left = leftLayers(job);
+      const [first] = left;
+      // Never sent, as Lo quit before it could be.
+      return first && left.every((move) => move.status === 'skipped')
+        ? `${numbers(left.map(({ move }) => move.pr))} ${left.length === 1 ? 'wasn’t' : 'weren’t'} moved onto ${first.move.to}`
+        : `Couldn’t move the layers above #${job.number}`;
     }
   }
   if (together?.kind === 'stack' && job.state.kind === 'refused' && job.kind === 'merge') {

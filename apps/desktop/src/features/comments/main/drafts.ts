@@ -125,6 +125,24 @@ function readHome(json: unknown): DraftHomeRow | null {
 
 const oldSide = z.strictObject({ at: z.string().nullable(), base: z.string().nullable() });
 
+/**
+ * `home`, of a draft now at `on`, on its revision's old side as `old` numbers it: the same lines of
+ * its block, where the block shows that revision.
+ */
+function homeOn(home: DraftHomeRow | null, on: ThreadPlaceRow, old: OldSide): DraftHomeRow | null {
+  const { lines } = on;
+  if (home?.at.side !== 'old' || home.commit !== lower(on.commit)) return home;
+  if (lines?.end.side !== 'LEFT' || lines.start?.side === 'RIGHT') return home;
+  const { why, head, start, ...rest } = home;
+  const from = old.at ?? start;
+  const at = {
+    side: 'old',
+    from: (lines.start ?? lines.end).number,
+    to: lines.end.number,
+  } as const;
+  return { ...rest, at, ...(from === undefined ? {} : { start: from }), why, head };
+}
+
 /** What a draft's old side was numbered in, as the database keeps it, or none it can read. */
 function readOldSide(json: unknown): OldSide | null {
   if (typeof json !== 'string') return null;
@@ -329,9 +347,10 @@ export class DraftStore {
 
   /**
    * The drafts at `moves`' places are on the same lines at the places those say, as `old` numbers
-   * them, where view `view` shows them now. Where there's another, or was one before these moved,
-   * which the window may be yet to hear of, it's another comment there. One sent with its answer lost
-   * stays as it was. Returns the moves made, but those that leave a draft where it is.
+   * them, and on their code block's, where view `view` shows them now. Where there's another, or was
+   * one before these moved, which the window may be yet to hear of, it's another comment there. One
+   * sent with its answer lost stays as it was. Returns the moves made, but those that leave a draft
+   * where it is.
    */
   renumber(
     account: string,
@@ -345,8 +364,9 @@ export class DraftStore {
     for (const { from, to: lines } of moves) {
       const kept = this.get(account, pull, from);
       if (!kept || kept.sent !== null) continue;
+      const home = homeOn(kept.home, lines, old);
       if (placeJson(from) === placeJson(lines)) {
-        this.#put(account, pull, placeJson(from), { ...kept, old });
+        this.#put(account, pull, placeJson(from), { ...kept, home, old });
         continue;
       }
       let to = lines;
@@ -355,7 +375,7 @@ export class DraftStore {
       this.writes(account, pull, from, view);
       this.writes(account, pull, to, view);
       this.take(account, pull, from);
-      this.#put(account, pull, placeJson(to), { ...kept, place: to, old });
+      this.#put(account, pull, placeJson(to), { ...kept, place: to, home, old });
       moved.push({ from, to });
     }
     return moved;

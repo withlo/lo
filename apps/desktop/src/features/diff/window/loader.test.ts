@@ -623,7 +623,8 @@ describe('a tab’s diff in the window', () => {
     loader.take({ ...state(files), start: first });
     await settle(loader);
     const drawn = loader.snapshot().ready;
-    expect(drawn).toMatchObject({ from: 'local', start: null });
+    // They say where they start, and are what was drawn first all the same.
+    expect(drawn).toMatchObject({ from: 'local', start: first, first: null });
     const { made, heard } = sink();
     loader.attach(made);
 
@@ -643,7 +644,10 @@ describe('a tab’s diff in the window', () => {
       { start: first, files: [0, 1] },
       { start: second, files: [0, 1, 2] },
     ]);
-    expect(loader.snapshot()).toMatchObject({ ready: { start: second }, held: undefined });
+    expect(loader.snapshot()).toMatchObject({
+      ready: { start: second, first: second },
+      held: undefined,
+    });
     expect(loader.shown(loader.ids.of('z.ts'))?.lines.new).toEqual(['z.ts', 'new']);
     // No file's lines went into the view drawn before.
     expect(heard.filter((line) => line.startsWith('lines'))).toEqual([]);

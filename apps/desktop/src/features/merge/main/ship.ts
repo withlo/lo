@@ -114,8 +114,8 @@ export interface ShippingOptions {
   readonly view: (id: string) => PullTabInfo | undefined;
   /** The head on screen in view `id`: the newer side of what it compares. */
   readonly headOnScreen: (id: string) => string | undefined;
-  /** Whether view `id`'s head holds its base branch's tip, as its merge status last had it. */
-  readonly headContainsBase: (id: string) => boolean | undefined;
+  /** Whether the head of `facts`, read of view `id`'s pull request, holds its base branch's tip there. */
+  readonly headContainsBase: (id: string, facts: MergeFacts) => boolean | undefined;
   /** The merge method last used in `repo`, if Lo remembers one. */
   readonly method: (repo: RepoRef) => Method | undefined;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
@@ -550,7 +550,7 @@ export class Shipping {
       return refused(own('failed', cached.why, { details: cached.details }));
     }
     if (!cached) return refused(own('unread', ''));
-    return this.#planOf(id, login, pull, poller, cached.value, signal);
+    return this.#planOf(id, login, pull, poller, cached.value);
   }
 
   /**
@@ -629,8 +629,8 @@ export class Shipping {
 
   /**
    * The plan `facts` give for view `id`, as `login`, or why there's none: what to approve, and what
-   * Lo expects to follow, with what its merge takes with it, from where the pull request sits, read
-   * afresh; which is to stop after approving where approve and ship doesn't merge from. With it,
+   * Lo expects to follow, with what its merge takes with it, from where the pull request sits;
+   * which is to stop after approving where approve and ship doesn't merge from. With it,
    * how a read that lands meanwhile plans, with the pull request sitting so.
    */
   async #planOf(
@@ -639,7 +639,6 @@ export class Shipping {
     pull: PullRef,
     poller: MergingPoller,
     facts: MergeFacts,
-    signal?: AbortSignal,
   ): Promise<PressPlan<Kept> | { kind: 'refused'; refusal: Refusal }> {
     const first = this.#coreOf(id, login, pull, poller, facts);
     if (first.kind === 'refused') return first;
@@ -647,7 +646,7 @@ export class Shipping {
     const goes =
       kind === undefined
         ? undefined
-        : await this.#options.merging.goesAs(kind, poller, login, pull, facts, signal);
+        : await this.#options.merging.goesAs(kind, poller, pull, facts);
     // Where Lo can't tell yet, it approves nothing: a read again may settle it.
     if (goes?.kind === 'unread' || (goes?.kind === 'where' && goes.unknown)) {
       return refused(own(goes.kind, goes.why, { details: goes.details }));
@@ -728,7 +727,7 @@ export class Shipping {
     return mergeSnapshot(facts, {
       headOnScreen: head,
       preferredMethod: this.#options.method(pull.repo),
-      headContainsBase: this.#options.headContainsBase(id),
+      headContainsBase: this.#options.headContainsBase(id, facts),
     });
   }
 
@@ -767,9 +766,7 @@ export class Shipping {
       {
         id: plan.id,
         pull,
-        afresh: true,
-        plan: (facts, _view, given) =>
-          this.#planOf(plan.id, plan.login, pull, poller, facts, given),
+        plan: (facts) => this.#planOf(plan.id, plan.login, pull, poller, facts),
         same: (was, now) => changed(was.plan, now.plan) === undefined,
       },
       poller,
@@ -1021,8 +1018,8 @@ export class Shipping {
     const after = this.#afterWith(run, facts, undefined);
     const kind = kindOf(after.now);
     if (kind === undefined) return after;
-    const { poller, plan, pull } = run;
-    const goes = await this.#options.merging.goesAs(kind, poller, plan.login, pull, facts);
+    const { poller, pull } = run;
+    const goes = await this.#options.merging.goesAs(kind, poller, pull, facts);
     return { ...after, goes };
   }
 

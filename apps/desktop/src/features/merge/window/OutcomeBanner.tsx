@@ -1,7 +1,8 @@
 // The banner on a pull request's tab for a merge Lo sent that needs the reader, once neither dialog
 // is showing it: one line, what failed and why, and one button. GitHub refused it for a newer
 // revision, with "Show r6"; Lo can't tell whether it merged, with "Check again", a read, busy while
-// it looks; else the merge panel, `m`. Dismissing it forgets the merge.
+// it looks; a chain's merge left layers where they were, with the button that moves them; else the
+// merge panel, `m`. Dismissing it forgets the merge.
 
 import { Banner, type BannerAction } from '@lo/ui';
 import { keyLabels } from '@lo/ui/commands';
@@ -11,9 +12,17 @@ import { registry } from '../../../window/commands/registry.ts';
 import { usePull, withoutBidi, type BannerSwitch, type PullTab } from '../../tab/window/shared.ts';
 import type { JobView } from '../contract.ts';
 import { openPanel } from './actions.ts';
-import { askAgain, checking, dismissJob, newerLabel, newerOf, seeNewer } from './merging.ts';
+import {
+  askAgain,
+  checking,
+  dismissJob,
+  moveLayers,
+  newerLabel,
+  newerOf,
+  seeNewer,
+} from './merging.ts';
 import { jobOf, merging, shipping, shipShows, statuses } from './store.ts';
-import { outcomeDetail, outcomeTitle } from './words.ts';
+import { leftLayers, moveLabel, outcomeDetail, outcomeTitle } from './words.ts';
 
 /** The merge of `tab`'s pull request whose end needs the reader, unless the dialog shows it. */
 function outcomeOf(tab: PullTab): JobView | undefined {
@@ -84,6 +93,9 @@ function actionOf(tab: PullTab, job: JobView): BannerAction {
       working: 'Checking…',
       onClick: () => void askAgain(job.key),
     };
+  }
+  if (leftLayers(job).length > 0) {
+    return { label: moveLabel(job), onClick: () => moveLayers(tab.id, job) };
   }
   return panelAction(tab);
 }

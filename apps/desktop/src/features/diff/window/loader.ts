@@ -106,10 +106,15 @@ export interface Ready {
   /** The commit a stack's layer is compared with, when it's that. */
   readonly compareFrom: string | null;
   /**
-   * Where its files' changes started as they were first drawn, which another start draws anew: none
-   * for GitHub's files, and so none for the local copy's that took their place.
+   * Where its files' changes start, whose lines their older side's are, once the local copy has
+   * said, as with those of its files that take the place of GitHub's: none for GitHub's.
    */
   readonly start: string | null;
+  /**
+   * Where they started as the files were first ready to draw, which another start draws anew: none
+   * for GitHub's files, and so none for the local copy's that take their place.
+   */
+  readonly first: string | null;
   readonly from: Source;
   readonly entries: readonly Entry[];
   /** Whether GitHub listed only some of the files, as main said when they started loading. */
@@ -486,7 +491,7 @@ export class Loader {
     this.#run = run;
     this.#failed.clear();
     if (inPlace) {
-      this.#ready = { ...ready, from, entries, ...listing };
+      this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
       this.#before = undefined;
     }
     void this.#load(run).catch((error: unknown) => {
@@ -700,6 +705,7 @@ export class Loader {
         comparison: run.comparison,
         compareFrom: run.compareFrom,
         start: run.start,
+        first: run.start,
         from: run.from,
         entries: run.entries,
         partial: run.partial,

@@ -47,6 +47,7 @@ import {
   type AutoMergeState,
   type Dequeued,
   type GithubStack,
+  type Into,
   type MergeRefusal,
   type MergeRequest,
   type QueueEntry,
@@ -61,6 +62,9 @@ import { PullRef, RepoRef } from '../../src/refs.ts';
 export const REPO = 'rozed-dev/e2e';
 /** The base branch of the pull requests the recorder opens. */
 export const BASE = 'e9b/base';
+/** The base branches of the pull requests it finds: one whose rules hold a merge back, one with a merge queue. */
+export const GATED = 'e4/gated';
+export const QUEUED = 'e4/queued';
 
 /** Waits for GitHub, in milliseconds: a pause when recording, nothing when replaying. */
 export type Pause = (ms: number) => Promise<void>;
@@ -212,8 +216,13 @@ function requested(request: MergeRequest | { refusal: string }): MergeRequest {
   return request;
 }
 
-export function direct(sha: string, method: PullRequestMergeMethod): MergeRequest {
-  return requested(directMerge(sha, method));
+/** A merge into `branch`, on which no pull request's branch was made. */
+export function into(branch: string): Into {
+  return { branch, trunk: true };
+}
+
+export function direct(sha: string, method: PullRequestMergeMethod, branch = BASE): MergeRequest {
+  return requested(directMerge(sha, into(branch), method));
 }
 
 /** An async merge sent, and every answer to asking how it went. */
@@ -338,16 +347,16 @@ export interface Refused {
 export const UNKNOWN_UUID = '00000000-0000-0000-0000-000000000000';
 
 export async function refused(client: GithubClient, setup: Setup, pause: Pause): Promise<Refused> {
-  const squash = (pr: Pr): MergeRequest => direct(pr.head, 'SQUASH');
+  const squash = (pr: Pr, branch = GATED): MergeRequest => direct(pr.head, 'SQUASH', branch);
   const draft = await merge(client, pullOf(setup.draft), squash(setup.draft), pause);
   const conflict = await merge(client, pullOf(setup.conflict), squash(setup.conflict), pause);
   const passing = await merge(client, pullOf(setup.passing), squash(setup.passing), pause);
   const failing = await merge(client, pullOf(setup.failing), squash(setup.failing), pause);
-  const closed = await merge(client, pullOf(setup.closed), squash(setup.closed), pause);
+  const closed = await merge(client, pullOf(setup.closed), squash(setup.closed, 'main'), pause);
   const missingPull = new PullRef('rozed-dev', 'e2e', MISSING);
   const missing = await merge(client, missingPull, direct(setup.open.head, 'SQUASH'), pause);
   const unknownUuid = await attempt(mergeAsyncResult(client, pullOf(setup.open), UNKNOWN_UUID));
-  const intoQueue = requested(queueMerge(setup.open.head));
+  const intoQueue = requested(queueMerge(setup.open.head, into(BASE)));
   const noQueue = await merge(client, pullOf(setup.open), intoQueue, pause);
   return { draft, conflict, passing, failing, closed, missing, unknownUuid, noQueue };
 }
@@ -376,7 +385,7 @@ export interface Queue {
 export async function queue(client: GithubClient, setup: Setup, pause: Pause): Promise<Queue> {
   const { queueSlow: slow, queuePass: pass, queueFail: fail } = setup;
   const wrongHead = await attempt(enqueue(client, pullOf(fail), fail.nodeId, setup.stale, false));
-  const request = { expectedHead: slow.head, method: 'SQUASH' } as const;
+  const request = squashing(slow.head, QUEUED);
   const autoMergeOn = await attempt(enableAutoMerge(client, pullOf(slow), slow.nodeId, request));
   await pause(2000);
   const autoMergeOff = await attempt(disableAutoMerge(client, slow.nodeId));
@@ -388,7 +397,7 @@ export async function queue(client: GithubClient, setup: Setup, pause: Pause): P
   const dequeued = await attempt(dequeue(client, fail.nodeId));
   await pause(2000);
   const dequeuedAgain = await attempt(dequeue(client, fail.nodeId));
-  const intoQueue = requested(queueMerge(pass.head));
+  const intoQueue = requested(queueMerge(pass.head, into(QUEUED)));
   const passPull = pullOf(pass);
   const passMerge = await merge(client, passPull, intoQueue, pause);
   const passAgain = await attempt(mergeAsync(client, passPull, intoQueue));
@@ -422,9 +431,9 @@ export interface AutoMerge {
   wrongHead: Result<AutoMergeState | MergeRefusal>;
 }
 
-/** Turns auto-merge on with a squash, expecting `expectedHead`. */
-function squashing(expectedHead: string): AutoMergeRequest {
-  return { expectedHead, method: 'SQUASH' };
+/** Turns auto-merge on with a squash into `branch`, expecting `expectedHead`. */
+function squashing(expectedHead: string, branch = GATED): AutoMergeRequest {
+  return { expectedHead, into: into(branch), method: 'SQUASH' };
 }
 
 export async function autoMerge(client: GithubClient, setup: Setup): Promise<AutoMerge> {
@@ -433,7 +442,9 @@ export async function autoMerge(client: GithubClient, setup: Setup): Promise<Aut
   const blocked = await attempt(
     enableAutoMerge(client, passingPull, passing.nodeId, squashing(passing.head)),
   );
-  const clean = await attempt(enableAutoMerge(client, openPull, open.nodeId, squashing(open.head)));
+  const clean = await attempt(
+    enableAutoMerge(client, openPull, open.nodeId, squashing(open.head, BASE)),
+  );
   const off = await attempt(disableAutoMerge(client, passing.nodeId));
   const wrongHead = await attempt(
     enableAutoMerge(client, passingPull, passing.nodeId, squashing(setup.stale)),

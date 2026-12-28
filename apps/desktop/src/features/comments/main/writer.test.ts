@@ -780,6 +780,22 @@ describe('sending', () => {
       expect(published.at(-1)).not.toHaveProperty('moved');
     });
 
+    test('one written from a code block is on the same line of it, wherever that is now', async () => {
+      const { drawn, made, last } = based(poller([]));
+      const home: DraftHomeRow = {
+        ...BLOCK,
+        commit: HEAD,
+        at: { side: 'old', from: 5, to: 5 },
+        start: STARTS[0],
+        why: null,
+      };
+      made.save('t1', 'rozed-bot', removed, 'Why?', home);
+      drawn.from = STARTS[1];
+      await made.headShown('t1');
+      const moved = { ...home, at: { side: 'old', from: 7, to: 7 }, start: STARTS[1] };
+      expect(last()).toMatchObject([{ place: at(7), text: 'Why?', home: moved }]);
+    });
+
     test('one with nothing typed on it is on the line the window asks of', async () => {
       const { drawn, made } = based(poller([]));
       drawn.from = STARTS[1];

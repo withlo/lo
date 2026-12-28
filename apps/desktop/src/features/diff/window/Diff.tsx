@@ -73,11 +73,11 @@ const compared = tabState<string | undefined>(() => undefined);
 
 /** What `ready` compares, as {@link compared} keeps it. */
 function comparisonOf(ready: Compared): string {
-  return ready.comparison ?? `head:${ready.at}:${ready.start ?? ''}:${ready.compareFrom ?? ''}`;
+  return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
 }
 
 /** What names the files drawn: the head, or the revisions compared, and where they start. */
-type Compared = Pick<Ready, 'at' | 'comparison' | 'compareFrom' | 'start'>;
+type Compared = Pick<Ready, 'at' | 'comparison' | 'compareFrom' | 'first'>;
 
 /**
  * What `comparison`, as {@link comparisonOf} has it, compares the whole pull request with: its base
@@ -163,7 +163,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // What a new view is drawn with, read as it's drawn: a change of layout alone needs no new view.
   const comparison = ready && comparisonOf(ready);
   const compareFrom = ready?.compareFrom ?? null;
-  const start = ready?.start ?? null;
   const revisions = ready?.comparison ?? null;
   const latest = useRef({
     entries,
@@ -174,7 +173,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     comparison,
     revisions,
     compareFrom,
-    start,
     held: again,
   });
   latest.current = {
@@ -186,7 +184,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     comparison,
     revisions,
     compareFrom,
-    start,
     held: again,
   };
 
@@ -234,7 +231,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         at: kept.ready.at,
         comparison: kept.ready.comparison,
         compareFrom: kept.ready.compareFrom,
-        start: kept.ready.start,
         layout: drawing.layout,
         nonce: nonceValue,
         packaged: drawing.packaged,
@@ -272,7 +268,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       at,
       comparison: drawing.revisions,
       compareFrom: drawing.compareFrom,
-      start: drawing.start,
       layout: drawing.layout,
       nonce: nonceValue,
       packaged: drawing.packaged,
@@ -495,8 +490,8 @@ function takeAllDown(
 
 /** What makes a view of `ready`'s files, in the order of `entries`, a new one. */
 function keyOf(ready: Compared, entries: Parameters<typeof viewKey>[1]): string {
-  const { at, comparison, compareFrom, start } = ready;
-  return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${start ?? ''}`, entries);
+  const { at, comparison, compareFrom, first } = ready;
+  return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`, entries);
 }
 
 /**
