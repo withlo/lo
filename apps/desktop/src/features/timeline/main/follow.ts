@@ -50,6 +50,8 @@ export interface TimelineTabOptions {
   readonly github: { poller(login: string): Promise<TimelinePoller> };
   /** The view on screen, as the tab feature has it: the reader waits on its first read. */
   readonly onScreen: () => string | undefined;
+  /** Reads the description's HTML, for the timeline to draw it from as it comes. */
+  readonly describe: () => Promise<void>;
   /** Sends the timeline and what goes beside it to the window, each time they change. */
   readonly publish: {
     timeline(view: TimelineView): void;
@@ -124,6 +126,10 @@ export class TimelineTab {
   #asked = false;
   /** Whether the reader waits on it while the tab is on screen: not while another view is. */
   #waited = false;
+  /** Whether it has been on screen: until then the reader may never come to it. */
+  #shown = false;
+  /** Whether the description's HTML has been asked for ahead of the timeline. */
+  #described = false;
   #poller: TimelinePoller | undefined;
   #unsubscribe: (() => void) | undefined;
   #timeline: PullRequestTimeline | undefined;
@@ -234,6 +240,7 @@ export class TimelineTab {
     if (moved || before?.acting?.kind !== info.acting?.kind || before?.run !== info.run) {
       this.#publish();
     }
+    this.#describe();
   }
 
   /**
@@ -255,6 +262,26 @@ export class TimelineTab {
     }
     this.#asked = true;
     return { timeline: this.timeline(), sidebar: this.sidebar() };
+  }
+
+  /** The timeline is on screen, asked for before: its description's HTML is read beside it. */
+  shown(): void {
+    this.#shown = true;
+    this.#describe();
+  }
+
+  /**
+   * Has the description's HTML read beside a first timeline, while nothing of that is in, once it's
+   * on screen and GitHub has said that the pull request is there.
+   */
+  #describe(): void {
+    if (this.#described || !this.#shown || !this.#poller) return;
+    if (this.#timeline ?? this.#newest ?? this.#carried.timeline) return;
+    if (this.#info?.state === undefined) return;
+    this.#described = true;
+    this.#options.describe().catch((error: unknown) => {
+      this.#options.log(`reading the description's HTML: ${describe(error)}`);
+    });
   }
 
   /**
@@ -356,6 +383,7 @@ export class TimelineTab {
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
     this.#poller = undefined;
+    this.#described = false;
     this.#timeline = undefined;
     this.#amends = false;
     this.#newest = undefined;
@@ -400,10 +428,12 @@ export class TimelineTab {
     const waiting = (): ReadPriority =>
       this.#waited && this.#onScreen(pull, login) ? 'foreground' : 'background';
     if (this.#waited) this.#hasten(poller, pull, login);
-    const reads = await Promise.allSettled([
+    const reading = Promise.allSettled([
       poller.timeline(pull, waiting, (newest) => this.#took(poller, pull, login, newest)),
       poller.pullRequestSidebar(pull, waiting),
     ]);
+    this.#describe();
+    const reads = await reading;
     if (this.#poller !== poller || !this.#current(pull, login)) return;
     this.#landed = true;
     const [timeline, sidebar] = reads;

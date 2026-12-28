@@ -57,6 +57,10 @@
 .lo-app .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--lo-code-selection); }
 .lo-app .cm-editor .cm-cursor,
 .lo-app .cm-editor .cm-dropCursor { border-left: 2px solid var(--lo-code-cursor); }
+/* What's drawn between an editor's lines, as a file's header or a thread, isn't selected with them:
+   its words aren't painted, and its ground, opaque, hides the paint the editor puts under it all. */
+.lo-app .cm-editor.lo-selects > .cm-scroller > .cm-content > :not(.cm-line) { --lo-code-selection: transparent; }
+:where(.lo-app .cm-editor > .cm-scroller > .cm-content > :not(.cm-line)) { background: var(--lo-code-bg); }
 /* Vim's block cursor (@replit/codemirror-vim). Hollow when the view isn't focused. */
 .lo-app .cm-editor .cm-fat-cursor,
 .lo-fat-cursor {
@@ -189,15 +193,17 @@
 
 /*
  * Filler: everything in a diff that isn't code (aligned empty space, folds, the row under a
- * file's header) sits on one flat ground, quieter than code and under the header's step.
+ * file's header) sits on one flat ground, quieter than code and under the header's step. It's the
+ * code's own ground, tinted, so nothing under it shows through.
  */
+.lo-app { --filler: linear-gradient(var(--lo-diff-filler), var(--lo-diff-filler)), var(--lo-code-bg); }
 
 /* The other side of a thread, a widget or an added run: aligned empty space. A short gap, three
    lines or less, is hatched, so it reads as a gap and not as a fold. */
 .lo-app .cm-mergeSpacer,
-.lo-spacer { background-color: var(--lo-diff-filler); }
+.lo-spacer { background: var(--filler); }
 .lo-spacer.is-hatched {
-  background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--lo-diff-filler-stripe) 6px 7px);
+  background: repeating-linear-gradient(135deg, transparent 0 6px, var(--lo-diff-filler-stripe) 6px 7px), var(--filler);
 }
 
 /* Unchanged code, collapsed; expands in place. Its words start on the code's edge, in the left
@@ -206,7 +212,7 @@
 .lo-collapsed {
   display: flex; align-items: center; gap: 8px;
   height: var(--lo-code-line); padding: 0 16px 0 8px;
-  background: var(--lo-diff-filler);
+  background: var(--filler);
   color: var(--lo-fg-subtle);
   font: var(--lo-text-micro);
   white-space: nowrap;
@@ -217,11 +223,11 @@
 .lo-app .cm-collapsedLines::after { content: none; }
 .lo-app .cm-collapsedLines:hover,
 .lo-collapsed:not(.is-missing):is(:hover, .is-hover) {
-  background: linear-gradient(var(--lo-hover), var(--lo-hover)), var(--lo-diff-filler);
+  background: linear-gradient(var(--lo-hover), var(--lo-hover)), var(--filler);
   color: var(--lo-fg);
 }
 .lo-app .cm-editor.cm-focused .lo-collapsed.is-cursor {
-  background: linear-gradient(var(--lo-code-active-line), var(--lo-code-active-line)), var(--lo-diff-filler);
+  background: linear-gradient(var(--lo-code-active-line), var(--lo-code-active-line)), var(--filler);
   color: var(--lo-fg);
 }
 /* What shows some of a long fold's lines, on the row under the pointer or the cursor: its first 20,
@@ -474,7 +480,7 @@
   position: relative; z-index: var(--lo-z-gutter-band);
   display: flex; align-items: center; gap: 8px;
   height: var(--lo-row-h); padding: 0 16px 0 8px;
-  background: var(--lo-diff-filler);
+  background: var(--filler);
   color: var(--lo-fg-muted);
   font: var(--lo-text-small);
   white-space: nowrap;
@@ -489,7 +495,7 @@
 }
 .lo-spacer.is-under { position: relative; z-index: var(--lo-z-gutter-band); }
 .lo-filerow.is-act:is(:hover, .is-hover) {
-  background: linear-gradient(var(--lo-hover), var(--lo-hover)), var(--lo-diff-filler);
+  background: linear-gradient(var(--lo-hover), var(--lo-hover)), var(--filler);
   color: var(--lo-fg);
 }
 .lo-filerow__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

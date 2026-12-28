@@ -76,6 +76,7 @@ import {
 import type { Side } from './layout.ts';
 import type { ModeName } from './mode.ts';
 import { blinkingSelection } from './selection.ts';
+import { oneSelection } from './single.ts';
 import type { BoxHost } from './widgets.ts';
 
 /** The scope of the box's own keys, `⌘⏎`, `⌥⏎`, `⌘⇧V` and `⌘⇧A`, which its editor runs first. */
@@ -256,6 +257,7 @@ export class CommentBox implements BoxHost, KeySource {
       switchVim(keymap.of([...historyKeymap, ...boxKeymap])),
       this.#held.of([]),
       blinkingSelection,
+      oneSelection(),
       history(),
       markdown(),
       syntaxHighlighting(classHighlighter),

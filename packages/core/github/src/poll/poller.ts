@@ -995,15 +995,15 @@ async function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
 }
 
 /**
- * Polls GitHub for one account: the open pull request every 10 s while Lo is in front and every 20
- * s while it's on screen behind another window, with a glance every few seconds between at whether
- * it changed, or another of its check runs finished; other watched pull requests every 30 s; the
- * stacks of a repository with a tab on screen, or lately, every 2 minutes; and everything every 5
- * minutes while Lo isn't on screen. Each poll asks first whether anything changed, with requests
- * that are free when nothing did, and fetches details only when what they say did. Every poll
- * that's due starts, and its requests wait for their places in the account's {@link RequestQueue}:
- * those of the pull request on screen before the rest, slowed or paused by the rate limit and
- * backed off while offline.
+ * Polls GitHub for one account: the open pull request every 10 s while Lo is in front and every
+ * 20 s while it's on screen behind another window, with a glance every few seconds between at
+ * whether it changed, or another of its check runs finished; other watched pull requests every
+ * 30 s; the stacks of a repository with a tab on screen, or lately, every 2 minutes; and everything
+ * every 5 minutes while Lo isn't on screen. Each poll asks first whether anything changed, with
+ * requests that are free when nothing did, and fetches details only when what they say did. Every
+ * poll that's due starts, and its requests wait for their places in the account's
+ * {@link RequestQueue}: those of the pull request on screen before the rest, slowed or paused by the
+ * rate limit and backed off while offline.
  *
  * The app says where Lo is for the person at the computer ({@link Poller.setPresence}), which pull
  * requests are in tabs ({@link Poller.watch}) and which tab is active ({@link Poller.setOpen}).

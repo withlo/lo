@@ -500,11 +500,12 @@ export class HeaderWidget extends WidgetType {
    * and the bubble of the file's threads, handle theirs.
    */
   override ignoreEvent(event: Event): boolean {
-    const { target } = event;
-    return (
-      target instanceof Element &&
-      target.closest('.lo-diffthread, .lo-fileproblem, .lo-diffhead__bubble') !== null
-    );
+    // The page says its selection changed on the document: it's where that starts that counts. Were
+    // words selected under the header the editor's, it would put the page's selection on its own.
+    const at =
+      event.type === 'selectionchange' ? document.getSelection()?.anchorNode : event.target;
+    const within = at instanceof Element ? at : at instanceof Node ? at.parentElement : null;
+    return !!within?.closest('.lo-diffthread, .lo-fileproblem, .lo-diffhead__bubble');
   }
 }
 
