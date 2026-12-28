@@ -837,14 +837,14 @@ async function sayNext(): Promise<void> {
   const { number } = pull;
   const repo = `${pull.owner}/${pull.repo}`;
   // Its tab may never have been open here, so its repo is said too.
-  const named = `${repo}#${number}`;
+  const name = `${repo}#${number}`;
   const away: Away = { as, open: () => main().openAgain({ pull, as }) };
   if (refusal === null) {
-    tell(away, event, notConfirmedOn(event, named), NO_ANSWER, { tone: 'warning' });
+    tell(away, event, notConfirmedOn(event, name), NO_ANSWER, { tone: 'warning' });
   } else {
     const at = { repo, number };
     const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
-    tell(away, event, couldntSubmit(event, named), why, more);
+    tell(away, event, couldntSubmit(event, name), why, more);
   }
   await sayNext();
 }
