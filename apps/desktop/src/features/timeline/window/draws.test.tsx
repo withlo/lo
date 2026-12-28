@@ -143,6 +143,7 @@ const VIEW: TimelineView = {
 function line(thread: string, resolved: boolean): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/net/retry.ts',
     where: 'line 41',
     words: 'Should this back off?',

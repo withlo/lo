@@ -98,6 +98,11 @@ export interface Threader {
    */
   crosses?(tab: string, next: DrawnDiff): void;
   /**
+   * Whether a comment box written in ahead of tab `tab`'s diff goes in it once it's seen: what's
+   * drawn next comes with no Swap, so the box goes from one place to the other in one frame.
+   */
+  enters?(tab: string): boolean;
+  /**
    * Whether tab `tab`'s threads' first read has ended: with its threads, with why there are none,
    * or with none to read.
    */

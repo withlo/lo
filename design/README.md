@@ -763,7 +763,8 @@ that floats.
   from the menu, a toast that has gone, or a key pressed with no control for it on screen, such as
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
-  starts over.
+  starts over. What else floats at the window's foot, with buttons a toast would cover, calls
+  `toastsOver` while it shows: toasts go over it.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
@@ -1193,7 +1194,11 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   has "Add to review" alone. A dimmed action says why in its tooltip.
 - **Opening.** The box is open in the frame after the key, which waits for nothing: what Lo still
   has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
-  of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
+  of the timeline's skeleton while its rows are read, and stays where it is as they come above it. A
+  reply, an edit or a comment asked for on a thread's row in a list opens before the diff shows the
+  thread: over the foot of the middle view, as wide as a thread's popover, its quiet line saying
+  where it's going. It has focus and a name for a screen reader from the press, shows once the wait
+  has run 300 ms, and goes under the thread as it is.
 - **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
   line, or the list. A comment on lines or a file, or a reply, is its thread's comment from the
   frame after the press: its box goes, and its card is drawn as every thread is, in its place and at

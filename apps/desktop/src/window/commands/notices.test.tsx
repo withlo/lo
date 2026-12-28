@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { StatusBar } from '@lo/ui';
+import { StatusBar, toastsOver } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import keys from '../../features/keys/window/index.ts';
 import {
@@ -53,7 +53,7 @@ const status = () => document.querySelector('.toast-floating [role="status"]');
 const said = () => document.querySelector('footer')?.textContent;
 /** The file a file place is in. */
 const fileOf = (at: { kind: string; file?: string }) => (at.kind === 'file' ? at.file : '');
-const region = () => document.querySelector('.toast-floating');
+const region = () => document.querySelector<HTMLElement>('.toast-floating');
 /** The titles of what's said, the oldest first. */
 const titles = () => notices().map((each) => each.title);
 
@@ -122,6 +122,49 @@ describe('notices', () => {
     });
     expect(status()?.textContent).toBe('');
     expect(notice()).toBeUndefined();
+  });
+
+  it('go over what’s at the window’s foot where they’d cover it, and stay there until they’ve gone', () => {
+    let resized: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(heard: () => void) {
+          resized = heard;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const { innerWidth: width, innerHeight: height } = window;
+    const box = document.createElement('div');
+    /** Where the box is: as tall as `tall`, ending `left` of the window's right edge. */
+    const is = (tall: number, left: number) => {
+      box.getBoundingClientRect = () => new DOMRect(0, height - tall, width - left, tall - 40);
+    };
+    // Beside where they go, nothing changes.
+    is(200, 400);
+    let stop: (() => void) | undefined;
+    act(() => {
+      announce('Copied path');
+      stop = toastsOver(box);
+    });
+    expect(region()?.style.bottom).toBe('');
+    // The panel beside it closed, and it's under them; then it grows as it's typed in.
+    is(200, 300);
+    act(() => resized?.());
+    expect(region()?.style.bottom).toBe('208px');
+    is(260, 300);
+    act(() => resized?.());
+    expect(region()?.style.bottom).toBe('268px');
+    act(() => stop?.());
+    expect(region()?.style.bottom).toBe('268px');
+    act(() => {
+      vi.advanceTimersByTime(NOTICE_TIME);
+    });
+    act(() => announce('Copied link'));
+    expect(region()?.style.bottom).toBe('');
   });
 
   it('stack a second note under the first, each with its own time', () => {

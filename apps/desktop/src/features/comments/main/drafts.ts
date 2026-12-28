@@ -550,12 +550,24 @@ export class DraftStore {
 
   /**
    * Starts the draft of an edit at `place`, its text `base`, the comment's on GitHub now, which it
-   * keeps as what the edit started from. A draft there already stays as it is. Says whether it
-   * started one.
+   * keeps as what the edit started from. A draft there already stays as it is, but one `written` in
+   * the edit itself, before this started it, which gets what it's from. Says whether it started one.
    */
-  startEdit(account: string, pull: PullRef, place: DraftPlaceRow, base: string): boolean {
+  startEdit(
+    account: string,
+    pull: PullRef,
+    place: DraftPlaceRow,
+    base: string,
+    written = false,
+  ): boolean {
+    if (place.kind !== 'edit') return false;
     const json = placeJson(place);
-    if (place.kind !== 'edit' || this.#kept.get(keyOf(account, pull))?.has(json)) return false;
+    const was = this.#kept.get(keyOf(account, pull))?.get(json);
+    if (was) {
+      if (!written) return false;
+      this.#put(account, pull, json, { ...was, base });
+      return true;
+    }
     this.#put(account, pull, json, {
       place,
       text: base,

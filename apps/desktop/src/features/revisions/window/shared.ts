@@ -378,6 +378,8 @@ export function compareTo(
     .compare({ id: tab, ...compared })
     .then(taken, (error: unknown) => {
       taken();
+      // What waits for it hears that nothing's coming.
+      if (views.get(tab)) views.update(tab, (was) => was);
       compareFailed(views.get(tab), compared, error);
     });
   return now ? 'now' : 'coming';

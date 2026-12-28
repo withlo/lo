@@ -37,6 +37,7 @@ import type {
   DiffEvents,
   DiffFile,
   DiffInit,
+  DiffLayout,
   DiffView,
   FileProblem,
   JumpTo,
@@ -4708,16 +4709,19 @@ describe('threads beside lines', () => {
     expect(litLines('Changes')).toEqual(['line 6', 'line 7', 'line 8']);
   });
 
-  test('a file that shows a note in its lines’ place opens no popover on them, but on its header', () => {
-    const shown = open(events(), { threads: 'beside' });
-    shown.setThreads([thread('line', at('d', 'new', 3)), onFile('file', 'd')], plain().render, {
-      popover: popped().render,
-    });
-    expect(shown.pinThread('line')).toBe(false);
-    expect(shown.pinned()).toEqual([]);
-    expect(shown.pinThread('file')).toBe(true);
-    expect(shown.pinned()).toEqual(['file']);
-  });
+  test.each<DiffLayout>(['split', 'inline'])(
+    '%s, a file that shows a note in its lines’ place opens no popover on them, but on its header',
+    (layout) => {
+      const shown = open(events(), { threads: 'beside', layout });
+      shown.setThreads([thread('line', at('d', 'new', 3)), onFile('file', 'd')], plain().render, {
+        popover: popped().render,
+      });
+      expect(shown.pinThread('line')).toBe(false);
+      expect(shown.pinned()).toEqual([]);
+      expect(shown.pinThread('file')).toBe(true);
+      expect(shown.pinned()).toEqual(['file']);
+    },
+  );
 });
 
 /**
@@ -4799,6 +4803,35 @@ describe('writing beside lines', () => {
     expect(drawn).toHaveLength(times);
     expect(lane('After')).toEqual(['muted lit Draft · line 7']);
   });
+
+  test.each<[DiffLayout, 'large' | 'binary']>([
+    ['split', 'large'],
+    ['inline', 'large'],
+    ['inline', 'binary'],
+  ])(
+    '%s, a file that draws none of its lines, as a %s one, has a box on its header',
+    (layout, skip) => {
+      const shown = open(events(), {
+        threads: 'beside',
+        layout,
+        files: files.map((file) => (file.id === 'd' ? { ...file, skip } : file)),
+      });
+      shown.setThreads([thread('one', at('d', 'new', 40))], plain().render, {
+        popover: slotted().render,
+      });
+      shown.compose({ file: 'd' }, 'On the file', composerEvents()).leave();
+      expect(shown.popoverPinned()).toBe(false);
+      // One that goes on from elsewhere, for a line of it or a thread there, goes on its header too.
+      for (const place of [at('d', 'new', 40), { thread: 'one' }]) {
+        const kept = { text: 'Going on', editor: undefined };
+        const box = shown.compose(place, kept.text, composerEvents(), undefined, { kept });
+        expect(shown.popoverPinned()).toBe(true);
+        expect(boxSlot()).toBe('data-new-slot=');
+        expect(vimIn('Comment').content.contains(document.activeElement)).toBe(true);
+        box.leave();
+      }
+    },
+  );
 
   test('with room for two sides gone and back, the box stays open in its popover, focus in it', async () => {
     const sizes = observers();

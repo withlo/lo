@@ -1035,15 +1035,15 @@ export class Beside {
 
   /**
    * The document lines of `pane` the threads of the popover at `at` are on, first to last, from the
-   * first line of the longest range: a file's header, for its own.
+   * first line of the longest range: a file's header, for its own, whether or not it draws its lines.
    */
   #poppedSpan(pane: Pane, at: PopPlace): { from: number; to: number } | undefined {
     const host = this.#host;
-    if (!host.hasLines(pane, at.file)) return undefined;
     if (at.line === 0) {
       const header = host.docLine(pane, at);
       return { from: header, to: header };
     }
+    if (!host.hasLines(pane, at.file)) return undefined;
     let span: { from: number; to: number } | undefined;
     if (at.notes) {
       for (const note of this.#notesAt(at)) {
@@ -1467,8 +1467,10 @@ export class Beside {
     host.showLine(place);
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
     // one opened as it was, nothing on screen moves, and that one is just there.
-    if (pop.pinned && pop.at?.key === at.key) pop.refresh();
-    else this.#pin(at, focus && !kept, kept !== undefined);
+    if (pop.pinned && pop.at?.key === at.key) {
+      pop.refresh();
+      if (kept) pop.still();
+    } else this.#pin(at, focus && !kept, kept !== undefined);
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();

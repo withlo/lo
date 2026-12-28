@@ -36,7 +36,7 @@ import {
   onDrawn,
   revealWhenDrawn,
 } from './tabs.ts';
-import { drawnName, keepWanted, shown, wantPlace, wantThread } from './wanted.ts';
+import { type AskedThere, drawnName, keepWanted, shown, wantPlace, wantThread } from './wanted.ts';
 import { changeAt, changedIn, DIFF_VIEW, known, opened, versionOf, WHOLE_VIEW } from './whole.ts';
 
 /** How many files have been asked to open whole, so each ask is told from the last. */
@@ -151,14 +151,21 @@ export type ShowWhen = 'now' | 'drawn' | 'both';
  * the top of the screen, a jump. With the diff on screen, `now` says whether it has the thread; a
  * diff not on screen comes on screen, and shows it once it's drawn with it, unless the reader does
  * anything else first. Focus stays where it is, as in the threads panel, which asks this: but with
- * code beside a reading view, the line Lands, and focus in either view goes to the code.
+ * code beside a reading view, the line Lands, and focus in either view goes to the code. Something
+ * `asked` of it there is told as it shows, and waits where the diff on screen has yet to place it:
+ * focus is where that was put, as in the box a reply is written in, and stays there.
  */
-export function showThread(tab: string, thread: string, when: ShowWhen): boolean {
+export function showThread(
+  tab: string,
+  thread: string,
+  when: ShowWhen,
+  asked?: AskedThere,
+): boolean {
   const drawn = drawnFor(tab);
   if (drawn && when !== 'drawn') {
     const has = drawn.view.openThread(thread, true);
     // The diff that's loading may have it.
-    if (!has && when === 'now' && !drawn.held) return false;
+    if (!has && when === 'now' && !drawn.held && !asked) return false;
     leave();
     shown(tab);
     if (has) {
@@ -166,14 +173,15 @@ export function showThread(tab: string, thread: string, when: ShowWhen): boolean
       if (besideNow()) {
         const at = { kind: 'thread', thread } as const;
         drawn.view.land(at);
-        if (focusInView()) drawn.view.focus();
+        if (focusInView() && !asked) drawn.view.focus();
       }
     }
-    if (when === 'both' || !has) wantThread(tab, thread);
+    if (when === 'both' || !has) wantThread(tab, thread, false, has ? undefined : asked);
+    if (has) asked?.shown();
     return true;
   }
   leave();
-  wantThread(tab, thread, besideNow() && focusInView());
+  wantThread(tab, thread, !asked && besideNow() && focusInView(), asked);
   if (!drawn) showMiddle(tab, DIFF_VIEW);
   return true;
 }

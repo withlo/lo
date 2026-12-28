@@ -1,5 +1,13 @@
 import { cva } from 'class-variance-authority';
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 
 import { Button } from './Button.tsx';
 import { Collapse } from './Collapse.tsx';
@@ -162,6 +170,51 @@ export function toastTime(toast: {
 /** How many toasts a stack shows at once. */
 export const TOAST_MAX = 3;
 
+/** How far a stack's corner is from the window's right edge, and how wide a toast is, in pixels. */
+const CORNER = { right: 16, width: 380 };
+
+/** The room between what a stack is over and its toasts, in pixels. */
+const OVER = 8;
+
+/** How far up the window toasts start, to be over what's at its foot: 0 for where they always do. */
+let floor = 0;
+const floors = new Set<() => void>();
+
+function setFloor(next: number): void {
+  if (next === floor) return;
+  floor = next;
+  for (const listener of floors) listener();
+}
+
+function onFloor(listener: () => void): () => void {
+  floors.add(listener);
+  return () => {
+    floors.delete(listener);
+  };
+}
+
+/**
+ * Has toasts show over `element`, at the foot of the window, where they'd cover some of it, as a
+ * comment box and its buttons there, until the function this returns is called. Those on screen by
+ * then stay as high as they are until they've gone, so none moves as `element` goes.
+ */
+export function toastsOver(element: HTMLElement): () => void {
+  const measure = () => {
+    const { top, right } = element.getBoundingClientRect();
+    const covered = right > window.innerWidth - CORNER.right - CORNER.width;
+    setFloor(covered ? window.innerHeight - top + OVER : 0);
+  };
+  measure();
+  // As it grows, and as what it's in changes size, which moves it.
+  const sizes = new ResizeObserver(measure);
+  sizes.observe(element);
+  if (element.offsetParent) sizes.observe(element.offsetParent);
+  return () => {
+    sizes.disconnect();
+    setFloor(0);
+  };
+}
+
 /**
  * One toast in a stack: a line, and one action at most. Keep the same object while it shows: a new
  * one with the same id shows that toast again.
@@ -234,8 +287,15 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
   }, [overIds]);
   const hidden = new Set(over.map((toast) => toast.id));
   const away = useAway();
+  const now = useSyncExternalStore(
+    onFloor,
+    () => floor,
+    () => 0,
+  );
+  const from = useRef(0);
+  from.current = drawn.current.length > 0 ? Math.max(from.current, now) : now;
   return (
-    <div className="toast-floating">
+    <div className="toast-floating" style={from.current > 0 ? { bottom: from.current } : undefined}>
       <div role="status" aria-atomic="false" className="flex flex-col">
         {drawn.current.map((toast) => (
           <Collapse
