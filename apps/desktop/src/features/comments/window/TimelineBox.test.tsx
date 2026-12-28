@@ -47,6 +47,7 @@ interface Drawn {
 
 const editors = vi.hoisted(() => ({ drawn: [] as Drawn[] }));
 vi.mock('@lo/ui/code', () => ({
+  plainKeys: {},
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;

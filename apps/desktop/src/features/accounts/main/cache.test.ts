@@ -1,20 +1,29 @@
-import { GithubClient, pullRequest, PullRef, RepoRef, Token, type RecentPull } from '@lo/github';
+import {
+  GithubClient,
+  pullRequest,
+  PullRef,
+  RepoRef,
+  Token,
+  type PullRequest,
+  type RecentPull,
+} from '@lo/github';
 import { replayFetch } from '@lo/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AnswerCache, RECENT_PULLS } from './cache.ts';
 import { AccountTable } from './rows.ts';
-import { account, accountsDatabase } from './test/support.ts';
+import { account, accountsDatabase, olderDatabase } from './test/support.ts';
 
 const BUILD = 'build-1';
 
-/** A cache with two accounts, `bot` and `other`, and their rows. */
+/** A cache with two accounts, `bot` and `other`, their rows, and what hears the recent PRs change. */
 async function cache(build = BUILD) {
   const database = accountsDatabase();
   const rows = new AccountTable(database);
   await rows.save(account('bot', 1));
   await rows.save(account('other', 1));
-  return { cache: new AnswerCache(database, build), rows, database };
+  const changed = vi.fn<() => void>();
+  return { cache: new AnswerCache(database, build, changed), rows, database, changed };
 }
 
 const pull = (number: number) => new PullRef('rozed-dev', 'playground', number).key;
@@ -35,6 +44,33 @@ function summary(title: string) {
 
 function recent(repo: string, number: number, openedAt: number, title?: string): RecentPull {
   return { pull: new PullRef('rozed-dev', repo, number), title, login: 'bot', openedAt };
+}
+
+/** A pull request's details, one of its two files viewed, as the poller reads them. */
+function detailsOf(given: Pick<PullRequest, 'id' | 'title'>): PullRequest {
+  return {
+    ...given,
+    number: 1,
+    url: '',
+    state: 'OPEN',
+    isDraft: true,
+    updatedAt: '2026-11-06T08:15:07Z',
+    baseRefName: 'main',
+    baseRefOid: '6ce218eb',
+    headRefName: 'stack-a',
+    headRefOid: 'b046244d',
+    isCrossRepository: false,
+    author: { __typename: 'User', login: 'octocat', avatarUrl: '' },
+    headRepository: null,
+    files: {
+      totalCount: 2,
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        { path: 'a.ts', viewerViewedState: 'VIEWED' },
+        { path: 'b.ts', viewerViewedState: 'DISMISSED' },
+      ],
+    },
+  };
 }
 
 describe('AnswerCache', () => {
@@ -246,6 +282,74 @@ describe('AnswerCache', () => {
     answers.forgetRecent(new PullRef('Rozed-Dev', 'Playground', 2));
 
     expect(answers.recent(10)).toEqual([recent('playground', 3, 300), recent('renamed', 2, 200)]);
+  });
+
+  it('keeps those an older Lo opened, which say nothing of how they stand until they’re read', () => {
+    const database = olderDatabase(1, (older) => {
+      older.exec(`
+        INSERT INTO accounts_accounts (login, user_id, scopes, source, added_at)
+          VALUES ('bot', 1, '[]', 'gh', 1);
+        INSERT INTO accounts_recent (owner, repo, number, title, login, opened_at)
+          VALUES ('rozed-dev', 'playground', 1, 'one', 'bot', 100),
+                 ('rozed-dev', 'playground', 2, NULL, 'bot', 200);
+      `);
+    });
+    const answers = new AnswerCache(database, BUILD);
+    expect(answers.recent()).toEqual([
+      recent('playground', 2, 200),
+      recent('playground', 1, 100, 'one'),
+    ]);
+    expect(answers.unsureRecent(9000)).toEqual(new Map());
+    const { pull: one } = recent('playground', 1, 0);
+    answers.describeRecent('bot', one, detailsOf({ id: 'PR_1', title: 'One' }), 1000);
+    expect(answers.recent()[1]).toMatchObject({ title: 'One', stands: { state: 'OPEN' } });
+  });
+
+  it('says when recent PRs change, and nothing of a read that changed none', async () => {
+    const { cache: answers, changed } = await cache();
+    const { pull: one } = recent('playground', 1, 0);
+    await answers.recordRecent(recent('playground', 1, 100, 'one'));
+    expect(changed).toHaveBeenCalledTimes(1);
+    answers.describeRecent('bot', one, detailsOf({ id: 'PR_1', title: 'One' }), 1000);
+    expect(changed).toHaveBeenCalledTimes(2);
+    const same = { title: 'One', state: 'OPEN', isDraft: true } as const;
+    answers.restateRecent(['PR_1'], new Map([['PR_1', same]]), 5000);
+    expect(changed).toHaveBeenCalledTimes(2);
+    answers.restateRecent(['PR_1'], new Map([['PR_1', { ...same, isDraft: false }]]), 6000);
+    expect(changed).toHaveBeenCalledTimes(3);
+    answers.forgetRecent(one);
+    expect(changed).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps how recent PRs stand, which changes without opening them', async () => {
+    const { cache: answers } = await cache();
+    await answers.recordRecent(recent('playground', 1, 100, 'one'));
+    await answers.recordRecent(recent('playground', 2, 200, 'two'));
+    expect(answers.recent(1)[0]?.stands).toBeUndefined();
+
+    const { pull: one } = recent('playground', 1, 0);
+    const { pull: two } = recent('playground', 2, 0);
+    answers.describeRecent('bot', one, detailsOf({ id: 'PR_1', title: 'One' }), 1000);
+    answers.describeRecent('bot', two, detailsOf({ id: 'PR_2', title: 'Two' }), 2000);
+    // Not as another account has it.
+    answers.describeRecent('other', two, detailsOf({ id: 'PR_3', title: 'Three' }), 3000);
+    const stands = { state: 'OPEN', isDraft: true, author: 'octocat', viewed: 1, files: 2 };
+    expect(answers.recent()).toMatchObject([
+      { title: 'Two', stands },
+      { title: 'One', stands },
+    ]);
+
+    expect(answers.unsureRecent(2000)).toEqual(new Map([['bot', ['PR_1']]]));
+    const merged = { title: 'One', state: 'MERGED', isDraft: false } as const;
+    answers.restateRecent(['PR_1'], new Map([['PR_1', merged]]), 5000);
+    expect(answers.recent()[1]).toMatchObject({
+      title: 'One',
+      stands: { ...stands, state: 'MERGED', isDraft: false },
+    });
+    // A merged one stays so, and one GitHub says nothing of isn't asked about again at once.
+    expect(answers.unsureRecent(9000)).toEqual(new Map([['bot', ['PR_2']]]));
+    answers.restateRecent(['PR_2'], new Map(), 9000);
+    expect(answers.unsureRecent(9000)).toEqual(new Map());
   });
 
   it('keeps a pull request once, as its repository was last named', async () => {

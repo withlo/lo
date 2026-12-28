@@ -9,9 +9,9 @@ import {
 import { replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
 
+import { detailsState } from '../service.ts';
 import {
   connectionOf,
-  detailsState,
   headerFromOpened,
   isForked,
   isUnreached,
