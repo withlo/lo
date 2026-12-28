@@ -352,7 +352,7 @@ describe('with code beside', () => {
 
   it('tells what’s asked of a thread there as it shows, once, and has it wait until then', () => {
     let told = 0;
-    const reply = { shown: () => void (told += 1), field: document.createElement('textarea') };
+    const reply = { shown: () => void (told += 1), ours: () => false };
     const waits = { kind: 'thread', thread: 'T1', focus: false, asked: reply };
     // Not on screen.
     showThread('t1', 'T1', 'now', reply);

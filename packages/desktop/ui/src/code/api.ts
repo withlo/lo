@@ -543,6 +543,11 @@ export interface Composer {
    */
   focus(): void;
   /**
+   * Brings the box on screen whole, by the least scroll that does, as it does as it's focused: for
+   * one opened as it was ({@link ComposeOptions.kept}) where the reader asked for it to go.
+   */
+  reveal(): void;
+  /**
    * Types `text` at the cursor as the reader sees it: where it is in insert mode, and after the
    * character it's on otherwise.
    */

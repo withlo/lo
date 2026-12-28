@@ -46,6 +46,7 @@ import { changeSetting, settingNow, settingRow } from '../../settings/window/sha
 import { setLayerCounts } from '../../stacks/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
+  above,
   activeTab,
   dialogs,
   onClosing,
@@ -82,6 +83,7 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { threadsOnBlock } from './blocks.ts';
+import { BoxAhead } from './BoxAhead.tsx';
 import {
   canWrite,
   catchUpDrafts,
@@ -460,6 +462,11 @@ export default {
       label: 'Threads',
       render: ({ tab }) => createElement(ThreadsPanel, { tab }),
       count: UnresolvedCount,
+    }),
+    defineView(above, {
+      id: 'comments.ahead',
+      order: 10,
+      render: ({ tab }) => createElement(BoxAhead, { tab }),
     }),
     // After the other features' dialogs: one opens at a time.
     defineView(dialogs, {

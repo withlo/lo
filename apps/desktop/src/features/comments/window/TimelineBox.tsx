@@ -26,7 +26,7 @@ import {
   timelineBox,
   timelineBoxes,
   timelineEvents,
-  timelineFrame,
+  outsideFrame,
 } from './boxes.ts';
 import { ActCallout, ThrewProblem } from './Card.tsx';
 import { type PullComment, removeOnPull } from './conversation.ts';
@@ -65,7 +65,7 @@ function TimelineComposer({
       parent,
       { draft: box.state.text, nonce, label, ...(hint === undefined ? {} : { hint }) },
       timelineEvents(box, back),
-      timelineFrame(box),
+      outsideFrame(box),
     );
     drawnInTimeline(box, made, back);
     // In insert mode at once, so no key typed meanwhile goes to the timeline instead. Its frame,

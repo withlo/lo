@@ -5,8 +5,8 @@
 // it and puts it at the top of the screen, and tells who asked something of it there, such as a
 // reply; the next diff drawn of another comparison than the one on screen as it was asked for shows
 // the place. The reader's next key, click or wheel drops what still waits: they've moved on, and it
-// would move what they're reading. With something asked of the thread there, the words typed for it
-// aren't that, nor is the wheel, which a trackpad goes on turning after the press.
+// would move what they're reading. With something asked of the thread there, what they do where it's
+// written meanwhile isn't that, nor is the wheel, which a trackpad goes on turning after the press.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -33,8 +33,8 @@ export type Wanted =
 export interface AskedThere {
   /** Told once the diff shows the thread, though the lines of its file may still be on their way. */
   readonly shown: () => void;
-  /** Takes what the reader types meanwhile: a key in it isn't them moving on. */
-  readonly field: Element;
+  /** Whether a key or a click at `target` is for it, as in the box it's written in: not moving on. */
+  readonly ours: (target: EventTarget | null) => boolean;
 }
 
 /** What each tab's diff waits to show, and what stops it waiting. */
@@ -51,9 +51,9 @@ export function drawnName(
 /** Has tab `tab`'s diff show `what` once it can, in place of anything it waited for, until input. */
 function want(tab: string, what: Wanted): void {
   wanted.get(tab)?.stop();
-  const field = what.kind === 'thread' ? what.asked?.field : undefined;
+  const asked = what.kind === 'thread' ? what.asked : undefined;
   const moved = ({ target, type }: Event) => {
-    if (field === undefined || (target !== field && type !== 'wheel')) stop();
+    if (asked === undefined || (type !== 'wheel' && !asked.ours(target))) stop();
   };
   const stop = () => {
     for (const type of INPUT) window.removeEventListener(type, moved, true);

@@ -377,7 +377,7 @@ export class CommentBox implements BoxHost, KeySource {
 
   /**
    * Brings the box on screen whole, by the least scroll of its pane that does, as it does as it takes
-   * focus, wherever its caret is: as it's moved to other lines.
+   * focus, wherever its caret is: as it's moved to other lines, or into the diff from outside it.
    */
   reveal(): void {
     this.#show();
@@ -839,6 +839,7 @@ export class CommentBox implements BoxHost, KeySource {
         return onScreen();
       },
       focus: () => this.focus(),
+      reveal: () => this.reveal(),
       freeze: (on) => this.freeze(on),
       hold: (on, text) => this.hold(on, text),
       insert: (text) => this.insert(text),

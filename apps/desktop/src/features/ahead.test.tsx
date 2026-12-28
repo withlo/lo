@@ -1,0 +1,613 @@
+// @vitest-environment jsdom
+// Writing in a thread from its row in the threads panel while the diff on screen doesn't show it,
+// with the panel, the diff, the revisions and the comments as they are in the window, and the
+// window's own key listener: the box is written in from the press, over the middle view, sends
+// nothing from there, and goes in the diff as it is once that's drawn with the thread. Whatever
+// ends the wait first, the words are a draft.
+
+import { diffText } from '@lo/diff';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+
+import { startCommands } from '../window/commands/index.ts';
+import { RefusedStatus } from '../window/commands/notices.tsx';
+import { registry } from '../window/commands/registry.ts';
+import { featureViews } from '../window/features.ts';
+import { Slots } from '../window/slots.tsx';
+import { installBridge } from '../window/test/bridge.ts';
+import type { ActOutcome, ThreadRow } from './comments/contract.ts';
+import { BoxAhead } from './comments/window/BoxAhead.tsx';
+import { comment, keepBoxesOf, keptAway, leaveBoxes, saveAll } from './comments/window/boxes.ts';
+import comments from './comments/window/index.ts';
+import { ThreadsPanel } from './comments/window/ThreadsPanel.tsx';
+import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
+import type { FileJob, FileResult } from './diff/jobs.ts';
+import { Diff } from './diff/window/Diff.tsx';
+import diff from './diff/window/index.ts';
+import type * as DiffMain from './diff/window/main.ts';
+import { drawnFor } from './diff/window/tabs.ts';
+import { DIFF_VIEW } from './diff/window/whole.ts';
+import revisions from './revisions/window/index.ts';
+import { type PullTab, setViewsShown } from './tab/window/shared.ts';
+import { showPull, showTabs } from './tab/window/store.ts';
+import tree from './tree/window/index.ts';
+
+const R1 = '1'.repeat(40);
+const R2 = '2'.repeat(40);
+const START = 'd'.repeat(40);
+const OLD = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
+const NEW = OLD.with(19, 'line 20, changed');
+
+/** What the lines of files wait for before main has them. */
+const work = vi.hoisted(() => ({ texts: undefined as Promise<void> | undefined }));
+
+vi.mock('./diff/window/main.ts', async (original) => ({
+  ...(await original<typeof DiffMain>()),
+  diffJobs: () => ({
+    files: ({ files }: { files: FileJob[] }): Promise<FileResult[]> =>
+      Promise.resolve(
+        files.map((file) => {
+          if (file.kind === 'patch') throw new Error('No patches here.');
+          return {
+            ok: true,
+            diff: diffText(file.old ?? '', file.new ?? ''),
+            tokens: {},
+            changes: { deleted: [], added: [] },
+          };
+        }),
+      ),
+    moves: () => Promise.resolve([]),
+    highlight: ({ files }: { files: unknown[] }) => Promise.resolve(files.map(() => ({}))),
+  }),
+}));
+
+let number = 0;
+let turn = 0;
+let TAB: PullTab;
+/** What main answers as it's asked to start an edit. */
+let editing: () => ActOutcome | Promise<ActOutcome>;
+
+const nothing = () => undefined;
+const bridge = installBridge({
+  'app.info': () => ({ nonce: '', packaged: true }),
+  'diff.versions': nothing,
+  'diff.drawn': nothing,
+  'diff.shown': nothing,
+  async 'diff.texts'(input): Promise<FileText[]> {
+    const { files } = contract.requests.texts.input.parse(input);
+    await work.texts;
+    return files.map(() => ({ kind: 'texts', old: OLD.join('\n'), new: NEW.join('\n') }));
+  },
+  'comments.current': () => ({}),
+  'comments.currentDrafts': nothing,
+  'comments.draft': nothing,
+  'comments.discard': nothing,
+  'comments.editing': () => editing(),
+  'comments.send': () => new Promise(() => {}),
+  'comments.sizes': () => [],
+  'comments.unsaid': () => [],
+  'comments.attachable': () => ({ kind: 'open', login: 'rozed-bot' }),
+  'comments.commentable': () => ({
+    kind: 'diff',
+    hunks: [{ old: 0, new: 0, kinds: `${' '.repeat(19)}-+${' '.repeat(20)}` }],
+  }),
+  'revisions.compare': nothing,
+  'revisions.list': nothing,
+  'tree.current': nothing,
+});
+
+const FILES: readonly FileVersions[] = [
+  {
+    path: { text: 'src/retry.ts' },
+    previous: null,
+    change: 'modified',
+    additions: 1,
+    deletions: 1,
+    old: { blob: 'c'.repeat(40), size: 10 },
+    new: { blob: 'e'.repeat(40), size: 10 },
+    start: 'shown',
+    generated: null,
+    large: null,
+    submodule: null,
+    reach: 0,
+    conflicted: false,
+    since: null,
+  },
+];
+
+/** The pull request is at r2, as `login` has it, its local copy as `waitingFor` says. */
+function pullIs({
+  login = 'rozed-bot',
+  compared = false,
+  waitingFor = null,
+}: {
+  login?: string;
+  /** Whether r1's whole diff is compared. */
+  compared?: boolean;
+  waitingFor?: 'local' | 'git' | null;
+} = {}): void {
+  showPull({
+    id: TAB.id,
+    loading: false,
+    acting: { kind: 'account', login },
+    header: null,
+    connection: { kind: 'live' },
+    problem: null,
+    shown: R2,
+    newer: null,
+  });
+  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: null };
+  bridge.push('revisions.comparison', {
+    id: TAB.id,
+    status: 'ready',
+    revisions: [
+      { ...revision, head: R1, number: 1, rebased: false, available: true },
+      { ...revision, head: R2, number: 2, rebased: false, available: true },
+    ],
+    base: { branch: 'main', commit: START },
+    markers: { review: null, lastSeen: null },
+    shown: R2,
+    comparison: compared ? { from: null, to: R1 } : null,
+    pending: null,
+    offered: null,
+    waitingFor,
+    settled: true,
+    nothingNewSince: null,
+    replay: null,
+    conflicted: 0,
+    uncertain: false,
+    problem: null,
+  });
+}
+
+/** Main's diff is of r2, or with `compared`, r1's whole. */
+function diffIs(compared: boolean, problem: DiffState['problem'] = null): void {
+  const state: DiffState = {
+    id: TAB.id,
+    at: compared ? R1 : R2,
+    comparison: compared ? 'r1' : null,
+    compareFrom: null,
+    since: null,
+    waiting: null,
+    from: 'local',
+    start: START,
+    files: problem ? null : [...FILES],
+    partial: false,
+    uncompared: false,
+    problem,
+  };
+  bridge.push('diff.state', state);
+}
+
+/** A thread of the reader's on line 20 of `src/retry.ts` at r1, which the push changed since. */
+function outdated(id: string): ThreadRow {
+  return {
+    id,
+    path: 'src/retry.ts',
+    subject: 'LINE',
+    side: 'RIGHT',
+    startSide: null,
+    line: null,
+    startLine: null,
+    originalLine: 20,
+    originalStartLine: null,
+    outdated: true,
+    resolved: false,
+    currentOn: R2,
+    writtenOn: R1,
+    comments: [
+      {
+        id: `${id}-C`,
+        author: 'rozed-bot',
+        authorType: 'User',
+        body: 'Why?',
+        state: 'SUBMITTED',
+        createdAt: '2026-11-13T12:00:00Z',
+        url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+        hidden: null,
+        viewerCanUpdate: true,
+        viewerCanDelete: true,
+        review: null,
+      },
+    ],
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+  };
+}
+
+function threadsAre(rows: readonly ThreadRow[], compared = false): void {
+  turn += 1;
+  bridge.push('comments.threads', {
+    id: TAB.id,
+    status: 'ready',
+    threads: rows,
+    missing: 0,
+    compared: compared ? { key: 'r1', from: null, replayed: false } : null,
+    problem: null,
+    turn,
+    after: null,
+  });
+}
+
+/** What was asked for is compared: r1's whole diff, which has the thread. */
+async function r1Comes(): Promise<void> {
+  act(() => {
+    threadsAre([outdated('T1')], true);
+    pullIs({ compared: true });
+    diffIs(true);
+  });
+  await settled();
+}
+
+/** Lets what's under way end: React's effects, promises and frames. */
+async function settled(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 8; round++) await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+}
+
+/** No boxes on the page, as jsdom lays out nothing. */
+const noRects = () => Object.assign([], { item: () => null });
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  Object.defineProperty(document, 'fonts', {
+    value: { addEventListener() {}, removeEventListener() {} },
+  });
+  Object.defineProperty(Range.prototype, 'getClientRects', { value: noRects });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => new DOMRect() });
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  startCommands();
+  for (const feature of [comments, diff, revisions, tree]) feature.start?.();
+});
+
+beforeEach(() => {
+  number += 1;
+  TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
+  work.texts = undefined;
+  editing = () => ({ kind: 'done' });
+  bridge.calls.length = 0;
+});
+
+afterEach(() => vi.useRealTimers());
+
+/** The pull request's diff at r2 on screen, with the panel listing T1, its list focused. */
+async function opened(): Promise<HTMLElement> {
+  showTabs({ tabs: [TAB], active: TAB.id });
+  threadsAre([outdated('T1')]);
+  pullIs();
+  diffIs(false);
+  setViewsShown(TAB.id, [DIFF_VIEW]);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <Slots views={featureViews()}>
+        <div data-lo-middle-view={DIFF_VIEW}>
+          <Diff tab={TAB} shown />
+        </div>
+        <BoxAhead tab={TAB} />
+        <ThreadsPanel tab={TAB} />
+        <div data-said>
+          <RefusedStatus />
+        </div>
+      </Slots>,
+    ),
+  );
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await settled();
+  list(host).focus();
+  return host;
+}
+
+/** The panel's list, which the row is in. */
+function list(host: HTMLElement): HTMLElement {
+  return host.querySelector<HTMLElement>('[data-lo-scope="threads"]')!;
+}
+
+/** Presses the key named `key` where focus is, with `mod`, `⌘` as this system has it, or others. */
+function press(key: string, held: { mod?: boolean; alt?: boolean; shift?: boolean } = {}): void {
+  const { mod = false, alt = false, shift = false } = held;
+  const mac = registry().system === 'mac';
+  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key;
+  const event = new KeyboardEvent('keydown', {
+    key,
+    code,
+    metaKey: mod && mac,
+    ctrlKey: mod && !mac,
+    altKey: alt,
+    shiftKey: shift,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => void document.activeElement?.dispatchEvent(event));
+}
+
+/** Types `text` where focus is. */
+function type(text: string): void {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: () => text, types: ['text/plain'], files: [], items: [] },
+  });
+  act(() => void document.activeElement?.dispatchEvent(event));
+}
+
+/** The comment boxes on the page: where each is, its text, and whether it has focus. */
+function boxes(host: HTMLElement) {
+  return [...host.querySelectorAll('[data-lo-scope="box"]')].map((box) => ({
+    ahead: box.closest('[data-lo-ahead]') !== null,
+    text: box.querySelector('.cm-content')?.textContent,
+    focused: box.contains(document.activeElement),
+  }));
+}
+
+/** The box written in ahead of the diff, as a screen reader names it, and what its head says. */
+function ahead(host: HTMLElement) {
+  const at = host.querySelector<HTMLElement>('[data-lo-ahead]');
+  return at && { label: at.getAttribute('aria-label'), unseen: at.classList.contains('opacity-0') };
+}
+
+/** What the status bar says it couldn't do. */
+function refusal(host: HTMLElement): string | null | undefined {
+  return host.querySelector('[data-said]')?.textContent;
+}
+
+/** What main was asked, of `channel`, each time. */
+function asked(channel: string): unknown[] {
+  return bridge.calls.flatMap(([each, input]) => (each === channel ? [input] : []));
+}
+
+const REPLY = { kind: 'reply', thread: 'T1' } as const;
+const EDIT = { kind: 'edit', thread: 'T1', comment: 'T1-C' } as const;
+
+test('`r` is written in from the press, read out with where it’s going, and goes in the diff as it is', async () => {
+  const host = await opened();
+  press('r');
+  expect(boxes(host)).toEqual([{ ahead: true, text: '', focused: true }]);
+  // Nothing shows of a wait this short, but it's named for a screen reader from the start.
+  expect(ahead(host)).toEqual({ label: 'Going to retry.ts · line 20 · r1…', unseen: true });
+  expect(asked('revisions.compare')).toEqual([{ id: TAB.id, from: null, to: R1 }]);
+  type('Yes, ');
+  await settled();
+  type('doubling');
+  press('ArrowLeft');
+  await r1Comes();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes, doubling', focused: true }]);
+  expect(ahead(host)).toBeNull();
+  // Its caret is where it was.
+  type('!');
+  expect(boxes(host)).toMatchObject([{ text: 'Yes, doublin!g' }]);
+  expect(keptAway.get(TAB.id)).toEqual([]);
+});
+
+test('the wait shows once it has gone on for a moment', async () => {
+  const host = await opened();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  press('r');
+  act(() => void vi.advanceTimersByTime(299));
+  expect(ahead(host)?.unseen).toBe(true);
+  act(() => void vi.advanceTimersByTime(1));
+  expect(ahead(host)?.unseen).toBe(false);
+  expect(host.querySelector('[data-lo-ahead]')?.textContent).toContain('Going to retry.ts');
+});
+
+test('no key sends from it, once or twice, with a review pending or not, until it’s in the diff', async () => {
+  const host = await opened();
+  act(() =>
+    bridge.push('comments.review', {
+      id: TAB.id,
+      review: { kind: 'pending', id: 'PRR_1', commit: R2, comments: 2 },
+    }),
+  );
+  press('r');
+  type('Yes.');
+  for (const held of [{ mod: true }, { mod: true, shift: true }, { alt: true }]) {
+    press('Enter', held);
+    press('Enter', held);
+  }
+  await settled();
+  expect(asked('comments.send')).toEqual([]);
+  expect(bridge.calls.filter(([channel]) => channel.startsWith('review.'))).toEqual([]);
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes.', focused: true }]);
+  await r1Comes();
+  // None of them was kept for later.
+  expect(asked('comments.send')).toEqual([]);
+  press('Enter', { mod: true });
+  await settled();
+  expect(asked('comments.send')).toMatchObject([{ place: REPLY, text: 'Yes.' }]);
+});
+
+test('`⇥` stays in it, and `Esc` closes it with its words kept, focus back in the list', async () => {
+  const host = await opened();
+  press('r');
+  type('Yes.');
+  press('Tab');
+  expect(boxes(host)).toMatchObject([{ ahead: true, focused: true }]);
+  press('Escape');
+  press('Escape');
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  expect(document.activeElement).toBe(list(host));
+  expect(keptAway.get(TAB.id)).toMatchObject([{ where: 'Reply · retry.ts · line 20' }]);
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: expect.any(String) });
+  // The diff that comes opens nothing.
+  await r1Comes();
+  expect(boxes(host)).toEqual([]);
+});
+
+test.each<[string, () => void]>([
+  ['another view', () => setViewsShown(TAB.id, ['timeline'])],
+  ['another tab', () => showTabs({ tabs: [TAB, { ...TAB, id: 'other' }], active: 'other' })],
+  ['another account', () => leaveBoxes(TAB.id)],
+  ['its tab closing', () => keepBoxesOf(new Set())],
+  ['the window closing', saveAll],
+])('%s keeps its words as a draft', async (_, leave) => {
+  const host = await opened();
+  press('r');
+  type('Yes.');
+  act(leave);
+  expect(asked('comments.draft').at(-1)).toMatchObject({
+    as: 'rozed-bot',
+    place: REPLY,
+    text: 'Yes.',
+  });
+  await settled();
+  if (leave !== saveAll) expect(boxes(host)).toEqual([]);
+});
+
+test.each<[string, () => void, string]>([
+  ['the local copy is on its way', () => pullIs({ waitingFor: 'local' }), 'Fetching local copy…'],
+  ['there’s no Git', () => pullIs({ waitingFor: 'git' }), 'Git wasn’t found'],
+])('where %s, `r` says so at the press and opens nothing', async (_, now, why) => {
+  const host = await opened();
+  act(now);
+  press('r');
+  expect(boxes(host)).toEqual([]);
+  expect(asked('revisions.compare')).toEqual([]);
+  expect(document.activeElement).toBe(list(host));
+  expect(refusal(host)).toBe(why);
+});
+
+test('a wait that ends with no thread says why, keeping what was typed in the box', async () => {
+  const host = await opened();
+  press('r');
+  type('Yes.');
+  act(() => diffIs(true, { kind: 'local' }));
+  await settled();
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes.', focused: true }]);
+  expect(ahead(host)?.label).toMatch(/\. Saved as a draft\.$/);
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Yes.' });
+  press('Escape');
+  press('Escape');
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  // With nothing typed, there's nothing to keep a box for.
+  press('r');
+  await settled();
+  expect(boxes(host)).toEqual([]);
+});
+
+test('a long wait says so, closing the box only where nothing was typed, which goes in the diff all the same', async () => {
+  const host = await opened();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  press('r');
+  act(() => void vi.advanceTimersByTime(8000));
+  expect(boxes(host)).toEqual([]);
+  expect(refusal(host)).toBe('The thread’s diff is still loading');
+  press('r');
+  type('Yes.');
+  act(() => void vi.advanceTimersByTime(8000));
+  expect(ahead(host)?.label).toBe('The thread’s diff is still loading. Saved as a draft.');
+  vi.useRealTimers();
+  await r1Comes();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
+});
+
+test('it waits for a word an input method is halfway through', async () => {
+  const host = await opened();
+  press('r');
+  const content = document.activeElement!;
+  act(
+    () => void content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })),
+  );
+  await r1Comes();
+  expect(boxes(host)).toMatchObject([{ ahead: true, focused: true }]);
+  act(() => void content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await settled();
+  expect(boxes(host)).toMatchObject([{ ahead: false, focused: true }]);
+});
+
+test('`c` opens a comment on the thread’s line, on the revision that shows it', async () => {
+  const host = await opened();
+  press('c');
+  type('And here.');
+  await r1Comes();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'And here.', focused: true }]);
+  press('Enter', { mod: true });
+  await settled();
+  expect(asked('comments.send')).toMatchObject([
+    {
+      place: {
+        kind: 'thread',
+        commit: R1,
+        path: 'src/retry.ts',
+        lines: { start: null, end: { side: 'RIGHT', number: 20 } },
+      },
+      text: 'And here.',
+    },
+  ]);
+});
+
+test('`i` is typed in before main starts its draft, and its words are a reply where main refuses', async () => {
+  const host = await opened();
+  const { promise, resolve } = Promise.withResolvers<ActOutcome>();
+  editing = () => promise;
+  press('i');
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Why?', focused: true }]);
+  type(' Because.');
+  // The diff is there first: it's in no box that can't be sent.
+  await r1Comes();
+  expect(boxes(host)).toMatchObject([{ ahead: true }]);
+  resolve({ kind: 'refused', refusal: { kind: 'notYours' } });
+  await settled();
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Because.' });
+  expect(asked('comments.discard')).toMatchObject([{ place: EDIT }]);
+  // Taken, it goes in the diff as an edit does.
+  editing = () => ({ kind: 'done' });
+  list(host).focus();
+  press('i');
+  await settled();
+  expect(boxes(host)).toContainEqual({ ahead: false, text: 'Why?', focused: true });
+});
+
+test('`i` with nothing changed leaves no draft, whenever main starts it', async () => {
+  const host = await opened();
+  const { promise, resolve } = Promise.withResolvers<ActOutcome>();
+  editing = () => promise;
+  press('i');
+  press('Escape');
+  press('Escape');
+  expect(boxes(host)).toEqual([]);
+  resolve({ kind: 'done' });
+  await settled();
+  expect(keptAway.get(TAB.id)).toEqual([]);
+  expect(asked('comments.draft')).toEqual([]);
+  expect(asked('comments.discard')).toMatchObject([{ place: EDIT }]);
+});
+
+test.each([['r'], ['c'], ['i']])(
+  '`%s` opens once the file’s lines come, closing the box open beside another line',
+  async (key) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const host = await opened();
+    await act(() =>
+      comment(
+        TAB,
+        { kind: 'line', at: { file: drawnFor(TAB.id)!.order[0]!, side: 'new', line: 3 } },
+        'review',
+      ),
+    );
+    await settled();
+    type('Another.');
+    list(host).focus();
+    work.texts = promise;
+    press(key);
+    await r1Comes();
+    expect(boxes(host)).toContainEqual(expect.objectContaining({ ahead: true, focused: true }));
+    resolve();
+    await settled();
+    expect(boxes(host).filter(({ ahead: over }) => over)).toEqual([]);
+    expect(boxes(host)).toContainEqual(expect.objectContaining({ focused: true }));
+    expect(asked('comments.draft')).toContainEqual(expect.objectContaining({ text: 'Another.' }));
+  },
+);

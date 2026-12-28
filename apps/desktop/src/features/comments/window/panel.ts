@@ -9,7 +9,7 @@
 // the diff goes to the same threads: those the diff shows, and then the rest, each shown as the
 // panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
-import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
+import { DEFAULT_PANEL_FILTER, panelShows, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
 import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
@@ -27,6 +27,8 @@ import {
   goToThread as goInDiff,
   noMore,
   showThread as showInDiff,
+  type ThreadedFile,
+  writingDiff,
 } from '../../diff/window/shared.ts';
 import {
   comparedIn,
@@ -38,15 +40,17 @@ import {
   type Compared,
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, localCopyOf, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
 import { fileOrder } from '../../tree/window/shared.ts';
+import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { isGoing, threadNamed } from './outbox.ts';
-import { screenOf, threadOf } from './placing.ts';
+import { placeThreads, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, listed, shownAt } from './threads.ts';
+import { threadWhere } from './writing.ts';
 
 /** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
 export const filterStore = createStore<{ readonly filter: PanelFilter }>()(() => ({
@@ -685,6 +689,40 @@ export function neverShows(
 }
 
 /**
+ * Where Lo goes to show thread `id` of view `view` for something written there, as {@link showThread}
+ * does: "backoff.ts · line 41 · r1", its revision where that's compared first. Or why it can't, as
+ * far as Lo knows now: as {@link neverShows} says, or the comparison waits for the local copy.
+ */
+export function wayTo(
+  view: string,
+  id: string,
+): { readonly where: string } | { readonly why: string } {
+  const row = threadIn(held.get(view).threads, id);
+  if (typeof row === 'string') return { why: row };
+  const failed = diffFailure(view);
+  if (failed !== undefined) return { why: failed };
+  const known = revisionsOf(view);
+  let revision: string | undefined;
+  if (onScreenNow(view, row) === false) {
+    const plan = planShow(row, false, known, comparisonComing(view));
+    if (plan.kind === 'why') return { why: plan.why };
+    if (known?.waitingFor === 'git') return { why: 'Git wasn’t found' };
+    if (known?.waitingFor === 'local') return { why: noCopy(view) };
+    const on = comparisonFor(row, known);
+    if ('label' in on) revision = on.label;
+  }
+  return { where: threadWhere(row, revision) };
+}
+
+/** Why view `view`'s local copy, which isn't ready, can't be compared with yet. */
+function noCopy(view: string): string {
+  const { kind } = localCopyOf(view) ?? {};
+  return kind === 'failed' || kind === 'retrying'
+    ? 'Can’t fetch the local copy'
+    : 'Fetching local copy…';
+}
+
+/**
  * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
  * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
  * the panel shows it, in the whole diff of the revision it's on.
@@ -697,23 +735,34 @@ export function enterThread(tab: PullTab, id: string): void {
 
 /**
  * Whether the diff view `view` has on screen, or is drawing, has a place for `row`: its file, and
- * its lines there. Nothing before it's drawn.
+ * its lines there, as the diff places its threads. Nothing before it's drawn.
  */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
-  const { comparison, compareFrom, start } = state;
-  const screen = screenOf(
-    { at: state.at, comparison, compareFrom, start, files: [] },
-    held.get(view).threads?.compared ?? null,
-  );
-  // A comparison lists only the files that differ in it.
-  const inFiles = state.files?.some(
-    ({ path, previous }) => path.text === row.path || previous?.text === row.path,
-  );
-  if (inFiles === false) return false;
-  const placed = place(threadOf(row), screen);
-  return placed.kind === 'lines' || placed.kind === 'file';
+  const { at, comparison, compareFrom, start } = state;
+  const drawn = writingDiff(view)?.drawn();
+  // As it's drawn, once what's drawn is what main last said: each file from where it's shown.
+  const same =
+    drawn?.at === at && drawn.comparison === comparison && drawn.compareFrom === compareFrom;
+  const files = same ? drawn.files : (state.files?.map(threadedFile) ?? [anyFile(row.path)]);
+  const now = { at, comparison, compareFrom, start, files };
+  return placeThreads([row], now, held.get(view).threads?.compared ?? null).threads.length > 0;
+}
+
+/** File `versions` of a diff yet to be drawn, as its threads are placed on it. */
+function threadedFile({ change, path, previous, since }: FileVersions): ThreadedFile {
+  return {
+    ...anyFile(path.text),
+    ...(change === 'deleted' ? { path: null } : {}),
+    old: change === 'added' ? null : (previous ?? path).text,
+    since: since !== null,
+  };
+}
+
+/** A file at `path` of a diff whose files aren't known yet. */
+function anyFile(path: string): ThreadedFile {
+  return { id: path, key: path, path, old: path, since: false };
 }
 
 /**

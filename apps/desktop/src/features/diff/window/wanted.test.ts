@@ -47,15 +47,17 @@ describe('what the diff waits to show', () => {
     expect(wantedIn('kept')).toEqual({ kind: 'thread', thread: 'T2', focus: false });
   });
 
-  it('outlasts the words typed for what’s asked of the thread, and the wheel, not being given up', () => {
-    const field = document.createElement('textarea');
-    document.body.append(field);
-    onTestFinished(() => field.remove());
-    const reply = { shown() {}, field };
+  it('outlasts what’s done where what’s asked is written, and the wheel, not being given up', () => {
+    const box = document.createElement('textarea');
+    document.body.append(box);
+    onTestFinished(() => box.remove());
+    const ours = (target: EventTarget | null) => target === box;
+    const reply = { shown() {}, ours };
     wantThread('tab', 'T1', false, reply);
-    field.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    box.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    box.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     window.dispatchEvent(new Event('wheel'));
-    dropAsked('tab', { shown() {}, field });
+    dropAsked('tab', { shown() {}, ours });
     expect(wantedIn('tab')).toMatchObject({ thread: 'T1', asked: reply });
     dropAsked('tab', reply);
     expect(wantedIn('tab')).toBeUndefined();
