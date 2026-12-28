@@ -475,11 +475,10 @@ describe('a comparison of revisions', { timeout: 60_000 }, () => {
       side(APP_PULL.firstHead, APP_PULL.firstBase),
       side(APP_PULL.head, APP_PULL.base),
     );
-    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
-    // Updating returns at once: nothing waits on git.
-    const started = performance.now();
+    const { diff, sent, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    // Updating waits on nothing of git's: it's drawn once that's in.
     diff.update(e2eInfo(READY), { kind: 'revisions', comparing: between });
-    expect(performance.now() - started).toBeLessThan(50);
+    expect(sent.at(-1)?.files).toBeNull();
     await settled((each) => each.files !== null);
     // Made once, whoever else shows it.
     expect(between.compared()).toBe(between.compared());

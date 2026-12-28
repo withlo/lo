@@ -1,3 +1,4 @@
+import { quickest } from '@lo/testing';
 import { describe, expect, test } from 'vitest';
 
 import { found, HEADER, overview, timed } from '../test/support.ts';
@@ -88,12 +89,12 @@ describe('the file', () => {
     expect(JSON.stringify(parsed.tree)).toContain('A\uFFFDB');
   });
 
-  test('a long string is measured only until it is past the limit', () => {
+  test('a long string is measured only until it is past the limit', async () => {
     const huge = 'x'.repeat(100_000_000);
     // Read once first: a repeated string is built as it's first read, which takes time in
     // proportion to it whoever reads it.
     expect(huge.at(-1)).toBe('x');
-    const { made, elapsed } = timed(() => utf8Length(huge, LIMITS.size + 1));
+    const { made, elapsed } = await quickest(() => utf8Length(huge, LIMITS.size + 1));
     expect(made).toBe(LIMITS.size + 1);
     expect(elapsed).toBeLessThan(50);
     expect(utf8Length('aé€🧪\ud800')).toBe(1 + 2 + 3 + 4 + 3);

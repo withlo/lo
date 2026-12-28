@@ -1655,7 +1655,10 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     // the page's own work, past 80 ms. A frame that waits, as on a synchronous call or the GPU,
     // takes no CPU time while it does, so none may take long however its time went.
     expect(timed.length).toBeGreaterThan(0);
-    expect(Math.max(...timed.map((frame) => frame.own))).toBeLessThan(50);
+    const longest = timed.toSorted((a, b) => b.own - a.own).slice(0, 3);
+    // Whether it passes or not, so its log says how near the limit it usually comes.
+    console.log(`longest frames, ms: ${longest.map((frame) => frame.own.toFixed(1)).join(', ')}`);
+    expect(longest[0]?.own).toBeLessThan(50);
     expect(Math.max(...timed.map((frame) => frame.length))).toBeLessThan(200);
     // One view from the tab's opening on: the panel's order came with the first, and the local
     // copy's files went into it. No frame went back to the top.
