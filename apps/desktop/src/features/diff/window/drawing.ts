@@ -323,12 +323,17 @@ export function draw(options: DrawOptions): Drawing {
   );
   /** Files drawn before their lines came, which take them wherever they are as they come. */
   const awaited = new Set(files.flatMap((file) => (file.coming ? [file.id] : [])));
-  /** Each file's lines, as the view shows them. */
-  const texts = new Map(files.flatMap(({ id, lines }) => (lines ? [[id, lines] as const] : [])));
+  /** What each file is drawn from, as the view shows it: GitHub's patch still, for one held. */
+  const shownAs = new Map(
+    files.flatMap(({ id, lines }) => {
+      const shown = lines && loader.shown(id);
+      return shown ? [[id, shown] as const] : [];
+    }),
+  );
   /** What's around the line `spot` is on, as the view shows it. */
   const around = (spot: Spot): Nearby | undefined =>
     spot.kind === 'line'
-      ? nearby(texts.get(spot.at.file)?.[spot.at.side], spot.at.line)
+      ? nearby(shownAs.get(spot.at.file)?.lines[spot.at.side], spot.at.line)
       : undefined;
   /** Files to change once the reader isn't looking at them, and how. */
   const pending = new Map<string, { change: Change; start: Start }>();
@@ -388,14 +393,22 @@ export function draw(options: DrawOptions): Drawing {
   const setLines = (ids: readonly string[]) => {
     const given = ids.flatMap((id) => {
       const shown = loader.shown(id);
-      if (!shown) return [];
-      const { lines, diff, tokens, gaps } = shown;
-      return [{ id, lines, diff, tokens, gaps }];
+      return shown ? [{ id, shown }] : [];
     });
     if (given.length === 0) return;
-    steady(() => view.setLines(given));
-    for (const { id, lines } of given) {
-      texts.set(id, lines);
+    steady(() =>
+      view.setLines(
+        given.map(({ id, shown: { lines, diff, tokens, gaps } }) => ({
+          id,
+          lines,
+          diff,
+          tokens,
+          gaps,
+        })),
+      ),
+    );
+    for (const { id, shown } of given) {
+      shownAs.set(id, shown);
       awaited.delete(id);
       coming.delete(id);
     }
@@ -681,13 +694,13 @@ export function draw(options: DrawOptions): Drawing {
   };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
-  const threaded = (): DrawnDiff => ({
-    at,
-    comparison,
-    compareFrom,
-    start: startNow(),
-    files: threadFiles(latest),
-  });
+  const threaded = (): DrawnDiff => {
+    const start = startNow();
+    // A file may show GitHub's lines still, longer than the others while it's on screen, though the
+    // local copy's have come: where those start isn't known.
+    const all = [...shownAs.values()].every(({ from }) => from === 'local');
+    return { at, comparison, compareFrom, start: all ? start : null, files: threadFiles(latest) };
+  };
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
     | {
@@ -760,7 +773,10 @@ export function draw(options: DrawOptions): Drawing {
     // out of the new ones comes with them.
     diff: (id, diff) =>
       pacer.run(() => {
-        if (!held.has(id) && !coming.has(id)) steady(() => view.setDiff(id, diff));
+        if (held.has(id) || coming.has(id)) return;
+        steady(() => view.setDiff(id, diff));
+        const shown = loader.shown(id);
+        if (shown?.diff === diff && shownAs.has(id)) shownAs.set(id, shown);
       }),
     failed: (id, failure) => pacer.run(() => steady(() => fail(id, failure))),
     // Labels at moves' ends change the height of files above the screen too: `steady` keeps what's
@@ -815,6 +831,7 @@ export function draw(options: DrawOptions): Drawing {
         pull: { owner: tab.owner, repo: tab.repo, number: tab.number },
         order: files.map((file) => file.id),
         threaded,
+        shownAs: (id) => shownAs.get(id),
         acted,
         enter,
         toTop,

@@ -40,7 +40,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Last term              | `G`, `End`        | In `glossary`                                                                                           | `glossary.bottom`        |
 | Page down              | `PgDn`            | In `glossary`                                                                                           | `glossary.pageDown`      |
 | Page up                | `PgUp`            | In `glossary`                                                                                           | `glossary.pageUp`        |
-| Go to view             | `Esc`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `keys.escape`            |
+| Go to view             | `Esc`             | Anywhere but `menu`, `dialog`, `palette`, `merge` and `box`; in code views, only in normal mode         | `keys.escape`            |
 | Back                   | `⌃o`              | Anywhere but `box`                                                                                      | `keys.back`              |
 | Forward                | `⌃i`              | Anywhere but `box`                                                                                      | `keys.forward`           |
 | Stack overview         | `g s`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `overview.showStack`     |
@@ -294,11 +294,8 @@ the window, and a key that isn't its own does nothing.
 | Previous merge method    | `⇧⇥`                                              | In `merge`                                                                                                | `merge.previousMethod` |
 | Edit commit message      | `e`                                               | In `merge`                                                                                                | `merge.edit`           |
 | Next unresolved thread   | `] t`                                             | In `merge`                                                                                                | `merge.nextThread`     |
-| Merge…                   | `⌘⏎`                                              | In `merge` and `commit`                                                                                   | `merge.merge`          |
-| Turn on auto-merge…      | `a`                                               | In `merge`                                                                                                | `merge.autoMerge`      |
-| Bypass rules and merge…  | `⌥⏎`                                              | In `merge`                                                                                                | `merge.override`       |
+| Turn on auto-merge       | `a`                                               | In `merge`                                                                                                | `merge.autoMerge`      |
 | Check merge again        | None: its right-click menu or the command palette | Anywhere but `menu`, `dialog`, `palette` and `box`                                                        | `merge.askAgain`       |
-| Close merge panel        | `Esc`                                             | In `merge`                                                                                                | `merge.close`          |
 | Go to merge panel        | `Esc`                                             | In `commit`                                                                                               | `merge.leaveCommit`    |
 | Merge queue              | `g q`                                             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                    | `queue.show`           |
 | Next pull request        | `j`, `↓`                                          | In `queue`                                                                                                | `queue.down`           |

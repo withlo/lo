@@ -56,7 +56,7 @@ it('keeps one merge a pull request, the last confirmed, from its press on', () =
   expect(store.list()).toEqual([{ ...none, plan: next, unsent: true }]);
 });
 
-it('keeps why one didn’t go, without what it offered in its place', () => {
+it('keeps why one didn’t go', () => {
   const store = new PressedStore(database());
   store.keep(PLAN);
   const refusal = {
@@ -66,9 +66,8 @@ it('keeps why one didn’t go, without what it offered in its place', () => {
     until: null,
     newer: null,
   };
-  store.refused(PLAN.key, { ...refusal, offer: { ...PLAN, kind: 'merge' } });
+  store.refused(PLAN.key, refusal);
   expect(store.list()).toMatchObject([{ refusal }]);
-  expect(store.list()[0]?.refusal).not.toHaveProperty('offer');
 });
 
 it('leaves one it can’t read for the Lo that kept it', () => {
