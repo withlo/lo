@@ -15,7 +15,7 @@ function contextWith(git: Pick<LocalGit, 'check'>): FeatureContext<typeof contra
 
 /** The parts of git the handler doesn't touch. */
 /** A request from no window in particular. */
-const NO_WINDOW: Caller = { windowId: undefined };
+const NO_WINDOW: Caller = { windowId: undefined, page: undefined };
 
 const stub: Omit<LocalGit, 'check'> = {
   status: undefined,

@@ -6,9 +6,8 @@ import { EmptyState } from '@lo/ui';
 import { Markdown, type Followed } from '@lo/ui/markdown';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
-import { useLogin } from '../../tab/window/shared.ts';
+import { usePostMedia } from '../../tab/window/shared.ts';
 import type { Rendered } from '../jobs.ts';
 import type { PostPull } from './Post.tsx';
 import { drawWritten, treeOf, writtenDrawn } from './store.ts';
@@ -49,7 +48,7 @@ export function Preview({
     return kept && { text, rendered: kept.rendered };
   });
   const { owner, repo, number } = pull;
-  const media = useServedMedia(view, useLogin(view));
+  const media = usePostMedia(view);
   useEffect(() => {
     const stop = new AbortController();
     const at = { owner, repo, number };

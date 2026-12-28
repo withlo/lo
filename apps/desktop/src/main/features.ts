@@ -6,6 +6,7 @@ import type { z } from 'zod';
 
 import type { Database } from './database.ts';
 import type { LocalGit } from './git.ts';
+import type { Page } from './pages.ts';
 import { createServices, type Provided, type Service } from './services.ts';
 import {
   channel,
@@ -17,10 +18,18 @@ import {
   type ValueOf,
 } from '../ipc/contract.ts';
 
-/** Who sent a request, for a handler that answers in the window that asked, as a dialog does. */
+/** Who sent a request. */
 export interface Caller {
-  /** The id of the window whose page sent it, as Electron numbers windows, when it's one. */
+  /**
+   * The id of the window whose page sent it, as Electron numbers windows, when it's one: for a
+   * handler that answers in the window that asked, as a dialog does.
+   */
   readonly windowId: number | undefined;
+  /**
+   * The page that sent it, when it's one: for a handler that keeps what comes of the request until
+   * whoever asked has heard it. The window may show another page by then, which never asked.
+   */
+  readonly page: Page | undefined;
 }
 
 /** A feature's handler for each of its requests, typed from its contract. */
@@ -263,7 +272,7 @@ export function createRouter(
   return {
     channels: [...requests.keys()],
 
-    async answer(name, sender, input, caller = { windowId: undefined }) {
+    async answer(name, sender, input, caller = { windowId: undefined, page: undefined }) {
       if (sender === undefined || !options.isAllowedSender(sender)) {
         return fail('forbidden', `${name} answers only Lo’s own page.`);
       }

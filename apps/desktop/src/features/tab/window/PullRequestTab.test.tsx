@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // A pull request's tab while it's still choosing whether to stay on the middle view it opened on:
-// what its header and the app menu say of that view.
+// what its header and the app menu say of that view. And one the window stopped on each time it was
+// drawn, which draws none of what stopped it.
 
 import { commandsOf, NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
@@ -14,7 +15,7 @@ import { FIRST_LAYOUT } from '../contract.ts';
 import keys from '../keys.ts';
 import { panels } from './panels.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
-import { middle, showingMiddle, type PullTab } from './shared.ts';
+import { left, middle, over, right, showingMiddle, type PullTab } from './shared.ts';
 import { showTabs } from './store.ts';
 
 vi.mock('./main.ts', () => ({
@@ -98,5 +99,41 @@ describe('a tab still choosing whether to stay on the view it opened on', () => 
     expect(chosen()).toEqual(['Overview']);
     expect(checked()).toBe(true);
     expect(told).toBe(1);
+  });
+});
+
+describe('a pull request the window stopped on each time it was drawn', () => {
+  it('draws nothing a feature puts in it, only why, until the reader asks for it', () => {
+    let drawn = 0;
+    const part = () => {
+      drawn += 1;
+      return null;
+    };
+    const parts = [
+      defineView(middle, { id: 'timeline.view', order: 0, label: 'Timeline', render: part }),
+      defineView(left, { id: 'tree.files', order: 0, render: part }),
+      defineView(right, { id: 'comments.threads', order: 0, label: 'Threads', render: part }),
+      defineView(over, { id: 'diff.bar', order: 0, render: part }),
+    ];
+    act(() => showTabs({ tabs: [fd], active: 'fd', without: { fd: 'all' } }));
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    onTestFinished(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+    act(() =>
+      root.render(
+        <Slots views={parts}>
+          <PullRequestTab tab={fd} />
+        </Slots>,
+      ),
+    );
+    expect(drawn).toBe(0);
+    expect(container.querySelector('[data-lo-failed]')?.textContent).toContain('Can’t open #2212');
+    act(() => showTabs({ tabs: [fd], active: 'fd' }));
+    expect(drawn).toBeGreaterThan(0);
+    expect(container.querySelector('[data-lo-failed]')).toBeNull();
   });
 });
