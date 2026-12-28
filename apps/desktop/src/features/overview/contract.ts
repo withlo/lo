@@ -139,7 +139,8 @@ export type CodeAccess = z.output<typeof codeAccess>;
  *   tab is on screen, signed in; a public pull request opened without an account is read once;
  * - `found`: what the ref held when main last read it, in the pull request's repository, else in
  *   its fork, else in the base repository's copy of the fork's: `unknown` until it has, `none`, a
- *   `commit`, or `notCommit`, something other than a commit, which is no overview;
+ *   `commit`, sent before the commit itself is read, or `notCommit`, something other than a
+ *   commit, which is no overview. Until it's read in this tab, `none` where main last found none;
  * - `overview`: the overview on screen: the first commit main had for the tab, from what it kept
  *   or from GitHub, until the newer one is loaded. It stays when the ref later holds nothing, and
  *   main keeps it: with `found` then `none` or `notCommit`, it's a saved copy, shown once GitHub

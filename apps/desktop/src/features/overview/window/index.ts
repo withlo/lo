@@ -1,11 +1,11 @@
 // The overview feature in the window: each pull request's tab's overview, checked as main reads
-// it, shown as the first of the tab's middle views, with its mark in the view switch and what it
-// says in the status bar; its markers in the diff; copying from its blocks' code, as in the diff;
-// its sections, folded by hand and by the setting; the prompt `ya` copies; the overview skill's
-// rows, with the command that installs it from a terminal, which `yc` copies; and the setting that
-// turns overviews off, which takes every one of these away, and on again, with the reader's rows
-// for writing them automatically, for the sections that start collapsed and for the glossary terms
-// ignored. A repo's glossary's tab is drawn here too, and Delete term, which only it offers.
+// it, shown as the first of the tab's middle views, with its mark in the view switch; its markers
+// in the diff; copying from its blocks' code, as in the diff; its sections, folded by hand and by
+// the setting; the prompt `ya` copies; the overview skill's rows, with the command that installs it
+// from a terminal, which `yc` copies; and the setting that turns overviews off, which takes every
+// one of these away, and on again, with the reader's rows for writing them automatically, for the
+// sections that start collapsed and for the glossary terms ignored. A repo's glossary's tab is
+// drawn here too, and Delete term, which only it offers.
 
 import { handlers, type Target } from '@lo/ui/commands';
 import type { OverviewSection } from '@lo/ui/overview';
@@ -29,7 +29,6 @@ import {
   onTabSwitch,
   runOf,
   showingMiddle,
-  status,
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { overviewRows, setup } from '../../welcome/window/shared.ts';
@@ -103,7 +102,6 @@ import {
   takeStackState,
 } from './stack.ts';
 import { askForStack, onStackViews, stackViewOf } from './stacked.ts';
-import { OverviewStatus } from './Status.tsx';
 import {
   catchUp,
   keepOnly,
@@ -510,12 +508,6 @@ export default {
       choosing,
       mark: OverviewMark,
       render: ({ tab, shown }) => createElement(OverviewView, { tab, shown }),
-      present: overviews,
-    }),
-    defineView(status, {
-      id: 'overview.status',
-      order: 30,
-      render: ({ tab }) => createElement(OverviewStatus, { tab }),
       present: overviews,
     }),
     // Settings › Pull requests, first, before what a tab opens on (10). It stays while they're off,

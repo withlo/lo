@@ -1,9 +1,9 @@
 // The overview, the first of a pull request's tab's middle views. A tab that opens on it, as
-// Settings says, draws the tab's own wait until it knows whether the overview shows, for
-// `holdLimit()` at most, then stays, or hands the middle to the timeline, which takes the wait over
-// at once, before the view has drawn anything of the overview. After that it shows the overview, or
-// why there's none to show; one that comes later is offered, never switched to. A tab that opened
-// on another view shows it as it is whenever the reader comes to it. A run of a stack's layers on
+// Settings says, draws the tab's own wait until it knows whether there's an overview, then stays,
+// or hands the middle to the view it opens on without one, which takes the wait over at once,
+// before the view has drawn anything of the overview. After that it shows the overview, or why
+// there's none to show; one that comes later is offered, never switched to. A tab that opened on
+// another view shows it as it is whenever the reader comes to it. A run of a stack's layers on
 // screen as one diff has none, which it says. Once the tab is on it, every wait here is the
 // overview's skeleton, laid out as the overview will be, which the overview takes the place of in
 // one Swap. For a reader who picked it while the tab waited, until it's known whether there's one,
@@ -48,6 +48,7 @@ import {
   openedOn,
   showInstead,
   useBeside,
+  usePull,
   useTabState,
   type PullTab,
 } from '../../tab/window/shared.ts';
@@ -73,8 +74,8 @@ import {
   type DrawnOverview,
 } from './follow.ts';
 import { useShownStanding, useStanding, useSubject } from './hooks.ts';
-import { OVERVIEW_VIEW } from './labels.ts';
-import { openingOf, openings } from './opening.ts';
+import { OVERVIEW_VIEW, WITHOUT_VIEW } from './labels.ts';
+import { openingOf, openings, withoutIn } from './opening.ts';
 import { folds, headTarget } from './sections.ts';
 import { Shown } from './Shown.tsx';
 import type { Showing } from './stack.ts';
@@ -83,22 +84,29 @@ import { termKeyTarget, termTarget } from './termMenu.ts';
 import { blockPinned } from './threaded.ts';
 
 /**
- * Whether the view draws the tab's own wait as tab `tab` opens, where it opened on the overview:
- * until what it stays on is chosen, once, which wakes at the bound, and as it hands the middle to
- * the timeline, until it's gone from the screen, so the timeline takes the wait over and nothing of
- * the overview is seen on the way. Once chosen, the timeline is shown if that's the choice and this
- * view is on screen, as it is when the tab opens, unless the reader picked a view while it waited:
- * where they are wins, and the overview picked is shown as it is at once. A tab that opened on
- * another view, as Settings said, is on the overview at once, with the bound long passed.
+ * What the view waits as while tab `tab` opens, where it opened on the overview: the tab's own wait
+ * (`tab`) until what it stays on is chosen, once, which wakes at the bound; the overview's skeleton
+ * (`overview`) once there's known to be one, until it shows; and the tab's own as the view hands the
+ * middle to the one it opens on without one, until it's gone from the screen, so that one takes the
+ * wait over and nothing of the overview is seen on the way. Once chosen, that view is shown if it's
+ * the choice and this one is on screen, as it is when the tab opens, unless the reader picked a view
+ * while it waited: where they are wins, and the overview picked is shown as it is at once. A tab
+ * that opened on another view, as Settings said, is on the overview at once, with no wait.
  */
-export function useOpening(tab: string, known: Known, shown: boolean): boolean {
+export function useOpening(
+  tab: string,
+  known: Known,
+  shown: boolean,
+): 'tab' | 'overview' | undefined {
   const here = openedOn(tab) === OVERVIEW_VIEW;
   const opened = useTabState(openings, tab);
+  const pull = usePull(tab);
   const [now, setNow] = useState(Date.now);
   const since = opened.since ?? (here ? now : 0);
-  const decided = here ? (opened.on ?? openingOf(known, now - since)) : 'overview';
-  // Chosen just now: the timeline takes the view's place.
-  const hands = here && opened.on === undefined && decided === 'timeline' && shown && !opened.chose;
+  const decided = here && !opened.on ? openingOf(known, now - since, pull) : 'overview';
+  const without = withoutIn(pull);
+  // Chosen just now: the other view takes this one's place.
+  const hands = decided === 'without' && shown && !opened.chose;
 
   // The overview leaves the screen while the tab waits only when the reader shows another view, and
   // is back only when they show it.
@@ -114,16 +122,20 @@ export function useOpening(tab: string, known: Known, shown: boolean): boolean {
   useLayoutEffect(() => {
     const current = openings.get(tab);
     if (current.on !== undefined) return;
-    if (decided === 'waiting') {
-      if (current.since === undefined) openings.set(tab, { ...current, since });
+    if (decided === 'waiting' || decided === 'coming') {
+      const coming = decided === 'coming';
+      if (current.since === undefined || current.coming !== coming) {
+        openings.set(tab, { ...current, since: current.since ?? since, coming });
+      }
       return;
     }
-    openings.set(tab, { ...current, since: current.since ?? since, on: decided, handing: hands });
-    // Where the timeline can't be shown, the overview stays, as it is.
-    if (hands && !showInstead(tab, true)) {
+    const on = decided === 'without' ? without : decided;
+    openings.set(tab, { ...current, since: current.since ?? since, on, handing: hands });
+    // Where that view can't be shown, the overview stays, as it is.
+    if (hands && !showInstead(tab, true, WITHOUT_VIEW[without])) {
       openings.update(tab, (was) => ({ ...was, handing: false }));
     }
-  }, [tab, decided, since, hands]);
+  }, [tab, decided, since, hands, without]);
 
   // Gone from the screen, it's handed over.
   useLayoutEffect(() => {
@@ -131,13 +143,15 @@ export function useOpening(tab: string, known: Known, shown: boolean): boolean {
     if (current.handing && !shown) openings.set(tab, { ...current, handing: false });
   }, [tab, shown, opened.handing]);
 
-  // The bound: past it, the tab goes to the timeline, whatever is still to come.
+  // The bound: past it, the tab goes on without, whatever is still to come.
   useEffect(() => {
     if (decided !== 'waiting') return undefined;
     return afterHold(since, () => setNow(Date.now()));
   }, [decided, since]);
 
-  return (decided === 'waiting' && !opened.chose) || ((opened.handing || hands) && shown);
+  if ((opened.handing || hands) && shown) return 'tab';
+  if (opened.chose) return undefined;
+  return decided === 'waiting' ? 'tab' : decided === 'coming' ? 'overview' : undefined;
 }
 
 /** What the view shows, once the tab has opened, for what the overview is. */
@@ -170,7 +184,10 @@ function Body({
           status={`${standing.kind === 'reading' ? 'Fetching' : 'Checking'} ${subject === 'stack' ? 'stack overview' : 'overview'}…`}
           // Not known to come yet, one the reader picked meanwhile goes on as the tab's own wait.
           skeleton={
-            picked && subject === 'pull' && standing.kind === 'reading' ? undefined : (
+            picked &&
+            subject === 'pull' &&
+            standing.kind === 'reading' &&
+            !standing.coming ? undefined : (
               <OverviewSkeleton />
             )
           }
@@ -459,7 +476,10 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // focus from it, as they do on the middle itself, the timeline's as the tab hands it over.
     return (
       <div ref={root} className="h-full outline-none" tabIndex={-1} data-lo-middle>
-        <MiddlePlaceholder tab={tab} />
+        <MiddlePlaceholder
+          tab={tab}
+          skeleton={waiting === 'overview' ? <OverviewSkeleton /> : undefined}
+        />
       </div>
     );
   }

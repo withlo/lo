@@ -1,8 +1,10 @@
 // An overview Lo shows: the document, with who wrote it and for which revision above it, each
 // figure as the check left it, and each code block and walkthrough filled in from the local copy
-// (`Code.tsx`). It's first seen once the code blocks and figures near the screen have drawn, with
-// the local copy if it's coming, within the bound for each (`drawing.ts`); a figure still being
-// read then says so, and fills in keeping what's on screen where it is, as code does (`Held`).
+// (`Code.tsx`). With nothing on its first screen under one of those, which its contents would move,
+// it's seen at once, and they fill in where they are. Else it's first seen once the code blocks and
+// figures near the screen have drawn, with the local copy if it's coming, within the bound for each
+// (`drawing.ts`); a figure still being read then says so, and fills in keeping what's on screen
+// where it is, as code does (`Held`).
 // Every block is keyed by the parsed tree's own objects, which stay the same for as long as the
 // overview's commit is on screen, so nothing is drawn again from scratch under the reader.
 
@@ -352,6 +354,17 @@ export function NewerOffer({ tab, stack = false }: { tab: string; stack?: boolea
   );
 }
 
+/**
+ * Whether something on the first screen of the overview laid out in `box` is under a block whose
+ * contents come by themselves, and may change its height: a code block, a walkthrough or a figure.
+ */
+function movesFirstScreen(box: HTMLElement): boolean {
+  const { bottom } = box.getBoundingClientRect();
+  return [...box.querySelectorAll('.lo-held')].some(
+    (block) => block.getBoundingClientRect().bottom <= bottom,
+  );
+}
+
 export function Shown({
   tab,
   subject = 'pull',
@@ -460,9 +473,10 @@ export function Shown({
     () => (listed ? new Map([[listed, <Layers key="layers" tab={tab} />]]) : undefined),
     [listed, tab],
   );
-  // Seen once the code blocks near the screen have drawn, with the local copy if it's coming, or at
-  // the bound, counted from when the tab opened and never again; until then, the tab's placeholder,
-  // as the overview's skeleton.
+  // Where something on its first screen is under a code block or a figure, it's seen once those near
+  // the screen have drawn, with the local copy if it's coming, or at the bound, counted from when
+  // the tab opened and never again; until then, the tab's placeholder, as the overview's skeleton.
+  const box = useRef<HTMLDivElement>(null);
   const [drawing, setDrawing] = useState(true);
   const [first] = useState(() => firstDraw(() => setDrawing(false)));
   const copy = useRef<(() => void) | undefined>(undefined);
@@ -475,6 +489,8 @@ export function Shown({
     copy.current?.();
   }, [first, coming]);
   useLayoutEffect(() => {
+    // With nothing there under one, there's nothing to wait for: they can come at any height.
+    if (box.current && !movesFirstScreen(box.current)) first.open();
     first.settle();
   }, [first]);
   // Far blocks draw for their height only once the overview is on screen, and blocks diff their
@@ -496,7 +512,6 @@ export function Shown({
   const folds = useFolds(tab, parsed.tree);
   // Drawn once its wait has shown, it takes the skeleton's place in one Swap. A quick load's comes
   // at once, with nothing shown before it.
-  const box = useRef<HTMLDivElement>(null);
   const wasDrawing = useRef(drawing);
   useLayoutEffect(() => {
     const came = wasDrawing.current && !drawing;

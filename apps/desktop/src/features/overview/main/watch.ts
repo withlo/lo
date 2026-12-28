@@ -18,9 +18,9 @@
 // repository before the tab knows where its head is, ahead of the account's polls and other
 // background reads. Each read that follows waits on the one before: the commit's listing, its text,
 // the first figures the text names and its byline. The overview is sent to the window once its text
-// is read; its first figures come next, for the window's first frame, and its byline after them. A byline that fails is read again by itself, after a
-// wait that grows with each failure, and never counts as the ref's failure. Nothing here calls
-// Electron.
+// is read; its first figures come next, for the window's first frame, and its byline after them. A
+// byline that fails is read again by itself, after a wait that grows with each failure, and never
+// counts as the ref's failure. Nothing here calls Electron.
 
 import { ARTIFACT, namedFigures } from '@lo/artifact';
 import {
@@ -436,16 +436,20 @@ export class OverviewTab {
     }
   }
 
-  /** What was kept of the pull request's overview, on screen at once if nothing is yet. */
+  /**
+   * What was kept of the pull request's overview, on screen at once if nothing is yet; or that it
+   * had none, which the window goes by until GitHub says otherwise.
+   */
   #takeSaved(): void {
     const pull = this.#pull;
     if (!pull || this.#shown) return;
-    let kept: OverviewCommit | undefined;
+    let kept: OverviewCommit | null | undefined;
     try {
       kept = this.#options.reads.saved.get(this.#key(pull));
     } catch (error) {
       this.#options.log(`reading what was kept of the overview: ${describe(error)}`);
     }
+    if (kept === null) this.#found = 'none';
     if (kept) {
       this.#shown = kept;
       this.#saved = true;
@@ -528,7 +532,9 @@ export class OverviewTab {
         // The fork is for the tab's head to say.
         await this.#headKnowable();
         if (this.#closed) return false;
-        await this.#readRef(github, acting, pull, false);
+        // In the repository itself, there's nowhere else to look.
+        if (this.#forked) await this.#readRef(github, acting, pull, false);
+        else this.#takeNone('none', pull);
       }
       if (this.#closed) return false;
       this.#failures = 0;
@@ -656,9 +662,7 @@ export class OverviewTab {
   ): Promise<void> {
     const { saved } = this.#options.reads;
     if (found.kind !== 'commit') {
-      this.#found = found.kind === 'none' ? 'none' : 'notCommit';
-      this.#newer = undefined;
-      this.#keepCopy(pull);
+      this.#takeNone(found.kind === 'none' ? 'none' : 'notCommit', pull);
       return;
     }
     this.#found = 'commit';
@@ -677,6 +681,8 @@ export class OverviewTab {
       if (newer.byline === null) await this.#readByline(newer, github, pull);
       return;
     }
+    // There's one: a tab that opens on it waits for it, however long the rest takes.
+    if (!this.#shown) this.#publish();
     const listed = await readOverview(
       github,
       acting,
@@ -699,6 +705,13 @@ export class OverviewTab {
     this.#publish();
     await this.#readFirstFigures(listed, github, acting);
     if (!this.#closed) await this.#readByline(listed, github, pull);
+  }
+
+  /** Takes that there's no overview: nothing where it's read from, or something else (`notCommit`). */
+  #takeNone(found: 'none' | 'notCommit', pull: { repository: RepoRef; number: number }): void {
+    this.#found = found;
+    this.#newer = undefined;
+    this.#keepCopy(pull);
   }
 
   /**
@@ -726,7 +739,7 @@ export class OverviewTab {
   /**
    * None of the places the overview is read from holds one: what's on screen stays, a saved copy,
    * and so does what was kept of it, unless its text is no longer kept, which leaves nothing to
-   * show again.
+   * show again. With nothing to show, that there's none is kept.
    */
   #keepCopy(pull: { repository: RepoRef; number: number }): void {
     const { saved, blobs } = this.#options.reads;
@@ -737,7 +750,7 @@ export class OverviewTab {
       this.#shown = undefined;
       this.#saved = false;
     }
-    saved.forget(this.#key(pull));
+    saved.set(this.#key(pull), null, this.#ended);
   }
 
   /**
