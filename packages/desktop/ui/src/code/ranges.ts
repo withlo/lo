@@ -53,6 +53,7 @@ import {
   type WidgetType,
 } from '@codemirror/view';
 
+import { linesTaken } from './keys.ts';
 import { CollapsedWidget, FileNoteWidget, HeaderWidget, SpacerWidget } from './widgets.ts';
 
 /**
@@ -867,6 +868,58 @@ const litFillers = ViewPlugin.fromClass(
     }
   },
 );
+
+/**
+ * The folds in what's selected in an editor take the ground of picked lines, each whole, as `⌘C` and
+ * a comment take it. What the editor paints for a selection is under them, where it isn't seen.
+ */
+export function selectedFolds(): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      #marked = new Set<HTMLElement>();
+      readonly #view: EditorView;
+
+      constructor(view: EditorView) {
+        this.#view = view;
+      }
+
+      update(update: ViewUpdate): void {
+        if (!update.selectionSet) return;
+        // Once the view has drawn what else changed, before the frame the selection is painted in.
+        update.view.requestMeasure({ key: this, read: () => null, write: () => this.#mark() });
+      }
+
+      docViewUpdate(): void {
+        this.#mark();
+      }
+
+      #mark(): void {
+        const view = this.#view;
+        const { doc, selection } = view.state;
+        const rows = selection.ranges
+          .filter(({ empty }) => !empty)
+          .map((range) => linesTaken(doc, range))
+          .map(({ first, last }) => ({ from: first, to: last }));
+        const marked = new Set<HTMLElement>();
+        if (rows.length > 0) {
+          for (const fold of view.contentDOM.querySelectorAll<HTMLElement>(
+            ':scope > .lo-collapsed',
+          )) {
+            const found = fillerBlock(view, fold);
+            if (found && litFiller(view, found.widget, found.block, { rows, picked: true })) {
+              marked.add(fold);
+            }
+          }
+        }
+        for (const fold of this.#marked) {
+          if (!marked.has(fold)) fold.classList.remove('is-selected');
+        }
+        for (const fold of marked) fold.classList.add('is-selected');
+        this.#marked = marked;
+      }
+    },
+  );
+}
 
 /** Takes the lit rows' ground off a fold or empty space. */
 function unmarkFiller(element: HTMLElement): void {

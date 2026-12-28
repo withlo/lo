@@ -1671,14 +1671,16 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     for (const { own, laid } of longest) {
       console.log(`long frame: ${own.toFixed(1)} ms, boxes laid out ${laid.join(' + ') || 'none'}`);
     }
+    let most = 0;
     for (const { start, laid } of timed) {
       const frame = `the frame at ${start.toFixed(1)} ms, which laid out ${laid.join(' + ')}`;
+      const boxes = laid.reduce((sum, each) => sum + each, 0);
+      most = Math.max(most, boxes);
       expect(laid.length, `how often: ${frame}`).toBeLessThan(11);
-      expect(
-        laid.reduce((sum, boxes) => sum + boxes, 0),
-        `how many boxes: ${frame}`,
-      ).toBeLessThan(500);
+      expect(boxes, `how many boxes: ${frame}`).toBeLessThan(500);
     }
+    // Were it none, Chromium would no longer say it in the trace the way it's read here.
+    expect(most, 'the most boxes a frame laid out').toBeGreaterThan(100);
     // What that can't see is slow code that lays nothing out. It shows here only past what the
     // slowest runner takes over the frame as it is: none takes 100 ms of the page's main thread.
     // The time from one frame to the next also counts the time the machine gave its other

@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+// `yy` in the diff: which lines go on the clipboard, and what's said of those that can't.
+
+import { diffText } from '@lo/diff';
+import { createDiffView, type DiffFile, type DiffView } from '@lo/ui/code';
+import { isKeySource } from '@lo/ui/commands';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
+
+import { notices, withdraw } from '../../../window/commands/notices.tsx';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type * as tabShared from '../../tab/window/shared.ts';
+import type * as tabs from './tabs.ts';
+import type * as whole from './whole.ts';
+
+const now = vi.hoisted(() => ({ view: undefined as DiffView | undefined }));
+
+vi.mock('../../tab/window/shared.ts', async (real) => ({
+  ...(await real<typeof tabShared>()),
+  activeTab: () => ({ kind: 'pull', id: 'v1' }),
+}));
+vi.mock('./tabs.ts', async (real) => ({
+  ...(await real<typeof tabs>()),
+  drawnFor: () => ({ view: now.view, tab: 'v1' }),
+}));
+vi.mock('./whole.ts', async (real) => ({
+  ...(await real<typeof whole>()),
+  wholeDrawn: () => false,
+}));
+
+const { default: feature } = await import('./index.ts');
+
+/** `src/a.ts`: its third line changed, and its last three left out of GitHub's diff. */
+const old = ['a 1', 'a 2', 'a 3', 'a 4', 'a 5', '', '', ''];
+const changed = old.with(2, 'a 3, changed');
+const files: DiffFile[] = [
+  {
+    id: 'a',
+    path: 'src/a.ts',
+    change: 'modified',
+    lines: { old, new: changed },
+    gaps: [
+      { side: 'old', from: 6, to: 8 },
+      { side: 'new', from: 6, to: 8 },
+    ],
+    header: { additions: 1, deletions: 1 },
+  },
+  {
+    id: 'b',
+    path: 'big.json',
+    change: 'modified',
+    skip: 'large',
+    header: { additions: 9000, deletions: 9000 },
+  },
+];
+
+const nothing = (): void => {};
+
+/** No boxes on the page, as jsdom lays out nothing. */
+const noRects = () => Object.assign([], { item: () => null });
+
+beforeAll(() => {
+  Object.defineProperty(document, 'fonts', {
+    value: { addEventListener() {}, removeEventListener() {} },
+  });
+  Object.defineProperty(Range.prototype, 'getClientRects', { value: noRects });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => new DOMRect() });
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+});
+
+afterEach(() => {
+  now.view?.destroy();
+  now.view = undefined;
+  document.body.replaceChildren();
+  for (const { title, body } of notices()) withdraw(title, body);
+});
+
+/**
+ * `yy` on new line `line` of `src/a.ts`, with a count or not, and with `unloaded` files selected too:
+ * what's copied, and what's said.
+ */
+async function yank(line: number, count?: number, unloaded?: number) {
+  const bridge = installBridge({ 'tab.copy': () => undefined });
+  const view = createDiffView(
+    document.body,
+    { files, layout: 'inline', vimKeys: [], nonce: 'n' },
+    {
+      cursor: nothing,
+      mode: nothing,
+      file: nothing,
+      jumped: nothing,
+      load: nothing,
+      menu: nothing,
+    },
+  );
+  now.view = view;
+  view.setDiff('a', diffText(`${old.join('\n')}\n`, `${changed.join('\n')}\n`));
+  view.reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
+  const target = isKeySource(view) ? view.keyState().target : undefined;
+  if (target?.kind !== 'line') throw new Error('The cursor is on no line.');
+  const command = feature.commands?.find((each) => each.id === 'diff.copyLines');
+  void command?.handler?.run({ ...target, unloaded }, count);
+  await vi.waitFor(() => expect(notices()).not.toEqual([]));
+  return {
+    copied: bridge.calls.map(([channel, input]) => [channel, Reflect.get(Object(input), 'text')]),
+    said: notices().map(({ title }) => title),
+  };
+}
+
+test.each([
+  { name: 'the cursor’s line', at: [3], copied: 'a 3, changed', said: 'Copied lines' },
+  { name: 'as many as a count says', at: [4, 2], copied: 'a 4\na 5', said: 'Copied lines' },
+  {
+    name: 'what’s loaded of them, saying how many aren’t',
+    at: [4, 4, 1],
+    copied: 'a 4\na 5',
+    said: 'Copied without 2 lines and 1 file that aren’t loaded',
+  },
+] as const)('`yy` copies $name', async ({ at: [line, count, unloaded], copied, said }) => {
+  expect(await yank(line, count, unloaded)).toEqual({
+    copied: [['tab.copy', copied]],
+    said: [said],
+  });
+});
+
+test('`yy` on lines of which none is loaded copies nothing, and says why', async () => {
+  expect(await yank(6)).toEqual({ copied: [], said: ['These lines aren’t loaded'] });
+});

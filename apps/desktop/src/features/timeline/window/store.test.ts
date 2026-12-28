@@ -174,9 +174,9 @@ test('a timeline read behind another view is there as the reader comes to it, as
   expect(unseen.get(id).size).toBe(0);
   // Main hears that the reader waits on it now, and nothing else twice.
   expect(bridge.calls).toEqual([
-    ['timeline.show', { id, waited: false }],
+    ['timeline.show', { id, waited: false, shown: false }],
     ['revisions.list', { id }],
-    ['timeline.show', { id, waited: true }],
+    ['timeline.show', { id, waited: true, shown: true }],
   ]);
   takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
   expect(unseen.get(id).size).toBe(1);
@@ -219,7 +219,7 @@ test('one that failed before the reader came loads as they come, and says why ag
   showTimeline(tab());
   // Nothing of the failure is drawn as main is asked, which reads it again.
   expect(shownTimelines.get(id)).toBeUndefined();
-  expect(bridge.calls.at(-1)).toEqual(['timeline.show', { id, waited: true }]);
+  expect(bridge.calls.at(-1)).toEqual(['timeline.show', { id, waited: true, shown: true }]);
   const loading: TimelineView = { ...failed, status: 'loading' };
   takeTimeline(loading);
   expect(shownTimelines.get(id)).toBe(loading);
@@ -241,6 +241,22 @@ test('one read while its tab finds out what to open on is made ready at once', (
   readTimeline(tab(), true);
   takeTimeline(read('Plain words.'));
   expect(posts.asked).toEqual([['Plain words.']]);
+  // Main has nothing more to read as it's shown.
+  bridge.calls.length = 0;
+  showTimeline(tab());
+  expect(bridge.calls).toEqual([]);
+});
+
+test('main hears that a timeline is on screen while nothing of it is in, and until then that it may be', () => {
+  tabs.choosing = true;
+  readTimeline(tab(), true);
+  takeTimeline({ ...read(''), status: 'loading', timeline: null });
+  showTimeline(tab());
+  expect(bridge.calls).toEqual([
+    ['timeline.show', { id, waited: true, shown: false }],
+    ['revisions.list', { id }],
+    ['timeline.show', { id, waited: true, shown: true }],
+  ]);
 });
 
 test('where the reader is gets taken before what goes beside the description comes, which makes it taller', () => {

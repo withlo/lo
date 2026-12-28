@@ -4,6 +4,7 @@
 import { IpcError } from '../../../ipc/contract.ts';
 import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { github } from '../../accounts/service.ts';
+import { bodies } from '../../comments/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { TimelineTab } from './follow.ts';
@@ -27,9 +28,9 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
 }
 
 export default defineFeature(contract, {
-  uses: [tabs, github],
+  uses: [tabs, github, bodies],
   handlers: {
-    show({ id, waited }, context) {
+    show({ id, waited, shown }, context) {
       const info = context.use(tabs).pull(id);
       if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
       let tab = followed.get(id);
@@ -38,6 +39,7 @@ export default defineFeature(contract, {
           id,
           github: context.use(github),
           onScreen: () => context.use(tabs).list().active,
+          describe: () => context.use(bodies).ahead(id),
           publish: {
             timeline: (view) => context.publish('timeline', view),
             sidebar: (view) => context.publish('sidebar', view),
@@ -48,7 +50,9 @@ export default defineFeature(contract, {
         followed.set(id, tab);
         tab.update(info);
       }
-      return tab.show(waited);
+      const answer = tab.show(waited);
+      if (shown) tab.shown();
+      return answer;
     },
     retry({ id }) {
       return followed.get(id)?.retry();

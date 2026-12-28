@@ -1091,6 +1091,10 @@ by its address: the empty disc, then the Swap, once.
   smaller and dimmer than code. Only a run of space three lines tall or less is hatched, so a line
   missing on one side still reads as missing, and a run is hatched or flat throughout. A side with
   none of a file's lines, as an added or deleted file's, is flat: a missing file isn't a gap.
+- **Only code is painted as selected.** What's between its lines, as a header or a thread, keeps its
+  own ground while the lines around it are selected. So that ground is opaque, filler too:
+  `--filler` is `lo-diff-filler` over `lo-code-bg`. A fold is code: its row takes the ground of
+  picked lines, whole, as soon as the selection reaches into it.
 - **A fold opens from its ends.** Its row says how many lines it holds. A click shows 20 of them at
   the end it's nearer, and the code at that end stays where it is on screen. Under the pointer, or
   with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked

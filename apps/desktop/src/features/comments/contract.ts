@@ -67,6 +67,9 @@ export interface KeptBodies {
   posts: RenderedPost[];
 }
 
+/** How long posts are waited for before they're drawn as they are, in milliseconds. */
+export const READY_WITHIN = 100;
+
 /**
  * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
  * characters as code points, and more than `@lo/markdown` reads of it.

@@ -250,10 +250,11 @@ export const contract = defineContract('timeline', {
      * to, and keeps them current from then on, as the account's poller reads them again; and answers
      * with what main has now, which `timeline` and `sidebar` then keep up to date. The first read
      * goes ahead of polls once the reader waits on it (`waited`), as while it's on screen, and
-     * behind what's on screen before. Fails as `missing` for no such view.
+     * behind what's on screen before. Once it is on screen (`shown`), its description's HTML is read
+     * beside it. Fails as `missing` for no such view.
      */
     show: {
-      input: z.strictObject({ id: tabId, waited: z.boolean() }),
+      input: z.strictObject({ id: tabId, waited: z.boolean(), shown: z.boolean() }),
       reply: reply<{ timeline: TimelineView; sidebar: SidebarView }>(),
     },
     /**
