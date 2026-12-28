@@ -1358,7 +1358,7 @@ function pendingReviewThreads(count: number, pending: number): ReviewThreadList 
   return { nodes: unchecked<ReviewThread[]>(nodes), missing: 0 };
 }
 
-/** An empty timeline. */
+/** An empty timeline, as new as the check says PR #1's is. */
 const EMPTY_TIMELINE: PullRequestTimeline = {
   description: {
     author: undefined,
@@ -1369,7 +1369,7 @@ const EMPTY_TIMELINE: PullRequestTimeline = {
   items: [],
   leftOut: 0,
   count: 0,
-  shownUpdatedAt: '1970-01-01T00:00:00Z',
+  shownUpdatedAt: '2026-11-06T08:15:21Z',
   readInFullAt: '1970-01-01T00:00:00Z',
 };
 
