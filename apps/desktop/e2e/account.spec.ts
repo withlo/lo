@@ -291,16 +291,18 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
     await expect(button(page)).toHaveAccessibleName('as elle-kzn', { timeout: 20_000 });
     await expect(page.getByText('1 draft stays with rozed-bot')).toBeVisible();
     expect(await place(page)).toBe(before);
-    expect(await invoke(page, 'comments.current', { id: await tabId(page) })).toMatchObject({
-      drafts: { login: 'elle-kzn', drafts: [] },
+    expect(await invoke(page, 'comments.currentDrafts', { id: await tabId(page) })).toMatchObject({
+      login: 'elle-kzn',
+      drafts: [],
     });
   });
 
   await test.step('“Switch back” brings it back', async () => {
     await page.getByRole('button', { name: 'Switch back' }).click();
     await expect(button(page)).toHaveAccessibleName('as rozed-bot', { timeout: 20_000 });
-    expect(await invoke(page, 'comments.current', { id: await tabId(page) })).toMatchObject({
-      drafts: { login: 'rozed-bot', drafts: [{ text: 'Start lower.' }] },
+    expect(await invoke(page, 'comments.currentDrafts', { id: await tabId(page) })).toMatchObject({
+      login: 'rozed-bot',
+      drafts: [{ text: 'Start lower.' }],
     });
   });
 });

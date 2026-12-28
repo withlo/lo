@@ -124,10 +124,10 @@ export default defineFeature(contract, {
     kept: async ({ id, posts, description }, { use }) =>
       forWindow(await use(bodies).kept(id, { posts, description: description ?? undefined })),
     sizes: () => started(keeping).sizes(),
-    current: ({ id }) => ({
-      ...(reads?.current(id) ?? { threads: undefined, turn: undefined, review: undefined }),
-      drafts: writer?.draftsOf(id),
-    }),
+    current: ({ id }) =>
+      reads?.current(id) ?? { threads: undefined, turn: undefined, review: undefined },
+    currentReview: ({ id }) => reads?.current(id).review,
+    currentDrafts: ({ id }) => writer?.draftsOf(id),
     async reread({ id }) {
       await reads?.reread(id);
     },

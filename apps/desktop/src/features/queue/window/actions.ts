@@ -3,7 +3,7 @@
 // a pull request or the queue on GitHub. A row's right-click menu, its buttons, the status bar's
 // hints and the palette do the same for the row right-clicked or the one the keyboard is on.
 
-import { reveal } from '@lo/ui';
+import { bringBack, reveal } from '@lo/ui';
 import type { NoTarget, RowTarget, Target } from '@lo/ui/commands';
 
 import { mergesInto } from '../../merge/window/shared.ts';
@@ -84,10 +84,27 @@ export function setTable(tab: string, element: () => HTMLElement | null): () => 
   };
 }
 
-/** What a key in a merge queue's tab acts on: the row the keyboard is on, if there's one. */
+/** The row of merge queue tab `tab` the keyboard is on, if there's one, as a command takes it. */
 export function rowTarget(tab: string): Target {
   const row = focusedRow(rowsIn(tab), focusedRows.get(tab));
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
+}
+
+/** Row `key` of merge queue tab `tab`, as its table draws it. */
+function rowElement(tab: string, key: string): HTMLElement | undefined {
+  const element = table?.tab === tab ? table.element() : null;
+  return element?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined;
+}
+
+/**
+ * What a key in merge queue tab `tab` acts on: the row the keyboard is on, saying what brings that
+ * back where it's scrolled out of sight.
+ */
+export function keyTarget(tab: string): Target {
+  const target = rowTarget(tab);
+  const row = target.kind === 'row' ? rowElement(tab, target.row) : undefined;
+  const line = row && bringBack(row);
+  return target.kind === 'row' && line ? { ...target, away: { line } } : target;
 }
 
 /** Puts the keyboard on row `key` of merge queue tab `tab`, where it is on screen: a click on it. */
@@ -100,11 +117,8 @@ export function pickRow(tab: string, key: string): void {
 /** Puts the keyboard on row `key` of merge queue tab `tab`, and brings it on screen. */
 export function focusRow(tab: string, key: string): void {
   pickRow(tab, key);
-  requestAnimationFrame(() => {
-    const element = table?.tab === tab ? table.element() : null;
-    const row = element?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-    if (row) reveal(row);
-  });
+  const row = rowElement(tab, key);
+  if (row) reveal(row);
 }
 
 /** `j` and `k`: the next or previous row, staying put at the ends. */

@@ -1,7 +1,7 @@
 // What the Recent list's keys, menu and buttons do: move through it, open a row, here or on GitHub,
 // open the link on the clipboard, and go to the filter.
 
-import type { CopySaid } from '@lo/ui';
+import { bringBack, reveal, type CopySaid } from '@lo/ui';
 import { NO_TARGET, type LinkTarget, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { goingTo } from '@lo/ui/markdown';
 
@@ -10,7 +10,7 @@ import { client } from '../../../window/ipc.ts';
 import { isGithubPage, contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
-import { rowKey, rowLink } from './pulls.ts';
+import { headingOf, rowKey, rowLink } from './pulls.ts';
 import { chosenRow, filterRecent, recentStore, stepRow } from './rows.ts';
 import { isNotPull, notPullLine, refusalReason } from './words.ts';
 
@@ -52,10 +52,19 @@ export function shownRows(): RecentPull[] {
   return filterRecent(rows ?? [], query);
 }
 
-/** Moves the list's choice `step` rows, stopping at the ends. */
+/** Row `key`, as the list on screen draws it. */
+function rowElement(key: string): HTMLElement | undefined {
+  const list = document.querySelector('[data-lo-scope="recent"]');
+  return list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined;
+}
+
+/** Moves the list's choice `step` rows, stopping at the ends, and brings it on screen. */
 export function stepChosen(step: 1 | -1): void {
   const next = stepRow(shownRows(), recentStore.getState().chosen, step);
-  if (next) recentStore.setState({ chosen: rowKey(next) });
+  if (!next) return;
+  recentStore.setState({ chosen: rowKey(next) });
+  const row = rowElement(rowKey(next));
+  if (row) reveal(row);
 }
 
 /**
@@ -89,10 +98,17 @@ function rowAt(target: RowTarget | NoTarget): RecentPull | undefined {
     : chosenRow(shown, recentStore.getState().chosen);
 }
 
-/** What a key in the list acts on: the row chosen, or nothing while it shows none. */
+/**
+ * What a key in the list acts on: the row chosen, saying what brings that back where it's scrolled
+ * out of sight, or nothing while it shows none.
+ */
 export function chosenTarget(): RowTarget | NoTarget {
-  const row = rowAt(NO_TARGET);
-  return row ? { kind: 'row', row: rowKey(row) } : NO_TARGET;
+  const chosen = rowAt(NO_TARGET);
+  if (!chosen) return NO_TARGET;
+  const key = rowKey(chosen);
+  const row = rowElement(key);
+  const line = row && bringBack(row);
+  return { kind: 'row', row: key, ...(line && { away: { line } }) };
 }
 
 /** Whether a row's right-click menu lists what Recent does with one: on its own rows only. */
@@ -125,7 +141,9 @@ export async function openRow(target: RowTarget | NoTarget): Promise<void> {
   const title = `Couldn’t open #${opening.number}`;
   try {
     const chose = opening.login === null ? {} : { chose: { login: opening.login } };
-    said(title, await main().open({ text: rowLink(opening), ...chose }));
+    const heading = headingOf(opening);
+    const shows = heading === undefined ? {} : { heading };
+    said(title, await main().open({ text: rowLink(opening), ...chose, ...shows }));
   } catch (error) {
     console.error("Lo couldn't open the pull request:", error);
     notify(title, '', { details: details(error), tone: 'danger' });

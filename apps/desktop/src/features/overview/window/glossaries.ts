@@ -6,7 +6,7 @@
 // overview to its row here, expanded and landed on, leaving a place in this tab's history that's
 // the pull request's tab, so `⌃o` goes back.
 
-import { reveal } from '@lo/ui';
+import { bringBack, reveal } from '@lo/ui';
 import type { TermTarget } from '@lo/ui/commands';
 
 import { registry } from '../../../window/commands/registry.ts';
@@ -282,15 +282,12 @@ export function putCursor(tab: string, key: string): void {
 
 /**
  * Puts the keyboard on the row of the term `key` in glossary tab `tab`, as {@link putCursor} does,
- * and brings it into view: at the top, landed on, for a jump; else as little as it takes.
+ * and brings it into view.
  */
-function moveCursor(tab: string, key: string, jump = false): void {
+function moveCursor(tab: string, key: string): void {
   putCursor(tab, key);
-  requestAnimationFrame(() => {
-    const row = rowElement(tab, key);
-    if (!row) return;
-    reveal(row, jump ? { block: 'start' } : {});
-  });
+  const row = rowElement(tab, key);
+  if (row) reveal(row);
 }
 
 /** Why the glossary's keys can't move, or `true`. */
@@ -327,13 +324,17 @@ export function pageRows(): number {
   return Math.max(1, Math.floor(pane.clientHeight / row.offsetHeight) - 1);
 }
 
-/** What a key in a glossary's tab acts on: the row the keyboard is on, if there's one. */
+/**
+ * What a key in a glossary's tab acts on: the row the keyboard is on, if there's one, saying what
+ * brings that back where it's scrolled out of sight.
+ */
 export function cursorTarget(tab: string): TermTarget | { kind: 'none' } {
   const shown = glossaryOnScreen();
   const key = shown?.id === tab ? cursorNow(shown) : undefined;
-  return key === undefined
-    ? { kind: 'none' }
-    : { kind: 'term', term: key, row: true, onTerm: true };
+  if (key === undefined) return { kind: 'none' };
+  const row = rowElement(tab, key);
+  const line = row ? bringBack(row) : undefined;
+  return { kind: 'term', term: key, row: true, onTerm: true, ...(line && { away: { line } }) };
 }
 
 /** `/` and `⌘F`: to the field, with what it holds selected. */
@@ -555,5 +556,9 @@ export function landWhenDrawn(tab: string): void {
   const key = landing.get(tab);
   if (key === undefined || drawn?.tab !== tab || !rowElement(tab, key)) return;
   landing.delete(tab);
-  moveCursor(tab, key, true);
+  putCursor(tab, key);
+  requestAnimationFrame(() => {
+    const row = rowElement(tab, key);
+    if (row) reveal(row, { block: 'start' });
+  });
 }

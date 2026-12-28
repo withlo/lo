@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { Overview, Walkthrough as WalkthroughNode } from '@lo/artifact';
 
 import { Button } from '../Button.tsx';
+import { unsearched } from '../find.ts';
 import { MarkdownBlocks } from '../markdown/index.ts';
 import { useControl } from '../useControl.ts';
 import { PathName } from './CodeBlock.tsx';
@@ -88,6 +89,7 @@ export function Walkthrough({
               key={index}
               className={index < current ? 'lo-walk__step is-done' : 'lo-walk__step'}
               aria-current={index === current ? 'step' : undefined}
+              {...(index === current ? {} : unsearched('step'))}
               onClick={(event) => {
                 // A link in the step follows itself.
                 if (event.target instanceof Element && event.target.closest('a, button')) return;

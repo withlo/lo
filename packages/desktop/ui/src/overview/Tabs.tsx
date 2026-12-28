@@ -1,15 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { Overview, Tabs as TabsBlock } from '@lo/artifact';
 
 import { MarkdownBlocks, useRendering } from '../markdown/index.ts';
+import { OPEN_EVENT } from '../reveal.ts';
 import { setStepper } from './moving.ts';
 
 /**
  * Parallel views of one thing, one shown at a time. The tab shown takes focus by `Tab`; `←` and
  * `→` switch to the one before and after, `Home` and `End` to the first and last. The block keys
  * switch them with `stepIn`, round the end as `→` goes, focus staying where it is unless it's on a
- * tab.
+ * tab. A search that finds something in a tab that isn't shown shows it (`askToOpen`).
  */
 export function Tabs({ node }: { node: TabsBlock }) {
   const { anchors } = useRendering<Overview>();
@@ -26,6 +28,17 @@ export function Tabs({ node }: { node: TabsBlock }) {
     buttons.current[index]?.focus();
   };
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element) return undefined;
+    const open = (event: Event) => {
+      const panels = [...element.querySelectorAll(':scope > [role="tabpanel"]')];
+      const index = panels.findIndex((panel) => panel === event.target);
+      if (index !== -1) flushSync(() => setShown(index));
+    };
+    element.addEventListener(OPEN_EVENT, open);
+    return () => element.removeEventListener(OPEN_EVENT, open);
+  }, []);
   const latest = useRef({ shown, count });
   latest.current = { shown, count };
   useLayoutEffect(() => {

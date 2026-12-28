@@ -14,6 +14,16 @@ import { login } from '../accounts/contract.ts';
 export const pullState = z.enum(['open', 'draft', 'merged', 'closed']);
 export type PullState = z.output<typeof pullState>;
 
+/** The longest title Lo opens a tab with, in characters: past the 256 GitHub allows. */
+export const TITLE_LIMIT = 1024;
+
+/**
+ * What a list said of a pull request as the reader opened it: its title and state, for its tab to
+ * show until GitHub says them. They may be old, so nothing is decided by them.
+ */
+export const heading = z.strictObject({ title: z.string().max(TITLE_LIMIT), state: pullState });
+export type Heading = z.output<typeof heading>;
+
 /** A tab's id, which main gives it as it opens. */
 export const tabId = z.string().min(1).max(64);
 
@@ -102,11 +112,12 @@ function isRepository({ owner, repo }: { owner: string; repo: string }) {
  * - `pull`, a pull request, or a whole stack, named by the pull request it opened on. It holds a
  *   view of each layer the reader has shown: `layer` is the one on screen when it isn't the tab's
  *   own, and `layers` every layer it has a view of, when that's more than its own. Its title and
- *   state are the layer on screen's, once GitHub has given them, and `stack` the stack that layer
- *   is in, once that's known. The title and state are kept, so a tab that hasn't been shown since
- *   Lo started still says what it holds. `run` is a run of the stack's layers on screen as one
- *   diff, in a view of its own, in place of the layer on screen, which leaving it shows again; it
- *   isn't kept after Lo quits.
+ *   state are the layer on screen's, as the list it was opened from said ({@link heading}) until
+ *   GitHub gives them, and `stack` the stack that layer is in, once that's known. The title and
+ *   state are kept, so a tab that hasn't been shown since Lo started still says what it holds: they
+ *   may be old, and only its view's header says how the pull request stands. `run` is a run of the
+ *   stack's layers on screen as one diff, in a view of its own, in place of the layer on screen,
+ *   which leaving it shows again; it isn't kept after Lo quits.
  * - `recent`, the pull requests opened recently. It stands in for an empty strip: it's there only
  *   while no other tab is, and it can't be closed.
  * - `settings`, Lo's settings, open in one tab at most.
