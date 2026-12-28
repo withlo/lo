@@ -557,9 +557,10 @@
 }
 .lo-ln.is-active { color: var(--lo-code-gutter-active); }
 /* Wrapped lines continue four columns past the line's own indent, and at most
-   two fifths of the way across. --ind is the count of leading spaces; in
-   CodeMirror, the code views' editors set it on every line they draw
-   (`hang.ts`, with .lo-hang, under "Editor"). */
+   two fifths of the way across the line, which has no gutter in it: about the
+   third of the view that the editors measure with theirs (under "Editor").
+   --ind is the count of leading spaces; in CodeMirror, the code views' editors
+   set it on every line they draw (`hang.ts`, with .lo-hang). */
 .lo-sbs .lo-line,
 .lo-uni .lo-line {
   padding: 0 16px 0 6px;

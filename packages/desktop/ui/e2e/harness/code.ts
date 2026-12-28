@@ -722,6 +722,7 @@ const harness = {
    * words start on, and whether all of it is within the view.
    */
   rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
+    whole?.destroy();
     changed = lines;
     drawFile();
     const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
