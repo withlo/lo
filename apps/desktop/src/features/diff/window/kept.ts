@@ -1,12 +1,14 @@
 // Where the reader is in a tab's diff, kept as they rest anywhere in it and as it goes from the
 // screen: the tab comes back there, after a restart too. In the window a place names files by the
 // tab's ids for them, which are made anew each time Lo starts, so what's kept names them by their
-// keys, the tree's. Of a line it keeps the number: a restart draws the revision that was on screen.
+// keys, the tree's. Of a line it keeps the number, and hashes of it and of the lines around it, to
+// find it by in a newer push's diff (`carried.ts`), and none of the code.
 
 import type { Spot } from '@lo/ui/code';
 import { z } from 'zod';
 
 import { tabState } from '../../tab/window/shared.ts';
+import { nearbyLines } from './carried.ts';
 import { type Place, spotOf } from './drawing.ts';
 import { loaderOf } from './tabs.ts';
 
@@ -37,6 +39,8 @@ const keptPlace = z.object({
   top: keptSpot,
   /** How far above the top of the screen `top` started, in pixels. */
   offset: z.number(),
+  /** What's around the cursor's line, and around `top`'s. */
+  near: z.object({ cursor: nearbyLines.optional(), top: nearbyLines.optional() }).optional(),
 });
 type KeptPlace = z.output<typeof keptPlace>;
 
@@ -58,7 +62,7 @@ function readSpot(tab: string, { file: key, side, line }: z.output<typeof keptSp
 
 /** What's kept of `at` in tab `tab`. */
 export function writePlace(at: DiffPlace, tab: string): KeptPlace | undefined {
-  const { cursor, viewport, cursorAt } = at.place;
+  const { cursor, viewport, cursorAt, near } = at.place;
   const top = writeSpot(tab, viewport.at);
   const spot = spotOf(cursor);
   const on = spot ? writeSpot(tab, spot) : top;
@@ -69,6 +73,7 @@ export function writePlace(at: DiffPlace, tab: string): KeptPlace | undefined {
     cursorAt: cursorAt?.offset,
     top,
     offset: viewport.offset,
+    near: near && { cursor: spot ? near.cursor?.lines : near.top, top: near.top },
   };
 }
 
@@ -81,6 +86,10 @@ function readPlace(kept: KeptPlace, tab: string): DiffPlace {
       cursor,
       viewport: { at: readSpot(tab, kept.top), offset: kept.offset },
       cursorAt: kept.cursorAt === undefined ? undefined : { at: cursor, offset: kept.cursorAt },
+      near: kept.near && {
+        cursor: { spot: cursor, lines: kept.near.cursor },
+        top: kept.near.top,
+      },
     },
   };
 }

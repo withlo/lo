@@ -1,7 +1,7 @@
 // The poller's schedule on a fake clock: what each poll asks, and what it fetches again, replaying
 // `poll_playground` and edited copies of its answers.
 
-import type { Interaction } from '@lo/testing';
+import type { Interaction, Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
@@ -94,10 +94,10 @@ test('the first poll fetches everything and later ones only ask', async () => {
   expect(open?.fetchedAt).toBe(wall(120));
 });
 
-test('details are fetched again only when something changed', async () => {
+test('details are fetched again only when what they say changed', async () => {
   const r = recorded();
   const changedRest = updated(askedSince(at(r, 0), lastModified(at(r, 0))), (body) => {
-    body['title'] = 'retitled again';
+    body['title'] = 'retitled';
   });
   const movedTimeline = withBody(at(r, 1), (body) => {
     object(body, 'data', 'repository', 'pullRequest', 'timelineItems')['updatedAt'] =
@@ -117,7 +117,6 @@ test('details are fetched again only when something changed', async () => {
     // The details, as they change.
     at(r, 2),
     detailsTitled(r, 'retitled'),
-    detailsTitled(r, 'retitled again'),
     ...repoAnswers(r),
   ];
   const t = await Polling.start('change_detection', interactions);
@@ -135,11 +134,10 @@ test('details are fetched again only when something changed', async () => {
       // Nothing changed.
       [20, 'GET /pulls/1 (since)'],
       [20, 'PullRequestCheck'],
-      // The check changed.
+      // The check changed, and nothing the details say.
       [40, 'GET /pulls/1 (since)'],
       [40, 'PullRequestCheck'],
-      [40, 'PullRequest'],
-      // The REST answer changed.
+      // The title did.
       [60, 'GET /pulls/1 (since)'],
       [60, 'PullRequestCheck'],
       [60, 'PullRequest'],
@@ -154,20 +152,111 @@ test('details are fetched again only when something changed', async () => {
     'rulesets of rozed-dev/playground',
     'open PRs of rozed-dev/playground: 1',
     'check #1',
+    'summary #1: retitled',
     'details #1: retitled',
-    'summary #1: retitled again',
-    'details #1: retitled again',
   ]);
   // The next poll asks about changes since the retitle.
   const last = t.http.seen.at(-2);
   expect(last?.headers.get('if-modified-since')).toBe(NOON[1]);
 });
 
+/** What someone else does to #1, and whether its details are out of date with it. */
+const CHANGES: readonly { what: string; now: Partial<PullThere>; read: boolean }[] = [
+  { what: 'a new title', now: { title: 'Another' }, read: true },
+  { what: 'another base', now: { base: 'release' }, read: true },
+  { what: 'being made a draft', now: { draft: true }, read: true },
+  { what: 'a merge', now: { merged: true }, read: true },
+  { what: 'its files, worked out after a push', now: { files: 2 }, read: true },
+  { what: 'a comment', now: { comments: 9 }, read: false },
+  { what: 'a check that ended', now: { checks: 'FAILURE' }, read: false },
+];
+
+test.for(CHANGES)('the details are read again once with $what: $read', async ({ now, read }) => {
+  const pull: PullThere = { head: 'one', title: 'Title' };
+  const t = await Polling.start('details_due', recorded(), { there: living(recorded(), pull) });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  t.events();
+  Object.assign(pull, now);
+  // Polled at 20 s and 40.
+  await t.runUntil(45);
+  const details = t.requests().filter(([, what]) => what === 'PullRequest');
+  expect(details).toEqual(read ? [[20, 'PullRequest']] : []);
+  expect(t.events()).toContain(now.title === undefined ? 'check #1' : `summary #1: ${now.title}`);
+});
+
+test('the details are read with a push, and once more for marks GitHub goes over after it', async () => {
+  const pull: PullThere = { head: 'one', title: 'Title', mark: 'VIEWED' };
+  const t = await Polling.start('marks_settle', recorded(), { there: living(recorded(), pull) });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  const mark = () => {
+    const details = t.poller.pullRequest(pr(1))?.details;
+    return [details?.headRefOid, details?.files?.nodes?.[0]?.viewerViewedState];
+  };
+  pull.head = 'two';
+  await t.runUntil(25);
+  // The file it changed still has the mark from before it.
+  expect(mark()).toEqual(['two', 'VIEWED']);
+  pull.mark = 'DISMISSED';
+  await t.runUntil(125);
+  expect(mark()).toEqual(['two', 'DISMISSED']);
+  const asked = t.requests().filter(([, what]) => what === 'PullRequest');
+  expect(asked.map(([secs]) => secs)).toEqual([20, 40]);
+});
+
+test('the details are read again as Lo comes back in front after a minute, for marks made on github.com', async () => {
+  const t = await Polling.start('back_in_front', recorded());
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  const details = () => t.requests().filter(([, what]) => what === 'PullRequest');
+  // Too short a time to have marked anything there.
+  t.poller.setPresence('shown');
+  await t.runUntil(64);
+  t.poller.setPresence('front');
+  await t.runUntil(90);
+  expect(details()).toEqual([]);
+  t.poller.setPresence('shown');
+  await t.runUntil(155);
+  t.requests();
+  t.poller.setPresence('front');
+  await t.run();
+  // At once, though its last poll was 15 s ago.
+  expect(t.requests()).toEqual(
+    log([155, 'GET /pulls/1 (since)'], [155, 'PullRequestCheck'], [155, 'PullRequest']),
+  );
+  // In a tab behind meanwhile, it has them read once it's shown.
+  void t.poller.setOpen(undefined);
+  t.poller.setPresence('shown');
+  await t.runUntil(230);
+  t.poller.setPresence('front');
+  await t.runUntil(235);
+  expect(details()).toEqual([]);
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  expect(details()).toEqual([[235, 'PullRequest']]);
+});
+
+/** Where #2 is once it's pushed to. */
+const PUSHED = '0123456789abcdef0123456789abcdef01234567';
+
+/** #1's check or details, `interaction`, as #2's would be, with `edits`. */
+function ofSecond(interaction: Interaction, edits: Record<string, Json>): Interaction {
+  const edited = withBody(interaction, (body) => {
+    Object.assign(object(body, 'data', 'repository', 'pullRequest'), edits);
+  });
+  return forPull(edited, 2);
+}
+
 test('a watched pr that changed is fetched in full when opened again', async () => {
   const r = recorded();
   const pushed = updated(askedSince(at(r, 3), lastModified(at(r, 3))), (body) => {
-    object(body, 'head')['sha'] = '0123456789abcdef0123456789abcdef01234567';
+    object(body, 'head')['sha'] = PUSHED;
   });
+  const named = { title: 'feat: stack layer B', headRefName: 'stack-b' };
   const interactions = [
     at(r, 0),
     at(r, 1),
@@ -177,10 +266,11 @@ test('a watched pr that changed is fetched in full when opened again', async () 
     at(r, 3),
     pushed,
     askedSince(at(r, 8), NOON[1]),
-    // PR #2's check never changes; its details do.
-    forPull(at(r, 1), 2),
-    forPull(detailsTitled(r, 'layer B'), 2),
-    forPull(detailsTitled(r, 'layer B, pushed'), 2),
+    // PR #2's check and details, before the push and after.
+    ofSecond(at(r, 1), {}),
+    ofSecond(at(r, 1), { headRefOid: PUSHED }),
+    ofSecond(at(r, 2), named),
+    ofSecond(at(r, 2), { ...named, headRefOid: PUSHED }),
     ...repoAnswers(r),
   ];
   const t = await Polling.start('watched_then_opened', interactions);
@@ -193,7 +283,7 @@ test('a watched pr that changed is fetched in full when opened again', async () 
   t.events();
   t.requests();
   // At 120 s, #2 is watched: only its conditional GET, which shows the push.
-  expect(t.poller.summary(pr(2))?.head.sha).toBe('0123456789abcdef0123456789abcdef01234567');
+  expect(t.poller.summary(pr(2))?.head.sha).toBe(PUSHED);
 
   await t.runUntil(130);
   t.requests();
@@ -203,12 +293,11 @@ test('a watched pr that changed is fetched in full when opened again', async () 
     log(
       [130, 'GET /pulls/2 (since)'],
       [130, 'PullRequestCheck'],
-      // The check is the same, but the push means the details are stale.
+      // The push means the details are stale.
       [130, 'PullRequest'],
     ),
   );
-  // The check is the same, so no check event.
-  expect(t.events()).toEqual(['details #2: layer B, pushed']);
+  expect(t.events()).toEqual(['check #2', 'details #2: feat: stack layer B']);
 });
 
 /**
@@ -607,6 +696,24 @@ test('a failed poll is reported and tried again at its interval', async () => {
   const failed = t.events().filter((event) => event.startsWith('failed'));
   expect(failed).toHaveLength(2);
   expect(t.status()).toEqual(QUIET);
+});
+
+test('the first poll that goes well after one that failed says so, once', async () => {
+  const r = recorded();
+  const refused = answer(at(r, 0), 403, [], '{"message":"Resource not accessible"}');
+  let blocked = false;
+  const t = await Polling.start('recovered', r, {
+    there: (what) => (blocked && what.startsWith('GET /pulls/1') ? refused : undefined),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.events();
+  blocked = true;
+  await t.runUntil(45);
+  // Nothing changed meanwhile, so nothing else says that it can be read again.
+  blocked = false;
+  await t.runUntil(90);
+  expect(t.events().map((event) => event.split(' ')[0])).toEqual(['failed', 'failed', 'recovered']);
 });
 
 test('a poll that fails after its pr is unwatched isnt reported', async () => {

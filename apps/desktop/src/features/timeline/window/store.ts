@@ -9,16 +9,11 @@
 
 import { z } from 'zod';
 
-import {
-  type PostRef,
-  type PullWrite,
-  readyPosts,
-  type ReviewThreads,
-} from '../../comments/window/shared.ts';
+import { type PostRef, readyPosts, type ReviewThreads } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
-import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
+import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
 import {
   type Changes,
@@ -31,7 +26,7 @@ import {
 } from './news.ts';
 import type { ReadingPlace } from './place.ts';
 import type { Front } from './reviews.ts';
-import { keysIn, type Row, type RowsContext, rowsOf } from './rows.ts';
+import { keysIn, type Row, rowFor, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -65,6 +60,11 @@ export const focusedRows = tabState<string | undefined, string>(() => undefined,
   write: (key) => key,
   read: (key) => key,
 });
+/**
+ * Whether a key moved the keyboard to that row since focus came to the list: only then is it ringed,
+ * and not where the timeline opens.
+ */
+export const ringedRows = tabState<boolean>(() => false);
 /** Where the reader last was in each view's timeline, to open it there again. */
 export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
   part: 'timeline',
@@ -78,6 +78,15 @@ export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 /** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
 export const fronts = tabState<Front>(() => new Map());
+
+/** The reviews view `id`'s timeline has, as main last sent it, by their IDs, once it's all read. */
+export function reviewsListed(id: string): ReadonlySet<string> | undefined {
+  const view = timelines.get(id);
+  if (view?.status !== 'ready' || !view.timeline) return undefined;
+  return new Set(
+    view.timeline.items.flatMap(({ item }) => (item.kind === 'review' ? [item.review.id] : [])),
+  );
+}
 
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
@@ -198,7 +207,7 @@ export function takeTimeline(view: TimelineView): void {
   else if (!pull || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
   else if (!readying.has(id)) {
     readying.add(id);
-    void readyPosts(id, pull, firstPosts(view.timeline)).then(() => {
+    void readyPosts(id, pull, firstPosts(view)).then(() => {
       readying.delete(id);
       showHeld(id);
     });
@@ -211,18 +220,30 @@ const readying = new Set<string>();
 /** How many posts are made ready before a timeline's first rows: more than fill a tall window. */
 const FIRST_POSTS = 8;
 
-/** The first posts of `timeline` with a text to draw, its description first. */
-function firstPosts({ description, items }: Timeline): { post: PostRef; markdown: string }[] {
-  const posts: { post: PostRef; markdown: string }[] = [
-    { post: { kind: 'description' }, markdown: description.body },
+/**
+ * The posts with a text to draw that `view` opens on: its first, or, where the reader was further
+ * down it before, those on both sides of that row, as it can be anywhere on screen.
+ */
+function firstPosts(view: TimelineView): { post: PostRef; markdown: string }[] {
+  const rows = rowsIn(view);
+  const key = places.get(view.id)?.key;
+  const last = rowFor(rows, key) ?? rows[0];
+  const at = key === 'box' ? rows.length : rows.findIndex((row) => row === last);
+  return [
+    ...postsIn(rows.slice(0, at)).slice(-FIRST_POSTS),
+    ...postsIn(rows.slice(at)).slice(0, FIRST_POSTS),
   ];
-  for (const { item } of items) {
-    if (posts.length > FIRST_POSTS) break;
-    const said =
-      item.kind === 'comment' ? item.comment : item.kind === 'review' ? item.review : undefined;
-    if (said) posts.push({ post: { kind: 'post', id: said.id }, markdown: said.body });
-  }
-  return posts.filter(({ markdown }) => markdown.trim() !== '');
+}
+
+/** The posts among `rows` with a text to draw. */
+function postsIn(rows: readonly Row[]): { post: PostRef; markdown: string }[] {
+  return rows.flatMap((row) => {
+    if (row.kind !== 'description' && row.kind !== 'comment' && row.kind !== 'review') return [];
+    if (row.body.trim() === '') return [];
+    const post: PostRef =
+      row.kind === 'description' ? { kind: 'description' } : { kind: 'post', id: row.id };
+    return [{ post, markdown: row.body }];
+  });
 }
 
 /**
@@ -322,7 +343,7 @@ export function newsIn(id: string): News | undefined {
  * GitHub took the reader's `write` to view `view`'s pull request: what it changes in the timeline
  * goes on screen as it comes, and with it what came before, for a minute at most.
  */
-export function claim(view: string, write: PullWrite): void {
+export function claim(view: string, write: Write): void {
   const shown = shownTimelines.get(view)?.timeline;
   const by = loginOf(view);
   const had = write.kind === 'posted' ? holding(shown, write.text, by) : 0;

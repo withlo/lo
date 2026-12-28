@@ -1,9 +1,10 @@
-// Changing a merge queue from its tab: `x` and `J` are planned from a read of the queue no older than
-// 40 s, and checked again as they're confirmed, each in the turns of the pull requests it changes,
-// sent once; a stack's layer goes out from its bottom and doesn't move alone; `J` is an admin's; and
-// `a` turns auto-merge off at once for one waiting to join. An answer that may be lost holds the
-// turns until a read after it, and nothing is sent again. Quitting waits for what was pressed, and what
-// didn't go with no window to hear it is kept, to be said once.
+// Changing a merge queue from its tab: `dd` and `J` are planned from a read of the queue no older
+// than 40 s and the stacks the tab has, and checked again as they're confirmed, each in the turns of
+// the pull requests it changes, sent once; a stack's layer goes out from its bottom and doesn't move
+// alone, as GitHub has the stack now; `J` is an admin's; and `a` turns auto-merge off at once for one
+// waiting to join. An answer that may be lost holds the turns until a read after it, and nothing is
+// sent again. Quitting waits for what was pressed, and what didn't go with no window to hear it is
+// kept, to be said once.
 
 import {
   GithubError,
@@ -163,6 +164,10 @@ class FakeWatch implements ActWatch {
   away: string | undefined;
   view: QueueView | string = viewOf([entry(1, 259), entry(2, 260)]);
   waiting: QueueWaiting | string = waitingOf([{ number: 258 }]);
+  /** The open layers of its entries' GitHub stacks, by entry: none are read, unless set. */
+  readonly stacks = new Map<number, readonly number[]>();
+  /** When those were read. */
+  stacksFrom = 0;
   readonly asked: { kind: 'queue' | 'waiting'; within: number; since: number | undefined }[] = [];
   /** Runs as the queue is read, before it answers. */
   onFresh: (() => void) | undefined;
@@ -179,6 +184,10 @@ class FakeWatch implements ActWatch {
     this.asked.push({ kind: 'waiting', within, since });
     this.onWaiting?.();
     return Promise.resolve(this.waiting);
+  }
+
+  layers(number: number, since?: number): readonly number[] | undefined {
+    return since === undefined || this.stacksFrom > since ? this.stacks.get(number) : undefined;
   }
 }
 
@@ -315,6 +324,8 @@ function setup(pressed = pressedStore()) {
   const writes = new FakeWrites();
   const state = {
     open: true,
+    /** Whether it's a merge queue's tab, which shows its queue; else a pull request's own. */
+    shows: true,
     /** The account the tab acts as. */
     login: TAB.login,
     /** Whether the repository's account is being switched: no run of writes begins. */
@@ -333,6 +344,7 @@ function setup(pressed = pressedStore()) {
   const acts = new QueueActs({
     tab: (id) =>
       state.open && id === TAB.id ? { tab: { ...TAB, login: state.login }, watch } : undefined,
+    shown: (id) => (state.open && state.shows && id === TAB.id ? watch : undefined),
     poller: () =>
       state.account
         ? Promise.resolve(poller)
@@ -361,7 +373,7 @@ async function planned(
   number: number,
   kind: ActPlan['kind'] = 'remove',
 ): Promise<ActPlan> {
-  const answer = await acts.plan(TAB.id, number, kind);
+  const answer = await acts.plan(TAB.id, TAB.login, number, kind);
   if (answer.kind !== 'plan') throw new Error(`expected a plan, got ${JSON.stringify(answer)}`);
   return answer.plan;
 }
@@ -385,7 +397,7 @@ const LOST = new GithubError(LOST_DETAIL);
 describe('planning a change to the queue', () => {
   it('plans taking an entry out from a read no older than 40 s, naming who, where and what', async () => {
     const { acts, watch } = setup();
-    expect(await acts.plan(TAB.id, 260, 'remove')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toEqual({
       kind: 'plan',
       plan: {
         key: '00000000-0000-0000-0000-000000000001',
@@ -399,7 +411,6 @@ describe('planning a change to the queue', () => {
         title: 'Fixture M9: 260',
         position: 2,
         head: HEAD,
-        stack: null,
         above: [],
       },
     });
@@ -409,21 +420,21 @@ describe('planning a change to the queue', () => {
   it('asks nothing while the account is away, offline, signed out or held off', async () => {
     const { acts, watch, poller } = setup();
     watch.away = 'rozed-bot is signed out.';
-    expect(await acts.plan(TAB.id, 260, 'remove')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toEqual({
       kind: 'refused',
       why: watch.away,
       next: 'signIn',
     });
     watch.away = undefined;
     poller.offline = true;
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       kind: 'refused',
       why: '',
       cause: { kind: 'offline' },
     });
     // Its cause, for the window to word: GitHub took a request and never answered.
     poller.unanswered = { kind: 'timeout' };
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       why: '',
       cause: { kind: 'timeout' },
       details: 'GitHub can’t be reached.',
@@ -431,12 +442,12 @@ describe('planning a change to the queue', () => {
     poller.unanswered = { kind: 'offline' };
     poller.offline = false;
     poller.signedOut = true;
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       why: expect.stringContaining('signed out') as unknown,
     });
     poller.signedOut = false;
     poller.heldUntil = new Date(2026, 10, 19, 14, 5).getTime();
-    expect(await acts.plan(TAB.id, 260, 'jump')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'jump')).toMatchObject({
       why: 'GitHub’s rate limit resets at 14:05.',
       next: 'none',
     });
@@ -446,7 +457,7 @@ describe('planning a change to the queue', () => {
   it('asks nothing on a read of the queue that failed, with what failed behind Details', async () => {
     const { acts, watch } = setup();
     watch.view = 'GitHub couldn’t be reached';
-    expect(await acts.plan(TAB.id, 260, 'remove')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toEqual({
       kind: 'refused',
       why: '',
       details: 'GitHub couldn’t be reached',
@@ -456,13 +467,13 @@ describe('planning a change to the queue', () => {
 
   it('refuses an entry the queue no longer lists, or may not list', async () => {
     const { acts, watch } = setup();
-    expect(await acts.plan(TAB.id, 261, 'remove')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 261, 'remove')).toEqual({
       kind: 'refused',
       why: '#261 left the merge queue.',
       next: 'gone',
     });
     watch.view = viewOf([entry(1, 259)], { total: 150 });
-    expect(await acts.plan(TAB.id, 261, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 261, 'remove')).toMatchObject({
       why: 'GitHub left part of the queue out.',
     });
   });
@@ -470,7 +481,7 @@ describe('planning a change to the queue', () => {
   it('moves to the front only for the repository’s admins', async () => {
     const { acts, watch } = setup();
     watch.view = viewOf([entry(1, 259), entry(2, 260)], { permission: 'WRITE' });
-    expect(await acts.plan(TAB.id, 260, 'jump')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'jump')).toEqual({
       kind: 'refused',
       why: 'rozed-bot doesn’t have permission.',
       next: 'none',
@@ -480,7 +491,7 @@ describe('planning a change to the queue', () => {
 
   it('doesn’t move the entry at the front to the front', async () => {
     const { acts } = setup();
-    expect(await acts.plan(TAB.id, 259, 'jump')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 259, 'jump')).toEqual({
       kind: 'refused',
       why: '#259 is already at the front.',
       next: 'none',
@@ -492,35 +503,86 @@ describe('planning a change to the queue', () => {
     const { acts, watch, poller } = setup();
     watch.view = viewOf([entry(1, 251), entry(2, 252)]);
     poller.stacks = [stackOf(263, [251, 252, 253])];
-    expect(await acts.plan(TAB.id, 252, 'remove')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 252, 'remove')).toEqual({
       kind: 'refused',
       why: 'Remove the bottom layer, #251, instead',
       next: 'none',
     });
     // #253, open but not in the queue, stays.
-    expect(await planned(acts, 251)).toMatchObject({ stack: 263, above: [252] });
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
     // A read that may not list every entry may leave out one that's queued.
     watch.view = viewOf([entry(1, 251), entry(2, 252)], { total: 120 });
     expect(await planned(acts, 251)).toMatchObject({ above: [252, 253] });
   });
 
+  it('asks from the stack as the tab last read it, asking GitHub only where the tab has none', async () => {
+    const { acts, watch, poller } = setup();
+    let reads = 0;
+    poller.onRead = () => {
+      reads += 1;
+    };
+    watch.view = viewOf([entry(1, 251), entry(2, 252), entry(3, 260)]);
+    watch.stacks.set(251, [251, 252]).set(252, [251, 252]).set(260, []);
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
+    expect(await planned(acts, 260)).toMatchObject({ above: [] });
+    expect((await planned(acts, 260, 'jump')).kind).toBe('jump');
+    expect(reads).toBe(0);
+    // It joined since the tab read them.
+    watch.stacks.delete(252);
+    poller.stacks = [stackOf(263, [251, 252])];
+    expect(await acts.plan(TAB.id, TAB.login, 252, 'remove')).toMatchObject({
+      why: 'Remove the bottom layer, #251, instead',
+    });
+    expect(reads).toBe(1);
+  });
+
+  it('refuses for the stack only as GitHub has it now, not as the tab had it before a layer merged', async () => {
+    const { acts, watch, poller } = setup();
+    watch.view = viewOf([entry(1, 259), entry(2, 252)]);
+    watch.stacks.set(252, [251, 252]);
+    // #251 merged since the tab read them.
+    poller.stacks = [stackOf(263, [252])];
+    expect(await planned(acts, 252)).toMatchObject({ number: 252, above: [] });
+    expect((await planned(acts, 252, 'jump')).kind).toBe('jump');
+    // It's open still.
+    poller.stacks = [stackOf(263, [251, 252])];
+    expect(await acts.plan(TAB.id, TAB.login, 252, 'remove')).toMatchObject({
+      why: 'Remove the bottom layer, #251, instead',
+      next: 'none',
+    });
+    expect(await acts.plan(TAB.id, TAB.login, 252, 'jump')).toMatchObject({
+      why: 'GitHub queues a stack’s layers in order',
+      next: 'none',
+    });
+    // GitHub can't say: nothing is refused for the stack, and it can be tried again.
+    poller.stacks = new GithubError({
+      kind: 'api',
+      status: 502,
+      message: 'Bad gateway',
+      errors: [],
+    });
+    const unread = await acts.plan(TAB.id, TAB.login, 252, 'remove');
+    expect(unread).toMatchObject({ why: 'GitHub returned an error.', checking: true });
+    expect(unread.kind === 'refused' && unread.next).toBeUndefined();
+  });
+
   it('moves no layer of a GitHub stack with other open layers to the front', async () => {
     const { acts, poller } = setup();
     poller.stacks = [stackOf(263, [259, 260])];
-    expect(await acts.plan(TAB.id, 260, 'jump')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'jump')).toEqual({
       kind: 'refused',
       why: 'GitHub queues a stack’s layers in order',
       next: 'none',
     });
     // A stack with no other open layer holds nothing back.
     poller.stacks = [stackOf(263, [260])];
-    expect(await planned(acts, 260, 'jump')).toMatchObject({ stack: null });
+    expect((await planned(acts, 260, 'jump')).kind).toBe('jump');
   });
 
   it('asks nothing of an entry whose head Lo hasn’t read whole, or of a tab that moved on as it read', async () => {
     const { acts, watch, poller } = setup();
     watch.view = viewOf([entry(1, 259), entry(2, 260, 'abc')]);
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       kind: 'refused',
       why: '',
       checking: true,
@@ -529,7 +591,7 @@ describe('planning a change to the queue', () => {
     poller.onRead = () => {
       watch.branch = 'main';
     };
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       why: 'The queue has changed.',
     });
   });
@@ -542,7 +604,7 @@ describe('planning a change to the queue', () => {
       message: 'Bad gateway',
       errors: [],
     });
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({
       kind: 'refused',
       why: 'GitHub returned an error.',
       details: expect.any(String) as unknown,
@@ -553,14 +615,14 @@ describe('planning a change to the queue', () => {
   it('asks nothing while another merge write to it, or to a layer that leaves with it, is under way', async () => {
     const { acts, watch, poller, writes } = setup();
     writes.taken.add(260);
-    expect(await acts.plan(TAB.id, 260, 'jump')).toEqual({
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'jump')).toEqual({
       kind: 'refused',
       why: '#260 is still merging.',
     });
     watch.view = viewOf([entry(1, 251), entry(2, 252)]);
     poller.stacks = [stackOf(263, [251, 252])];
     writes.taken.add(252);
-    expect(await acts.plan(TAB.id, 251, 'remove')).toMatchObject({
+    expect(await acts.plan(TAB.id, TAB.login, 251, 'remove')).toMatchObject({
       why: '#252 is still merging.',
     });
   });
@@ -730,6 +792,50 @@ describe('confirming a change to the queue', () => {
     expect(poller.sent).toEqual([['dequeue', 251, 'PR_251', 'e4/queued', [252]]]);
   });
 
+  it('asks again, from the stack GitHub has, where the write finds another than the tab had', async () => {
+    const { acts, watch, poller } = setup();
+    watch.view = viewOf([entry(1, 251), entry(2, 252)]);
+    watch.stacks.set(251, []).set(252, []);
+    const plan = await planned(acts, 251);
+    expect(plan.above).toEqual([]);
+    // #252 was stacked on it since. The write reads the stack itself, and sends nothing.
+    poller.stacks = [stackOf(263, [251, 252])];
+    poller.dequeued = { refusal: 'unnamedAbove', above: [252] };
+    expect(await acts.confirm(plan.key)).toMatchObject({
+      kind: 'refused',
+      why: 'The queue has changed.',
+      next: 'ask',
+    });
+    const again = await planned(acts, 251);
+    expect(again.above).toEqual([252]);
+    poller.dequeued = { entry: undefined };
+    expect(await acts.confirm(again.key)).toEqual({ kind: 'removed', numbers: [251, 252] });
+    // Read by the tab since, they're the tab's again.
+    watch.stacksFrom = Date.now() + 1;
+    watch.stacks.set(251, [251, 252]);
+    poller.stacks = new Error('GitHub isn’t asked.');
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
+  });
+
+  it('asks nothing without layers the tab has read where GitHub answers as if it had no stacks', async () => {
+    const { acts, watch, poller } = setup();
+    watch.view = viewOf([entry(1, 251), entry(2, 252)]);
+    watch.stacks.set(251, [251, 252]);
+    const plan = await planned(acts, 251);
+    expect(plan.above).toEqual([252]);
+    poller.stacks = new GithubError({ kind: 'notFound', message: 'Not Found' });
+    poller.dequeued = { refusal: 'stackChanged' };
+    expect(await acts.confirm(plan.key)).toMatchObject({ kind: 'refused', next: 'ask' });
+    expect(await acts.plan(TAB.id, TAB.login, 251, 'remove')).toEqual({
+      kind: 'refused',
+      why: '',
+      checking: true,
+    });
+    // One the tab read in no stack is asked about alone.
+    watch.stacks.set(251, []);
+    expect(await planned(acts, 251)).toMatchObject({ above: [] });
+  });
+
   it('sends nothing while a conversion to a GitHub stack runs on it, or another merge write does', async () => {
     const { acts, poller, state, writes } = setup();
     const plan = await planned(acts, 260);
@@ -810,7 +916,7 @@ describe('confirming a change to the queue', () => {
     await vi.advanceTimersByTimeAsync(0);
     // The read after it failed: the turn holds, and it's read again later.
     expect(writes.busy(REPO, [260])).toEqual([260]);
-    expect(await acts.plan(TAB.id, 260, 'remove')).toMatchObject({ kind: 'refused' });
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toMatchObject({ kind: 'refused' });
     watch.view = viewOf([entry(1, 259)]);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(writes.taken.size).toBe(0);
@@ -908,6 +1014,26 @@ describe('confirming a change to the queue', () => {
     expect(writes.taken.size).toBe(0);
   });
 
+  it('gives back the turn of one asked from a pull request’s own tab once its account is gone', async () => {
+    const { acts, watch, poller, writes, state } = setup();
+    state.shows = false;
+    state.readBranch = new Error('GitHub couldn’t be reached.');
+    poller.dequeued = new Later(() => {
+      watch.view = 'GitHub couldn’t be reached';
+      return Promise.reject(LOST);
+    });
+    await acts.confirm((await planned(acts, 260)).key);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.reads).toEqual([{ branch: 'e4/queued', kind: 'queue' }]);
+    expect(writes.busy(REPO, [260])).toEqual([260]);
+    // Removed, its tab still open.
+    state.account = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(writes.taken.size).toBe(0);
+    expect(state.reads).toHaveLength(1);
+    expect(poller.sent).toHaveLength(1);
+  });
+
   it('gives a lost change’s turn back once GitHub refuses its account the read twice in a row', async () => {
     const { acts, watch, poller, writes, state } = setup();
     poller.dequeued = new Later(() => {
@@ -994,10 +1120,11 @@ describe('a tab switched to another account', () => {
 
   it('plans nothing as the account it acted as before it was switched', async () => {
     const { acts, poller, state } = setup();
+    expect(await acts.plan(TAB.id, 'elle-kzn', 260, 'remove')).toEqual(changed);
     poller.onRead = () => {
       state.login = 'elle-kzn';
     };
-    expect(await acts.plan(TAB.id, 260, 'remove')).toEqual(changed);
+    expect(await acts.plan(TAB.id, TAB.login, 260, 'remove')).toEqual(changed);
   });
 
   it('turns auto-merge off only as the account it showed', async () => {

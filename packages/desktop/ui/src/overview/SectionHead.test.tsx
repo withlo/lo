@@ -9,6 +9,7 @@ import { cleanUp, click, render } from '../../test/dom.ts';
 import { holdRegistry } from '../commands/control.ts';
 import { Registry } from '../commands/registry.ts';
 import type { BlockTarget } from '../commands/targets.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { OverviewLine } from './OverviewLine.tsx';
 import { SectionHead } from './SectionHead.tsx';
 
@@ -66,6 +67,7 @@ describe('SectionHead', () => {
     );
     const head = host.querySelector('.lo-section-head')!;
     expect(head.hasAttribute('data-collapsed')).toBe(true);
+    expect(head.getAttribute(UNSEARCHED_ATTRIBUTE)).toBe('section');
     const chevron = head.querySelector('button')!;
     expect(chevron.getAttribute('aria-expanded')).toBe('false');
     expect(chevron.hasAttribute('aria-controls')).toBe(false);

@@ -92,6 +92,7 @@ export {
 } from './keymap.ts';
 export { CAUGHT_ATTRIBUTE, catchFocus, movedByKey } from './focus.ts';
 export { KEY_EVENT, listen, takeKeys, type ListenOptions } from './listener.ts';
+export { isModifier } from './press.ts';
 export {
   Bindings,
   declaredBindings,
@@ -154,6 +155,7 @@ export {
   SCOPE_ATTRIBUTE,
   TAB_ATTRIBUTE,
   scopeTarget,
+  scopesOver,
   setScopeSource,
   textKind,
   type FoundScope,

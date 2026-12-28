@@ -192,6 +192,19 @@ export const threadsView = z.strictObject({
 export type ThreadsView = z.output<typeof threadsView>;
 
 /**
+ * What's sent of a view's review threads as they change (`sendings.ts`): the view, with each thread
+ * that's as it was in the sending before by its ID alone. `turn` counts the sendings, every view's
+ * together, and `after` is the one those IDs go on from: none when it names no thread so.
+ */
+export const threadsSent = z.strictObject({
+  ...threadsView.shape,
+  threads: z.array(z.union([nodeId, reviewThread])),
+  turn: z.int().positive(),
+  after: z.int().positive().nullable(),
+});
+export type ThreadsSent = z.output<typeof threadsSent>;
+
+/**
  * Your pending review on a view's pull request: `loading` until it's read, `none`, `unknown` when
  * GitHub left it out, so Lo can't tell, or `pending`, with the revision it's on (none once GitHub
  * no longer has it) and how many comments it holds.
@@ -717,17 +730,30 @@ export const contract = defineContract('comments', {
     /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
     sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**
-     * What main has of a view's review threads, your pending review and your drafts now, which
-     * `threads`, `review` and `drafts` then keep up to date: nothing for a view main doesn't
-     * follow.
+     * What main has of a view's review threads and your pending review now, which `threads` and
+     * `review` then keep up to date: nothing for a view main doesn't follow. `turn` is the sending of
+     * `threads` that said the same.
      */
     current: {
       input: z.strictObject({ id: tabId }),
       reply: reply<{
         threads: ThreadsView | undefined;
+        turn: number | undefined;
         review: ReviewView | undefined;
-        drafts: DraftsView | undefined;
       }>(),
+    },
+    /**
+     * Your pending review alone, as `current` has it, for what draws none of the threads: a large
+     * pull request's are half a megabyte.
+     */
+    currentReview: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<ReviewView | undefined>(),
+    },
+    /** What main has of your drafts on a view now, which `drafts` then keeps up to date. */
+    currentDrafts: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<DraftsView | undefined>(),
     },
     /**
      * Reads view `id`'s review threads again now: with your pending review, after a read that failed,
@@ -928,8 +954,8 @@ export const contract = defineContract('comments', {
     },
   },
   topics: {
-    /** A view's review threads, each time they change. */
-    threads: threadsView,
+    /** A view's review threads, each time they change: whole, but for those that didn't. */
+    threads: threadsSent,
     /** Your pending review on a view's pull request, each time it changes. */
     review: reviewView,
     /** The drafts of a view's account on its pull request, each time they change. */

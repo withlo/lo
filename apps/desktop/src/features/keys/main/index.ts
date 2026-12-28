@@ -1,6 +1,6 @@
 // The keys feature in main: the app menu, built from the commands the window lists, whose clicks
-// go back to the window to run through its registry, and the keymap file, which main reads, watches
-// and opens.
+// go back to the window to run through its registry; the keymap file, which main reads, watches and
+// opens; and how many times each command has been run from the command palette.
 
 import { join } from 'node:path';
 
@@ -14,6 +14,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { contract, keymapFile, type BarItem } from '../contract.ts';
 import { watchKeymap, type KeymapWatch } from './keymap.ts';
 import { openKeymapFile } from './open.ts';
+import { countUse, usesIn } from './uses.ts';
 
 const tools = devTools({ packaged: app.isPackaged, env: process.env });
 
@@ -91,6 +92,12 @@ export default defineFeature(contract, {
       });
       // Why, as the code; what the system said, if anything, behind Details.
       if (!result.ok) throw new IpcError(result.why, result.said ?? '');
+    },
+    readUses(_input, { database }) {
+      return usesIn(database);
+    },
+    use({ id }, { database }) {
+      countUse(database, id);
     },
   },
   start({ publish }) {

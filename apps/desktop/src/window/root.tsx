@@ -2,7 +2,7 @@
 // a code view's are. What's around everything the window draws is given here, to each of them alike,
 // since one root shares nothing with another.
 
-import { CopyRoute, LinkMenu, TooltipGroup } from '@lo/ui';
+import { CopyRoute, LinkMenu } from '@lo/ui';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -13,17 +13,12 @@ import { client } from './ipc.ts';
 /** How the window copies: through main, since the window may use no clipboard of its own. */
 const copy = (text: string) => client(tabs).copy({ text });
 
-/**
- * What everything in the window has around it: its way to copy, its links' menu, and tooltips that
- * follow another at once.
- */
+/** What everything in the window has around it: its way to copy, and its links' menu. */
 export function Shared({ children }: { children: ReactNode }) {
   return (
-    <TooltipGroup>
-      <CopyRoute copy={copy}>
-        <LinkMenu open={openLinkMenu}>{children}</LinkMenu>
-      </CopyRoute>
-    </TooltipGroup>
+    <CopyRoute copy={copy}>
+      <LinkMenu open={openLinkMenu}>{children}</LinkMenu>
+    </CopyRoute>
   );
 }
 

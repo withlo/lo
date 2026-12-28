@@ -40,6 +40,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
@@ -58,6 +59,7 @@ import {
   type Working,
 } from './acting.ts';
 import {
+  keyTarget,
   pickRow,
   openOnGithub,
   openPage,
@@ -552,7 +554,7 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
   }, [drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => rowTarget(tab.id) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(tab.id) }) : undefined;
   }, [tab.id]);
 
   // A right-click on a row, or its `⋯`: the row's menu, the keyboard moving to it.
@@ -630,19 +632,22 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
       </Page>
       <StatusBar
         start={
-          <PageStatus
-            checkedAt={state?.readAt ?? null}
-            now={now}
-            failed={
-              state && failed && !failed.cause
-                ? {
-                    label: 'Merge queue',
-                    details: <Failed state={state} failure={failed} layout="details" />,
-                    container: container(),
-                  }
-                : undefined
-            }
-          />
+          <>
+            <PageStatus
+              checkedAt={state?.readAt ?? null}
+              now={now}
+              failed={
+                state && failed && !failed.cause
+                  ? {
+                      label: 'Merge queue',
+                      details: <Failed state={state} failure={failed} layout="details" />,
+                      container: container(),
+                    }
+                  : undefined
+              }
+            />
+            <RefusedStatus />
+          </>
         }
         end={
           <>

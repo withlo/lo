@@ -78,6 +78,19 @@ export function onFront(
   });
 }
 
+/** When each view of an open tab first came on screen, by its id. */
+const cameAt = new Map<string, number>();
+
+tabsStore.subscribe((next) => {
+  const came = activeOf(next)?.id;
+  if (came !== undefined && !cameAt.has(came)) cameAt.set(came, Date.now());
+});
+
+/** When view `id` first came on screen, or nothing where it hasn't. */
+export function firstOnScreen(id: string): number | undefined {
+  return cameAt.get(id);
+}
+
 /** A tab that isn't a pull request's and acts as an account: a repository's merge queue, or its glossary. */
 export type PageTab = Extract<Tab, { kind: 'queue' | 'glossary' }>;
 
@@ -146,6 +159,7 @@ function isOpen(id: string): boolean {
 tabsStore.subscribe((next) => {
   const open = new Set(viewIds(next.tabs));
   forgetClosed(open);
+  for (const id of cameAt.keys()) if (!open.has(id)) cameAt.delete(id);
   const { views, files, locals } = pullsStore.getState();
   const keep = <T>(map: ReadonlyMap<string, T>) => new Map([...map].filter(([id]) => open.has(id)));
   if ([...views.keys(), ...files.keys(), ...locals.keys()].every((id) => open.has(id))) return;

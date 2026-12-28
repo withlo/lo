@@ -165,12 +165,12 @@ const lines = (first: number, last: number) => ({ first, last });
 
 describe('opening and closing', () => {
   test('joins lines that meet or overlap, in order', () => {
-    expect(opening([lines(20, 30)], lines(1, 5))).toEqual([lines(1, 5), lines(20, 30)]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(6, 10))).toEqual([
+    expect(opening([lines(20, 30)], [lines(1, 5)])).toEqual([lines(1, 5), lines(20, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(6, 10)])).toEqual([
       lines(1, 10),
       lines(20, 30),
     ]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(3, 25))).toEqual([lines(1, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(3, 25)])).toEqual([lines(1, 30)]);
   });
 
   test('takes lines back, from the ends or the middle', () => {

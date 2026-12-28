@@ -25,7 +25,7 @@ import type {
 import type { Target } from '@lo/ui/commands';
 import { BLOCK_ATTRIBUTE, blockNumber } from '@lo/ui/overview';
 
-import type { PullTab } from '../../tab/window/shared.ts';
+import { waitLeft, type PullTab } from '../../tab/window/shared.ts';
 import { blockId } from './blocks.ts';
 
 /** A code block as drawn, as its threads are placed on it and comments are written on it. */
@@ -131,8 +131,11 @@ export interface BlockPopover {
   closePopover(): boolean;
 }
 
-/** How long a block, the first time its code is ready, waits for its threads' first read. */
-export const WAIT_FOR_THREADS = 1_000;
+/**
+ * How long, in milliseconds, a view's threads' first read has, from the view's first coming on
+ * screen, before a block whose code is ready is drawn without them.
+ */
+const WAIT_FOR_THREADS = 1_000;
 
 let current: BlockThreads | undefined;
 
@@ -181,10 +184,23 @@ export function onBlockThreads(tab: string, listener: () => void): () => void {
 }
 
 /**
- * Resolves once tab `tab`'s threads' first read has ended, or after `wait` milliseconds, or at
- * once with nothing to place them.
+ * The threads drawn between the lines of `block`'s file, and where, in words that change as one
+ * comes, goes or moves. Beside its lines, a thread takes no room there, so it's in none.
  */
-export function threadsSettled(tab: string, wait = WAIT_FOR_THREADS): Promise<void> {
+export function threadsBetween(block: DrawnBlock): string {
+  if (!current || current.mode?.() === 'beside') return '';
+  // By side and line alone: the code view's id for the file is another each time it's drawn.
+  return current
+    .threadsOn(block)
+    .map(({ id, at }) => ('line' in at ? `${id} ${at.side} ${at.line}` : id))
+    .join();
+}
+
+/**
+ * Resolves once tab `tab`'s threads' first read has ended, or has had {@link WAIT_FOR_THREADS}
+ * ({@link waitLeft}), or at once with nothing to place them.
+ */
+export function threadsSettled(tab: string): Promise<void> {
   return new Promise((resolve) => {
     if (current?.settled(tab) !== false) {
       resolve();
@@ -195,7 +211,7 @@ export function threadsSettled(tab: string, wait = WAIT_FOR_THREADS): Promise<vo
       stop();
       resolve();
     };
-    const timer = setTimeout(done, wait);
+    const timer = setTimeout(done, waitLeft(tab, WAIT_FOR_THREADS));
     const stop = onBlockThreads(tab, () => {
       if (current?.settled(tab) !== false) done();
     });

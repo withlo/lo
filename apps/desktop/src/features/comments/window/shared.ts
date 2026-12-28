@@ -7,7 +7,7 @@
 // threads show in code, for the welcome; and the comment on a file a refused line offers, for a
 // key that would take its `⏎`.
 
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, useMemo } from 'react';
 
 import { choiceOf } from '../../settings/window/shared.ts';
 import { type PullTab, useTabState } from '../../tab/window/shared.ts';
@@ -18,6 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
+import { acting, underWay } from './asked.ts';
 import {
   aheadOfRows,
   boxFocused,
@@ -35,7 +36,7 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
-import { atWork, resolvedNow, resolveThread as resolveIt } from './acts.ts';
+import { atWork, resolveThread as resolveIt } from './acts.ts';
 import { main } from './main.ts';
 import { enterThread, threadIn } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
@@ -65,9 +66,10 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
+import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
+import type { Submitted } from './posting.ts';
+import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -83,9 +85,9 @@ export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
- * The review thread review `review`'s first comment is in, by the review's ID, in pull request's
- * tab `tab`, among the threads main has sent. None while the threads aren't read, or when none of
- * their comments came with it.
+ * The review thread review `review`'s first comment is in, by the review's ID, or the one it was
+ * counted under until GitHub gave it its own, in pull request's tab `tab`, among the threads main has
+ * sent. None while the threads aren't read, or when none of their comments came with it.
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
@@ -126,7 +128,7 @@ export async function resolveThread(
   resolved: boolean,
 ): Promise<void> {
   const row = threadIn(held.get(tab.id).threads, thread);
-  if (typeof row === 'string' || resolvedNow(tab.id, row) === resolved) return;
+  if (typeof row === 'string' || row.resolved === resolved) return;
   await resolveIt(tab, row);
 }
 
@@ -171,11 +173,17 @@ export function onPendingReview(listener: (review: ReviewView) => void): () => v
 }
 
 /**
- * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
- * it, while the comment that started it was on its way.
+ * Your pending review on view `view`, which you submitted, stands as `sent`: the comments it had at
+ * the press are posted from then on, and it's counted no more, unless nobody knows whether it went.
+ * With nothing, it didn't: its comments are pending again, as they are on GitHub.
  */
-export function isPendingNamed(view: ReviewView, id: string): boolean {
-  return isReviewNamed(view, id);
+export function submitPending(view: string, sent: Submitted | undefined): void {
+  layPosting(view, sent);
+}
+
+/** Whether `id` is what a pending review is counted under until GitHub names it. */
+export function isUnnamed(id: string): boolean {
+  return isGoing(id);
 }
 
 /**
@@ -406,6 +414,22 @@ export function useBoxAhead(view: string): boolean {
  */
 export function useSentOnPull(view: string): readonly OnPull[] {
   return useTabState(onPull, view);
+}
+
+const NONE_DELETED: ReadonlySet<string> = new Set();
+
+/**
+ * The reader's comments on view `view`'s pull request itself that they deleted, by their node IDs,
+ * from the press: gone from its timeline, unless GitHub refuses one, or it isn't known that it went.
+ */
+export function useDeletedOnPull(view: string): ReadonlySet<string> {
+  const acts = useTabState(acting, view);
+  return useMemo(() => {
+    const gone = [...acts.values()].flatMap((act) =>
+      act.thread === null && act.comment !== null && underWay(act) ? [act.comment] : [],
+    );
+    return gone.length === 0 ? NONE_DELETED : new Set(gone);
+  }, [acts]);
 }
 
 /** View `view`'s timeline on screen shows what `keys` sent, or lets them go. */

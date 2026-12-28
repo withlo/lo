@@ -9,6 +9,7 @@ import { KEY_EVENT, type HeaderTarget, type LineTarget, type Side } from '@lo/ui
 import type { Anchor, HintMark, PeekCode, PeekFrame, PeekParts, Place } from '@lo/ui/code';
 import { createStore } from 'zustand/vanilla';
 
+import { refuse } from '../../../window/commands/notices.tsx';
 import { returnToMiddle } from '../../../window/commands/registry.ts';
 import {
   codeViews,
@@ -48,7 +49,6 @@ import {
   textsFrom,
 } from './answers.ts';
 import { port } from './main.ts';
-import { say } from './said.ts';
 import { servers } from './servers.ts';
 import { offerOnce, statuses } from './status.ts';
 
@@ -120,6 +120,11 @@ function ask(target: LineTarget | HeaderTarget): Asked | undefined {
     file: { ...file, commit },
     input: { view: tab, key: commit, path: file.path, line: at.line, column: at.column ?? 0 },
   };
+}
+
+/** Says `why` a key did nothing in view `tab`, while it's still on screen. */
+function say(tab: string, why: string): void {
+  if (activeTab()?.id === tab) refuse(why);
 }
 
 /** What each kind of question asked last, by tab, to cancel as the next is asked. */

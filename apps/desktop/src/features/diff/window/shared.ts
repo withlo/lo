@@ -17,6 +17,7 @@ import type {
   OnFile,
   Place,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
 import type { ReactNode } from 'react';
 
@@ -291,9 +292,9 @@ export interface WritingDiff {
   /**
    * The reader acted on review thread `id` by a write that will change it: what next comes under
    * its line is their doing, until the function returned is called (the code view's
-   * `claimThread`).
+   * `claimThread`). One that isn't drawn comes `at` its line.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
 }
@@ -332,7 +333,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     openDraft: (at) => view.openDraft(at),
     closePopover: () => view.closePopover(),
     threadsDrawn: (at) => view.threadsDrawn(at),
-    claimThread: (id) => view.claimThread(id),
+    claimThread: (id, at) => view.claimThread(id, at),
     hasFocus: () => drawn.hasFocus(),
   };
 }

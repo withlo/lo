@@ -24,6 +24,7 @@ import {
   wall,
   withBody,
   type Logged,
+  type PullThere,
 } from './support/polling.ts';
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
@@ -986,6 +987,30 @@ test('asking about other layers while they are read reads them again', async () 
   expect(t.poller.cachedRead(pr(1), STACK_LAYERS)?.value.ids).toEqual(ids);
   await t.runUntil(60);
   expect(stackLayerReads(t.requests())).toEqual([]);
+});
+
+test('the layers another pr of the stack read since are as good there, whatever they don’t watch did', async () => {
+  const { both, ids } = stackLayersAnswer();
+  const pull: PullThere = { head: 'one', title: 'Title' };
+  const t = await Polling.start('stack_layers_shared', [...recorded(), both], {
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  void t.poller.stackLayers(pr(1), ids);
+  await t.runUntil(5);
+  // Someone comments, which its poll at 20 s finds.
+  pull.comments = 9;
+  await t.runUntil(25);
+  t.requests();
+  void t.poller.setOpen(pr(2));
+  void t.poller.stackLayers(pr(2), ids);
+  await t.runUntil(30);
+  expect(stackLayerReads(t.requests())).toEqual([25]);
+  void t.poller.setOpen(pr(1));
+  void t.poller.stackLayers(pr(1), ids);
+  await t.runUntil(55);
+  expect(stackLayerReads(t.requests())).toEqual([]);
+  expect(t.poller.cachedRead(pr(1), STACK_LAYERS)?.fetchedAt).toBe(wall(25));
 });
 
 test('writes to another layer read the layers again once a burst is over', async () => {

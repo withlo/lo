@@ -14,6 +14,33 @@ import { login } from '../accounts/contract.ts';
 export const pullState = z.enum(['open', 'draft', 'merged', 'closed']);
 export type PullState = z.output<typeof pullState>;
 
+/** The longest title Lo opens a tab with, in characters: past the 256 GitHub allows. */
+export const TITLE_LIMIT = 1024;
+
+/**
+ * What a list said of a pull request as the reader opened it: its title and state, for its tab to
+ * show until GitHub says them. They may be old, so nothing is decided by them.
+ */
+export const heading = z.strictObject({ title: z.string().max(TITLE_LIMIT), state: pullState });
+export type Heading = z.output<typeof heading>;
+
+/**
+ * What a list's row says of its pull request that the pull request's tab shows until GitHub does: its
+ * title and state, where the row has both, since one that came after the other would move it.
+ */
+export function headingIn({
+  title,
+  state,
+}: {
+  readonly title: string | null;
+  readonly state: PullState | null;
+}): Heading | undefined {
+  if (title === null || title === '' || title.length > TITLE_LIMIT || state === null) {
+    return undefined;
+  }
+  return { title, state };
+}
+
 /** A tab's id, which main gives it as it opens. */
 export const tabId = z.string().min(1).max(64);
 
@@ -102,11 +129,12 @@ function isRepository({ owner, repo }: { owner: string; repo: string }) {
  * - `pull`, a pull request, or a whole stack, named by the pull request it opened on. It holds a
  *   view of each layer the reader has shown: `layer` is the one on screen when it isn't the tab's
  *   own, and `layers` every layer it has a view of, when that's more than its own. Its title and
- *   state are the layer on screen's, once GitHub has given them, and `stack` the stack that layer
- *   is in, once that's known. The title and state are kept, so a tab that hasn't been shown since
- *   Lo started still says what it holds. `run` is a run of the stack's layers on screen as one
- *   diff, in a view of its own, in place of the layer on screen, which leaving it shows again; it
- *   isn't kept after Lo quits.
+ *   state are the layer on screen's, as the list it was opened from said ({@link heading}) until
+ *   GitHub gives them, and `stack` the stack that layer is in, once that's known. The title and
+ *   state are kept, so a tab that hasn't been shown since Lo started still says what it holds: they
+ *   may be old, and only its view's header says how the pull request stands. `run` is a run of the
+ *   stack's layers on screen as one diff, in a view of its own, in place of the layer on screen,
+ *   which leaving it shows again; it isn't kept after Lo quits.
  * - `recent`, the pull requests opened recently. It stands in for an empty strip: it's there only
  *   while no other tab is, and it can't be closed.
  * - `settings`, Lo's settings, open in one tab at most.
@@ -515,12 +543,18 @@ export const helpLink = z.strictObject({ label: z.string(), url: z.string() });
 /**
  * Why a tab can't show its pull request, each with its `cause` (`ipc/cause.ts`) and what GitHub
  * said, for Details: GitHub has no such pull request, or the account can't see it (`hidden`, or
- * `private` with nobody signed in or no account that can); an organization blocks the account
- * until it's authorized, with GitHub's links to fix that; several accounts can see it, and none
- * was chosen for it; or reading it failed, and Lo tries again at `retryAt`, if it will.
+ * `private` with nobody signed in or no account that can), or its number is an `issue`'s; an
+ * organization blocks the account until it's authorized, with GitHub's links to fix that; several
+ * accounts can see it, and none was chosen for it; or reading it failed, and Lo tries again at
+ * `retryAt`, if it will.
  */
 export const problem = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('notFound'), cause, details: details.optional() }),
+  z.strictObject({
+    kind: z.literal('notFound'),
+    cause,
+    details: details.optional(),
+    issue: z.literal(true).optional(),
+  }),
   z.strictObject({
     kind: z.literal('blocked'),
     cause,
@@ -779,11 +813,12 @@ export const contract = defineContract('tab', {
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view
      * of that pull request, made the first time, which lives until the tab closes. The pull request
-     * the tab opened on is its own layer. A run of layers on screen is left for it. Replies with
-     * the view's id: nothing when there's no such tab.
+     * the tab opened on is its own layer. A run of layers on screen is left for it. A layer nothing
+     * has been said of yet shows `heading`, what its stack's row said, until GitHub says how it is.
+     * Replies with the view's id: nothing when there's no such tab.
      */
     layer: {
-      input: z.strictObject({ id: tabId, number: pullNumber }),
+      input: z.strictObject({ id: tabId, number: pullNumber, heading: heading.optional() }),
       reply: reply<string | undefined>(),
     },
     /**

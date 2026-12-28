@@ -136,6 +136,7 @@ export default defineCommands(
      */
     commentOnBlock: {
       label: 'Comment on lines',
+      control: 'the + beside a line of a block’s code, or a drag from it',
       group: 'Comments',
       keys: ['c'],
       targets: ['block', 'line'],
@@ -538,12 +539,12 @@ export default defineCommands(
       when: panel,
     },
     /**
-     * Lists every thread again: the button where the panel's filter lists none of them. `⌘⌫`, as
+     * Lists every thread: the button where the panel's filter lists none of them. `⌘⌫`, as
      * Recent's Clear filter.
      */
     clearFilter: {
-      label: 'Clear filter',
-      control: 'Clear filter in the threads panel, where its filter lists none of the threads',
+      label: 'Show all threads',
+      control: 'Show all threads in the threads panel, where its filter lists none of them',
       group: 'Comments',
       keys: ['cmd+backspace'],
       when: panel,

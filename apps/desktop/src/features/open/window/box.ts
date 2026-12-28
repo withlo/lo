@@ -12,16 +12,23 @@ import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
 import { layersIn, onLayers } from '../../stacks/window/shared.ts';
-import { contract as tabs } from '../../tab/contract.ts';
+import { contract as tabs, headingIn, type Heading } from '../../tab/contract.ts';
 import { activeTab, type Tab } from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts';
 import { openedLinks, refreshRecent } from './actions.ts';
 import { grown, groupsOf, knownPull, type Groups, type Listing, type Row } from './listing.ts';
 import { main } from './main.ts';
-import { layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
+import { issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
 import { recentStore } from './rows.ts';
 import { readTyped, type RepoName, type Typed } from './typed.ts';
-import { blockedWords, isNotPull, refusalReason, wayLabel, type BlockedWay } from './words.ts';
+import {
+  blockedWords,
+  isNotPull,
+  ON_GITHUB,
+  refusalReason,
+  wayLabel,
+  type BlockedWay,
+} from './words.ts';
 
 /**
  * Something the box was asked to do that failed, said under its field as an error: what failed, why
@@ -437,16 +444,22 @@ export type OpenedHere =
 
 /**
  * Opens `text`, as the account the reader `chose` if given, and closes the box once it has; or says
- * why it didn't. Main opens a pull request in its tab at once, whatever GitHub does, and hands any
- * other web link to the browser.
+ * why it didn't. Main opens a pull request in its tab at once, whatever GitHub does, showing
+ * `heading`, what its row said of it, until GitHub answers, and hands any other web link to the
+ * browser.
  */
 export async function openText(
   text: string,
   chose?: { login: string; remember?: 'owner' | 'repo' },
+  heading?: Heading,
 ): Promise<OpenedHere | undefined> {
   boxStore.setState({ opening: true, error: undefined });
   try {
-    const done = await main().open({ text, ...(chose === undefined ? {} : { chose }) });
+    const done = await main().open({
+      text,
+      ...(chose === undefined ? {} : { chose }),
+      ...(heading === undefined ? {} : { heading }),
+    });
     if (done.kind === 'refused') {
       const reason = refusalReason(done.why);
       const title = isNotPull(done.why) ? 'Not a pull request link' : 'Couldn’t open the link';
@@ -470,8 +483,8 @@ export async function openText(
 /**
  * Does what `⏎` does on `row`. Its pull request opens as the account the row names, or the one main
  * chooses where it names none. A row for another account has main remember it for the pull request's
- * owner, or for its repository alone when the owner's repositories open with another. On one that
- * can't be opened, it only says why again: what helps has rows of its own.
+ * owner, or for its repository alone when the owner's repositories open with another. An issue opens
+ * on GitHub. On one that can't be opened, it only says why again: what helps has rows of its own.
  */
 export function openListed(row: Row): void {
   if (boxStore.getState().opening || waits(row)) return;
@@ -479,16 +492,23 @@ export function openListed(row: Row): void {
     case 'search':
       searchAgain(row.words);
       return;
-    case 'as':
-      void openText(rowLink(row.pull), { login: row.login, remember: row.remember });
+    case 'as': {
+      const { pull, login, remember } = row;
+      void openText(rowLink(pull), { login, remember }, headingIn(pull));
       return;
+    }
     case 'way':
       takeWay(row.way);
       return;
     case 'pull': {
       const { pull, blocked } = row;
       if (blocked === undefined) {
-        void openText(rowLink(pull), pull.login ? { login: pull.login } : undefined);
+        const chose = pull.login ? { login: pull.login } : undefined;
+        void openText(rowLink(pull), chose, headingIn(pull));
+        return;
+      }
+      if (blocked.why.kind === 'issue') {
+        void openText(issueLink(pull));
         return;
       }
       const { title, reason } = blockedWords(blocked.why, blocked);
@@ -510,6 +530,7 @@ export function rowAction(row: Row): string | undefined {
     case 'way':
       return wayLabel(row.way);
     case 'pull':
+      if (row.blocked?.why.kind === 'issue') return ON_GITHUB;
       // Its number, not a second "Open" beside the state's name.
       return row.blocked === undefined ? `Open #${row.pull.number}` : undefined;
     default:

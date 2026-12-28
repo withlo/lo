@@ -6,7 +6,8 @@
 // comment your pending review holds, so right before, Lo reads which it holds now: with one that was
 // neither listed as it was pressed nor written here, nothing goes, and the reader sees it first, or,
 // where GitHub leaves it out of what it gives Lo, is told to submit the review there. One that hasn't
-// left within 30 seconds of its press never goes: by then it would be a surprise.
+// left within 30 seconds of its press never goes, and is refused then, its turn come or not: by then
+// it would be a surprise.
 // The summary is kept until GitHub takes it, and is marked with the text sent, and when, while it's
 // sent. When GitHub's answer is lost, the mark stays, a restart included, and once a while has
 // passed since it was sent, Lo reads your latest reviews afresh and looks among them for it, by
@@ -126,7 +127,10 @@ export interface SubmitterOptions {
   readonly summaryChanged: (pull: PullRef, login: string) => void;
   /** GitHub took an approval of `login`'s on `pull`, or whether it did can't be told, or can again. */
   readonly approvalChanged: (pull: PullRef, login: string) => void;
-  /** A review didn't go, and nobody was told: the windows ask which ({@link Submitter.unsaid}). */
+  /**
+   * A review didn't go, or Lo can't tell, and nobody was told: the windows ask which
+   * ({@link Submitter.unsaid}).
+   */
   readonly refused: () => void;
   /** The view on screen. */
   readonly front: () => string;
@@ -169,6 +173,9 @@ class TooLate extends GithubError {
     super({ kind: 'notSent', message: `${LATE}.` });
   }
 }
+
+/** What comes of a review that hasn't left within {@link GOES_IN} of its press. */
+const TOO_LATE = { kind: 'refused', refusal: { kind: 'late' } } as const;
 
 /** The state a submitted review has, by its verdict. */
 const STATES: Readonly<Record<ReviewEvent, string>> = {
@@ -435,7 +442,7 @@ export function writeRefusal(refusal: ReviewWriteRefusal): SubmitRefusal {
  * Whether `reviews` hold the review sent with the summary `sent` at `sentAt`, by GitHub's clock, as
  * `asked`, if Lo knows: its pending review, submitted since, or one submitted no earlier than it
  * was sent, give or take {@link CLOCK_SLACK}, with that summary and verdict. Its verdict, when they
- * do, or `null` for one whose verdict Lo can't name, and its commit; nothing when they don't.
+ * do, or `null` for one whose verdict Lo can't name, its commit and its ID; nothing when they don't.
  */
 export function submittedAmong(
   reviews: readonly ReviewNode[],
@@ -450,7 +457,9 @@ export function submittedAmong(
     if (asked && review.state !== STATES[asked.event]) return false;
     return sent.trim() === '' || sameCommentText(review.body, sent);
   });
-  return found && { event: eventOf(found.state), on: found.commit?.toLowerCase() ?? null };
+  if (!found) return undefined;
+  const { id, state, commit } = found;
+  return { event: eventOf(state), on: commit?.toLowerCase() ?? null, id };
 }
 
 export class Submitter {
@@ -474,8 +483,13 @@ export class Submitter {
   readonly #wroteOver = new Map<string, string>();
   /** Why one that no window was told of didn't go, by account and pull request, while it stands. */
   readonly #refusals = new Map<string, SubmitRefusal>();
-  /** The waits before a read of GitHub: for a review whose answer was lost, or the merge status. */
-  readonly #looking = new Set<ReturnType<typeof setTimeout>>();
+  /** The reviews Lo can't tell of that no window was told so, by account and pull request. */
+  readonly #untold = new Set<string>();
+  /**
+   * What's still to come in its time: a read of GitHub, for a review whose answer was lost or for the
+   * merge status, and the end of the time a review pressed has to leave.
+   */
+  readonly #waits = new Set<ReturnType<typeof setTimeout>>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
   readonly #settling = new Map<string, ((approved: Approved) => void)[]>();
   /** The last approval GitHub took, or request for changes, by account and pull request. */
@@ -536,23 +550,24 @@ export class Submitter {
   }
 
   /**
-   * The next review that didn't go that no window has said, for the one that asks to say, once: but
-   * for one of the view on screen, whose header says it, as the header of any other will. The rest
-   * are kept until they're asked for.
+   * The next review that didn't go, or that Lo can't tell of, that no window has said, for the one
+   * that asks to say, once: but for one of the view on screen, whose header says it, as the header of
+   * any other will. The rest are kept until they're asked for.
    */
   unsaid(): UnsaidReview | null {
     const front = this.#targetOf(this.#options.front());
     for (const { login, pull, event, on, refusal } of this.#options.pressed.list()) {
-      if (!refusal) continue;
-      this.#options.pressed.drop(login, pull);
-      if (front && keyOf(front) === keyOf({ login, pull })) continue;
+      const key = keyOf({ login, pull });
+      if (refusal) this.#options.pressed.drop(login, pull);
+      else if (!this.#untold.delete(key)) continue;
+      if (front && keyOf(front) === key) continue;
       const { owner, name: repo } = pull.repo;
       const { number } = pull;
       return {
         pull: { kind: 'pull', owner, repo, number },
         as: login,
         review: { event, on },
-        refusal,
+        refusal: refusal ?? null,
       };
     }
     return null;
@@ -570,7 +585,7 @@ export class Submitter {
     const kept = this.#options.drafts.summary(login, pull);
     this.#wroteOver.delete(id);
     const submitting = this.#standing(keyOf(target), kept?.sent ?? null) ?? null;
-    const pressed = this.#ofPressed(keyOf(target), submitting);
+    const pressed = this.#ofPressed(target, submitting);
     // The window that asks says it.
     if (pressed.refusal) this.#options.pressed.drop(login, pull);
     const poller = await this.#options.poller(login);
@@ -688,52 +703,93 @@ export class Submitter {
     const identity = this.#pullOf(target);
     // Said once its turn comes.
     identity.catch(() => undefined);
+    // Too late for it to leave, that's said at once, though its turn is still to come. Another feature
+    // that asked for it has a limit of its own, and says so itself.
+    let over = false;
+    const { promise: lapsed, resolve: lapse } = Promise.withResolvers<SubmitOutcome>();
+    const lapses = () => {
+      over = true;
+      lapse(TOO_LATE);
+      this.#options.log(`submitting a review: ${LATE}.`);
+      try {
+        this.#unsent(target, TOO_LATE.refusal);
+      } catch (error) {
+        this.#options.log(`keeping why a review didn't go: ${describe(error)}`);
+      }
+    };
+    const left = Math.max(0, press.at + GOES_IN - this.#now());
+    const lapsing = press.asker ? undefined : this.#after(left, lapses);
+    const stillGoes = () => {
+      if (over) throw new TooLate();
+    };
+    const going = () => {
+      stillGoes();
+      this.#goesInTime(press.at);
+      this.#cancel(lapsing);
+    };
+    const goes = async (): Promise<SubmitOutcome> => {
+      try {
+        return await this.#options.reviews.inTurn(id, async (turn) => {
+          // Its reads would hold up what was pressed since.
+          stillGoes();
+          const { id: node, head, author } = await this.#pullOf(target, identity);
+          const own = sameLogin(author, login);
+          const review = yourReview(node, turn.review ?? { kind: 'unknown', why: 'not read' });
+          const planned = review.submit(event, body, own, at, head);
+          const refuse = (refusal: SubmitRefusal): SubmitOutcome => {
+            if (!over) this.#refused(target, refusal);
+            return { kind: 'refused', refusal };
+          };
+          if ('refusal' in planned) return refuse(planRefusal(planned));
+          const stops = await this.#unseen(target, turn, review.pending, press.shown);
+          if (stops) return refuse(stops);
+          // Nothing in it is news.
+          const says = body.trim() !== '' || review.pending !== undefined;
+          if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
+            return refuse({ kind: 'approved' });
+          }
+          const before = await this.#said(target, at);
+          stillGoes();
+          this.#before.set(key, before);
+          // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
+          const sentAt = this.#now();
+          this.#options.drafts.markSummarySent(login, pull, body, sentAt);
+          this.#press(target, { event, on: at, pending: review.pending?.id }, press, true);
+          let sent;
+          try {
+            sent = await turn.send(planned, press.asker?.going ?? going);
+          } catch (error) {
+            if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+            this.#lost(target, body, sentAt, this.#now());
+            return { kind: 'lost' };
+          }
+          // GitHub asked Lo to hold off, so it never came to leave: how submitting stands is by now of
+          // what was pressed since.
+          stillGoes();
+          if ('refusal' in sent) {
+            const refused = writeRefusal(sent);
+            this.#unsent(target, refused);
+            return { kind: 'refused', refusal: refused };
+          }
+          const { review: made = null } = sent;
+          this.#submitted(target, body, sentAt, { event, on: at, id: made });
+          return { kind: 'submitted', event, id: made };
+        });
+      } catch (error) {
+        // Said already, and another may have been pressed since.
+        if (over) return TOO_LATE;
+        // It didn't go: anything that may have came back as lost.
+        this.#options.log(`submitting a review: ${describe(error)}`);
+        const refusal = this.#failure(error);
+        this.#unsent(target, refusal);
+        if (error instanceof IpcError) throw error;
+        return { kind: 'refused', refusal };
+      }
+    };
     try {
-      return await this.#options.reviews.inTurn(id, async (turn) => {
-        const { id: node, head, author } = await this.#pullOf(target, identity);
-        const own = sameLogin(author, login);
-        const review = yourReview(node, turn.review ?? { kind: 'unknown', why: 'not read' });
-        const planned = review.submit(event, body, own, at, head);
-        const refuse = (refusal: SubmitRefusal): SubmitOutcome => {
-          this.#refused(target, refusal);
-          return { kind: 'refused', refusal };
-        };
-        if ('refusal' in planned) return refuse(planRefusal(planned));
-        const stops = await this.#unseen(target, turn, review.pending, press.shown);
-        if (stops) return refuse(stops);
-        // Nothing in it is news.
-        const says = body.trim() !== '' || review.pending !== undefined;
-        if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
-          return refuse({ kind: 'approved' });
-        }
-        this.#before.set(key, await this.#said(target, at));
-        // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
-        const sentAt = this.#now();
-        this.#options.drafts.markSummarySent(login, pull, body, sentAt);
-        this.#press(target, { event, on: at, pending: review.pending?.id }, press, true);
-        let sent;
-        try {
-          sent = await turn.send(planned, press.asker?.going ?? (() => this.#goesInTime(press.at)));
-        } catch (error) {
-          if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-          this.#lost(target, body, sentAt, this.#now());
-          return { kind: 'lost' };
-        }
-        if ('refusal' in sent) {
-          const refused = writeRefusal(sent);
-          this.#unsent(target, refused);
-          return { kind: 'refused', refusal: refused };
-        }
-        this.#submitted(target, body, sentAt, { event, on: at });
-        return { kind: 'submitted', event };
-      });
-    } catch (error) {
-      // It didn't go: anything that may have came back as lost.
-      this.#options.log(`submitting a review: ${describe(error)}`);
-      const refusal = this.#failure(error);
-      this.#unsent(target, refusal);
-      if (error instanceof IpcError) throw error;
-      return { kind: 'refused', refusal };
+      return await Promise.race([goes(), lapsed]);
+    } finally {
+      this.#cancel(lapsing);
     }
   }
 
@@ -745,19 +801,22 @@ export class Submitter {
    */
   check(id: string): boolean {
     const target = this.#targetOf(id);
-    if (!target || !this.look(target.login, target.pull)) return false;
-    // The dialog asks now, so a page says what the look finds, whoever asked for the review.
-    const key = keyOf(target);
-    if (this.#askers.get(key) === ITSELF) this.#askers.delete(key);
-    return true;
+    return target !== undefined && this.#lookAgain(target, true);
   }
 
   /** {@link Submitter.check}, for the review `login` sent to `pull`, whichever views show it. */
   look(login: string, pull: PullRef): boolean {
-    const target = { login, pull };
-    if (this.#stopped || this.#submitting.get(keyOf(target)) !== 'unknown') return false;
-    const kept = this.#options.drafts.summary(login, pull);
+    return this.#lookAgain({ login, pull }, false);
+  }
+
+  /** {@link Submitter.check} on `target`, asked for in the `dialog` or not. */
+  #lookAgain(target: Target, dialog: boolean): boolean {
+    const key = keyOf(target);
+    if (this.#stopped || this.#submitting.get(key) !== 'unknown') return false;
+    const kept = this.#options.drafts.summary(target.login, target.pull);
     if (kept?.sent == null) return false;
+    // A window says what this look finds, whoever asked for the review.
+    if (dialog && this.#askers.get(key) === ITSELF) this.#askers.delete(key);
     this.#lost(target, kept.sent, kept.sentAt ?? kept.savedAt);
     return true;
   }
@@ -956,8 +1015,8 @@ export class Submitter {
    */
   stop(): void {
     this.#stopped = true;
-    for (const timer of this.#looking) clearTimeout(timer);
-    this.#looking.clear();
+    for (const timer of this.#waits) clearTimeout(timer);
+    this.#waits.clear();
     for (const waiting of this.#settling.values()) {
       for (const resolve of waiting) resolve({ kind: 'unknown', why: NO_ANSWER });
     }
@@ -1083,6 +1142,15 @@ export class Submitter {
     return !this.#stopped && asker?.listening() === true;
   }
 
+  /** Lo can't tell whether the review sent on `target` was submitted, which some window says. */
+  #unknown(target: Target): void {
+    const hears = this.#hears(target);
+    this.#settled(target, 'unknown', null);
+    if (hears) return;
+    this.#untold.add(keyOf(target));
+    this.#options.refused();
+  }
+
   /** Keeps why the review pressed on `target` didn't go until a window has been told. */
   #keep(target: Target, why: SubmitRefusal): void {
     this.#options.pressed.refused(target.login, target.pull, why);
@@ -1107,12 +1175,20 @@ export class Submitter {
     else this.#options.pressed.keep(login, pull, review);
   }
 
-  /** What the review pressed at `key` is, while submitting stands as `state`, and why it didn't go. */
-  #ofPressed(key: string, state: Submitting | null): Pick<Submission, 'review' | 'refusal'> {
+  /**
+   * What the review pressed on `target` is, while submitting stands as `state`, why it didn't go, and
+   * whether a window is asked to say how it ends.
+   */
+  #ofPressed(
+    target: Target,
+    state: Submitting | null,
+  ): Pick<Submission, 'review' | 'refusal' | 'untold'> {
+    const key = keyOf(target);
     const pressed = state === null ? undefined : this.#pressed.get(key);
     return {
       review: pressed ? { event: pressed.event, on: pressed.on } : null,
       refusal: (state === 'notSubmitted' && this.#refusals.get(key)) || null,
+      untold: pressed !== undefined && !this.#hears(target),
     };
   }
 
@@ -1148,7 +1224,7 @@ export class Submitter {
           return;
         }
         this.#options.log(`looking whether a review was submitted: ${describe(error)}`);
-        this.#settled(target, 'unknown', null);
+        this.#unknown(target);
         return;
       }
       if (!still()) return;
@@ -1174,7 +1250,7 @@ export class Submitter {
       this.#later(wait, () =>
         look().catch((error: unknown) => {
           this.#options.log(`looking whether a review was submitted: ${describe(error)}`);
-          if (still()) this.#settled(target, 'unknown', null);
+          if (still()) this.#unknown(target);
         }),
       );
     later(Math.max(0, sentAt + settleAfter - this.#now()));
@@ -1182,12 +1258,27 @@ export class Submitter {
 
   /** Runs `read` once `wait` milliseconds have passed, unless Lo quits first. */
   #later(wait: number, read: () => Promise<void>): void {
-    if (this.#stopped) return;
-    const timer = setTimeout(() => {
-      this.#looking.delete(timer);
+    this.#after(wait, () => {
       read().catch((error: unknown) => this.#options.log(`reading again: ${describe(error)}`));
+    });
+  }
+
+  /** Runs `then` once `wait` milliseconds have passed, unless it's cancelled or Lo quits first. */
+  #after(wait: number, then: () => void): ReturnType<typeof setTimeout> | undefined {
+    if (this.#stopped) return undefined;
+    const timer = setTimeout(() => {
+      this.#waits.delete(timer);
+      then();
     }, wait);
-    this.#looking.add(timer);
+    this.#waits.add(timer);
+    return timer;
+  }
+
+  /** Has what waits for `timer` never run, if there's one. */
+  #cancel(timer: ReturnType<typeof setTimeout> | undefined): void {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.#waits.delete(timer);
   }
 
   /**
@@ -1205,6 +1296,7 @@ export class Submitter {
     const unsure = this.unsure(login, pull);
     if (now === null) this.#submitting.delete(key);
     else this.#submitting.set(key, now);
+    this.#untold.delete(key);
     // Settled, it's nothing for a Lo started again. One no window was told of is once it's told.
     if (now === null || (now === 'notSubmitted' && !this.#refusals.has(key))) {
       this.#options.pressed.drop(login, pull);
@@ -1254,7 +1346,7 @@ export class Submitter {
     if (this.#stopped || info === undefined || target === undefined) return;
     const { number } = info;
     const repo = `${info.repository.owner}/${info.repository.name}`;
-    const pressed = this.#ofPressed(keyOf(target), state);
+    const pressed = this.#ofPressed(target, state);
     try {
       this.#options.publish({ id, repo, number, state, ...pressed, submitted });
     } catch (error) {

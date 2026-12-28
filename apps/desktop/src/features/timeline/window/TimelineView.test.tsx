@@ -5,6 +5,7 @@
 // that stands for several, which `za` expands. A key on a row out of sight, which comes back first. And
 // a review's threads, a line for each.
 
+import type * as Code from '@lo/ui/code';
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { findScope, holdRegistry, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
@@ -17,6 +18,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
 import type * as Comments from '../../comments/window/shared.ts';
 import type * as Diff from '../../diff/window/shared.ts';
+import type { SentReview } from '../../review/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
@@ -24,6 +26,7 @@ import { READING } from './actions.ts';
 import feature from './index.ts';
 import { focusedRows, places, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
+import type * as Yours from './yours.ts';
 
 const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
@@ -57,6 +60,20 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
   goToThread: followed,
 }));
 
+/** The comments drawn, by their rows' keys, each time one is. */
+const drawn = vi.hoisted(() => [] as string[]);
+// Each comment's row asks this as it's drawn, for its Edit and Delete.
+vi.mock('./yours.ts', async (original) => {
+  const own = await original<typeof Yours>();
+  return {
+    ...own,
+    commentIn(...asked: Parameters<typeof own.commentIn>) {
+      drawn.push(asked[0].key);
+      return own.commentIn(...asked);
+    },
+  };
+});
+
 /** What a key or a click was refused with. */
 const refused = vi.hoisted(() => [] as string[]);
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
@@ -70,8 +87,8 @@ const editors = vi.hoisted(() => ({
   /** What each tells its box. */
   on: [] as ComposerEvents[],
 }));
-vi.mock('@lo/ui/code', () => ({
-  plainKeys: {},
+vi.mock('@lo/ui/code', async (original) => ({
+  ...(await original<typeof Code>()),
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;
@@ -112,6 +129,20 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   runOf: () => undefined,
 }));
 
+/** The review submitted from the view, if one was, and those the timeline said it shows. */
+const reviews = vi.hoisted(() => ({
+  sent: undefined as SentReview | undefined,
+  settled: [] as number[],
+}));
+vi.mock('../../review/window/shared.ts', () => ({
+  useSentReview: () => reviews.sent,
+  settleReview: (_view: string, wentAt: number) => {
+    reviews.settled.push(wentAt);
+  },
+  onReviewTaken: () => () => {},
+  readReviewsListed: () => {},
+}));
+
 /**
  * The text GitHub has of the reader's comment, what it had each time a rendering of that was asked
  * for, and what answers their edit.
@@ -132,7 +163,8 @@ let rereading: Promise<void> | undefined;
 
 const bridge = installBridge({
   'app.info': () => ({ nonce: 'n0' }),
-  'comments.current': () => ({ threads, review: undefined, drafts: undefined }),
+  'comments.current': () => ({ threads, turn: 1, review: undefined }),
+  'comments.currentDrafts': () => undefined,
   'comments.reread': () => rereading,
   'comments.resolve': () => ({ kind: 'done' }),
   'comments.draft': () => undefined,
@@ -179,14 +211,14 @@ function tab(): PullTab {
 const AT = '2026-11-06T12:00:00Z';
 
 /** A comment ravi-k wrote on the pull request. */
-function comment(id: string): Item {
+function comment(id: string, createdAt = AT): Item {
   return {
     kind: 'comment',
     comment: {
       id,
       author: { login: 'ravi-k', type: 'User' },
       body: 'Please wait.',
-      createdAt: AT,
+      createdAt,
       lastEditedAt: undefined,
       url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
       hidden: undefined,
@@ -204,6 +236,24 @@ function readMine(body: string): TimelineView {
   const times = { createdAt: AT, lastEditedAt: undefined };
   const mine = { id: 'IC_9', author, body, url, hidden: undefined, ...times, ...can };
   return readWith([{ cursor: 'IC_9', item: { kind: 'comment', comment: mine } }]);
+}
+
+/** A comment the reader sent, "Ship it.", which GitHub took at `at`, if it did. */
+function shipIt(state: Comments.OnPull['state'], at?: number): Comments.OnPull {
+  return {
+    key: 'box-1',
+    comment: undefined,
+    text: 'Ship it.',
+    state,
+    wentAt: 0,
+    at,
+    send: 1,
+    sentAt: undefined,
+    before: undefined,
+    over: [],
+    copy: undefined,
+    editedAt: undefined,
+  };
 }
 
 /** An event of one line. */
@@ -252,6 +302,8 @@ function command(id: string) {
 }
 
 let unmount = (): void => {};
+/** Shows the timeline drawn, or has another view over it. */
+let show = (_shown: boolean): void => {};
 
 /** The timeline, on screen as it's read. */
 async function drawTimeline(): Promise<HTMLElement> {
@@ -262,7 +314,11 @@ async function drawTimeline(): Promise<HTMLElement> {
     act(() => root.unmount());
     host.remove();
   };
-  act(() => root.render(<TimelineMiddle tab={tab()} shown />));
+  const own = tab();
+  show = (shown) => {
+    act(() => root.render(<TimelineMiddle tab={own} shown={shown} />));
+  };
+  show(true);
   await settle();
   return host;
 }
@@ -327,6 +383,7 @@ beforeEach(() => {
   threads = undefined;
   rereading = undefined;
   refused.length = 0;
+  bridge.calls.length = 0;
   toThread.mockClear();
   followed.mockClear();
   said.beside = false;
@@ -593,6 +650,116 @@ test('a comment sent from the box is the last row from the press, where `Esc` th
   expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
 });
 
+/** The reader approved from here, with `change`, and what GitHub's copy of that is. */
+function approving(change: Partial<SentReview>): TimelineView {
+  const wentAt = Date.now();
+  const approval: SentReview = {
+    event: 'APPROVE',
+    on: HEAD,
+    text: 'Ship it.',
+    comments: 0,
+    wentAt,
+    state: 'sending',
+    at: undefined,
+    id: undefined,
+    pending: undefined,
+    listed: new Set(),
+    ...change,
+  };
+  reviews.sent = approval;
+  onTestFinished(() => {
+    reviews.sent = undefined;
+  });
+  const at = new Date(wentAt + 500).toISOString();
+  const copy: Item = {
+    kind: 'review',
+    review: {
+      id: 'PRR_1',
+      author: { login: 'rozed-bot', type: 'User' },
+      body: approval.text,
+      state: 'APPROVED',
+      createdAt: at,
+      submittedAt: at,
+      lastEditedAt: undefined,
+      url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+      hidden: false,
+      commit: HEAD,
+      comments: approval.comments,
+    },
+  };
+  return readWith([
+    { cursor: 'IC_1', item: comment('IC_1') },
+    { cursor: 'answered:PRR_1', item: copy },
+  ]);
+}
+
+/** The events drawn, and the one the keyboard is on. */
+function events(host: HTMLElement) {
+  const rows = [...host.querySelectorAll<HTMLElement>('[role="option"]')];
+  return { rows, on: rows.find((row) => row.getAttribute('aria-selected') === 'true') };
+}
+
+/** `j`, `times` times. */
+async function goDown(times: number): Promise<void> {
+  for (let row = 0; row < times; row += 1) {
+    await act(async () => {
+      await command('timeline.down').run(NO_TARGET);
+    });
+  }
+}
+
+test('a review submitted is the last row from the press, and GitHub’s copy takes its place, with the keyboard', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const taken = approving({});
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const last = () => host.querySelector<HTMLElement>('ol > li:last-child')!;
+  expect(last().textContent).toContain('rozed-bot approved these changes');
+  expect(last().textContent).toContain('Submitting…');
+  expect(last().textContent).toContain('Ship it.');
+  const { wentAt } = reviews.sent!;
+  expect(reviews.settled).not.toContain(wentAt);
+  await goDown(2);
+  expect(events(host).on).toBe(last());
+
+  act(() => takeTimeline(taken));
+  await settle();
+  expect(events(host).rows).toHaveLength(3);
+  expect(last().dataset['key']).toBe('PRR_1');
+  expect(events(host).on).toBe(last());
+  expect(last().textContent).not.toContain('Submitting…');
+  expect(reviews.settled).toContain(wentAt);
+});
+
+test('a review submitted has its comments’ threads under it from the press, and GitHub’s copy moves none, nor the keyboard on one', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  threads = held('ready', [thread('T1', 41, 'PRR_1'), thread('T2', 60, 'PRR_1')]);
+  said.beside = true;
+  const taken = approving({ pending: 'PRR_1', comments: 2 });
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const before = events(host).rows;
+  expect(before.slice(3).map((row) => row.textContent)).toEqual([
+    'retry.ts · line 41',
+    'retry.ts · line 60',
+  ]);
+  await goDown(4);
+  expect(events(host).on).toBe(before[4]);
+  expect(followed.mock.lastCall?.[1]).toBe('T2');
+  followed.mockClear();
+
+  act(() => takeTimeline(taken));
+  await settle();
+  const { rows } = events(host);
+  expect(rows).toHaveLength(5);
+  expect(rows.every((row, at) => row === before[at])).toBe(true);
+  expect(before[2]!.textContent).not.toContain('Submitting…');
+  expect(events(host).on).toBe(before[4]);
+  expect(followed).not.toHaveBeenCalled();
+});
+
 test('an edited comment says its new words from the press, and no rendering of them is asked for until GitHub has them', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   github.text = 'Old words.';
@@ -623,22 +790,7 @@ test('an edited comment says its new words from the press, and no rendering of t
 
 test('`i` on a comment whose file came in just now, so it went, says it’s being sent', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
-  going.sent = [
-    {
-      key: 'box-1',
-      comment: undefined,
-      text: 'Ship it.',
-      state: 'uploading',
-      wentAt: 0,
-      at: undefined,
-      send: 1,
-      sentAt: undefined,
-      before: undefined,
-      over: [],
-      copy: undefined,
-      editedAt: undefined,
-    },
-  ];
+  going.sent = [shipIt('uploading')];
   await drawTimeline();
   act(() => takeTimeline(read('IC_1')));
   await settle();
@@ -651,11 +803,15 @@ test('`i` on a comment whose file came in just now, so it went, says it’s bein
   expect(refused).toEqual(['Sending…']);
 });
 
+/** Whether `value`, written out as JSON, is a row, which is how two of them are compared. */
+const isRow = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && 'kind' in value && 'key' in value;
+
 test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   const measured = layOut();
-  const compared = vi.spyOn(JSON, 'stringify');
-  onTestFinished(() => compared.mockRestore());
+  const written = vi.spyOn(JSON, 'stringify');
+  onTestFinished(() => written.mockRestore());
   /** How many rows ten scrolls in a frame measure, with a comment held over `count` more rows. */
   const scrolled = async (count: number): Promise<number> => {
     const host = await drawTimeline();
@@ -675,14 +831,15 @@ test('a scroll while something is held measures as few rows however long the tim
     await settle();
     expect(newsButton(host)?.textContent).toContain('1 new comment');
 
-    compared.mockClear();
+    written.mockClear();
     measured.rows = 0;
     const pane = host.querySelector('[data-lo-scope="timeline"]')!;
     for (let times = 0; times < 10; times++) pane.dispatchEvent(new Event('scroll'));
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(compared).not.toHaveBeenCalled();
+    // Rows alone: a box typed in before this writes out its text once typing has paused.
+    expect(written.mock.calls.filter(([value]) => isRow(value))).toEqual([]);
     const { rows } = measured;
     unmount();
     nextView();
@@ -692,6 +849,27 @@ test('a scroll while something is held measures as few rows however long the tim
   expect(few).toBeGreaterThan(0);
   expect(few).toBeLessThanOrEqual(3);
   expect(await scrolled(100)).toBe(few);
+});
+
+test('the event it opens on is marked, and ringed once a key moves the keyboard, until focus leaves the list', async () => {
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+  const on = () => list.querySelector('[aria-selected="true"]')!;
+  const ringed = () => on().className.includes('shadow-ring-inset');
+  act(() => list.focus());
+  expect(on().classList.contains('tl-current')).toBe(true);
+  expect(ringed()).toBe(false);
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(ringed()).toBe(true);
+  act(() => list.blur());
+  expect(ringed()).toBe(false);
+  act(() => list.focus());
+  expect(ringed()).toBe(false);
 });
 
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
@@ -740,8 +918,8 @@ function review(comments: number, id = 'R1'): Timeline['items'][number] {
   };
 }
 
-/** A thread `R1` started, whose comment has no words to wait for. */
-function thread(id: string, line: number): ThreadRow {
+/** A thread review `by` started, whose comment has no words to wait for. */
+function thread(id: string, line: number, by = 'R1'): ThreadRow {
   return {
     id,
     path: 'src/net/retry.ts',
@@ -768,7 +946,7 @@ function thread(id: string, line: number): ThreadRow {
         hidden: null,
         viewerCanUpdate: false,
         viewerCanDelete: false,
-        review: 'R1',
+        review: by,
       },
     ],
     viewerCanReply: true,
@@ -840,6 +1018,13 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   expect(bridge.calls).toContainEqual([
     'comments.resolve',
     { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
+  ]);
+  // `gx` opens the comment there, not the review.
+  await act(async () => {
+    await command('timeline.openOnGithub').run(target);
+  });
+  expect(went()).toEqual([
+    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
   ]);
 });
 
@@ -922,10 +1107,16 @@ test('`⏎` on the line that stands for the rest of a review’s threads shows t
   // Its menu has no Show in diff.
   expect(enter.listed?.({ kind: 'row', row })).toBe(false);
   expect(enter.labelled?.({ kind: 'row', row })).toBe('Expand review');
+  act(() => focusedRows.set(VIEW, row));
+  const RING = '[class*="timeline:shadow-ring-inset"]';
+  const ringed = () => [...rows()].map((each) => each.querySelector(RING) !== null);
+  expect(ringed()).not.toContain(true);
   await act(async () => {
     await enter.run({ kind: 'row', row });
   });
   expect(rows()).toHaveLength(11);
+  // The key leaves its ring on the line, still where the keyboard is.
+  expect(ringed().indexOf(true)).toBe(8);
 });
 
 test('comments GitHub left out are read again from their line by `⏎`, which says so meanwhile', async () => {
@@ -966,6 +1157,53 @@ test('opening on the review the reader was last on leaves the diff beside where 
     await command('timeline.down').run(NO_TARGET);
   });
   expect(followed.mock.lastCall?.[1]).toBe('T1');
+});
+
+test('as time goes on, and as it comes back on screen, only the rows whose words for when they were change are drawn again', async () => {
+  const now = Date.parse(AT) + 3 * 24 * 60 * 60_000;
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now });
+  onTestFinished(() => void vi.useRealTimers());
+  const host = await drawTimeline();
+  const minutesAgo = new Date(now - 5 * 60_000).toISOString();
+  act(() =>
+    takeTimeline(
+      readWith([
+        { cursor: 'c1', item: comment('IC_1') },
+        { cursor: 'c2', item: comment('IC_2', minutesAgo) },
+      ]),
+    ),
+  );
+  await settle();
+  const words = () => host.querySelector('[data-key="IC_2"]')?.textContent;
+  expect(words()).toContain('5 min ago');
+  drawn.length = 0;
+  act(() => void vi.advanceTimersByTime(60_000));
+  expect(words()).toContain('6 min ago');
+  expect(drawn).toEqual(['IC_2']);
+  show(false);
+  act(() => void vi.advanceTimersByTime(1000));
+  show(true);
+  await settle();
+  expect(drawn).toEqual(['IC_2']);
+});
+
+test('a comment GitHub takes long after it was sent says when GitHub took it, and counts from there', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'setInterval', 'clearInterval'],
+    now: Date.parse(AT) + 60_000,
+  });
+  onTestFinished(() => void vi.useRealTimers());
+  going.sent = [shipIt('sending')];
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  act(() => void vi.advanceTimersByTime(3 * 60_000));
+  going.sent = [shipIt('sent', Date.now())];
+  show(true);
+  const words = () => host.querySelector('[data-key="sent:box-1"]')?.textContent;
+  expect(words()).toContain('just now');
+  act(() => void vi.advanceTimersByTime(2 * 60_000));
+  expect(words()).toContain('2 min ago');
 });
 
 test('a thread that goes leaves the keyboard to the next line, and the diff beside stays', async () => {

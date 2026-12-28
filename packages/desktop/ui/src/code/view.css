@@ -153,8 +153,8 @@
 }
 
 /*
- * The cursor on a file's header, or the row under it, is the ring around the header's band: no
- * column draws a cursor there, focused or hollow.
+ * The cursor on a file's header, or the row under it, is the ball on the header's band, and the ring
+ * around it once a key brought it there: no column draws a cursor there, focused or hollow.
  */
 .lo-diffview .cm-editor.lo-onheader :is(.cm-cursorLayer, .cm-vimCursorLayer) {
   visibility: hidden;
@@ -236,6 +236,10 @@
   border: 0;
   background: transparent;
   cursor: default;
+}
+/* In a block of code on a page, it's placed in the block, which the page may cut off. */
+.cm-editor > .lo-gutteradd {
+  position: absolute;
 }
 .lo-gutteradd:hover:not([aria-disabled='true']) {
   background: var(--lo-hover);
@@ -899,32 +903,4 @@
 .lo-diffcomposer .cm-editor[hidden],
 .lo-diffcomposer [hidden] {
   display: none !important;
-}
-/*
- * The search of a code view's text with Vim keys off: one field, docked at the foot of the code as
- * Vim's command line is with them on.
- */
-.lo-codesearch {
-  display: flex;
-  padding: 0 10px;
-}
-.lo-codesearch__field {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: var(--lo-fg);
-  font: 400 12px/24px var(--lo-font-mono);
-  font-variant-ligatures: none;
-  outline: none;
-}
-.lo-codesearch__field::placeholder {
-  color: var(--lo-fg-subtle);
-}
-.lo-codesearch__nomatch {
-  margin-left: 10px;
-  color: var(--lo-fg-muted);
-  font: 400 12px/24px var(--lo-font-mono);
-  font-variant-ligatures: none;
-  white-space: nowrap;
 }

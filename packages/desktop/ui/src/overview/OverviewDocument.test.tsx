@@ -26,6 +26,7 @@ import {
 import { cleanUp, click, disallowed, focus, ids, press, render, rerender } from '../../test/dom.ts';
 import { FakeResizeObserver, resize } from '../../test/figures.ts';
 import { isMarkdownAttribute, MARKDOWN_ELEMENTS, sameGeneration } from '../markdown/index.ts';
+import { askToOpen } from '../reveal.ts';
 import {
   alphabetical,
   blockHints,
@@ -324,6 +325,15 @@ const withTabs = (count: number) =>
 /** Each tab's `aria-selected`. */
 const selected = (page: HTMLElement) =>
   [...page.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute('aria-selected'));
+
+it('shows the tab a search goes to something in', () => {
+  const page = render(<OverviewDocument tree={withTabs(3)} />);
+  const panel = page.querySelectorAll('[role="tabpanel"]')[2]!;
+  expect(panel.hasAttribute('hidden')).toBe(true);
+  act(() => askToOpen(panel));
+  expect(selected(page)).toEqual(['false', 'false', 'true']);
+  expect(panel.hasAttribute('hidden')).toBe(false);
+});
 
 describe('drawing again', () => {
   it('keeps what the reader opened while the tree is the same, and starts a new tree fresh', () => {

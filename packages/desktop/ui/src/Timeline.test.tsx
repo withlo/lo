@@ -12,6 +12,7 @@ import { terms, testCommands, type Ran } from '../test/commands.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
+import { UNSEARCHED_ATTRIBUTE } from './find.ts';
 import { exactly } from './formats.ts';
 import { Label, labelColor } from './Label.tsx';
 import { LOADING_DELAY_MS } from './Loading.tsx';
@@ -59,6 +60,18 @@ const LINKS: TimelineLinks = {
   follow: () => undefined,
 };
 
+/** The ring on the row a key moved the keyboard to. */
+const RING = 'group-focus-visible/timeline:shadow-ring-inset';
+
+/** A line under a review with the keyboard on it, which a key moved it to when `ringed`. */
+function lineUnder(ringed: boolean): Element {
+  return render(
+    <Timeline links={LINKS} tabIndex={0} focused="PRR_1/T1" ringed={ringed}>
+      <TimelineThread thread={undefined} item="PRR_1/T1" />
+    </Timeline>,
+  ).querySelector('ol > li')!;
+}
+
 /** What opens and closes a row's list. The app's own command for it isn't the design system's. */
 const EXPAND = { command: 'terms.expand', target: { kind: 'row', row: 'c1' } } as const;
 
@@ -74,6 +87,13 @@ function button(within: Element, label: string): HTMLButtonElement {
   );
   if (found === undefined) throw new Error(`No button ${label}.`);
   return found;
+}
+
+/** What `host` says a search of it can't look in, down the page. */
+function leftOut(host: HTMLElement): (string | null)[] {
+  return [...host.querySelectorAll(`[${UNSEARCHED_ATTRIBUTE}]`)].map((each) =>
+    each.getAttribute(UNSEARCHED_ATTRIBUTE),
+  );
 }
 
 /** A timeline whose button for what's new says `says`. */
@@ -245,6 +265,7 @@ describe('Timeline', () => {
     // Its text isn't drawn, so nothing in it loads.
     expect(hidden.querySelector('[data-testid="body"]')).toBeNull();
     expect(row(hidden).textContent).toContain('Hidden · outdated');
+    expect(leftOut(hidden)).toEqual(['hidden']);
     click(button(row(hidden), 'Show comment'));
     expect(onShow).toHaveBeenCalledOnce();
   });
@@ -342,6 +363,8 @@ describe('Timeline', () => {
       '34 more',
       '34 more',
     ]);
+    // A search looks in the threads once they're shown.
+    expect([0, 1, 2].map((at) => leftOut(row(host, at)))).toEqual([['row'], [], ['row']]);
     click(row(host).querySelector('button')!);
     expect(ran).toHaveLength(1);
   });
@@ -481,6 +504,7 @@ describe('Timeline', () => {
     );
     const host = render(drawn(false));
     const only = row(host);
+    expect(leftOut(host)).toEqual(['row']);
     // Folded, what they did together, and the commits they brought.
     expect(only.textContent).toContain('ravi-k force-pushed 2 times 9c1d2aa→b2f19d4 r4');
     expect(only.textContent).not.toContain('a91c4e2');
@@ -530,6 +554,7 @@ describe('Timeline', () => {
     );
     const [many, one] = [...host.querySelectorAll('li')];
     expect(many?.textContent).toBe('120 older eventsOpen on GitHub');
+    expect(leftOut(host)).toEqual(['older', 'older']);
     expect(one?.textContent).toBe('1 older eventOpen on GitHub');
     click(button(many!, 'Open on GitHub'));
     expect(onSee).toHaveBeenCalledOnce();
@@ -543,6 +568,7 @@ describe('Timeline', () => {
     );
     const older = host.querySelector('li');
     expect(older?.textContent).toBe('Reading older events…');
+    expect(leftOut(host)).toEqual(['olderReading']);
     expect(older?.querySelector('.spinner')).not.toBeNull();
     expect(older?.querySelector('button')).toBeNull();
   });
@@ -695,6 +721,23 @@ describe('Timeline', () => {
       'false',
     ]);
     expect(rows.map((each) => each.hasAttribute('data-focused'))).toEqual([false, true, false]);
+    // It's marked, and ringed only once a key has moved the keyboard there.
+    expect(rows.map((each) => each.classList.contains('tl-current'))).toEqual([false, true, false]);
+    expect(rows.some((each) => each.classList.contains(RING))).toBe(false);
+    const ringed = render(
+      <Timeline links={LINKS} tabIndex={0} focused="PRR_1" ringed>
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
+          queued
+        </TimelineEvent>
+        <TimelineOlder count={3} item="older" />
+      </Timeline>,
+    ).querySelectorAll('ol > li');
+    expect([...ringed].map((each) => each.classList.contains(RING))).toEqual([true, false]);
+    // A line under a review is marked too, and its ring is on the line, inside the review's card.
+    const opened = lineUnder(false);
+    expect(opened.classList.contains('tl-current')).toBe(true);
+    expect(opened.querySelector(`[class~="${RING}"]`)).toBeNull();
+    expect(lineUnder(true).querySelector(`[class~="${RING}"]`)).not.toBeNull();
     // With no row named, it names none.
     const unfocused = render(
       <Timeline links={LINKS}>
@@ -840,7 +883,7 @@ describe('Timeline', () => {
     ]);
   });
 
-  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+  it('draws a comment or a review on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
     vi.useFakeTimers();
     onTestFinished(() => {
       vi.useRealTimers();
@@ -857,9 +900,18 @@ describe('Timeline', () => {
           body={<p>Mine.</p>}
         />
         <TimelineComment author="tess-okafor" when="now" at={AT} mine menu body={<p>Sent.</p>} />
+        <TimelineReview
+          author="tess-okafor"
+          when="now"
+          at={AT}
+          verdict="approved"
+          going={{ since: Date.now(), review: true }}
+        />
       </Timeline>,
     );
-    const [going, sent] = [row(host, 0), row(host, 1)];
+    const [going, sent, review] = [row(host, 0), row(host, 1), row(host, 2)];
+    expect(review.textContent).toContain('tess-okafor approved these changes');
+    expect(review.querySelector('.sr-only')?.textContent).toBe('Submitting…');
     expect(going.textContent).toContain('tess-okafor (you) commented');
     expect(going.textContent).toContain('Mine.');
     // In the room its time will take, nothing at first.
@@ -867,6 +919,7 @@ describe('Timeline', () => {
     expect(going.querySelector('.spinner')).toBeNull();
     act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
     expect(going.querySelector('.spinner')).not.toBeNull();
+    expect(review.querySelector('.spinner')).not.toBeNull();
     // Its `⋯` is there from the start, so nothing moves as GitHub has it.
     expect(going.querySelectorAll('button')).toHaveLength(1);
     expect(sent.querySelector('time')?.textContent).toBe('now');
@@ -1019,9 +1072,7 @@ describe('Timeline', () => {
         <TimelineOlder count={3} menu />
       </Timeline>,
     );
-    expect(await missingRules(host, ['group-focus-visible/timeline:shadow-ring-inset'])).toEqual(
-      [],
-    );
+    expect(await missingRules(host, [RING])).toEqual([]);
     expect(await missingRules(render(<TimelineSkeleton />))).toEqual([]);
     const css = await buildCss(['tl-row']);
     expect(css).toMatch(/&:first-child::before\s*\{\s*top: calc\(/);

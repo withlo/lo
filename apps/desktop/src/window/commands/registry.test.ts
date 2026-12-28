@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   canEscape,
+  closeOnEscape,
   escapeToMiddle,
   focusAgain,
   focusMiddle,
@@ -85,6 +86,30 @@ describe('the middle view', () => {
     taken.push(setMiddle(plain));
     escapeToMiddle();
     expect(plain.focus).toHaveBeenCalledOnce();
+  });
+
+  it('closes what’s over it at Esc, once it has nothing of its own open', () => {
+    const list = document.createElement('div');
+    document.body.append(list);
+    let open = true;
+    const own = vi.fn<() => void>(() => {
+      open = false;
+    });
+    const over = vi.fn<() => void>();
+    const under = { ...view(undefined, list), escape: () => (open ? own : undefined) };
+    taken.push(setMiddle(under));
+    const stop = closeOnEscape((focused) => (focused === document.body ? over : undefined));
+    escapeToMiddle();
+    expect([own, over].map((each) => each.mock.calls.length)).toEqual([1, 0]);
+    escapeToMiddle();
+    expect([own, over].map((each) => each.mock.calls.length)).toEqual([1, 1]);
+    expect(under.focus).not.toHaveBeenCalled();
+    // Not with focus in another view, whose Esc is its own.
+    expect(canEscape(list)).toBe(false);
+    stop();
+    escapeToMiddle();
+    expect(over).toHaveBeenCalledOnce();
+    expect(under.focus).toHaveBeenCalledOnce();
   });
 
   it('says Esc has nowhere to go with focus already where the view puts it, and nothing open', () => {

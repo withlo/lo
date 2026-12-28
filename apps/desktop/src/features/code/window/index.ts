@@ -20,7 +20,7 @@ import {
 import { dialogs, onClosed, right, status as statusBar } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import { hints } from '../settings.ts';
-import { CodeOverlays, ReferencesPanel, SaidStatus } from './Code.tsx';
+import { CodeOverlays, ReferencesPanel } from './Code.tsx';
 import { takeIndex } from './indexes.ts';
 import { IndexStatus } from './IndexStatus.tsx';
 import { main } from './main.ts';
@@ -141,12 +141,6 @@ export default {
       render: ({ tab }) => createElement(ServerItems, { tab }),
     }),
     defineView(dialogs, { id: 'code.log', order: 40, render: () => createElement(ServerLog) }),
-    // What a key that found nothing says, after the rest.
-    defineView(statusBar, {
-      id: 'code.said',
-      order: 90,
-      render: ({ tab }) => createElement(SaidStatus, { tab }),
-    }),
     // After the threads.
     defineView(right, {
       id: REFERENCES,

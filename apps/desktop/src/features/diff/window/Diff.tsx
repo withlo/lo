@@ -32,6 +32,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import { flushSync } from 'react-dom';
 
 import { Slot } from '../../../window/slots.tsx';
+import { FindIn } from '../../find/window/shared.ts';
 import {
   comparedIn,
   revisionLabel,
@@ -65,6 +66,7 @@ import { drawnFor, loaderOf, onDrawn, revealWaiting, useSnapshot } from './tabs.
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { threader } from './threads.ts';
 import { wantedIn } from './wanted.ts';
+import { DIFF_VIEW } from './whole.ts';
 
 /** The order each tab's diff is drawn in. */
 const orders = tabState<KeptOrder | undefined>(() => undefined);
@@ -433,14 +435,24 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       {showsBox ? (
         // Each view is drawn in a layer of its own, the next over the last until it's in its place.
         // The next, drawn, can take focus as it's drawn, unseen, so the box takes input again then.
-        <div
-          ref={box}
-          className="relative min-h-0 flex-1"
-          data-lo-diff={tab.id}
-          data-lo-held={stale || undefined}
-          aria-busy={stale || undefined}
-          inert={stale && want === undefined}
-        />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={box}
+            className="relative min-h-0 flex-1"
+            data-lo-diff={tab.id}
+            data-lo-held={stale || undefined}
+            aria-busy={stale || undefined}
+            inert={stale && want === undefined}
+          />
+          <FindIn
+            tab={tab.id}
+            view={DIFF_VIEW}
+            shown={shown}
+            finder={drawnKey === undefined ? undefined : view.current?.view.finder}
+            focus={() => view.current?.view.focus()}
+            underHeader
+          />
+        </div>
       ) : (
         <Waiting tab={tab} said={said} threads={saysWaiting} />
       )}

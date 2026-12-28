@@ -17,6 +17,7 @@ import { Collapse } from './Collapse.tsx';
 import { CommandButton } from './CommandButton.tsx';
 import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import type { CopySaid } from './CopyButton.tsx';
+import { unsearched } from './find.ts';
 import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -136,6 +137,7 @@ export interface TimelineLinks {
 interface Rows {
   readonly prefix: string;
   readonly focused: string | undefined;
+  readonly ringed: boolean;
   readonly links: TimelineLinks;
 }
 
@@ -172,8 +174,7 @@ export interface TimelineRowProps extends TimelineRowAttributes {
   marker: TimelineMarker;
   /**
    * The keyboard is on it: by default, when its `item` is the one the timeline's `focused` names.
-   * It's ringed only while the timeline itself has keyboard focus, since the timeline is one
-   * focusable element with its rows as active descendants.
+   * A ball before its marker says so, and the timeline's `ringed` rings it.
    */
   focused?: boolean | undefined;
   /** The last event, with only lines of its own card after it: the rail ends at its marker. */
@@ -183,14 +184,14 @@ export interface TimelineRowProps extends TimelineRowAttributes {
 
 /**
  * What says a row is one of its timeline's options, for its `item`, and whether the keyboard is on
- * it: `focused` where it's given, or else as the timeline says.
+ * it: `focused` where it's given, or else as the timeline says, which says whether it's ringed too.
  */
 function useOption(item: string | undefined, focused: boolean | undefined) {
   const rows = use(RowsContext);
   const on = focused ?? (item !== undefined && rows?.focused === item);
   const id = item !== undefined && rows !== undefined ? rowId(rows.prefix, item) : undefined;
   const option = { id, role: 'option', 'aria-selected': on, 'data-focused': on ? '' : undefined };
-  return { on, option };
+  return { on, ringed: on && rows?.ringed === true, option };
 }
 
 /**
@@ -206,13 +207,13 @@ export function TimelineRow({
   className = '',
   ...rest
 }: TimelineRowProps) {
-  const { on, option } = useOption(item, focused);
+  const { on, ringed, option } = useOption(item, focused);
   return (
     <li
       {...option}
       {...rest}
       data-rail={railEnds ? 'ends' : undefined}
-      className={`tl-row flex tl-marked rounded-md py-8 ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''} ${className}`}
+      className={`tl-row flex tl-marked rounded-md py-8 ${on ? 'tl-current' : ''} ${ringed ? 'group-focus-visible/timeline:shadow-ring-inset' : ''} ${className}`}
     >
       <Marker marker={marker} />
       <div className="min-w-0 flex-1">{children}</div>
@@ -228,9 +229,15 @@ export interface TimelineProps extends Omit<
   children: ReactNode;
   /**
    * The row the keyboard is on, by its `item`: the timeline names it as its active descendant,
-   * and rings it while the timeline has keyboard focus. It must be one of the rows.
+   * and marks it. It must be one of the rows.
    */
   focused?: string | undefined;
+  /**
+   * A key moved the keyboard to that row, rather than the timeline opening on it: it's ringed too
+   * while the timeline has keyboard focus. A row can be taller than the pane, so a ring that comes
+   * unasked would be the loudest thing on it.
+   */
+  ringed?: boolean | undefined;
   /** What the links in its rows open. */
   links: TimelineLinks;
   /** The list itself, which can take focus, with the row the keyboard is on as its active descendant. */
@@ -253,6 +260,7 @@ export interface TimelineProps extends Omit<
 export function Timeline({
   children,
   focused,
+  ringed = false,
   links,
   listRef,
   lead,
@@ -262,7 +270,10 @@ export function Timeline({
   ...rest
 }: TimelineProps) {
   const prefix = useId();
-  const rows = useMemo<Rows>(() => ({ prefix, focused, links }), [prefix, focused, links]);
+  const rows = useMemo<Rows>(
+    () => ({ prefix, focused, ringed, links }),
+    [prefix, focused, ringed, links],
+  );
   return (
     <div className="@container py-24">
       <div className="timeline-inset">
@@ -713,7 +724,7 @@ export function TimelineForcePush({
     >
       <Line time={{ when, at }} menu={menu}>
         <TimelineName bot={bot}>{actor}</TimelineName>{' '}
-        <span>
+        <span {...(each?.open === false ? unsearched('row') : {})}>
           force-pushed{branch === 'base' && ' the base branch'}
           {each && ` ${each.pushes.length} times`}
         </span>{' '}
@@ -771,7 +782,10 @@ export interface TimelineHidden {
 
 function HiddenBody({ hidden }: { hidden: TimelineHidden }) {
   return (
-    <div className="flex items-center gap-8 px-12 py-8 text-fg-muted text-small">
+    <div
+      className="flex items-center gap-8 px-12 py-8 text-fg-muted text-small"
+      {...unsearched('hidden')}
+    >
       <span>
         {hidden.reason === undefined || hidden.reason === ''
           ? 'Hidden'
@@ -917,6 +931,11 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, Pos
   unread?: { count: number; trying?: boolean | undefined; onRetry: () => void } | undefined;
   focused?: boolean | undefined;
   railEnds?: boolean | undefined;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
 }
 
 /**
@@ -940,6 +959,7 @@ export function TimelineReview({
   unread,
   focused,
   menu = false,
+  going,
   ...row
 }: TimelineReviewProps) {
   const { words, glyph, tone } = VERDICTS[verdict];
@@ -964,7 +984,11 @@ export function TimelineReview({
           </span>
           {dismissed && <Tag>Dismissed</Tag>}
           <span className="ms-auto flex items-center gap-x-8">
-            <When when={when} at={at} edited={edited} />
+            {going === undefined ? (
+              <When when={when} at={at} edited={edited} />
+            ) : (
+              <CommentTime when={when} at={at} going={going} />
+            )}
             {menu && <MoreButton shy />}
           </span>
         </div>
@@ -1036,14 +1060,14 @@ function Under({
   className = '',
   ...rest
 }: TimelineUnderProps) {
-  const { on, option } = useOption(item, focused);
+  const { on, ringed, option } = useOption(item, focused);
   return (
     <li
       {...option}
       {...rest}
       {...shyScope(menu)}
       data-rail={rail ? undefined : 'none'}
-      className={`tl-row flex tl-marked ${last ? 'pb-8' : ''} ${className}`}
+      className={`tl-row flex tl-marked tl-under ${on ? 'tl-current' : ''} ${last ? 'pb-8' : ''} ${className}`}
     >
       <span className="tl-marker flex-none" aria-hidden="true" />
       {/* Over the card's own edge, which is a ring outside its box. */}
@@ -1051,7 +1075,7 @@ function Under({
         className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : ''}`}
       >
         <div
-          className={`flex h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}
+          className={`flex h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${ringed ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}
         >
           {children}
           {menu && <MoreButton shy />}
@@ -1174,7 +1198,7 @@ export function TimelineMoreThreads({
       <span className="-mx-6 flex flex-none">
         <Chevron command={command} open={open} focusable={false} />
       </span>
-      <span className="flex-1">
+      <span className="flex-1" {...(open ? {} : unsearched('row'))}>
         <span className="lo-num">{count}</span> more
         {unresolved > 0 && (
           <>
@@ -1353,7 +1377,10 @@ export function TimelineOlder({
 }: TimelineOlderProps) {
   return (
     <TimelineRow marker={{ glyph: 'more' }} focused={focused} {...row} {...shyScope(menu)}>
-      <div className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-2 text-fg-muted text-small">
+      <div
+        className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-2 text-fg-muted text-small"
+        {...unsearched(reading === true ? 'olderReading' : 'older')}
+      >
         {reading ? (
           <span className="inline-flex items-center gap-6" aria-busy="true">
             <Spinner />

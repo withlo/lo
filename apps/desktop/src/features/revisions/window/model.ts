@@ -5,6 +5,7 @@
 import { ago, type RevisionPickerRow, type RevisionShortcut, type RevisionTag } from '@lo/ui';
 
 import { explain } from '../../../window/explain.ts';
+import { withoutBidi } from '../../tab/window/shared.ts';
 import type { Compared, ComparisonView, RevisionRow, RevisionsProblem } from '../contract.ts';
 
 /** The base's row in the picker, last. */
@@ -92,8 +93,8 @@ export function reasonOf(view: ComparisonView, compared: Compared): string | und
   return undefined;
 }
 
-/** What a revision's push did, as its row says it. */
-function lineOf(view: ComparisonView, revision: RevisionRow, index: number): string {
+/** What a revision's push did, where it did more than add to the one before. */
+function didOf(view: ComparisonView, revision: RevisionRow, index: number): string | undefined {
   if (!revision.available) return 'No longer on GitHub';
   if (revision.number === null) return 'Reviewed, never pushed';
   if (revision.forced) {
@@ -102,18 +103,25 @@ function lineOf(view: ComparisonView, revision: RevisionRow, index: number): str
       : 'Force-pushed';
   }
   if (index === 0) return 'Opened';
-  return revision.rebased && view.base ? `Pushed · onto a later ${view.base.branch}` : 'Pushed';
+  return revision.rebased && view.base ? `Pushed · onto a later ${view.base.branch}` : undefined;
 }
 
-/** Who pushed a revision, when, and its head. */
-function metaOf(revision: RevisionRow, now: number): string {
+/** What tells a revision from the others: what its commit says, once the local copy has it. */
+function subjectOf(revision: RevisionRow): string | undefined {
+  return revision.available && revision.subject !== undefined
+    ? withoutBidi(revision.subject)
+    : undefined;
+}
+
+/** What a revision's push `did`, unless its line says it, who pushed it, when, and its head. */
+function metaOf(revision: RevisionRow, did: string | undefined, now: number): string {
   const when =
     revision.pushedAt.kind === 'exact'
       ? ago(revision.pushedAt.at, now)
       : revision.pushedAt.kind === 'by'
         ? `${ago(revision.pushedAt.at, now)} or earlier`
         : undefined;
-  return [revision.pusher, when, short(revision.head)]
+  return [did, revision.pusher, when, short(revision.head)]
     .filter((part) => part !== undefined && part !== null)
     .join(' · ');
 }
@@ -141,12 +149,14 @@ export function rowsOf(
       tags.push({ label: 'Last opened', kind: 'seen' });
     }
     if (revision.head === marked.overview) tags.push({ label: 'Overview', kind: 'overview' });
+    const did = didOf(view, revision, index);
+    const subject = subjectOf(revision);
     return {
       key: revision.head,
       label: revision.number === null ? '' : `r${revision.number}`,
-      line: lineOf(view, revision, index),
+      line: subject ?? did ?? 'Pushed',
       forced: revision.available && revision.forced === true,
-      meta: metaOf(revision, now),
+      meta: metaOf(revision, subject === undefined ? undefined : did, now),
       tags,
       disabled: !revision.available,
     };

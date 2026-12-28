@@ -8,6 +8,7 @@ import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Key, keyAria } from './Key.tsx';
+import { useWaited } from './Loading.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
@@ -91,12 +92,10 @@ export interface ThreadProps {
   /** You can resolve it, or unresolve it once it's resolved. */
   canResolve?: boolean | undefined;
   /**
-   * Resolve or Unresolve was asked and GitHub hasn't answered: `resolved` is already what was asked
-   * for, and the control says it's working.
+   * How a Resolve or Unresolve stands that GitHub hasn't answered for: `resolved` is already what
+   * was asked for, and a spinner says it's on its way once that takes a moment.
    */
-  resolving?: boolean | undefined;
-  /** The comment of yours whose delete was asked and GitHub hasn't answered for, by its `id`. */
-  deleting?: string | undefined;
+  resolving?: Resolving | undefined;
   /**
    * The comments a box is editing, by their `id`s. The box is the comment meanwhile: the open card
    * draws a slot in each one's place, which the box moves into, so a comment's text shows once.
@@ -252,10 +251,10 @@ function Face({ icon, children }: { icon: IconName; children: string }) {
 
 /**
  * What a comment's head gives up, in order, as its card narrows, so it stays one line with its
- * name whole for as long as it can: the "Bot" and "Author" tags, the words of a delete at work,
- * which keeps its spinner, and the time. Only then is the name cut short.
+ * name whole for as long as it can: the "Bot" and "Author" tags, and the time. Only then is the name
+ * cut short.
  */
-const HEAD_STEPS = ['tag', 'labels', 'time'];
+const HEAD_STEPS = ['tag', 'time'];
 
 /** A comment's head: who wrote it and when, and the `⋯` of your own. */
 function Head({ children }: { children: ReactNode }) {
@@ -306,12 +305,23 @@ function HeadWords({ children }: { children: ReactNode }) {
   );
 }
 
+/** A Resolve or Unresolve on its way to GitHub. */
+export interface Resolving {
+  /** When it was asked, as `Date.now()` gives it. */
+  readonly since: number;
+  /** Its answer was lost, and Lo looks whether it went, which is said. */
+  readonly checking?: boolean | undefined;
+}
+
+/** What says a change's answer was lost, and Lo looks whether it went. */
+const CHECKING = 'Checking…';
+
 interface ResolveButtonProps {
   resolved: boolean;
-  /** Asked already: it shows what was asked for, at work, until GitHub answers. */
-  resolving?: boolean | undefined;
-  /** A delete is at work in the thread, which it says, dimmed: one change to a thread at a time. */
-  deleting?: boolean | undefined;
+  /** Asked already, and GitHub has taken a moment to answer: a spinner stands for its icon. */
+  waiting: boolean;
+  /** Its answer was lost: it says so for its word. */
+  checking: boolean;
   /** Its key, as this system shows it. */
   keys?: readonly string[] | undefined;
   onResolve?: (() => void) | undefined;
@@ -320,15 +330,9 @@ interface ResolveButtonProps {
 /**
  * Resolve, or Unresolve on a resolved thread, in a thread's head, which gives up its words for its
  * icon as the head narrows. Its tooltip names it, with its key, where it has one to give or has
- * given up its words; while a delete is at work, it says so.
+ * given up its words.
  */
-function ResolveButton({
-  resolved,
-  resolving = false,
-  deleting = false,
-  keys,
-  onResolve,
-}: ResolveButtonProps) {
+function ResolveButton({ resolved, waiting, checking, keys, onResolve }: ResolveButtonProps) {
   const iconic = useContext(Iconic);
   const word = resolved ? 'Unresolve' : 'Resolve';
   return (
@@ -337,13 +341,12 @@ function ResolveButton({
       size="sm"
       data-squares="labels"
       // Its words can go: its name stays.
-      aria-label={word}
-      // Asked already, it shows what was asked for: the word is the one being done.
-      busy={resolving}
-      working={<span data-gives="labels">{resolved ? 'Resolving…' : 'Unresolving…'}</span>}
+      aria-label={checking ? CHECKING : word}
+      // It shows what was asked for, and its word stays as it is: only its icon gives way.
+      busy={waiting || checking}
+      working={<span data-gives="labels">{checking ? CHECKING : word}</span>}
       align="end"
-      disabled={deleting}
-      hint={deleting ? 'Deleting…' : keys !== undefined || iconic ? word : null}
+      hint={keys !== undefined || iconic ? word : null}
       hintKeys={keys}
       onClick={onResolve}
     >
@@ -369,8 +372,7 @@ export function Thread({
   focused = false,
   canResolve = false,
   canReply = false,
-  resolving = false,
-  deleting,
+  resolving,
   editing,
   keys = {},
   menu = false,
@@ -384,6 +386,8 @@ export function Thread({
   onClose,
   closeKeys,
 }: ThreadProps) {
+  const waiting = useWaited(resolving?.since ?? null);
+  const checking = resolving?.checking === true;
   const [first] = comments;
   if (first === undefined) return null;
   // A thread you've begun in your review is only yours: there's nothing on GitHub to resolve yet.
@@ -404,13 +408,6 @@ export function Thread({
 
   if (!open && !popover) {
     const said = replies(comments);
-    const working = resolving
-      ? resolved
-        ? 'Resolving…'
-        : 'Unresolving…'
-      : deleting !== undefined
-        ? 'Deleting…'
-        : undefined;
     return (
       <div
         role="group"
@@ -442,15 +439,13 @@ export function Thread({
                 <span className="font-semibold text-fg">{first.author}</span>
                 {excerpt !== undefined && ` ${excerpt}`}
               </span>
-              {working !== undefined ? (
-                // A change asked from its menu or by its key is at work, as its open card's control says.
+              {(waiting || checking) && (
                 <span className="inline-flex flex-none items-center gap-6">
                   <Spinner />
-                  {working}
+                  {checking && CHECKING}
                 </span>
-              ) : (
-                said !== undefined && <span className="lo-num flex-none">{said}</span>
               )}
+              {said !== undefined && <span className="lo-num flex-none">{said}</span>}
             </button>
           </Tooltip>
           {menu && <MoreButton shy />}
@@ -475,8 +470,8 @@ export function Thread({
   const resolve = canResolve && !pendingAll && (
     <ResolveButton
       resolved={resolved}
-      resolving={resolving}
-      deleting={deleting !== undefined}
+      waiting={waiting}
+      checking={checking}
       keys={keys.resolve}
       onResolve={onResolve}
     />
@@ -607,18 +602,10 @@ export function Thread({
                   )}
                   {comment.pending && !pendingAll && <Tag tone="warning">Pending</Tag>}
                 </span>
-                {comment.mine &&
-                  menu &&
-                  (comment.id === deleting ? (
-                    // A delete asked from its menu or by its key is at work, where its `⋯` was.
-                    <span className="inline-flex flex-none items-center gap-6">
-                      <Spinner />
-                      <span data-gives="labels">Deleting…</span>
-                    </span>
-                  ) : (
-                    // Named for its comment, as every comment's is the same button.
-                    <MoreButton label={`More actions for comment from ${comment.when}`} shy />
-                  ))}
+                {/* Named for its comment, as every comment's is the same button. */}
+                {comment.mine && menu && (
+                  <MoreButton label={`More actions for comment from ${comment.when}`} shy />
+                )}
               </Head>
               <div className="lo-selectable mt-2 text-fg read-comment">{comment.body}</div>
             </div>

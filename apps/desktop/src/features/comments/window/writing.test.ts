@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vitest';
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { Commentable, DraftPlaceRow } from '../contract.ts';
 import {
+  actReason,
   actText,
   blockComment,
   blockWhere,
@@ -444,6 +445,12 @@ describe('a box’s notes', () => {
     expect(actText({ kind: 'paused', until: 0 }, 'resolve')).toMatch(
       /^GitHub’s rate limit resets at [^.]+$/,
     );
+  });
+
+  test('under what wasn’t done, that’s a sentence, GitHub’s own words as they came', () => {
+    expect(actReason({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere.');
+    expect(actReason({ kind: 'github', message: 'It broke.' }, 'resolve')).toBe('It broke.');
+    expect(actReason({ kind: 'busy' }, 'resolve')).toBe('Another change to it is on its way.');
   });
 
   test('while it’s on its way the box is its card, which says so: no note', () => {

@@ -1,58 +1,79 @@
-// Where the reader was in the diff, carried to the pull request's newest revision as it takes the
-// place of the one on screen: the same file, at the same line. A push may have moved the line, so
-// it's found again by its text and that of the lines around it, as near where it was as it comes.
-// Pure functions of the lines, tested alone.
+// Where the reader was in the diff, or in a file shown whole, carried to the pull request's newest
+// revision as it takes the place of the one they were in, also while Lo was closed: the same file, at
+// the same line. A push may have moved the line, so it's found again by what it and the lines around
+// it say, as near where it was as it comes. A short hash stands for what a line says, so a place kept
+// across restarts holds none of the code. Pure functions of the lines, tested alone.
 
 import type { Side, Spot } from '@lo/ui/code';
+import { z } from 'zod';
 
 import type { Place } from './drawing.ts';
 
 /** How many lines on each side of a line tell it from others with the same text. */
 const AROUND = 3;
 
-/** A line, by its number from 1, with the text of the lines around it and its own. */
-export interface Nearby {
-  readonly line: number;
-  /** The lines from `AROUND` before it to `AROUND` after it, but those past either end. */
-  readonly lines: readonly string[];
+/** A line, by its number from 1, with a hash of each of the lines around it and of its own. */
+export const nearbyLines = z.object({
+  line: z.number().int().positive(),
+  /** Of the lines from `AROUND` before it to `AROUND` after it, but those past either end. */
+  lines: z.array(z.number().int()).readonly(),
   /** Where it is among `lines`, from 0. */
-  readonly at: number;
+  at: z.number().int().nonnegative(),
+});
+export type Nearby = Readonly<z.output<typeof nearbyLines>>;
+
+/** A short hash of a line: few lines of a file share one, and a line can't be read back from it. */
+function hashOf(line: string): number {
+  let hash = 2166136261;
+  for (let at = 0; at < line.length; at += 1) {
+    hash = Math.imul(hash ^ line.charCodeAt(at), 16777619);
+  }
+  return hash >>> 0;
 }
 
 /** Line `line` of `lines`, from 1, with what's around it. None for a line they don't have. */
 export function nearby(lines: readonly string[] | undefined, line: number): Nearby | undefined {
   if (lines?.[line - 1] === undefined) return undefined;
   const from = Math.max(0, line - 1 - AROUND);
-  return { line, lines: lines.slice(from, line + AROUND), at: line - 1 - from };
+  return { line, lines: lines.slice(from, line + AROUND).map(hashOf), at: line - 1 - from };
 }
 
 /**
- * The number of the line of `lines` that `was` is now: of those with its text, the one with the most
- * of the same lines around it, and of those as alike, the nearest to where it was. Where its text is
+ * The number of the line of `lines` that `was` is now: of those that say the same, the one with the
+ * most of the same lines around it, and of those as alike, the nearest to where it was. Where it's
  * gone, as when the push rewrote it, the place its nearest neighbour still there gives it, or else
  * its own number, as far as the lines go. None when there are no lines.
  */
 export function lineNow(was: Nearby, lines: readonly string[]): number | undefined {
   if (lines.length === 0) return undefined;
+  /** Whether the line that was `place`th of those around it is where it was. */
+  const stayed = (hash: number, place: number): boolean => {
+    const line = lines[was.line - 1 - was.at + place];
+    return line !== undefined && hashOf(line) === hash;
+  };
+  // Left alone, as most files are, it's where it was, and the others needn't be read.
+  if (was.lines.every(stayed)) return Math.min(was.line, lines.length);
+  const hashes = lines.map(hashOf);
   const within = (line: number) => Math.min(Math.max(line, 1), lines.length);
   /** The line `offset` lines from it in what was around it, as `lines` have it now. */
   const find = (offset: number): number | undefined => {
-    const text = was.lines[was.at + offset];
-    if (text === undefined) return undefined;
+    const hash = was.lines[was.at + offset];
+    if (hash === undefined) return undefined;
     let best: { line: number; alike: number; away: number } | undefined;
-    for (const [index, each] of lines.entries()) {
-      if (each !== text) continue;
+    for (const [index, each] of hashes.entries()) {
+      if (each !== hash) continue;
       let alike = 0;
       for (const [place, other] of was.lines.entries()) {
-        if (lines[index + place - (was.at + offset)] === other) alike += 1;
+        if (hashes[index + place - (was.at + offset)] === other) alike += 1;
       }
       const away = Math.abs(index + 1 - (was.line + offset));
       if (!best || alike > best.alike || (alike === best.alike && away < best.away)) {
         best = { line: index + 1, alike, away };
       }
     }
+    if (!best) return undefined;
     // A blank line, or a brace alone, is everywhere: by itself it says nothing of where this was.
-    return best && (best.alike > 1 || text.trim().length > 1) ? best.line : undefined;
+    return best.alike > 1 || lines[best.line - 1]!.trim().length > 1 ? best.line : undefined;
   };
   const same = find(0);
   if (same !== undefined) return same;

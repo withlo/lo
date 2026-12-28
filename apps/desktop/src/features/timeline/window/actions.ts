@@ -4,7 +4,7 @@
 // on. A review and each thread under it show in the diff, and with code beside, the diff follows the
 // one the keyboard is on.
 
-import { inSight, reveal, type RevealOptions } from '@lo/ui';
+import { bringBack, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -18,7 +18,15 @@ import {
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { keysIn, reviewOf, rowFor, rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
+import {
+  expandedRows,
+  focusedRows,
+  newsIn,
+  readingAgain,
+  ringedRows,
+  showHeld,
+  shownHidden,
+} from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -115,21 +123,17 @@ export function rowTarget(timeline: DrawnTimeline): Target {
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
 }
 
-/** How tall a line of a row's text is, in pixels, by which half of one is told to be in sight. */
-const LINE = 20;
-
 /**
- * What a key in `timeline` acts on, `pane` being what scrolls it: the row the keyboard is on, saying
- * what brings that back where it's scrolled out of sight.
+ * What a key in `timeline` acts on: the row the keyboard is on, saying what brings that back where
+ * it's scrolled out of sight.
  */
-export function keyTarget(timeline: DrawnTimeline, pane: Element): Target {
+export function keyTarget(timeline: DrawnTimeline): Target {
   const target = rowTarget(timeline);
-  if (target.kind !== 'row') return target;
-  const row = rowElement(timeline.list(), target.row);
   // One a key has just gone to is on its way, and a key typed on after it acts there.
-  if (!row || coming === target.row || inSight(row, pane.getBoundingClientRect(), LINE))
-    return target;
-  return { ...target, away: { line: () => reveal(row, { land: true }) } };
+  if (target.kind !== 'row' || coming === target.row) return target;
+  const row = rowElement(timeline.list(), target.row);
+  const line = row && bringBack(row);
+  return line ? { ...target, away: { line } } : target;
 }
 
 /** The row `target` names in the timeline on screen, or why there's none. */
@@ -204,6 +208,7 @@ export function move(by: 1 | -1): void {
   const held = first !== undefined && (!there || there === timeline.rows[at]);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
+  ringedRows.set(timeline.tab.id, true);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
 }
@@ -314,6 +319,14 @@ export function pressRow(row: Row, timeline: DrawnTimeline): void {
 }
 
 /**
+ * Rings `row` of `timeline`, which a key opened or closed, where it's the line that stands for the
+ * rest of a review's threads: the lines after it come or go, and it's where the reader still is.
+ */
+export function ringOpened(row: Row, { tab }: DrawnTimeline): void {
+  if (row.kind === 'moreThreads') ringedRows.set(tab.id, true);
+}
+
+/**
  * Shows `row` in tab `tab`'s diff, a review at its first comment's thread, `how` says how: to `go`,
  * as Show in diff does, a jump with focus in the code; to `follow`, as the code beside follows the
  * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as for a review
@@ -405,7 +418,11 @@ export function linkOf(tab: PullTab, row: Row): string {
   switch (row.kind) {
     case 'comment':
     case 'review':
-      return row.url;
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
+      // A review just submitted has none yet.
+      return row.url === '' ? pullPage(tab) : row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
     case 'checks':
@@ -416,11 +433,7 @@ export function linkOf(tab: PullTab, row: Row): string {
         : pullPage(tab);
     case 'event':
       return row.url ?? pullPage(tab);
-    case 'thread':
-      return row.line?.url ?? pullPage(tab);
     case 'description':
-    case 'moreThreads':
-    case 'unread':
     case 'older':
     case 'sent':
       return pullPage(tab);
