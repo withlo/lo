@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
 import { type Front, lineKey, SHOWN, withThreads } from './reviews.ts';
-import { keepSame, type Row, rowNamed } from './rows.ts';
+import { keepSame, type Row, rowFor, rowNamed } from './rows.ts';
 
 const NOTHING: ReadonlySet<string> = new Set();
 
@@ -85,6 +85,10 @@ describe('the lines under a review', () => {
     const filled = withThreads([review(2)], read(many(2)), new Map(), NOTHING);
     expect(said(filled)).toEqual(['review', 't1', 't2']);
     expect(rowNamed(filled, waiting[2]!.key)).toBe(filled[2]);
+    // As after a restart, on a line whose thread isn't read yet.
+    expect(rowFor(waiting, filled[2]!.key)).toBe(waiting[0]);
+    expect(rowFor(filled, filled[2]!.key)).toBe(filled[2]);
+    expect(rowFor(filled, 'gone')).toBeUndefined();
     // One with none has none.
     expect(said(withThreads([review(0)], read([], 'reading'), new Map(), NOTHING))).toEqual([
       'review',

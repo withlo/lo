@@ -76,7 +76,7 @@ describe('readingPlace', () => {
     if (!kept || !row) throw new Error('No place.');
     // A comment came above it: it's 80 pixels further down.
     at(row, 130, 100);
-    keepPlace(root, kept);
+    keepPlace(root, kept, []);
     expect(root.scrollTop).toBe(480);
   });
 });

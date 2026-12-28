@@ -17,7 +17,7 @@ import {
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
-import { keysIn, reviewOf, rowNamed, type Row, type RevisionMark } from './rows.ts';
+import { keysIn, reviewOf, rowFor, rowNamed, type Row, type RevisionMark } from './rows.ts';
 import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
@@ -54,7 +54,7 @@ const READING_COMMENTS = 'Reading comments…';
 /** The row the keyboard is on in `timeline`: the first, until the reader moves. */
 export function focusedRow(timeline: DrawnTimeline): Row | undefined {
   const key = focusedRows.get(timeline.tab.id);
-  return rowNamed(timeline.rows, key) ?? timeline.rows[0];
+  return rowFor(timeline.rows, key) ?? timeline.rows[0];
 }
 
 /**

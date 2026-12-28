@@ -19,7 +19,8 @@ export type Checked = Extract<CheckedOverview, { kind: 'checked' }>;
  * - `reading`: main hasn't said what the ref holds yet, and kept nothing from before; or it holds
  *   one, which main is reading (`coming`);
  * - `none`: the ref holds no overview: nothing, or something other than a commit (`notCommit`);
- * - `failed`: main couldn't read the ref, and has nothing to show;
+ * - `failed`: main couldn't read the ref, and has nothing to show; `there` when it holds an overview,
+ *   as an earlier read found;
  * - `checking`: main read the overview, and the window hasn't checked it yet;
  * - `unchecked`: the window couldn't check it, why, and what main said of it, behind Details;
  * - `invalid`, `tooLarge`, `newer`: it can't be shown, as its check found;
@@ -28,7 +29,7 @@ export type Checked = Extract<CheckedOverview, { kind: 'checked' }>;
 export type Standing =
   | { kind: 'reading'; coming: boolean }
   | { kind: 'none'; notCommit: boolean }
-  | { kind: 'failed'; problem: Problem }
+  | { kind: 'failed'; problem: Problem; there: boolean }
   | { kind: 'checking'; commit: OverviewCommit }
   | { kind: 'unchecked'; commit: OverviewCommit; why: string; details?: string | undefined }
   | { kind: 'invalid'; commit: OverviewCommit; findings: readonly Finding[] }
@@ -81,7 +82,9 @@ export function standingOf(
     // What the last read that went through found stands while a later one fails.
     if (state?.found === 'none') return { kind: 'none', notCommit: false };
     if (state?.found === 'notCommit') return { kind: 'none', notCommit: true };
-    if (state?.problem) return { kind: 'failed', problem: state.problem };
+    if (state?.problem) {
+      return { kind: 'failed', problem: state.problem, there: state.found === 'commit' };
+    }
     return { kind: 'reading', coming: state?.found === 'commit' };
   }
   // A result for another commit is the last one's, and says nothing of this one yet.
@@ -143,10 +146,10 @@ export function knownOf(standing: Standing): Known {
 
 /**
  * The view switch's mark for the overview: there's none (`none`), it's there and describes the
- * newest push (`current`), it's out of date (`stale`), or it can't be shown (`error`). None while
- * Lo is still finding out.
+ * newest push (`current`), it's out of date (`stale`), it can't be shown (`error`), or Lo couldn't
+ * read whether there's one (`unread`). None while Lo is still finding out.
  */
-export type MarkKind = 'none' | 'current' | 'stale' | 'error';
+export type MarkKind = 'none' | 'current' | 'stale' | 'error' | 'unread';
 
 /** The pull request's newest head, as its tab knows it: a newer push, else the head on screen. */
 export function newestHead(pull: PullView | undefined): string | undefined {
@@ -159,8 +162,9 @@ export function markOf(standing: Standing, newest: string | undefined): MarkKind
     case 'checking':
       return undefined;
     case 'none':
-    case 'failed':
       return 'none';
+    case 'failed':
+      return standing.there ? 'error' : 'unread';
     case 'unchecked':
     case 'invalid':
     case 'tooLarge':
@@ -173,6 +177,9 @@ export function markOf(standing: Standing, newest: string | undefined): MarkKind
       throw new Error(`An overview’s standing Lo doesn’t know: ${JSON.stringify(standing)}.`);
   }
 }
+
+/** What Lo says when it couldn't read whether there's an overview. */
+export const COULDNT_CHECK = 'Couldn’t check for an overview';
 
 /**
  * What the view switch's mark says, to a screen reader and on hover, `ready` for an overview that
@@ -188,6 +195,8 @@ export function markWords(mark: MarkKind, ready = false): string {
       return ready ? 'Overview ready · out of date' : 'Overview · out of date';
     case 'error':
       return 'Overview · can’t show';
+    case 'unread':
+      return COULDNT_CHECK;
     default:
       mark satisfies never;
       throw new Error(`A mark Lo doesn’t know: ${String(mark)}.`);
