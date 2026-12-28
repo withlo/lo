@@ -1375,8 +1375,9 @@ under the file's header.
 
 If Lo knows at the press that the diff can't show the thread, as while the local copy is still being
 fetched, it says so and opens nothing. If that turns out later, or the diff takes 8 seconds, the box
-says so and stays, what you typed saved as a draft, or closes if you typed nothing. `Esc`, a click
-elsewhere, or another view, tab or account closes it too, and what you typed is a kept draft.
+says so and stays, what you typed saved as a draft, or closes if you typed nothing. So it does where
+an edit is refused as it starts, whose words are kept as a draft reply. `Esc`, a click elsewhere, or
+another view, tab or account closes it too, and what you typed is a kept draft.
 
 The window keeps its layout, each panel open or not and its width, from tab to tab and when Lo
 restarts, and opens where it was, as big, maximized or full screen if it was, or on the display that

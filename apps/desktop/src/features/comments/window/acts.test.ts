@@ -666,9 +666,9 @@ describe('an act on a thread’s row, in the threads panel or the timeline', () 
     // An edit is from the comment as it is, once main has started its draft.
     const { text, start } = said.fromRow[1]!.writing;
     expect(text).toBe('Fixture C: Is doubling enough?');
-    expect(await start?.()).toBe(true);
+    expect(await start?.()).toBeUndefined();
     said.editing = { kind: 'refused', refusal: { kind: 'gone' } };
-    expect(await start?.()).toBe(false);
+    expect(await start?.()).toBe('That comment was deleted elsewhere');
     expect(said.refused).toHaveLength(1);
   });
 

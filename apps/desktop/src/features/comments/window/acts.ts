@@ -393,7 +393,7 @@ const NOT_DONE: Readonly<Record<ActRow['change'], (count?: number) => string>> =
   delete: (count = 1) => `Couldn’t delete ${count === 1 ? 'the comment' : `${count} comments`}`,
 };
 
-/** What a card says when an edit of one of its comments couldn't start. */
+/** What a card, or the box it was typed in, says when an edit of a comment couldn't start. */
 export const COULDNT_EDIT = 'Couldn’t edit the comment';
 
 /** What a change nobody knows went is, after what it was. */
@@ -1242,18 +1242,19 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
   }
   const place = { kind: 'edit' as const, thread: row.id, comment: chosen.id };
   const { body: text } = chosen;
-  /** Has main start a draft of the edit, or says why it can't. Says whether it did. */
-  const start = async (): Promise<boolean> => {
+  /** Has main start a draft of the edit, or tells the reader why it can't, and says that. */
+  const start = async (): Promise<string | undefined> => {
     unfailed(view, row.id);
     try {
       const outcome = await main().editing({ id: view, as, place, base: text });
-      if (outcome.kind !== 'refused') return true;
+      if (outcome.kind !== 'refused') return undefined;
       refused(outcome.refusal, 'edit', as);
+      return actText(outcome.refusal, 'edit', as);
     } catch (error) {
       if (actsAsAnother(view, as)) failedBefore(COULDNT_EDIT, error);
       else failed(view, row.id, COULDNT_EDIT, error, () => void edit(tab, target, chosen.id));
+      return COULDNT_EDIT;
     }
-    return false;
   };
   if (isRow(target)) {
     writeFromRow(tab, row.id, { place: () => place, how: 'review', text, start });
@@ -1268,7 +1269,7 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
   // opens for it.
   const started = !hasBox(view, place);
   const inputs = inputsSoFar();
-  if (!(await start())) return;
+  if ((await start()) !== undefined) return;
   // The reader moved on meanwhile, by a key, a click or the wheel, as to another tab, which may
   // have closed, or to another account, or where it's written went: nothing opens, what they typed
   // went where it went, and the draft main started goes, as an untouched edit's does as its box

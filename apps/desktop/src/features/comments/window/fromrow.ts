@@ -6,7 +6,9 @@
 // sent from it before then. Where Lo knows at the press that the diff can't come to the thread, it
 // says why, and no box opens. Where that turns out later, or the wait gets long, the box closes if
 // nothing was typed in it, and otherwise says why and stays, so no key typed on is the list's. As
-// the reader goes on to something else first, it closes. Whatever closes it, its text is a draft.
+// the reader goes on to something else first, it closes. Whatever closes it, its text is a draft. An
+// edit main refuses to start can't be saved as one: its words are a reply's draft, which the box goes
+// on as, still sending nothing.
 
 import { LOADING_SLOW_MS } from '@lo/ui';
 import type { Send } from '@lo/ui/code';
@@ -52,10 +54,10 @@ export interface Writing {
   /** What a new box starts with: for an edit, the comment as it is. */
   readonly text?: string | undefined;
   /**
-   * For an edit, has main start its draft, which keeps what it's from, and says whether it did.
-   * Where main refuses, it has said why.
+   * For an edit, has main start its draft, which keeps what it's from. Says why where main doesn't,
+   * once it has told the reader, as a line with no full stop.
    */
-  readonly start?: (() => Promise<boolean>) | undefined;
+  readonly start?: (() => Promise<string | undefined>) | undefined;
 }
 
 /** What draws a box ahead of the diff, by its attribute. */
@@ -97,7 +99,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   const stops: (() => void)[] = [];
   /** The box is in the diff, or closed. */
   let over = false;
-  /** The diff won't show the thread, which the box says. */
+  /** The box says why it doesn't go in the diff: that won't show the thread, or it's no edit's. */
   let given = false;
   /** The diff has come to the thread, its lines perhaps still to come. */
   let shown = false;
@@ -128,7 +130,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   knowPull(tab);
   const place = writing.place();
   const fresh = writing.start !== undefined && !hasBox(view, place);
-  const box = boxToWrite(view, place, writing.how, writing.text);
+  let box = boxToWrite(view, place, writing.how, writing.text);
   /** Whose it is, as it's asked for: a tab that closes no longer says. */
   const as = box.login ?? '';
   const was = box.state.text;
@@ -178,7 +180,8 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
     if (!diffOnScreen(view) || writingDiff(view)?.awaits(at.file) !== false) return false;
     // What's open over it gives focus back to it first.
     if (aheadBoxes.get(view)?.box === box && !inBox(document.activeElement)) return false;
-    if (putInDiff(box, writing.place())) {
+    // A draft with words in it from before stays on the lines it's of.
+    if (putInDiff(box, was === '' ? writing.place() : undefined)) {
       end();
       return true;
     }
@@ -188,25 +191,41 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   };
   begun = true;
   if (writing.start) {
-    void writing.start().then((started) => {
-      if (started) {
+    void writing.start().then((why) => {
+      if (why === undefined) {
         ready = true;
         if (!over) put();
         // It closed first.
         else if (untouched()) dropStartedEdit(view, place, as);
         return;
       }
-      // It's said why. What was typed is no edit's draft, which can't be sent: it's a reply's.
+      // What was typed is no edit's draft, which can't be sent: it's a reply's.
       const words = fresh ? addedTo(was, box.state.text) : '';
-      if (inBox(document.activeElement)) close();
+      const reply = { kind: 'reply', thread } as const;
+      const here = !over && inBox(document.activeElement);
+      if (here && typed()) {
+        // Whoever is typing goes on in a box: no letter of theirs is a key of the list's.
+        given = true;
+        if (!fresh) {
+          say(why);
+          return;
+        }
+        const edited = box;
+        box = keepWords(view, reply, words);
+        writeAhead({ box, goes: `${why}. Saved as a draft reply.`, close, left: moved });
+        closeAhead(edited, true);
+        dropStartedEdit(view, place, as);
+        return;
+      }
+      if (here) close();
       else leave();
       // Its tab closed, or acts as another account: the words stay where they were kept.
       if (!fresh || !hasBox(view, place)) return;
       dropStartedEdit(view, place, as);
-      if (words !== '') keepWords(view, { kind: 'reply', thread }, words);
+      if (words !== '') keepWords(view, reply, words);
     });
   }
-  if (put()) return;
+  if (put() || over) return;
 
   /** Whether the diff will show the thread after all: `drawn`, it's just been drawn. */
   const check = (drawn = false) => {

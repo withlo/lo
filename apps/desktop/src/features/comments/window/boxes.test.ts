@@ -6137,7 +6137,7 @@ function writtenAhead(place: DraftPlaceRow, text: string) {
     left: () => left.push('left'),
   };
   writeAhead(ahead);
-  const composer = composerOf('', aheadEvents(ahead));
+  const composer = composerOf(box.state.text, aheadEvents(ahead));
   drawnAhead(ahead, composer);
   composer.replace(0, 0, text);
   return { box, composer, left };
@@ -6166,6 +6166,22 @@ describe('a box written in ahead of the diff', () => {
     ]);
     expect(putInDiff(box, onLines(null, 5))).toBe(true);
     expect(drawn).toHaveLength(1);
+  });
+
+  test('that’s a draft kept on lines that end there stays on them, its words in it', () => {
+    const { drawn } = withThreads(threadRow('T5', 5));
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(3, 5), 'On a range', { restored: true })],
+    });
+    shut(drawn[0]!, true);
+    const { box } = writtenAhead(onLines(null, 5), 'Now: ');
+    expect(putInDiff(box)).toBe(true);
+    expect(drawn.at(-1)).toMatchObject({ at: { file: 'f0', side: 'new', from: 3, to: 5 } });
+    expect(box.state).toMatchObject({ place: onLines(3, 5), text: 'Now: On a range' });
+    saveAll();
+    expect(asked('comments.draft').at(-1)).toMatchObject({ place: onLines(3, 5) });
   });
 
   test('goes under its file’s header where the diff draws none of its lines, or stays where it was', () => {

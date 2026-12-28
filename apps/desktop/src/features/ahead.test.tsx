@@ -20,7 +20,7 @@ import type { ActOutcome, Commentable, ThreadRow } from './comments/contract.ts'
 import { BoxAhead } from './comments/window/BoxAhead.tsx';
 import { comment, keepBoxesOf, keptAway, leaveBoxes, saveAll } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
-import { writingIn } from './comments/window/shared.ts';
+import { replyInThread, writingIn } from './comments/window/shared.ts';
 import type * as CommentsMain from './comments/window/main.ts';
 import { ThreadsPanel } from './comments/window/ThreadsPanel.tsx';
 import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
@@ -31,7 +31,9 @@ import type * as DiffMain from './diff/window/main.ts';
 import { drawnFor } from './diff/window/tabs.ts';
 import { DIFF_VIEW } from './diff/window/whole.ts';
 import revisions from './revisions/window/index.ts';
-import { type PullTab, setViewsShown } from './tab/window/shared.ts';
+import { FIRST_LAYOUT } from './tab/contract.ts';
+import { layout, viewCounts } from './tab/window/layout.ts';
+import { besideNow, focusInView, type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showPull, showTabs } from './tab/window/store.ts';
 import tree from './tree/window/index.ts';
 
@@ -318,7 +320,8 @@ async function opened(): Promise<HTMLElement> {
   act(() =>
     root.render(
       <Slots views={featureViews()}>
-        <div data-lo-middle-view={DIFF_VIEW}>
+        <div data-lo-sheet="reading" tabIndex={-1} />
+        <div data-lo-sheet="code" data-lo-middle-view={DIFF_VIEW}>
           <Diff tab={TAB} shown />
         </div>
         <BoxAhead tab={TAB} />
@@ -369,6 +372,11 @@ function press(key: string, held: { mod?: boolean; alt?: boolean; shift?: boolea
 /** `Esc` until the box closes: out of insert mode first, with Vim keys. */
 function escape(host: HTMLElement): void {
   for (let presses = 0; presses < 2 && ahead(host); presses++) press('Escape');
+}
+
+/** The same of the box in the diff. */
+function escapeBox(host: HTMLElement): void {
+  for (let presses = 0; presses < 2 && boxes(host).length > 0; presses++) press('Escape');
 }
 
 /** Types `text` where focus is. */
@@ -428,6 +436,42 @@ test('`r` is written in from the press, read out with where it’s going, and go
   // Its caret is where it was.
   type('!');
   expect(boxes(host)).toMatchObject([{ text: 'Yes, doublin!g' }]);
+  expect(keptAway.get(TAB.id)).toEqual([]);
+});
+
+test('what’s typed ahead of the diff is undone in it', async () => {
+  const host = await opened();
+  press('r');
+  type('Yes, ');
+  type('doubling');
+  await r1Comes();
+  // CodeMirror reads the system from the browser, which isn't a Mac here.
+  const undo = { key: 'z', code: 'KeyZ', keyCode: 90, ctrlKey: true };
+  for (const text of ['Yes, ', '']) {
+    const event = new KeyboardEvent('keydown', { ...undo, bubbles: true, cancelable: true });
+    act(() => void document.activeElement?.dispatchEvent(event));
+    expect(boxes(host)).toMatchObject([{ ahead: false, focused: true, text }]);
+  }
+});
+
+test('with the code beside the timeline, focus stays in the box as the diff comes', async () => {
+  const { reading, code } = viewCounts;
+  Object.assign(viewCounts, { reading: 1, code: 1 });
+  layout.setState({ beside: true });
+  onTestFinished(() => {
+    Object.assign(viewCounts, { reading, code });
+    layout.setState(FIRST_LAYOUT, true);
+  });
+  const host = await opened();
+  host.querySelector<HTMLElement>('[data-lo-sheet="reading"]')!.focus();
+  expect([besideNow(), focusInView()]).toEqual([true, true]);
+  act(() => replyInThread(TAB, 'T1'));
+  type('Yes, ');
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes, ', focused: true }]);
+  await r1Comes();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes, ', focused: true }]);
+  type('doubling');
+  expect(boxes(host)).toMatchObject([{ text: 'Yes, doubling' }]);
   expect(keptAway.get(TAB.id)).toEqual([]);
 });
 
@@ -615,6 +659,30 @@ test.each([['r'], ['c'], ['i']])(
   },
 );
 
+test('`c` on a thread whose line ends a kept draft’s opens that draft, still on its lines', async () => {
+  const host = await opened();
+  const lines = { start: { side: 'RIGHT', number: 18 }, end: { side: 'RIGHT', number: 20 } };
+  const place = { kind: 'thread', path: 'src/retry.ts', commit: R2, lines };
+  act(() => threadsAre([onScreen('T2')]));
+  const { file } = lineOn(20);
+  const at = { file, side: 'new', from: 18, to: 20 } as const;
+  await act(() => comment(TAB, { kind: 'line', at }, 'review'));
+  type('All three.');
+  escapeBox(host);
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place, text: 'All three.' });
+  list(host).focus();
+  press('c');
+  await settled();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'All three.', focused: true }]);
+  type(' Now.');
+  escapeBox(host);
+  await settled();
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place });
+  expect(asked('comments.draft')).not.toContainEqual(expect.objectContaining({ text: '' }));
+});
+
 test('`c` closed before main says whether GitHub takes a comment there opens nothing after', async () => {
   const host = await opened();
   const { promise, resolve } = Promise.withResolvers<Commentable>();
@@ -695,11 +763,20 @@ test('`i` is typed in before main starts its draft, and its words are a reply wh
   expect(boxes(host)).toMatchObject([{ ahead: true }]);
   resolve({ kind: 'refused', refusal: { kind: 'gone' } });
   await settled();
-  expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Because.' });
+  // What's typed on goes with it, and is no key of the list's.
+  type(' On.');
+  press('x');
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Because. On.', focused: true }]);
+  expect(ahead(host)?.label).toBe('That comment was deleted elsewhere. Saved as a draft reply.');
+  expect(asked('comments.resolve')).toEqual([]);
   expect(asked('comments.discard')).toMatchObject([{ place: EDIT }]);
+  escape(host);
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  expect(document.activeElement).toBe(list(host));
+  expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Because. On.' });
   // Taken, it goes in the diff as an edit does.
   editing = () => ({ kind: 'done' });
-  list(host).focus();
   press('i');
   await settled();
   expect(boxes(host)).toContainEqual({ ahead: false, text: 'Why?', focused: true });
