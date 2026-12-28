@@ -692,28 +692,12 @@ export class GithubClient {
   }
 
   /** A GET that's free when nothing changed: sends `etag` as `If-None-Match`, and answers `notModified` on a `304`. */
-  getConditional<T>(
+  async getConditional<T>(
     path: string,
     etag: string | undefined,
     read: Read<T>,
   ): Promise<Conditional<T>> {
-    return this.#getIf(path, etag === undefined ? undefined : { ifNoneMatch: etag }, read);
-  }
-
-  /**
-   * A GET that's free when nothing changed since `since`, an HTTP date such as an earlier
-   * answer's `Last-Modified`. Unlike an ETag, which changes with anything in the body, this asks
-   * only whether the resource itself was updated.
-   */
-  getModifiedSince<T>(
-    path: string,
-    since: string | undefined,
-    read: Read<T>,
-  ): Promise<Conditional<T>> {
-    return this.#getIf(path, since === undefined ? undefined : { ifModifiedSince: since }, read);
-  }
-
-  async #getIf<T>(path: string, condition: Condition, read: Read<T>): Promise<Conditional<T>> {
+    const condition = etag === undefined ? undefined : { ifNoneMatch: etag };
     const response = await this.send('GET', path, { condition });
     if (response.status === 304) return { notModified: true };
     return { notModified: false, value: response.json(read), etag: response.etag };

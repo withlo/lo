@@ -282,11 +282,17 @@ and the whole-file view.
   PR's head never goes back to the one before a push, a merged PR never goes back to open, and
   what's read is as old as its request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
-  on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
-  else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen. Each poll asks first whether anything changed, and
-  only then fetches the details. REST calls use ETags, so unchanged answers don't count against the
-  rate limit.
+  on screen behind another window, as beside a browser, or in front of nobody, once the computer
+  goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
+  anything changed, and only then fetches the details. REST calls use ETags, so unchanged answers
+  don't count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave
+  the PR last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a
+  merge or a close moves that, and has the PR checked at once, so it shows within seconds of GitHub
+  having it. What moves nothing GitHub says of the PR, as an edited line comment does, waits for the
+  next check. A PR in another tab is asked about every 30 seconds. A repo's stacks are checked every
+  2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
+  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
+  behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's

@@ -81,26 +81,6 @@ test('GitHub’s clock is read from its answers’ dates, for every client shari
   expect(account.gated(() => Promise.resolve(() => {})).githubAhead()).toBe(ahead);
 });
 
-test('a get modified since a time sends it', async () => {
-  const date = 'Fri, 06 Nov 2026 08:15:07 GMT';
-  const fetch = replayFetch(
-    new Replay('test', [
-      {
-        request: {
-          method: 'GET',
-          url: 'https://api.github.com/repos/o/r/pulls/1',
-          if_modified_since: date,
-        },
-        response: { status: 304, headers: {} },
-      },
-    ]),
-  );
-  const answer = await client(fetch).getModifiedSince('/repos/o/r/pulls/1', date, json);
-  expect(answer).toEqual({ notModified: true });
-  expect(fetch.seen[0]?.headers.get('if-modified-since')).toBe(date);
-  expect(fetch.seen[0]?.headers.get('if-none-match')).toBeNull();
-});
-
 test('only a client made without a token sends none', async () => {
   const fetch = replay(
     ['GET', 'https://api.github.com/user', 401, {}, BAD_CREDENTIALS],
