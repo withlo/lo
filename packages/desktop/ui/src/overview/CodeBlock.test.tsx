@@ -12,7 +12,7 @@ import { parseArtifact, type CodeRange } from '@lo/artifact';
 
 import { cleanUp, click, render, rerender, tipOf } from '../../test/dom.ts';
 import { commandsOf, defineCommands, holdRegistry, Registry } from '../commands/index.ts';
-import { TOOLTIP_DELAY, TooltipGroup } from '../Tooltip.tsx';
+import { TOOLTIP_DELAY } from '../Tooltip.tsx';
 import { FakeResizeObserver, resize } from '../../test/figures.ts';
 import {
   CodeBlock,
@@ -269,16 +269,14 @@ describe('a walkthrough', () => {
     const release = holdRegistry(registry);
     try {
       const page = render(
-        <TooltipGroup>
-          <OverviewDocument
-            tree={walkthrough}
-            views={{
-              walkthrough: (node) => (
-                <Walkthrough node={node} current={0} step={() => {}} code={null} />
-              ),
-            }}
-          />
-        </TooltipGroup>,
+        <OverviewDocument
+          tree={walkthrough}
+          views={{
+            walkthrough: (node) => (
+              <Walkthrough node={node} current={0} step={() => {}} code={null} />
+            ),
+          }}
+        />,
       );
       const next = page.querySelectorAll<HTMLButtonElement>('.lo-walk__nav button')[1]!;
       act(() => {

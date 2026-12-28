@@ -203,7 +203,7 @@ let excerpt: ExcerptView | undefined;
 /** The file the view had the tree follow last, in the scene with a deleted file. */
 let followed: string | undefined;
 
-/** The comment command the `+` runs, in the scene that picks lines, and what it ran on. */
+/** The comment commands the `+` runs, in the diff and in a block of code. */
 const commenting = defineCommands('comments', {
   comment: {
     label: 'Comment',
@@ -212,6 +212,14 @@ const commenting = defineCommands('comments', {
     keys: ['c'],
     targets: ['line'],
     when: { scope: 'diff' },
+  },
+  commentOnBlock: {
+    label: 'Comment on lines',
+    control: 'the + beside a line of a block',
+    group: 'Comments',
+    keys: ['c'],
+    targets: ['line'],
+    when: { scope: 'file' },
   },
   // Lo's keys that change a box's lines, which a handle's tip names.
   ...Object.fromEntries(
@@ -236,6 +244,21 @@ const commenting = defineCommands('comments', {
   ),
 });
 const comments: Target[] = [];
+
+/** Has the comment commands heard, by the `+` and by key, each noted in `comments`. */
+function hearComments(): void {
+  const registry = new Registry({
+    system: 'linux',
+    commands: commandsOf(commenting).map((command) => ({
+      ...command,
+      handler: { run: (target: Target) => void comments.push(target) },
+    })),
+  });
+  holdRegistry(registry);
+  // `c` comments, as in Lo, the key listener taking it before the view hears it.
+  unlisten();
+  unlisten = listen(window, registry);
+}
 /** What each right-click menu was opened on, in the scene that picks lines. */
 const menus: Target[] = [];
 /** The lines each new comment's box asked to move to, in the scene that picks lines, in order. */
@@ -526,17 +549,7 @@ const harness = {
    * lines of a hunk take a comment, unless `unknown`: the caller can't tell yet.
    */
   openPicking(layout: DiffLayout, unknown = false): void {
-    const registry = new Registry({
-      system: 'linux',
-      commands: commandsOf(commenting).map((command) => ({
-        ...command,
-        handler: { run: (target: Target) => void comments.push(target) },
-      })),
-    });
-    holdRegistry(registry);
-    // `c` comments, as in Lo, the key listener taking it before the view hears it.
-    unlisten();
-    unlisten = listen(window, registry);
+    hearComments();
     known = !unknown;
     const a = Array.from({ length: 80 }, (_, index) => `a ${index + 1}`);
     const changedA = a.map((text, index) =>
@@ -586,7 +599,7 @@ const harness = {
     );
     files.forEach(({ id }, index) => shown!.setDiff(id, diffs[index]!));
   },
-  /** What the `+` ran the comment command on, in the scene that picks lines, in order. */
+  /** What the `+` ran a comment command on, in order. */
   commented(): Target[] {
     return comments;
   },
@@ -644,9 +657,9 @@ const harness = {
     if (moved) view().setDrafts([composing!.mark(at)]);
     return { moved, same: was !== null && document.querySelector('.lo-diffcomposer') === was };
   },
-  /** Holds the box `composeLines` opened, as while its comment is sent, or lets it go. */
-  holdLines(on: boolean): void {
-    composing?.composer.hold(on);
+  /** Takes the text of the box `composeLines` opened, as its comment is sent. */
+  freezeLines(): void {
+    composing?.composer.freeze(true);
   },
   /** The lines each new comment's box asked to move to, in the scene that picks lines. */
   relined(): Span[] {
@@ -718,9 +731,10 @@ const harness = {
   /**
    * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
    * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
-   * lines, its popover pinned.
+   * lines, its popover pinned. The `+` comments, as where lines are picked.
    */
   openExcerpt(mode: ThreadsMode): void {
+    hearComments();
     setLines(0);
     // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
     root().style.cssText = 'position: relative; overflow-y: auto';

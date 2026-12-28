@@ -15,14 +15,15 @@ const codeNormal: When = { scope: ['diff', 'file'], mode: 'normal' };
 
 export default defineCommands('diff', {
   /**
-   * Shows the diff in the middle of the pull request's tab on screen: one of the three views
+   * Shows the diff in the middle of the pull request's tab on screen: the second of the three views
    * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
    */
   show: {
     label: 'Diff',
     control: 'Diff in the pull request’s header',
     group: 'View',
-    keys: [],
+    keys: ['g 2'],
+    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
     bar: { menu: 'View', section: 'views', order: 20 },
     toggle: 'choice',
   },

@@ -1,4 +1,4 @@
-// The file finder (`⌘P`): what's in it, what main found for it, and what `⏎` and `⌘⏎` do with the
+// The file finder (`⌘P`): what's in it, what main found for it, and what `⏎` and `⌥⏎` do with the
 // file that's highlighted. Main matches the query against the files of the tree on screen, the
 // changed ones first; the window lists them, and asks the tree to show the one chosen.
 
@@ -196,17 +196,13 @@ export function go(item: Item, way: Way): void {
   });
 }
 
-/** `⌘⏎`: the highlighted file, whole. */
+/** `⌥⏎`: the highlighted file, whole. */
 export function openWhole(): void {
   const item = finderOpen() ? highlighted() : undefined;
   if (item) go(item, 'whole');
 }
 
-/**
- * Why `⌘⏎` can't act now, or `true`. Another palette has no use for the key and says nothing of
- * it; the finder with no file highlighted says so.
- */
+/** Why `⌥⏎` can't act now, or `true`. */
 export function wholeReady(): true | string {
-  if (!finderOpen()) return true;
   return highlighted() === undefined ? 'No file highlighted' : true;
 }

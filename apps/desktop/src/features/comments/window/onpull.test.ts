@@ -6,7 +6,6 @@ import { describe, expect, test } from 'vitest';
 
 import type { DraftPlaceRow } from '../contract.ts';
 import { noted, noteOnPull, onPull, settleOnPull, type BoxSend, type OnPull } from './onpull.ts';
-import { sentLabel } from './writing.ts';
 
 const ON_PULL: DraftPlaceRow = { kind: 'conversation' };
 
@@ -17,11 +16,14 @@ function box(changes: Partial<BoxSend> = {}): BoxSend {
     place: ON_PULL,
     text: 'Ship it.',
     held: true,
+    uploading: false,
     landing: false,
     sending: 'sending',
     send: 1,
+    wentAt: 9,
     sentAt: 5_000,
     before: { had: 1, after: 'C_9' },
+    over: [],
     copy: undefined,
     editedAt: undefined,
     ...changes,
@@ -37,11 +39,12 @@ describe('noted', () => {
         comment: undefined,
         text: 'Ship it.',
         state: 'sending',
-        label: sentLabel('sending', false),
         at: undefined,
         send: 1,
+        wentAt: 9,
         sentAt: 5_000,
         before: { had: 1, after: 'C_9' },
+        over: [],
         copy: undefined,
         editedAt: undefined,
       },
@@ -49,7 +52,7 @@ describe('noted', () => {
     // The same again changes nothing.
     expect(noted(sending, box(), 11)).toBe(sending);
     const checking = noted(sending, box({ sending: 'checking' }), 12);
-    expect(checking[0]).toMatchObject({ state: 'checking', label: sentLabel('checking', false) });
+    expect(checking[0]).toMatchObject({ state: 'checking', wentAt: 9 });
     const taken = noted(checking, box({ landing: true }), 13);
     expect(taken[0]).toMatchObject({ state: 'sent', at: 13 });
     // Taken, it stays as the box closes, until the timeline shows it.
@@ -76,12 +79,9 @@ describe('noted', () => {
     expect(noted(sending, box({ held: false, sending: null }), 11)).toEqual([]);
   });
 
-  test('an edit on the pull request itself is of its comment, and is saved', () => {
+  test('an edit on the pull request itself is of its comment', () => {
     const place: DraftPlaceRow = { kind: 'edit', thread: null, comment: 'IC_1' };
-    expect(noted([], box({ place }), 10)[0]).toMatchObject({
-      comment: 'IC_1',
-      label: sentLabel('sending', true),
-    });
+    expect(noted([], box({ place }), 10)[0]).toMatchObject({ comment: 'IC_1', state: 'sending' });
   });
 
   test('what’s written on a file’s lines isn’t the timeline’s', () => {

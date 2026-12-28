@@ -58,6 +58,8 @@ import {
   setWholeDrawn,
   WHOLE_VIEW,
   wholeFrom,
+  wholeNow,
+  wholePlace,
   wholePlaces,
   wholeWork,
 } from './whole.ts';
@@ -243,7 +245,10 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       const { target } = made.keyState();
       const spot = spotOf(target);
       const cursor = spot?.kind === 'line' ? spot.at.line : 1;
-      wholePlaces.set(tab.id, { key, version, cursor, top: made.viewport() });
+      wholePlaces.set(
+        tab.id,
+        wholePlace({ key, version }, lines, { cursor, top: made.viewport() }),
+      );
     };
     let still: ReturnType<typeof setTimeout> | undefined;
     const rest = () => {
@@ -279,12 +284,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
     view.current = made;
     setDrawn(made);
     const stop = keys.subscribe(() => made.setVimKeys(keys.vimKeys()));
-    // Shown again without a new ask, as when its tab's back, or after a restart: where the reader was.
+    // Shown again without a new ask, as when its tab's back, after a restart or at a newer push: where
+    // the reader was.
     const before = wholePlaces.get(tab.id);
     const asked = opened.get(tab.id)?.ask.count;
     if (answered.get(tab.id) === asked && before?.key === key && before.version === version) {
-      made.reveal({ kind: 'line', at: { file: id, side: version, line: before.cursor } });
-      made.scrollTo(before.top);
+      const { cursor, top } = wholeNow(before, lines);
+      made.reveal({ kind: 'line', at: { file: id, side: version, line: cursor } });
+      made.scrollTo(top);
     }
     parent.addEventListener('scroll', rest, { capture: true, passive: true });
     if (latest.current.shown && focusIsFree(scope.current)) made.focus();

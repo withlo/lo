@@ -561,6 +561,21 @@ test('reads a commits parents first parent first', async () => {
   });
 });
 
+test('reads the first lines of the commits it has', async () => {
+  const f = await fixture();
+  f.remote.switch('feature').write('keep.txt', 'keep, again\n');
+  const said = parseOid(f.remote.commit('Say why: “ø”\nover two lines\n\nAnd more.'));
+  f.remote.publish('refs/pull/1/head');
+  await f.repo.fetchPull({ number: 1, baseBranch: 'trunk' });
+  expect(await f.repo.subjects([said, UNKNOWN, f.first])).toEqual(
+    new Map([
+      [said, 'Say why: “ø” over two lines'],
+      [f.first, 'first'],
+    ]),
+  );
+  expect(await f.repo.subjects([UNKNOWN])).toEqual(new Map());
+});
+
 test('the clones own config cant turn attributes on', async () => {
   const f = await fixture();
   await downloadChanges(f.repo, f.base, f.head);

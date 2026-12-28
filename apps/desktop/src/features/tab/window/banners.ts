@@ -20,6 +20,8 @@ import type { Connection, FetchFailure, LocalState, PullView } from '../contract
 export type BannerDo =
   | { kind: 'retry' }
   | { kind: 'reload' }
+  /** Draws all of the view again, where it's drawn without some of it. */
+  | { kind: 'whole' }
   /** Clears Lo's cache of local copies, then tries again. */
   | { kind: 'clearCache' }
   | { kind: 'choose'; login: string }
@@ -109,6 +111,18 @@ export function failureOf(
   const problem = view?.problem;
   switch (problem?.kind) {
     case 'notFound': {
+      if (problem.issue === true) {
+        const issue = `https://github.com/${repository}/issues/${shown.number}`;
+        return {
+          id: 'issue',
+          tone: 'info',
+          title: `#${shown.number} is an issue`,
+          actions: [
+            { label: 'Open on GitHub', do: { kind: 'link', url: issue } },
+            { label: 'Close tab', do: { kind: 'close' } },
+          ],
+        };
+      }
       // Missing, or hidden from whoever asked: signing in may show it, and GitHub's page says
       // which; or the tab can go.
       const remedy = remedyOf(problem.cause);
@@ -181,10 +195,39 @@ export function failureOf(
   }
 }
 
+/**
+ * Why nothing of a pull request is drawn that could be: the window stopped on it each time it was.
+ * `own` is the pull request the tab opened on, as {@link failureOf} has it.
+ */
+export function stoppedOn({ owner, repo, number }: Shown, own?: number): BannerSpec {
+  const page = `https://github.com/${owner}/${repo}/pull/${number}`;
+  return {
+    id: 'stopped',
+    tone: 'danger',
+    title: `Can’t open #${number}`,
+    detail: 'Lo’s window stopped on it three times in a row.',
+    actions: [
+      { label: 'Try again', do: { kind: 'whole' } },
+      { label: 'Open on GitHub', do: { kind: 'link', url: page } },
+      own === undefined
+        ? { label: 'Close tab', do: { kind: 'close' } }
+        : { label: `Show #${own}`, do: { kind: 'layer', number: own } },
+    ],
+  };
+}
+
+/** The banner of a view drawn without its posts' pictures and videos, since the window stopped on it. */
+export const NO_PICTURES: BannerSpec = {
+  id: 'pictures',
+  tone: 'warn',
+  title: 'Lo’s window stopped twice here, so pictures and videos are links',
+  actions: [{ label: 'Show pictures', do: { kind: 'whole' } }],
+};
+
 /** The account a tab acts as, where it can't show its pull request since GitHub hides it from it. */
 export function hiddenFrom(view: PullView | undefined): string | undefined {
   const problem = view?.problem;
-  return problem?.kind === 'notFound' && problem.cause.kind === 'hidden'
+  return problem?.kind === 'notFound' && problem.issue !== true && problem.cause.kind === 'hidden'
     ? problem.cause.login
     : undefined;
 }

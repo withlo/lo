@@ -5,6 +5,7 @@
 import { handlers, type RowTarget } from '@lo/ui/commands';
 import { createElement } from 'react';
 
+import { refuse } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
 import {
@@ -12,14 +13,15 @@ import {
   editPullComment,
   focusCommentBox,
   onCommentWritten,
-  readSentBefore,
+  readTimelineOnScreen,
+  takeBack,
 } from '../../comments/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
-  canExpand,
   compare,
-  focusRow,
+  enterName,
+  enterRow,
   hasCode,
   move,
   nextLink,
@@ -29,12 +31,17 @@ import {
   openOnGithub,
   READING,
   revealHidden,
-  showReviewInDiff,
+  resolveName,
+  resolveRow,
   stillHidden,
   stopWithFocus,
   toggleName,
   toggleRow,
+  whyNotEnter,
+  whyNotExpand,
+  whyNotResolve,
 } from './actions.ts';
+import { pullComment } from './holding.ts';
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
 import { beforeOf } from './sent.ts';
@@ -74,17 +81,22 @@ function yourCommentIn(tab: PullTab, row: Row, change: 'edit' | 'delete') {
   return changeTarget(row, stillHidden(tab.id, row), loginOf(tab.id), change);
 }
 
+/** Whether `row` is a comment of yours, or has an edit, that goes once a file in it has uploaded. */
+function awaitsFile(row: Row): boolean {
+  return (row.kind === 'sent' || row.kind === 'comment') && row.going?.uploading === true;
+}
+
 /** Why `change` can't be made to `row` of tab `tab`'s timeline: nothing when it can. */
 function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | undefined {
   const comment = yourCommentIn(tab, row, change);
   return typeof comment === 'string' ? comment : undefined;
 }
 
-/** Show in diff, on a review with comments. */
-const inDiff = onRow(
-  (row) => (hasCode(row) ? undefined : 'No comments from this event'),
-  (row, { tab }) => showReviewInDiff(tab.id, row, 'go'),
-);
+/** Show in diff, on a review with comments, or a thread of its. */
+const inDiff = onRow((row) => (hasCode(row) ? undefined : 'No comments from this event'), enterRow);
+
+/** `⏎` on a row, which is Show in diff on those. */
+const entered = onRow(whyNotEnter, enterRow);
 
 /**
  * Show in diff, and `⏎` on the timeline: on a link or button in a row that has focus, the key is
@@ -94,10 +106,11 @@ const shownInDiff = {
   run: async (target: RowTarget) => {
     const stop = stopWithFocus();
     if (stop) stop.click();
-    else await inDiff.run(target);
+    else await entered.run(target);
   },
-  enabled: (target: RowTarget) => stopWithFocus() !== undefined || inDiff.enabled(target),
+  enabled: (target: RowTarget) => stopWithFocus() !== undefined || entered.enabled(target),
   listed: inDiff.listed,
+  labelled: enterName,
 };
 
 export default {
@@ -116,10 +129,14 @@ export default {
       enabled: timelineShown,
     },
     editComment: onRow(
-      (row, { tab }) => whyNot(tab, row, 'edit'),
+      (row, { tab }) => (awaitsFile(row) ? undefined : whyNot(tab, row, 'edit')),
       async (row, { tab }) => {
+        // Nothing of it has gone yet: it's back in its box.
+        if (takeBack(tab.id, row.kind === 'comment' ? row.id : row.key)) return;
         const comment = yourCommentIn(tab, row, 'edit');
-        if (typeof comment !== 'string') await editPullComment(tab, comment);
+        // It went as its file came in, just now: it says so, as a thread's comment does.
+        if (typeof comment === 'string') refuse(comment);
+        else await editPullComment(tab, comment);
       },
     ),
     deleteComment: onRow(
@@ -132,18 +149,18 @@ export default {
     showComment: onRow(
       (row, { tab }) =>
         stillHidden(tab.id, row) ? undefined : 'This event isn’t a hidden comment',
-      (row, timeline) => {
-        revealHidden(timeline, row.key);
-        // Asked for by name, as from the palette, its row may be off screen.
-        focusRow(timeline, row.key);
-      },
+      (row, timeline) => revealHidden(timeline, row.key),
     ),
     showInDiff: shownInDiff,
+    resolveThread: {
+      ...onRow(whyNotResolve, (row, { tab }) => resolveRow(tab, row)),
+      // While it can't be asked for, as while it's at work, its menu says why.
+      listed: (target: RowTarget) => resolveName(target) !== undefined,
+      named: resolveName,
+      labelled: resolveName,
+    },
     expand: {
-      ...onRow(
-        (row) => (canExpand(row) ? undefined : 'Nothing to expand on this event'),
-        (row, timeline) => toggleRow(timeline, row),
-      ),
+      ...onRow(whyNotExpand, (row, timeline) => toggleRow(timeline, row)),
       named: toggleName,
       labelled: toggleName,
     },
@@ -167,6 +184,7 @@ export default {
       id: TIMELINE_VIEW,
       order: 30,
       label: 'Timeline',
+      command: 'timeline.show',
       kind: 'reading',
       render: ({ tab, shown }) => createElement(TimelineMiddle, { tab, shown }),
     }),
@@ -175,11 +193,18 @@ export default {
     main().subscribe('timeline', takeTimeline);
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
-    // What the timeline on screen holds as a comment is sent from its box tells GitHub's copy of it.
-    readSentBefore((view, text) => {
-      const shown = shownTimelines.get(view)?.timeline;
-      const login = loginOf(view);
-      return shown && login !== undefined ? beforeOf(shown, text, login) : undefined;
+    // What the timeline on screen holds as a comment is sent from its box, or edited there, tells
+    // what GitHub shows of that from what it did before.
+    readTimelineOnScreen({
+      before(view, text) {
+        const shown = shownTimelines.get(view)?.timeline;
+        const login = loginOf(view);
+        return shown && login !== undefined ? beforeOf(shown, text, login) : undefined;
+      },
+      text(view, comment) {
+        const shown = shownTimelines.get(view)?.timeline;
+        return shown ? pullComment(shown, comment)?.body : undefined;
+      },
     });
     main().subscribe('sidebar', takeSidebar);
     revisions().subscribe('comparison', takeRevisions);

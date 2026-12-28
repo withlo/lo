@@ -3,16 +3,15 @@ import { createContext, useContext, useRef, type ReactNode } from 'react';
 
 import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
+import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Key, keyAria } from './Key.tsx';
-import { useWaited } from './Loading.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
 import { announceSlot, EDIT_SLOT } from './edits.ts';
-import { Time } from './Time.tsx';
 import { TipsProvider } from './Tips.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
@@ -51,14 +50,6 @@ export interface ThreadComment {
   pending?: boolean | undefined;
   /** The comment's text, already drawn: rendered Markdown, images and all. */
   body: ReactNode;
-}
-
-/** How a comment on its way to GitHub stands. */
-export interface CommentGoing {
-  /** When it was sent, as `Date.now()` gives it: a quick answer shows no wait. */
-  since: number;
-  /** Its answer was lost, and Lo is looking for it: it may be there. */
-  checking?: boolean | undefined;
 }
 
 /** A short label beside a thread's state, such as "On r5". */
@@ -211,68 +202,6 @@ const Iconic = createContext(false);
 /** The words of the control that closes a thread's popover, and its tooltip. */
 export const CLOSE_THREAD = 'Close thread';
 
-export interface SentPostProps {
-  /** Who it's from: the account that wrote it, where that's known. */
-  author?: string | undefined;
-  image?: string | undefined;
-  /** What's being done with it, where its time will be. */
-  label?: string | undefined;
-  /** Its author opened the pull request, which its card says. */
-  byAuthor?: boolean | undefined;
-  /**
-   * Its text alone, in a card whose own head says who wrote it and that it's being saved: no head,
-   * no avatar and no room of its own around it.
-   */
-  bare?: boolean | undefined;
-  /** The text as it will read, already drawn. */
-  body: ReactNode;
-}
-
-/**
- * An edit the reader has saved that GitHub hasn't answered for yet, drawn as its comment will be on
- * its card, with "Saving…" where its time will be. The comment box draws it in its own place from
- * the moment it's saved, so the text never leaves the screen; the card takes its place when it
- * arrives, with nothing moving. A comment that's sent is its thread's own from the start (`going`).
- */
-export function SentPost({
-  author,
-  image,
-  label = 'Saving…',
-  byAuthor = false,
-  bare = false,
-  body,
-}: SentPostProps) {
-  if (bare) {
-    return (
-      <div data-sent="" className="lo-selectable text-fg read-comment">
-        {body}
-      </div>
-    );
-  }
-  return (
-    // Whoever saves it says so to a screen reader: drawn with its words, this would say nothing.
-    <div data-sent="" className="flex gap-8 px-12 py-8">
-      {author !== undefined && <Avatar login={author} image={image} size="sm" />}
-      <div className="min-w-0 flex-1">
-        <div className="flex min-h-24 flex-wrap items-center gap-x-8 gap-y-2 text-fg-muted text-small">
-          {author !== undefined && (
-            <span className="font-semibold whitespace-nowrap text-fg">
-              {author}
-              <span className="font-normal text-fg-muted"> (you)</span>
-            </span>
-          )}
-          <span className="inline-flex items-center gap-6 whitespace-nowrap">
-            <Spinner />
-            {label}
-          </span>
-          {byAuthor && <Tag>Author</Tag>}
-        </div>
-        <div className="lo-selectable mt-2 text-fg read-comment">{body}</div>
-      </div>
-    </div>
-  );
-}
-
 interface ReplyRowProps {
   /** Its keys, as this system shows them: shown while it has focus. */
   keys?: readonly string[] | undefined;
@@ -303,44 +232,6 @@ function ReplyRow({ keys, onReply }: ReplyRowProps) {
         </button>
       </Tooltip>
     </div>
-  );
-}
-
-/**
- * When a comment was written, or, for one of yours on its way to GitHub, how it stands: nothing for
- * its first moment, then a spinner in the room its time takes, so nothing moves as its time comes;
- * and "Checking…" once its answer was lost.
- */
-function When({ when, at, going }: Pick<ThreadComment, 'when' | 'at' | 'going'>) {
-  if (going === undefined || going.checking === true) {
-    return (
-      <span data-gives="time" className="lo-num flex-none">
-        {going === undefined ? <Time at={at}>{when}</Time> : 'Checking…'}
-      </span>
-    );
-  }
-  return (
-    <span data-gives="time" className="lo-num relative flex-none">
-      <span aria-hidden="true" className="invisible">
-        {when}
-      </span>
-      <OnItsWay since={going.since} />
-    </span>
-  );
-}
-
-/** What stands in a comment's time's room while it's on its way, once that has taken a moment. */
-function OnItsWay({ since }: Pick<CommentGoing, 'since'>) {
-  const waited = useWaited(since);
-  return (
-    <>
-      <span className="sr-only">Sending…</span>
-      {waited && (
-        <span className="absolute inset-y-0 start-0 inline-flex items-center">
-          <Spinner />
-        </span>
-      )}
-    </>
   );
 }
 
@@ -706,7 +597,9 @@ export function Thread({
                       <Tag>Bot</Tag>
                     </span>
                   )}
-                  <When when={comment.when} at={comment.at} going={comment.going} />
+                  <span data-gives="time" className="lo-num flex-none">
+                    <CommentTime when={comment.when} at={comment.at} going={comment.going} />
+                  </span>
                   {comment.byAuthor && (
                     <span data-gives="tag" className="inline-flex flex-none">
                       <Tag>Author</Tag>

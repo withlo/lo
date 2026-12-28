@@ -74,6 +74,7 @@ export { cause, type Cause } from '../../ipc/cause.ts';
  * - `unchecked`, GitHub couldn't be asked which account can see it, for a `cause`; opening it
  *   anyway asks again from its tab;
  * - `missing`, the account that can see its repository finds no such pull request;
+ * - `issue`, its number is an issue's, which opens on GitHub;
  * - `hidden`, no account can see it, as when it doesn't exist or it's private, with whether any
  *   account is `signedIn`;
  * - `refused`, the accounts that might see it couldn't check it, for a `cause`, with GitHub's
@@ -83,6 +84,7 @@ export { cause, type Cause } from '../../ipc/cause.ts';
 export const blocked = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unchecked'), cause }),
   z.strictObject({ kind: z.literal('missing') }),
+  z.strictObject({ kind: z.literal('issue') }),
   z.strictObject({ kind: z.literal('hidden'), signedIn: z.boolean() }),
   z.strictObject({
     kind: z.literal('refused'),

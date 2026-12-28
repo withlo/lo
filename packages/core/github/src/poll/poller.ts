@@ -896,6 +896,8 @@ export class Poller {
   #openedAt: number | undefined;
   readonly #pulls = new Map<string, PullState>();
   readonly #repos = new Map<string, RepoState>();
+  /** The pull requests someone waits on what the merge of takes, by key, and how many do. */
+  readonly #waitedOn = new Map<string, { readonly pull: PullRef; times: number }>();
   /**
    * The points finding stacks took in the last hour, or is about to, by repository, each with when by
    * the monotonic clock. They count whether or not the repository is still watched.
@@ -1805,6 +1807,33 @@ export class Poller {
     if (pressed) state.pressed = state.schedule.forced;
     this.#wake();
     this.#changed();
+  }
+
+  /**
+   * Notes that someone waits on what `pull`'s merge takes, as a merge pressed before Lo knew that
+   * does, until what this returns is called. Its repository's list of open pull requests, which says
+   * where it sits and whose commits it holds, then goes before all that nobody waits on, for as long
+   * as it hasn't said, at the head it's at now. Nothing is read for it that wasn't due
+   * ({@link Poller.listAgain} does that).
+   */
+  waitOn(pull: PullRef): () => void {
+    const waits = this.#waitedOn.get(pull.key) ?? { pull, times: 0 };
+    waits.times += 1;
+    this.#waitedOn.set(pull.key, waits);
+    this.#wake();
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      waits.times -= 1;
+      if (waits.times === 0) this.#waitedOn.delete(pull.key);
+      this.#wake();
+    };
+  }
+
+  /** Whether someone waits on what `pull`'s merge takes ({@link Poller.waitOn}), for a read of some of it. */
+  waitedOn(pull: PullRef): boolean {
+    return this.#waitedOn.has(pull.key);
   }
 
   /**
@@ -2864,23 +2893,20 @@ export class Poller {
 
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
-   * list; or whoever looks at the open pull request, whose stack isn't known yet, or not since a
-   * push, or is too old to go by, or which they refreshed, behind the rest of what's on screen.
+   * list, or one pressed before it says what that takes; or whoever looks at the open pull request,
+   * whose stack isn't known yet, or not since a push, or is too old to go by, or which they refreshed,
+   * behind the rest of what's on screen.
    */
-  #listPriority({ repo, schedule, needed, list, around }: RepoState): ReadPriority {
+  #listPriority(state: RepoState): ReadPriority {
+    const { repo, schedule, needed, list } = state;
     if (needed > schedule.served) return 'foreground';
+    const old = list !== undefined && this.#isOld(list);
+    const unsaid = (pull: PullRef) =>
+      pull.repo.equals(repo) &&
+      (old || !saysOf(state, pull.number, this.#pulls.get(pull.key)?.summary?.value));
+    if ([...this.#waitedOn.values()].some(({ pull }) => unsaid(pull))) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
-    const { number } = this.#open;
-    const summary = this.#pulls.get(this.#open.key)?.summary?.value;
-    // One from the cache is from before Lo started.
-    const known =
-      list !== undefined &&
-      (around.size > 0 || list.value.partial) &&
-      isAround(list.value, number) &&
-      !(summary && isBehind(list.value, stackSeed(summary))) &&
-      !list.value.commits.reading.includes(number) &&
-      !this.#isOld(list);
-    return known && !schedule.isForced() ? 'background' : 'next';
+    return unsaid(this.#open) || schedule.isForced() ? 'next' : 'background';
   }
 
   /** Whether `list` is too old to go by ({@link isListOld}). */
@@ -3803,6 +3829,26 @@ function changedOf(changes: Changes, name: string): readonly string[] | 'anythin
     } else if ((each === 'details' ? DETAILS : each.name) === name) return 'anything';
   }
   return undefined;
+}
+
+/**
+ * Whether the repository's list, as read since Lo started and since the last push to pull request
+ * `number`, as `summary` has it, says where that sits and whose commits it holds, or that GitHub
+ * doesn't say.
+ */
+function saysOf(
+  { list, around }: RepoState,
+  number: number,
+  summary: PullSummary | undefined,
+): boolean {
+  return (
+    list !== undefined &&
+    // One from the cache is from before Lo started.
+    (around.size > 0 || list.value.partial) &&
+    isAround(list.value, number) &&
+    !(summary && isBehind(list.value, stackSeed(summary))) &&
+    !list.value.commits.reading.includes(number)
+  );
 }
 
 /** Whether someone waits on a run of `read` they asked for, which hasn't ended ({@link Poller.readAfresh}). */

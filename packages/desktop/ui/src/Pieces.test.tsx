@@ -23,7 +23,7 @@ import { Skeleton } from './Spinner.tsx';
 import { StatusItem } from './StatusBar.tsx';
 import { Switch } from './Switch.tsx';
 import { TOAST_LONG_MS, TOAST_MAX, TOAST_MS, ToastStack, type StackedToast } from './Toast.tsx';
-import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -241,11 +241,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
-            Comment
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
+          Comment
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -271,11 +269,9 @@ describe('a button that can’t be pressed now', () => {
     onTestFinished(catchFocus(window));
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button hint="Done" hintKeys={['⏎']}>
-            Done
-          </Button>
-        </TooltipGroup>
+        <Button hint="Done" hintKeys={['⏎']}>
+          Done
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -306,11 +302,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="" onClick={run}>
-            Back
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="" onClick={run}>
+          Back
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -551,6 +545,23 @@ describe('CopyButton', () => {
     expect(reading(alone).said).toBe('Couldn’t copy');
     expect(logged).toHaveBeenCalledTimes(2);
     logged.mockRestore();
+  });
+});
+
+/** The box in `host` that says what went wrong. */
+const alertIn = (host: HTMLElement) => host.querySelector('[role="alert"]');
+
+describe('a problem', () => {
+  it('says only why where what it’s in is titled what failed', () => {
+    const titled = render(<Problem layout="inline" title="Can’t merge #264" reason="Offline." />);
+    expect(alertIn(titled)?.textContent).toBe('Can’t merge #264 Offline.');
+    cleanUp();
+    const only = render(
+      <Problem layout="inline" reason="Offline." others={[{ label: 'Open', onClick: () => {} }]} />,
+    );
+    expect(alertIn(only)?.textContent).toBe('Offline.');
+    expect(alertIn(only)?.children).toHaveLength(1);
+    expect(buttons(only)).toEqual(['Open']);
   });
 });
 

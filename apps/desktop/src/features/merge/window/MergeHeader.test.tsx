@@ -107,6 +107,9 @@ const queues = new Map<string, InQueue>();
 /** Each time the merge queue was shown, as `gq` shows it. */
 let queueShown = 0;
 
+/** Each time the pull request on screen was asked out of its merge queue, as `dd` asks. */
+let queueLeft = 0;
+
 /** What main waits on before it answers that it couldn't turn off auto-merge. */
 let autoOff: Promise<void> = Promise.resolve();
 
@@ -150,14 +153,14 @@ const bridge = installBridge({
   },
 });
 
-/** `gq`, which the merge queue's feature has, standing in. */
+/** `gq` and `dd`, which the merge queue's feature has, standing in. */
 const idle = { run: () => undefined };
 const queueCommands = handlers(queueKeys, {
   show: { run: () => void queueShown++ },
   down: idle,
   up: idle,
   open: idle,
-  remove: idle,
+  remove: { run: () => void queueLeft++ },
   jump: idle,
   autoMerge: idle,
   nextBranch: idle,
@@ -413,9 +416,9 @@ it('says it can’t check merge status once a read failed, and its panel says wh
   );
   act(() => page.querySelector('button')?.click());
   await until(() => panel() !== null);
-  const problem = panel()?.querySelector('[role="alert"]');
-  expect(problem?.textContent).toContain('Can’t check merge status');
-  expect(problem?.textContent).toContain('GitHub didn’t answer.');
+  // The title says it, and the box only why.
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t check merge status');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe('GitHub didn’t answer.');
 });
 
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {
@@ -744,8 +747,9 @@ it('says why it can’t merge where it sits, with the pull request on GitHub a c
   const page = draw(<MergeHeader tab={tabOf('t21')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
-  await until(() => panel()?.textContent?.includes('Can’t merge #138') === true);
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain(why);
+  await until(() => panel()?.textContent?.includes(why) === true);
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t merge');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe(why);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(primary()?.getAttribute('aria-description')).toBe(why);
   act(() => buttonSaying('Open on GitHub', panel() ?? undefined)?.click());
@@ -838,6 +842,11 @@ it('says a queued pull request’s place and when it should merge, with the queu
   await until(() => panel() !== null);
   expect(panel()?.textContent).toContain('In the merge queue for e4/queued · 3rd');
   expect(panel()?.textContent).toContain('Squash, set by the merge queue');
+  // It leaves the queue from here too, by the queue's own key.
+  const leave = buttonSaying('Remove from merge queue…', panel() ?? undefined);
+  expect(leave?.textContent).toContain('dd');
+  act(() => leave?.click());
+  expect(queueLeft).toBe(1);
   const see = buttonSaying('Merge queue', panel() ?? undefined);
   expect(see?.textContent).toContain('gq');
   act(() => see?.click());

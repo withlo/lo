@@ -10,7 +10,8 @@ import { tabState } from '../../tab/window/shared.ts';
 import type { DrawnDiff } from '../../diff/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
-import type { ReviewView, ThreadRow, ThreadsView } from '../contract.ts';
+import type { ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '../contract.ts';
+import { viewOf } from '../sendings.ts';
 import { excerpts } from './excerpts.ts';
 import { main } from './main.ts';
 import {
@@ -35,6 +36,17 @@ interface Threads {
 
 /** What main last sent of each view's threads and pending review. */
 const said = tabState<Threads>(() => ({}));
+
+/** The sending each view's threads are as of, as main counts them: 0 before it has said any. */
+const turns = tabState(() => 0);
+
+/** The last sending of each view's threads that went on from one the window doesn't have. */
+const missed = tabState(() => 0);
+
+/** View `view`'s threads as main last sent them, with nothing of the reader's laid over them. */
+export function rowsSaid(view: string): readonly ThreadRow[] {
+  return said.get(view).threads?.threads ?? [];
+}
 
 /**
  * Each view's threads and pending review as the window shows them: as main last sent them, with the
@@ -158,6 +170,38 @@ function layOver(view: string): boolean {
   return changed;
 }
 
+/** What follows main's threads of a view as they change: given by the window feature. */
+let afterThreads: (view: string) => void = () => {};
+
+/** Takes `given` as what follows main's threads of a view as they change, however they came. */
+export function whenThreadsCome(given: (view: string) => void): void {
+  afterThreads = given;
+}
+
+/** Takes a view's threads as main's sending `turn` said them, and does what follows. */
+function takeSending(view: ThreadsView, turn: number): void {
+  turns.set(view.id, turn);
+  if (takeThreads(view)) afterThreads(view.id);
+}
+
+/**
+ * Hears `sent`, a sending of a view's threads. One that goes on from a sending the window doesn't
+ * have changes nothing: main is asked for them all.
+ */
+export function hearThreads(sent: ThreadsSent): void {
+  const { id, turn } = sent;
+  const last = turns.get(id);
+  // Main has answered with what came after it.
+  if (turn <= last) return;
+  const view = viewOf(sent, { turn: last, threads: rowsSaid(id) });
+  if (view !== undefined) {
+    takeSending(view, turn);
+    return;
+  }
+  missed.set(id, turn);
+  catchUp(id);
+}
+
 /** Takes the threads main sent. Says whether they changed what was held. */
 export function takeThreads(view: ThreadsView): boolean {
   if (said.get(view.id).threads === view) return false;
@@ -183,14 +227,16 @@ export function drawThreadsWith(given: (view: string) => void): void {
 }
 
 /**
- * Draws `sent`, a comment sent from view `view`, as the comment it is, wherever its threads are drawn
- * and counted, until main's threads hold GitHub's; or, drawn already, as it stands now.
+ * Draws `sent`, a comment sent from view `view` or an edit saved there, as the comment it is,
+ * wherever its threads are drawn and counted, until main's threads hold GitHub's; or, drawn already,
+ * as it stands now.
  */
 export function layComment(view: string, sent: Outgoing): void {
   const { send, state } = sent;
   const was = outbox.get(view).find((each) => each.send === send)?.state;
   note(view, sent, said.get(view).review);
   if (state === 'sent' && was !== 'sent') setTimeout(() => liftComment(view, send), SENT_KEPT);
+  holdThreads(view, rowsSaid(view));
   if (layOver(view)) drawAgain(view);
 }
 
@@ -251,21 +297,23 @@ const asked = new Set<string>();
 
 /**
  * Asks main for a view's threads and pending review, for a view the window wants before main said
- * anything of it, and calls `then` if main had its threads.
+ * anything of it, or of which it missed a sending.
  */
-export function catchUp(view: string, then: () => void): void {
+export function catchUp(view: string): void {
   if (asked.has(view)) return;
   asked.add(view);
   main()
     .current({ id: view })
-    .then(({ threads, review }) => {
-      const now = said.get(view);
-      if (review && now.review === undefined) takeReview(review);
-      if (threads && now.threads === undefined) {
-        takeThreads(threads);
-        then();
-      }
+    .then(({ threads, turn, review }) => {
+      asked.delete(view);
+      if (review && said.get(view).review === undefined) takeReview(review);
+      if (threads === undefined || turn === undefined) return;
+      if (turn > turns.get(view)) takeSending(threads, turn);
+      // Another came as main answered, and went on from what it hadn't said.
+      if (missed.get(view) > turns.get(view)) catchUp(view);
     })
-    .catch((error: unknown) => console.error("Lo couldn't ask about a view's threads:", error))
-    .finally(() => asked.delete(view));
+    .catch((error: unknown) => {
+      asked.delete(view);
+      console.error("Lo couldn't ask about a view's threads:", error);
+    });
 }

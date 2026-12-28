@@ -1,12 +1,13 @@
-// What the Recent list's keys and buttons do: move through it, open a row, open the link on the
-// clipboard, and go to the filter.
+// What the Recent list's keys, menu and buttons do: move through it, open a row, here or on GitHub,
+// open the link on the clipboard, and go to the filter.
 
 import type { CopySaid } from '@lo/ui';
+import { NO_TARGET, type LinkTarget, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { goingTo } from '@lo/ui/markdown';
 
-import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { announce, fail, notify, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { contract as tabs } from '../../tab/contract.ts';
+import { isGithubPage, contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
 import { rowKey, rowLink } from './pulls.ts';
@@ -80,16 +81,45 @@ export function steppable(): true | '' {
   return shownRows().length > 0 || '';
 }
 
-/** Whether a row is chosen for `⏎` to open, or why not. */
-export function openable(): true | string {
-  return chosenRow(shownRows(), recentStore.getState().chosen)
-    ? true
-    : 'No pull request highlighted';
+/** The row `target` names, or, with none, the one chosen, while the list shows it. */
+function rowAt(target: RowTarget | NoTarget): RecentPull | undefined {
+  const shown = shownRows();
+  return target.kind === 'row'
+    ? shown.find((row) => rowKey(row) === target.row)
+    : chosenRow(shown, recentStore.getState().chosen);
 }
 
-/** Opens `row`, or the one chosen, which `openable` says there is. */
-export async function openRow(row?: RecentPull): Promise<void> {
-  const opening = row ?? chosenRow(shownRows(), recentStore.getState().chosen);
+/** What a key in the list acts on: the row chosen, or nothing while it shows none. */
+export function chosenTarget(): RowTarget | NoTarget {
+  const row = rowAt(NO_TARGET);
+  return row ? { kind: 'row', row: rowKey(row) } : NO_TARGET;
+}
+
+/** Whether a row's right-click menu lists what Recent does with one: on its own rows only. */
+export function onRecentRow(target: RowTarget | NoTarget): boolean {
+  return target.kind !== 'row' || rowAt(target) !== undefined;
+}
+
+/** Whether there's a row at `target` to open, or why not. */
+export function openable(target: RowTarget | NoTarget): true | string {
+  return rowAt(target) ? true : 'No pull request highlighted';
+}
+
+/** Opens the row `target` names, or the one chosen, on GitHub, in the browser. */
+export async function openOnGithub(target: RowTarget | NoTarget): Promise<void> {
+  const row = rowAt(target);
+  if (!row) return;
+  try {
+    await client(tabs).openExternal({ url: rowLink(row) });
+  } catch (error) {
+    console.error("Lo couldn't open the pull request's page:", error);
+    notify('Couldn’t open the page', '', { details: details(error), tone: 'danger' });
+  }
+}
+
+/** Opens the row `target` names, or the one chosen, in a tab. */
+export async function openRow(target: RowTarget | NoTarget): Promise<void> {
+  const opening = rowAt(target);
   if (!opening) return;
   recentStore.setState({ chosen: rowKey(opening) });
   const title = `Couldn’t open #${opening.number}`;
@@ -123,17 +153,49 @@ async function copyAddress(url: string): Promise<CopySaid> {
   }
 }
 
-/**
- * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
- * it opens nothing.
- */
-async function openAddress(url: string): Promise<void> {
+/** Runs `open`, which opens a link, and says so when it fails. */
+async function tryToOpen(open: () => Promise<void>): Promise<void> {
   try {
-    said('Couldn’t open the link', await main().open({ text: url }));
+    await open();
   } catch (error) {
     console.error("Lo couldn't open the link:", error);
     notify('Couldn’t open the link', '', { details: details(error), tone: 'danger' });
   }
+}
+
+/**
+ * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
+ * it opens nothing.
+ */
+function openAddress(url: string): Promise<void> {
+  return tryToOpen(async () => said('Couldn’t open the link', await main().open({ text: url })));
+}
+
+/**
+ * What the menu of a link calls opening its page in the browser, by where that is; nothing for an
+ * address Lo only copies (`goingTo`).
+ */
+export function pageName({ url }: LinkTarget): string | undefined {
+  const going = goingTo(url);
+  if (going?.kind !== 'opens') return undefined;
+  return isGithubPage(going.url) ? 'Open on GitHub' : 'Open in browser';
+}
+
+/** Opens the page a link is to in the browser: a pull request's too, which following it opens in Lo. */
+export async function openLinkOf({ url }: LinkTarget): Promise<void> {
+  const going = goingTo(url);
+  if (going?.kind !== 'opens') return;
+  if (isGithubPage(going.url)) {
+    await tryToOpen(() => client(tabs).openExternal({ url: going.url }));
+  } else await openAddress(going.url);
+}
+
+/** Copies the address a link's writer gave, and says so, or that it couldn't. */
+export async function copyLinkOf({ url }: LinkTarget): Promise<void> {
+  const going = goingTo(url);
+  const address = going?.kind === 'copies' ? going.url : url;
+  if ((await copyAddress(address)) === 'copied') announce('Copied link');
+  else fail('Couldn’t copy the link');
 }
 
 /** Opens the pull request link on the clipboard, which main reads; or says there's none. */

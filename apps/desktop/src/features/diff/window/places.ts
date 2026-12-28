@@ -338,6 +338,7 @@ function placeOf(target: Target): { file: string; side: Side } | undefined {
     case 'box':
     case 'lines':
     case 'notice':
+    case 'link':
     case 'none':
       return undefined;
     default:

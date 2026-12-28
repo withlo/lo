@@ -8,6 +8,7 @@ import {
   askPull,
   fetchPublicPull,
   fetchPullAs,
+  isIssue,
   pullBody,
   pullIdentity,
   readPullBody,
@@ -99,6 +100,21 @@ async function githubFailure(promise: Promise<unknown>): Promise<GithubError> {
 function read(body: string): PullToOpen {
   return readPullToOpen(JSON.parse(body));
 }
+
+test('tells an issue from a pull request, and from a number that’s neither', async () => {
+  const url = 'https://api.github.com/repos/sharkdp/fd/issues/2212';
+  const asked = (status: number, body: object) =>
+    isIssue(
+      new GithubClient({
+        fetch: replayFetch(new Replay('issue', [answer(url, status, JSON.stringify(body))])),
+      }),
+      PULL,
+    );
+  expect(await asked(200, { number: 2212, title: 'It hangs' })).toBe(true);
+  expect(await asked(200, { number: 2212, pull_request: { url: PULL_URL } })).toBe(false);
+  expect(await asked(404, { message: 'Not Found' })).toBe(false);
+  expect(await asked(410, { message: 'This issue was deleted' })).toBe(false);
+});
 
 test('reads the base branch head and clone url', async () => {
   const fetch = canned(200, FD_2212);

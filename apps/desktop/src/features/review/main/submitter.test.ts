@@ -16,6 +16,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { IpcError } from '../../../ipc/contract.ts';
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
+import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
 import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
@@ -122,19 +123,18 @@ interface Setup {
   yours?: () => string | undefined;
   /** Whether a view may write the summary, as main's drafts say. */
   writes?: (view: string) => boolean;
-  /** The windows open: the one its reviews are pressed in, unless it says. */
-  windows?: ReadonlySet<number>;
+  /** The window its reviews are pressed in. */
+  window?: TestWindow;
   /** The view on screen: its own, unless it says. */
   front?: string | undefined;
+  /** Whether a comment pressed to go in your pending review waits for a file to upload. */
+  uploading?: boolean;
   /** How long GitHub takes, in milliseconds, to say which comments your pending review holds. */
   reading?: number;
   /** How long a review waits its turn in the account's queue, and GitHub then takes to answer it. */
   waits?: number;
   takes?: number;
 }
-
-/** The window reviews are pressed in here. */
-const WINDOW = 1;
 
 /** Settles once `ms` have passed: at once for none. */
 function past(ms: number): Promise<void> {
@@ -157,17 +157,23 @@ function holding(count: number): string[] {
   return Array.from({ length: count }, (_, at) => `PRRC_${at + 1}`);
 }
 
-/** A submitter whose presses are from a dialog that showed `all`, unless they say otherwise. */
+/**
+ * A submitter whose presses are in `window`, from a dialog that showed `all`, unless they say
+ * otherwise.
+ */
 class Pressed extends Submitter {
+  readonly #window: TestWindow;
   readonly #all: ShownComments;
 
-  constructor(options: SubmitterOptions, all: ShownComments) {
+  constructor(options: SubmitterOptions, window: TestWindow, all: ShownComments) {
     super(options);
+    this.#window = window;
     this.#all = all;
   }
 
   override submit(...[id, on, event, body, how]: PressedReview) {
-    const press = { window: WINDOW, at: Date.now(), shown: this.#all, known: true };
+    const page = this.#window.page();
+    const press = { page, at: Date.now(), shown: this.#all, known: true };
     return super.submit(id, on, event, body, { ...press, ...how });
   }
 
@@ -202,8 +208,9 @@ function setup({
   latest = HEAD,
   yours = () => undefined,
   writes = () => true,
-  windows = new Set([WINDOW]),
+  window = new TestWindow(),
   front = view.id,
+  uploading = false,
   reading = 0,
   waits = 0,
   takes = 0,
@@ -260,6 +267,7 @@ function setup({
   };
   const reviews: ReviewsService = {
     current: () => ({ threads: undefined, review: undefined }),
+    uploading: () => uploading,
     inTurn: async (_id, write) => {
       if (turn === 'held') await new Promise((resolve) => setTimeout(resolve, 0));
       if (turn === 'never') await new Promise(() => undefined);
@@ -298,7 +306,6 @@ function setup({
     publish: (each) => published.push(each),
     summaryChanged: (pull, login) => summaries.push(`${login} on ${pull.toString()}`),
     approvalChanged: (pull, login) => approvals.push(`${login} on ${pull.toString()}`),
-    listening: (window) => (window === undefined ? windows.size > 0 : windows.has(window)),
     refused: () => void (told.times += 1),
     front: () => front,
     log: () => {},
@@ -306,7 +313,7 @@ function setup({
     retryAfter: 30_000,
   };
   const ids = holds instanceof Error ? [] : holds;
-  const made = new Pressed(options, { count: ids.length, ids });
+  const made = new Pressed(options, window, { count: ids.length, ids });
   made.follow(view.id);
   const summary = () => drafts.summary('rozed-bot', PULL);
   const state = () => published.at(-1)?.state ?? null;
@@ -700,6 +707,16 @@ describe('submitting', () => {
     expect(summary()).toMatchObject({ text: 'Kept', sent: null });
   });
 
+  test('keeps the summary as it was pressed of a review that would go without a comment still uploading', async () => {
+    const { made, summary, sent } = setup({ uploading: true });
+    await expect(made.submit('t1', HEAD, 'COMMENT', 'Kept')).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'uploading' },
+    });
+    expect(summary()).toMatchObject({ text: 'Kept', sent: null });
+    expect(sent).toEqual([]);
+  });
+
   test('says the review is on its way, then that it isn’t, before every refusal but those it gives at once', async () => {
     const busy = setup({ answers: [lost()] });
     await busy.made.submit('t1', HEAD, 'COMMENT', 'Hm');
@@ -712,6 +729,7 @@ describe('submitting', () => {
       { given: setup({ view: info({ run: [82, 83] }) }), body: 'Hm' },
       { given: setup({ view: info({ acting: { kind: 'anonymous' } }) }), body: 'Hm' },
       { given: busy, body: 'Hm' },
+      { given: setup({ uploading: true }), body: 'Hm' },
     ];
     for (const { given, event = 'COMMENT', body } of asked) {
       const before = given.published.length;
@@ -973,11 +991,17 @@ test('a verdict GitHub took has the merge status read again once that’s sure t
   }
 });
 
-/** An approval of #94 that GitHub refused with no window open, with view `front` on screen since. */
+/** What GitHub refuses a review of a repository that was archived with, and what Lo says of it. */
+const ARCHIVED: Answer = { refusal: 'other', message: 'Repository was archived' };
+const REFUSED = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
+
+/** An approval of #94 GitHub refused once its window had closed, with `front` on screen since. */
 async function refusedUnheard(front?: string): Promise<ReturnType<typeof setup>> {
-  const answers: Answer[] = [{ refusal: 'other', message: 'Repository was archived' }];
-  const given = setup({ windows: new Set(), front, answers });
-  await given.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+  const window = new TestWindow();
+  const given = setup({ window, front, answers: [ARCHIVED] });
+  const went = given.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+  window.close();
+  await went;
   return given;
 }
 
@@ -1049,39 +1073,27 @@ describe('a review pressed as Lo quits', () => {
 
   test('that GitHub refused once the window had gone is said by a Lo started again, with why', async () => {
     const kept = new Map<string, SummaryDraft>();
-    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
-    const first = setup({
-      kept,
-      turn: 'held',
-      answers: [{ refusal: 'other', message: 'Repository was archived' }],
-    });
+    const first = setup({ kept, turn: 'held', answers: [ARCHIVED] });
     const went = first.made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Fix it.');
     first.made.stop();
-    await expect(went).resolves.toEqual({ kind: 'refused', refusal });
+    await expect(went).resolves.toEqual({ kind: 'refused', refusal: REFUSED });
     const again = setup({ kept, pressed: first.pressed });
     again.made.resume();
     expect(again.published.at(-1)).toMatchObject({
       state: 'notSubmitted',
       review: { event: 'REQUEST_CHANGES', on: HEAD },
-      refusal,
+      refusal: REFUSED,
     });
     expect(again.summary()).toMatchObject({ text: 'Fix it.', sent: null });
   });
 
   test('that GitHub refused with no window open is said by the next one, or by a Lo started again', async () => {
-    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
-    const windows = new Set<number>();
-    const { made, pressed } = setup({
-      windows,
-      answers: [{ refusal: 'other', message: 'Repository was archived' }],
-    });
-    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
-    const stands = { review: { event: 'APPROVE', on: HEAD }, refusal };
-    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal }]);
+    const { made, pressed } = await refusedUnheard();
+    const stands = { review: { event: 'APPROVE', on: HEAD }, refusal: REFUSED };
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal: REFUSED }]);
     // Followed again with no window to hear it, it's kept.
     made.follow('t1');
     expect(pressed.list()).toHaveLength(1);
-    windows.add(2);
     await expect(made.dialog('t1')).resolves.toMatchObject({
       submitting: 'notSubmitted',
       ...stands,
@@ -1090,35 +1102,51 @@ describe('a review pressed as Lo quits', () => {
   });
 
   test('whose window closed on its way shows as on its way in the next, which hears that it didn’t go', async () => {
-    const windows = new Set([WINDOW]);
-    const { made, published, told, pressed } = setup({
-      windows,
-      turn: 'held',
-      answers: [{ refusal: 'other', message: 'Repository was archived' }],
-    });
+    const window = new TestWindow();
+    const { made, published, told, pressed } = setup({ window, turn: 'held', answers: [ARCHIVED] });
     const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
-    windows.delete(WINDOW);
-    windows.add(2);
+    window.close();
     const pressing = { event: 'APPROVE', on: HEAD };
     await expect(made.dialog('t1')).resolves.toMatchObject({
       submitting: 'sending',
       review: pressing,
     });
     await went;
-    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
-    expect(published.at(-1)).toMatchObject({ state: 'notSubmitted', review: pressing, refusal });
+    expect(published.at(-1)).toMatchObject({
+      state: 'notSubmitted',
+      review: pressing,
+      refusal: REFUSED,
+    });
     // Kept until a window has asked, as it's told to.
     expect(told.times).toBe(1);
-    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal }]);
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal: REFUSED }]);
+  });
+
+  test('that GitHub refused once its page had crashed is said once, by the page loaded in its place', async () => {
+    const window = new TestWindow();
+    const { made, told } = setup({ window, front: 't7', turn: 'held', answers: [ARCHIVED] });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    window.crash();
+    window.load();
+    // The window is there, with a page that listens, though not the one that pressed it.
+    expect(window.page().listening()).toBe(true);
+    expect(made.unsaid()).toBeNull();
+    await went;
+    expect(told.times).toBe(1);
+    expect(made.unsaid()).toMatchObject({
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: REFUSED,
+    });
+    expect(made.unsaid()).toBeNull();
   });
 
   test('whose answer was lost, and that Lo doesn’t find once its window has closed, is kept until it’s said', async () => {
     vi.useFakeTimers();
     const kept = new Map<string, SummaryDraft>();
-    const windows = new Set([WINDOW]);
-    const { made, published, pressed } = setup({ kept, windows, answers: [lost()] });
+    const window = new TestWindow();
+    const { made, published, pressed } = setup({ kept, window, answers: [lost()] });
     await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
-    windows.clear();
+    window.close();
     await vi.advanceTimersByTimeAsync(CATCHES_UP);
     const stands = {
       state: 'notSubmitted',
@@ -1139,7 +1167,7 @@ describe('a review pressed as Lo quits', () => {
       pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
       as: 'rozed-bot',
       review: { event: 'APPROVE', on: HEAD },
-      refusal: { kind: 'github', message: 'GitHub refused it: Repository was archived.' },
+      refusal: REFUSED,
     });
     expect(made.unsaid()).toBeNull();
     // Its header says it all the same, once it's shown.
@@ -1317,12 +1345,19 @@ describe('approving, as approve and ship does', () => {
     }
   });
 
-  test('a summary holding a file that may still be on its way in isn’t sent from here', async () => {
-    const { made, sent } = setup();
-    made.draft('t1', 'rozed-bot', 'See ![shot](lo-upload:0123456789abcdef)');
-    expect(made.summaryOf('t1')).toBe('uploading');
-    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
-    expect(sent).toEqual([]);
+  test('a summary holding a file that may still be on its way in isn’t sent from here, nor is a review a comment that waits for one goes in', async () => {
+    const own = setup();
+    own.made.draft('t1', 'rozed-bot', 'See ![shot](lo-upload:0123456789abcdef)');
+    expect(own.made.summaryOf('t1')).toBe('uploading');
+    const waiting = setup({ pending: pendingOn(HEAD, 1), uploading: true });
+    for (const [{ made, sent }, why] of [
+      [own, 'A file in your summary is still uploading.'],
+      [waiting, 'A file is still uploading.'],
+    ] as const) {
+      expect(made.uploading('t1')).toBe(why);
+      await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'refused', why });
+      expect(sent).toEqual([]);
+    }
   });
 
   test('a lost answer resolves once a read of your reviews finds the approval, and nothing goes meanwhile', async () => {
@@ -1378,7 +1413,9 @@ describe('approving, as approve and ship does', () => {
       [{ answers: [lost()] }, {}, 'GitHub didn’t respond.'],
     ];
     for (const [given, how, why] of cases) {
-      const { made, published, pressed, told } = setup({ ...given, windows: new Set() });
+      const window = new TestWindow();
+      window.close();
+      const { made, published, pressed, told } = setup({ ...given, window });
       const went = made.approve('t1', HEAD, how);
       await vi.advanceTimersByTimeAsync(CATCHES_UP);
       await expect(went).resolves.toEqual({ kind: 'refused', why });

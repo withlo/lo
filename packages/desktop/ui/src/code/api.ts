@@ -521,8 +521,7 @@ export interface ComposerEvents {
   lines?(at: Place | Span): void;
 }
 
-/** A comment box's handle. */
-/** How a box held as text, not as a card, shows. */
+/** What a box held, as while what its text goes with is sent, shows where it has no text. */
 export interface HeldText {
   /** What it says where it has no text, as an empty state's row: "No summary". */
   readonly empty: string;
@@ -530,6 +529,7 @@ export interface HeldText {
   readonly icon: IconName;
 }
 
+/** A comment box's handle. */
 export interface Composer {
   /** The text so far. */
   readonly text: string;
@@ -559,26 +559,21 @@ export interface Composer {
    */
   preview(on: boolean): void;
   /**
-   * Takes the text as it is, to be sent: no key changes it, and focus in the box goes back to its
-   * line, as `hold` has it, while the box still shows it as it was written. `hold` follows: `true`
-   * as the comment is ready to draw, or `false` to write on.
+   * Takes the text as it is, to be sent, so that nothing typed then is lost as the box closes: no
+   * key changes it, insert mode ends, and in a code view focus in the box goes back to its line at
+   * once, so the next key is the code's. The box shows it as it was written until it's closed, as
+   * its comment's card is drawn; `false` has it written in again, as where nothing goes.
    */
-  freeze(): void;
+  freeze(on: boolean): void;
   /**
-   * Holds the text as it is, as while it's being sent, so that nothing typed then is lost as the
-   * box closes once it's sent: no key changes it, and insert mode ends. While it's held the box
-   * shows only its `sent` part, the comment as its card will draw it, as tall as that card, its
-   * frame stepping aside where a card or a popover holds it. In a code view, focus in it goes back
-   * to its line at once, so the next key is the code's; `Esc` in it does the same. `false` lets it
-   * go, and the box is back as it was, with its text.
-   *
-   * Held with `text`, as a review's summary is while the review is sent, the box stays as it was
-   * written, in the room it took, head and foot too: only its text is held, read-only and muted.
+   * Holds the text as it is, as a review's summary is while the review is sent: the box stays as it
+   * was written, in the room it took, head and foot too, its text read-only and muted, or `text`
+   * where it has none. `false` lets it go, focus where it was.
    */
-  hold(on: boolean, text?: HeldText): void;
+  hold(on: boolean, text: HeldText): void;
   /**
-   * Closes the box, as after it was sent: in a code view, taking what comes under its line next as
-   * what was sent, at once. On screen, the box stays as it is, held, the comment on it, until the
+   * Closes the box, as its comment is sent: in a code view, taking what comes under its line next as
+   * what was sent, at once. On screen, the box stays as it is, the comment on it, until the
    * comment's own card is drawn there, which takes its place in one step; or until the reader's
    * next input. With `landed`, that card is drawn already, or about to be: the box goes with it
    * if it's measured in the next two frames, and by itself then. All of it
@@ -641,11 +636,6 @@ export interface BoxParts {
   note: HTMLElement;
   /** In the editor's place while the box previews: the text rendered. */
   preview: HTMLElement;
-  /**
-   * In place of everything else while the box's text is held (`hold`), as from the moment it's
-   * sent: the comment as its card will draw it, marked as being sent.
-   */
-  sent: HTMLElement;
   /** Over the editor, shown while files are dragged over the box. */
   dropzone: HTMLElement;
   /** Under the editor: the files being attached. */
@@ -1652,22 +1642,18 @@ export const plainKeys = {
 } as const;
 
 /**
- * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
- * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
- * A motion the registry gives that isn't here is refused, rather than left a dead key.
- */
-/**
- * The commands a diff view's own controls run, by id, on what they're drawn at: the viewed ball in
- * a file's header, the `+` that follows the pointer down the gutter, the button under the header
- * of a file that's closed, or too large to draw unasked, collapsed lines, a thread's bubble in
- * the gutter, which opens or collapses its thread, or its popover beside lines, and a draft's own
- * bubble beside lines, which opens its box. They run through
+ * The commands a code view's own controls run, by id, on what they're drawn at: the viewed ball in
+ * a file's header, the `+` that follows the pointer down the gutter, in the diff and in a block of
+ * code on a page, the button under the header of a file that's closed, or too large to draw unasked,
+ * collapsed lines, a thread's bubble in the gutter, which opens or collapses its thread, or its
+ * popover beside lines, and a draft's own bubble beside lines, which opens its box. They run through
  * the registry the window's keys go through (`runControl` in `@lo/ui/commands`), so a control does
  * what its key does and says what its command says.
  */
 export const viewControls = {
   viewed: 'diff.markViewed',
   comment: 'comments.comment',
+  commentOnBlock: 'comments.commentOnBlock',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
   openAll: 'diff.openAll',
@@ -1676,6 +1662,11 @@ export const viewControls = {
   draft: 'comments.openDraft',
 } as const;
 
+/**
+ * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
+ * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
+ * A motion the registry gives that isn't here is refused, rather than left a dead key.
+ */
 export const diffMotions: Readonly<Record<string, { to: JumpTo; forward: boolean }>> = {
   'diff.nextChange': { to: 'change', forward: true },
   'diff.previousChange': { to: 'change', forward: false },

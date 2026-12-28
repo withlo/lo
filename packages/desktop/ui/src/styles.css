@@ -1524,7 +1524,8 @@
 
 /* A timeline row, inset so the ring of the row the keyboard is on clears its marker and its time,
    and its stretch of the rail that runs down the markers' centers. The first row's starts at its
-   marker's center and the last row's ends there, so the line never runs past either end. Under
+   marker's center and the last row's ends there, so the line never runs past either end, nor past
+   the last event where only lines of its card follow it (`data-rail`). Under
    480px of the timeline's own width (`@container`) the markers are smaller (`tl-marker`), and the
    rail runs down their centers still. */
 @utility tl-row {
@@ -1545,10 +1546,14 @@
   & > :first-child {
     overflow-anchor: none;
   }
+  &[data-rail='none']::before {
+    display: none;
+  }
   &:first-child::before {
     top: calc(var(--lo-sp-8) + var(--lo-sp-16));
   }
-  &:last-child::before {
+  &:last-child::before,
+  &[data-rail='ends']::before {
     bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-16));
   }
   @container (width < 480px) {
@@ -1558,7 +1563,8 @@
     &:first-child::before {
       top: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2);
     }
-    &:last-child::before {
+    &:last-child::before,
+    &[data-rail='ends']::before {
       bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-20) / 2);
     }
   }

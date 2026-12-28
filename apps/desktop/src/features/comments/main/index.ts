@@ -13,7 +13,7 @@
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
-import { attachmentTarget } from '@lo/github';
+import { attachmentTarget, PullRef } from '@lo/github';
 import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
@@ -34,7 +34,7 @@ import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
 import { openAgain, tabs } from '../../tab/service.ts';
-import { contract } from '../contract.ts';
+import { contract, type UnsaidComment } from '../contract.ts';
 import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
 import { type BodiesSources, keptBodies, readBodies } from './bodies.ts';
@@ -108,6 +108,7 @@ export default defineFeature(contract, {
     provides(reviews, {
       current: (id) => reads?.current(id) ?? { threads: undefined, review: undefined },
       inTurn: (id, write) => started(writer).inTurn(id, write),
+      uploading: (login, pull) => started(store).reviewWaits(login, pull),
     }),
     provides(
       drafts,
@@ -123,19 +124,32 @@ export default defineFeature(contract, {
       forWindow(await use(bodies).kept(id, { posts, description: description ?? undefined })),
     sizes: () => started(keeping).sizes(),
     current: ({ id }) => ({
-      ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
+      ...(reads?.current(id) ?? { threads: undefined, turn: undefined, review: undefined }),
       drafts: writer?.draftsOf(id),
     }),
-    reread({ id }) {
-      reads?.reread(id);
+    async reread({ id }) {
+      await reads?.reread(id);
     },
-    draft({ id, as, place, text, home, on }) {
-      started(writer).save(id, as, place, text, home, on);
+    draft({ id, as, place, text, home, on, waits }) {
+      started(writer).save(id, as, place, text, home, on, waits);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
-    openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
+    openAgain(asked, { use }) {
+      if ('id' in asked) {
+        return openAgain(use(tabs), started(writer).wrote(asked.id, asked.as));
+      }
+      const { owner, repo, number } = asked.pull;
+      return openAgain(use(tabs), { login: asked.as, pull: new PullRef(owner, repo, number) });
+    },
+    unsaid: () =>
+      started(store)
+        .takeWaiting()
+        .map(({ account, pull, place }): UnsaidComment => {
+          const { owner, name: repo } = pull.repo;
+          return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
+        }),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
     send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
@@ -233,7 +247,7 @@ export default defineFeature(contract, {
         const from = old.head === now.base ? null : old.head;
         return { key, from, replayed: old.base !== now.base };
       },
-      publishThreads: (view) => publish('threads', view),
+      publishThreads: (sent) => publish('threads', sent),
       publishReview: (view) => publish('review', view),
       sends: {
         named: (login, pull, rows) => writing.named(login, pull, rows),

@@ -147,6 +147,7 @@ async function pushed() {
     turns: new MergeTurns(),
     approvals: {
       summary: () => 'none',
+      uploading: () => undefined,
       given: () => false,
       took: () => undefined,
       unsure: () => false,
@@ -158,7 +159,6 @@ async function pushed() {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
   });
   onTestFinished(() => {

@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Saved } from '../../tab/window/shared.ts';
+import { carried, nearby } from './carried.ts';
 import { FileIds } from './ids.ts';
 import { places, writePlace } from './kept.ts';
 import type * as Tabs from './tabs.ts';
-import { opened, wholePlaces } from './whole.ts';
+import { opened, wholeNow, wholePlace, wholePlaces } from './whole.ts';
 
 const made = vi.hoisted(() => ({
   ids: new Map<string, unknown>(),
@@ -49,6 +50,11 @@ afterEach(() => {
   made.kept.clear();
 });
 
+/** New line `number` of a tab's first file. */
+function line(number: number) {
+  return { kind: 'line', at: { file: 'd0', side: 'new', line: number } } as const;
+}
+
 describe('where the reader is in the diff', () => {
   const kept = {
     compares: 'head:abc::',
@@ -78,6 +84,29 @@ describe('where the reader is in the diff', () => {
     expect(places.get('t2')?.place.cursor).toMatchObject({ at: { file: 'd0', line: 12 } });
   });
 
+  it('is found again on the lines a push since has moved, with none of the code kept', () => {
+    openTab('t1', ['src/a.ts']);
+    const lines = ['import a;', 'one();', 'two();', 'three();', 'four();'];
+    const place = {
+      cursor: line(4),
+      viewport: { at: line(2), offset: 6 },
+      cursorAt: { at: line(4), offset: -40 },
+      near: {
+        cursor: { spot: line(4), lines: nearby(lines, 4) },
+        top: nearby(lines, 2),
+      },
+    };
+    const written = JSON.stringify(writePlace({ compares: 'head:abc::', place }, 't1'));
+    for (const each of lines) expect(written).not.toContain(each);
+    openTab('t2', [], { diff: JSON.parse(written) });
+    const back = places.get('t2')!.place;
+    expect(carried(back, () => ['new();', 'more();', ...lines])).toEqual({
+      cursor: line(6),
+      viewport: { at: line(4), offset: 6 },
+      cursorAt: { at: line(6), offset: -40 },
+    });
+  });
+
   it('is none where what was kept won’t read', () => {
     openTab('t1', [], { diff: { ...kept, cursor: { file: 'src/b.ts', side: 'both', line: 12 } } });
     expect(places.get('t1')).toBeUndefined();
@@ -105,5 +134,22 @@ describe('a file shown whole', () => {
       cursor: 30,
       top: { line: 21, offset: 4.5 },
     });
+  });
+
+  it('is on the same lines in the file a push since has changed', () => {
+    const lines = ['import a;', 'one();', 'two();', 'three();', 'four();'];
+    const file = { key: 'src/a.ts', version: 'new' } as const;
+    const at = { cursor: 4, top: { line: 2, offset: 4.5 } };
+    const place = wholePlace(file, lines, at);
+    openTab('t1', [], { wholeLine: JSON.parse(JSON.stringify(place)) });
+    const back = wholePlaces.get('t1')!;
+    expect(wholeNow(back, lines)).toEqual(at);
+    expect(wholeNow(back, ['new();', ...lines])).toEqual({
+      cursor: 5,
+      top: { line: 3, offset: 4.5 },
+    });
+    // Kept by a Lo that knew its number alone.
+    const { near: _near, ...number } = place;
+    expect(wholeNow(number, ['new();', ...lines])).toEqual(at);
   });
 });
