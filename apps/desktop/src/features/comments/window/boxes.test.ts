@@ -4198,7 +4198,7 @@ describe('sending', () => {
     answer({ kind: 'refused', refusal });
     await done;
     expect(shownIds()).toEqual([]);
-    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false, focused: 1 });
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', frozen: false, focused: 1 });
     expect(boxIn(drawn[1]!).state).toMatchObject({ text: 'Ship it?', refusal });
   });
 

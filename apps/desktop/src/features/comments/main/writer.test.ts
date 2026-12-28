@@ -1435,7 +1435,7 @@ describe('sending', () => {
       ])(
         'where its line is %s there, it’s taken back, and the draft is kept',
         async (_, down, gone) => {
-          const fake = poller([elsewhere, { review: 'PRR_2', comment: 'C_2', base: STARTS[1] }]);
+          const fake = poller([elsewhere, { review: 'PRR_2', comment: 'C_2' }]);
           const { drawn, made, last } = based(fake);
           drawn.down = down;
           const refusal = { kind: 'baseChanged', gone };
@@ -1448,7 +1448,7 @@ describe('sending', () => {
             { place: removed, text: 'Why?', sending: null, sent: null },
           ]);
           // Your pending review may have gone with it, so it's read before the next comment.
-          expect(await made.send('t1', onLine(), 'Next.', 'review')).toMatchObject({
+          expect(await made.send('t1', at(9), 'Next.', 'review')).toMatchObject({
             kind: 'sent',
             landedOn: null,
           });
@@ -1460,7 +1460,11 @@ describe('sending', () => {
       test('one Lo can’t tell of stays, and says so', async () => {
         const fake = poller([elsewhere]);
         const { drawn, made, last } = based(fake);
-        drawn.look = () => Promise.reject(new Error('no such commit'));
+        // GitHub's answer names a commit the local copy hasn't.
+        drawn.look = (found) =>
+          fake.sent.length > 0
+            ? Promise.reject(new Error('no such commit'))
+            : Promise.resolve(found);
         expect(await made.send('t1', removed, 'Why?', 'now')).toMatchObject(sentThere);
         expect(fake.takenBack).toEqual([]);
         expect(last()).toEqual([]);
