@@ -367,7 +367,7 @@ test.describe('with GitHub 800 ms away', () => {
 test.describe('two comments sent one after the other, with GitHub 800 ms away', () => {
   test.use({ cassette: 'app_comments_two' });
 
-  test('the second joins the review the first starts, and each is a comment of it once GitHub answers it, before Lo reads anything', async ({
+  test('the second joins the review the first starts, and is a comment of it as GitHub answers, before Lo reads it back', async ({
     page,
     github,
     front,
@@ -382,10 +382,10 @@ test.describe('two comments sent one after the other, with GitHub 800 ms away', 
     await page.keyboard.press('c');
     await page.keyboard.type('And the last one?');
     await page.keyboard.press(`${cmd}+Enter`);
-    await expect
-      .poll(() => front.operations, { timeout: 10_000 })
-      .toContain('AddPullRequestReviewThread');
-    // Both have gone. What's read from here on comes after the test is over.
+    // What's read once GitHub has the second comes after the test is over.
+    const second = ({ body }: SeenRequest) =>
+      new TextDecoder().decode(body).includes('mutation AddPullRequestReviewThread(');
+    await expect.poll(() => github.replay.seen.some(second), { timeout: 10_000 }).toBe(true);
     github.delay = 15_000;
     await expect(
       page.getByRole('button', { name: '2 pending comments', exact: true }),

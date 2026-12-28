@@ -17,19 +17,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4970",
-      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-remaining": "4323",
+      "x-ratelimit-reset": "1798431207",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "30"
+      "x-ratelimit-used": "677"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4970,
-          "used": 30,
-          "resetAt": "2026-12-28T04:13:39Z"
+          "remaining": 4323,
+          "used": 677,
+          "resetAt": "2026-12-28T04:13:27Z"
         },
         "repository": {
           "pullRequest": {
@@ -37,7 +37,7 @@
               "totalCount": 13,
               "pageInfo": {
                 "hasNextPage": false,
-                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzoxNjo1NlrOyXCzHg=="
+                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzo0Njo1OVrOyXH0zg=="
               },
               "nodes": [
                 {
@@ -676,7 +676,7 @@
                   }
                 },
                 {
-                  "id": "PRRT_kwDOVleUfc7JcLKr",
+                  "id": "PRRT_kwDOVleUfc7JcfMO",
                   "path": "src/backoff.ts",
                   "subjectType": "LINE",
                   "diffSide": "RIGHT",
@@ -694,19 +694,19 @@
                     "totalCount": 1,
                     "pageInfo": {
                       "hasNextPage": false,
-                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzoxNjo1NFrPAAAAAS4yXzY="
+                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzo0Njo0OVrPAAAAAS40cQo="
                     },
                     "nodes": [
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABLjJfNg",
+                        "id": "PRRC_kwDOVleUfc8AAAABLjRxCg",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Does the first wait need a cap?",
                         "state": "PENDING",
-                        "createdAt": "2026-12-28T03:16:54Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070020406",
+                        "createdAt": "2026-12-28T03:46:49Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070156042",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -718,14 +718,14 @@
                           "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABhPQSaQ"
+                          "id": "PRR_kwDOVleUfc8AAAABhPaMMA"
                         }
                       }
                     ]
                   }
                 },
                 {
-                  "id": "PRRT_kwDOVleUfc7JcLMe",
+                  "id": "PRRT_kwDOVleUfc7JcfTO",
                   "path": "src/backoff.ts",
                   "subjectType": "LINE",
                   "diffSide": "RIGHT",
@@ -743,19 +743,19 @@
                     "totalCount": 1,
                     "pageInfo": {
                       "hasNextPage": false,
-                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzoxNjo1NlrPAAAAAS4yX-g="
+                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzo0Njo1OVrPAAAAAS40c78="
                     },
                     "nodes": [
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABLjJf6A",
+                        "id": "PRRC_kwDOVleUfc8AAAABLjRzvw",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "And the last one?",
                         "state": "PENDING",
-                        "createdAt": "2026-12-28T03:16:56Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070020584",
+                        "createdAt": "2026-12-28T03:46:59Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070156735",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -767,7 +767,7 @@
                           "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABhPQSaQ"
+                          "id": "PRR_kwDOVleUfc8AAAABhPaMMA"
                         }
                       }
                     ]
