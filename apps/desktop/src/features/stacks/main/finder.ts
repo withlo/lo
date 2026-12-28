@@ -53,7 +53,7 @@ import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
-import { planStart } from './starts.ts';
+import { ownStart, planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
 import { calloutText, reasonsText, type CalloutKind } from './words.ts';
 
@@ -133,6 +133,8 @@ export interface FinderOptions {
    * it's drawn, or when the reader asks.
    */
   compareFrom(id: string, commit: string | undefined): void;
+  /** Hears the commit tab `id`'s layer's own changes start at, or nothing for its base branch. */
+  ownStart?: ((id: string, commit: string | undefined) => void) | undefined;
   /**
    * Whether `notice` is offered for pull requests `numbers` of a repository (by `RepoRef.key`):
    * not once it's dismissed for one of them, or turned off. Always, without this. Say
@@ -171,6 +173,8 @@ interface Followed {
   seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
+  /** Where its layer's own changes start, as last said, unless at its base branch. */
+  own: string | undefined;
   /** When GitHub said what it last had the open pull requests listed again for. */
   listedFor: number | undefined;
   /** The start its banner offers, if any, and the start the stack says it is. */
@@ -304,6 +308,7 @@ export class StackFinder {
           recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
+          own: undefined,
           listedFor: undefined,
           offered: undefined,
           callout: undefined,
@@ -595,6 +600,7 @@ export class StackFinder {
     const used = new Set<string>();
     const pollers = new Map<Followed, FinderPoller | undefined>();
     const starts: [id: string, commit: string | undefined][] = [];
+    const owns: [id: string, commit: string | undefined][] = [];
     for (const followed of this.#followed.values()) {
       const { tab } = followed;
       const poller = tab.login === undefined ? undefined : this.#poller(tab.login);
@@ -659,6 +665,11 @@ export class StackFinder {
         starts.push([tab.id, plan.set ?? undefined]);
       }
       followed.offered = plan?.offer && { offer: plan.offer, start: plan.start };
+      const own = tab.run ? undefined : ownStart({ ...tab, number }, known, followed.own);
+      if (own !== followed.own) {
+        followed.own = own;
+        owns.push([tab.id, own]);
+      }
       const view =
         plan?.note && out.view.kind === 'stack'
           ? { ...out.view, notes: [...out.view.notes, plan.note] }
@@ -696,6 +707,7 @@ export class StackFinder {
     for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked, this.#records]) {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
+    for (const [id, commit] of owns) this.#options.ownStart?.(id, commit);
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
   }
 

@@ -18,7 +18,8 @@ import {
   type Port,
 } from '../ipc/jobs.ts';
 import { backgroundEnvironment, type BackgroundSettings } from './environment.ts';
-import { nextAttempt, pastCap, restartDelay } from './restarts.ts';
+import { memoryWatch } from './memory.ts';
+import { nextAttempt, restartDelay } from './restarts.ts';
 
 /**
  * Main's own connection to the background process, for work main hands it, such as parsing a pull
@@ -45,11 +46,10 @@ export interface Background {
 }
 
 /**
- * Starts the background process and keeps it running. Main reads its memory every second and
- * kills it past the cap, since memory outside the JavaScript heap (WebAssembly's) can't be capped
- * any other way. After any exit it starts again, waiting longer after each quick failure, and
- * every window gets a new port, as {@link mainJobs} does; each fails the jobs it had sent as
- * `restarted`.
+ * Starts the background process and keeps it running. Main measures its memory while it works and
+ * kills it past the cap ({@link memoryWatch}). After any exit it starts again, waiting longer after
+ * each quick failure, and every window gets a new port, as {@link mainJobs} does; each fails the
+ * jobs it had sent as `restarted`.
  */
 export function startBackground(settings: BackgroundSettings): Background {
   const windows = new Set<WebContents>();
@@ -71,6 +71,21 @@ export function startBackground(settings: BackgroundSettings): Background {
     tell(contents, 'connected', [port2]);
   };
 
+  const memory = memoryWatch({
+    cap: settings.memoryCap,
+    used: () => {
+      const pid = child?.pid;
+      if (pid === undefined) return undefined;
+      return app.getAppMetrics().find((process) => process.pid === pid)?.memory.workingSetSize;
+    },
+    past: (kilobytes) => {
+      const used = Math.round(kilobytes / 1024);
+      const cap = Math.round(settings.memoryCap / 1024 ** 2);
+      console.error(`The background process used ${used} MB, past its ${cap} MB; stopping it.`);
+      child?.kill();
+    },
+  });
+
   const start = () => {
     startedAt = Date.now();
     const started = utilityProcess.fork(backgroundEntry, [], {
@@ -79,6 +94,8 @@ export function startBackground(settings: BackgroundSettings): Background {
       stdio: 'inherit',
     });
     child = started;
+    memory.started();
+    started.on('message', (message) => memory.heard(message));
     // Main's own port, whose jobs wait behind the window's.
     const own = new MessageChannelMain();
     started.postMessage('connect-main', [own.port1]);
@@ -90,6 +107,7 @@ export function startBackground(settings: BackgroundSettings): Background {
     });
     started.once('exit', (code) => {
       child = undefined;
+      memory.stopped();
       // The window fails the jobs it had sent now, rather than when the next port arrives, and so
       // does main.
       for (const contents of windows) if (!contents.isDestroyed()) tell(contents, 'lost');
@@ -104,18 +122,6 @@ export function startBackground(settings: BackgroundSettings): Background {
     for (const contents of windows) if (!contents.isLoading()) connect(contents);
   };
 
-  const watch = setInterval(() => {
-    const pid = child?.pid;
-    if (pid === undefined) return;
-    const metric = app.getAppMetrics().find((process) => process.pid === pid);
-    if (metric && pastCap(metric.memory.workingSetSize, settings.memoryCap)) {
-      const used = Math.round(metric.memory.workingSetSize / 1024);
-      const cap = Math.round(settings.memoryCap / 1024 ** 2);
-      console.error(`The background process used ${used} MB, past its ${cap} MB; stopping it.`);
-      child?.kill();
-    }
-  }, 1000);
-
   start();
 
   return {
@@ -126,7 +132,7 @@ export function startBackground(settings: BackgroundSettings): Background {
     },
     stop() {
       stopped = true;
-      clearInterval(watch);
+      memory.stopped();
       clearTimeout(restart);
       child?.kill();
       mainJobs.lose();

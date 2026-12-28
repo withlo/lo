@@ -1,8 +1,13 @@
 # Deletes a comment in a review thread, pending or posted. A thread whose last comment goes is gone.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation DeletePullRequestReviewComment($id: ID!) {
   deletePullRequestReviewComment(input: { id: $id }) {
     pullRequestReview {
       id
+    }
+    now: pullRequestReview {
+      ...ReviewItem
+      ...ReviewReplies
     }
   }
 }

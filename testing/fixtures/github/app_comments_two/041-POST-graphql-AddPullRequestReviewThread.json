@@ -1,0 +1,118 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "AddPullRequestReviewThread",
+    "variables": {
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhPaMMA",
+      "path": "src/backoff.ts",
+      "body": "And the last one?",
+      "subjectType": "LINE",
+      "line": 3,
+      "side": "RIGHT"
+    },
+    "query_sha256": "2b32730e7018f2660c88944cdbec624028941169f776969b3f753ef218a9312e"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4638",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "362"
+    },
+    "body": {
+      "data": {
+        "addPullRequestReviewThread": {
+          "thread": {
+            "id": "PRRT_kwDOVleUfc7JcfTO",
+            "comments": {
+              "nodes": [
+                {
+                  "id": "PRRC_kwDOVleUfc8AAAABLjRzvw",
+                  "commit": {
+                    "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                  },
+                  "pullRequestReview": {
+                    "id": "PRR_kwDOVleUfc8AAAABhPaMMA"
+                  }
+                }
+              ]
+            }
+          },
+          "now": {
+            "id": "PRRT_kwDOVleUfc7JcfTO",
+            "path": "src/backoff.ts",
+            "subjectType": "LINE",
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "line": 3,
+            "startLine": 3,
+            "originalLine": 3,
+            "originalStartLine": null,
+            "isOutdated": false,
+            "isResolved": false,
+            "viewerCanReply": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": false,
+            "comments": {
+              "totalCount": 1,
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzo0Njo1OVrPAAAAAS40c78="
+              },
+              "nodes": [
+                {
+                  "id": "PRRC_kwDOVleUfc8AAAABLjRzvw",
+                  "author": {
+                    "__typename": "User",
+                    "login": "rozed-bot"
+                  },
+                  "body": "And the last one?",
+                  "state": "PENDING",
+                  "createdAt": "2026-12-28T03:46:59Z",
+                  "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070156735",
+                  "isMinimized": false,
+                  "minimizedReason": null,
+                  "viewerCanUpdate": true,
+                  "viewerCanDelete": true,
+                  "commit": {
+                    "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                  },
+                  "originalCommit": {
+                    "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                  },
+                  "pullRequestReview": {
+                    "id": "PRR_kwDOVleUfc8AAAABhPaMMA"
+                  },
+                  "review": {
+                    "id": "PRR_kwDOVleUfc8AAAABhPaMMA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "PENDING",
+                    "createdAt": "2026-12-28T03:46:49Z",
+                    "submittedAt": null,
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-6525717552",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                    },
+                    "comments": {
+                      "totalCount": 2
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

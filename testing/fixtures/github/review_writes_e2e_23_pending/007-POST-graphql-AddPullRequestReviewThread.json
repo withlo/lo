@@ -4,29 +4,30 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThread",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABaqBRJA",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGbhg",
       "path": "e11/review.txt",
       "body": "Fixture E11: line 25, outside the diff's hunks.",
       "subjectType": "LINE",
       "line": 25,
       "side": "RIGHT"
     },
-    "query_sha256": "cad095a47d6d7fc9aedbba66f1a1ae73f20581c24d2ac314ac0fba5bd142ace0"
+    "query_sha256": "2b32730e7018f2660c88944cdbec624028941169f776969b3f753ef218a9312e"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4984",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4943",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "16"
+      "x-ratelimit-used": "57"
     },
     "body": {
       "data": {
         "addPullRequestReviewThread": {
-          "thread": null
+          "thread": null,
+          "now": null
         }
       }
     }

@@ -6,6 +6,7 @@ import type { LocalState, PullView } from '../contract.ts';
 import {
   accountChoice,
   bannersFor,
+  newestOf,
   connectionNote,
   failureOf,
   hiddenFrom,
@@ -502,6 +503,25 @@ describe('the tab’s banner', () => {
     expect(bannersFor(newer, HEAD, revisions)).toEqual([]);
     // A push newer than the one dismissed is news again.
     expect(bannersFor(newer, FIRST, revisions)).toHaveLength(1);
+  });
+
+  it('says the base branch changed where the diff starts elsewhere now, but after a newer push', () => {
+    const changed = view({ newStart: FIRST });
+    expect(bannersFor(changed)).toEqual([
+      {
+        id: 'newer',
+        tone: 'info',
+        title: 'The base branch changed',
+        actions: [{ label: 'Show latest', do: { kind: 'reload' } }],
+      },
+    ]);
+    expect(newestOf(changed)).toBe(FIRST);
+    expect(bannersFor(changed, FIRST)).toEqual([]);
+    // The newer push starts there too.
+    const both = view({ shown: FIRST, newer: HEAD, newStart: FIRST });
+    expect(bannersFor(both)).toMatchObject([{ title: 'This revision is out of date' }]);
+    expect(newestOf(both)).toBe(HEAD);
+    expect(bannersFor(both, HEAD)).toEqual([]);
   });
 
   it('says the revision shown is out of date where it can’t say who pushed which', () => {

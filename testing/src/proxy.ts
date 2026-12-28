@@ -9,6 +9,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { buffer } from 'node:stream/consumers';
 
+import { onlyPulls } from './pulls.ts';
 import { Recorder } from './record.ts';
 import { fromGitHub, isImagePath, PREFIXES, toGitHub, type GitHubUrls } from './server.ts';
 
@@ -57,6 +58,11 @@ export interface RecordingProxyOptions {
    * a recording of what the app writes. Off unless set: they're refused.
    */
   readonly writes?: boolean | undefined;
+  /**
+   * The only open pull requests that lists of the repository's have, for the app and in the
+   * recording, by number ({@link onlyPulls}). All it has, unless set.
+   */
+  readonly pulls?: readonly number[] | undefined;
 }
 
 export interface RecordingProxy {
@@ -74,8 +80,9 @@ export interface RecordingProxy {
  * unless `writes` says to send it. Redirects come back to the app as they are, for it to follow.
  */
 export async function startRecordingProxy(options: RecordingProxyOptions): Promise<RecordingProxy> {
+  const { pulls } = options;
   const recorder = new Recorder({
-    fetch: options.fetch ?? fetch,
+    fetch: onlyPulls(options.fetch ?? fetch, pulls),
     dir: options.dir,
     secrets: [options.token],
     writes: options.writes ?? false,
@@ -149,6 +156,7 @@ export async function startRecordingProxy(options: RecordingProxyOptions): Promi
         description,
         recorded_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
         repo,
+        ...(pulls ? { pulls: [...pulls] } : {}),
       });
     },
   };

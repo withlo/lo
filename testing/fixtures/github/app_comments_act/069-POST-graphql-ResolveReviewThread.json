@@ -1,0 +1,48 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "ResolveReviewThread",
+    "variables": {
+      "threadId": "PRRT_kwDOVleUfc63PTEW"
+    },
+    "query_sha256": "dd29a2e197646d13c37552dddabaf89676b51cb2c0c878b19e1c31bd3639037b"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4949",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "51"
+    },
+    "body": {
+      "data": {
+        "resolveReviewThread": {
+          "thread": {
+            "id": "PRRT_kwDOVleUfc63PTEW",
+            "isResolved": true
+          },
+          "now": {
+            "id": "PRRT_kwDOVleUfc63PTEW",
+            "path": "src/backoff.ts",
+            "subjectType": "LINE",
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "line": 5,
+            "startLine": 5,
+            "originalLine": 5,
+            "originalStartLine": null,
+            "isOutdated": false,
+            "isResolved": true,
+            "viewerCanReply": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": true
+          }
+        }
+      }
+    }
+  }
+}

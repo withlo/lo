@@ -122,11 +122,11 @@ syntax-aware diff. A small bridge turns tree-sitter's output into CodeMirror hig
   the main process for data through a small, typed set of messages, and it never sees a token.
 - **Background process.** Parsing and highlighting, the syntax index, diffs and moved-code
   detection, and Markdown and artifact parsing run in one background process, each job with a time
-  limit. The main process restarts it when its memory passes a cap, so a hostile file can't freeze
-  Lo or exhaust its memory. It gets no tokens: the main process reads git and hands it file
-  contents, and the window gets its results directly. Main sends it work of its own too, for the
-  syntax index's parsing, in a queue behind the window's: those jobs run one at a time, so the index
-  never slows what you asked for.
+  limit. The main process measures its memory while it works, and restarts it when that passes a
+  cap, so a hostile file can't freeze Lo or exhaust its memory. It gets no tokens: the main process
+  reads git and hands it file contents, and the window gets its results directly. Main sends it work
+  of its own too, for the syntax index's parsing, in a queue behind the window's: those jobs run one
+  at a time, so the index never slows what you asked for.
 
 ### Untrusted content
 
@@ -274,13 +274,16 @@ and the whole-file view.
   GitHub asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it
   gives one. When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries
   again at a time, it does.
-- **Reads and writes.** Each write names what it changes, down to the thread or comment. What a read
-  sent before the write finished says of that never replaces what's on screen, but everything else
-  it brings does, so a push or someone else's reply shows as soon while you mark files or comment.
-  The read is then made again: at once the first time, and if writes overtake it again, after twice
-  as long as it took, so quick replies don't have GitHub read a large PR's threads without end. A
-  PR's head never goes back to the one before a push, a merged PR never goes back to open, and
-  what's read is as old as its request, not its answer.
+- **Reads and writes.** A comment, reply, edit, resolve, delete or review is done when GitHub
+  answers it: the answer says what the PR holds now, and every view shows that before anything is
+  read back. It's still read back, since it may have changed again on GitHub before Lo's next check.
+  Each write names what it changes, down to the thread or comment. What a read sent before the write
+  finished says of that never replaces what's on screen, but everything else it brings does, so a
+  push or someone else's reply shows as soon while you mark files or comment. The read is then made
+  again: at once the first time, and if writes overtake it again, after twice as long as it took, so
+  quick replies don't have GitHub read a large PR's threads without end. A PR's head never goes back
+  to the one before a push, a merged PR never goes back to open, and what's read is as old as its
+  request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
   else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
@@ -293,9 +296,10 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack included; a merge queue's tab reads its queue, and a glossary's tab its repo's definitions.
   A push it finds goes on screen at the reader's file and line, unless a comment box is open or
-  they've done anything since: then it waits in its banner. Its requests wait for the rate limit as
-  polls do, and the tab's mark in the strip turns until they're in, and for 400 ms at least, so a
-  quick answer still shows it.
+  they've done anything since: then it waits in its banner. A base branch that changed so the diff
+  starts elsewhere is offered the same way: "The base branch changed", with "Show latest". Its
+  requests wait for the rate limit as polls do, and the tab's mark in the strip turns until they're
+  in, and for 400 ms at least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -454,7 +458,8 @@ has its row, the one layer, and why there are no others.
 - **One layer.** Each layer is compared against the layer below it, not the stack's root, using the
   local copy of the repo. Until the copy is ready, the diff is GitHub's comparison of the two
   commits. A layer on its base branch, such as a GitHub stack's, already starts there, so its diff
-  is GitHub's own.
+  is GitHub's own, unless it was pushed before the layer below: GitHub's then shows both layers'
+  changes, and Lo's only its own.
 - **Several layers.** Any run of layers, each sitting on the one before, can be viewed as one diff,
   from where its bottom layer's changes start to its top layer's head, and so can the stack from its
   bottom up to any layer. A layer rebased, or updated from its base branch, since one below it
@@ -1160,19 +1165,22 @@ trust.
   on the code. Its popover stays until GitHub has the comment, and then closes if you've left the
   line. A box you're writing in stays where it is as comments come and go above it. If it isn't
   sent, focus comes back to the box only if you've done nothing since, and if the box is out of
-  sight, a toast says so and shows it. One write to a PR goes at a time, so a second comment waits
-  for the first's answer. When GitHub's answer is lost, Lo reads your comments to find out whether
-  it posted, after a restart too, and until it knows, the comment can't be sent again. Lo never
-  sends it again by itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo
-  reads the comment or the thread again after a while to see whether it went, says it's checking
-  meanwhile, and if it can't tell, says so and offers to try again. A comment on lines is sent only
-  where they're the lines it was written on. When you load a newer push, or the base branch changes
-  under the same commits, Lo looks at the file on each side the comment is on, and where that
-  differs or Lo can't tell, it sends nothing, keeps the text and says why. Once the diff starts from
-  the new base, a draft on the old side is on its lines there, and one whose lines are gone says so
-  and offers the file. A comment that GitHub puts on a later revision than the one it was written
-  on, as it does with one on a whole file that joins your pending review, is labeled with that
-  revision: "On r5".
+  sight, a toast says so and shows it. One sent before Lo has read the PR waits for that. One write
+  to a PR goes at a time, so a second comment waits for the first's answer, and joins the review
+  that says is pending. When GitHub's answer is lost, the comment is settled by the first read that
+  shows it. If none has after a while, Lo reads your comments to find out whether it posted, after a
+  restart too, and until it knows, the comment can't be sent again. Lo never sends it again by
+  itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo reads the comment or
+  the thread again after a while to see whether it went, says it's checking meanwhile, and if it
+  can't tell, says so and offers to try again. A comment on lines is sent only where they're the
+  lines it was written on. When you load a newer push, or the base branch changes under the same
+  commits, Lo looks at the file on each side the comment is on, and where that differs or Lo can't
+  tell, it sends nothing, keeps the text and says why. Its "Show latest" starts the diff from the
+  new base, where a draft on the old side is on its lines, and one whose lines are gone says so and
+  offers the file. The window says which diff each of those lines was chosen in, so a draft first
+  saved after the diff came to start elsewhere is on its lines too. A comment that GitHub puts on a
+  later revision than the one it was written on, as it does with one on a whole file that joins your
+  pending review, is labeled with that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

@@ -16,19 +16,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4996",
-      "x-ratelimit-reset": "1795760834",
+      "x-ratelimit-remaining": "4894",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "4"
+      "x-ratelimit-used": "106"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4996,
-          "used": 4,
-          "resetAt": "2026-11-27T06:27:14Z"
+          "remaining": 4894,
+          "used": 106,
+          "resetAt": "2026-12-28T00:13:00Z"
         },
         "repository": {
           "pullRequest": {

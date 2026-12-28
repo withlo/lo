@@ -98,6 +98,24 @@ export function planStart(
 }
 
 /**
+ * Where the own changes of `view`'s layer start, as `found`, its repository's stacks, has it: at a
+ * commit, or nothing for its base branch, as for a pull request in no stack. They go on starting where
+ * they `did` while that isn't known for the head on screen, as while its stack is being found again:
+ * nothing says yet that they don't. Nor do they start elsewhere once GitHub didn't say who holds all of
+ * its commits.
+ */
+export function ownStart(
+  view: StartView,
+  found: StartForest | undefined,
+  did: string | undefined,
+): string | undefined {
+  if (!found || found.commits === 'reading' || !isListed(view, found)) return did;
+  if (found.commits === 'unread' && did !== undefined) return did;
+  const start = startOf(view, found);
+  return start?.kind === 'baseBranch' ? undefined : start?.commit;
+}
+
+/**
  * Whether `view`'s diff already starts at `start`. A layer compared with its base branch's tip
  * already starts where GitHub's diff does, as when it was retargeted onto the layer below's branch.
  */
@@ -140,11 +158,15 @@ function startAnew(
   return listed === undefined ? left : { set: undefined };
 }
 
+/** Whether the head on screen in `view` is the one its stack was found with. */
+function isListed({ number, head }: StartView, { list }: StartForest): boolean {
+  return head !== undefined && openPullRequest(list, number)?.headRefOid === head;
+}
+
 /** Where `view`'s own changes start, if its head on screen is the one its stack was found with. */
-function startOf(view: StartView, { stacks, prs, list }: StartForest): LayerStart | undefined {
-  const listed = openPullRequest(list, view.number);
-  if (view.head === undefined || listed?.headRefOid !== view.head) return undefined;
-  return layerStart(stacks, prs, view.number);
+function startOf(view: StartView, found: StartForest): LayerStart | undefined {
+  if (!isListed(view, found)) return undefined;
+  return layerStart(found.stacks, found.prs, view.number);
 }
 
 /** The banner that offers `start` for `view`, whose diff starts elsewhere. */

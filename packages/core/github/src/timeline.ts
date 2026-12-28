@@ -21,8 +21,10 @@ import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import {
   TimelineDocument,
+  type CommentItemFragment,
   type DeploymentStatusState,
   type PullRequestReviewState,
+  type ReviewItemFragment,
   type StatusState,
   type TimelineQuery,
 } from './generated/graphql.ts';
@@ -82,6 +84,7 @@ export interface TimelineDescription {
 
 /** An item and its cursor, which says where it is in the timeline. */
 export interface TimelineEntry {
+  /** {@link ANSWERED} and its ID for one a write answered with, until a read brings it with its own. */
   cursor: string;
   item: TimelineItem;
 }
@@ -321,6 +324,49 @@ export type AutoMergeChange =
   /** Turned off (`AutoMergeDisabledEvent`), with GitHub's reason. */
   | { kind: 'disabled'; reason: string | undefined };
 
+/** What starts the cursor of an item a write answered with ({@link withItem}): none of GitHub's does. */
+const ANSWERED = 'answered:';
+
+/**
+ * `timeline` with `item`, a comment or a review a write just posted, last, until the next read
+ * brings it with GitHub's cursor: as it is where it has it already. What's held of a review while
+ * it was pending, which nothing shows, stays: GitHub lists the review by when it was submitted.
+ */
+export function withItem(timeline: PullRequestTimeline, item: TimelineItem): PullRequestTimeline {
+  const id = idOf(item);
+  const isPending = (held: TimelineItem) =>
+    held.kind === 'review' && held.review.state === 'PENDING';
+  if (timeline.items.some(({ item: held }) => idOf(held) === id && !isPending(held))) {
+    return timeline;
+  }
+  return { ...timeline, items: [...timeline.items, { cursor: `${ANSWERED}${id}`, item }] };
+}
+
+/** `timeline` with `item`, a comment or a review a write just changed, in the place it has there. */
+export function withChanged(
+  timeline: PullRequestTimeline,
+  item: TimelineItem,
+): PullRequestTimeline {
+  const id = idOf(item);
+  if (!timeline.items.some(({ item: held }) => idOf(held) === id)) return timeline;
+  const items = timeline.items.map((entry) =>
+    idOf(entry.item) === id ? { ...entry, item } : entry,
+  );
+  return { ...timeline, items };
+}
+
+/** `timeline` without the comment or the review `id`, which a write deleted. */
+export function withoutItem(timeline: PullRequestTimeline, id: string): PullRequestTimeline {
+  const items = timeline.items.filter(({ item }) => idOf(item) !== id);
+  return items.length === timeline.items.length ? timeline : { ...timeline, items };
+}
+
+/** The node ID of `item`, if it's a comment or a review. */
+function idOf(item: TimelineItem): string | undefined {
+  if (item.kind === 'comment') return item.comment.id;
+  return item.kind === 'review' ? item.review.id : undefined;
+}
+
 /** A page of a timeline, newest first. */
 export interface TimelineItemsPage {
   description: TimelineDescription;
@@ -378,16 +424,18 @@ export function joinNewestPage(
 ): PullRequestTimeline | undefined {
   const [first] = page.entries;
   if (first === undefined) return undefined;
-  const at = known.items.findIndex((entry) => entry.cursor === first.cursor);
+  // One a write answered with is on the page, if it's still there, with its own cursor.
+  const read = known.items.filter((entry) => !entry.cursor.startsWith(ANSWERED));
+  const at = read.findIndex((entry) => entry.cursor === first.cursor);
   if (at < 0) return undefined;
   const onPage = new Set(page.entries.map((entry) => entry.cursor));
   const items = [
-    ...known.items.slice(0, at).filter((entry) => !onPage.has(entry.cursor)),
+    ...read.slice(0, at).filter((entry) => !onPage.has(entry.cursor)),
     ...page.entries,
   ];
-  const added = items.length - known.items.length;
+  const added = items.length - read.length;
   if (added !== page.count - known.count) return undefined;
-  const held = new Map(known.items.map((entry) => [entry.cursor, entry.item]));
+  const held = new Map(read.map((entry) => [entry.cursor, entry.item]));
   const fresh = page.entries.filter((entry) => !held.has(entry.cursor)).map((entry) => entry.item);
   const changed =
     fresh.length > 0 ||
@@ -766,6 +814,44 @@ function referenceSource(source: SourceNode): ReferenceSource | undefined {
   }
 }
 
+/** `node`, a comment on the pull request itself, as an item of its timeline. */
+export function commentItem(node: CommentItemFragment): TimelineItem {
+  return {
+    kind: 'comment',
+    comment: {
+      id: node.id,
+      author: actor(node.author),
+      body: node.body,
+      createdAt: node.createdAt,
+      lastEditedAt: node.lastEditedAt ?? undefined,
+      url: node.url,
+      hidden: node.isMinimized ? (node.minimizedReason ?? '') : undefined,
+      viewerCanUpdate: node.viewerCanUpdate,
+      viewerCanDelete: node.viewerCanDelete,
+    },
+  };
+}
+
+/** `node`, a review, as an item of the timeline. */
+export function reviewItem(node: ReviewItemFragment): TimelineItem {
+  return {
+    kind: 'review',
+    review: {
+      id: node.id,
+      author: actor(node.author),
+      body: node.body,
+      state: node.state,
+      createdAt: node.createdAt,
+      submittedAt: node.submittedAt ?? undefined,
+      lastEditedAt: node.lastEditedAt ?? undefined,
+      url: node.url,
+      hidden: node.isMinimized,
+      commit: node.commit?.oid,
+      comments: Math.max(0, node.comments.totalCount),
+    },
+  };
+}
+
 /**
  * The item `node` is. The types Lo shows nothing of are `other`, by name, as is a type newer
  * than Lo's schema, which comes with nothing but its name.
@@ -774,37 +860,9 @@ function itemOf(node: Node): TimelineItem {
   const { __typename: typename } = node;
   switch (typename) {
     case 'IssueComment':
-      return {
-        kind: 'comment',
-        comment: {
-          id: node.id,
-          author: actor(node.author),
-          body: node.body,
-          createdAt: node.createdAt,
-          lastEditedAt: node.lastEditedAt ?? undefined,
-          url: node.url,
-          hidden: node.isMinimized ? (node.minimizedReason ?? '') : undefined,
-          viewerCanUpdate: node.viewerCanUpdate,
-          viewerCanDelete: node.viewerCanDelete,
-        },
-      };
+      return commentItem(node);
     case 'PullRequestReview':
-      return {
-        kind: 'review',
-        review: {
-          id: node.id,
-          author: actor(node.author),
-          body: node.body,
-          state: node.state,
-          createdAt: node.createdAt,
-          submittedAt: node.submittedAt ?? undefined,
-          lastEditedAt: node.lastEditedAt ?? undefined,
-          url: node.url,
-          hidden: node.isMinimized,
-          commit: node.commit?.oid,
-          comments: Math.max(0, node.comments.totalCount),
-        },
-      };
+      return reviewItem(node);
     case 'PullRequestCommit': {
       const commit = node.gitCommit;
       return {
