@@ -132,9 +132,6 @@ type Found =
   | { kind: 'other' }
   | { kind: 'commit'; sha: string; source: OverviewCommit['source']; repository: RepoRef };
 
-/** What a ref holds that isn't asked for, since there's nowhere it could be. */
-const NONE: OverviewRef = { kind: 'none' };
-
 export class OverviewTab {
   readonly id: string;
   readonly subject: OverviewSubject;
@@ -608,27 +605,36 @@ export class OverviewTab {
     const fork = this.#fork;
     if (fork === undefined) return undefined;
     // Only a fork's pull request has a copy, kept by the overview workflow, a gone fork's too. Most
-    // have neither, so both are asked for at once, and the fork's own goes before the copy.
-    const [own, copy] = await Promise.allSettled([
+    // have neither, so both are asked for at once.
+    const own =
       fork && !fork.equals(pull.repository)
         ? this.#ask(github, 'fork', fork, this.#ref(pull))
-        : NONE,
-      this.#forked ? this.#ask(github, 'kept', pull.repository, this.#keptRef(pull)) : NONE,
-    ]);
-    if (own.status === 'fulfilled') {
-      if (fork && own.value.kind === 'commit') {
-        return { kind: 'commit', sha: own.value.sha, source: 'fork', repository: fork };
+        : undefined;
+    const copy = this.#forked
+      ? this.#ask(github, 'kept', pull.repository, this.#keptRef(pull))
+      : undefined;
+    // Until the fork is known to have none, what comes of the copy's is nothing to anyone.
+    copy?.catch(() => undefined);
+    if (fork && own) {
+      let there: OverviewRef;
+      try {
+        there = await own;
+      } catch (error) {
+        // A fork GitHub no longer has, or the account can't see, holds no overview it can read.
+        if (!isGone(error)) throw error;
+        there = { kind: 'none' };
       }
-      if (own.value.kind === 'other') return { kind: 'other' };
-    } else if (!isGone(own.reason)) {
-      // A fork GitHub no longer has, or the account can't see, holds no overview it can read.
-      throw own.reason;
+      if (there.kind === 'commit') {
+        return { kind: 'commit', sha: there.sha, source: 'fork', repository: fork };
+      }
+      if (there.kind === 'other') return { kind: 'other' };
     }
-    if (copy.status === 'rejected') throw copy.reason;
-    if (copy.value.kind === 'commit') {
-      return { kind: 'commit', sha: copy.value.sha, source: 'kept', repository: pull.repository };
+    if (!copy) return { kind: 'none' };
+    const kept = await copy;
+    if (kept.kind === 'commit') {
+      return { kind: 'commit', sha: kept.sha, source: 'kept', repository: pull.repository };
     }
-    return copy.value;
+    return kept.kind === 'other' ? { kind: 'other' } : { kind: 'none' };
   }
 
   /** `ref` in `repository`, asked with the ETag of the last answer from there. */

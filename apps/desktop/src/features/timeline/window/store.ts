@@ -192,13 +192,14 @@ export function takeTimeline(view: TimelineView): void {
   const before = timelines.get(id);
   timelines.set(id, view);
   const ask = asked.get(id);
-  // To a reader who has yet to come to it, nothing in it is newer than the rest.
+  // Until the reader comes to it, nothing in it is newer than the rest, and nothing of it is put on
+  // screen, unless its tab may be about to show it.
   if (!ask || ask.shown) noteNew(before, view);
+  else if (!shownTimelines.get(id) && !(view.timeline && stillChoosing(id))) return;
   const go = atOnce(view, shownTimelines.get(id), looked.has(id), claims.get(id), Date.now());
   if (!go) showIfStill(id);
   else if (!ask || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
-  // One read before anyone comes to it waits to be drawn, unless its tab may be about to show it.
-  else if (ask.shown || stillChoosing(id)) makeReady(view, ask.tab);
+  else makeReady(view, ask.tab);
 }
 
 /** The views whose first rows wait for their posts. */
@@ -374,38 +375,54 @@ interface Ask {
 /** The views whose timeline main was asked for. */
 const asked = tabState<Ask | undefined>(() => undefined);
 
-/** The timeline of `tab` is shown: what was read ahead of it goes on screen, and the rest as it comes. */
+/**
+ * The timeline of `tab` is shown: what was read ahead of it goes on screen, and the rest as it comes.
+ * One that failed meanwhile is read again, and shows as main has it then.
+ */
 export function showTimeline(tab: PullTab): void {
   const { id } = tab;
-  readTimeline(tab, true);
-  const ask = asked.get(id);
-  if (!ask || ask.shown) return;
-  asked.set(id, { ...ask, shown: true });
+  const before = asked.get(id);
+  if (before?.shown) return;
+  asked.set(id, { tab, waited: true, shown: true });
   const view = timelines.get(id);
-  if (view?.timeline && !shownTimelines.get(id)?.timeline) makeReady(view, tab);
+  const failed = view?.status === 'failed';
+  if (!before?.waited || failed) askMain(id, true, before === undefined);
+  if (!view || failed) return;
+  if (view.timeline && !shownTimelines.get(id)?.timeline) makeReady(view, tab);
+  else showHeld(id);
 }
 
 /**
- * Has main read the timeline of `tab`, the first time, and answer with what it has, which fills in
- * what it hasn't sent yet; the tab's revisions likewise. Until the reader waits on it (`waited`), it's
- * read behind what's on screen.
+ * Has main read the timeline of `tab` before anyone comes to it, the first time; behind what's on
+ * screen, unless the reader may be about to come to it (`waited`).
  */
 export function readTimeline(tab: PullTab, waited: boolean): void {
   const { id } = tab;
   const before = asked.get(id);
   if (before && (before.waited || !waited)) return;
   asked.set(id, { tab, waited, shown: false });
+  askMain(id, waited, before === undefined);
+}
+
+/**
+ * Asks main for view `id`'s timeline, which it reads the first time, and answers with what it has,
+ * which fills in what it hasn't sent yet; the tab's revisions likewise, the `first` time.
+ */
+function askMain(id: string, waited: boolean, first: boolean): void {
   main()
     .show({ id, waited })
     .then(({ timeline, sidebar }) => {
-      if (timelines.get(id) === undefined) takeTimeline(timeline);
+      const has = timelines.get(id);
+      if (has === undefined) takeTimeline(timeline);
+      // It isn't read again, as while GitHub can't be reached: why stays, and shows.
+      else if (has.status === 'failed' && asked.get(id)?.shown) showHeld(id);
       if (sidebars.get(id) === undefined && sidebar.sidebar !== null) takeSidebar(sidebar);
     })
     .catch((error: unknown) => {
       asked.set(id, undefined);
       console.error("Lo couldn't ask for the timeline:", error);
     });
-  if (before) return;
+  if (!first) return;
   revisions()
     .list({ id })
     .then((view) => {

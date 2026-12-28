@@ -35,8 +35,8 @@ export interface TimelinePoller extends Pick<
   Poller,
   'timeline' | 'pullRequestSidebar' | 'pushHistory' | 'look' | 'onEvent' | 'onChange' | 'status'
 > {
-  readAfresh(pull: PullRef, kind: typeof TIMELINE): unknown;
-  readRetryAt(pull: PullRef, kind: typeof TIMELINE): number | undefined;
+  readAfresh(pull: PullRef, kind: { readonly name: string }): unknown;
+  readRetryAt(pull: PullRef, kind: { readonly name: string }): number | undefined;
   cachedRead(pull: PullRef, kind: typeof TIMELINE): Cached<PullRequestTimeline> | undefined;
   cachedRead(
     pull: PullRef,
@@ -235,7 +235,8 @@ export class TimelineTab {
 
   /**
    * The window asks for the timeline: it's read, the first time, and what main has now is the
-   * answer. Once the reader waits on it (`waited`), what's still to be read goes sooner.
+   * answer. Once the reader waits on it (`waited`), what's still to be read goes sooner, and what
+   * failed is read again at once.
    */
   show(waited: boolean): { timeline: TimelineView; sidebar: SidebarView } {
     const pull = this.#pull;
@@ -244,10 +245,35 @@ export class TimelineTab {
     this.#waited ||= waited;
     if (!this.#closed && pull && login !== undefined) {
       if (!this.#asked) void this.#watch(pull, login);
-      else if (sooner && this.#poller) this.#hasten(this.#poller, pull, login);
+      else if (waited) {
+        this.#readFailed(pull, login);
+        if (sooner && this.#poller) this.#hasten(this.#poller, pull, login);
+      }
     }
     this.#asked = true;
     return { timeline: this.timeline(), sidebar: this.sidebar() };
+  }
+
+  /**
+   * Reads again at once what failed before the reader came to it, whatever wait its failures set, so
+   * it loads as they come rather than say why it failed. While the poller is stalled nothing would
+   * come of it, and what's said of that stays.
+   */
+  #readFailed(pull: PullRef, login: string): void {
+    const poller = this.#poller;
+    if (poller) {
+      if (stalled(poller.status())) return;
+      if (poller.readRetryAt(pull, PULL_REQUEST_SIDEBAR) !== undefined) {
+        poller.readAfresh(pull, PULL_REQUEST_SIDEBAR);
+      }
+      if (!this.#problem || poller.readAfresh(pull, TIMELINE) === undefined) return;
+    } else {
+      // The account's poller couldn't be had: it's asked for again. One on its way reads it all.
+      if (!this.#problem) return;
+      void this.#watch(pull, login);
+    }
+    this.#problem = undefined;
+    this.#publishTimeline();
   }
 
   close(): void {

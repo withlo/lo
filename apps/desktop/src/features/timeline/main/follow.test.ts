@@ -240,6 +240,40 @@ describe('TimelineTab', () => {
     tab.close();
   });
 
+  it('loads again at once as the reader comes to one that failed before, unless GitHub can’t be reached', async () => {
+    const failing = pollerOf(new Error('GitHub is down'));
+    const { tab, timelines } = tabOf(failing.poller);
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
+    // It couldn't be reached meanwhile: what's said of that stays.
+    failing.goes({
+      offline: { since: 0, retryAt: 2_000_000, cause: { kind: 'offline' }, error: 'Offline.' },
+    });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'failed', cause: { kind: 'offline' } });
+    expect(failing.readAfresh).not.toHaveBeenCalled();
+    failing.goes({ offline: undefined });
+    expect(tab.show(true).timeline).toMatchObject({ status: 'loading', cause: null });
+    expect(timelines.at(-1)?.status).toBe('loading');
+    expect(failing.readAfresh).toHaveBeenCalledWith(PULL, TIMELINE);
+    failing.read(timeline('At last'));
+    expect(timelines.at(-1)?.status).toBe('ready');
+    tab.close();
+  });
+
+  it('asks for the account’s poller again as the reader comes, when it couldn’t be had before', async () => {
+    const polled = pollerOf(timeline('First'));
+    const { tab, timelines, asked } = tabOf(polled.poller);
+    asked.mockRejectedValueOnce(new Error('No token'));
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('failed'));
+    expect(tab.show(true).timeline.status).toBe('loading');
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    expect(asked).toHaveBeenCalledTimes(2);
+    tab.close();
+  });
+
   it('draws a long timeline’s newest page while its older pages are read', async () => {
     const polled = pollerOf(timeline('First'));
     polled.empty();

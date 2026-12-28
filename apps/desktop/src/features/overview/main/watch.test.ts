@@ -1392,7 +1392,23 @@ describe('copies', () => {
     tab.close();
   });
 
-  it("asks for the copy beside the fork's own, which goes before it, and holds a copy back while the fork can't say", async () => {
+  it("shows the fork's own without waiting for the copy, asked for with it, or minding how that went", async () => {
+    const github = new FakeGithub();
+    const own = overview('own', { 'artifact.md': artifactText(5) });
+    github.push('contributor/e2e', 5, own);
+    const copy = Promise.withResolvers<Response>();
+    github.answer.set('rozed-dev/e2e/git/matching-refs/lo/kept/pr/5', () => copy.promise);
+    const { tab, last } = tabWith(github.client);
+    tab.update(info({ head: FORKED }), true, true);
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    copy.resolve(Response.json({ message: 'Server Error' }, { status: 502 }));
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    tab.close();
+  });
+
+  it("holds a copy back while the fork can't say whether it has its own", async () => {
     const github = new FakeGithub();
     const copy = overview('copy', { 'artifact.md': artifactText(5) });
     github.push('rozed-dev/e2e', 'refs/lo/kept/pr/5', copy);

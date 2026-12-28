@@ -88,10 +88,13 @@ function read(body: string, said: readonly string[] = []): TimelineView {
   };
 }
 
+/** What main answers when it's asked for a timeline: nothing yet, unless a test says. */
+let answer: () => unknown = () => new Promise(() => undefined);
+
 // The feature's client keeps the bridge it was made with.
 beforeAll(() => {
   bridge = installBridge({
-    'timeline.show': () => new Promise(() => undefined),
+    'timeline.show': () => answer(),
     'revisions.list': () => undefined,
   });
 });
@@ -100,6 +103,7 @@ beforeEach(() => {
   id = `t${Number(id.slice(1)) + 1}`;
   posts.asked = [];
   tabs.choosing = false;
+  answer = () => new Promise(() => undefined);
   bridge.calls.length = 0;
 });
 
@@ -147,6 +151,30 @@ test('a timeline read behind another view is there as the reader comes to it, as
   ]);
   takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
   expect(unseen.get(id).size).toBe(1);
+});
+
+test('one that failed before the reader came loads as they come, and says why again only once main does', async () => {
+  const failed: TimelineView = { ...read(''), status: 'failed', timeline: null };
+  readTimeline(tab(), true);
+  takeTimeline(failed);
+  showTimeline(tab());
+  // Nothing of the failure is drawn as main is asked, which reads it again.
+  expect(shownTimelines.get(id)).toBeUndefined();
+  expect(bridge.calls.at(-1)).toEqual(['timeline.show', { id, waited: true }]);
+  const loading: TimelineView = { ...failed, status: 'loading' };
+  takeTimeline(loading);
+  expect(shownTimelines.get(id)).toBe(loading);
+  takeTimeline(failed);
+  expect(shownTimelines.get(id)).toBe(failed);
+});
+
+test('one that failed since GitHub can’t be reached says so once main has answered', async () => {
+  const failed: TimelineView = { ...read(''), status: 'failed', timeline: null };
+  readTimeline(tab(), false);
+  takeTimeline(failed);
+  answer = () => ({ timeline: failed, sidebar: { id, sidebar: null } });
+  showTimeline(tab());
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBe(failed));
 });
 
 test('one read while its tab finds out what to open on is made ready at once', () => {
