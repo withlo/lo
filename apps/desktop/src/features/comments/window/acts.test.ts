@@ -25,11 +25,13 @@ import {
   SETTLE_WAIT,
   takeActs,
   takeEarlyActs,
+  threadFor,
   threw,
   unshown,
   type ThreadKeyTarget,
   whyNotOn,
 } from './acts.ts';
+import { sentId } from './outbox.ts';
 import { held } from './threads.ts';
 
 const said = vi.hoisted(() => ({
@@ -209,17 +211,22 @@ function failedOn(): string | undefined {
   return markFailures(VIEW, [placed()])[0]?.mark?.failed;
 }
 
-beforeEach(() => {
+/** The view's threads are `rows`. */
+function mainHas(...rows: ThreadRow[]): void {
   held.set(VIEW, {
     threads: {
       id: VIEW,
       status: 'ready',
-      threads: [row()],
+      threads: rows,
       missing: 0,
       compared: null,
       problem: null,
     },
   });
+}
+
+beforeEach(() => {
+  mainHas(row());
   acting.set(VIEW, new Map());
   threw.set(VIEW, new Map());
   Object.assign(said, {
@@ -569,16 +576,7 @@ describe('a reply or an edit asked for on a code block', () => {
 describe('a comment’s own menu', () => {
   test('dims Edit and Delete on a comment that isn’t yours, or is gone, with why, and not on yours', () => {
     const theirs = comment({ id: 'C2', author: 'mira-chen', viewerCanUpdate: false });
-    held.set(VIEW, {
-      threads: {
-        id: VIEW,
-        status: 'ready',
-        threads: [row({ comments: [comment(), theirs] })],
-        missing: 0,
-        compared: null,
-        problem: null,
-      },
-    });
+    mainHas(row({ comments: [comment(), theirs] }));
     expect(whyNotOn(VIEW, onT1('C1'), 'edit')).toBeUndefined();
     expect(whyNotOn(VIEW, onT1('C1'), 'delete')).toBeUndefined();
     expect(whyNotOn(VIEW, onT1('C2'), 'edit')).toMatch(/\byours\b/);
@@ -586,6 +584,24 @@ describe('a comment’s own menu', () => {
     expect(whyNotOn(VIEW, onT1('C9'), 'delete')).toMatch(/\bdeleted\b/);
     // Naming no comment, its key acts on your newest, which it finds as it runs.
     expect(whyNotOn(VIEW, onT1(), 'edit')).toBeUndefined();
+  });
+
+  test('says one on its way is being sent, and acts on it by the ID it had once GitHub has it', () => {
+    const mine = comment({ id: sentId('s1'), sent: 's1' });
+    const started = row({
+      id: sentId('s2'),
+      comments: [comment({ id: sentId('s2'), sent: 's2' })],
+    });
+    mainHas(row({ comments: [comment(), mine] }), started);
+    expect(whyNotOn(VIEW, onT1(sentId('s1')), 'edit')).toBe('Sending…');
+    expect(whyNotOn(VIEW, onT1(sentId('s1')), 'delete')).toBe('Sending…');
+    expect(whyNotOn(VIEW, onT1('C1'), 'edit')).toBeUndefined();
+    // Nor can anything be asked of the thread one starts.
+    expect(threadFor(VIEW, { kind: 'thread', thread: sentId('s2') })).toBe('Sending…');
+    const made = row({ id: 'T2', comments: [comment({ id: 'C2', sent: 's2' })] });
+    mainHas(row({ comments: [comment(), { ...mine, id: 'C3' }] }), made);
+    expect(whyNotOn(VIEW, onT1(sentId('s1')), 'delete')).toBeUndefined();
+    expect(threadFor(VIEW, { kind: 'thread', thread: sentId('s2') })).toBe(made);
   });
 });
 

@@ -248,7 +248,7 @@ item. Nor does “on screen”: write “this revision”, not “the revision o
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Open                      | Bring a pull request, a file or a link into Lo: “Open pull request…”. “Open on GitHub” goes to the browser. A page off GitHub: “Open in browser”.                                                                                                                                                   | Load, Launch, View, Review                           |
 | Show, Hide                | Bring something into view, or put it out of view until it’s shown again: “Show r5”, “Hide whitespace changes”.                                                                                                                                                                                      | Load, Display, See, Toggle                           |
-| Collapse, Expand          | Fold a folder, a file, a thread, a section of an overview or a term’s row, and unfold it: “Collapse file”, then “Expand file”.                                                                                                                                                                      | Open, Close, Fold, Toggle                            |
+| Collapse, Expand          | Fold a folder, a file, a thread, an event, a section of an overview or a term’s row, and unfold it: “Collapse file”, then “Expand file”.                                                                                                                                                            | Open, Close, Fold, Toggle                            |
 | Close                     | Put away what was opened, until it’s opened again: a tab, a comment box, definitions. “Close tab”.                                                                                                                                                                                                  | Dismiss, Hide, Exit                                  |
 | Go to                     | Move to a place in the code or the window: “Go to file…”, “Go to definition”.                                                                                                                                                                                                                       | Jump to, Navigate to                                 |
 | Next, Previous            | Step through one kind of thing: “Next change”. Back and Forward are for history alone.                                                                                                                                                                                                              | Prev                                                 |
@@ -422,7 +422,8 @@ Work the reader waits on.
 | Cancel  | Only where it stops the work.                                                    | Cancel                    |
 
 - **On a button:** its own verb, with a spinner. “Merge #264” becomes “Merging…”.
-- **A sent comment** shows at once, marked “Sending…”.
+- **A sent comment** shows at once as the comment it is. A ring marks its wait, with no words but
+  the ones a screen reader hears: “Sending…”.
 - **Never** a sentence: “GitHub is merging it”, “Please wait”, “Cancel stops it”, “You can close
   this”. Never a made-up measure.
 

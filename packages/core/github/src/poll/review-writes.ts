@@ -99,6 +99,20 @@ function settled(answer: Done): undefined | ReviewWriteRefusal {
   return 'refusal' in answer ? answer : undefined;
 }
 
+/** What's told of a review write by {@link sendReview}, by name, since either would pass for the other. */
+export interface SendHooks {
+  /**
+   * Called right before the write goes, in its turn in the account's queue: nothing's sent where
+   * that throws.
+   */
+  readonly going?: (() => void) | undefined;
+  /**
+   * Hears what GitHub made, unless it's to be taken back, just before the reads hold it: so whoever
+   * draws them can tell which of them this write made.
+   */
+  readonly made?: ((sent: Sent) => void) | undefined;
+}
+
 /** Whether GitHub said what the write named is gone. */
 function gone(result: Result<unknown>): boolean {
   return (
@@ -153,14 +167,13 @@ function heldComment(
  * ({@link GithubError.mayHavePosted}), the UI compares the draft with your newest comments, as the
  * read-back brings them, before offering to send it again.
  *
- * `going` is called right before it goes, in its turn in the account's queue: nothing's sent where
- * that throws.
+ * `hooks` are told as it goes, and as GitHub has made it.
  */
 export async function sendReview(
   writer: ReviewWriter,
   pull: PullRef,
   write: ReviewWrite,
-  going?: () => void,
+  { going, made }: SendHooks = {},
 ): Promise<Sent | ReviewWriteRefusal> {
   // A reply posted at once moves only its thread's count of comments.
   const unchecked =
@@ -186,7 +199,11 @@ export async function sendReview(
       whilePaused: paused,
       content: true,
       // One GitHub put on another head is about to be taken back.
-      took: (answer) => ('refusal' in answer || offHead(write, answer) ? [] : left(answer)),
+      took(answer) {
+        if ('refusal' in answer || offHead(write, answer)) return [];
+        made?.(answer);
+        return left(answer);
+      },
       again: (result) => {
         const again = unchecked ? [THREADS] : [];
         let changedElsewhere: boolean;

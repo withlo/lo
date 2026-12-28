@@ -10,6 +10,7 @@ import {
   PendingReviewDocument,
   type PendingReviewQuery,
 } from './generated/graphql.ts';
+import type { GraphQLError } from './graphql.ts';
 import { notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { PullRef } from './refs.ts';
 
@@ -63,40 +64,54 @@ export async function pendingReview(
   return { kind: 'read', review: nodes.find((node) => node !== null) ?? undefined };
 }
 
+/** The comments a pending review holds, all of which submitting it publishes. */
+export interface PendingComments {
+  /** The node IDs of those GitHub gives. */
+  readonly ids: readonly string[];
+  /** How many more it leaves out, as ones it can't show. */
+  readonly missing: number;
+}
+
+const NO_COMMENTS: PendingComments = { ids: [], missing: 0 };
+
+/** Whether `error` only leaves comments out of a review's: GitHub gives the rest. */
+function leavesOut({ path }: GraphQLError): boolean {
+  return path[0] === 'node' && path[1] === 'comments' && path[2] === 'nodes';
+}
+
 /**
- * The node IDs of the comments the pending review `review` holds, as GitHub has them now: what
- * submitting it publishes. None once GitHub has no such review. A comment GitHub leaves out fails
- * the read, since submitting the review would publish that one too.
+ * The comments the pending review `review` holds, as GitHub has them now. None once GitHub has no
+ * such review.
  */
 export async function pendingComments(
   client: GithubClient,
   review: string,
   pageSize: number = PAGE_SIZE,
-): Promise<string[]> {
+): Promise<PendingComments> {
   const ids: string[] = [];
+  let missing = 0;
   let after: string | undefined;
   let pager: Pager | undefined;
   for (;;) {
     let read;
     try {
       const page = { id: review, first: pageSize, after: after ?? null };
-      read = await client.graphql(PendingCommentsDocument, page);
+      read = await client.graphqlWithErrors(PendingCommentsDocument, page, leavesOut);
     } catch (error) {
-      if (error instanceof GithubError && error.detail.kind === 'notFound') return [];
+      if (error instanceof GithubError && error.detail.kind === 'notFound') return NO_COMMENTS;
       throw error;
     }
-    const { node } = read;
-    if (!node || !('comments' in node)) return [];
+    const { node } = read.data;
+    if (!node || !('comments' in node)) return NO_COMMENTS;
     const { totalCount, pageInfo, nodes } = node.comments;
     pager ??= new Pager("a review's comments", totalCount, pageSize);
-    for (const comment of nodes ?? []) {
-      if (comment === null) {
-        throw new GithubError({ kind: 'decode', message: 'GitHub left out a pending comment' });
-      }
-      ids.push(comment.id);
-    }
+    const left = Math.min(pageSize, Math.max(totalCount - ids.length - missing, 0));
+    const given = (nodes ?? []).flatMap((comment) => (comment === null ? [] : [comment.id]));
+    ids.push(...given);
+    // With no list at all, it's the whole page.
+    missing += nodes ? nodes.length - given.length : left;
     const next = pager.next(pageInfo.hasNextPage, pageInfo.endCursor);
-    if (next === undefined) return ids;
+    if (next === undefined) return { ids, missing };
     after = next;
   }
 }

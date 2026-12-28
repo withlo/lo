@@ -38,6 +38,10 @@ export const renderInput = z.strictObject({
 });
 export type RenderInput = z.output<typeof renderInput>;
 
+/** What `comments.written` takes: what `render` does of a post with no HTML. */
+export const writtenInput = renderInput.omit({ html: true });
+export type WrittenInput = z.output<typeof writtenInput>;
+
 /** The longest an excerpt of a comment is, in characters, its ellipsis included. */
 export const EXCERPT = 120;
 
@@ -96,6 +100,8 @@ export type Prepared =
 export const contract = defineJobs('comments', {
   /** A post's text as Lo's tree: from its HTML when given, else from its Markdown. */
   render: { input: renderInput, reply: reply<Rendered>() },
+  /** The text of a comment being written, or sent, as Lo's tree, from its Markdown. */
+  written: { input: writtenInput, reply: reply<Rendered>() },
   /**
    * Each comment's opening as one line of plain text, for a collapsed thread and the threads panel:
    * its words, with none of its Markdown's syntax, in the order of `bodies`.

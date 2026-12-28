@@ -49,6 +49,7 @@ import {
   openInBlock,
 } from './boxes.ts';
 import { main } from './main.ts';
+import { commentNamed, isGoing, threadNamed } from './outbox.ts';
 import { showThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
@@ -58,6 +59,9 @@ import { actText, noReply, SIGN_IN, type Doing } from './writing.ts';
 
 /** Why a thread can't be acted on in the diff on screen. */
 const NOT_HERE = 'This thread isn’t in this diff';
+
+/** Why nothing can be done yet to a comment of yours, or the thread it starts, on its way to GitHub. */
+const ON_ITS_WAY = 'Sending…';
 
 /**
  * How each view's changes to its threads stand, as main last sent them, by thread, or by comment
@@ -611,7 +615,7 @@ export type ThreadKeyTarget = LineTarget | HeaderTarget | ThreadTarget;
 /**
  * The thread `target` names in view `view`'s diff, as main last sent it: the thread a card, the
  * panel or `]t` named, or the only one the diff draws under the cursor's line, or under the
- * header. Why there's none otherwise.
+ * header. Why there's none to act on otherwise, as while the comment that starts it is on its way.
  */
 export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | string {
   let id: string | undefined;
@@ -634,8 +638,10 @@ export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | st
       return target.kind === 'header' ? 'No thread on this file' : 'No thread on this line';
     }
   }
-  const row = held.get(view).threads?.threads.find((each) => each.id === id);
-  return row ?? 'That thread was deleted elsewhere';
+  const rows = held.get(view).threads?.threads ?? [];
+  const row = id === undefined ? undefined : threadNamed(rows, id);
+  if (!row) return 'That thread was deleted elsewhere';
+  return isGoing(row.id) ? ON_ITS_WAY : row;
 }
 
 /** The tab's thread `target` names, or says why there's none. */
@@ -858,8 +864,8 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
 
 /**
  * Your comment in `row` that `change` acts on: `comment` where its menu or the ring names it, or
- * your newest. Why there's none otherwise, in the words that refuse it; nothing while the view
- * acts as nobody.
+ * your newest. Why there's none otherwise, in the words that refuse it, as for one on its way;
+ * nothing while the view acts as nobody.
  */
 function chosenIn(
   view: string,
@@ -874,11 +880,12 @@ function chosenIn(
   if (comment === undefined) {
     chosen = newestYours(thread, login, change);
   } else {
-    const named = thread.comments.find((each) => each.id === comment);
+    const id = commentNamed(row, comment)?.id;
+    const named = thread.comments.find((each) => each.id === id);
     if (!named) return actText({ kind: 'gone' }, change, login);
     chosen = changeRefusal(named, login, change) ?? named;
   }
-  if (!('refusal' in chosen)) return chosen;
+  if (!('refusal' in chosen)) return isGoing(chosen.id) ? ON_ITS_WAY : chosen;
   switch (chosen.refusal) {
     case 'noneOfYours':
       return 'None of these comments are yours';

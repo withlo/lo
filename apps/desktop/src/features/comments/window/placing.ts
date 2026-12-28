@@ -17,6 +17,7 @@ import type {
 import type { FileThreads } from '../../tree/window/shared.ts';
 import type { Compared, ThreadRow } from '../contract.ts';
 import { markOf, type RevisionLabel } from './marks.ts';
+import { drawnBefore } from './outbox.ts';
 
 /** A view's threads placed in its diff, with what each file's hold, by its name and by its key. */
 export interface Placed extends DiffThreads {
@@ -75,6 +76,15 @@ export function screenOf(drawn: DrawnDiff, compared: Compared | null): Screen {
   return compared.replayed ? Screen.replayed(compared.from, at) : Screen.between(compared.from, at);
 }
 
+/**
+ * What a code view tells thread `row` by: its ID, and the one it was drawn under until GitHub gave
+ * it its own, so it stays the thread it was as GitHub's takes the place of the one sent.
+ */
+export function namesOf(row: ThreadRow): Pick<ThreadView, 'id' | 'was'> {
+  const was = drawnBefore(row);
+  return was === undefined || was === row.id ? { id: row.id } : { id: row.id, was };
+}
+
 /** A number that changes whenever `text` does: its FNV-1a hash. */
 export function versionOf(text: string): number {
   let hash = 0x811c9dc5;
@@ -129,7 +139,7 @@ export function placeThreads(
       const placement = place(thread, file.since ? sinceScreen : screen);
       if (placement.kind === 'file') {
         threads.push({
-          id: thread.id,
+          ...namesOf(row),
           at: { file: file.id },
           open: Thread.startsOpen(thread),
           version: versionOf(JSON.stringify(row)),
@@ -148,7 +158,7 @@ export function placeThreads(
           : file.old === thread.path || file.path === thread.path;
       if (!shown) continue;
       threads.push({
-        id: thread.id,
+        ...namesOf(row),
         at: { file: file.id, side: end.side === 'RIGHT' ? 'new' : 'old', line: end.number },
         open: Thread.startsOpen(thread),
         version: versionOf(JSON.stringify(row)),
