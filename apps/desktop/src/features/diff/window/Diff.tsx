@@ -50,7 +50,7 @@ import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import { shownLayout } from './layout.ts';
-import { problemSays, type Snapshot } from './loader.ts';
+import { problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
@@ -72,20 +72,19 @@ const orders = tabState<KeptOrder | undefined>(() => undefined);
 const compared = tabState<string | undefined>(() => undefined);
 
 /** What `ready` compares, as {@link compared} keeps it. */
-function comparisonOf(ready: {
-  at: string;
-  comparison: string | null;
-  compareFrom: string | null;
-}): string {
-  return ready.comparison ?? `head:${ready.at}:${ready.compareFrom ?? ''}`;
+function comparisonOf(ready: Compared): string {
+  return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
 }
 
+/** What names the files drawn: the head, or the revisions compared, and where they start. */
+type Compared = Pick<Ready, 'at' | 'comparison' | 'compareFrom' | 'first'>;
+
 /**
- * Where `comparison`, as {@link comparisonOf} has it, starts, when it's the whole pull request: at
- * its base branch, for none. Nothing for a comparison of revisions.
+ * What `comparison`, as {@link comparisonOf} has it, compares the whole pull request with: its base
+ * branch, for none. Nothing for a comparison of revisions.
  */
-function startOf(comparison: string): string | undefined {
-  return /^head:[^:]*:(.*)$/.exec(comparison)?.[1];
+function comparedWith(comparison: string): string | undefined {
+  return /^head:[^:]*:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
 
 /** The file a view's cursor was in, when it was in one. */
@@ -247,17 +246,18 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const at = want.slice(0, want.indexOf('|'));
     // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
-    // newer push of the whole pull request: where the reader was, at the lines as it has them.
+    // newer push of the whole pull request, or its base moved: where the reader was, at the lines
+    // as it has them.
     const was = places.get(tab.id);
     const last = compared.get(tab.id);
     const another = last !== undefined && last !== drawing.comparison;
     const listed = drawing.entries;
     const file = cursorFile(was);
-    const start = another ? startOf(last) : undefined;
+    const against = another ? comparedWith(last) : undefined;
     const pushed =
-      start !== undefined &&
+      against !== undefined &&
       drawing.comparison !== undefined &&
-      start === startOf(drawing.comparison) &&
+      against === comparedWith(drawing.comparison) &&
       listed.some((entry) => entry.id === file);
     const before = pushed && was ? carried(was, (id, side) => loader.shown(id)?.lines[side]) : was;
     compared.set(tab.id, drawing.comparison);
@@ -489,11 +489,9 @@ function takeAllDown(
 }
 
 /** What makes a view of `ready`'s files, in the order of `entries`, a new one. */
-function keyOf(
-  ready: { at: string; comparison: string | null; compareFrom: string | null },
-  entries: Parameters<typeof viewKey>[1],
-): string {
-  return viewKey(`${ready.at}|${ready.comparison ?? ''}|${ready.compareFrom ?? ''}`, entries);
+function keyOf(ready: Compared, entries: Parameters<typeof viewKey>[1]): string {
+  const { at, comparison, compareFrom, first } = ready;
+  return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`, entries);
 }
 
 /**

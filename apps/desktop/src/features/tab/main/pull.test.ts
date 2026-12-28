@@ -1,6 +1,7 @@
-import { renameSync } from 'node:fs';
+import { cpSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseOid } from '@lo/git';
 import {
   GithubClient,
   GithubError,
@@ -15,8 +16,9 @@ import { MemoryPollCache, replayFetch } from '@lo/testing';
 import { APP_PULL, writeAppRemote } from '@lo/testing/git';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import type { LocalGit } from '../../../main/git.ts';
-import { PullTab, type Kept, type TabGithub } from './pull.ts';
+import type { LocalGit, MainGit } from '../../../main/git.ts';
+import { PullTab, type Kept, type PullTabOptions, type TabGithub } from './pull.ts';
+import type { Start } from './starts.ts';
 import { folder, published, replayGithub, testGit, TOKEN } from './test/support.ts';
 
 const E2E = { owner: 'rozed-dev', repo: 'e2e', number: APP_PULL.number };
@@ -40,6 +42,7 @@ function tabFor(options: {
   repository?: string;
   offlineAfter?: number;
   acting?: () => string[];
+  starts?: PullTabOptions['starts'];
 }) {
   const sent = published();
   const kept: Kept[] = [];
@@ -54,6 +57,7 @@ function tabFor(options: {
     publish: sent.publish,
     keep: (change) => kept.push(change),
     acting: options.acting ?? (() => []),
+    starts: options.starts,
     log: (line) => lines.push(line),
     offlineAfter: options.offlineAfter,
   });
@@ -62,17 +66,22 @@ function tabFor(options: {
 
 /** Points every head and base a poller kept in `cache` at the first push's, as before the second. */
 function keptFromTheFirstPush(cache: MemoryPollCache): number {
+  return keptAs(cache, APP_PULL.firstHead);
+}
+
+/** The same, with `head` as its head, on the base of its first push. */
+function keptAs(cache: MemoryPollCache, head: string): number {
   let changed = 0;
   for (const entry of cache.entries.values()) {
     const value: unknown = entry.value;
     if (typeof value !== 'object' || value === null) continue;
     if ('headRefOid' in value && 'baseRefOid' in value) {
-      Object.assign(value, { headRefOid: APP_PULL.firstHead, baseRefOid: APP_PULL.firstBase });
+      Object.assign(value, { headRefOid: head, baseRefOid: APP_PULL.firstBase });
       changed += 1;
     }
     if ('head' in value && 'base' in value) {
       Object.assign(value, {
-        head: { ref: 'app/feature', sha: APP_PULL.firstHead },
+        head: { ref: 'app/feature', sha: head },
         base: { ref: 'app/base', sha: APP_PULL.firstBase },
       });
       changed += 1;
@@ -83,12 +92,12 @@ function keptFromTheFirstPush(cache: MemoryPollCache): number {
 
 /**
  * A cache from a run that opened the pull request, as before the last push when `stale`, and
- * git with the clone that run fetched.
+ * git, a new one unless `on` is given, with the clone that run fetched.
  */
-async function saved(stale: boolean) {
+async function saved(stale: boolean, on?: MainGit) {
   const cache = new MemoryPollCache();
   const first = replayGithub('app_e2e', { cache });
-  const git = await testGit();
+  const git = on ?? (await testGit());
   const before = tabFor({ github: first.github, git });
   before.tab.show();
   await expect.poll(() => before.sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
@@ -113,6 +122,65 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
   opened.tab.show();
   return opened;
+}
+
+/** The pull request's first commit, as if it were the head of a layer the rest of it sits on. */
+const LAYER_BELOW = '0d64a8db0e7c0bd2a1ff238ed43b220c7fea79b3';
+
+/** Where the diff on screen starts, kept in memory, as last kept or `kept` before. */
+function startsKept(kept?: Start) {
+  let last = kept;
+  return {
+    get: () => last,
+    keep: (_login: string, _pull: unknown, start: Start) => {
+      last = start;
+    },
+    last: () => last,
+  };
+}
+
+/**
+ * A tab restored on the pull request as Lo saved it while its base branch was where it was at the
+ * first push, ready from there, or from where `starts` has it. GitHub says nothing until `answer`,
+ * or can't be reached at first, when `offline`.
+ */
+async function savedOnItsFirstBase({
+  offline = false,
+  starts,
+}: { offline?: boolean; starts?: ReturnType<typeof startsKept> } = {}) {
+  const { cache, git } = await saved(false);
+  keptAs(cache, APP_PULL.head);
+  const gate = gated('app_e2e');
+  let reads = 0;
+  const beforeRead = () => {
+    reads += 1;
+    return offline && reads === 1 ? Promise.reject(unanswered()) : Promise.resolve();
+  };
+  const { github } = replayGithub('app_e2e', { cache, fetch: gate.fetch, beforeRead });
+  const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts });
+  opened.tab.show();
+  await expect
+    .poll(() => opened.sent.local, { timeout: 40_000 })
+    .toMatchObject({ kind: 'ready', mergeBase: starts?.last()?.from ?? APP_PULL.firstBase });
+  await expect.poll(() => reads).toBe(1);
+  return { ...opened, answer: () => gate.open() };
+}
+
+/** Takes where `tab`'s diff starts anew each time it says so, as the window does. */
+function takesStarts(tab: PullTab, sent: ReturnType<typeof published>): void {
+  const timer = setInterval(() => {
+    if (sent.pull?.moved) tab.takeStart();
+  }, 20);
+  onTestFinished(() => clearInterval(timer));
+}
+
+/** Each commit the diff has started from, in turn, as `sent` said. */
+function startsIn({ locals }: ReturnType<typeof published>): (string | null)[] {
+  const starts: (string | null)[] = [];
+  for (const { state } of locals) {
+    if (state.kind === 'ready' && state.mergeBase !== starts.at(-1)) starts.push(state.mergeBase);
+  }
+  return starts;
 }
 
 /** `text`, asked by the name the e2e repository's owner had before, as GitHub answers it now. */
@@ -575,7 +643,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head: APP_PULL.head,
         base: APP_PULL.base,
         mergeBase: APP_PULL.base,
-        offline: true,
+        // It has the head and base GitHub named last, so there's nothing it couldn't fetch.
+        offline: false,
         folder: CLONE,
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
@@ -586,7 +655,225 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     after.tab.close();
   });
 
-  it("opens at GitHub's head, not the older one a cache from before the last push has", async () => {
+  it('draws what it saved while GitHub says nothing, and fetches nothing', async () => {
+    const { cache, git } = await saved(false);
+    const silent = replayGithub('app_e2e', { cache, fetch: gated('app_e2e').fetch });
+    const { tab, sent } = tabFor({
+      github: silent.github,
+      git,
+      login: 'rozed-bot',
+      repository: 'rozed-dev/e2e',
+    });
+    tab.show();
+
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', head: APP_PULL.head, offline: false });
+    expect(sent.locals.filter(({ state }) => state.kind === 'fetching')).toEqual([]);
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null, problem: null });
+    expect(sent.pull?.header?.title).toBe(TITLE);
+    // Its newest head is only the one Lo saved.
+    expect(tab.info()).toMatchObject({ latest: APP_PULL.head, provisional: true, saved: true });
+    tab.close();
+  });
+
+  it('draws what it saved by its repository’s old name, then goes over to the clone by its new one', async () => {
+    const remote = folder();
+    const remoteUrl = writeAppRemote(remote);
+    cpSync(join(remote, 'rozed-dev'), join(remote, 'old-org'), { recursive: true });
+    const { cache, git } = await saved(false, await testGit(remoteUrl));
+    // As saved before the repository was renamed: its clone, and what the poller kept.
+    const old = await git.cache!.open('old-org', 'e2e', {});
+    await old.fetchPull({
+      number: APP_PULL.number,
+      head: parseOid(APP_PULL.head),
+      baseBranch: 'app/base',
+      base: parseOid(APP_PULL.base),
+    });
+    old.close();
+    for (const [key, entry] of cache.entries) {
+      cache.entries.set(key.replace('rozed-dev/', 'old-org/'), entry);
+    }
+    const gate = gated('app_e2e');
+    const { github } = replayGithub('app_e2e', {
+      cache,
+      fetch: (input, init) =>
+        gate.fetch(byItsNewName(input instanceof Request ? input.url : String(input)), {
+          ...init,
+          ...(typeof init?.body === 'string' ? { body: byItsNewName(init.body) } : {}),
+        }),
+    });
+    const { tab, sent } = tabFor({
+      github,
+      git,
+      login: 'rozed-bot',
+      link: { ...E2E, owner: 'old-org' },
+    });
+    tab.show();
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', folder: expect.stringMatching(/old-org\/e2e\.git$/) });
+
+    // What's read as it goes over ends as it would have.
+    const reading = await tab.clone()!;
+    gate.open();
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', head: APP_PULL.head, folder: CLONE });
+    // It says nothing else meanwhile: the diff drawn stays.
+    const kinds = sent.locals.map(({ state }) => state.kind);
+    expect(kinds.slice(kinds.indexOf('ready')).every((kind) => kind === 'ready')).toBe(true);
+    const cloneNow = await tab.clone();
+    expect(cloneNow?.folder).toBe(git.cache?.repoFolder('rozed-dev', 'e2e'));
+    const [head, path] = [parseOid(APP_PULL.head), new TextEncoder().encode('README.md')];
+    expect(await reading.fileVersion(head, path)).toEqual(await cloneNow?.fileVersion(head, path));
+    tab.close();
+  });
+
+  it.each(['takeStart', 'hide'] as const)(
+    'goes on starting where Lo saved it did, and where GitHub has it start from %s on',
+    async (how) => {
+      const { tab, sent, answer } = await savedOnItsFirstBase();
+      expect(tab.info()).toMatchObject({ base: undefined, start: { kind: 'saved' } });
+      answer();
+      await expect.poll(() => tab.info().base, { timeout: 40_000 }).toBe(APP_PULL.base);
+      // Where its stack has it start is asked with that: here, at its base branch.
+      expect(tab.info().start).toEqual({
+        kind: 'again',
+        base: 'app/base',
+        at: expect.any(Number),
+      });
+      tab.compareFrom(undefined);
+      await expect.poll(() => sent.pull?.moved, { timeout: 40_000 }).toBe(true);
+      expect(sent.local).toMatchObject({ mergeBase: APP_PULL.firstBase });
+      tab[how]();
+      expect(sent.local).toMatchObject({ kind: 'ready', mergeBase: APP_PULL.base });
+      expect(sent.pull?.moved).toBeUndefined();
+      expect(tab.info().start).toBeUndefined();
+      tab.close();
+    },
+  );
+
+  it('of a stack’s layer, starts anew once, for GitHub’s base and for where its stack has it start', async () => {
+    const { tab, sent, answer } = await savedOnItsFirstBase();
+    takesStarts(tab, sent);
+    tab.drawn(APP_PULL.head);
+    const looks = vi.spyOn(await tab.clone()!, 'hasPull');
+    answer();
+    // GitHub has it on another commit of its base branch, and which layers it sits on isn't known
+    // yet: what's drawn stays.
+    await expect.poll(() => looks.mock.settledResults[0]?.value, { timeout: 40_000 }).toBe(true);
+    expect(tab.info().base).toBe(APP_PULL.base);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(startsIn(sent)).toEqual([APP_PULL.firstBase]);
+
+    // It sits on one, which its changes start after: it goes there, and nowhere else first.
+    tab.compareFrom(LAYER_BELOW);
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ mergeBase: LAYER_BELOW });
+    expect(startsIn(sent)).toEqual([APP_PULL.firstBase, LAYER_BELOW]);
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW, drawn: false });
+    tab.close();
+  });
+
+  it('starts anew once GitHub answers, though it couldn’t be reached as it opened', async () => {
+    const { tab, sent, answer } = await savedOnItsFirstBase({ offline: true });
+    takesStarts(tab, sent);
+    expect(tab.info()).toMatchObject({ base: undefined, saved: true });
+    answer();
+    await expect.poll(() => tab.info().base, { timeout: 20_000 }).toBe(APP_PULL.base);
+    // It's no layer: it starts at its base branch.
+    tab.compareFrom(undefined);
+    await expect
+      .poll(() => startsIn(sent), { timeout: 20_000 })
+      .toEqual([APP_PULL.firstBase, APP_PULL.base]);
+    expect(tab.info().saved).toBeUndefined();
+    tab.close();
+  });
+
+  it('starts where it did as its account last had that head on screen, and keeps where it goes on to', async () => {
+    // As a layer, at its own first change.
+    const starts = startsKept({
+      head: APP_PULL.head,
+      base: { branch: 'app/base', sha: APP_PULL.firstBase },
+      from: LAYER_BELOW,
+    });
+    const { tab, sent, answer } = await savedOnItsFirstBase({ starts });
+    takesStarts(tab, sent);
+    tab.drawn(APP_PULL.head);
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW });
+    answer();
+    await expect.poll(() => tab.info().base, { timeout: 40_000 }).toBe(APP_PULL.base);
+    // Its stack has it start there still, on GitHub's base too: what's drawn stays as it is.
+    tab.compareFrom(LAYER_BELOW);
+    await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
+    expect(startsIn(sent)).toEqual([LAYER_BELOW]);
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW, drawn: true });
+    expect(starts.last()).toMatchObject({
+      head: APP_PULL.head,
+      base: { branch: 'app/base', sha: APP_PULL.base },
+      from: LAYER_BELOW,
+    });
+    tab.close();
+  });
+
+  it.each([
+    ['the same head', APP_PULL.head],
+    ['a head pushed since', APP_PULL.firstHead],
+  ])(
+    'starts where it did though GitHub answers before anything Lo saved, with %s, and its stack last',
+    async (_what, head) => {
+      // As after an update of Lo, which keeps none of what GitHub said before.
+      const { git } = await saved(false);
+      const starts = startsKept({
+        head,
+        base: { branch: 'app/base', sha: APP_PULL.firstBase },
+        from: LAYER_BELOW,
+        below: 'app/below',
+      });
+      const { github } = replayGithub('app_e2e');
+      const opened = { github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts };
+      const { tab, sent } = tabFor(opened);
+      takesStarts(tab, sent);
+      tab.show();
+      await expect
+        .poll(() => sent.local, { timeout: 40_000 })
+        .toMatchObject({ kind: 'ready', head: APP_PULL.head, mergeBase: LAYER_BELOW });
+      expect(tab.info()).toMatchObject({
+        base: APP_PULL.base,
+        compareFrom: LAYER_BELOW,
+        below: 'app/below',
+      });
+      tab.drawn(APP_PULL.head);
+
+      tab.compareFrom(LAYER_BELOW, 'app/below');
+      await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
+      expect(startsIn(sent)).toEqual([LAYER_BELOW]);
+      await expect
+        .poll(() => starts.last())
+        .toMatchObject({
+          head: APP_PULL.head,
+          base: { sha: APP_PULL.base },
+          from: LAYER_BELOW,
+          below: 'app/below',
+        });
+      tab.close();
+    },
+  );
+
+  it('starts at its saved base where its account last had another head on screen', async () => {
+    const starts = startsKept({
+      head: APP_PULL.firstHead,
+      base: { branch: 'app/other', sha: APP_PULL.base },
+      from: undefined,
+    });
+    const { tab } = await savedOnItsFirstBase({ starts });
+    expect(tab.info()).toMatchObject({ compareFrom: undefined, start: { kind: 'saved' } });
+    tab.close();
+  });
+
+  it("opens at the head it saved, then at GitHub's once it answers, without a newer push", async () => {
     const cache = new MemoryPollCache();
     const first = replayGithub('app_e2e', { cache });
     const git = await testGit();
@@ -617,14 +904,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head: APP_PULL.head,
       });
     expect(after.sent.pull?.shown).toBe(APP_PULL.head);
-    expect(after.sent.pull?.newer).toBe(null);
-    // The cached head was never on screen, nor fetched to be.
-    expect(after.sent.pulls.filter(({ shown }) => shown === APP_PULL.firstHead)).toEqual([]);
-    expect(
-      after.sent.locals.filter(
-        ({ state }) => state.kind === 'ready' && state.head !== APP_PULL.head,
-      ),
-    ).toEqual([]);
+    expect(after.sent.pulls.some(({ shown }) => shown === APP_PULL.firstHead)).toBe(true);
+    expect(after.sent.pulls.filter(({ newer }) => newer !== null)).toEqual([]);
+    expect(after.tab.info()).toMatchObject({ provisional: false });
+    expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
     after.tab.close();
   });
@@ -801,6 +1084,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
       expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
       expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
+      // The base GitHub gave is the newer push's: this one goes on starting where it did.
+      expect(tab.info().start).toEqual({ kind: 'saved' });
       tab.close();
     },
   );
@@ -832,6 +1117,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.show();
 
     await expect.poll(() => sent.pull?.shown, { timeout: 10_000 }).toBe(APP_PULL.firstHead);
+    // A push may have passed it since: GitHub hasn't said since the tab was shown.
+    expect(tab.info()).toMatchObject({
+      latest: APP_PULL.firstHead,
+      provisional: true,
+      saved: true,
+    });
     tab.close();
   });
 

@@ -75,6 +75,27 @@ test('fetches every head it lacks in one fetch and pins them', async () => {
   expect(packs(repo.folder)).toBe(after);
 });
 
+test('waits for no fetch under way when the clone has everything already', async () => {
+  const server = repoServer();
+  const pr = pullRequest(server);
+  const { r1, r2 } = forcePushed(pr);
+  const cache = await cacheFor(server);
+  const repo = await cache.open('owner', 'repo');
+  await fetch(repo, 1);
+  await repo.fetchCommits(1, [r1, r2]);
+  await repo.fetchRevisionBases(1, [r1]);
+  expect(await repo.download(blobs(repo, r1))).toEqual([]);
+  const release = await cache.cloneLock('owner', 'repo').acquire('fetching pull request #2');
+
+  expect(await repo.fetchCommits(1, [r2, r1])).toEqual([]);
+  expect(await repo.fetchRevisionBases(1, [r1])).toEqual([]);
+  expect(await repo.download(blobs(repo, r1))).toEqual([]);
+  // What it lacks waits its turn.
+  const waiting = repo.download(blobs(repo, r2));
+  release();
+  expect(await waiting).toEqual([]);
+});
+
 test('heads github no longer has are unavailable and the rest are fetched', async () => {
   const server = repoServer();
   const pr = pullRequest(server);

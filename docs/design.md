@@ -299,8 +299,9 @@ and the whole-file view.
 ### The local copy
 
 - **What it fetches.** Each repo gets a bare partial clone. Lo fetches PR heads
-  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them. It keeps
-  every revision it has fetched under its own refs, so force-pushed commits survive.
+  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them, and nothing
+  when the clone has the head and base GitHub names. It keeps every revision it has fetched under
+  its own refs, so force-pushed commits survive.
 - **Overviews don't come through it.** Lo reads each PR's artifact ref (`refs/lo/pr/<n>`) through
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
@@ -344,6 +345,16 @@ and the whole-file view.
 - **Sign-in.** Git signs in with the account's token, and your git config is never touched.
 - **Checkouts.** Trusted repos get a checkout at the PR head for language servers. The old side is
   read straight from git.
+- **A PR read before** opens on what Lo saved of it, without waiting for GitHub or for a fetch of
+  another tab's: its header, timeline and threads as GitHub last gave them, and its files and diff
+  from the copy, at the revision GitHub last named. After a restart, offline, or while GitHub is
+  slow to answer, it can be read all the same. What GitHub then says changes in place, and a push Lo
+  hadn't seen waits in its banner once the diff is drawn, as one made while you read does. Loading
+  it shows what changed since you last looked, as opening there does. Where the PR's base has moved,
+  the files and their diff change together, once you've done nothing for a second: never while you
+  type, select, or have a dialog or a menu open. A comment sent before then goes on its line as
+  GitHub has it now. The base GitHub names is the newest push's: an older one on screen goes on
+  starting where it did until the newer one is loaded.
 - **Before the copy is ready.** Lo shows GitHub's own diff, builds the file tree from GitHub's API
   and shows the overview. A stack's layer shows GitHub's comparison with the layer below instead,
   which lists 300 files at most. When GitHub can't compare them, the layer shows its own pull
@@ -432,6 +443,13 @@ has its row, the one layer, and why there are no others.
 - **After a merge.** When a lower layer is squash-merged, the layer above is compared against the
   merged layer's last commit. Changes that already landed stay hidden, and the layer is marked
   "needs rebase." A layer that needs a rebase shows its stack even when it's the only layer left.
+- **A layer read before** starts where it did when you last had it on screen. Once GitHub has said
+  which base it's on, where the layer starts is worked out again with that, as if nothing were
+  drawn, and the diff changes once, for both. Until Lo knows the stack as GitHub has it now, reading
+  the repo's open PRs again if it must, the diff stays as it is, whichever answers first. Where the
+  PRs listed no longer have the layer below, Lo looks up what merged from its branch before the diff
+  changes, so a layer never opens on the changes of one squash-merged a while ago. A newer push
+  starts where the head before it did until the stack says otherwise.
 - **Found late.** When Lo knows the stack before the diff is drawn, the diff starts at the right
   place. When it learns where a layer starts only after the diff is on screen, the diff stays as it
   is, and a banner offers the change: "#4821's diff includes #4819's changes" with "Show only
@@ -634,6 +652,9 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   above the PR's base, and comparing revisions doesn't change it: files that only changed between
   two revisions aren't in it. A layer's own files are good for the head and start they were listed
   at: after a push or a new start, GitHub's count shows until they're listed again.
+- **At the newest revision only.** GitHub marks a file as of the PR's newest push, so Lo marks one
+  only while that's on screen. In a PR that has just opened on what Lo saved, it asks GitHub which
+  push is the newest before it marks, and takes the mark back, saying why, if there's a newer one.
 - **Changed since viewed.** When a push changes a viewed file, GitHub resets it to "changed since
   viewed." Lo remembers, on this computer, the revision at which you marked each file viewed, and
   opens the file to what changed since then. For a file marked viewed elsewhere, it shows what
@@ -1272,9 +1293,14 @@ on GitHub. What an event's buttons do is also in its menu, from a right-click or
 on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
 it, and a run of a stack's layers has none of its own.
 
-What changes on GitHub while you read the timeline waits for your next key, click or scroll, and
-when it comes, what you were reading stays where it is. What your own comment, edit or delete
-changes shows as it comes.
+What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
+screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
+button at the end of the events, or at the foot of the view while that end is further down, says so:
+"1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
+in the comment box, your focus and text stay as they are. An event that came out of sight is said
+the same way until it's been on screen. An edit or a deletion held is "1 changed event". What you
+did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
+what you were reading stays where it is.
 
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
@@ -1517,7 +1543,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                                        |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                 |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                      |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |

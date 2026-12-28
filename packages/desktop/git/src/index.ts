@@ -20,6 +20,7 @@ export {
 } from './compare.ts';
 export {
   type Change,
+  type ChangedEntry,
   type ChangedFile,
   changedPath,
   changedSize,

@@ -115,6 +115,35 @@ describe('TreeTab', () => {
     expect(github.requests).toBe(2);
   });
 
+  it('asks GitHub for no list of the files once the local copy has them, though its turn comes later', async () => {
+    const repo = await e2eClone();
+    let asked = 0;
+    const client = new GithubClient({
+      token: new Token('gho_FAKE'),
+      fetch: () => {
+        asked += 1;
+        return Promise.reject(new Error('GitHub is down'));
+      },
+    });
+    const turn = Promise.withResolvers<void>();
+    let turns = 0;
+    const { tree, settled } = treeTab({
+      clone: () => Promise.resolve(repo),
+      github: async (_acting, request) => {
+        await turn.promise;
+        return request(client).finally(() => (turns += 1));
+      },
+      // What it changes, the diff asks for too.
+      pullFiles: () => Promise.reject(new Error('this test reads no changed files from GitHub')),
+    });
+    tree.update(e2eInfo());
+    tree.update(e2eInfo(READY));
+    await settled((state) => state.changesFrom === 'local');
+    turn.resolve();
+    await expect.poll(() => turns).toBe(1);
+    expect(asked).toBe(0);
+  });
+
   it('asks GitHub nothing when the local copy is ready from the start', async () => {
     const repo = await e2eClone();
     const github = githubFrom('rest_tree_e2e');
@@ -127,10 +156,26 @@ describe('TreeTab', () => {
     expect(github.requests).toBe(0);
   });
 
+  it('reads what changed again where the head meets another base than it did', async () => {
+    const repo = await e2eClone();
+    const { tree, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+    // The local copy as Lo last left it, on the base the first push was on.
+    tree.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+    const before = await settled((state) => state.changes !== null);
+    expect(changes(before)).toContain('modified README.md');
+
+    tree.update(e2eInfo(READY));
+    const after = await settled((state) => state.changes?.length === E2E_CHANGES.length);
+    expect(changes(after)).toEqual(E2E_CHANGES);
+    expect(listed(after)).toEqual(E2E_FILES);
+  });
+
   it('asks GitHub nothing about a head Lo saved until GitHub says it’s still the head', async () => {
     const github = githubFrom('rest_tree_e2e');
     const { tree, settled } = treeTab({ github: github.github });
     tree.update({ ...e2eInfo(), provisional: true });
+    // Nor while where its changes start is yet to be chosen for what GitHub said.
+    tree.update({ ...e2eInfo(), start: { kind: 'again', base: 'app/base', at: 1 } });
     expect(github.requests).toBe(0);
     tree.update(e2eInfo());
     await settled((state) => state.changes !== null);

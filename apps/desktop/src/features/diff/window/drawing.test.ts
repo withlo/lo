@@ -131,6 +131,7 @@ vi.mock('./main.ts', () => ({
 
 const HEAD = 'a'.repeat(40);
 const START = 'b'.repeat(40);
+const NEXT = 'c'.repeat(40);
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'o', repo: 'r', number: 1 };
 
 function versions(start: Start, path = 'src/a.ts'): FileVersions {
@@ -249,9 +250,17 @@ async function drawnGithub(
   loader.setWhitespace(true);
   loader.take(state('shown', 'github', [...paths]));
   await frames();
-  const ready = loader.snapshot().ready;
-  if (!ready) throw new Error('GitHub’s diff isn’t ready');
-  drawing = draw({
+  drawing = drawReady(loader);
+  // As the diff's component does: each new list goes to the drawing.
+  loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
+  return loader;
+}
+
+/** Draws what `loader` has ready. */
+function drawReady(loader: Loader): Drawing {
+  const { ready } = loader.snapshot();
+  if (!ready) throw new Error('The diff isn’t ready');
+  return draw({
     parent: document.body.appendChild(document.createElement('div')),
     tab: TAB,
     loader,
@@ -266,9 +275,6 @@ async function drawnGithub(
     before,
     marks: { byPath: new Map(), count: undefined },
   });
-  // As the diff's component does: each new list goes to the drawing.
-  loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
-  return loader;
 }
 
 /**
@@ -903,6 +909,18 @@ describe('review threads', () => {
       loader.take({ ...state('shown', 'local', ['src/a.ts']), start: START });
       await frames();
       expect(asked.at(-1)).toMatchObject({ at: HEAD, start: START });
+
+      // Its changes come to start elsewhere: held until the next diff takes its place, it still says
+      // where its own do, and the next says where its do.
+      loader.take({ ...state('shown', 'local', ['src/a.ts']), start: NEXT });
+      threadsChanged(TAB.id);
+      expect(asked.at(-1)).toMatchObject({ start: START });
+      await frames();
+      threadsChanged(TAB.id);
+      expect(asked.at(-1)).toMatchObject({ start: START });
+      drawing?.stop();
+      drawing = drawReady(loader);
+      expect(asked.at(-1)).toMatchObject({ at: HEAD, start: NEXT });
     } finally {
       stop();
       threadsTold.length = 0;

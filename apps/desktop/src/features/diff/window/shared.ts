@@ -83,6 +83,11 @@ export function diffOnScreen(tab: string): boolean {
   return viewsShown(tab).includes(DIFF_VIEW);
 }
 
+/** Whether pull request's tab `tab`'s diff is drawn, on screen or behind another view. */
+export function diffDrawn(tab: string): boolean {
+  return drawnFor(tab) !== undefined;
+}
+
 /**
  * How many files pull request's tab `tab`'s diff on screen shows, once it can be drawn, with whether
  * GitHub listed only some of them, and whether GitHub couldn't compare it from where it should
