@@ -863,12 +863,33 @@ test('a long first word starts on its line’s first row, beside its indent, and
     return window.harness.rowsOf([`    ${word}`, `\t\t${word}`, word, '    short']);
   }, long);
   expect(rows).toEqual([
-    { rows: expect.any(Number), from: 1 },
-    { rows: expect.any(Number), from: 1 },
-    { rows: expect.any(Number), from: 1 },
-    { rows: 1, from: 1 },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: 1, from: 1, inside: true },
   ]);
   for (const each of rows.slice(0, 3)) expect(each.rows).toBeGreaterThan(1);
+});
+
+test('a line indented past the view’s edge wraps inside it, and changes no other line', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.addStyleTag({ content: CODE_STYLE });
+  const { without, within } = await page.evaluate(() => {
+    window.harness.narrow(350);
+    const lines = ['short', '    some(words, that, go, on, past, the, edge, of, a, narrow, view);'];
+    const deep = ' '.repeat(60);
+    const far = [`${deep}// a comment far in`, `${deep}${'word'.repeat(20)}`];
+    return {
+      without: window.harness.rowsOf(lines),
+      within: window.harness.rowsOf([...lines, ...far]),
+    };
+  });
+  expect(within.slice(0, 2)).toEqual(without);
+  expect(within.map(({ inside }) => inside)).toEqual([true, true, true, true]);
+  // Its words are read as words, not a letter a row.
+  for (const { rows } of within) expect(rows).toBeLessThan(10);
 });
 
 test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {

@@ -56,6 +56,13 @@ describe('the hang of a wrapped line', () => {
     expect(longFirst(' '.repeat(40), 4)).toBeUndefined();
   });
 
+  it('marks none that goes whole on the next row: 7 columns, or after a deep indent', () => {
+    expect(longFirst(`${' '.repeat(16)}xxxxxxx`, 4)).toBeUndefined();
+    expect(longFirst(`${' '.repeat(16)}xxxxxxxx`, 4)).toEqual({ from: 16, to: 24 });
+    expect(longFirst(`${' '.repeat(24)}${'x'.repeat(30)}`, 4)).toEqual({ from: 24, to: 54 });
+    expect(longFirst(`${' '.repeat(25)}${'x'.repeat(30)}`, 4)).toBeUndefined();
+  });
+
   it('marks a word up to its first hyphen, after which a line breaks', () => {
     expect(longFirst(`  a-${'x'.repeat(30)}`, 4)).toBeUndefined();
     expect(longFirst(`--${'x'.repeat(30)}-y`, 4)).toEqual({ from: 0, to: 32 });

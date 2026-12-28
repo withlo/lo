@@ -718,10 +718,11 @@ const harness = {
     harness.fileScrollTo(line);
   },
   /**
-   * Draws a file of `lines` whole, one of them short, and says how many rows each takes, and which its
-   * words start on.
+   * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its
+   * words start on, and whether all of it is within the view.
    */
-  rowsOf(lines: string[]): { rows: number; from: number }[] {
+  rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
+    whole?.destroy();
     changed = lines;
     drawFile();
     const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
@@ -736,13 +737,17 @@ const harness = {
       }
       const { top, height } = line.getBoundingClientRect();
       const word = first.getBoundingClientRect();
-      return { height, from: word.top + word.height / 2 - top };
+      const all = document.createRange();
+      all.selectNodeContents(line);
+      const inside = all.getBoundingClientRect().right <= root().getBoundingClientRect().right;
+      return { height, from: word.top + word.height / 2 - top, inside };
     });
     // One of them is short.
     const row = Math.min(...drawn.map(({ height }) => height));
-    return drawn.map(({ height, from }) => ({
+    return drawn.map(({ height, from, inside }) => ({
       rows: Math.round(height / row),
       from: Math.floor(from / row) + 1,
+      inside,
     }));
   },
   /**
