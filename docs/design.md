@@ -746,6 +746,8 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
 - **At the newest revision only.** GitHub marks a file as of the PR's newest push, so Lo marks one
   only while that's on screen. In a PR that has just opened on what Lo saved, it asks GitHub which
   push is the newest before it marks, and takes the mark back, saying why, if there's a newer one.
+- **A mark that doesn't go** is taken back, and the file's header says why until you mark the file
+  again. When GitHub's answer was lost, that goes as soon as GitHub's own marks show the mark went.
 - **Changed since viewed.** When a push changes a viewed file, GitHub resets it to "changed since
   viewed." Lo remembers, on this computer, the revision at which you marked each file viewed, and
   opens the file to what changed since then. For a file marked viewed elsewhere, it shows what
@@ -2012,6 +2014,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   last checked. You can still write comments: they're kept on this computer as drafts, and you post
   them yourself once you're back online. Nothing posts by itself. Reviewing, merging and changing
   the repo's terms are off until then.
+- **A write that gets no answer.** A write wasn't sent only where its connection never opened or Lo
+  held it back. Once it has started on an open connection, GitHub may have done it, whatever broke
+  then, as when the network changes under it. So Lo looks before it says how it went, as it does
+  when GitHub's answer fails or can't be read.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't

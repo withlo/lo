@@ -1,7 +1,8 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { connect, createServer as createNetServer, type Socket } from 'node:net';
+import { connect, createServer as createNetServer, Socket } from 'node:net';
 
 import { classifyNetworkError, type FetchInit } from '@lo/github';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -147,6 +148,21 @@ async function closedPort(): Promise<number> {
   return port;
 }
 
+/**
+ * Breaks the first connection opened from here on, a write's own, with the system's `code`, as the
+ * system does when the network goes away under it.
+ */
+function breaking(): (code: string) => void {
+  let first: Socket | undefined;
+  const hear = (message: unknown) => {
+    const socket: unknown = Reflect.get(Object(message), 'socket');
+    if (socket instanceof Socket) first ??= socket;
+  };
+  subscribe('net.client.socket', hear);
+  closers.push(() => unsubscribe('net.client.socket', hear));
+  return (code) => first?.destroy(Object.assign(new Error(`read ${code}`), { code }));
+}
+
 /** A `fetch` of writes that goes the way `proxy` says, trusting `ca`. */
 function writes(proxy = 'DIRECT', ca: () => readonly string[] = () => [AUTHORITY]) {
   return onceFetch({ proxy: () => Promise.resolve(proxy), ca });
@@ -197,6 +213,62 @@ describe('a write', () => {
 
     expect(arrivals).toHaveLength(1);
     expect(classifyNetworkError(error)).toBe('lost');
+  });
+
+  it.for(['ENETDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ERR_SSL_BAD_RECORD_TYPE'])(
+    'that breaks with %s once it has gone may be done, straight or through a proxy',
+    async (code) => {
+      const fail = async (proxy: (port: number) => string) => {
+        const breaks = breaking();
+        const { origin, arrivals } = await serving(() => {
+          breaks(code);
+          return 'hold';
+        });
+        const error = await thrown(
+          writes(proxy(Number(new URL(origin).port)))(`${origin}/graphql`, comment()),
+        );
+        expect(arrivals).toHaveLength(1);
+        return [classifyNetworkError(error), error instanceof Error ? error.message : error];
+      };
+
+      expect(await fail(() => 'DIRECT')).toEqual(['lost', `read ${code}`]);
+      // A proxy that forwards, whose connection is the one that breaks.
+      expect(await fail((port) => `PROXY 127.0.0.1:${port}`)).toEqual(['lost', `read ${code}`]);
+    },
+  );
+
+  it('that breaks halfway through its answer may be done', async () => {
+    const breaks = breaking();
+    const port = await listening(
+      createHttpServer((_, reply) => {
+        reply.writeHead(201, { 'content-length': '100' });
+        reply.write('{"id":');
+      }),
+    );
+    const cut: FetchInit = { ...comment(), answerBegan: () => breaks('ENETDOWN') };
+
+    const error = await thrown(writes()(`http://localhost:${port}/graphql`, cut));
+
+    expect(classifyNetworkError(error)).toBe('lost');
+  });
+
+  it('whose connection never opens was never sent', async () => {
+    const down = await closedPort();
+
+    const error = await thrown(writes()(`http://localhost:${down}/graphql`, comment()));
+
+    expect(classifyNetworkError(error)).toBe('offline');
+  });
+
+  it('a forwarding proxy turns away was never sent', async () => {
+    const asking = await serving(() => ({ status: 407 }));
+    const { port } = new URL(asking.origin);
+
+    const error = await thrown(
+      writes(`PROXY 127.0.0.1:${port}`)('http://github.test/graphql', comment()),
+    );
+
+    expect(classifyNetworkError(error)).toBe('refused');
   });
 
   it('goes over TLS, trusting only the authorities it was given', async () => {

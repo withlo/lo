@@ -189,6 +189,34 @@ describe('e on a file', () => {
     expect(failure()).toBeUndefined();
   });
 
+  it.for(['src/a.ts', 'src/b.ts'])(
+    'a mark on %s whose answer was lost says so only until GitHub shows it went',
+    async (path) => {
+      const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: path });
+      const reason = 'GitHub didn’t respond.';
+      answers['revisions.markViewed'] = () => ({ kind: 'failed', reason, details: 'x' });
+      toggleViewed(TAB, file(path));
+      await answered();
+      expect(failure()?.reason).toBe(reason);
+      // Read again, GitHub has neither.
+      listed(
+        files([
+          ['src/a.ts', 'unviewed'],
+          ['src/b.ts', 'viewed'],
+        ]),
+      );
+      expect(failure()?.reason).toBe(reason);
+      // It has both by now.
+      listed(
+        files([
+          ['src/a.ts', 'viewed'],
+          ['src/b.ts', 'unviewed'],
+        ]),
+      );
+      expect(failure()).toBeUndefined();
+    },
+  );
+
   it('a failure goes as the repo is switched to another account, and one that comes later shows nowhere', async () => {
     const failure = () => viewedFailureOf(viewedMarksOf(TAB), { text: 'src/a.ts' });
     answers['revisions.markViewed'] = () => ({ kind: 'failed', reason: null, details: 'x' });

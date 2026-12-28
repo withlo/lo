@@ -509,6 +509,40 @@ test('a write is sent at most once, and a read, a GraphQL query too, may go agai
   ]);
 });
 
+test('a mutation answered in part was done, and a query answered in part has its error', async () => {
+  const body = JSON.stringify({
+    data: { addComment: { commentEdge: null }, viewer: null },
+    errors: [
+      {
+        type: 'NOT_FOUND',
+        path: ['addComment', 'commentEdge', 'node'],
+        message: 'Could not resolve to a node',
+      },
+    ],
+  });
+  const github = client(() => Promise.resolve(new Response(body, { status: 200 })));
+  const thrown = async (asked: Promise<unknown>) => {
+    const error: unknown = await asked.catch((failed: unknown) => failed);
+    return error instanceof GithubError ? [error.detail.kind, error.mayHavePosted()] : error;
+  };
+
+  expect(
+    await thrown(github.graphql(AddCommentDocument, { subjectId: 'PR_1', body: 'Hm' })),
+  ).toEqual(['decode', true]);
+  expect(await thrown(github.graphql(ViewerDocument, {}))).toEqual(['notFound', false]);
+});
+
+test('a write whose answer can’t be read may have been done', async () => {
+  const github = client(() => Promise.resolve(new Response('{}', { status: 201 })));
+  const made = github.write('POST', '/repos/o/r/pulls/1/comments', '{}', () => {
+    throw new TypeError('no ID in it');
+  });
+
+  const error = await made.catch((failed: unknown) => failed);
+
+  expect(error instanceof GithubError && error.mayHavePosted()).toBe(true);
+});
+
 test('a request given up fails with the reason, and one given up first is never sent', async () => {
   const sent: string[] = [];
   const hanging: typeof globalThis.fetch = (input, init) => {
