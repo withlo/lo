@@ -73,6 +73,7 @@ import { LeftPanel, RightPanel, ViewsRow, type Sheet } from './Row.tsx';
 import { BesideToggle, LeftToggle, RightToggle } from './Toggles.tsx';
 import { useTakesStart } from './start.ts';
 import { tabsStore } from './store.ts';
+import { headingOf } from './strip.ts';
 import { ViewSwitch } from './ViewSwitch.tsx';
 
 /**
@@ -191,7 +192,8 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   }
   if (rightIds.length !== rights.length)
     rightIds.splice(0, Infinity, ...rights.map((each) => each.id));
-  const heading = view?.header;
+  const said = view?.header;
+  const { title, state } = headingOf(tab, said);
   const acting = view?.acting;
   // As the window's layout has them, less what the row has no room for.
   const showLeft = usePanelDrawn('left', there);
@@ -321,12 +323,12 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
       <div className="contents" {...menu}>
         <PRHeader
           number={tab.number}
-          title={heading?.title ?? tab.title}
+          title={title}
           missing={failed ? { repo: `${tab.owner}/${tab.repo}` } : undefined}
-          state={heading?.state ?? tab.state}
-          author={heading?.author}
-          head={heading?.head}
-          base={heading?.base}
+          state={state}
+          author={said?.author}
+          head={said?.head}
+          base={said?.base}
           account={
             <Account
               id={tab.id}

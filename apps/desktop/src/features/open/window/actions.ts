@@ -10,7 +10,7 @@ import { client } from '../../../window/ipc.ts';
 import { isGithubPage, contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
-import { rowKey, rowLink } from './pulls.ts';
+import { headingOf, rowKey, rowLink } from './pulls.ts';
 import { chosenRow, filterRecent, recentStore, stepRow } from './rows.ts';
 import { isNotPull, notPullLine, refusalReason } from './words.ts';
 
@@ -141,7 +141,9 @@ export async function openRow(target: RowTarget | NoTarget): Promise<void> {
   const title = `Couldn’t open #${opening.number}`;
   try {
     const chose = opening.login === null ? {} : { chose: { login: opening.login } };
-    said(title, await main().open({ text: rowLink(opening), ...chose }));
+    const heading = headingOf(opening);
+    const shows = heading === undefined ? {} : { heading };
+    said(title, await main().open({ text: rowLink(opening), ...chose, ...shows }));
   } catch (error) {
     console.error("Lo couldn't open the pull request:", error);
     notify(title, '', { details: details(error), tone: 'danger' });
