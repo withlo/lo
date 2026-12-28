@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ComparisonView, RevisionRow } from '../../revisions/contract.ts';
+import type { RevisionRow } from '../../revisions/contract.ts';
 import type { Item, Sidebar, Timeline } from '../contract.ts';
 import { reviewersOf, rowNamed, rowsOf, sentence, type Row, type RowsContext } from './rows.ts';
 
@@ -49,27 +49,7 @@ function revision(letter: string, number: number, change: Partial<RevisionRow> =
   };
 }
 
-function revisions(...rows: RevisionRow[]): ComparisonView {
-  return {
-    id: 'tab-1',
-    status: 'ready',
-    revisions: rows,
-    base: { branch: 'main', commit: null },
-    markers: { review: null, lastSeen: null },
-    shown: null,
-    comparison: null,
-    pending: null,
-    offered: null,
-    waitingFor: null,
-    settled: true,
-    replay: null,
-    conflicted: 0,
-    uncertain: false,
-    problem: null,
-  };
-}
-
-const none: RowsContext = { sidebar: undefined, revisions: undefined, author: undefined };
+const none: RowsContext = { sidebar: undefined, revisions: [], author: undefined };
 
 /** The rows of `items` past the description. */
 function rowsAfter(items: Item[], context: Partial<RowsContext> = {}): Row[] {
@@ -205,7 +185,7 @@ function keysOf(items: Item[]): string[] {
  */
 function reviewedOn(committedAt: string, change: Partial<RevisionRow> = {}): number | undefined {
   const rows = rowsAfter([commit('a'), review('b'), commit('b', { committedAt })], {
-    revisions: revisions(revision('a', 1), revision('b', 2, change)),
+    revisions: [revision('a', 1), revision('b', 2, change)],
   });
   return rows.find((row) => row.kind === 'review')?.revision;
 }
@@ -252,7 +232,7 @@ describe('rowsOf', () => {
         commit('c'),
         commit('d', { checks: 'SUCCESS', authorLogin: undefined, authorName: 'Mona' }),
       ],
-      { revisions: revisions(revision('b', 1, { pusher: 'ravi-k' }), revision('d', 2)) },
+      { revisions: [revision('b', 1, { pusher: 'ravi-k' }), revision('d', 2)] },
     );
     expect(rows).toEqual([
       {
@@ -324,16 +304,13 @@ describe('rowsOf', () => {
     ]);
   });
 
-  it('splits pushes only by revisions that are settled', () => {
+  it('splits pushes by the revisions they made, and by none before those are known', () => {
     const items = [commit('a'), commit('b'), commit('c')];
-    const unsettled = { ...revisions(revision('a', 1), revision('c', 2)), settled: false };
-    expect(rowsAfter(items, { revisions: unsettled })).toEqual(rowsAfter(items));
-    expect(rowsAfter(items, { revisions: unsettled })).toEqual([
+    expect(rowsAfter(items)).toEqual([
       expect.objectContaining({ kind: 'push', key: 'c0', revision: undefined }),
     ]);
-    expect(
-      rowsAfter(items, { revisions: { ...unsettled, settled: true } }).map((row) => row.key),
-    ).toEqual(['c0', 'c1']);
+    const revisions = [revision('a', 1), revision('c', 2)];
+    expect(rowsAfter(items, { revisions }).map((row) => row.key)).toEqual(['c0', 'c1']);
   });
 
   it('ends a push at the next row, and leaves out what has none', () => {
@@ -441,7 +418,7 @@ describe('rowsOf', () => {
           },
         },
       ],
-      { revisions: revisions(revision('a', 1)) },
+      { revisions: [revision('a', 1)] },
     );
     expect(rows).toEqual([
       expect.objectContaining({
@@ -470,11 +447,7 @@ describe('rowsOf', () => {
   });
 
   it('offers to compare a force-push’s revisions only when both are there, in order', () => {
-    const view = revisions(
-      revision('a', 1),
-      revision('b', 2),
-      revision('c', 3, { available: false }),
-    );
+    const view = [revision('a', 1), revision('b', 2), revision('c', 3, { available: false })];
     const forced = (item: Item) => {
       const [row] = rowsAfter([item], { revisions: view });
       return row?.kind === 'forcePush' && [row.revision, row.compare];
@@ -546,7 +519,7 @@ describe('what one person does at once', () => {
   });
 
   it('is one row of their force-pushes with nothing between, comparing the first with the last', () => {
-    const view = revisions(revision('a', 1), revision('b', 2), revision('c', 3));
+    const view = [revision('a', 1), revision('b', 2), revision('c', 3)];
     const rows = rowsAfter([force('a', 'b'), force('b', 'c')], { revisions: view });
     const [r1, r2, r3] = ['a', 'b', 'c'].map((letter, at) => ({
       number: at + 1,
