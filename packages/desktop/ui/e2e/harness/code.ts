@@ -564,13 +564,67 @@ const harness = {
   setHeight(height: number): void {
     root().style.height = `${height}px`;
   },
+  /** Closes files `ids`, as marking them viewed does. */
+  closeFiles(...ids: string[]): void {
+    for (const id of ids) view().setCollapsed(id, true);
+  },
+  /** Scrolls the view by `by`, and takes it down before its box says so. */
+  destroyScrolling(by: number): void {
+    document.querySelector('.lo-diffview')!.scrollTop += by;
+    view().destroy();
+    shown = undefined;
+  },
   /** Puts new line `line` at the top of the screen, or `below` pixels below it. */
   scrollTo(line: number, below = 0): void {
     view().scrollTo({ at: { kind: 'line', at: { file: 'a', side: 'new', line } }, offset: -below });
   },
-  /** `count` changes on from the cursor, as `]c` or the menu bar's Next Change. */
-  jump(count: number): void {
-    view().jump('change', count);
+  /** `count` changes on from the cursor, as `]c` or the menu bar's Next Change, or files. */
+  jump(count: number, to: 'change' | 'file' = 'change'): void {
+    view().jump(to, count);
+  },
+  /**
+   * Draws a file of 200 lines in `layout`, line 60 and lines 140 to 142 changed, with the unchanged
+   * lines around them in folds, and a file of three lines after it.
+   */
+  openFolds(layout: DiffLayout): void {
+    const a = Array.from({ length: 200 }, (_, index) => `a ${index + 1}`);
+    const changedA = a.map((text, index) =>
+      index === 59 || (index >= 139 && index < 142) ? `${text}, changed` : text,
+    );
+    const files = [
+      { id: 'a', path: 'src/a.ts', change: 'modified' as const, lines: { old: a, new: changedA } },
+      { id: 'b', path: 'src/b.ts', change: 'added' as const, lines: { old: [], new: ['b 1'] } },
+    ];
+    shown = createDiffView(
+      root(),
+      {
+        files: files.map((each) => ({ ...each, header: { additions: 1, deletions: 1 } })),
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      {
+        cursor: ignore,
+        mode: ignore,
+        file: ignore,
+        jumped: ignore,
+        load: ignore,
+        menu: ignore,
+      },
+    );
+    shown.setDiff('a', diffText(textOf(a), textOf(changedA)));
+    shown.setDiff('b', diffText(undefined, 'b 1\n'));
+  },
+  /** Shows or hides unchanged lines at the cursor, as `zo`, `zO` and `zc` do. */
+  fold(how: 'open' | 'all' | 'close'): void {
+    const at = view().keyState().target;
+    view().fold(at, how);
+  },
+  /** The new side's line the cursor is on. */
+  cursorLine(): number | undefined {
+    const { target } = view().keyState();
+    if (target.kind !== 'line') return undefined;
+    return 'line' in target.at ? target.at.line : target.at.to;
   },
   /** The unchanged lines whose text is all on screen, and how far down it each starts. */
   onScreen(): { line: number; top: number }[] {

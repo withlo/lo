@@ -85,6 +85,12 @@ export interface Threader {
    * them: nothing while that isn't known yet (the code view's `commentLines`).
    */
   commentLines?(tab: string, file: string): CommentLines | undefined;
+  /** Whether `]t` stops at thread `thread` of tab `tab`'s diff: at every one unless it says. */
+  stopsAt?(tab: string, thread: string): boolean;
+  /** `]t` took tab `tab`'s cursor to thread `thread`, or it left the one it was on. */
+  landed?(tab: string, thread: string | undefined): void;
+  /** `]t`, going `forward`, or `[t` found no more threads to stop at. */
+  spent?(forward: boolean): void;
 }
 
 /**

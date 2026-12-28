@@ -7,7 +7,8 @@
 // line where it is, the sides level, unless it would end below the foot of the screen: then the
 // least scroll shows it whole. A word is found where it's drawn, and under the pointer. Beside
 // lines, threads, their popover and a comment box in it lay out no row other than the same diff
-// does without them.
+// does without them. A jump lands where what it goes to can be read, a fold opens with the code at
+// that end where it was, and `j` and `k` cross one as the one row it is.
 
 import { readFileSync } from 'node:fs';
 
@@ -25,6 +26,8 @@ const STYLE = [
   // height of the file's header pinned over the top, the narrowest a side is drawn, and how wide an
   // edge's grip is.
   `:root { --lo-sp-8: 8px; --lo-file-header-h: ${PINNED}px; --lo-side-min-w: 240px; --lo-splitter-w: 8px; }`,
+  // Boxes are as tall as the window's styles have them, the room a jump makes under the last file in it.
+  '* { box-sizing: border-box; }',
   'body { margin: 0; } #root { width: 1000px; height: 600px; } .card { background: #ddd; }',
 ].join('\n');
 
@@ -496,8 +499,9 @@ for (const layout of ['split', 'inline'] as const) {
         held,
       );
       await frames(page);
-      // The last line on screen with an unchanged line after it, which `j` goes to.
-      const lines = await onScreen(page);
+      // The last line with an unchanged line after it, which `j` goes to, and room enough under it
+      // for a jump there to move nothing.
+      const lines = (await onScreen(page)).slice(0, -3);
       const cursor = lines.findLast(({ line }) => lines.some((next) => next.line === line + 1))!;
       await page.evaluate((line) => window.harness.cursor(line), cursor.line);
       await frames(page);
@@ -1326,6 +1330,147 @@ for (const [from, to] of [
   });
 }
 
+/** The page with a file whose changes have folds around them, as `harness.openFolds` draws it. */
+async function openFolds(layout: DiffLayout, height?: number): Promise<Page> {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(
+    ({ shown, tall }) => {
+      if (tall !== undefined) window.harness.setHeight(tall);
+      window.harness.openFolds(shown);
+    },
+    { shown: layout, tall: height },
+  );
+  await frames(page);
+  return page;
+}
+
+for (const layout of ['split', 'inline'] as const) {
+  const drawn = layout === 'split' ? 'side by side' : 'inline';
+
+  test(`${drawn}, a jump leaves a change on screen where it is, and puts one that isn’t a quarter of the way down, on the way back too`, async () => {
+    const page = await open(layout);
+    const jump = async (count: number) => {
+      await page.evaluate((by) => window.harness.jump(by), count);
+      await frames(page);
+    };
+    await page.evaluate(() => window.harness.cursor(23));
+    const before = await onScreen(page);
+    // Line 25's change, a few rows down the screen.
+    await jump(1);
+    expect(await page.evaluate(() => window.harness.cursorLine())).toBe(25);
+    await still(page, before);
+    const height = await screenHeight(page);
+    for (const [by, line] of [
+      [30, 145],
+      [-20, 65],
+    ] as const) {
+      await jump(by);
+      expect(await page.evaluate(() => window.harness.cursorLine())).toBe(line);
+      // Inline, the change starts with its removed line, a row above the added one.
+      const removed = layout === 'inline' ? 20 : 0;
+      const top = await page.evaluate(
+        (text) => window.harness.textTop(text),
+        `line ${line}, changed`,
+      );
+      expect(Math.abs(top! - removed - height / 4)).toBeLessThan(4);
+      expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+    }
+  });
+
+  test(`${drawn}, a fold’s lines come 20 at a time from the end the cursor is nearer, the code at that end staying where it is, and go again from the change`, async () => {
+    const page = await openFolds(layout, 300);
+    const top = (text: string) => page.evaluate((starts) => window.harness.textTop(starts), text);
+    const fold = async (how: 'open' | 'all' | 'close') => {
+      await page.evaluate((as) => window.harness.fold(as), how);
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+    };
+    // On the change, both folds beside it open, and it stays.
+    await page.evaluate(() => window.harness.cursor(60));
+    await frames(page);
+    const change = await top('a 60, changed');
+    await fold('open');
+    near([await top('a 60, changed')], [change]);
+    expect(await top('a 56')).toBeDefined();
+    await fold('close');
+    near([await top('a 60, changed')], [change]);
+    expect(await top('a 56')).toBeUndefined();
+
+    // On the fold under it, from above: its first lines come under line 63, which stays.
+    for (const key of ['j', 'j', 'j', 'j']) await page.keyboard.press(key);
+    await frames(page);
+    const above = await top('a 63');
+    await fold('open');
+    near([await top('a 63')], [above]);
+    expect(await top('a 64')).toBeDefined();
+    await fold('close');
+    near([await top('a 63')], [above]);
+    expect(await top('a 64')).toBeUndefined();
+  });
+
+  for (const vim of [false, true]) {
+    test(`${drawn}, with Vim keys ${vim ? 'on' : 'off'}, \`j\` and \`k\` cross a fold as the one row it is`, async () => {
+      const page = await openFolds(layout);
+      await page.evaluate((on) => {
+        window.harness.vim(on);
+        window.harness.cursor(63);
+      }, vim);
+      const line = () => page.evaluate(() => window.harness.cursorLine());
+      const passed: (number | undefined)[] = [await line()];
+      for (const key of ['j', 'j', 'k', 'k']) {
+        await page.keyboard.press(key);
+        passed.push(await line());
+      }
+      // The fold holds lines 64 to 136: the cursor is at whichever of its ends it came by.
+      expect(passed).toEqual([63, 64, 137, 136, 63]);
+    });
+  }
+}
+
+test('with Vim keys on, `H` and `L` go to the first and last lines on screen, which stays where it is', async () => {
+  const page = await open('split', { below: 10 });
+  await page.evaluate(() => {
+    window.harness.vim(true);
+    window.harness.cursor(30);
+  });
+  await frames(page);
+  const before = await onScreen(page);
+  for (const key of ['Shift+H', 'Shift+L', 'Shift+H']) {
+    await page.keyboard.press(key);
+    await frames(page);
+    await still(page, before);
+  }
+});
+
+test('in a whole file, a jump leaves a line on screen where it is, and puts one that isn’t a quarter of the way down', async () => {
+  const page = await openWhole();
+  const jump = async (line: number) => {
+    await page.evaluate((to) => window.harness.fileCursor(to), line);
+    await frames(page);
+  };
+  const before = await onScreen(page);
+  await jump(30);
+  await still(page, before);
+  const height = await screenHeight(page);
+  for (const line of [200, 60]) {
+    await jump(line);
+    expect(Math.abs((await lineTop(page, line))! - height / 4)).toBeLessThan(4);
+  }
+});
+
+test('a jump to a file puts its header at the top, the last one’s too, though little is under it', async () => {
+  const page = await openFolds('split');
+  await page.evaluate(() => window.harness.cursor(60));
+  await page.evaluate(() => window.harness.jump(1, 'file'));
+  await frames(page);
+  const top = await page.evaluate(() =>
+    window.harness.top('.cm-content[aria-label="After"] [data-path="src/b.ts"]'),
+  );
+  expect(Math.abs(top!)).toBeLessThan(1);
+});
+
 test('a jump’s line stays where the jump put it as the diff crosses 480 px', async () => {
   const page = await open('split', { below: 10 });
   for (const width of [400, 720]) {
@@ -1338,17 +1483,18 @@ test('a jump’s line stays where the jump put it as the diff crosses 480 px', a
   }
 });
 
-test('a jump to a change after a scroll put a line at the top leaves the jump’s screen as the diff crosses 480 px, not the line the scroll put there', async () => {
+test('a jump to a change after a scroll put a line at the top leaves the change where it is as the diff crosses 480 px, not the line the scroll put there', async () => {
   // Line 20 is put at the top, as the file tree puts a file's top there; then a jump from the menu
   // bar goes 30 changes on, off the screen.
   const page = await open('split');
   await page.evaluate(() => window.harness.jump(30));
   await frames(page);
-  const [first] = await onScreen(page);
-  expect(first!.line).toBeGreaterThan(60);
+  const change = () => page.evaluate(() => window.harness.cursorTop());
+  const before = await change();
+  expect(await page.evaluate(() => window.harness.cursorLine())).toBeGreaterThan(60);
   await page.evaluate(() => window.harness.narrow(400));
   await frames(page);
-  near([await lineTop(page, first!.line)], [first!.top]);
+  near([await change()], [before]);
 });
 
 test('a diff asked for side by side while too narrow stays inline until it’s 480 px, and one asked for inline stays inline', async () => {
@@ -2295,4 +2441,17 @@ test('let go over the end of a box’s bracket it dragged, that end shows no tip
   await page.mouse.move(last.x + 80, last.y);
   await page.mouse.move(last.x, last.y);
   await expect(tip).toHaveText('Last lineCtrl+Alt+↓Ctrl+Alt+↑');
+});
+
+test('taken down as it scrolls, as a comparison is as the next takes its place, the scroll said after finds nothing to fail on', async () => {
+  // Every file closed, so nothing drawn is a line of text.
+  const page = await openFolds('split', 60);
+  await page.evaluate(() => window.harness.closeFiles('a', 'b'));
+  await page.evaluate(() => window.harness.headerAt('src/a.ts', -20));
+  await frames(page);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.evaluate(() => window.harness.destroyScrolling(10));
+  await page.evaluate(() => window.waits.frames('the scroll to be said', 3));
+  expect(errors).toEqual([]);
 });

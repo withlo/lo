@@ -435,12 +435,13 @@ export type RenderNotes = (
 export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 
 /**
- * What `fold` does at a place: `open` or `close` the unchanged lines there (`zo`, `zc`), open
- * every run of them in the `file` (`zR`), with those its lines and diff bring later, until the
- * reader closes one, or `toggle` the file (`za`): load it if it's kept out, or close it into one
- * block, or open it again.
+ * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
+ * around it: `open` 20 more (`zo`), `all` of them (`zO`), or `close` them (`zc`). To the `file`,
+ * open every run of them (`zR`), with those its lines and diff bring later, until the reader closes
+ * one; or `toggle` it (`za`): load it if it's kept out, or close it into one block, or open it
+ * again.
  */
-export type Fold = 'open' | 'close' | 'file' | 'toggle';
+export type Fold = 'open' | 'all' | 'close' | 'file' | 'toggle';
 
 /** How a comment box's text is sent: added to the pending review, or posted now. */
 export type Send = 'review' | 'now';
@@ -940,9 +941,11 @@ export interface DiffView extends KeySource {
   showInOverview(at: Place, note?: string): boolean;
   /**
    * Moves the cursor to what `at` names, and brings it on screen: a line, the last line `v`
-   * selected, a header, a file's header on the side the cursor is on, or a thread's line. Says
-   * whether it could: a file or a thread the view doesn't have, or a target of another kind, it
-   * can't. Not a jump, and focus stays where it is: `focus()` takes it there.
+   * selected, a header, a file's header on the side the cursor is on, or a thread's line. What's on
+   * screen already, with a few lines under it, stays where it is; the rest comes to where it can be
+   * read, a quarter of the way down, or for a header, to the top. Says whether it could: a file or
+   * a thread the view doesn't have, or a target of another kind, it can't. Not a jump, and focus
+   * stays where it is: `focus()` takes it there.
    */
   reveal(at: Target): boolean;
   /**
@@ -990,13 +993,20 @@ export interface DiffView extends KeySource {
   holdTop(viewport: Viewport): boolean;
   /**
    * `]c` and kin: `count` changes, files, threads or overview notes on, or back where it's
-   * negative. A note `] o` lands on opens, as a thread `] t` lands on does.
+   * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
+   * `] o` lands on opens, as a thread `] t` lands on does.
    */
   jump(to: JumpTo, count: number): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */
   otherSide(): void;
-  /** `open` and `close` act on a line; `file` and `toggle` on a line's file, a header's or a file. */
+  /**
+   * `open`, `all` and `close` act on a line, which stays where it is on screen: on collapsed lines,
+   * the line past the end they open from does. `file` and `toggle` act on a line's file, a header's
+   * or a file.
+   */
   fold(at: Target, how: Fold): void;
+  /** Whether there are lines for `fold` to open or close at `at`. */
+  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
   /**
    * What `toggle` does to file `id` now: `collapse` a file drawn, `expand` one closed, `show` one
    * too large to draw unasked, whose lines aren't read or couldn't be, or nothing, as to a binary
@@ -1092,8 +1102,17 @@ export interface DiffEvents {
   cursor(at: Spot): void;
   /** Vim's mode changed in the view's code: for the status bar. */
   mode(mode: Mode): void;
-  /** The file at the top of the screen changed: the tree follows. */
+  /**
+   * The file the keys act on changed: the one the cursor is in while it's on screen, else the one at
+   * the top of it. The tree follows.
+   */
   file(id: string): void;
+  /** Whether `]t` stops at thread `id`: at every one, unless the caller says. */
+  stopsAt?(id: string): boolean;
+  /** The cursor is on thread `id`, which `]t` or `[t` took it to, or, with none, left the one it was on. */
+  landed?(id: string | undefined): void;
+  /** `]c` and kin found no more `of` what they go to, `forward` or back, so the cursor stayed. */
+  spent?(of: JumpTo, forward: boolean): void;
   /**
    * A jump, from one spot to another: a motion that jumps (`G`, `/`, `]f`), `jump` or
    * `otherSide`. The caller records `from` in the tab's history, which `⌃o` walks back with
@@ -1561,6 +1580,7 @@ export const viewControls = {
   comment: 'comments.comment',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
+  openAll: 'diff.openAll',
   thread: 'diff.toggleThread',
   popover: 'comments.openThread',
   draft: 'comments.openDraft',

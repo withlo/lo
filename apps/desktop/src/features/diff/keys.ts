@@ -182,11 +182,24 @@ export default defineCommands('diff', {
     bar: { menu: 'View', section: 'shows', order: 10 },
     toggle: 'switch',
   },
+  /**
+   * Shows 20 more of the unchanged lines at the line, from the end of them it's nearer, or of those
+   * above and below the change it's in.
+   */
   openRun: {
-    label: 'Show unchanged lines',
+    label: 'Show more unchanged lines',
     group: 'View',
     control: 'a fold of unchanged lines',
     keys: ['z o'],
+    targets: ['line'],
+    when: normal,
+  },
+  /** Shows all of them, up to the next change. */
+  openAll: {
+    label: 'Show all unchanged lines here',
+    group: 'View',
+    control: '“All” in a fold of unchanged lines',
+    keys: ['z O'],
     targets: ['line'],
     when: normal,
   },
@@ -198,7 +211,7 @@ export default defineCommands('diff', {
     when: normal,
   },
   openFile: {
-    label: 'Show all unchanged lines',
+    label: 'Show all unchanged lines in file',
     group: 'View',
     keys: ['z R'],
     targets: ['line', 'header'],

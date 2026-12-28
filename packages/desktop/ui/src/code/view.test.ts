@@ -356,7 +356,8 @@ function blank(lines: string[]): string[] {
  */
 function runs(): string[] {
   return [...parent!.querySelectorAll('.cm-content[aria-label="Before"] .lo-collapsed')].map(
-    (each) => `${each.textContent}${each.classList.contains('is-missing') ? ', dimmed' : ''}`,
+    (each) =>
+      `${each.firstChild?.textContent ?? ''}${each.classList.contains('is-missing') ? ', dimmed' : ''}`,
   );
 }
 
@@ -509,6 +510,38 @@ describe('jumps', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'line', thread: 't1' });
   });
 
+  test('`]t` goes past the threads the caller has it pass, and says where it is, or that there are no more', () => {
+    const passed = new Set(['old']);
+    const landed = vi.fn<(thread: string | undefined) => void>();
+    const spent = vi.fn<(of: string, forward: boolean) => void>();
+    const shown = open({ ...events(), stopsAt: (id) => !passed.has(id), landed, spent });
+    shown.setThreads(
+      [
+        ranged('old', at('a', 'new', 4), undefined),
+        ranged('one', at('a', 'new', 8), undefined),
+        ranged('two', at('b', 'new', 4), undefined),
+      ],
+      plain().render,
+    );
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 8));
+    expect(landed).toHaveBeenLastCalledWith('one');
+    // One that becomes so while the cursor is on it is where the next is counted from.
+    passed.add('one');
+    shown.jump('thread', 1);
+    expect(landed).toHaveBeenLastCalledWith('two');
+    expect(spent).not.toHaveBeenCalled();
+    shown.jump('thread', 1);
+    expect(spent).toHaveBeenLastCalledWith('thread', true);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    shown.jump('file', 1);
+    expect(landed).toHaveBeenLastCalledWith(undefined);
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('change', -1);
+    expect(spent).toHaveBeenLastCalledWith('change', false);
+  });
+
   test("Vim runs Lo's motions with counts, under the keys it's given", () => {
     const shown = open();
     shown.reveal(onLine('a', 'new', 1));
@@ -575,6 +608,96 @@ describe('folds', () => {
     expect(notes()).toEqual(['Expand file']);
     shown.fold(onLine('a', 'new', 3), 'toggle');
     expect(notes()).toEqual([]);
+  });
+
+  describe('of more lines than show at a time', () => {
+    /** 200 lines, 60 and 140 changed: 56 before the first change, 73 between, 57 after. */
+    const long = numbered(200, 'l');
+    const lines = {
+      old: long,
+      new: long.map((each, index) => (index === 59 || index === 139 ? `${each}!` : each)),
+    };
+    const file = { id: 'l', path: 'src/l.ts', change: 'modified', lines } as const;
+    const show = (on = events()) =>
+      open(on, { files: [{ ...file, header: { additions: 2, deletions: 2 } }] });
+    const before = ['56 unchanged lines', '73 unchanged lines', '57 unchanged lines'];
+    const line = (number: number) => onLine('l', 'new', number);
+
+    test('one opens 20 at a time from the end the cursor is nearer, or whole', () => {
+      const shown = show();
+      expect(runs()).toEqual(before);
+      // Lines 64 to 136, from the top, then the foot.
+      shown.fold(line(64), 'open');
+      expect(runs()).toEqual([before[0], '53 unchanged lines', before[2]]);
+      expect(shown.probe.cursor()?.at).toMatchObject(line(64));
+      shown.fold(line(136), 'open');
+      expect(runs()).toEqual([before[0], '33 unchanged lines', before[2]]);
+      expect(shown.probe.cursor()?.at).toMatchObject(line(136));
+      // Among those it opened, it goes on from there, and closes them all.
+      shown.fold(line(70), 'open');
+      expect(runs()).toEqual([before[0], '13 unchanged lines', before[2]]);
+      shown.fold(line(70), 'open');
+      expect(runs()).toEqual([before[0], before[2]]);
+      expect(shown.canFold(line(70), 'open')).toBe(false);
+      shown.fold(line(70), 'close');
+      expect(runs()).toEqual(before);
+      shown.fold(line(100), 'all');
+      expect(runs()).toEqual([before[0], before[2]]);
+    });
+
+    test('a file’s first lines open up from its first change, and its last down from its last', () => {
+      const shown = show();
+      shown.fold(line(1), 'open');
+      shown.fold(line(200), 'open');
+      expect(runs()).toEqual(['36 unchanged lines', before[1], '37 unchanged lines']);
+      shown.reveal(line(37));
+      expect(shown.canFold(line(37), 'close')).toBe(true);
+    });
+
+    test('from a change, both sides of it open and close', () => {
+      const shown = show();
+      expect(shown.canFold(line(60), 'close')).toBe(false);
+      shown.fold(line(60), 'open');
+      expect(runs()).toEqual(['36 unchanged lines', '53 unchanged lines', before[2]]);
+      shown.fold(line(60), 'all');
+      expect(runs()).toEqual([before[2]]);
+      expect(shown.canFold(line(60), 'open')).toBe(true);
+      shown.fold(line(60), 'close');
+      expect(runs()).toEqual(before);
+    });
+
+    test('its row names what each word shows, and a click takes the one lit or pressed', () => {
+      const asked: Ran[] = [];
+      const fold = { group: 'View', targets: ['line'], when: { scope: 'diff' } } as const;
+      const folds = defineCommands('diff', {
+        openRun: { ...fold, label: 'Show more unchanged lines', keys: ['z o'] },
+        openAll: { ...fold, label: 'Show all unchanged lines here', keys: ['z O'] },
+      });
+      const release = holdRegistry(
+        new Registry({ system: 'mac', commands: testCommands(asked, [folds]) }),
+      );
+      show();
+      const [first, between] = [
+        ...parent!.querySelectorAll<HTMLElement>('.cm-content[aria-label="Before"] .lo-collapsed'),
+      ];
+      const words = (row: HTMLElement) =>
+        [...row.querySelectorAll('button')].map((each) => each.textContent);
+      expect(words(first!)).toEqual(['Last 20', 'All']);
+      expect(words(between!)).toEqual(['First 20', 'Last 20', 'All']);
+      const [, last, all] = [...between!.querySelectorAll('button')];
+      last!.click();
+      between!.click();
+      all!.click();
+      between!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+      const old = (number: number) => onLine('l', 'old', number);
+      expect(asked).toEqual([
+        [viewControls.open, expect.objectContaining(old(136))],
+        [viewControls.open, expect.objectContaining(old(64))],
+        [viewControls.openAll, expect.objectContaining(old(64))],
+        [viewControls.openAll, expect.objectContaining(old(64))],
+      ]);
+      release();
+    });
   });
 
   test('a file kept out is asked for, and comes in with its lines', () => {

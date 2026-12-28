@@ -50,6 +50,8 @@ import { DIFF_VIEW } from './whole.ts';
 
 export type { ShowWhen } from './places.ts';
 
+export { noMore } from './spent.ts';
+
 export type { CodeFile, CodeViewKind, CodeViews } from './code.ts';
 
 export type { CodeElsewhere } from './elsewhere.ts';

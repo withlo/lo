@@ -6,7 +6,7 @@
 // last thread asked for is the one shown: a comparison an earlier one asked for that hasn't come
 // yet is called off. A file's own thread shows its file's header.
 
-import { DEFAULT_PANEL_FILTER, place, type PanelFilter } from '@lo/review';
+import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
 import { useStore } from 'zustand';
@@ -16,7 +16,12 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import { diffStateOf, showThread as showInDiff, type ShowWhen } from '../../diff/window/shared.ts';
+import {
+  diffStateOf,
+  noMore,
+  showThread as showInDiff,
+  type ShowWhen,
+} from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -33,6 +38,7 @@ import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { screenOf, threadOf } from './placing.ts';
+import { tell } from './Said.tsx';
 import { held, listed } from './threads.ts';
 
 /** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
@@ -232,6 +238,52 @@ export function panelTarget(view: string): Target {
   const keys = rowKeys(groupsIn(view, filterStore.getState().filter));
   const on = focusedIn(keys, focusedRows.get(view));
   return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };
+}
+
+/** A thread each filter lists, as the status bar counts it, and as a note says there are no more. */
+const COUNTED: Readonly<Record<PanelFilter, { one: string; more: string }>> = {
+  unresolved: { one: 'Unresolved thread', more: 'unresolved threads' },
+  all: { one: 'Thread', more: 'threads' },
+  yours: { one: 'Your thread', more: 'threads of yours' },
+};
+
+/** The thread `]t` took each view's cursor to, while the cursor is there. */
+export const stoppedRows = tabState<string | undefined>(() => undefined);
+
+/**
+ * Which thread `id` is of those view `view`'s panel lists as `filter` says, for the status bar:
+ * "Unresolved thread 4 of 31". Nothing for one it doesn't list, as one resolved since.
+ */
+export function stopSays(view: string, id: string, filter: PanelFilter): string | undefined {
+  const keys = rowKeys(groupsIn(view, filter));
+  const at = keys.indexOf(id);
+  return at < 0 ? undefined : `${COUNTED[filter].one} ${at + 1} of ${keys.length}`;
+}
+
+/** Whether `]t` stops at thread `id` of view `view`: as the panel's filter lists it, on screen or not. */
+export function stopsAt(view: string, id: string): boolean {
+  const row = held.get(view).threads?.threads.find((each) => each.id === id);
+  // One main hasn't sent yet, as a comment just sent, is there to be stopped at.
+  return !row || panelShows(filterStore.getState().filter, threadOf(row), viewerOf(view) ?? '');
+}
+
+/**
+ * `]t` took view `view`'s cursor to thread `id`: it's the panel's thread on screen, and the one the
+ * keyboard is on there, and the status bar and a screen reader hear which it is. Or, with none, the
+ * cursor left the one it was on.
+ */
+export function stoppedOn(view: string, id: string | undefined): void {
+  stoppedRows.set(view, id);
+  if (id === undefined) return;
+  focusedRows.set(view, id);
+  shownRows.set(view, id);
+  const said = stopSays(view, id, filterStore.getState().filter);
+  if (said !== undefined) tell(said);
+}
+
+/** `]t`, going `forward`, or `[t` has no more threads to stop at. */
+export function threadsSpent(forward: boolean): void {
+  refuse(noMore(COUNTED[filterStore.getState().filter].more, forward));
 }
 
 /** Whether `target` is a thread of the view on screen, or why a command can't act on it. */

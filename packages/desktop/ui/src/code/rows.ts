@@ -197,6 +197,23 @@ export function shownRuns(
   });
 }
 
+/** How many of a run's collapsed lines show at a time. */
+export const FOLD_STEP = 20;
+
+/**
+ * The ends `run` of `diff`'s collapsed lines opens from, some at a time: its `first` lines, which
+ * follow what's above it, and its `last`, which lead to what's below. A file's first lines lead only
+ * to its first change, and its last ones follow only its last.
+ */
+export function openEnds(
+  run: { old: LineRange; new: LineRange },
+  diff: FileDiff,
+): { first: boolean; last: boolean } {
+  const ends = run.old.last === diff.oldLineCount && run.new.last === diff.newLineCount;
+  const starts = run.old.first === 1 && run.new.first === 1;
+  return { first: ends || !starts, last: !ends };
+}
+
 /** The run of `runs` with file line `line` on `side`, if there is one. */
 export function runAt<T extends { old: LineRange; new: LineRange }>(
   runs: readonly T[],

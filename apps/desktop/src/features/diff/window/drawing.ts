@@ -25,6 +25,7 @@ import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
+import { refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
 import {
   comparisonHere,
@@ -51,6 +52,7 @@ import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
 import { renderProblem } from './problems.tsx';
+import { noMore, STOPS } from './spent.ts';
 import { setDrawn, takeReveal } from './tabs.ts';
 import { drawnName, shown as shownWanted, wantedIn } from './wanted.ts';
 import {
@@ -548,6 +550,13 @@ export function draw(options: DrawOptions): Drawing {
       },
       // Which lines take a comment, for a drag from the `+`: the comments' to say.
       commentLines: (file) => threader()?.commentLines?.(tab.id, file),
+      stopsAt: (thread) => threader()?.stopsAt?.(tab.id, thread) ?? true,
+      landed: (thread) => threader()?.landed?.(tab.id, thread),
+      spent(of, forward) {
+        const given = threader();
+        if (of === 'thread' && given?.spent) given.spent(forward);
+        else refuse(noMore(STOPS[of], forward));
+      },
       // "Show in overview": a jump, from the line the note is under.
       explained(block, line) {
         // Beside a reading view, the overview takes its place, and `⌃o` back to the line puts
@@ -719,6 +728,19 @@ export function draw(options: DrawOptions): Drawing {
     onThreads(tab.id, () => showThreads()),
     hintsShown.subscribe(hint),
   ];
+  /** The file `target` is in, while it's on screen, or else the one at the top of it. */
+  const fileAt = (target: Target): string => {
+    const spot = spotOf(target);
+    const top = spot && view.probe.spotTop(spot);
+    const box = parent.getBoundingClientRect();
+    if (spot && top !== undefined && top >= box.top && top < box.bottom) {
+      return spot.kind === 'header' ? spot.file : spot.at.file;
+    }
+    const [first] = view.filesOnScreen();
+    if (first !== undefined) return first;
+    const there = spot ?? view.viewport().at;
+    return there.kind === 'header' ? there.file : there.at.file;
+  };
   const setShown = (shown: boolean) => {
     if (shown === (showing !== undefined)) return;
     if (!shown) {
@@ -737,18 +759,7 @@ export function draw(options: DrawOptions): Drawing {
         acted,
         enter,
         toTop,
-        fileAt(target) {
-          const spot = spotOf(target);
-          const top = spot && view.probe.spotTop(spot);
-          const box = parent.getBoundingClientRect();
-          if (spot && top !== undefined && top >= box.top && top < box.bottom) {
-            return spot.kind === 'header' ? spot.file : spot.at.file;
-          }
-          const [first] = view.filesOnScreen();
-          if (first !== undefined) return first;
-          const there = spot ?? view.viewport().at;
-          return there.kind === 'header' ? there.file : there.at.file;
-        },
+        fileAt,
         viewedHere(id, viewed, next) {
           // The next file's header stays where it is on screen, if it's there, and otherwise
           // comes to the top, as the next thing to read; with no file left to read, this one's.
@@ -802,9 +813,8 @@ export function draw(options: DrawOptions): Drawing {
         },
       }),
     ];
-    // The tree marks the file at the top of the screen again.
-    const top = view.viewport().at;
-    followFile(tab.id, loader.ids.keyOf(top.kind === 'line' ? top.at.file : top.file));
+    // The tree marks the file the keys act on again.
+    followFile(tab.id, loader.ids.keyOf(fileAt(view.keyState().target)));
     // A place asked for while another middle view was on screen, as `⌃o` back from a whole file
     // asks for the place it left. The cursor already there stays as it is: revealing it again
     // would scroll it to the screen's edge, moving what's on screen. A file the tree or a link asked
