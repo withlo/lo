@@ -247,7 +247,13 @@ function poller(
       const value = shown.now ? kept[kind.name]?.() : undefined;
       return value === undefined ? undefined : { value, fetchedAt: 0 };
     },
-    async sendReview(_pull: PullRef, write: ReviewWrite, made?: (sent: Sent) => void) {
+    async sendReview(
+      _pull: PullRef,
+      write: ReviewWrite,
+      going?: () => void,
+      made?: (sent: Sent) => void,
+    ) {
+      going?.();
       sent.push(write);
       const answer = await answers.shift();
       if (answer instanceof Error) throw answer;
@@ -452,6 +458,28 @@ function based(
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test('a review told right before it goes, in its turn, that it may not isn’t sent', async () => {
+  const fake = poller([{ comment: 'C_1' }]);
+  const { made } = writer(fake);
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const tooLate = () => {
+    throw why;
+  };
+  const review: ReviewWrite = {
+    kind: 'review',
+    head: HEAD,
+    variables: {
+      pullRequestId: 'PR_94',
+      commitOID: HEAD,
+      event: 'APPROVE',
+      body: undefined,
+      threads: undefined,
+    },
+  };
+  await expect(made.inTurn('t1', (turn) => turn.send(review, tooLate))).rejects.toBe(why);
+  expect(fake.sent).toEqual([]);
 });
 
 describe('sending', () => {

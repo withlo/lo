@@ -2331,15 +2331,16 @@ export class Poller {
 
   /**
    * Sends `write`, which `@lo/review`'s pending review planned for `pull`, reading back what the
-   * check can't see ({@link sendReview}). `made` hears what GitHub made of it, before the reads
-   * hold it.
+   * check can't see ({@link sendReview}), unless `going` throws right before it goes. `made` hears
+   * what GitHub made of it, before the reads hold it.
    */
   sendReview(
     pull: PullRef,
     write: ReviewWrite,
+    going?: () => void,
     made?: (sent: Sent) => void,
   ): Promise<Sent | ReviewWriteRefusal> {
-    return sendReview(this, pull, write, made);
+    return sendReview(this, pull, write, going, made);
   }
 
   /** Resolves or unresolves a review thread on `pull` ({@link resolveThreadOn}). */

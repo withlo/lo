@@ -174,7 +174,12 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async sendReview(_pull: PullRef, _write: unknown, made?: (sent: Sent) => void) {
+    async sendReview(
+      _pull: PullRef,
+      _write: unknown,
+      _going?: () => void,
+      made?: (sent: Sent) => void,
+    ) {
       posts += 1;
       const one = threadMade(new Date().toISOString());
       github = holding([...had, alike ?? one], out);

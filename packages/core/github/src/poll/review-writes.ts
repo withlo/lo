@@ -153,6 +153,9 @@ function heldComment(
  * ({@link GithubError.mayHavePosted}), the UI compares the draft with your newest comments, as the
  * read-back brings them, before offering to send it again.
  *
+ * `going` is called right before it goes, in its turn in the account's queue: nothing's sent where
+ * that throws.
+ *
  * `made` hears what GitHub made, unless it's to be taken back, just before the reads hold it: so
  * whoever draws them can tell which of them this write made.
  */
@@ -160,6 +163,7 @@ export async function sendReview(
   writer: ReviewWriter,
   pull: PullRef,
   write: ReviewWrite,
+  going?: () => void,
   made?: (sent: Sent) => void,
 ): Promise<Sent | ReviewWriteRefusal> {
   // A reply posted at once moves only its thread's count of comments.
@@ -176,7 +180,10 @@ export async function sendReview(
   let deleting: Promise<Done> | undefined;
   const sent = await writer.writeChanging(
     [pull],
-    (client) => sendReviewWrite(client, pull, write),
+    async (client) => {
+      going?.();
+      return sendReviewWrite(client, pull, write);
+    },
     {
       // A review submitted also moves what the pull request needs to merge, and who has reviewed it.
       changes: sendsComment ? commentChanges() : 'all',

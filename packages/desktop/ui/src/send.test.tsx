@@ -239,6 +239,22 @@ it('leaves every press to an action that keeps them, for what was on screen as e
   expect(refused).toHaveBeenCalledTimes(1);
 });
 
+it('hears a press as what was on screen as it was made, however often that has changed since, the button the same', async () => {
+  const ran = vi.fn<(which: string) => void>();
+  const sends = (which: string) => merge({ keeps: true, onRun: () => ran(which), asks: which });
+  const host = render(sends('none'));
+  await settle();
+  const event = sending();
+  await later();
+  for (const which of ['1 comment', '2 comments']) rerender(host, sends(which));
+  pressedElsewhere();
+  act(() => {
+    popup().dispatchEvent(event);
+  });
+  send();
+  expect(ran.mock.calls).toEqual([['none'], ['2 comments']]);
+});
+
 it('says `Close` beside an action that only looks, and which way it was left', async () => {
   const host = render(merge());
   await settle();
