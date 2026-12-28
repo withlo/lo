@@ -17,11 +17,14 @@ import type { ThreadPlaceRow } from '../contract.ts';
 /**
  * What the old side's lines are numbered in, as a view shows a revision: `at`, where the revision
  * branched off, as the local copy the diff is drawn from says, and `base`, the base branch's commit
- * GitHub had it on, from which GitHub draws its own. Either is null while it isn't known.
+ * GitHub had it on, from which GitHub draws its own. Either is null while it isn't known, and
+ * `unsure` says neither ever will be: GitHub had it on another by then, and the diff may have been
+ * drawn from either.
  */
 export interface OldSide {
   readonly at: string | null;
   readonly base: string | null;
+  readonly unsure?: true | undefined;
 }
 
 /** Where GitHub would put a comment: revision `head`, compared with its base branch's `base`. */
@@ -80,8 +83,8 @@ export class Landing {
   readonly #options: LandingOptions;
   /**
    * The base branch's commit GitHub had each head on as each view first heard of it, by its ID and
-   * the head: `null` once GitHub has it on another, as Lo can't tell which the view shows GitHub's
-   * own diff from.
+   * the head: `null` once GitHub has it on another, until the view's diff starts where that one's
+   * does.
    */
   readonly #bases = new Map<string, Map<string, string | null>>();
 
@@ -95,7 +98,13 @@ export class Landing {
     if (info?.latest === undefined || info.base === undefined || info.provisional) return;
     const heads = this.#bases.get(id) ?? new Map<string, string | null>();
     const was = heads.get(info.latest);
-    heads.set(info.latest, was === undefined || was === info.base ? info.base : null);
+    const { local } = info;
+    const starts =
+      local.kind === 'ready' &&
+      local.head === info.latest &&
+      local.base === info.base &&
+      local.newStart === undefined;
+    heads.set(info.latest, starts || was === undefined || was === info.base ? info.base : null);
     this.#bases.set(id, heads);
   }
 
@@ -104,16 +113,24 @@ export class Landing {
     for (const id of this.#bases.keys()) if (!this.#options.view(id)) this.#bases.delete(id);
   }
 
-  /** What the old side's lines are numbered in on revision `commit`, as view `id` shows it now. */
+  /**
+   * What the old side's lines are numbered in on revision `commit`, as view `id` shows it now. A
+   * stack's layer compared with the layer below it has no line of GitHub's old side on screen: a
+   * draft on one is numbered as GitHub does.
+   */
   oldSide(id: string, commit: string): OldSide | undefined {
     const info = this.#options.view(id);
     if (!info) return undefined;
-    const base = this.#bases.get(id)?.get(commit) ?? null;
+    const base = this.#bases.get(id)?.get(commit);
     const comparing = this.#options.comparing(id);
-    if (comparing?.head === commit) return { at: comparing.base, base };
+    if (comparing?.head === commit) return { at: comparing.base, base: base ?? null };
     if (info.shown !== commit) return undefined;
     const { local } = info;
-    return { at: local.kind === 'ready' && local.head === commit ? local.mergeBase : null, base };
+    const drawn = local.kind === 'ready' && local.head === commit ? local : undefined;
+    const layer = drawn?.from !== undefined && !drawn.from.missing;
+    const at = layer ? null : (drawn?.mergeBase ?? null);
+    if (at === null && base === null) return { at, base, unsure: true };
+    return { at, base: base ?? null };
   }
 
   /**

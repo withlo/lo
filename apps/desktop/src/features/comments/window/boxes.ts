@@ -544,6 +544,11 @@ export class Box {
    * nothing where it had none.
    */
   handed: { readonly to: Element | null; readonly inputs: number } | undefined;
+  /**
+   * How much the reader had done as focus left it for none of the tab's views, as for a banner's
+   * button: where that has the diff drawn again, the box has focus again in it.
+   */
+  #blurredAt: number | undefined;
   /** What its view's threads held as it was last sent, to tell its comment's card by as it comes. */
   before: Before | undefined;
   /** How many times it's been sent here: which send its comment on its way is. */
@@ -641,6 +646,18 @@ export class Box {
     this.#notePull();
     for (const listener of this.#listeners) listener();
     told(this, was);
+  }
+
+  /** Focus left it for `to`, if for anything. */
+  blurred(to: EventTarget | null): void {
+    const elsewhere = to instanceof Element && to.closest('[data-lo-middle-view]') !== null;
+    this.#blurredAt = elsewhere ? undefined : inputsSoFar();
+    this.set({ focused: false });
+  }
+
+  /** Whether it has focus, or the reader's last press took it, and to none of the tab's views. */
+  get hadFocus(): boolean {
+    return this.#state.focused || this.#blurredAt === inputsSoFar();
   }
 
   /**
@@ -800,8 +817,11 @@ function onItsWay(row: DraftRow): boolean {
   return row.sent !== null || sending === 'waiting' || sending === 'sending';
 }
 
-/** The views whose drafts the window has heard of since it was loaded, as the account they act as. */
-const heard = new Set<string>();
+/**
+ * The views whose drafts the window has heard of since it was loaded, as the account they act as,
+ * with how many drafts had moved by then, which each send says.
+ */
+const heard = new Map<string, number>();
 
 /** The drafts main sent for each view of the account it was switched to, before the switch came. */
 const early = new Map<string, DraftsView>();
@@ -1688,7 +1708,7 @@ export function takeDrafts(given: DraftsView): void {
   // The first the window hears of a view's drafts, as after it's loaded again, each draft's box
   // comes back, as after a restart.
   const first = !heard.has(view);
-  heard.add(view);
+  heard.set(view, given.moves ?? 0);
   takeUnsaved(view);
   const left = (given.moved ?? []).filter(({ from, to }) => takeMoved(view, from, to));
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
@@ -1780,6 +1800,10 @@ export function takeDrafts(given: DraftsView): void {
 function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolean {
   const own = boxesOf(view);
   const [old, key] = [placeKey(from), placeKey(to)];
+  // Its lines are known again, though they may have the numbers they had.
+  const sure = own.get(old);
+  if (sure?.state.refusal?.kind === 'baseChanged') sure.set({ refusal: undefined });
+  if (key === old) return false;
   // What's there from here on is this draft, whichever was dropped there before.
   dropped.get(view)?.delete(key);
   const box = own.get(old);
@@ -1809,7 +1833,10 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
-  const at = diff && boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  // The diff is being drawn anew, as from another start: the box opens at its new place in that one,
+  // as it was, once the one it's in goes.
+  if (!diff) return again;
+  const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
   if (at && 'side' in at && composer.move(at)) return again;
   box.composer = undefined;
   box.drawnIn = undefined;
@@ -2987,7 +3014,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     const sent: Promise<SendOutcome | ActOutcome> =
       place.kind === 'edit'
         ? main().edit({ id: view, as, place, text })
-        : main().send({ id: view, as, place, text, how });
+        : main().send({ id: view, as, place, text, how, moves: heard.get(view) || undefined });
     handed();
     const outcome = await sent;
     answeredYet = true;
@@ -4373,7 +4400,7 @@ export function takenDown(box: Box, composer: Composer): void {
   // one drawn over the last is before the last goes: it places the box now.
   else if (box.drawnIn === 'diff' && box.open) {
     box.retries = 0;
-    box.kept = { box: composer.keep(), focused: box.state.focused, inputs: inputsSoFar() };
+    box.kept = { box: composer.keep(), focused: box.hadFocus, inputs: inputsSoFar() };
     if (!keptOnScreen(box)) return;
     if (!sendingNow(box.state)) say(box.view, [box]);
     restoreSoon(box.view);
@@ -4440,7 +4467,7 @@ export const discarding: Handler<BoxTarget> = {
 export function offering(...among: readonly Offer[]): Handler<BoxTarget> {
   const offerIn = (target: BoxTarget) => {
     const box = boxNamed(target.box);
-    const offers = box && offersOf(box.state);
+    const offers = box && offersOf(box.state, pullOf(box.view)?.newStart !== undefined);
     return among.find((each) => offers?.includes(each));
   };
   return {

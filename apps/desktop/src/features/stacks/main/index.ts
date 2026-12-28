@@ -178,6 +178,7 @@ export default defineFeature(contract, {
         });
       },
       compareFrom: (id, commit) => service.compareFrom(id, commit),
+      ownStart: (id, commit) => service.ownStart(id, commit),
       // Both of the tree's offers are the offer of GitHub stacks, which one setting turns off.
       offers: (notice, repo, numbers) =>
         on[notice === 'start' ? 'start' : 'convert'] === true && !kept.has(notice, repo, numbers),

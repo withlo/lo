@@ -14,6 +14,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import type { FileVersions, Version, WholeText } from '../contract.ts';
+import type { Snapshot } from './loader.ts';
 import { diffJobs, main } from './main.ts';
 
 /** The whole-file view's id among a pull request's tab's middle views. */
@@ -71,7 +72,7 @@ export interface Read {
   readonly version: Version;
   /** The head on screen it's read at. */
   readonly at: string;
-  /** The commit a stack's layer's diff starts from, which its base side is read at, if any. */
+  /** What its base side is read at, as {@link startOf} names it. */
   readonly from: string | null;
   /** Whether it was asked for past the size Lo loads at once. */
   readonly large: boolean;
@@ -151,6 +152,18 @@ export function pathIn(
 ): TreePath {
   if (change === undefined) return inTree();
   return version === 'old' ? (change.previous ?? change.path) : change.path;
+}
+
+/**
+ * What the base side of a tab's files is read at, by name: the commit a stack's layer's diff starts
+ * from, if any, and for the base's version of a file, how often the diff has started elsewhere.
+ */
+export function startOf(
+  diff: Pick<Snapshot, 'state' | 'restarts'>,
+  version: Version,
+): string | null {
+  const from = diff.state?.compareFrom ?? null;
+  return version === 'new' || diff.restarts === 0 ? from : `${from ?? ''}~${diff.restarts}`;
 }
 
 /** Whether `read` is of `file` at the head `at`, from the start `from`. */

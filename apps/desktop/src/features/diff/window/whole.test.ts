@@ -12,6 +12,7 @@ import {
   readOf,
   reads,
   readWhole,
+  startOf,
   tooLargeReason,
   versionOf,
   type WholeWork,
@@ -154,6 +155,13 @@ describe('a file read whole', () => {
     expect(readOf(undefined, { key: 'a.ts', version: 'old' }, HEAD, null)).toBe(false);
     // A stack's layer compared with the layer below has another base side.
     expect(readOf(read, { key: 'a.ts', version: 'old' }, HEAD, 'c'.repeat(40))).toBe(false);
+  });
+
+  it('has another base side once its diff starts elsewhere, and the same head’s', () => {
+    const [first, again] = [0, 1].map((restarts) => ({ state: undefined, restarts }));
+    expect(startOf(first!, 'old')).toBeNull();
+    expect(startOf(again!, 'old')).not.toBe(startOf(first!, 'old'));
+    expect(startOf(again!, 'new')).toBe(startOf(first!, 'new'));
   });
 });
 

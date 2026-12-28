@@ -1298,6 +1298,66 @@ describe('drafts', () => {
       expect(box).toMatchObject({ open: false, state: { place: onOldLine(5) } });
     });
 
+    test('one in a diff that’s being drawn anew stays as it is, and opens there in the new one', async () => {
+      const { drawn, first, box } = await onOldFive('Why?');
+      box.set({ refusal: { kind: 'baseChanged', gone: false } });
+      const { current } = diff;
+      diff.current = undefined;
+      says('Why?');
+      expect(first.composer.closed).toBeUndefined();
+      expect(box.state).toMatchObject({ place: onOldLine(7), refusal: undefined });
+      diff.current = current;
+      takenDown(box, first.composer);
+      restore(VIEW);
+      expect(drawn[1]).toMatchObject({
+        at: { file: 'f0', side: 'old', line: 7 },
+        composer: { text: 'Why?' },
+      });
+    });
+
+    test('one whose line has the number it had says no more that it may be another', async () => {
+      const { first, box } = await onOldFive('Why?');
+      box.set({ refusal: { kind: 'baseChanged', gone: false } });
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(5), 'Why?')],
+        moved: [{ from: onOldLine(5), to: onOldLine(5) }],
+      });
+      expect(box.state).toMatchObject({ place: onOldLine(5), refusal: undefined, text: 'Why?' });
+      expect(first.composer.closed).toBeUndefined();
+    });
+
+    test('sent just before, it isn’t, and goes from there at the next press', async () => {
+      const { first, box } = await onOldFive('Why?');
+      first.composer.move = () => true;
+      let answer!: (outcome: SendOutcome) => void;
+      answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
+      const sent = send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(7), 'Why?')],
+        moved: [{ from: onOldLine(5), to: onOldLine(7) }],
+        moves: 3,
+      });
+      answer({ kind: 'refused', refusal: { kind: 'elsewhere' } });
+      await sent;
+      expect(box.state).toMatchObject({
+        place: onOldLine(7),
+        text: 'Why?',
+        busy: false,
+        refusal: { kind: 'elsewhere' },
+      });
+      void send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(2));
+      expect(asked('comments.send')).toEqual([
+        expect.objectContaining({ place: onOldLine(5), moves: undefined }),
+        expect.objectContaining({ place: onOldLine(7), moves: 3 }),
+      ]);
+    });
+
     test('where the reader has begun another there, that’s a comment of its own', async () => {
       const { drawn, writing, first } = await onOldFive('Why?');
       openAt(VIEW, writing, { kind: 'diff' }, onOldLine(7), 'review');
@@ -2284,6 +2344,28 @@ describe('a box on a code block', () => {
     expect(again.drawn.map(({ at, options }) => [at, options?.focus])).toEqual([
       [{ file: 'f0', side: 'new', line: 5 }, false],
     ]);
+  });
+
+  test('drawn again by a press on a banner’s button, which took its focus, the diff opens the box focused, and not once the reader went to the code', async () => {
+    const { box, drawn } = await opened();
+    box.set({ focused: true });
+    box.blurred(document.createElement('button'));
+    expect(box.state.focused).toBe(false);
+    takenDown(box, drawn[0]!.composer);
+    const again = fakeDiff();
+    restore(VIEW);
+    expect(again.drawn.map(({ options }) => options?.focus)).toEqual([true]);
+
+    const middle = document.createElement('div');
+    middle.dataset['loMiddleView'] = 'diff';
+    const code = document.createElement('div');
+    middle.append(code);
+    box.set({ focused: true });
+    box.blurred(code);
+    takenDown(box, again.drawn[0]!.composer);
+    const last = fakeDiff();
+    restore(VIEW);
+    expect(last.drawn.map(({ options }) => options?.focus)).toEqual([false]);
   });
 
   test('back after keys pressed in another view, the diff opens the box that had focus as it was left with it', async () => {

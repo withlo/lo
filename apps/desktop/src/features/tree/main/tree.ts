@@ -104,6 +104,8 @@ interface At {
   readonly comparing: Comparing | undefined;
   /** The commit the whole pull request is compared with, for a stack's layer. */
   readonly compareFrom: Oid | undefined;
+  /** Where the whole pull request's changes start, once they're read from the local copy. */
+  localStart: Oid | undefined;
   /** Whether GitHub couldn't compare the head with `compareFrom`, so it isn't asked again. */
   uncompared: boolean;
   /** The files that changed between them, once they're known. */
@@ -211,7 +213,8 @@ export class TreeTab {
    * a local copy ready at it reads the tree from there, and until then GitHub's API does. Two
    * revisions compared are read from the local copy, at the newer, with the files that changed
    * between them; the tree already listed at that commit stays. So it does when a stack's layer is
-   * compared with another commit, which marks the files changed since then.
+   * compared with another commit, or its changes start elsewhere, as once the reader asks for the
+   * start a changed base branch gives them, which marks the files changed since then.
    */
   update(info: PullTabInfo, screen: OnScreen = this.#screen): void {
     if (this.#closed) return;
@@ -228,11 +231,21 @@ export class TreeTab {
     } catch {
       return;
     }
+    const { local } = info;
+    // Until the copy has worked out where the head meets the commit it's compared with now, it will
+    // soon.
+    const copied =
+      !comparing &&
+      local.kind === 'ready' &&
+      local.head === head &&
+      local.from?.commit === compareFrom;
+    const start = copied && local.mergeBase !== null ? parseOid(local.mergeBase) : undefined;
     const before = this.#at;
     if (
       before?.head !== head ||
       before.comparing?.key !== comparing?.key ||
-      before.compareFrom !== compareFrom
+      before.compareFrom !== compareFrom ||
+      (before.localStart && start && before.localStart !== start)
     ) {
       if (before) this.#stopRetries(before);
       // The same commit's files, listed from the local copy, stay, and so do GitHub's when only
@@ -247,6 +260,7 @@ export class TreeTab {
         head,
         comparing,
         compareFrom,
+        localStart: undefined,
         uncompared: false,
         compared: undefined,
         files: kept?.files,
@@ -273,13 +287,12 @@ export class TreeTab {
       }
       return;
     }
-    const { local } = info;
     if (local.kind === 'ready' && local.head === head) {
-      // Until the copy has worked out where the head meets the commit it's compared with now, it
-      // will soon: GitHub isn't asked meanwhile.
-      if (local.from?.commit === compareFrom && !at.started.has('local')) {
+      // GitHub isn't asked while the copy is about to say.
+      if (copied && !at.started.has('local')) {
         at.started.add('local');
-        void this.#fromLocal(at, local.mergeBase === null ? undefined : parseOid(local.mergeBase));
+        at.localStart = start;
+        void this.#fromLocal(at, start);
       }
     } else {
       at.wantsGithub = true;

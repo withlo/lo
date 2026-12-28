@@ -53,6 +53,7 @@ import {
   type Read,
   reads,
   readWhole,
+  startOf,
   WHOLE_VIEW,
   wholeDrawn,
   wholeWork,
@@ -114,7 +115,7 @@ interface WholeOn {
   readonly path: TreePath;
   /** The head on screen. */
   readonly head: string | undefined;
-  /** The commit a stack's layer's diff starts from, if any. */
+  /** What its base side is read at. */
   readonly from: string | null;
   readonly read: Read | undefined;
 }
@@ -125,7 +126,8 @@ function wholeOnScreen(): WholeOn | undefined {
   if (tab?.kind !== 'pull' || !wholeDrawn(tab.id)) return undefined;
   const open = opened.get(tab.id);
   if (!open) return undefined;
-  const state = loaderOf(tab.id).snapshot().state;
+  const snapshot = loaderOf(tab.id).snapshot();
+  const { state } = snapshot;
   const change = changedIn(state?.files, open.key);
   const path = pathIn(change, open.version, () => open.path);
   return {
@@ -134,7 +136,7 @@ function wholeOnScreen(): WholeOn | undefined {
     change,
     path,
     head: state?.at ?? undefined,
-    from: state?.compareFrom ?? null,
+    from: startOf(snapshot, open.version),
     read: reads.get(tab.id),
   };
 }

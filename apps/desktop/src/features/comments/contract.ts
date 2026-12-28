@@ -309,16 +309,21 @@ export const draftRow = z.strictObject({
 });
 export type DraftRow = z.output<typeof draftRow>;
 
+/** How many drafts have gone to another place since Lo started, where any have. */
+const moves = z.number().int().nonnegative().optional();
+
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
  * just moved, `from` a place `to` where their lines are now that the diff starts elsewhere: a box
- * open on one goes with it.
+ * open on one goes with it. `moves` counts the drafts that had gone to another place by then, since
+ * Lo started, for a send to say what the window had heard of.
  */
 export const draftsView = z.strictObject({
   id: tabId,
   login: account.nullable(),
   drafts: z.array(draftRow),
   moved: z.array(z.strictObject({ from: draftPlace, to: draftPlace })).optional(),
+  moves,
 });
 export type DraftsView = z.output<typeof draftsView>;
 
@@ -357,6 +362,8 @@ export type Commentable =
  * - `headMoved`: someone pushed since, and GitHub put it on the newer push, so Lo took it back;
  * - `baseChanged`: the pull request has another base since it was written, and GitHub numbers its
  *   lines on the old side otherwise, or Lo can't tell; `gone`, where they aren't there any more;
+ * - `elsewhere`: it would go elsewhere than its box said as it was sent, as when its draft had just
+ *   gone to where its lines are now;
  * - `notInDiff`: GitHub takes no comment on those lines;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review;
@@ -370,6 +377,7 @@ export type SendRefusal =
   | { kind: 'notLatest'; head: string }
   | { kind: 'headMoved'; head: string | null }
   | { kind: 'baseChanged'; gone: boolean }
+  | { kind: 'elsewhere' }
   | { kind: 'notInDiff' }
   | { kind: 'paused'; until: number }
   | { kind: 'pendingUnknown' }
@@ -493,9 +501,9 @@ export type ActRefusal =
 /**
  * Whether main gave `refusal` at once, before it said anything of what was asked on `drafts` or
  * `acts`: as nothing it can send (`signIn`, `run`), one on its way already (`busy`), one nobody
- * knows went (`unconfirmed`), or an edit with nothing it started from (`noBase`). Main answers any
- * other send, edit, resolve or delete only after it said there that it was on its way, then that it
- * no longer was.
+ * knows went (`unconfirmed`), one whose draft has gone elsewhere (`elsewhere`), or an edit with
+ * nothing it started from (`noBase`). Main answers any other send, edit, resolve or delete only
+ * after it said there that it was on its way, then that it no longer was.
  */
 export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
   switch (refusal.kind) {
@@ -503,6 +511,7 @@ export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
     case 'run':
     case 'busy':
     case 'unconfirmed':
+    case 'elsewhere':
     case 'noBase':
       return true;
     case 'notLatest':
@@ -665,8 +674,9 @@ export const contract = defineContract('comments', {
      * added to your pending review (`review`), or posted at once (`now`); a comment on the pull
      * request itself (`conversation`) is posted at once either way, as it joins no review. It's kept
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
-     * for the last one's answer. Never sent again by itself. This and the other writes below are
-     * refused as `account`, and nothing is sent, once the view acts as another account than `as`.
+     * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
+     * said, so nothing goes from a place its draft has left since. This and the other writes below
+     * are refused as `account`, and nothing is sent, once the view acts as another account than `as`.
      */
     send: {
       input: z.strictObject({
@@ -675,6 +685,7 @@ export const contract = defineContract('comments', {
         place: draftPlace,
         text: z.string().min(1).max(BODY_LIMIT),
         how: z.enum(['review', 'now']),
+        moves,
       }),
       reply: reply<SendOutcome>(),
     },

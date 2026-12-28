@@ -103,8 +103,9 @@ export type DiffProblem = z.output<typeof diffProblem>;
  * anew; which files show from where they left off, named by `since`, which changes their versions
  * but not the list; where its files came from, and the files, in git's order, none until they're
  * known. `start` is the commit those files' changes start from, once the local copy has worked
- * them out, as where the head meets the base branch, or `compareFrom` for a stack's layer: GitHub
- * doesn't say, so it's `null` while they're GitHub's. `partial` when GitHub listed only some of
+ * them out, as where the head meets the base branch, or `compareFrom` for a stack's layer: another
+ * starts the diff anew, once the reader asks for it after the base branch changed. GitHub doesn't
+ * say, so it's `null` while they're GitHub's. `partial` when GitHub listed only some of
  * them, and `uncompared` when GitHub couldn't compare a stack's layer with `compareFrom`, so its
  * files from GitHub are the pull request's own, the layers below included. `problem` says what
  * couldn't be read, and `waiting` what the diff waits for before anything is drawn: a comparison of
@@ -139,6 +140,22 @@ export type FileText =
 
 /** The most files one `diff.texts` asks for. */
 export const TEXTS_LIMIT = 2000;
+
+/**
+ * The files the window asks for the texts of, by their places in the list of the diff they're of:
+ * the one at `at`, of `comparison`, compared with `compareFrom`, starting at `start`, with `since`'s
+ * files from where they left off, from `from`, as {@link DiffState} says it.
+ */
+export const textsAsked = z.strictObject({
+  at: oid,
+  comparison: comparisonKey.nullable(),
+  compareFrom: oid.nullable(),
+  start: oid.nullable(),
+  since: sinceKey.nullable(),
+  from: source,
+  files: z.array(z.number().int().nonnegative()).min(1).max(TEXTS_LIMIT),
+});
+export type TextsAsked = z.output<typeof textsAsked>;
 
 /** Which version of a file: the base's, `old`, or the head's, `new`, as a diff's sides are. */
 export const version = z.enum(['old', 'new']);
@@ -175,22 +192,12 @@ export const contract = defineContract('diff', {
     /** What main has of a pull request's tab's diff now, which `state` then keeps up to date. */
     versions: { input: z.strictObject({ id: tabId }), reply: reply<DiffState | undefined>() },
     /**
-     * The texts of files of the diff at `at`, of `comparison`, compared with `compareFrom`, with
-     * `since`'s files from where they left off, from `from`, by their places in its list, in the
-     * order asked: both sides from the local copy, downloading those it lacks first, or GitHub's
-     * patches. Fails as `moved` once the diff is of another head, comparison, start, set of such
+     * The texts of files of the diff on screen, in the order asked: both sides from the local copy,
+     * downloading those it lacks first, or GitHub's patches. Fails as `moved` once the diff is of another head, comparison, start, set of such
      * files or source.
      */
     texts: {
-      input: z.strictObject({
-        id: tabId,
-        at: oid,
-        comparison: comparisonKey.nullable(),
-        compareFrom: oid.nullable(),
-        since: sinceKey.nullable(),
-        from: source,
-        files: z.array(z.number().int().nonnegative()).min(1).max(TEXTS_LIMIT),
-      }),
+      input: textsAsked.extend({ id: tabId }),
       reply: reply<FileText[]>(),
     },
     /**

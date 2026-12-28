@@ -347,6 +347,12 @@ describe('a box’s notes', () => {
       text: 'The base branch changed, and this line is gone.',
       offers: ['onFile'],
     });
+    // Where the diff can start anew, the comment goes to its line, unless that's gone.
+    const [found, gone] = [false, true].map(
+      (each) => ({ kind: 'baseChanged', gone: each }) as const,
+    );
+    expect(offersOf({ refusal: found, sending: null }, true)).toEqual(['loadNewer']);
+    expect(offersOf({ refusal: gone, sending: null }, true)).toEqual(['onFile']);
     // Lines that take no comment: one line, one button, and no title.
     const outside = refusalNote({ kind: 'notInDiff' });
     expect(outside).toMatchObject({

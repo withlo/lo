@@ -405,7 +405,8 @@ has its row, the one layer, and why there are no others.
 - **One layer.** Each layer is compared against the layer below it, not the stack's root, using the
   local copy of the repo. Until the copy is ready, the diff is GitHub's comparison of the two
   commits. A layer on its base branch, such as a GitHub stack's, already starts there, so its diff
-  is GitHub's own.
+  is GitHub's own, unless it was pushed before the layer below: GitHub's then shows both layers'
+  changes, and Lo's only its own.
 - **Several layers.** Any run of layers, each sitting on the one before, can be viewed as one diff,
   from where its bottom layer's changes start to its top layer's head, and so can the stack from its
   bottom up to any layer. A layer rebased, or updated from its base branch, since one below it

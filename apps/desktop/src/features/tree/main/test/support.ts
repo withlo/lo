@@ -101,7 +101,7 @@ export function replayClient(cassette: string): GithubClient {
 }
 
 /** The local copy ready at #80's head. */
-export const READY: LocalState = {
+export const READY: Extract<LocalState, { kind: 'ready' }> = {
   kind: 'ready',
   head: APP_PULL.head,
   base: APP_PULL.base,

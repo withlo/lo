@@ -35,6 +35,7 @@ function state(
   comparison: string | null = null,
   since: string | null = null,
   compareFrom: string | null = null,
+  start: string | null = null,
 ): DiffState {
   return {
     id: 't1',
@@ -45,7 +46,7 @@ function state(
     waiting: null,
     from,
     files,
-    start: null,
+    start,
     partial: false,
     uncompared: false,
     problem: null,
@@ -367,17 +368,12 @@ describe('a tab’s diff in the window', () => {
     list(files);
     const loader = new Loader({
       ...done,
-      texts: ({ from, files: places }) =>
-        from === 'github'
-          ? Promise.resolve(places.map(() => ({ kind: 'texts' as const, old: 'x\n', new: 'y\n' })))
-          : done.texts({
-              at: HEAD,
-              comparison: null,
-              compareFrom: null,
-              since: null,
-              from,
-              files: places,
-            }),
+      texts: (input) =>
+        input.from === 'github'
+          ? Promise.resolve(
+              input.files.map(() => ({ kind: 'texts' as const, old: 'x\n', new: 'y\n' })),
+            )
+          : done.texts(input),
     });
     loader.setWhitespace(true);
     loader.take(state(files, 'github'));
@@ -600,6 +596,37 @@ describe('a tab’s diff in the window', () => {
     expect(loader.snapshot().ready?.compareFrom).toBe(from);
     // No file's lines went into the view drawn before.
     expect(heard.filter((line) => line.startsWith('lines'))).toEqual([]);
+  });
+
+  it('starts again, never in place, when the same comparison starts elsewhere', async () => {
+    const files = [versions('a.ts')];
+    const { done, list } = work();
+    list(files);
+    const starts: (string | null)[] = [];
+    const loader = new Loader({
+      ...done,
+      texts: (input) => {
+        starts.push(input.start);
+        return done.texts(input);
+      },
+    });
+    loader.setWhitespace(true);
+    const from = (start: string | null, listed: FileVersions[] | null = files) =>
+      state(listed, listed && 'local', HEAD, null, null, null, start);
+    const [first, second] = ['d'.repeat(40), 'e'.repeat(40)];
+    // GitHub's files, which say no start, give way to the local copy's as any do.
+    loader.take(state(files, 'github'));
+    loader.take(from(first));
+    await settle(loader);
+    const was = loader.snapshot().ready;
+    expect(was).toMatchObject({ from: 'local', restarts: 0 });
+
+    loader.take(from(second, null));
+    expect(loader.snapshot()).toMatchObject({ ready: undefined, held: was, restarts: 1 });
+    loader.take(from(second));
+    await settle(loader);
+    expect(loader.snapshot().ready).toMatchObject({ at: HEAD, restarts: 1 });
+    expect(starts.at(-1)).toBe(second);
   });
 
   it('loads a large file when it’s asked for, and says when it can’t', async () => {

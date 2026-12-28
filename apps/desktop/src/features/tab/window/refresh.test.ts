@@ -43,16 +43,17 @@ const queue: Tab = {
 
 /**
  * `tab` on screen, its view on screen standing with GitHub as `connection` says, with a `newer` push
- * than the one it shows, if there's one.
+ * than the one it shows, or a new start for its diff, if there's one.
  */
 function onScreen(
   tab: Tab,
   connection: Connection = { kind: 'live' },
   newer: string | null = null,
+  newStart?: string,
 ): void {
   showTabs({ tabs: [tab, { id: 'r', kind: 'recent' }], active: tab.id });
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
-  const view = { id: 'a:83', connection, newer } as PullView;
+  const view = { id: 'a:83', connection, newer, newStart } as PullView;
   pullsStore.setState({ views: new Map([['a:83', view]]) });
 }
 
@@ -172,6 +173,15 @@ describe('refreshing the tab on screen', () => {
       expect(seen.reload).toHaveBeenCalledOnce();
       // One that comes later comes by itself.
       onScreen(stack, { kind: 'live' }, 'b'.repeat(40));
+      expect(seen.reload).toHaveBeenCalledOnce();
+    });
+
+    it('shows where the diff starts once the base branch changed, as it does a push', async () => {
+      onScreen(stack);
+      const read = reading();
+      onScreen(stack, { kind: 'live' }, null, HEAD);
+      expect(seen.reload).toHaveBeenCalledExactlyOnceWith({ id: 'a:83' });
+      await read();
       expect(seen.reload).toHaveBeenCalledOnce();
     });
 

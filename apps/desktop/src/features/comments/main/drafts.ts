@@ -116,7 +116,11 @@ function readHome(json: unknown): DraftHomeRow | null {
   }
 }
 
-const oldSide = z.strictObject({ at: z.string().nullable(), base: z.string().nullable() });
+const oldSide = z.strictObject({
+  at: z.string().nullable(),
+  base: z.string().nullable(),
+  unsure: z.literal(true).optional(),
+});
 
 /** What a draft's old side was numbered in, as the database keeps it, or none it can read. */
 function readOldSide(json: unknown): OldSide | null {
@@ -198,6 +202,9 @@ export class DraftStore {
   /** How many writes had been made as each view that has closed did. */
   readonly #closed = new Map<string, number>();
   #writes = 0;
+  /** Which of the {@link moves} last took a draft from each place, as {@link #writers} has them. */
+  readonly #left = new Map<string, number>();
+  #moves = 0;
 
   /** The drafts in `database`, each marked restored. */
   constructor(database: Database, now: () => number = Date.now) {
@@ -270,6 +277,34 @@ export class DraftStore {
     else if (!this.#closed.has(view)) this.#closed.set(view, this.#writes);
   }
 
+  /** How many drafts have gone to other lines or a newer push since Lo started. */
+  get moves(): number {
+    return this.#moves;
+  }
+
+  /** Whether a draft has gone from `place` since the first `heard` of the {@link moves}. */
+  movedSince(account: string, pull: PullRef, place: StoredPlace, heard: number): boolean {
+    return (this.#left.get(`${keyOf(account, pull)}|${placeJson(place)}`) ?? 0) > heard;
+  }
+
+  /** View `view` moves `kept`, whose old side is numbered in `old` there, to `to`. */
+  #move(
+    account: string,
+    pull: PullRef,
+    kept: Kept<StoredPlace>,
+    to: ThreadPlaceRow,
+    old: OldSide | null,
+    view: string,
+  ): void {
+    const { place: from } = kept;
+    this.writes(account, pull, from, view);
+    this.writes(account, pull, to, view);
+    this.take(account, pull, from);
+    this.#put(account, pull, placeJson(to), { ...kept, place: to, old });
+    this.#moves += 1;
+    this.#left.set(`${keyOf(account, pull)}|${placeJson(from)}`, this.#moves);
+  }
+
   /**
    * View `view` is to save the draft at `place`, send it or discard it: says whether it may. One that
    * has closed may only while no other view has since, whose text is newer.
@@ -324,7 +359,7 @@ export class DraftStore {
    * The drafts at `moves`' places are on the same lines at the places those say, as `old` numbers
    * them, where view `view` shows them now. Where there's another, or was one before these moved,
    * which the window may be yet to hear of, it's another comment there. One sent with its answer lost
-   * stays as it was. Returns the moves made, but those that leave a draft where it is.
+   * stays as it was. Returns where each is now, though it may be where it was.
    */
   renumber(
     account: string,
@@ -340,15 +375,13 @@ export class DraftStore {
       if (!kept || kept.sent !== null) continue;
       if (placeJson(from) === placeJson(lines)) {
         this.#put(account, pull, placeJson(from), { ...kept, old });
+        moved.push({ from, to: from });
         continue;
       }
       let to = lines;
       for (let nth = 1; taken.has(placeJson(to)); nth++) to = { ...lines, nth };
       taken.add(placeJson(to));
-      this.writes(account, pull, from, view);
-      this.writes(account, pull, to, view);
-      this.take(account, pull, from);
-      this.#put(account, pull, placeJson(to), { ...kept, place: to, old });
+      this.#move(account, pull, kept, to, old, view);
       moved.push({ from, to });
     }
     return moved;
@@ -470,14 +503,7 @@ export class DraftStore {
         const kept = this.get(account, pull, from);
         // One sent with its answer lost stays where it was sent from until that's settled.
         if (!kept || kept.sent !== null) continue;
-        this.writes(account, pull, from, view);
-        this.writes(account, pull, to, view);
-        this.take(account, pull, from);
-        this.#put(account, pull, placeJson(to), {
-          ...kept,
-          place: to,
-          old: onOldSide(to) ? old : null,
-        });
+        this.#move(account, pull, kept, to, onOldSide(to) ? old : null, view);
         any = true;
       }
     }

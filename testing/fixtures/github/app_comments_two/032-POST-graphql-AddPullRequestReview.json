@@ -1,0 +1,221 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "AddPullRequestReview",
+    "variables": {
+      "pullRequestId": "PR_kwDOVleUfc8AAAABO_mnJQ",
+      "commitOID": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c",
+      "threads": [
+        {
+          "path": "src/backoff.ts",
+          "body": "Does the first wait need a cap?",
+          "line": 2,
+          "side": "RIGHT"
+        }
+      ]
+    },
+    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4976",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "24"
+    },
+    "body": {
+      "data": {
+        "addPullRequestReview": {
+          "pullRequestReview": {
+            "id": "PRR_kwDOVleUfc8AAAABhPQSaQ",
+            "state": "PENDING",
+            "comments": {
+              "nodes": [
+                {
+                  "id": "PRRC_kwDOVleUfc8AAAABLjJfNg"
+                }
+              ]
+            }
+          },
+          "now": {
+            "id": "PRR_kwDOVleUfc8AAAABhPQSaQ",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "",
+            "state": "PENDING",
+            "createdAt": "2026-12-28T03:16:54Z",
+            "submittedAt": null,
+            "lastEditedAt": null,
+            "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-6525555305",
+            "isMinimized": false,
+            "commit": {
+              "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+            },
+            "comments": {
+              "totalCount": 1
+            },
+            "pullRequest": {
+              "reviewThreads": {
+                "nodes": [
+                  {
+                    "id": "PRRT_kwDOVleUfc63PTYG",
+                    "path": "src/backoff.ts",
+                    "subjectType": "LINE",
+                    "diffSide": "RIGHT",
+                    "startDiffSide": null,
+                    "line": null,
+                    "startLine": null,
+                    "originalLine": 9,
+                    "originalStartLine": null,
+                    "isOutdated": true,
+                    "isResolved": false,
+                    "viewerCanReply": true,
+                    "viewerCanResolve": true,
+                    "viewerCanUnresolve": false,
+                    "comments": {
+                      "totalCount": 1,
+                      "pageInfo": {
+                        "hasNextPage": false,
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xM1QxODo1ODoyNFrPAAAAARA8vzI="
+                      },
+                      "nodes": [
+                        {
+                          "id": "PRRC_kwDOVleUfc8AAAABEDy_Mg",
+                          "author": {
+                            "__typename": "User",
+                            "login": "rozed-bot"
+                          },
+                          "body": "Fixture C: This grows without bound: after ten tries it waits over four minutes.",
+                          "state": "SUBMITTED",
+                          "createdAt": "2026-11-13T18:58:24Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r4567383858",
+                          "isMinimized": false,
+                          "minimizedReason": null,
+                          "viewerCanUpdate": true,
+                          "viewerCanDelete": true,
+                          "commit": {
+                            "oid": "df679fae278ca2498e20e066e4bbd5456aa9748b"
+                          },
+                          "originalCommit": {
+                            "oid": "df679fae278ca2498e20e066e4bbd5456aa9748b"
+                          },
+                          "pullRequestReview": {
+                            "id": "PRR_kwDOVleUfc8AAAABX3TWfQ"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PRRT_kwDOVleUfc63PUBZ",
+                    "path": "src/backoff.ts",
+                    "subjectType": "LINE",
+                    "diffSide": "RIGHT",
+                    "startDiffSide": null,
+                    "line": 8,
+                    "startLine": 8,
+                    "originalLine": 8,
+                    "originalStartLine": null,
+                    "isOutdated": false,
+                    "isResolved": false,
+                    "viewerCanReply": true,
+                    "viewerCanResolve": true,
+                    "viewerCanUnresolve": false,
+                    "comments": {
+                      "totalCount": 1,
+                      "pageInfo": {
+                        "hasNextPage": false,
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xM1QxODo1ODo0NlrPAAAAARA8zyI="
+                      },
+                      "nodes": [
+                        {
+                          "id": "PRRC_kwDOVleUfc8AAAABEDzPIg",
+                          "author": {
+                            "__typename": "User",
+                            "login": "rozed-bot"
+                          },
+                          "body": "Fixture C: Thirty seconds is longer than most callers wait for a job.",
+                          "state": "SUBMITTED",
+                          "createdAt": "2026-11-13T18:58:46Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r4567387938",
+                          "isMinimized": false,
+                          "minimizedReason": null,
+                          "viewerCanUpdate": true,
+                          "viewerCanDelete": true,
+                          "commit": {
+                            "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                          },
+                          "originalCommit": {
+                            "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                          },
+                          "pullRequestReview": {
+                            "id": "PRR_kwDOVleUfc8AAAABX3TnrQ"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "PRRT_kwDOVleUfc7JcLKr",
+                    "path": "src/backoff.ts",
+                    "subjectType": "LINE",
+                    "diffSide": "RIGHT",
+                    "startDiffSide": null,
+                    "line": 2,
+                    "startLine": 2,
+                    "originalLine": 2,
+                    "originalStartLine": null,
+                    "isOutdated": false,
+                    "isResolved": false,
+                    "viewerCanReply": true,
+                    "viewerCanResolve": false,
+                    "viewerCanUnresolve": false,
+                    "comments": {
+                      "totalCount": 1,
+                      "pageInfo": {
+                        "hasNextPage": false,
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQwMzoxNjo1NFrPAAAAAS4yXzY="
+                      },
+                      "nodes": [
+                        {
+                          "id": "PRRC_kwDOVleUfc8AAAABLjJfNg",
+                          "author": {
+                            "__typename": "User",
+                            "login": "rozed-bot"
+                          },
+                          "body": "Does the first wait need a cap?",
+                          "state": "PENDING",
+                          "createdAt": "2026-12-28T03:16:54Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070020406",
+                          "isMinimized": false,
+                          "minimizedReason": null,
+                          "viewerCanUpdate": true,
+                          "viewerCanDelete": true,
+                          "commit": {
+                            "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                          },
+                          "originalCommit": {
+                            "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                          },
+                          "pullRequestReview": {
+                            "id": "PRR_kwDOVleUfc8AAAABhPQSaQ"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

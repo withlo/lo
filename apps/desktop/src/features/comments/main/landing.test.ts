@@ -26,7 +26,11 @@ const RIGHT = place({ start: null, end: on('RIGHT') });
 const ACROSS = place({ start: on('LEFT'), end: on('RIGHT', 6) });
 const FILE = place(null);
 
-function ready(head: Oid, mergeBase: Oid, base = mergeBase): LocalState {
+function ready(
+  head: Oid,
+  mergeBase: Oid,
+  base = mergeBase,
+): Extract<LocalState, { kind: 'ready' }> {
   return { kind: 'ready', head, base, mergeBase, offline: false, folder: '/cache/e2e.git' };
 }
 
@@ -48,7 +52,7 @@ function pull(files: Partial<Record<Oid, string>>, patch = '') {
     latest: WAS,
     base: ONE,
     provisional: false,
-    local: ready(WAS, ONE),
+    local: ready(WAS, ONE) as LocalState,
   };
   const comparing: { now?: Side } = {};
   const landing = new Landing({
@@ -183,7 +187,7 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(await same(LEFT, old, NOW, ONE)).toBeUndefined();
     // GitHub's own diff may be from either, once it has said both.
     said({ base: TWO });
-    expect(written()).toEqual({ at: null, base: null });
+    expect(written()).toEqual({ at: null, base: null, unsure: true });
     // Fetched since, the copy says.
     said({ local: ready(WAS, TWO) });
     expect(await same(LEFT, old, WAS, TWO)).toBe(true);
@@ -193,7 +197,7 @@ describe('a comment’s old lines on another base, under the same head', () => {
     const { landing, view, said, written, same } = pull({});
     const waiting = { local: { kind: 'waiting' } as const };
     said({ ...waiting, base: TWO });
-    expect(written()).toEqual({ at: null, base: null });
+    expect(written()).toEqual({ at: null, base: null, unsure: true });
     // Closed, it's of no view; opened again, GitHub's diff is read from where it is now.
     const shown = view.id;
     view.id = 'closed';
@@ -227,6 +231,27 @@ describe('a comment’s old lines on another base, under the same head', () => {
     said({ local: ready(NOW, TWO, ONE) });
     const old = landing.oldSide('t1', NOW)!;
     expect(await same(place(LEFT.lines, NOW), old, NOW, TWO)).toBe(true);
+  });
+
+  test('once its base branch changed, a diff that starts there is GitHub’s own again', async () => {
+    const { landing, said } = pull({ [ONE]: '4', [TWO]: '5' });
+    const base = () => landing.oldSide('t1', WAS)?.base;
+    said({ base: TWO, local: { ...ready(WAS, ONE, TWO), newStart: TWO } });
+    expect(base()).toBeNull();
+    said({ local: ready(WAS, TWO) });
+    expect(base()).toBe(TWO);
+  });
+
+  test('a stack’s layer compared with the layer below keeps GitHub’s numbers, unless the copy lacks that one', () => {
+    const { said, written } = pull({});
+    const layer = (missing: boolean) => ({
+      ...ready(WAS, TWO, ONE),
+      from: { commit: TWO, missing },
+    });
+    said({ local: layer(false) });
+    expect(written()).toEqual({ at: null, base: ONE });
+    said({ local: layer(true) });
+    expect(written()).toEqual({ at: TWO, base: ONE });
   });
 
   test('one an earlier Lo kept is numbered from the base branch as it is, once a push is out, and can’t be told of before', async () => {

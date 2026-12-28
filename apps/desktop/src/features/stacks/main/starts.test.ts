@@ -132,11 +132,12 @@ describe('where a layer’s diff starts', () => {
     const { list, rules } = await recorded('app_stack', E2E);
     const below = headOf(list, 83);
     // #84's base branch is now stack/b, #83's head branch, at #83's head: GitHub's diff of #84
-    // starts where #84's diff on screen already does.
+    // starts where #84's diff on screen already does, and it lists none of #83's commits any more.
     const retargeted = changePull(list, 84, (pr) => ({
       ...pr,
       baseRefName: 'stack/b',
       baseRef: pr.baseRef && { ...pr.baseRef, target: { __typename: 'Commit', oid: below } },
+      commits: { ...pr.commits, nodes: pr.commits.nodes?.slice(-1) ?? null },
     }));
     const forest = forestOf(retargeted, rules);
     for (const drawn of [false, true]) {
@@ -147,6 +148,25 @@ describe('where a layer’s diff starts', () => {
         offer: undefined,
       });
     }
+  });
+
+  it('is the head of the layer below for one on its branch pushed before it', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const below = headOf(list, 83);
+    // GitHub still compares #84 with what stack/b held before #83's push, so it lists that push.
+    const first = changePull(list, 84, (pr) => ({
+      ...pr,
+      baseRefName: 'stack/b',
+      baseRef: pr.baseRef && { ...pr.baseRef, target: { __typename: 'Commit', oid: below } },
+      commits: { ...pr.commits, nodes: pr.commits.nodes?.slice(-2) ?? null },
+    }));
+    const forest = forestOf(first, rules);
+    expect(planStart(view(first, 84), forest, undefined)).toMatchObject({ set: below });
+    expect(planStart(view(first, 84, { drawn: true }), forest, undefined).offer).toEqual({
+      title: 'This diff includes #83’s changes',
+      action: 'Hide #83’s changes',
+      commit: below,
+    });
   });
 
   it('is taken back while nothing is drawn when the stack was found at another head', async () => {

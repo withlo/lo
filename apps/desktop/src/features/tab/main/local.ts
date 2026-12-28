@@ -252,7 +252,14 @@ export class LocalCopy<R extends Clone = Repo> {
    * it was fetched, or, where the clone can't get that, the branch's tip then.
    */
   readonly #bases = new Map<Oid, Oid>();
+  /** The commit GitHub has the pull request on, while the clone lacks it, for another fetch to bring. */
+  #lacks: Oid | undefined;
   #ready: Ready | undefined;
+  /**
+   * The head on screen as it would be ready anew, once its base branch changed and its changes start
+   * elsewhere now: {@link LocalCopy.restart} shows it.
+   */
+  #next: Ready | undefined;
   #fetching: Fetching = { kind: 'idle' };
   /** How many fetches in a row have failed: while any have, what's ready is an earlier fetch's. */
   #failures = 0;
@@ -308,6 +315,7 @@ export class LocalCopy<R extends Clone = Repo> {
         head: ready.head,
         base: ready.base,
         mergeBase: ready.mergeBase ?? null,
+        ...(this.#next?.mergeBase === undefined ? {} : { newStart: this.#next.mergeBase }),
         ...(ready.from === undefined ? {} : { from: ready.from }),
         // What an earlier fetch brought, since the last fetch failed.
         offline: this.#failures > 0,
@@ -357,7 +365,10 @@ export class LocalCopy<R extends Clone = Repo> {
     const wanted = sameRefs(this.#wanted, refs);
     this.#wanted = refs;
     // Already fetching it, or waiting to try it again, or fetched.
-    if (wanted && (this.#fetching.kind !== 'idle' || sameRefs(this.#fetched, refs))) return;
+    if (wanted && (this.#fetching.kind !== 'idle' || sameRefs(this.#fetched, refs))) {
+      if (this.#fetching.kind === 'idle' && this.#lacks !== undefined) void this.#settle();
+      return;
+    }
     this.#fetch();
   }
 
@@ -367,8 +378,25 @@ export class LocalCopy<R extends Clone = Repo> {
     if (this.#closed || this.#shown === oid) return;
     this.#shown = oid;
     this.#ready = undefined;
+    this.#next = undefined;
     this.#changed();
     void this.#settle();
+  }
+
+  /**
+   * Starts the diff where its base branch has it start now, once that's elsewhere, as the reader
+   * asks.
+   */
+  restart(): void {
+    if (this.#closed || !this.#next) return;
+    this.#ready = this.#next;
+    this.#next = undefined;
+    this.#changed();
+  }
+
+  /** Settles once what it was last asked to want is fetched, or can't be for now. */
+  async caughtUp(): Promise<void> {
+    while (this.#running) await this.#running;
   }
 
   /**
@@ -456,6 +484,7 @@ export class LocalCopy<R extends Clone = Repo> {
       const has =
         github !== undefined && (await this.#have(repo, github, 'the base GitHub has it on'));
       const base = has ? github : fetched.baseTip;
+      this.#lacks = has ? undefined : github;
       this.#bases.set(fetched.head, base);
       if (wanted.head !== undefined) this.#bases.set(wanted.head, base);
       // The head on screen, if GitHub has moved on from it since, by its ID.
@@ -526,6 +555,12 @@ export class LocalCopy<R extends Clone = Repo> {
     }
     try {
       const opened = await repo;
+      const lacks = this.#lacks;
+      if (lacks !== undefined && (await opened.hasCommit(lacks)) && this.#lacks === lacks) {
+        const fetched = this.#fetched?.head;
+        if (fetched !== undefined) this.#bases.set(fetched, lacks);
+        this.#lacks = undefined;
+      }
       const base = this.#bases.get(head) ?? (await this.#earlierBase(opened, wanted));
       if (
         base === undefined ||
@@ -557,13 +592,15 @@ export class LocalCopy<R extends Clone = Repo> {
       }
       if (this.#closed || this.#shown !== head || this.#from !== from) return;
       // Its diff is drawn from where it started first, and stays as it is while its base branch
-      // changes under it: that's where it starts for everything that reads it, until it's shown anew.
+      // changes under it: that's where it starts for everything that reads it, until the reader asks
+      // for where it starts now.
       const drawn = this.#ready;
+      const next = { head, base, mergeBase, from: compared, folder: opened.folder };
       const stays =
         drawn?.head === head && drawn.from?.commit === from && drawn.mergeBase !== undefined;
-      this.#ready = stays
-        ? { ...drawn, base }
-        : { head, base, mergeBase, from: compared, folder: opened.folder };
+      const moved = stays && mergeBase !== undefined && mergeBase !== drawn.mergeBase;
+      this.#ready = stays ? { ...drawn, base } : next;
+      this.#next = moved ? next : undefined;
     } catch (error) {
       this.#options.log(`reading ${this.#name()}: ${failureOf(error).message}`);
     }

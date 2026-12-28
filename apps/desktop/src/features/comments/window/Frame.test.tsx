@@ -22,6 +22,7 @@ const said = vi.hoisted(() => ({
   login: 'tess-okafor',
   pending: false,
   threads: 'between' as 'beside' | 'between',
+  newStart: undefined as string | undefined,
 }));
 vi.mock('../../accounts/window/shared.ts', () => ({
   useAccounts: () => Array.from({ length: said.accounts }, (_, at) => ({ login: `account-${at}` })),
@@ -30,7 +31,11 @@ vi.mock('./mode.ts', () => ({ threadsMode: () => said.threads }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
-  usePull: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
+  usePull: () => ({
+    acting: { kind: 'account', login: said.login },
+    connection: { kind: 'live' },
+    newStart: said.newStart,
+  }),
   useRun: () => undefined,
   useTabState: () => said.pending,
 }));
@@ -76,6 +81,7 @@ afterEach(() => {
   said.login = 'tess-okafor';
   said.pending = false;
   said.threads = 'between';
+  said.newStart = undefined;
 });
 
 test('a box is from the account it’s written as, as it leaves with its view switched to another', () => {
@@ -97,6 +103,29 @@ test('a box is from the account it’s written as, as it leaves with its view sw
   flushSync(() => box.set({ where: { head: 'Line 6' } }));
   expect(parts.head.textContent).toContain('Line 6');
   expect(parts.head.textContent).toContain('as tess-okafor');
+  frame.destroy();
+});
+
+test('a comment refused for a base branch that changed says so no more once the diff starts there', () => {
+  said.newStart = 'b'.repeat(40);
+  const box = new Box('v12', ON_LINE, 'review', 'Kept');
+  const parts = {
+    head: part(),
+    note: part(),
+    preview: part(),
+    sent: part(),
+    dropzone: part(),
+    uploads: part(),
+    foot: part(),
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
+  const frame = frameOf(box)(parts, {} as Composer);
+  flushSync(() => box.set({ refusal: { kind: 'baseChanged', gone: false } }));
+  expect(parts.note.textContent).toContain('Show latest');
+  said.newStart = undefined;
+  flushSync(() => box.set({ where: { head: 'Line 6' } }));
+  expect(parts.note.textContent).toBe('');
+  expect(box.state.refusal).toBeUndefined();
   frame.destroy();
 });
 

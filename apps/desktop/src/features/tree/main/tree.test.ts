@@ -552,6 +552,21 @@ const json = (body: unknown) =>
     }),
   );
 
+it('marks what changed from where its pull request starts now, once its base branch changed', async () => {
+  const repo = await e2eClone();
+  const { tree, sent, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+  tree.update(e2eInfo(READY));
+  const was = await settled((each) => each.changesFrom === 'local');
+  tree.update(e2eInfo({ ...READY, newStart: APP_PULL.firstBase }));
+  expect(sent.at(-1)).toBe(was);
+
+  tree.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+  // The files at the head stay listed meanwhile.
+  expect(sent.at(-1)).toMatchObject({ from: 'local', listing: was.listing, changes: null });
+  const now = await settled((each) => each.changesFrom === 'local');
+  expect(changes(now)).not.toEqual(changes(was));
+});
+
 describe('a stack’s layer’s tree', () => {
   /** rozed-dev/e2e's e2/b and e2/c heads: #4, e2/c, holds e2/b's head. */
   const B = 'fd3d9a4102c1371a42100297822828c8cd12255c';

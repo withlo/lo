@@ -43,6 +43,7 @@ import type {
   FileText,
   FileVersions,
   Source,
+  TextsAsked,
   Version,
   WholeText,
 } from '../contract.ts';
@@ -122,6 +123,8 @@ interface At {
   problem: DiffProblem | undefined;
   /** What's been started for it, so nothing starts twice. */
   readonly started: Set<Source>;
+  /** Where the local copy's diff of the whole pull request starts, once it's read from there. */
+  localStart: Oid | undefined;
   /** The local copy's files as the comparison lists them, before any shows from where it left off. */
   listed: FileVersions[] | undefined;
   /** The files to show from where they left off, as the revisions feature last said. */
@@ -220,8 +223,9 @@ export class DiffTab {
 
   /**
    * Follows the tab as it is now, and what it compares: a new head on screen, another comparison
-   * of revisions, or another commit a stack's layer is compared with, starts the diff again. The
-   * whole pull request at the head on screen is read from the local copy once it's ready at that
+   * of revisions, or another commit a stack's layer is compared with, starts the diff again, and so
+   * does another start for the same comparison, as once the reader asks for the one a changed base
+   * branch gives it. The whole pull request at the head on screen is read from the local copy once it's ready at that
    * head, compared with that commit, and from GitHub's API until then, once GitHub has said the
    * head is its own. Two revisions are compared in the local copy; until the revisions feature has
    * both, if it says to wait, nothing is drawn.
@@ -281,10 +285,17 @@ export class DiffTab {
     if (copied) {
       // Until the copy has worked out where the head meets the commit it's compared with now, it
       // will soon: GitHub isn't asked meanwhile.
-      if (local.from?.commit === compareFrom && !at.started.has('local')) {
+      if (local.from?.commit !== compareFrom) return;
+      const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
+      if (!at.started.has('local')) {
         at.started.add('local');
-        const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
+        at.localStart = mergeBase;
         void this.#fromLocal(at, mergeBase);
+      } else if (at.localStart !== mergeBase && at.localStart && mergeBase) {
+        const again = this.#newAt(head, undefined, compareFrom, mergeBase);
+        again.wanted = screen.since;
+        again.started.add('local');
+        void this.#fromLocal(again, mergeBase);
       }
     } else if (info.acting !== undefined && !info.provisional && !at.started.has('github')) {
       at.started.add('github');
@@ -294,21 +305,28 @@ export class DiffTab {
 
   /**
    * Starts the diff again at `head`, of `comparing`, if it's two revisions, or else compared with
-   * `compareFrom`, if it's a stack's layer's start.
+   * `compareFrom`, if it's a stack's layer's start; `start`, where the local copy's starts, where the
+   * one before was the same but for that.
    */
-  #newAt(head: Oid, comparing: Comparing | undefined, compareFrom: Oid | undefined): At {
+  #newAt(
+    head: Oid,
+    comparing: Comparing | undefined,
+    compareFrom: Oid | undefined,
+    start?: Oid,
+  ): At {
     const at: At = {
       head,
       comparing,
       compareFrom,
       from: undefined,
-      start: undefined,
+      start,
       files: undefined,
       patches: [],
       partial: false,
       uncompared: false,
       problem: undefined,
       started: new Set(),
+      localStart: start,
       listed: undefined,
       wanted: undefined,
       since: undefined,
@@ -401,45 +419,37 @@ export class DiffTab {
     this.#options.drawn(head);
   }
 
-  /**
-   * The texts of the files at places `files` of the diff at `head`, of `comparison`, compared with
-   * `compareFrom`, with `since`'s files from where they left off, from `from`.
-   */
-  async texts(
-    head: string,
-    comparison: string | null,
-    compareFrom: string | null,
-    since: string | null,
-    from: Source,
-    files: readonly number[],
-  ): Promise<FileText[]> {
+  /** The texts of files of a diff, as the window asks for them: of the one on screen, or refused. */
+  async texts(asked: TextsAsked): Promise<FileText[]> {
     const at = this.#at;
+    const { from, files } = asked;
     if (
       !at ||
-      at.head !== head ||
-      (at.comparing?.key ?? null) !== comparison ||
-      (at.compareFrom ?? null) !== compareFrom ||
-      (at.since ?? null) !== since ||
+      at.head !== asked.at ||
+      (at.comparing?.key ?? null) !== asked.comparison ||
+      (at.compareFrom ?? null) !== asked.compareFrom ||
+      (at.start ?? null) !== asked.start ||
+      (at.since ?? null) !== asked.since ||
       at.from !== from ||
       !at.files
     ) {
       throw new IpcError('moved', 'The diff is of another head, comparison, start or source now.');
     }
     const list = at.files;
-    const asked = files.map((place) => {
+    const wanted = files.map((place) => {
       const file = list[place];
       if (!file) throw new IpcError('invalid', `The diff has no file at place ${place}.`);
       return { place, file };
     });
     if (from === 'github') {
-      return asked.map(({ place }): FileText => {
+      return wanted.map(({ place }): FileText => {
         const patch = at.patches[place];
         return patch === undefined
           ? { kind: 'missing', why: GITHUB_LEAVES_OUT, reason: GITHUB_LEAVES_OUT }
           : { kind: 'patch', patch };
       });
     }
-    const bytes = asked.reduce(
+    const bytes = wanted.reduce(
       (sum, { file }) => sum + (file.old?.size ?? 0) + (file.new?.size ?? 0),
       0,
     );
@@ -447,7 +457,7 @@ export class DiffTab {
     const opening = this.#options.reads.clone();
     if (!opening) throw new IpcError('unavailable', 'The local copy isn’t open.');
     const repo = await opening;
-    const blobs = asked.flatMap(({ file }) =>
+    const blobs = wanted.flatMap(({ file }) =>
       [file.old?.blob, file.new?.blob].filter((blob) => blob !== undefined),
     );
     try {
@@ -457,7 +467,7 @@ export class DiffTab {
       this.#options.log(`downloading the files to show: ${describe(error)}`);
     }
     const texts: FileText[] = [];
-    for (const { file } of asked) {
+    for (const { file } of wanted) {
       try {
         texts.push({
           kind: 'texts',

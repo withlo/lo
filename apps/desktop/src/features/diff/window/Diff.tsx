@@ -50,7 +50,7 @@ import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import { shownLayout } from './layout.ts';
-import { problemSays, type Snapshot } from './loader.ts';
+import { problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
@@ -67,17 +67,17 @@ const orders = tabState<KeptOrder | undefined>(() => undefined);
 /**
  * What each tab's last view compared: two revisions by their comparison's key, or the whole pull
  * request at a head, from where it starts. Another comparison is the reader's own doing, and draws
- * with the cursor's file at the top, but a newer push of the same draws where they were.
+ * with the cursor's file at the top, but a newer push of the same, or its new start once its base
+ * branch changed, draws where they were.
  */
 const compared = tabState<string | undefined>(() => undefined);
 
+/** What says what a diff compares. */
+type Compares = Pick<Ready, 'at' | 'comparison' | 'compareFrom' | 'restarts'>;
+
 /** What `ready` compares, as {@link compared} keeps it. */
-function comparisonOf(ready: {
-  at: string;
-  comparison: string | null;
-  compareFrom: string | null;
-}): string {
-  return ready.comparison ?? `head:${ready.at}:${ready.compareFrom ?? ''}`;
+function comparisonOf(ready: Compares): string {
+  return ready.comparison ?? `head:${ready.at}~${ready.restarts}:${ready.compareFrom ?? ''}`;
 }
 
 /**
@@ -247,7 +247,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const at = want.slice(0, want.indexOf('|'));
     // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
-    // newer push of the whole pull request: where the reader was, at the lines as it has them.
+    // newer push of the whole pull request, or where it starts now that its base branch changed:
+    // where the reader was, at the lines as it has them.
     const was = places.get(tab.id);
     const last = compared.get(tab.id);
     const another = last !== undefined && last !== drawing.comparison;
@@ -489,11 +490,9 @@ function takeAllDown(
 }
 
 /** What makes a view of `ready`'s files, in the order of `entries`, a new one. */
-function keyOf(
-  ready: { at: string; comparison: string | null; compareFrom: string | null },
-  entries: Parameters<typeof viewKey>[1],
-): string {
-  return viewKey(`${ready.at}|${ready.comparison ?? ''}|${ready.compareFrom ?? ''}`, entries);
+function keyOf(ready: Compares, entries: Parameters<typeof viewKey>[1]): string {
+  const { at, comparison, compareFrom, restarts } = ready;
+  return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${restarts}`, entries);
 }
 
 /**

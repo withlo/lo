@@ -216,6 +216,8 @@ export class PullTab {
   #shown: string | undefined;
   /** The commit its diff starts from, for a stack's layer the stacks feature compares with another. */
   #compareFrom: string | undefined;
+  /** Where a stack's layer's own changes start, as the stacks feature works it out. */
+  #ownStart: string | undefined;
   /** The head on screen the diff was drawn at, since what it starts from last changed. */
   #drawnAt: string | undefined;
   /**
@@ -263,6 +265,8 @@ export class PullTab {
   #waitingForSignIn: { signedOut: boolean } | undefined;
   /** What was last sent, so nothing is sent twice. */
   #saidPull: string | undefined;
+  /** The new start of the diff last sent with it. */
+  #saidStart: string | undefined;
   #saidFiles: string | undefined;
   #saidLocal: string | undefined;
   #saidInfo: string | undefined;
@@ -346,9 +350,10 @@ export class PullTab {
   /**
    * Reads the pull request again now, as the reader asks: its details and checks and every read
    * its views keep, at once, those of the middle views on screen first, and with `list`, the open
-   * pull requests its stack's tree is drawn from. The head on screen stays: a newer push shows as
-   * one, for the window to load. What failed is tried again, as Try again does, and a tab still
-   * opening goes on opening. Settles once that's all in, or can't be read now.
+   * pull requests its stack's tree is drawn from. The head on screen stays, and so does where its
+   * diff starts: a newer push shows as one, and a changed base branch too, for the window to load.
+   * What failed is tried again, as Try again does, and a tab still opening goes on opening. Settles
+   * once that's all in, or can't be read now.
    */
   async refresh({ front = [], list = false }: PullRefresh = {}): Promise<void> {
     if (this.#closed) return;
@@ -367,17 +372,43 @@ export class PullTab {
       await this.#read(this.#turn);
     } else {
       if (this.#active && !poller.open?.equals(this.pull)) await this.#setOpen(poller);
+      const base = this.#base?.sha;
       await poller.refresh(this.pull, { first: front.flatMap((view) => FRONT_READS[view]), list });
+      // Where the diff starts on another base, the local copy says.
+      if (this.#base?.sha !== base) await this.#local?.caughtUp();
     }
   }
 
-  /** Puts GitHub's newest head on screen, and the local copy at it. */
+  /**
+   * Puts GitHub's newest head on screen, and the local copy at it; or, once that's there, starts its
+   * diff where its base branch has it start now.
+   */
   reload(): void {
     const latest = this.#latest;
-    if (this.#closed || latest === undefined || latest === this.#shown) return;
+    if (this.#closed) return;
+    if (latest === undefined || latest === this.#shown) {
+      if (this.#newStart() === undefined) return;
+      // The diff is drawn anew.
+      this.#drawnAt = undefined;
+      this.#local?.restart();
+      return;
+    }
     this.#shown = latest;
     this.#provisional = false;
     this.#local?.show(latest);
+    this.#publish();
+  }
+
+  /** Where the diff on screen would start now that its base branch changed, if elsewhere. */
+  #newStart(): string | undefined {
+    const local = this.#localState();
+    return local.kind === 'ready' && local.head === this.#shown ? local.newStart : undefined;
+  }
+
+  /** The stacks feature says where the layer's own changes start: `commit`, or at its base branch. */
+  ownStart(commit: string | undefined): void {
+    if (this.#closed || commit === this.#ownStart) return;
+    this.#ownStart = commit;
     this.#publish();
   }
 
@@ -1264,7 +1295,10 @@ export class PullTab {
           if (now?.kind !== 'account') return undefined;
           return (await github.client(now.login)).token?.expose();
         },
-        changed: () => this.#publishLocal(),
+        changed: () => {
+          if (this.#newStart() === this.#saidStart) this.#publishLocal();
+          else this.#publish();
+        },
         log,
       });
     }
@@ -1272,8 +1306,18 @@ export class PullTab {
     this.#local.show(shown);
   }
 
+  /**
+   * The local copy as the tab shows it. A stack's layer whose own changes start where its diff does
+   * isn't offered another start as its base branch changes, as when the layer below was squashed
+   * into the branch it's on now.
+   */
   #localState(): LocalState {
-    if (this.#local) return this.#local.state;
+    if (this.#local) {
+      const { state } = this.#local;
+      if (state.kind !== 'ready' || state.mergeBase !== this.#ownStart) return state;
+      const { newStart: _, ...started } = state;
+      return started;
+    }
     const { status } = this.#options.git;
     if (status !== undefined && status.status !== 'found') {
       return { kind: 'noGit', git: troubleOf(status) };
@@ -1342,6 +1386,7 @@ export class PullTab {
     // Only while what's shown may be out of date, so a read that confirms it changes nothing sent.
     const stale = connection.kind !== 'live' && connection.kind !== 'limitLow';
     const checked = this.#savedAt;
+    const newStart = this.#newStart();
     return {
       id: this.id,
       loading:
@@ -1353,6 +1398,7 @@ export class PullTab {
       problem,
       shown: shown ?? null,
       newer: latest !== undefined && shown !== undefined && latest !== shown ? latest : null,
+      ...(newStart === undefined ? {} : { newStart }),
       ...((stale || problem?.kind === 'failed') && checked !== undefined
         ? { checked: Math.round(checked) }
         : {}),
@@ -1363,6 +1409,7 @@ export class PullTab {
     if (this.#closed) return;
     const view = this.#view();
     const said = JSON.stringify(view);
+    this.#saidStart = view.newStart;
     if (said !== this.#saidPull) {
       this.#saidPull = said;
       this.#options.publish.pull(view);

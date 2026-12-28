@@ -136,9 +136,9 @@ export default defineFeature(contract, {
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, commit, path, previous }) =>
       started(commentable).read(id, commit, path, previous),
-    send: ({ id, as, place, text, how }, { use }) =>
+    send: ({ id, as, place, text, how, moves }, { use }) =>
       started(writer).keeping(id, as, place, text, () =>
-        use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
+        use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves)),
       ),
     check({ id, place }) {
       started(writer).check(id, place);

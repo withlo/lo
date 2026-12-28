@@ -54,6 +54,7 @@ import {
   reads,
   readWhole,
   setWholeDrawn,
+  startOf,
   tooLargeReason,
   wholeWork,
 } from './whole.ts';
@@ -131,12 +132,12 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const open = useTabState(opened, tab.id);
   const read = useTabState(reads, tab.id);
   const loader = loaderOf(tab.id);
-  const { state } = useSnapshot(loader);
+  const snapshot = useSnapshot(loader);
+  const { state } = snapshot;
   const local = useLocalCopy(tab.id);
   const page = usePage();
   const head = state?.at ?? undefined;
-  // A stack's layer's base side starts where its diff does.
-  const from = state?.compareFrom ?? null;
+  const from = startOf(snapshot, open?.version ?? 'new');
   const copyReady = local?.kind === 'ready' && local.head === head;
   const change = open && changedIn(state?.files, open.key);
   const path = open && pathIn(change, open.version, () => open.path);

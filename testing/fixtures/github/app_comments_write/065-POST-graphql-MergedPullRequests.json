@@ -1,0 +1,118 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "MergedPullRequests",
+    "variables": {
+      "b0": "landed/1/c",
+      "b1": "landed/2/base",
+      "b2": "landed/5/b",
+      "b3": "landed/5/base",
+      "b4": "stack/m",
+      "b5": "landed/1/c",
+      "b6": "landed/1/c",
+      "b7": "landed/1/c",
+      "b8": "landed/1/c",
+      "b9": "landed/1/c",
+      "first": 5,
+      "name": "e2e",
+      "owner": "rozed-dev"
+    },
+    "query_sha256": "8b17e59a6697df65d96fef132e12626f70283bebeb7f4aaec98a3c753c4a8794"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4485",
+      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "515"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4485,
+          "used": 515,
+          "resetAt": "2026-12-28T04:13:27Z"
+        },
+        "repository": {
+          "b0": {
+            "nodes": []
+          },
+          "b1": {
+            "nodes": []
+          },
+          "b2": {
+            "nodes": []
+          },
+          "b3": {
+            "nodes": []
+          },
+          "b4": {
+            "nodes": [
+              {
+                "number": 86,
+                "createdAt": "2026-11-13T01:17:38Z",
+                "baseRefName": "stack/mroot",
+                "baseRef": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "b9050e628da6814abaf5ccf553627bdd627910d0"
+                  },
+                  "refUpdateRule": null
+                },
+                "headRefName": "stack/m",
+                "headRefOid": "a5f519461fbac8b315f978b48deb5cf66ca22a22",
+                "isCrossRepository": false,
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "f172f534665fa9972cb7efc8ed4881b381bcd304"
+                      }
+                    },
+                    {
+                      "commit": {
+                        "oid": "a5f519461fbac8b315f978b48deb5cf66ca22a22"
+                      }
+                    }
+                  ]
+                },
+                "mergeCommit": {
+                  "oid": "b9050e628da6814abaf5ccf553627bdd627910d0",
+                  "parents": {
+                    "nodes": [
+                      {
+                        "oid": "28c4eeff168c2baf91d2b902b85d06e94f8a90c9"
+                      }
+                    ]
+                  }
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "b5": {
+            "nodes": []
+          },
+          "b6": {
+            "nodes": []
+          },
+          "b7": {
+            "nodes": []
+          },
+          "b8": {
+            "nodes": []
+          },
+          "b9": {
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

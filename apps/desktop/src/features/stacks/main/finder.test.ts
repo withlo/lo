@@ -233,6 +233,8 @@ function started(
   const logged: string[] = [];
   /** Each start set, by the tab it's set for: a commit, or nothing for the base branch. */
   const starts: [string, string | undefined][] = [];
+  /** Where each tab's layer's own changes start, as last said. */
+  const owns: [string, string | undefined][] = [];
   const finder = new StackFinder({
     poller: (login) =>
       poller && login === LOGIN
@@ -240,12 +242,13 @@ function started(
         : Promise.reject(new Error(`Lo isn't signed in to ${login}`)),
     publish: (state) => sent.push(stackSchema.parse(state)),
     compareFrom: (id, commit) => starts.push([id, commit]),
+    ownStart: (id, commit) => owns.push([id, commit]),
     log: (line) => logged.push(line),
     now,
     overviews,
     offers,
   });
-  return { finder, sent, logged, starts };
+  return { finder, sent, logged, starts, owns };
 }
 
 /** The tab of pull request `number` in rozed-dev/e2e, acting as rozed-bot. */
@@ -658,7 +661,7 @@ describe('where the layer on screen starts', () => {
     const found = await recorded('app_stack', E2E);
     const { list, rules } = found;
     const poller = new FakePoller();
-    const { finder, starts } = started(poller);
+    const { finder, starts, owns } = started(poller);
     const c = { onScreen: true, head: headIn(list, 84) };
     // #84's diff was drawn before its stack was known.
     finder.follow([tab(84, { ...c, drawn: true })]);
@@ -672,6 +675,8 @@ describe('where the layer on screen starts', () => {
       action: 'Hide #83’s changes',
       commit: b,
     });
+    // Its own changes start there, wherever its diff does.
+    expect(owns).toEqual([['t84', b]]);
     // Only what's offered is taken.
     expect(finder.useStart('t84', null)).toBe(false);
     expect(finder.useStart('t84', b)).toBe(true);
