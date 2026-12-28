@@ -52,8 +52,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
       [0, 'PullRequestCheck'],
       [0, 'PullRequest'],
       [0, 'GET /pulls/2'],
-      // Around the first to be read, then around both.
-      [0, 'StackNeighbours'],
+      // Around both at once: what each is shows before its check is in.
       [0, 'StackNeighbours'],
       [0, 'TrunkRules'],
     ),
@@ -61,7 +60,6 @@ test('the first poll fetches everything and later ones only ask', async () => {
   expect(t.events().toSorted()).toEqual([
     'check #1',
     'details #1: feat: stack layer A',
-    'open PRs of rozed-dev/playground: 1',
     'open PRs of rozed-dev/playground: 2',
     'rulesets of rozed-dev/playground',
     'summary #1: feat: stack layer A',
@@ -81,7 +79,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
 
   // The open PR is asked about changes since GitHub last updated it.
   const since = lastModified(at(recorded(), 0));
-  expect(t.http.seen[7]?.headers.get('if-modified-since')).toBe(since);
+  expect(t.http.seen[6]?.headers.get('if-modified-since')).toBe(since);
   expect(t.status()).toEqual(QUIET);
 
   const answered = t.poller.pullRequest(pr(1));
@@ -148,9 +146,9 @@ test('details are fetched again only when what they say changed', async () => {
   expect(t.events()).toEqual([
     'summary #1: feat: stack layer A',
     'check #1',
-    'details #1: feat: stack layer A',
     'rulesets of rozed-dev/playground',
     'open PRs of rozed-dev/playground: 1',
+    'details #1: feat: stack layer A',
     'check #1',
     'summary #1: retitled',
     'details #1: retitled',

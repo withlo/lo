@@ -54,6 +54,12 @@ export interface ReadKind<T> {
    * whichever of the two goes first: that shows on the 5-minute refresh, as after any read.
    */
   readonly agrees?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
+  /**
+   * Has it read again as soon as GitHub gives a newer date for the pull request's last change, beside
+   * the check that says what changed, and held to that as a first read is, as {@link agrees} says. It
+   * watches that date, `/updatedAt`.
+   */
+  readonly early?: boolean | undefined;
 }
 
 /** A kind of read, whatever it reads: what names it. */
@@ -70,6 +76,19 @@ export function stamp(check: unknown, watched: readonly string[]): string {
       return found.present ? canonical(found.value) : '<absent>';
     })
     .join('\n');
+}
+
+/**
+ * When the pull request last changed, in milliseconds since the Unix epoch, as `stamped` has it, a
+ * {@link stamp} of the fields `watched`: nothing when it has no such date.
+ */
+export function stampDate(
+  stamped: string | undefined,
+  watched: readonly string[],
+): number | undefined {
+  const date = stamped?.split('\n')[watched.indexOf('/updatedAt')];
+  const at = date === undefined ? NaN : Date.parse(date.replaceAll('"', ''));
+  return Number.isNaN(at) ? undefined : at;
 }
 
 /**
@@ -239,12 +258,14 @@ export const PENDING_REVIEW: ReadKind<PendingReviewRead> = {
  *
  * The timeline says all of these itself but how many items it shows: when the newest was made, when
  * the description was edited, and the checks of the head's commit, which has to be among its items.
- * An item deleted moves the pull request's own date, as an edit does.
+ * An item deleted moves the pull request's own date, as an edit does. So what's new is read as soon
+ * as that date moves, without the check.
  */
 export const TIMELINE: ReadKind<PullRequestTimeline> = {
   name: 'Timeline',
   watched: ['/timelineEvents', '/statusCheckRollup', '/lastEditedAt', '/updatedAt'],
   around: timelineAround,
+  early: true,
   agrees: ({ description, items, shownUpdatedAt }, check) =>
     shownUpdatedAt === check.timelineEvents.updatedAt &&
     description.lastEditedAt === (check.lastEditedAt ?? undefined) &&

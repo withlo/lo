@@ -798,7 +798,14 @@ interface Commented {
   changed: number;
 }
 
-/** How GitHub answers {@link besideCheck}'s requests. */
+/** The same read, as one that goes early: its check dates a comment. */
+const EARLY: ReadKind<number> = {
+  ...BESIDE,
+  watched: [...BESIDE.watched, '/updatedAt'],
+  early: true,
+};
+
+/** How GitHub answers {@link besideCheck}'s requests, and how Lo asks. */
 interface Answering {
   /** How far GitHub's clock is ahead of this computer's, in seconds. */
   ahead?: number;
@@ -808,19 +815,35 @@ interface Answering {
   taking?: { check: number; read: number };
   /** Until when it fails the check, in seconds from the start. */
   failsUntil?: number;
+  /** Until when its checks are of before the last change, in seconds from the start. */
+  behindUntil?: number;
+  /** The kind of read. */
+  kind?: ReadKind<number>;
+  /** Whether Lo glances at the pull request too, every 3 seconds. */
+  glances?: boolean;
 }
 
 /**
- * Opens PR #1, as GitHub has it in `there` whenever it's asked, with a {@link BESIDE} read of it that
- * takes a second, half as long as its check. Notes when each run went, and whether each `read` event
- * amends the first. It's checked every 10 seconds.
+ * Opens PR #1, as GitHub has it in `there` whenever it's asked, with a read of it that takes a second,
+ * half as long as its check. Notes when each run went, and whether each `read` event amends the first.
+ * It's checked every 10 seconds.
  */
 async function besideCheck(
   name: string,
   there: Commented,
-  { ahead = 0, before, taking = { check: 2, read: 1 }, failsUntil = 0 }: Answering = {},
+  {
+    ahead = 0,
+    before,
+    taking = { check: 2, read: 1 },
+    failsUntil = 0,
+    behindUntil = 0,
+    kind = BESIDE,
+    glances = false,
+  }: Answering = {},
 ) {
   const r = recorded();
+  const first = { ...there };
+  const dated = (now: Commented) => new Date(wall(now.changed + ahead)).toISOString();
   const failed = { ...at(r, 1), response: { status: 502, headers: {}, body: null } };
   // Not the poll's own read of the pull request, which it would share.
   const path = `/repos/${pr(1).repo.toString()}/issues/1`;
@@ -828,23 +851,29 @@ async function besideCheck(
   let check: () => Interaction = () => failed;
   const t = await Polling.start(name, [...r, comment(r)], {
     ahead,
-    config: { openInterval: 10_000 },
+    config: { openInterval: 10_000, ...(glances ? { glanceInterval: 3000 } : {}) },
     delay(what) {
       if (what === 'PullRequestCheck') return taking.check * 1000;
       return what.startsWith('POST') ? 500 : taking.read * 1000;
     },
     there(what) {
       if (what === 'GET /issues/1') return read;
+      if (what.startsWith('GET /pulls/1 ') && kind.early) {
+        return withBody(at(r, 0), (body) => {
+          object(body)['updated_at'] = dated(there);
+        });
+      }
       return what === 'PullRequestCheck' ? check() : undefined;
     },
   });
-  check = () =>
-    t.now() < failsUntil
-      ? failed
-      : checkWith(r, (pull) => {
-          pull['comments'] = { totalCount: there.comments };
-          pull['updatedAt'] = new Date(wall(there.changed + ahead)).toISOString();
-        });
+  check = () => {
+    if (t.now() < failsUntil) return failed;
+    const now = t.now() < behindUntil ? first : there;
+    return checkWith(r, (pull) => {
+      pull['comments'] = { totalCount: now.comments };
+      pull['updatedAt'] = dated(now);
+    });
+  };
   const runs: number[] = [];
   const amends: boolean[] = [];
   t.poller.onEvent((event) => {
@@ -852,7 +881,7 @@ async function besideCheck(
   });
   const keep = () => {
     void t.poller.setOpen(pr(1));
-    void t.poller.readCached(pr(1), BESIDE, async (github) => {
+    void t.poller.readCached(pr(1), kind, async (github) => {
       runs.push(t.now());
       const value = runs.length === 1 && before !== undefined ? before : there.comments;
       return github.get(path, () => value);
@@ -860,7 +889,7 @@ async function besideCheck(
   };
   keep();
   await t.run();
-  return { t, runs, amends, keep, value: () => t.poller.cachedRead(pr(1), BESIDE)?.value };
+  return { t, runs, amends, keep, value: () => t.poller.cachedRead(pr(1), kind)?.value };
 }
 
 test('a first read goes beside the first check, and once where that says it’s current', async () => {
@@ -1017,6 +1046,109 @@ test('a write between a first read and the first check has it read again', async
   expect(runs).toHaveLength(2);
   await t.runUntil(100);
   expect(runs).toHaveLength(2);
+});
+
+test('a change a glance finds is read beside the check, and once more as it’s seconds old', async () => {
+  const there = { comments: 3, changed: -60 };
+  const glancing = { kind: EARLY, glances: true };
+  const { t, runs, amends, value } = await besideCheck('early_glance', there, glancing);
+  await t.runUntil(4);
+  expect(runs).toEqual([0]);
+  Object.assign(there, { comments: 4, changed: 4 });
+  // The glance at 5 s hears of it at 6, and its check comes at 8.
+  await t.runUntil(7.5);
+  expect([runs, value()]).toEqual([[0, 6], 4]);
+  await t.runUntil(30);
+  expect([runs, amends]).toEqual([
+    [0, 6, 8],
+    [false, false],
+  ]);
+});
+
+test('a change that isn’t in what goes early has it read once, however long its check takes', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs } = await besideCheck('early_other', there, {
+    kind: EARLY,
+    glances: true,
+    taking: { check: 5, read: 1 },
+  });
+  await t.runUntil(10);
+  // A new title, which the check from before says nothing of.
+  there.changed = 10;
+  await t.runUntil(40);
+  expect(runs).toEqual([0, 18]);
+});
+
+test('a second change just after one a glance found is news too', async () => {
+  const there = { comments: 3, changed: -60 };
+  const glancing = { kind: EARLY, glances: true };
+  const { t, amends, value } = await besideCheck('early_news', there, glancing);
+  await t.runUntil(4);
+  Object.assign(there, { comments: 4, changed: 4 });
+  await t.runUntil(7.5);
+  Object.assign(there, { comments: 5, changed: 7 });
+  await t.runUntil(30);
+  expect([amends, value()]).toEqual([[false, false, false], 5]);
+});
+
+test('a change from a while ago is read once, beside the check, as its tab comes back', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs, value } = await besideCheck('early_back', there, { kind: EARLY });
+  await t.runUntil(5);
+  void t.poller.watch(pr(1));
+  void t.poller.setOpen(undefined);
+  Object.assign(there, { comments: 4, changed: 20 });
+  await t.runUntil(60);
+  expect(runs).toEqual([0]);
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(62.5);
+  expect([runs, value()]).toEqual([[0, 61], 4]);
+  await t.runUntil(100);
+  expect(runs).toHaveLength(2);
+});
+
+test('a change while lo was closed is read once, beside the check', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs, keep, value } = await besideCheck('early_restart', there, { kind: EARLY });
+  await t.runUntil(5);
+  Object.assign(there, { comments: 4, changed: 10 });
+  await t.runUntil(30);
+  runs.length = 0;
+  Object.assign(there, { comments: 5, changed: 32 });
+  await t.restart();
+  await t.runUntil(60);
+  keep();
+  await t.runUntil(62.5);
+  expect([runs, value()]).toEqual([[61], 5]);
+  await t.runUntil(100);
+  expect(runs).toHaveLength(1);
+});
+
+test('what a comment of yours changed is read once, after its check', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs } = await besideCheck('early_write', there, { kind: EARLY });
+  await t.runUntil(5);
+  Object.assign(there, { comments: 4, changed: 5 });
+  void postComment(t.poller);
+  await t.runUntil(100);
+  // Posted by 5.5 s, and checked by 7.5.
+  expect(runs).toEqual([0, 7]);
+});
+
+test('a check from before a change says nothing of what was read for it', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs, value } = await besideCheck('early_behind', there, {
+    kind: EARLY,
+    glances: true,
+    behindUntil: 10,
+  });
+  await t.runUntil(4);
+  Object.assign(there, { comments: 4, changed: 4 });
+  await t.runUntil(17);
+  expect([runs, value()]).toEqual([[0, 6], 4]);
+  await t.runUntil(40);
+  // The next poll's says when it changed.
+  expect(runs).toHaveLength(3);
 });
 
 test('nothing goes beside the check of a pr github won’t answer for once that failed', async () => {

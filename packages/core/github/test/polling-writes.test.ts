@@ -165,9 +165,9 @@ test.for([
     await t.runUntil(5);
     pull.head = 'two';
     let secs = 5;
-    for (; t.poller.summary(pr(1))?.head.sha !== 'two'; secs += 0.1) await t.runUntil(secs);
+    for (; t.poller.check(pr(1))?.headRefOid !== 'two'; secs += 0.1) await t.runUntil(secs);
     expect(secs).toBeLessThan(9);
-    expect(t.poller.check(pr(1))?.headRefOid).toBe('two');
+    expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
     await t.runUntil(secs + 2);
     expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('at two');
     clearInterval(writing);

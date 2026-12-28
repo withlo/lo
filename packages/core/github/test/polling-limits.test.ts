@@ -330,7 +330,6 @@ test('requests refused together are one refusal, then go one at a time, what the
     [63, 'StackNeighbours'],
     [64, 'PullRequest'],
     [65, 'TrunkRules'],
-    [66, 'StackNeighbours'],
   ]);
   // Ten minutes after the pause, several go at once again.
   await t.runUntil(700);
