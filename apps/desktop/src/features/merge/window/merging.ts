@@ -45,6 +45,7 @@ import {
   outcomeTitle,
   refusalText,
   shownMethod,
+  silentTitle,
 } from './words.ts';
 
 function messageOf(error: unknown): string {
@@ -458,7 +459,7 @@ export function heardJob(job: JobView, quiet = false): void {
   jobs.set(pull, job);
   merging.setState({ jobs });
   if (job.state.kind === 'merged') forgetTyped(job.key);
-  const line = doneLine(job) ?? outcomeTitle(job);
+  const line = doneLine(job) ?? outcomeTitle(job) ?? silentTitle(job);
   // Under way again, as once it's checked again, how it ends then is said too.
   if (line === undefined) said.delete(job.key);
   else if (quiet) said.set(job.key, line);

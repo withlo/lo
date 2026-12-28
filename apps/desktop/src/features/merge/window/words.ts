@@ -1621,9 +1621,24 @@ export function outcomeTitle(job: JobView): string | undefined {
   }
 }
 
-/** The reason under {@link outcomeTitle}, in the core's words, and what GitHub showed since. */
+/**
+ * What's said of a merge confirmed before Lo last quit, which GitHub took, while GitHub doesn't
+ * answer how it went, as offline; its tab's header says it's still merging.
+ */
+export function silentTitle(job: JobView): string | undefined {
+  const { state } = job;
+  return job.earlier === true && state.kind === 'pending' && state.trouble !== null
+    ? 'Merge not confirmed'
+    : undefined;
+}
+
+/**
+ * The reason under {@link outcomeTitle} or {@link silentTitle}, in the core's words, and what GitHub
+ * showed since.
+ */
 export function outcomeDetail(job: JobView): string {
   const said: string[] = [];
+  if (job.state.kind === 'pending' && job.state.trouble !== null) said.push(troubleLine());
   if (job.state.kind === 'refused') said.push(refusalText(job.state.refusal));
   if (job.state.kind === 'unknown') {
     said.push(job.state.text);
