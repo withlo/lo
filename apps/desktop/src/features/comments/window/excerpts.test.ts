@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { EXCERPTS_AN_ASK, EXCERPTS_CHARACTERS, MARKDOWN_LIMIT } from '../jobs.ts';
+import { MARKDOWN_LIMIT } from '../contract.ts';
+import { EXCERPTS_AN_ASK, EXCERPTS_CHARACTERS } from '../jobs.ts';
 import { ExcerptStore, KEPT } from './excerpts.ts';
 
 /** A store whose asks run when a test says, and the asks it made. */

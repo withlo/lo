@@ -42,8 +42,8 @@ const test = base.extend<{ github: ReplayServer; githubOrigin: string }>({
 // The diff, not the overview, is what the tab opens on.
 test.use({ settings: DIFF_FIRST });
 
-/** Waits for the account from the token file, then opens #23's tab. */
-async function open(page: Page): Promise<void> {
+/** Waits for the account from the token file, then opens #23's tab, and answers with its id. */
+async function open(page: Page): Promise<string> {
   await expect
     .poll(async () => JSON.stringify(await page.evaluate(() => window.lo.invoke('accounts.list'))))
     .toContain('rozed-bot');
@@ -53,6 +53,17 @@ async function open(page: Page): Promise<void> {
     NUMBER,
   );
   if (!reply.ok) throw new Error(JSON.stringify(reply));
+  return String(reply.value);
+}
+
+/** What main kept of the HTML of tab `id`'s description, as its reply. */
+function keptDescription(page: Page, id: string): Promise<string> {
+  return page.evaluate(async (tab) => {
+    const shown = JSON.stringify(await window.lo.invoke('timeline.show', { id: tab }));
+    const description: unknown = JSON.parse(shown).value.timeline.timeline.description.body;
+    const asked = { id: tab, posts: [], description };
+    return JSON.stringify(await window.lo.invoke('comments.kept', asked));
+  }, id);
 }
 
 /**
@@ -77,7 +88,7 @@ async function focusedOn(page: Page, id: string): Promise<void> {
 test('` steps from the diff to the timeline, read as it’s first shown; j, k and Tab move through it, and a row’s menu acts on the row', async ({
   page,
 }) => {
-  await open(page);
+  const tab = await open(page);
   await focusedOn(page, 'diff.view');
   await page.keyboard.press('`');
 
@@ -95,6 +106,10 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
   await expect(rows.nth(2)).toContainText(
     "Fixture E11: the pending review's summary, submitted as a comment.",
   );
+
+  await test.step('what GitHub rendered of a post is kept, for the next time', async () => {
+    await expect.poll(() => keptDescription(page, tab)).toContain('<p dir=');
+  });
 
   // The keyboard starts on the description, the first row.
   const on = async () => {
