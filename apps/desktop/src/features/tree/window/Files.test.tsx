@@ -23,7 +23,7 @@ import {
 import { Files } from './Files.tsx';
 import feature from './index.ts';
 import { fileOrder, followFile, holdTree, onShowFile } from './shared.ts';
-import { choices, focus, onScreen, setOpen, showState, shown, states } from './store.ts';
+import { choices, focus, onScreen, reveal, setOpen, showState, shown, states } from './store.ts';
 
 // The tab on screen, for the keys that act on it; the tab feature isn't loaded.
 const screen = vi.hoisted(() => ({ tab: undefined as unknown }));
@@ -146,7 +146,7 @@ const LOCAL: TreeState = {
 };
 
 afterEach(() => {
-  for (const store of [states, focus, onScreen]) store.set(TAB.id, undefined);
+  for (const store of [states, focus, onScreen, reveal]) store.set(TAB.id, undefined);
   choices.set(TAB.id, { changedOnly: false, opened: new Set(), closed: new Set() });
   setting.mode = 'tree';
 });
@@ -225,6 +225,24 @@ describe('the files panel', () => {
     expect(row('src/parser.ts')?.getAttribute('data-hit')).not.toBeNull();
   });
 
+  it('keeps the file it marks in view as the next files come in, in the frame they do', () => {
+    onScreen.set(TAB.id, 'src/parser.ts');
+    const { container, row } = render();
+    const at = () => container.querySelector('[role="tree"]')!.scrollTop;
+    const was = at();
+    act(() => holdTree(TAB.id, true));
+    onTestFinished(() => act(() => holdTree(TAB.id, false)));
+    // The push deletes a file listed above it.
+    act(() =>
+      showState({ ...LOCAL, changes: [change('data/a.txt', 'deleted'), ...LOCAL.changes!] }),
+    );
+    expect(at()).toBe(was);
+    act(() => holdTree(TAB.id, false));
+    expect(row('data/a.txt')).not.toBeNull();
+    expect(row('src/parser.ts')?.getAttribute('aria-current')).toBe('true');
+    expect(at()).toBeGreaterThan(was);
+  });
+
   it('says why only the changed files show', () => {
     const { container } = render({
       ...LOCAL,
@@ -289,6 +307,14 @@ describe('following the diff', () => {
     act(() => followFile(TAB.id, 'data/numbers.txt'));
     expect(row('src/parser.ts')?.getAttribute('aria-current')).toBeNull();
     expect(row('data/numbers.txt')?.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('marks the file the tab was left on and scrolls to it, on a view that shows none', () => {
+    // As the tab brings it back after a restart.
+    onScreen.set(TAB.id, 'src/parser.ts');
+    const { container, row } = render();
+    expect(row('src/parser.ts')?.getAttribute('aria-current')).toBe('true');
+    expect(container.querySelector('[role="tree"]')?.scrollTop).toBeGreaterThan(0);
   });
 
   it('asks the diff to show a changed file, and refuses while no diff can', () => {

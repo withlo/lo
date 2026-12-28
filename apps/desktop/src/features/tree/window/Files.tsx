@@ -153,6 +153,11 @@ export function Files({
 
   useEffect(() => {
     if (states.get(tab.id) === undefined) catchUp(tab.id);
+    // After a restart, on the file the tab was left on, whichever view it opens on.
+    const file = onScreen.get(tab.id);
+    if (file !== undefined && reveal.get(tab.id) === undefined) {
+      reveal.set(tab.id, { key: file, count: 1 });
+    }
   }, [tab.id]);
 
   // While the panel is drawn, main reads its list right after what the view on screen waits on.

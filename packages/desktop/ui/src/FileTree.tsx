@@ -1,7 +1,6 @@
 import { cva } from 'class-variance-authority';
 import {
   memo,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -228,7 +227,10 @@ export interface FileTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
   onRowClick?: ((key: string, twisty: boolean) => void) | undefined;
   /** A right-click on a file's row. */
   onFileMenu?: ((key: string, event: MouseEvent<HTMLElement>) => void) | undefined;
-  /** Scrolls the row with this key into view, each time the count changes. */
+  /**
+   * Scrolls the row with this key into view, each time the count changes. It stays in view as rows
+   * come above it, as a folder's do once they're read, until the reader scrolls or presses in the tree.
+   */
   reveal?: { key: string; count: number } | undefined;
   /**
    * Whether two revisions are compared: the files that changed between them stand out, and the
@@ -265,8 +267,6 @@ export function FileTree({
   ...rest
 }: FileTreeProps) {
   const scroller = useRef<HTMLDivElement | null>(null);
-  const shown = useRef(rows);
-  shown.current = rows;
   // Each row asks for these as it's clicked, so a caller that gives others draws no row again.
   const asks = useRef({ onRowClick, onFileMenu });
   asks.current = { onRowClick, onFileMenu };
@@ -285,11 +285,15 @@ export function FileTree({
     return () => observer.disconnect();
   }, []);
 
-  // Brings a row into view when asked.
-  useEffect(() => {
+  // Brings a row into view when asked, and keeps it there as rows come, before they're painted.
+  const kept = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    kept.current = reveal?.key;
+  }, [reveal]);
+  useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || reveal === undefined) return;
-    const index = shown.current.findIndex((each) => each.key === reveal.key);
+    if (!element || kept.current === undefined) return;
+    const index = rows.findIndex((each) => each.key === kept.current);
     if (index < 0) return;
     const top = index * ROW_HEIGHT;
     if (top < element.scrollTop) element.scrollTop = top;
@@ -297,7 +301,7 @@ export function FileTree({
       element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
     }
     setView({ top: element.scrollTop, height: element.clientHeight });
-  }, [reveal]);
+  }, [reveal, rows]);
 
   // A tree too short to measure (or measured before it's laid out) draws a screenful.
   const height = view.height > 0 ? view.height : ROW_HEIGHT * 40;
@@ -309,6 +313,11 @@ export function FileTree({
     scroller.current = element;
     if (typeof treeRef === 'function') treeRef(element);
     else if (treeRef) treeRef.current = element;
+  };
+
+  // The reader moved in the tree, so what they look at is theirs to keep.
+  const letGo = () => {
+    kept.current = undefined;
   };
 
   // With nothing to list it's a group holding the message, not a tree without items, and no stop
@@ -326,6 +335,9 @@ export function FileTree({
       }
       onFocus={() => setHasFocus(true)}
       onBlur={() => setHasFocus(false)}
+      onWheelCapture={letGo}
+      onPointerDownCapture={letGo}
+      onKeyDownCapture={letGo}
       {...rest}
     >
       {none && empty}
