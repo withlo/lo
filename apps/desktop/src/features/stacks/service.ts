@@ -1,18 +1,18 @@
 // What the stacks feature offers the others in main: a repository's stacks as an account's poller
-// lists its open pull requests, with how fresh and whole that list is; whether a conversion to a
-// GitHub stack is changing its base branches; and a way to hold conversions back while Lo merges
-// pull requests on their path, since stacks can't ask the feature that merges.
+// lists the open pull requests around its tabs', with how fresh and whole that list is; whether a
+// conversion to a GitHub stack is changing its base branches; and a way to hold conversions back
+// while Lo merges pull requests on their path, since stacks can't ask the feature that merges.
 
 import type { RepoRef } from '@lo/github';
 import type { Facts, Plan, Reason, Stacks } from '@lo/stacks';
 
 import { defineService } from '../../main/services.ts';
 
-/** A repository's stacks, as an account's poller lists its open pull requests. */
+/** The stacks of a repository's tabs, as an account's poller lists the open pull requests around them. */
 export interface Forest {
   /**
-   * The stacks found among the open pull requests, with the merged ones they link through. Their
-   * `gaps` say what the reads left out, which keeps every plan from being made.
+   * The stacks found among those pull requests, with the merged ones they link through. Their `gaps`
+   * say what the reads left out, which keeps every plan from being made.
    */
   readonly stacks: Stacks;
   /**
@@ -27,13 +27,18 @@ export interface Forest {
    * requests read after it: a list read again unchanged confirms it.
    */
   readonly listedAt: number;
-  /** The time between lists of the repository's open pull requests now, in milliseconds. */
+  /** The time between those lists now, in milliseconds. */
   readonly listEvery: number;
   /**
-   * Whether the list holds every open pull request: false over 1,000, when the oldest are left
-   * out and a layer above one of them may sit on its branch as a root.
+   * Whether the list holds every one around the tabs' pull requests: false over 1,000, when some
+   * are left out and a layer above one of them may sit on its branch as a root.
    */
   readonly whole: boolean;
+  /**
+   * Whether the list was read around pull request `number`, so its stack is known: not yet for one
+   * whose tab just opened, and never for one no tab of the account shows a stack with.
+   */
+  covers(number: number): boolean;
   /**
    * What `@lo/stacks`' `planConversion` says of making the chain through layer `number` a GitHub
    * stack, given `facts`, which only GitHub knows: its plan, or every reason there's none.
@@ -81,10 +86,10 @@ export type ConversionHold = (repo: RepoRef, prs: readonly number[]) => readonly
 /** Each repository's stacks and conversions, for the features that merge. */
 export interface ForestService {
   /**
-   * `repo`'s stacks as `login`'s poller lists its open pull requests now, worked out from the list
-   * and rulesets as they are when asked, so asking again once the poller changes gives the new
-   * ones. Nothing until both have been read, which the poller does for the repositories pull
-   * requests' tabs are in, and nothing for an account no tab acts as.
+   * The stacks in `repo` of `login`'s tabs, as its poller lists the open pull requests around them
+   * now, worked out from the list and rulesets as they are when asked, so asking again once the
+   * poller changes gives the new ones. Nothing until both have been read, and nothing for an account
+   * no tab acts as.
    */
   forest(repo: RepoRef, login: string): Forest | undefined;
   /**

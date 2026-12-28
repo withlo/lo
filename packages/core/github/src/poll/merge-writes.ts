@@ -9,8 +9,8 @@
  *
  * The open pull request's check sees a merge, a queue entry and a base branch change. Auto-merge
  * shows in it only as a timeline event, so turning it on or off also reads the merge facts again. A
- * GitHub stack shows in the repository's list of open pull requests, which every stack write lists
- * again, and in each of its pull requests.
+ * GitHub stack shows in what's read around the repository's watched pull requests, which every stack
+ * write reads again, and in each of its pull requests.
  *
  * While GitHub has asked Lo to hold off writing (the poller's `writesHeldUntil`), a merge, a change
  * to the merge queue or to auto-merge isn't sent: it's refused (`paused`), and the person asks again
@@ -86,7 +86,7 @@ function paused(until: number): MergeRefusal {
   return { refusal: 'paused', until };
 }
 
-/** What a write to a GitHub stack, or to a base branch, changes: the repository's list of open pull requests, and each pull request named. */
+/** What a write to a GitHub stack, or to a base branch, changes: the repository's stacks, and each pull request named. */
 function stackTargets(repo: RepoRef, prs: readonly number[]): Target[] {
   return [repo, ...prs.map((number) => PullRef.of(repo, number))];
 }

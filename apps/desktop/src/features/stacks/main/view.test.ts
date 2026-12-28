@@ -471,18 +471,17 @@ describe("the app's stacks", () => {
 });
 
 describe('the notes', () => {
-  it('say when the repository has more open pull requests than Lo reads', async () => {
+  it('say when some of the stack isn’t shown, and not when it’s another’s', async () => {
     const found = await recorded('stacks_e2e', E2E, LAYERS);
-    const list = { ...found.list, truncated: true, totalCount: 1342 };
-    const { view } = viewOf(input(found, 4, { forest: stacksOf(list, found.rules), list }));
-    expect(view).toMatchObject({
-      notes: [
-        {
-          kind: 'busy',
-          text: 'Stacks are found among the 1,000 newest of 1,342 open pull requests.',
-        },
-      ],
-    });
+    const notes = (change: Partial<typeof found.list>) => {
+      const list = { ...found.list, ...change };
+      const { view } = viewOf(input(found, 4, { forest: stacksOf(list, found.rules), list }));
+      return view.kind === 'stack' ? view.notes : undefined;
+    };
+    const busy = [{ kind: 'busy', text: 'Some pull requests in this stack aren’t shown' }];
+    expect(notes({ truncated: true })).toEqual(busy);
+    expect(notes({ leftOut: [3] })).toEqual(busy);
+    expect(notes({ leftOut: [7] })).toEqual([]);
   });
 
   it("say while merged pull requests aren't looked up, and when looking them up failed", async () => {

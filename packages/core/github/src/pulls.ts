@@ -1,7 +1,7 @@
 /**
- * GitHub's REST view of a pull request (`GET /repos/{owner}/{repo}/pulls/{number}`) and of a
- * repository's open pull requests: what a tab shows without the full details, and what opening a
- * pull request reads, to copy it locally and know when it opened. Signed in, a pull request is
+ * GitHub's REST view of a pull request (`GET /repos/{owner}/{repo}/pulls/{number}`): what a tab
+ * shows without the full details, and what opening a pull request reads, to copy it locally and know
+ * when it opened. Signed in, a pull request is
  * read with the account's client; without an account, anonymously, which works for public
  * repositories only.
  */
@@ -19,9 +19,11 @@ export interface PullBranch {
 
 /**
  * The parts of GitHub's REST view of a pull request that a tab shows without the full details:
- * enough to notice a push, a retitle, a merge or a close.
+ * enough to notice a push, a retitle, a merge or a close, and to look for its stack.
  */
 export interface PullSummary {
+  /** Its GraphQL node ID. */
+  id: string;
   number: number;
   title: string;
   /** `open` or `closed`. */
@@ -31,6 +33,10 @@ export interface PullSummary {
   updated_at: string;
   head: PullBranch;
   base: PullBranch;
+  /** Whether its head branch is a fork's, or was. */
+  fromFork: boolean;
+  /** The repository's default branch. */
+  defaultBranch: string;
 }
 
 /** Whether the pull request merged. */
@@ -51,15 +57,21 @@ export function pullLastModified(summary: PullSummary): string | undefined {
 /** GitHub's answer for a pull request, read as a {@link PullSummary}. */
 export function readPullSummary(json: unknown): PullSummary {
   const pull = new Fields(json, 'pull');
+  const [head, base] = [pull.fields('head'), pull.fields('base')];
+  const repo = base.fields('repo');
   return {
+    id: pull.text('node_id'),
     number: pull.integer('number'),
     title: pull.text('title'),
     state: pull.text('state'),
     draft: pull.flag('draft'),
     merged_at: pull.maybeText('merged_at'),
     updated_at: pull.text('updated_at'),
-    head: branch(pull.fields('head')),
-    base: branch(pull.fields('base')),
+    head: branch(head),
+    base: branch(base),
+    // A fork that's gone leaves none.
+    fromFork: head.maybeFields('repo')?.integer('id') !== repo.integer('id'),
+    defaultBranch: repo.text('default_branch'),
   };
 }
 
@@ -118,116 +130,6 @@ export async function pullBody(
     });
   }
   return { body: response.json(readPullBody), etag: response.etag };
-}
-
-/**
- * A pull request as GitHub's REST list of a repository's open pull requests shows it: what the
- * open pull request list holds about it. Comparing these, not the list's ETag, tells whether the
- * list changed: the ETag also covers each pull request's embedded repositories, which change with
- * any push to the repository.
- */
-export interface ListedPull {
-  number: number;
-  title: string;
-  draft: boolean;
-  updated_at: string;
-  head: PullBranch;
-  base: PullBranch;
-  /** The GitHub stack it's in. */
-  stack?: ListedStack | undefined;
-}
-
-/** A listed pull request's place in a GitHub stack. */
-export interface ListedStack {
-  number: number;
-  position: number;
-  size: number;
-  /** The branch the stack merges into. */
-  base: { ref: string };
-}
-
-/** One page of a repository's open pull requests from GitHub's REST list, with its ETag. */
-export interface ListedPage {
-  etag?: string | undefined;
-  pulls: ListedPull[];
-}
-
-/**
- * The pages of a repository's open pull requests Lo reads, newest first: as many as hold the pull
- * requests the open pull request list does. Each page is asked about with its own ETag, so an
- * older pull request that's pushed to or closed is noticed too.
- */
-export interface ListedPulls {
-  pages: ListedPage[];
-}
-
-/** Every pull request on `listed`'s pages, in order. */
-export function allListedPulls(listed: ListedPulls): ListedPull[] {
-  return listed.pages.flatMap((page) => page.pulls);
-}
-
-/** Whether both list the same pull requests, the same way, whatever their ETags. */
-export function listsTheSame(a: ListedPulls, b: ListedPulls): boolean {
-  const [these, those] = [allListedPulls(a), allListedPulls(b)];
-  return (
-    these.length === those.length &&
-    these.every((pull, index) => sameListedPull(pull, those[index]))
-  );
-}
-
-function sameListedPull(a: ListedPull, b: ListedPull | undefined): boolean {
-  return (
-    b !== undefined &&
-    a.number === b.number &&
-    a.title === b.title &&
-    a.draft === b.draft &&
-    a.updated_at === b.updated_at &&
-    sameBranch(a.head, b.head) &&
-    sameBranch(a.base, b.base) &&
-    sameStack(a.stack, b.stack)
-  );
-}
-
-function sameBranch(a: PullBranch, b: PullBranch): boolean {
-  return a.ref === b.ref && a.sha === b.sha;
-}
-
-function sameStack(a: ListedStack | undefined, b: ListedStack | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return (
-    a.number === b.number &&
-    a.position === b.position &&
-    a.size === b.size &&
-    a.base.ref === b.base.ref
-  );
-}
-
-/** A page of GitHub's REST list of a repository's open pull requests ({@link RepoRef.openPullsPath}), read. */
-export function readListedPulls(json: unknown): ListedPull[] {
-  if (!Array.isArray(json)) throw unexpected("the repository's open pull requests aren't a list");
-  return json.map((pull: unknown, index) => readListedPull(new Fields(pull, `pulls[${index}]`)));
-}
-
-function readListedPull(pull: Fields): ListedPull {
-  const stack = pull.maybeFields('stack');
-  return {
-    number: pull.integer('number'),
-    title: pull.text('title'),
-    draft: pull.flag('draft'),
-    updated_at: pull.text('updated_at'),
-    head: branch(pull.fields('head')),
-    base: branch(pull.fields('base')),
-    stack: stack === undefined ? undefined : readStack(stack),
-  };
-}
-
-function readStack(stack: Fields): ListedStack {
-  return {
-    number: stack.integer('number'),
-    position: stack.integer('position'),
-    size: stack.integer('size'),
-    base: { ref: stack.fields('base').text('ref') },
-  };
 }
 
 function branch(side: Fields): PullBranch {

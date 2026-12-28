@@ -6,7 +6,6 @@
 import {
   actor,
   layerThreads,
-  MAX_OPEN_PULL_REQUESTS,
   openPullRequest,
   viewedFiles,
   type OpenPullRequestList,
@@ -42,6 +41,8 @@ import {
 import { heldBy, heldFrom, startFrom, type Held } from './runs.ts';
 import { calloutKind, calloutText, CHECKING_MERGED, numbers, type CalloutKind } from './words.ts';
 
+/** What the tree says when Lo doesn't read every pull request around the one on screen. */
+const SOME_LEFT_OUT = 'Some pull requests in this stack aren’t shown';
 /** What the tree says when merged pull requests couldn't be looked up. */
 const MERGED_FAILED = 'Couldn’t check merged pull requests';
 
@@ -552,11 +553,8 @@ function notesOf(input: ViewInput, stack: WholeStack): Note[] {
   const inStack = new Set(stack.layers.map(({ number }) => number));
   const anyOpen = forest !== undefined && [...inStack].some((each) => layerOf(forest, each));
   const gaps = new Set(anyOpen ? forest.gaps.map((gap) => gap.kind) : []);
-  if (list && gaps.has('openPullRequests')) {
-    notes.push({
-      kind: 'busy',
-      text: `Stacks are found among the ${counted(MAX_OPEN_PULL_REQUESTS)} newest of ${counted(list.totalCount)} open pull requests.`,
-    });
+  if (gaps.has('openPullRequests') || list?.leftOut.some((number) => inStack.has(number))) {
+    notes.push({ kind: 'busy', text: SOME_LEFT_OUT });
   }
   const limit = limitOf(record);
   if (limit) notes.push(limit);
@@ -578,9 +576,4 @@ function cycleText({ prs }: Cycle): string {
   return named.length === 2
     ? `${named.join(' and ')} are each based on the other.`
     : `${named.slice(0, -1).join(', ')} and ${named.at(-1) ?? ''} are based on each other in a loop.`;
-}
-
-/** A count as the interface writes it: "1,342". */
-function counted(value: number): string {
-  return value.toLocaleString('en-US');
 }

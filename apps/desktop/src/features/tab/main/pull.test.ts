@@ -685,6 +685,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     // A poll that brings another head: here, the first push's.
     const poller = replay.pollers.get('rozed-bot');
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -692,6 +693,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     expect(poller?.watches(tab.pull)).toBe(true);
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
@@ -744,6 +747,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     // A newer push heard, here the first push's: it's offered, not shown.
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -751,6 +755,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
     await expect.poll(() => sent.pull?.newer).toBe(APP_PULL.firstHead);
@@ -819,6 +825,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       kind: 'summary',
       pull: tab.pull,
       summary: {
+        id: 'PR_80',
         number: APP_PULL.number,
         title: TITLE,
         state: 'open',
@@ -826,6 +833,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         updated_at: '2026-11-11T14:00:00Z',
         head: { ref: 'app/feature', sha: APP_PULL.firstHead },
         base: { ref: 'app/base', sha: APP_PULL.firstBase },
+        fromFork: false,
+        defaultBranch: 'main',
       },
     });
 

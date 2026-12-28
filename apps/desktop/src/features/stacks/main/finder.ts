@@ -1,14 +1,15 @@
 // The stacks pull requests' tabs show, as main follows them: for each repository a tab is in, the
-// stacks among its open pull requests, worked out again when its account's poller lists them anew,
-// reads its rulesets, or reads the merged pull requests below layers GitHub moved; each tab's stack
-// in it, and where its layer's diff starts; the runs of layers one diff shows; and the state of the
-// layers of the stack on screen, which only its tab reads, and which of the repository's pull
-// requests have an overview, read once for the repository. A tab whose layer merged or closed, or
-// sat on one that did, also reads what GitHub keeps of its stack, which is kept for the stack's other
-// layers. Each repository's stacks are offered to the features that merge, with how fresh and whole
-// their list is. Nothing here calls Electron.
+// stacks among the open pull requests around its tabs', worked out again when its account's poller
+// lists them anew, reads its rulesets, or reads the merged pull requests below layers GitHub moved;
+// each tab's stack in it, and where its layer's diff starts; the runs of layers one diff shows; and
+// the state of the layers of the stack on screen, which only its tab reads, and which of the
+// repository's pull requests have an overview, read once for the repository. A tab whose layer
+// merged or closed, or sat on one that did, also reads what GitHub keeps of its stack, which is
+// kept for the stack's other layers. Each repository's stacks are offered to the features that
+// merge, with how fresh and whole their list is. Nothing here calls Electron.
 
 import {
+  isAround,
   openPullRequest,
   overviewRefNumbers,
   PUSH_HISTORY,
@@ -353,19 +354,17 @@ export class StackFinder {
     const entry = this.#pollers.get(tab.login.toLowerCase());
     if (entry?.kind !== 'ready') return undefined;
     const { poller } = entry;
-    const repo = tab.pull.repo;
-    const forest = this.#forest(poller, repo)?.stacks;
-    const list = poller.openPullRequests(repo)?.value;
-    if (!forest || !list) return undefined;
+    const forest = this.#forestOf(poller, tab.pull);
+    if (!forest) return undefined;
     const layers = poller.cachedRead(tab.pull, STACK_LAYERS)?.value;
-    return { login: poller.login, forest, list, layers };
+    return { login: poller.login, forest: forest.stacks, list: forest.list, layers };
   }
 
   /**
-   * `repo`'s stacks as `login`'s poller lists its open pull requests now, with when that list was
-   * last confirmed, the time between lists and whether it holds every open pull request. Nothing
-   * until the list and the rulesets have been read, or before the account's poller has been got
-   * for a tab that acts as it.
+   * The stacks in `repo` of `login`'s tabs, as its poller lists the open pull requests around them
+   * now, with when that list was last confirmed, the time between lists and which pull requests it's
+   * whole for. Nothing until the list and the rulesets have been read, or before the account's poller
+   * has been got for a tab that acts as it.
    */
   forest(repo: RepoRef, login: string): SharedForest | undefined {
     const entry = this.#pollers.get(login.toLowerCase());
@@ -386,6 +385,7 @@ export class StackFinder {
       listedAt: listed.fetchedAt,
       listEvery: poller.listSchedule().every,
       whole: !list.truncated,
+      covers: (number) => isAround(list, number),
       conversion(number, facts) {
         const conversion = planConversion(stacks, number, facts);
         if (conversion.kind === 'plan') {
@@ -453,8 +453,7 @@ export class StackFinder {
     const tab = followed?.tab;
     const entry = tab?.login === undefined ? undefined : this.#pollers.get(tab.login.toLowerCase());
     if (!tab || entry?.kind !== 'ready') return undefined;
-    const { repo } = tab.pull;
-    const forest = this.#forest(entry.poller, repo);
+    const forest = this.#forestOf(entry.poller, tab.pull);
     return {
       forest,
       pulls: this.#landed(entry.poller, tab.pull, forest)?.pulls ?? [],
@@ -591,11 +590,13 @@ export class StackFinder {
       const { tab } = followed;
       const poller = pollers.get(followed);
       const repo = tab.pull.repo;
-      const listed = poller?.openPullRequests(repo);
+      const read = poller?.openPullRequests(repo);
+      // Until the pull requests around it are read, as for a tab just opened, its stack isn't known.
+      const listed = read && isAround(read.value, tab.pull.number) ? read : undefined;
       const list = listed?.value;
-      const read = poller?.cachedRead(tab.pull, STACK_LAYERS);
-      const layers = read?.value;
-      const forest = poller ? this.#forest(poller, repo) : undefined;
+      const stated = poller?.cachedRead(tab.pull, STACK_LAYERS);
+      const layers = stated?.value;
+      const forest = poller ? this.#forestOf(poller, tab.pull) : undefined;
       const landed = poller && this.#landed(poller, tab.pull, forest);
       const wanted = poller !== undefined && this.#wantsRecord(followed, poller, forest);
       const out = viewOf({
@@ -659,7 +660,7 @@ export class StackFinder {
         list,
         layers,
         listed?.fetchedAt,
-        read?.fetchedAt,
+        stated?.fetchedAt,
         overviewsOn,
       );
     }
@@ -1002,6 +1003,12 @@ export class StackFinder {
       },
     );
     return undefined;
+  }
+
+  /** The stacks around `pull`, once its repository's are known and were read around it. */
+  #forestOf(poller: FinderPoller, pull: PullRef): (StartForest & Forest) | undefined {
+    const forest = this.#forest(poller, pull.repo);
+    return forest && isAround(forest.list, pull.number) ? forest : undefined;
   }
 
   /**

@@ -23,18 +23,14 @@ import { Accounts, type Account, type AccountSource } from '../../src/accounts.t
 import { GithubClient } from '../../src/client.ts';
 import { GithubError } from '../../src/errors.ts';
 import { RenewalError, type Grant } from '../../src/grant.ts';
-import {
-  Poller,
-  type LookUpMerged,
-  type PollEvent,
-  type PollStatus,
-  type WriteGuard,
-} from '../../src/poll/poller.ts';
+import { stackNeighbours, type ReadNeighbours } from '../../src/neighbours.ts';
+import { Poller, type PollEvent, type PollStatus, type WriteGuard } from '../../src/poll/poller.ts';
 import type { PollConfig } from '../../src/poll/governor.ts';
 import { TIMELINE } from '../../src/poll/reads.ts';
 import { pullRequest, type PullRequest } from '../../src/queries.ts';
 import { PullRef, RepoRef } from '../../src/refs.ts';
 import { Token } from '../../src/token.ts';
+import { readTrunkRules } from '../../src/trunk-rules.ts';
 import type { AuthenticatedUser } from '../../src/user.ts';
 
 /**
@@ -199,12 +195,34 @@ export interface PollingOptions {
   source?: AccountSource | undefined;
   /** Reads an account imported from `gh` from `gh` again, given the network. */
   reread?: ((network: Network, login: string) => Promise<Token | undefined>) | undefined;
-  lookUpMerged?: LookUpMerged | undefined;
   /** What the poller's clocks and intervals are, where a test needs them other than the default. */
   config?: Partial<PollConfig> | undefined;
   /** Decides whether each write and upload may go. */
   guard?: WriteGuard | undefined;
 }
+
+/**
+ * The watched pull requests themselves, in a step, and the rulesets: `@lo/stacks` reads what's around
+ * them.
+ */
+const readSeeds: ReadNeighbours = async (client, repo, { seeds, rules, readRules }) => {
+  const ids = seeds.map(({ id }) => id);
+  const [step, read] = await Promise.all([
+    stackNeighbours(client, repo, ids, []),
+    readRules ? readTrunkRules(client, repo, rules) : undefined,
+  ]);
+  const list = {
+    around: seeds.map(({ number }) => number),
+    pullRequests: step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
+    truncated: false,
+    leftOut: [],
+    defaultBranch: step.defaultBranch,
+    merged: [],
+    lookups: [],
+    mergedTruncated: false,
+  };
+  return { list, rules: read };
+};
 
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */
 export class Polling {
@@ -279,7 +297,7 @@ export class Polling {
       // the governor's tests hold Lo's own intervals.
       config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
       log: (message) => this.logs.push(message),
-      lookUpMerged: this.#options.lookUpMerged,
+      readNeighbours: readSeeds,
       guard: this.#options.guard,
       seen: (_login, pull, heads, when) => {
         const seen = this.heads.get(pull.key) ?? [];
@@ -408,9 +426,9 @@ export function log(...entries: Logged[]): Logged[] {
 
 /**
  * The recorded poll: `[0]` GET /pulls/1, `[1]` its check, `[2]` its details, `[3]` GET /pulls/2,
- * `[4]` GET of the open PRs, `[5]` OpenPullRequests, then the second poll: `[6]` a 304 for
- * /pulls/1, `[7]` its check, `[8]` a 304 for /pulls/2, `[9]` a 304 for the open PRs. Last, `[10]`
- * TrunkRules, which the first poll reads after OpenPullRequests.
+ * `[4]` GET of the open PRs, `[5]` all of them, which `StackNeighbours` is answered from, then the
+ * second poll: `[6]` a 304 for /pulls/1, `[7]` its check, `[8]` a 304 for /pulls/2, `[9]` a 304 for
+ * the open PRs. Last, `[10]` TrunkRules, which the first poll reads.
  */
 export function recorded(): Interaction[] {
   return cassette('poll_playground').interactions.map(({ interaction }) => interaction);
@@ -425,7 +443,7 @@ export function at(interactions: readonly Interaction[], index: number): Interac
 
 /** The recorded poll's answers for the repository's open PRs, and its rulesets. */
 export function repoAnswers(r: readonly Interaction[]): Interaction[] {
-  return [at(r, 4), at(r, 5), at(r, 9), at(r, 10)];
+  return [at(r, 5), at(r, 10)];
 }
 
 /** The object at `path` in `json`, to read or edit in place. */
@@ -469,20 +487,6 @@ export function rateLimit(resource: string, remaining: number, reset: number): [
     ['x-ratelimit-reset', String(START + reset)],
     ['x-ratelimit-resource', resource],
   ];
-}
-
-/** The answer to a conditional request that sent `etag`, now carrying `newEtag`. */
-export function answering(interaction: Interaction, sent: string, newEtag: string): Interaction {
-  const edited = structuredClone(interaction);
-  edited.request.if_none_match = sent;
-  edited.response.headers['etag'] = newEtag;
-  return edited;
-}
-
-export function etag(interaction: Interaction): string {
-  const found = interaction.response.headers['etag'];
-  if (found === undefined) throw new Error('no ETag');
-  return found;
 }
 
 /** The answer to a GET of a pull request that asked about changes since `since`. */

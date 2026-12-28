@@ -1420,8 +1420,8 @@ export class Merging {
   /**
    * Where `pull` sits, as `login`'s stacks list has it, with the open pull requests from each
    * branch its merge goes into read afresh, and whether a merged one came from its root branch,
-   * where the list's lookups haven't got to it. When the list doesn't hold it where GitHub says, Lo
-   * lists the repository's open pull requests again, once, and waits for that.
+   * where the list's lookups haven't got to it. When the list doesn't hold it where GitHub says, or
+   * wasn't read around it yet, Lo reads the pull requests around it again, once, and waits for that.
    */
   async #whereNow(
     poller: MergingPoller,
@@ -1465,7 +1465,6 @@ export class Merging {
       const list = poller.openPullRequests(pull.repo)?.value;
       const found = where({
         number: pull.number,
-        repo: `${pull.repo.owner}/${pull.repo.name}`,
         facts: placed,
         forest,
         openFrom,
@@ -1493,8 +1492,12 @@ export class Merging {
       }
       if (!found.listAgain || listed) return found;
       listed = true;
+      const asked = this.#now();
       poller.listAgain(pull.repo);
-      await this.#relisted(pull.repo, login, forest?.listedAt, signal);
+      // One under way since before says nothing of what changed as it was read.
+      await this.#relisted(pull.repo, login, signal, (read) =>
+        why.kind === 'unread' ? read.covers(pull.number) : read.listedAt >= asked,
+      );
       signal?.throwIfAborted();
     }
   }
@@ -1576,20 +1579,20 @@ export class Merging {
   }
 
   /**
-   * Waits for `login`'s list of `repo`'s open pull requests to be confirmed after `since`, looking
-   * every quarter second, for {@link MergingOptions.listWait} at most.
+   * Waits until `login`'s stacks in `repo` are as `settled` wants, looking every quarter second, for
+   * {@link MergingOptions.listWait} at most.
    */
   async #relisted(
     repo: RepoRef,
     login: string,
-    since: number | undefined,
     signal: AbortSignal | undefined,
+    settled: (forest: Forest) => boolean,
   ): Promise<void> {
     const every = 250;
     for (let waited = 0; waited < (this.#options.listWait ?? 15_000); waited += every) {
       if (this.#stopped || signal?.aborted) return;
-      const listedAt = this.#options.forest(repo, login)?.listedAt;
-      if (listedAt !== undefined && listedAt !== since) return;
+      const forest = this.#options.forest(repo, login);
+      if (forest && settled(forest)) return;
       await new Promise((resolve) => setTimeout(resolve, every));
     }
   }

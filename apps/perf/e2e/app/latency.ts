@@ -14,7 +14,7 @@ const TOOK: Readonly<Record<string, { readonly large: number; readonly small: nu
   ReviewThreads: { large: 4390, small: 220 },
   Timeline: { large: 1020, small: 530 },
   PullRequestRevisions: { large: 1060, small: 460 },
-  OpenPullRequests: { large: 6560, small: 1070 },
+  StackNeighbours: { large: 880, small: 610 },
   MergeSnapshot: { large: 770, small: 540 },
   repository: { large: 415, small: 325 },
   files: { large: 300, small: 370 },

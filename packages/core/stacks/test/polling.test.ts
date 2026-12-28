@@ -23,7 +23,7 @@ import {
 } from '@lo/testing';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
-import { lookUpMerged } from '../src/github.ts';
+import { readNeighbours } from '../src/neighbours.ts';
 
 /** The wall clock when each test starts, in seconds: after every recorded rate-limit window. */
 const START = 1_794_100_000;
@@ -83,7 +83,7 @@ async function polling(name: string, interactions: readonly Interaction[], delay
     login: LOGIN,
     cache: new MemoryPollCache(),
     config: { jitter: 0 },
-    lookUpMerged,
+    readNeighbours,
   });
   onTestFinished(() => {
     poller.stop();

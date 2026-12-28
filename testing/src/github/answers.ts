@@ -47,7 +47,11 @@ export function graphqlRoot(holdings: Holdings): Made {
     rateLimit: { cost: 1, limit: 5000, remaining: 4900, used: 100, resetAt: inAnHour() },
     repository: ({ owner, name }: { owner: string; name: string }) =>
       repositoryAnswer(holdings, owner, name),
-    nodes: ({ ids }: { ids: readonly string[] }) => ids.map((id) => renderedAnswer(holdings, id)),
+    nodes: ({ ids }: { ids: readonly string[] }) =>
+      ids.map((id) => {
+        const pull = holdings.pulls.find((each) => nodeId(each) === id);
+        return pull ? pullAnswer(holdings, pull) : renderedAnswer(holdings, id);
+      }),
     markFileAsViewed: ({ input }: { input: { pullRequestId: string; path: string } }) =>
       viewedAnswer(holdings, input, true),
     unmarkFileAsViewed: ({ input }: { input: { pullRequestId: string; path: string } }) =>
@@ -89,6 +93,15 @@ export function inAnHour(): string {
   return new Date(Date.now() + 3_600_000).toISOString();
 }
 
+/** Which of a repository's pull requests a query asks for. */
+interface PullsAsked {
+  readonly states?: string[] | null;
+  readonly baseRefName?: string | null;
+  readonly headRefName?: string | null;
+  readonly first?: number;
+  readonly after?: string;
+}
+
 function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made | null {
   const pulls = holdings.pulls.filter(
     (each) =>
@@ -99,6 +112,7 @@ function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made
   if (!first) return null;
   return {
     __typename: 'Repository',
+    id: `R_${first.owner}_${first.repo}`,
     name: first.repo,
     nameWithOwner: `${first.owner}/${first.repo}`,
     owner: user(first.owner),
@@ -114,11 +128,17 @@ function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made
       const pull = pullIn(holdings, owner, name, number);
       return pull ? pullAnswer(holdings, pull) : null;
     },
-    pullRequests: ({ states, ...asked }: { states?: string[]; first?: number; after?: string }) =>
+    pullRequests: ({ states, baseRefName, headRefName, ...asked }: PullsAsked) =>
       page(
-        !states || states.includes('OPEN')
-          ? pulls.toSorted((a, b) => b.number - a.number).map((each) => pullAnswer(holdings, each))
-          : [],
+        pulls
+          .filter(
+            ({ base, head }) =>
+              (!states || states.includes('OPEN')) &&
+              (baseRefName ?? base.branch) === base.branch &&
+              (headRefName ?? head.branch) === head.branch,
+          )
+          .toSorted((a, b) => b.number - a.number)
+          .map((each) => pullAnswer(holdings, each)),
         asked,
       ),
   };

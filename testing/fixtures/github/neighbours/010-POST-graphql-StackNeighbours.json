@@ -1,0 +1,185 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackNeighbours",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "ids": [
+        "PR_kwDOVleUfc8AAAABav8DTA"
+      ],
+      "first": 10,
+      "base0": null,
+      "head0": null,
+      "after0": null,
+      "ask0": false,
+      "base1": null,
+      "head1": null,
+      "after1": null,
+      "ask1": false,
+      "base2": null,
+      "head2": null,
+      "after2": null,
+      "ask2": false,
+      "base3": null,
+      "head3": null,
+      "after3": null,
+      "ask3": false,
+      "base4": null,
+      "head4": null,
+      "after4": null,
+      "ask4": false,
+      "base5": null,
+      "head5": null,
+      "after5": null,
+      "ask5": false,
+      "base6": null,
+      "head6": null,
+      "after6": null,
+      "ask6": false,
+      "base7": null,
+      "head7": null,
+      "after7": null,
+      "ask7": false,
+      "base8": null,
+      "head8": null,
+      "after8": null,
+      "ask8": false,
+      "base9": null,
+      "head9": null,
+      "after9": null,
+      "ask9": false
+    },
+    "query_sha256": "7eaa6f0d8935f74d289cd60cb6ad24e2eae3b1775811ad0f7e8f8dd12f349cc9"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3877",
+      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1123"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3877,
+          "used": 1123,
+          "resetAt": "2026-12-28T04:13:27Z"
+        },
+        "repository": {
+          "id": "R_kgDOVleUfQ",
+          "defaultBranchRef": {
+            "name": "main"
+          }
+        },
+        "nodes": [
+          {
+            "__typename": "PullRequest",
+            "id": "PR_kwDOVleUfc8AAAABav8DTA",
+            "number": 402,
+            "title": "Low layer",
+            "isDraft": false,
+            "createdAt": "2026-12-28T03:27:10Z",
+            "updatedAt": "2026-12-28T03:27:19Z",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "baseRefName": "r4p/base",
+            "baseRefOid": "eecb1700344aeb6e502d24ef9a8c3b117b053836",
+            "baseRef": {
+              "target": {
+                "__typename": "Commit",
+                "oid": "90865faf6cfd96a1fa4c9a65bb211ac5fa1f66e3"
+              },
+              "refUpdateRule": null
+            },
+            "headRefName": "r4p/low",
+            "headRefOid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+            "headRef": {
+              "refUpdateRule": null
+            },
+            "isCrossRepository": false,
+            "headRepositoryOwner": {
+              "__typename": "Organization",
+              "login": "rozed-dev"
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4"
+                  }
+                }
+              ]
+            },
+            "stackEntry": null,
+            "state": "MERGED",
+            "mergeCommit": {
+              "oid": "90865faf6cfd96a1fa4c9a65bb211ac5fa1f66e3",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "eecb1700344aeb6e502d24ef9a8c3b117b053836"
+                  }
+                ]
+              }
+            },
+            "sharing": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABav8DTA",
+                          "number": 402,
+                          "state": "MERGED",
+                          "headRefOid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+                          "mergeCommit": {
+                            "oid": "90865faf6cfd96a1fa4c9a65bb211ac5fa1f66e3"
+                          },
+                          "baseRefName": "r4p/base",
+                          "isCrossRepository": false,
+                          "headRef": {
+                            "id": "REF_kwDOVleUfbJyZWZzL2hlYWRzL3I0cC9sb3c"
+                          },
+                          "repository": {
+                            "id": "R_kgDOVleUfQ"
+                          }
+                        },
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABav8Fng",
+                          "number": 403,
+                          "state": "OPEN",
+                          "headRefOid": "35617daeb705c5306c194f143e03ffee68bd283f",
+                          "mergeCommit": null,
+                          "baseRefName": "r4p/base",
+                          "isCrossRepository": false,
+                          "headRef": {
+                            "id": "REF_kwDOVleUfbNyZWZzL2hlYWRzL3I0cC9oaWdo"
+                          },
+                          "repository": {
+                            "id": "R_kgDOVleUfQ"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "inStack": null
+          }
+        ]
+      }
+    }
+  }
+}

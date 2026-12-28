@@ -1,7 +1,7 @@
 // Where a pull request sits before it merges: alone, a GitHub stack's layer, or a chain's bottom
 // layer or a layer above it, from its repository's stacks as the stacks feature has them. Lo merges
 // a pull request only once it knows, and it knows only while the list of open pull requests the
-// stacks were found among is recent, holds every open pull request, and holds this one where
+// stacks were found among is recent, was read around this one and whole, and holds it where
 // GitHub's latest merge facts put it: the stacks are listed less often than the facts are read. A
 // pull request opened since the list, from a branch its merge would go into, would sit below it, so
 // those branches are asked about afresh. So is whether its own root branch is a merged pull
@@ -88,8 +88,6 @@ export interface OpenFromHead {
 export interface WhereView {
   /** The pull request on screen. */
   readonly number: number;
-  /** Its repo, written owner/repo. */
-  readonly repo: string;
   /** Where GitHub's latest merge facts put it ({@link placedBy}). */
   readonly facts: Placed;
   /**
@@ -97,7 +95,7 @@ export interface WhereView {
    * nothing until they're known.
    */
   readonly forest:
-    Pick<Forest, 'stacks' | 'trunks' | 'listedAt' | 'listEvery' | 'whole'> | undefined;
+    Pick<Forest, 'stacks' | 'trunks' | 'listedAt' | 'listEvery' | 'whole' | 'covers'> | undefined;
   /**
    * The open pull requests from each branch it, or the stack it merges with, merges into, read from
    * GitHub when it's to merge, so one opened since the list was read isn't missed: its base branch
@@ -143,7 +141,7 @@ export type Where =
   | { readonly kind: 'chainAbove'; readonly bottom: number }
   /**
    * Lo can't tell, for the reason `why`, which `text` says. `listAgain` says whether listing the
-   * repository's open pull requests again may settle it, as the text says Lo does. Branch names in
+   * open pull requests around it again may settle it, as the text says Lo does. Branch names in
    * `text` are GitHub's text.
    */
   | {
@@ -155,11 +153,11 @@ export type Where =
 
 /** Why Lo can't tell where a pull request sits. */
 export type Unsure =
-  /** The stacks aren't known yet: the open pull requests or the rulesets haven't been read. */
+  /** Its stack isn't known yet: the pull requests around it or the rulesets haven't been read. */
   | { readonly kind: 'unread' }
   /**
-   * The repository has more open pull requests than Lo lists, so a layer below this one may be
-   * among those left out. Nothing settles it.
+   * More open pull requests are around the ones on screen than Lo reads, so a layer below this one
+   * may be among those left out. Nothing settles it.
    */
   | { readonly kind: 'tooMany' }
   /**
@@ -167,7 +165,7 @@ export type Unsure =
    * {@link LIST_SLACK}.
    */
   | { readonly kind: 'stale'; readonly listedAt: number }
-  /** The list doesn't hold the pull request, as when it opened after the list was read. */
+  /** The list, read around the pull request, doesn't hold it, as one that opened again since. */
   | { readonly kind: 'missing' }
   /** The list has it elsewhere than the merge facts do: as `listed` says. */
   | { readonly kind: 'moved'; readonly listed: Placed }
@@ -200,7 +198,7 @@ export type Unsure =
 /** Where the pull request `view` shows sits, or why Lo can't tell. */
 export function where(view: WhereView): Where {
   const { number, facts, forest, now } = view;
-  if (!forest) return unknown({ kind: 'unread' }, view);
+  if (!forest?.covers(number)) return unknown({ kind: 'unread' }, view);
   // Nothing settles a list cut short, so this goes first.
   if (!forest.whole) return unknown({ kind: 'tooMany' }, view);
   if (now - forest.listedAt > forest.listEvery + LIST_SLACK) {
@@ -356,17 +354,17 @@ function unknown(why: Unsure, view: WhereView): Where {
   return { kind: 'unknown', why, text: unsureText(why, view), listAgain: settlesByListing(why) };
 }
 
-/** Whether listing the repository's open pull requests again may settle `why`. */
+/** Whether listing the open pull requests around it again may settle `why`. */
 function settlesByListing(why: Unsure): boolean {
   switch (why.kind) {
+    case 'unread':
     case 'stale':
     case 'missing':
     case 'moved':
     case 'lookups':
     case 'unlistedBelow':
       return true;
-    // Still being listed; nothing settles it; a loop stays one; they wait for their own reads.
-    case 'unread':
+    // Nothing settles it; a loop stays one; they wait for their own reads.
     case 'tooMany':
     case 'cycle':
     case 'unlooked':
@@ -382,7 +380,7 @@ function settlesByListing(why: Unsure): boolean {
  * Why Lo can't tell where the pull request `view` shows sits, as the merge panel says it: nothing
  * while the open pull requests are listed or asked about again, where the primary reads "Checking…".
  */
-function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): string {
+function unsureText(why: Unsure, { number, facts, toLookUp }: WhereView): string {
   switch (why.kind) {
     case 'unread':
     case 'stale':
@@ -392,7 +390,7 @@ function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): 
     case 'unlistedBelow':
       return '';
     case 'tooMany':
-      return `${repo} has over ${counted(MAX_OPEN_PULL_REQUESTS)} open pull requests.`;
+      return `#${number}’s stack has over ${counted(MAX_OPEN_PULL_REQUESTS)} pull requests.`;
     case 'moved':
       return movedText(number, facts, why.listed);
     case 'cycle':

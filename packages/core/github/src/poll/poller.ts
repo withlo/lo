@@ -41,27 +41,20 @@ import type {
   StepDone,
   Submitted,
 } from '../merge-writes.ts';
-import { PAGE_SIZE } from '../pager.ts';
-import { pendingReview, type PendingReviewRead } from '../pending.ts';
 import {
-  listsTheSame,
-  pullLastModified,
-  pullMerged,
-  readListedPulls,
-  readPullSummary,
-  type ListedPage,
-  type ListedPulls,
-  type PullSummary,
-} from '../pulls.ts';
+  isAround,
+  type NeighboursAsk,
+  type OpenPullRequestList,
+  type ReadNeighbours,
+  stackSeed,
+  type StackSeed,
+} from '../neighbours.ts';
+import { pendingReview, type PendingReviewRead } from '../pending.ts';
+import { pullLastModified, pullMerged, readPullSummary, type PullSummary } from '../pulls.ts';
 import { readPushHistory, type PushHistory } from '../push-history.ts';
 import {
-  branchesToCheck,
-  MAX_OPEN_PULL_REQUESTS,
-  openPullRequestsPaged,
   pullRequest,
   pullRequestCheck,
-  RECENTLY_UPDATED_MERGED,
-  type OpenPullRequestList,
   type PullRequest,
   type PullRequestCheck,
 } from '../queries.ts';
@@ -72,7 +65,7 @@ import { readPullRequestSidebar, type PullRequestSidebar } from '../sidebar.ts';
 import { readStackLayers, type StackLayerList } from '../stack-layers.ts';
 import { reviewThreads, type ReviewThreadList } from '../threads.ts';
 import { readTimeline, type PullRequestTimeline } from '../timeline.ts';
-import { noTrunkRules, readTrunkRules, type TrunkRuleList } from '../trunk-rules.ts';
+import type { TrunkRuleList } from '../trunk-rules.ts';
 import type { CacheEntry, PollCache } from './cache.ts';
 import {
   backoff,
@@ -148,7 +141,7 @@ export type PollEvent =
   | { kind: 'check'; pull: PullRef; check: PullRequestCheck }
   /** The open pull request's details changed, or were fetched for the first time. */
   | { kind: 'details'; pull: PullRef; details: PullRequest }
-  /** A watched repository's open pull requests changed. */
+  /** The open pull requests around the watched ones of a repository changed. */
   | { kind: 'openPullRequests'; repo: RepoRef; list: OpenPullRequestList }
   /**
    * A watched repository's branch rulesets changed, or were read for the first time:
@@ -321,22 +314,6 @@ export interface WriteGuard {
   check(login: string, repos: readonly RepoRef[]): void;
 }
 
-/**
- * Adds to a repository's open pull request list the merged pull requests its stacks link through,
- * as `@lo/stacks`' `lookUpMerged` does: carrying over what `known`, the list read before, found
- * for a branch whose tip hasn't moved, with `rules` in force, at `now`. It says when it stopped
- * short in the list's `mergedTruncated`. Each request goes through `client`, which takes a turn in
- * the account's queue for each.
- */
-export type LookUpMerged = (
-  client: GithubClient,
-  repo: RepoRef,
-  list: OpenPullRequestList,
-  known: OpenPullRequestList | undefined,
-  rules: TrunkRuleList,
-  now: number,
-) => Promise<void>;
-
 /** The accounts a poller's account is one of: `Accounts` is one. */
 export interface PollAccounts {
   /** The account's client. Throws a `GithubError`: `unauthorized` when it's signed out, `tokenUnavailable` when its token can't be read now. */
@@ -355,11 +332,10 @@ export interface PollerOptions {
   cache: PollCache;
   config?: Partial<PollConfig> | undefined;
   /**
-   * Looks up the merged pull requests a watched repository's stacks link through, after each new
-   * list of its open pull requests. Without it, a list holds only the merged pull requests GitHub
-   * updated most recently.
+   * Reads the open pull requests around the watched ones of a repository, which their stacks are
+   * found among, and its rulesets. Without it, neither is read.
    */
-  lookUpMerged?: LookUpMerged | undefined;
+  readNeighbours?: ReadNeighbours | undefined;
   /**
    * Notes the heads a poll saw of a pull request, at `at`, for its revisions: called once for each
    * answer that brings them anew.
@@ -392,8 +368,6 @@ const TRUNK_RULES_MAX_AGE = 30 * 60_000;
  * over, while their branches stay put: a list kept from before a restart may have missed a merge.
  */
 const CARRY_MAX_AGE = 60 * 60_000;
-/** The most pages of open pull requests read, as many as the open pull request list holds. */
-const MAX_LISTED_PAGES = MAX_OPEN_PULL_REQUESTS / PAGE_SIZE;
 /** What a write waiting for a pause to end fails with when the poller stops first. */
 const STOPPED_WAITING =
   "Lo stopped polling for the account before GitHub's pause ended, so the write wasn't sent";
@@ -408,8 +382,7 @@ const HELD_OFF = 'GitHub asked Lo to hold off, so the rest of the poll waits';
 const SUMMARY = 'PullSummary';
 const CHECK = 'PullRequestCheck';
 const DETAILS = 'PullRequest';
-const LISTED = 'ListedPulls';
-const LIST = 'OpenPullRequests';
+const LIST = 'StackNeighbours';
 const RULES = 'TrunkRules';
 
 /** When a pull request or a repository was polled, and whether it's owed a poll at once. */
@@ -604,16 +577,16 @@ interface RepoState {
    * a change to a stack does.
    */
   needed: number;
-  /** GitHub's REST list of the open pull requests, page by page with their ETags: what tells whether `list` changed. */
-  listed: Cached<ListedPulls> | undefined;
+  /**
+   * The pull requests the last poll to start reads around, by {@link seedKey}: one that's watched
+   * since, or has moved, has it polled at once.
+   */
+  around: ReadonlySet<string>;
   list: Cached<OpenPullRequestList> | undefined;
   rules: Cached<TrunkRuleList> | undefined;
   /** How many reads of `rules` in a row couldn't read the rulesets, and when they may be read again. */
   rulesFailures: number;
   rulesRetryAt: number | undefined;
-  /** How many times in a row the lookups of merged pull requests stopped short, and when they may run again without the list changing. */
-  lookupFailures: number;
-  lookupRetryAt: number | undefined;
   /**
    * How many writes have changed the open pull requests. A poll chosen before the latest one may
    * have read them, or the cache, before it, so what it read isn't kept: the poll the write asked
@@ -663,21 +636,13 @@ type Job =
   /** Another watched pull request: the conditional GET alone. */
   | { kind: 'watched'; pull: PullRef }
   /**
-   * A watched repository: conditional GETs of its open pull requests, a page at a time, then the
-   * full list when they changed, then its rulesets when they're due, and the merged pull requests
-   * its stacks link through, carried over from `list` where their branches haven't moved.
+   * A watched repository: the open pull requests around the watched ones, with the merged ones their
+   * stacks link through, and its rulesets when they're due.
    */
   | {
       kind: 'repo';
       repo: RepoRef;
-      listed: ListedPulls | undefined;
-      list: OpenPullRequestList | undefined;
-      /** Whether `list` is recent enough to carry its lookups over from. */
-      carry: boolean;
-      /** Whether to look up merged pull requests again while the pull requests haven't changed, because the last lookups stopped short. */
-      retryLookups: boolean;
-      rules: TrunkRuleList | undefined;
-      readRules: boolean;
+      ask: NeighboursAsk;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
@@ -690,13 +655,7 @@ type Outcome =
   | { kind: 'watched'; summary: Conditional<PullSummary> }
   | {
       kind: 'repo';
-      listed: ListedPulls;
-      list: OpenPullRequestList | undefined;
-      /**
-       * When Lo started reading the open pull requests, before their pages and the rulesets and
-       * lookups that follow, in milliseconds since the Unix epoch: what the list is stamped with.
-       */
-      listedAt: number;
+      list: OpenPullRequestList;
       rules: TrunkRuleList | undefined;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
@@ -845,7 +804,7 @@ export class Poller {
   readonly #queue: RequestQueue;
   /** The account's client, as last asked for. */
   #latest: GithubClient | undefined;
-  readonly #lookUpMerged: LookUpMerged | undefined;
+  readonly #readNeighbours: ReadNeighbours | undefined;
   readonly #seen: PollerOptions['seen'];
   readonly #guard: WriteGuard | undefined;
   readonly #log: (message: string) => void;
@@ -917,7 +876,7 @@ export class Poller {
       (pull, limits, gate) => this.#readPullFiles(pull, limits, gate),
       this.#queue,
     );
-    this.#lookUpMerged = options.lookUpMerged;
+    this.#readNeighbours = options.readNeighbours;
     this.#seen = options.seen;
     this.#guard = options.guard;
     this.#log = options.log ?? (() => {});
@@ -1009,7 +968,7 @@ export class Poller {
   }
 
   /**
-   * Starts watching a pull request, such as one in a tab, and the open pull requests of its
+   * Starts watching a pull request, such as one in a tab, and the open pull requests around it in its
    * repository. What's cached about them loads first, and resolves this.
    */
   async watch(pull: PullRef): Promise<void> {
@@ -1050,26 +1009,21 @@ export class Poller {
         repo: pull.repo,
         schedule: new Schedule(),
         needed: 0,
-        listed: undefined,
+        around: new Set(),
         list: undefined,
         rules: undefined,
         rulesFailures: 0,
         rulesRetryAt: undefined,
-        lookupFailures: 0,
-        lookupRetryAt: undefined,
         written: 0,
         loading: [],
       };
       this.#repos.set(pull.repo.key, repo);
       this.#load(repo.loading, async () => {
-        const [listed, list, rules] = await Promise.all([
-          this.#cached<ListedPulls>(pull.repo, LISTED),
+        const [list, rules] = await Promise.all([
           this.#cached<OpenPullRequestList>(pull.repo, LIST),
           this.#cached<TrunkRuleList>(pull.repo, RULES),
         ]);
         if (this.#repos.get(pull.repo.key) !== repo) return;
-        // ETags kept from before a write that changed the open pull requests would say they hadn't.
-        if (repo.written === 0) repo.listed ??= listed;
         repo.list ??= list;
         repo.rules ??= rules;
       });
@@ -1275,6 +1229,7 @@ export class Poller {
     if (!refresh.list || !repo || this.#offline || this.#status.rateLimit.kind === 'openOnly') {
       return true;
     }
+    if (this.#readNeighbours === undefined || this.#seeds(repo.repo).length === 0) return true;
     if (refresh.listTicket === undefined) {
       repo.schedule.force();
       refresh.listTicket = repo.schedule.forced;
@@ -1358,7 +1313,10 @@ export class Poller {
     return this.#pulls.get(pull.key)?.summary?.value;
   }
 
-  /** A watched repository's open pull requests, as last fetched. */
+  /**
+   * The open pull requests around a repository's watched ones, as last fetched: those in their stacks,
+   * and what's beside them. Never all that are open.
+   */
   openPullRequests(repo: RepoRef): Cached<OpenPullRequestList> | undefined {
     return this.#repos.get(repo.key)?.list;
   }
@@ -1749,13 +1707,11 @@ export class Poller {
   /**
    * Lists a watched repository's open pull requests again at once, for a merge that waits on them, as
    * when a pull request opened after the list was read, and goes on with the lookups of merged ones
-   * where they stopped short, whether or not the list changed. While Lo doesn't list them, it lists
-   * them as soon as it does again.
+   * where they stopped short. While Lo doesn't list them, it lists them as soon as it does again.
    */
   listAgain(repo: RepoRef): void {
     const state = this.#repos.get(repo.key);
     if (!state) return;
-    state.lookupRetryAt = undefined;
     state.schedule.force();
     state.needed = state.schedule.forced;
     this.#wake();
@@ -2477,7 +2433,6 @@ export class Poller {
 
   /** Forgets what makes `target` look current, so it's fetched again, at once if it's watched. */
   async #invalidate(target: Target): Promise<void> {
-    let name: string;
     if (target instanceof PullRef) {
       const state = this.#pulls.get(target.key);
       if (state) {
@@ -2486,20 +2441,18 @@ export class Poller {
         state.schedule.force();
       }
       this.#layerWritten(target);
-      name = CHECK;
     } else {
       const state = this.#repos.get(target.key);
       if (state) {
-        state.listed = undefined;
         state.schedule.force();
         state.needed = state.schedule.forced;
       }
-      name = LISTED;
     }
     this.#wake();
     this.#changed();
+    if (target instanceof RepoRef) return;
     try {
-      await this.#cache.remove(this.#login, target.key, name);
+      await this.#cache.remove(this.#login, target.key, CHECK);
     } catch (error) {
       this.#log(`writing the cache: ${String(error)}`);
     }
@@ -2578,13 +2531,22 @@ export class Poller {
       const { priority } = each;
       due.push({ ...each, priority: () => (this.#offline ? 'foreground' : priority()) });
     };
-    /** Notes `job`, polled as `schedule` and `tier` say, unless its tier isn't polled at all. */
-    const poll = (schedule: Schedule, tier: Tier, job: Job, priority: () => ReadPriority) => {
+    /**
+     * Notes `job`, polled as `schedule` and `tier` say, or now if it's `owed`, unless its tier isn't
+     * polled at all.
+     */
+    const poll = (
+      schedule: Schedule,
+      tier: Tier,
+      job: Job,
+      priority: () => ReadPriority,
+      owed = false,
+    ) => {
       const every = interval(tier, this.#presence, rateLimit, config);
       if (every === undefined) return;
       const forced = schedule.isForced();
-      const next = schedule.lastPolled === undefined ? now : schedule.lastPolled + every;
-      const at = forced ? now : this.#onceBack(next);
+      const last = owed ? undefined : schedule.lastPolled;
+      const at = forced ? now : this.#onceBack(last === undefined ? now : last + every);
       add({ key: keyOf(job), job, at, priority, ticket: schedule.forced, forced });
     };
     /** Notes what else is due of `state`'s pull request. */
@@ -2616,9 +2578,11 @@ export class Poller {
       rest(state);
     }
     for (const state of this.#repos.values()) {
-      if (state.loading.length > 0) continue;
+      const job = this.#readNeighbours && this.#repoJob(state, now);
+      if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
-      poll(state.schedule, 'watched', this.#repoJob(state, now), priority);
+      const owed = job.ask.seeds.some((seed) => !state.around.has(seedKey(seed)));
+      poll(state.schedule, 'watched', job, priority, owed);
     }
     return due;
   }
@@ -2628,36 +2592,52 @@ export class Poller {
     return Math.max(at, this.#offline?.retryAt ?? at);
   }
 
-  /** The poll of a watched repository as things stand. */
-  #repoJob(state: RepoState, now: number): Extract<Job, { kind: 'repo' }> {
+  /**
+   * The watched pull requests of `repo` to find the stacks of, as they were last read: none before
+   * one was, or while the cache is still loading for any, so those restored together go together.
+   */
+  #seeds(repo: RepoRef): StackSeed[] {
+    const pulls = [...this.#pulls.values()].filter(({ pull }) => pull.repo.equals(repo));
+    if (pulls.some(({ loading }) => loading.length > 0)) return [];
+    return pulls.flatMap(({ summary }) => (summary ? [stackSeed(summary.value)] : []));
+  }
+
+  /** The poll of a watched repository as things stand: nothing until there's a stack to look for. */
+  #repoJob(state: RepoState, now: number): Extract<Job, { kind: 'repo' }> | undefined {
+    if (state.loading.length > 0) return undefined;
+    const seeds = this.#seeds(state.repo);
+    if (seeds.length === 0) return undefined;
     const wall = this.#config.now();
-    const ready = (retryAt: number | undefined) => retryAt === undefined || retryAt <= now;
-    const { rules, list, listed, written } = state;
+    const { rules, list, rulesRetryAt, written } = state;
     return {
       kind: 'repo',
       repo: state.repo,
-      listed: listed?.value,
-      list: list?.value,
-      carry: list !== undefined && wall - list.fetchedAt < CARRY_MAX_AGE,
-      retryLookups: list?.value.mergedTruncated === true && ready(state.lookupRetryAt),
-      rules: rules?.value,
-      readRules:
-        rules === undefined ||
-        (rules.value.unavailable !== undefined
-          ? ready(state.rulesRetryAt)
-          : wall - rules.fetchedAt >= TRUNK_RULES_MAX_AGE),
+      ask: {
+        seeds,
+        known: list?.value,
+        carry: list !== undefined && wall - list.fetchedAt < CARRY_MAX_AGE,
+        rules: rules?.value,
+        readRules:
+          rules === undefined ||
+          (rules.value.unavailable !== undefined
+            ? rulesRetryAt === undefined || rulesRetryAt <= now
+            : wall - rules.fetchedAt >= TRUNK_RULES_MAX_AGE),
+        now: wall,
+      },
       written,
     };
   }
 
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
-   * list; or a refresh of the open pull request, which comes behind what's on screen, since a list of
-   * a thousand can take GitHub minutes.
+   * list; or whoever looks at the open pull request, whose stack isn't known yet or which they
+   * refreshed, behind the rest of what's on screen.
    */
-  #listPriority({ repo, schedule, needed }: RepoState): ReadPriority {
+  #listPriority({ repo, schedule, needed, list }: RepoState): ReadPriority {
     if (needed > schedule.served) return 'foreground';
-    return schedule.isForced() && this.#open?.repo.equals(repo) ? 'next' : 'background';
+    if (!this.#open?.repo.equals(repo)) return 'background';
+    const known = list !== undefined && isAround(list.value, this.#open.number);
+    return known && !schedule.isForced() ? 'background' : 'next';
   }
 
   /** Whether details and reads are fetched again once they're old: on screen, unless the rate limit is very low. */
@@ -2895,8 +2875,15 @@ export class Poller {
         const summary = await getSummary(client, job.pull, known);
         return { kind: 'watched', summary };
       }
-      case 'repo':
-        return this.#finishRepo(client, job, await pollRepo(client, job, this.#config.now));
+      case 'repo': {
+        const { repo, ask, written } = job;
+        const state = this.#repos.get(repo.key);
+        // Whatever comes of it: one that fails isn't tried again at once.
+        if (state) state.around = new Set(ask.seeds.map(seedKey));
+        const read = this.#readNeighbours;
+        if (read === undefined) throw new Error('nothing reads the open pull requests');
+        return { kind: 'repo', ...(await read(client, repo, ask)), written };
+      }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
         const value = await run(client, known);
@@ -2946,38 +2933,6 @@ export class Poller {
         this.#log(`writing the cache: ${String(error)}`);
       }
     }
-  }
-
-  /**
-   * The rest of a repository's poll, after its open pull requests: its rulesets, when they're due,
-   * then the merged pull requests its stacks link through, for a new list or for one whose lookups
-   * stopped short.
-   */
-  async #finishRepo(
-    client: GithubClient,
-    job: Extract<Job, { kind: 'repo' }>,
-    outcome: Extract<Outcome, { kind: 'repo' }>,
-  ): Promise<Outcome> {
-    let list = outcome.list;
-    if (list === undefined && job.retryLookups && job.list) {
-      list = { ...structuredClone(job.list), lookups: [], mergedTruncated: false };
-    }
-    let rules: TrunkRuleList | undefined;
-    if (job.readRules || job.rules === undefined) {
-      const basis = list ?? job.list;
-      rules = await readTrunkRules(
-        client,
-        job.repo,
-        job.rules,
-        basis ? branchesToCheck(basis) : [],
-      );
-    }
-    if (list && this.#lookUpMerged) {
-      const inForce = rules ?? job.rules ?? noTrunkRules();
-      const carried = job.carry ? job.list : undefined;
-      await this.#lookUpMerged(client, job.repo, list, carried, inForce, this.#config.now());
-    }
-    return { ...outcome, list, rules };
   }
 
   /** Takes in a poll's answer: updates what's known, sends events, and returns the cache writes to make. */
@@ -3276,7 +3231,7 @@ export class Poller {
         if (!state) return writes;
         const { watchedInterval, jitter, random } = this.#config;
         const now = this.#config.monotonic();
-        const { rules, list, listed, listedAt } = outcome;
+        const { rules, list } = outcome;
         if (rules) {
           if (rules.unavailable !== undefined) {
             state.rulesFailures += 1;
@@ -3298,45 +3253,16 @@ export class Poller {
           if (changed) this.#emit({ kind: 'trunkRules', repo: target });
         }
         // A write changed the open pull requests since this poll was chosen, so it may have read
-        // them before the write: neither they nor their ETags are kept. The poll the write asked
-        // for, still owed, reads them again in full.
+        // them before the write: they aren't kept. The poll the write asked for, still owed, reads
+        // them again.
         if (outcome.written !== state.written) return writes;
-        // Lookups that stopped short run again after a wait, if the pull requests don't change.
-        if (list) {
-          if (list.mergedTruncated) {
-            state.lookupFailures += 1;
-            const wait = backoff(
-              state.lookupFailures,
-              watchedInterval,
-              TRUNK_RULES_MAX_AGE,
-              jitter,
-              random(),
-            );
-            state.lookupRetryAt = now + wait;
-          } else {
-            state.lookupFailures = 0;
-            state.lookupRetryAt = undefined;
-          }
-        }
-        // Stamped when their read started, not once the rulesets and lookups after them are done,
-        // so they never look newer than they are.
-        if (state.listed && sameJson(state.listed.value, listed)) {
-          state.listed.fetchedAt = listedAt;
-          touch(LISTED, listedAt);
-        } else {
-          // New ETags, if nothing else.
-          state.listed = { value: listed, fetchedAt: listedAt };
-          put(LISTED, listed, undefined, listedAt);
-        }
-        if (list) {
-          const changed = !state.list || !sameJson(state.list.value, list);
-          state.list = { value: list, fetchedAt: listedAt };
-          put(LIST, list, undefined, listedAt);
-          if (changed) this.#emit({ kind: 'openPullRequests', repo: target, list });
-        } else {
-          if (state.list) state.list.fetchedAt = listedAt;
-          touch(LIST, listedAt);
-        }
+        const changed = !state.list || !sameJson(state.list.value, list);
+        // As of when their read started, not once the last of it was done.
+        state.list = { value: list, fetchedAt: sent.wall };
+        if (changed) {
+          put(LIST, list);
+          this.#emit({ kind: 'openPullRequests', repo: target, list });
+        } else touch(LIST);
         return writes;
       }
       case 'read': {
@@ -3551,44 +3477,7 @@ function takeSummary(
   return answer.value;
 }
 
-/**
- * A repository's open pull requests: conditional GETs of them, a page at a time while pages are
- * full, each with the ETag Lo has for it, then the full list when they changed.
- */
-async function pollRepo(
-  client: GithubClient,
-  job: Extract<Job, { kind: 'repo' }>,
-  now: () => number,
-): Promise<Extract<Outcome, { kind: 'repo' }>> {
-  const { repo } = job;
-  // Stamped as the read starts: a pull request opened while its pages are read may be missed.
-  const listedAt = now();
-  const listed: ListedPulls = { pages: [] };
-  for (let number = 1; number <= MAX_LISTED_PAGES; number++) {
-    const known = job.listed?.pages[number - 1];
-    const answer = await client.getConditional(
-      repo.openPullsPath(number),
-      known?.etag,
-      readListedPulls,
-    );
-    let page: ListedPage;
-    if (!answer.notModified) {
-      page = { etag: answer.etag, pulls: answer.value };
-    } else if (known) {
-      page = known;
-    } else {
-      throw new GithubError({
-        kind: 'inconsistent',
-        message: `GitHub said page ${number} of ${repo.toString()}'s open pull requests hadn't changed, but Lo never read it`,
-      });
-    }
-    listed.pages.push(page);
-    if (page.pulls.length < PAGE_SIZE) break;
-  }
-  const changed = job.listed === undefined || !listsTheSame(job.listed, listed);
-  const list =
-    changed || job.list === undefined
-      ? await openPullRequestsPaged(client, repo, PAGE_SIZE, RECENTLY_UPDATED_MERGED)
-      : undefined;
-  return { kind: 'repo', listed, list, listedAt, rules: undefined, written: job.written };
+/** What says whether `seed` was read around where it is now. */
+function seedKey({ id, head, base }: StackSeed): string {
+  return [id, head ?? '', base].join('\n');
 }

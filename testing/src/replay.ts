@@ -20,6 +20,7 @@ import {
   type Interaction,
   type RecordedResponse,
 } from './cassette.ts';
+import { RecordedLists } from './neighbours.ts';
 
 /** A request the replayer received. */
 export interface SeenRequest {
@@ -39,8 +40,9 @@ export class ReplayError extends Error {
  * once only one is left it's repeated, the steady state of a poll. A conditional read the recording
  * has no answer for, but that polls a resource the recording polled the same way, with the
  * validator of the last state it recorded, gets a `304`, as GitHub answers a poll of a state that
- * hasn't changed. A request with no recorded response, or a GraphQL query that changed since it
- * was recorded, throws a {@link ReplayError}.
+ * hasn't changed. What Lo asks about the pull requests around one is answered from the whole lists
+ * of them the recording has ({@link RecordedLists}). A request with no response, or a GraphQL query
+ * that changed since it was recorded, throws a {@link ReplayError}.
  */
 export class Replay {
   /** The cassette's name, for messages. */
@@ -52,10 +54,13 @@ export class Replay {
   readonly #byKey = new Map<string, Interaction[]>();
   /** Every answer recorded for a resource, whatever conditions the request sent, as recorded. */
   readonly #byResource = new Map<string, Interaction[]>();
+  readonly #lists: RecordedLists;
 
   constructor(name: string, interactions: Iterable<Interaction>) {
     this.name = name;
-    for (const interaction of interactions) {
+    const all = [...interactions];
+    this.#lists = new RecordedLists(all);
+    for (const interaction of all) {
       const key = recordedKey(interaction.request);
       const queue = this.#byKey.get(key);
       if (queue) queue.push(interaction);
@@ -111,16 +116,19 @@ export class Replay {
       ifNoneMatch: request.headers.get('if-none-match'),
       ifModifiedSince: request.headers.get('if-modified-since'),
     });
+    const graphql = graphqlBody(new URL(request.url), () => utf8(request.body));
     const queue = this.#byKey.get(key);
     if (!queue) {
       const answer = this.#unrecorded(request);
       if (answer) return answer;
+      const listed = graphql && this.#lists.answer(graphql.operationName, graphql.variables);
+      if (listed) return toResponse(listed);
       throw new ReplayError(this.#unknown(key, request));
     }
     const interaction = queue.length > 1 ? queue.shift()! : queue[0]!;
+    this.#lists.answered(interaction);
 
     const recorded = interaction.request.query_sha256;
-    const graphql = graphqlBody(new URL(request.url), () => utf8(request.body));
     if (graphql && recorded !== undefined) {
       let hash: string;
       try {

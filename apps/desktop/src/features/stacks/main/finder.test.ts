@@ -931,13 +931,27 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(finder.forest(E2E, 'someone')).toBeUndefined();
   });
 
-  it('say whether their list holds every open pull request', async () => {
+  it('say whether their list holds every pull request around the tabs’, and which it’s whole for', async () => {
     const found = await recorded('stacks_e2e', E2E);
     const poller = new FakePoller();
     const { finder } = started(poller);
-    finder.follow([tab(4)]);
+    finder.follow([tab(4), tab(7)]);
     await settle();
-    poller.set(E2E, { list: { ...found.list, truncated: true }, rules: found.rules });
+    // Read around #4 alone, as #7's tab opens.
+    const list = { ...found.list, around: [4], leftOut: [2] };
+    poller.set(E2E, { list, rules: found.rules });
+    await settle();
+    const forest = finder.forest(E2E, LOGIN);
+    expect(forest?.whole).toBe(true);
+    expect([4, 7].map((number) => forest?.covers(number))).toEqual([true, false]);
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+    expect(finder.state('t7')?.stack).toEqual({ kind: 'unknown', layers: null });
+    expect(finder.found('t7')).toBeUndefined();
+    poller.set(E2E, { list: { ...list, around: [4, 7] } });
+    await settle();
+    expect(rows(finder, 't7')).toEqual([7, 8]);
+
+    poller.set(E2E, { list: { ...found.list, truncated: true } });
     expect(finder.forest(E2E, LOGIN)).toMatchObject({
       whole: false,
       stacks: { gaps: [{ kind: 'openPullRequests' }] },
@@ -1003,8 +1017,10 @@ describe('what GitHub keeps of a stack', () => {
     const pollers = new Map(
       [LOGIN, 'elle-kzn', 'mira-chen'].map((login) => [login, new FakePoller(login)] as const),
     );
+    // It's read around its tab's pull request, whatever became of it.
+    const list = { ...found.list, around: [288] };
     for (const poller of pollers.values()) {
-      poller.set(E2E, { list: found.list, rules: found.rules });
+      poller.set(E2E, { list, rules: found.rules });
       // What its layers' state said once, which says nothing of when they merged.
       poller.read(PullRef.of(E2E, 288), { ...layers, layers: [] });
     }
@@ -1178,7 +1194,9 @@ describe('what GitHub keeps of a stack', () => {
       tab(330, { state: 'merged' }),
       tab(332, { state: 'merged' }),
     ]);
-    poller.set(E2E, await recorded('stacks_e2e', E2E, LAYERS));
+    const found = await recorded('stacks_e2e', E2E);
+    const list = { ...found.list, around: [331, 330, 332] };
+    poller.set(E2E, { list, rules: found.rules });
     poller.readRecord(PullRef.of(E2E, 331), record);
     await settle();
     expect(rows(finder, 't330')).toEqual([330, 331, 332]);

@@ -2,7 +2,7 @@
  * The branch rulesets that name a repository's trunks: its long-lived branches, which finding
  * stacks never makes a layer. The repository's poller reads them with its open pull requests. A
  * failure never fails the open pull request list: the rulesets read before stay, the branches open
- * pull requests both target and come from are checked one by one instead, and
+ * pull requests both target and come from are checked one by one instead ({@link checkTrunks}), and
  * {@link TrunkRuleList.unavailable} says why.
  */
 
@@ -121,15 +121,12 @@ function ruleTypes(json: unknown): string[] {
 /**
  * The branch rulesets that name `repo`'s trunks. Any error but the network's, the rate limit's or
  * the token's gives what `known` holds, or nothing, with the reason in
- * {@link TrunkRuleList.unavailable}. Then each of `branches`, at most
- * {@link MAX_BRANCHES_CHECKED}, is checked one by one through REST, which anyone who can read the
- * repository may ask.
+ * {@link TrunkRuleList.unavailable}: {@link checkTrunks} then checks branches one by one.
  */
 export async function readTrunkRules(
   client: GithubClient,
   repo: RepoRef,
   known: TrunkRuleList | undefined,
-  branches: readonly string[],
 ): Promise<TrunkRuleList> {
   let failure: GithubError;
   try {
@@ -145,14 +142,28 @@ export async function readTrunkRules(
     if (!(error instanceof GithubError) || error.stopsTheRead()) throw error;
     failure = error;
   }
-  const rules: TrunkRuleList = {
+  return {
     rulesets: structuredClone(known?.rulesets ?? []),
     unavailable: failure.message,
     leftOut: known?.leftOut ?? false,
   };
+}
+
+/**
+ * `rules`, which couldn't be read, with an exact include for each of `branches`, at most
+ * {@link MAX_BRANCHES_CHECKED}, that a gating rule covers: each is checked one by one through REST,
+ * which anyone who can read the repository may ask. An error stops the checking where it is.
+ */
+export async function checkTrunks(
+  client: GithubClient,
+  repo: RepoRef,
+  rules: TrunkRuleList,
+  branches: readonly string[],
+): Promise<TrunkRuleList> {
+  const rulesets = [...rules.rulesets];
   for (const branch of branches.slice(0, MAX_BRANCHES_CHECKED)) {
     const include = `refs/heads/${branch}`;
-    const named = rules.rulesets.some(
+    const named = rulesets.some(
       (ruleset) => ruleset.include.length === 1 && ruleset.include[0] === include,
     );
     if (named) continue;
@@ -168,8 +179,8 @@ export async function readTrunkRules(
     }
     if (applied.some((type) => GATING_REST_RULES.includes(type))) {
       const queue = applied.includes('merge_queue');
-      rules.rulesets.push({ include: [include], exclude: [], gatesMerging: true, queue });
+      rulesets.push({ include: [include], exclude: [], gatesMerging: true, queue });
     }
   }
-  return rules;
+  return { ...rules, rulesets };
 }

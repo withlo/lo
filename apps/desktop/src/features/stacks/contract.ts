@@ -1,10 +1,10 @@
-// The stack a pull request's tab shows: the open pull requests that sit on each other with it, found
-// in main among its repository's open pull requests by base branch, by shared commits, or as a
-// GitHub stack, with those of its layers that merged or closed, as GitHub keeps them, each layer's
-// state and what Lo couldn't read. Main works the stack out again as the repository's pull requests
-// change, and sends it on `stack`, with where the layer's diff starts when that came after its diff
-// was drawn, which a banner offers. A run of layers, each sitting on the one before, shows as one
-// diff in a view of its own, which main makes once the window has chosen it.
+// The stack a pull request's tab shows: the open pull requests that sit on each other with it,
+// found in main among those around it by base branch, by shared commits, or as a GitHub stack, with
+// those of its layers that merged or closed, as GitHub keeps them, each layer's state and what Lo
+// couldn't read. Main works the stack out again as the repository's pull requests change, and sends
+// it on `stack`, with where the layer's diff starts when that came after its diff was drawn, which
+// a banner offers. A run of layers, each sitting on the one before, shows as one diff in a view of
+// its own, which main makes once the window has chosen it.
 //
 // And converting a chain to a GitHub stack: main plans it and keeps the plan under a key, the window
 // shows it and confirms the key, and main sends the changes, saying how they go on `conversion`.
@@ -115,7 +115,7 @@ export type Row = z.output<typeof row>;
  * Something the stack's tree says under its rows:
  *
  * - `github`: which layers are a GitHub stack, in a stack that isn't one GitHub stack;
- * - `busy`: the repository has more open pull requests than Lo reads;
+ * - `busy`: the stack, or what sits on the same layers, has more pull requests than Lo reads;
  * - `merged`: some merged pull requests are still being looked up;
  * - `mergedFailed`: looking up merged pull requests failed;
  * - `cycle`: pull requests are based on each other, and Lo put one on its own base;
@@ -141,7 +141,7 @@ export type NoteKind = Note['kind'];
 /**
  * The stack a pull request's tab shows:
  *
- * - `unknown` until its repository's open pull requests and rulesets have been read, and what GitHub
+ * - `unknown` until the pull requests around it and the rulesets have been read, and what GitHub
  *   keeps of its stack for one that merged or closed or sat on one that did, and for a tab that acts
  *   as nobody, which no poller reads them for. `layers` is how many layers the GitHub stack it's in
  *   has, when GitHub said so as the tab opened, `null` otherwise;

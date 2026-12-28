@@ -1067,9 +1067,7 @@ test('what a press waits on goes however much else is asked, and what nobody doe
   t.poller.listAgain(pr(1).repo);
   await t.run();
   expect(ran).toEqual([75]);
-  expect(t.requests().map(([, what]) => what)).toContain(
-    'GET /pulls?state=open&per_page=100 (etag)',
-  );
+  expect(t.requests().map(([, what]) => what)).toContain('StackNeighbours');
   // It failed: Lo says when it tries again, and does.
   const retryAt = t.poller.readRetryAt(pr(1), kind) ?? 0;
   await t.runUntil((retryAt - wall(0)) / 1000);

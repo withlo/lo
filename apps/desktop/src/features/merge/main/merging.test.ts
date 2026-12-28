@@ -94,6 +94,7 @@ function forestOf(base: string, more: PullRequest[] = []): Forest {
     listedAt: NOW,
     listEvery: 120_000,
     whole: true,
+    covers: () => true,
     conversion: () => ({ kind: 'notOffered', reasons: [], words: [] }),
   };
 }

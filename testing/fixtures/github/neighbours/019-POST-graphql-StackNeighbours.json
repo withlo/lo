@@ -1,0 +1,202 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "StackNeighbours",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "ids": [
+        "PR_kwDOVleUfc8AAAABNcujQg"
+      ],
+      "first": 10,
+      "base0": null,
+      "head0": "e8/base",
+      "after0": null,
+      "ask0": true,
+      "base1": "e8/hostile",
+      "head1": null,
+      "after1": null,
+      "ask1": true,
+      "base2": null,
+      "head2": null,
+      "after2": null,
+      "ask2": false,
+      "base3": null,
+      "head3": null,
+      "after3": null,
+      "ask3": false,
+      "base4": null,
+      "head4": null,
+      "after4": null,
+      "ask4": false,
+      "base5": null,
+      "head5": null,
+      "after5": null,
+      "ask5": false,
+      "base6": null,
+      "head6": null,
+      "after6": null,
+      "ask6": false,
+      "base7": null,
+      "head7": null,
+      "after7": null,
+      "ask7": false,
+      "base8": null,
+      "head8": null,
+      "after8": null,
+      "ask8": false,
+      "base9": null,
+      "head9": null,
+      "after9": null,
+      "ask9": false
+    },
+    "query_sha256": "7eaa6f0d8935f74d289cd60cb6ad24e2eae3b1775811ad0f7e8f8dd12f349cc9"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3871",
+      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1129"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3871,
+          "used": 1129,
+          "resetAt": "2026-12-28T04:13:27Z"
+        },
+        "repository": {
+          "id": "R_kgDOVleUfQ",
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "branch0": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "branch1": {
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          }
+        },
+        "nodes": [
+          {
+            "__typename": "PullRequest",
+            "id": "PR_kwDOVleUfc8AAAABNcujQg",
+            "number": 19,
+            "title": "E8: hostile files",
+            "isDraft": false,
+            "createdAt": "2026-11-07T02:15:03Z",
+            "updatedAt": "2026-11-07T02:53:24Z",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "baseRefName": "e8/base",
+            "baseRefOid": "a45754b66cccf1879cd0a252c781639330e6d1fa",
+            "baseRef": {
+              "target": {
+                "__typename": "Commit",
+                "oid": "a45754b66cccf1879cd0a252c781639330e6d1fa"
+              },
+              "refUpdateRule": null
+            },
+            "headRefName": "e8/hostile",
+            "headRefOid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+            "headRef": {
+              "refUpdateRule": null
+            },
+            "isCrossRepository": false,
+            "headRepositoryOwner": {
+              "__typename": "Organization",
+              "login": "rozed-dev"
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "46253d2f3d91bc6add95bbc639d2ff21a6bdf643"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83"
+                  }
+                }
+              ]
+            },
+            "stackEntry": null,
+            "state": "OPEN",
+            "mergeCommit": null,
+            "sharing": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "46253d2f3d91bc6add95bbc639d2ff21a6bdf643",
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABNcujQg",
+                          "number": 19,
+                          "state": "OPEN",
+                          "headRefOid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+                          "mergeCommit": null,
+                          "baseRefName": "e8/base",
+                          "isCrossRepository": false,
+                          "headRef": {
+                            "id": "REF_kwDOVleUfbVyZWZzL2hlYWRzL2U4L2hvc3RpbGU"
+                          },
+                          "repository": {
+                            "id": "R_kgDOVleUfQ"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+                    "associatedPullRequests": {
+                      "nodes": [
+                        {
+                          "id": "PR_kwDOVleUfc8AAAABNcujQg",
+                          "number": 19,
+                          "state": "OPEN",
+                          "headRefOid": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+                          "mergeCommit": null,
+                          "baseRefName": "e8/base",
+                          "isCrossRepository": false,
+                          "headRef": {
+                            "id": "REF_kwDOVleUfbVyZWZzL2hlYWRzL2U4L2hvc3RpbGU"
+                          },
+                          "repository": {
+                            "id": "R_kgDOVleUfQ"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "inStack": null
+          }
+        ]
+      }
+    }
+  }
+}

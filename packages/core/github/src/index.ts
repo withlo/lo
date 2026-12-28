@@ -33,6 +33,7 @@ export {
   type Metadata,
   type RemovedMetadata,
 } from './metadata.ts';
+export * from './neighbours.ts';
 export * from './overviews.ts';
 export * from './pager.ts';
 export * from './patch.ts';
