@@ -2050,55 +2050,55 @@ function onOldLine(number = 5): ThreadPlaceRow {
   return { ...onLine(), lines: { start: null, end: { side: 'LEFT', number } } };
 }
 
-describe('a comment on a removed line, sent as the base branch changes', () => {
-  /**
-   * Whether its thread says it may be on another line, once Lo hears `after` it went that the base
-   * branch is on `base`, where its line is `now`.
-   */
-  const says = async (
-    now: ThreadPlaceRow | 'gone' | undefined,
-    { base = STARTS[1], after = 5_000, place = onOldLine() } = {},
-  ) => {
-    vi.useFakeTimers();
-    const view = info({ base: STARTS[0] });
-    const asked: unknown[] = [];
-    const { made, found } = writer(poller([{ thread: 'T_1', comment: 'C_1' }]), view, fresh(), {
-      oldSide: () => undefined,
-      asWritten: () => ({ at: null, base: STARTS[0] }),
-      same: () => Promise.resolve(true),
-      renumbered(_id, from, old, to) {
-        asked.push([from, old, to]);
-        return Promise.resolve(now);
-      },
-    });
-    expect(await made.send('t1', place, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
-    found.length = 0;
-    await vi.advanceTimersByTimeAsync(after);
-    Object.assign(view, { base });
-    made.follow('t1');
-    await vi.advanceTimersByTimeAsync(0);
-    const rows = threadRowsOf({ nodes: [{ ...node('a.ts', 'Why?'), id: 'T_1' }], missing: 0 });
-    const [row] = made.named('rozed-bot', PULL, rows);
-    // The views of it are told again, so its card says so.
-    expect(found).toEqual(row?.baseMoved ? ['rozed-bot rozed-dev/e2e#94'] : []);
-    return { moved: row?.baseMoved === true, asked };
-  };
+/**
+ * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears `after` it went that the base
+ * branch is on `base`, where its line is `now`.
+ */
+async function saysMoved(
+  now: ThreadPlaceRow | 'gone' | undefined,
+  { base = STARTS[1], after = 5_000, place = onOldLine() } = {},
+) {
+  vi.useFakeTimers();
+  const view = info({ base: STARTS[0] });
+  const asked: unknown[] = [];
+  const { made, found } = writer(poller([{ thread: 'T_1', comment: 'C_1' }]), view, fresh(), {
+    oldSide: () => undefined,
+    asWritten: () => ({ at: null, base: STARTS[0] }),
+    same: () => Promise.resolve(true),
+    renumbered(_id, from, old, to) {
+      asked.push([from, old, to]);
+      return Promise.resolve(now);
+    },
+  });
+  expect(await made.send('t1', place, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
+  found.length = 0;
+  await vi.advanceTimersByTimeAsync(after);
+  Object.assign(view, { base });
+  made.follow('t1');
+  await vi.advanceTimersByTimeAsync(0);
+  const rows = threadRowsOf({ nodes: [{ ...node('a.ts', 'Why?'), id: 'T_1' }], missing: 0 });
+  const [row] = made.named('rozed-bot', PULL, rows);
+  // The views of it are told again, so its card says so.
+  expect(found).toEqual(row?.baseMoved ? ['rozed-bot rozed-dev/e2e#94'] : []);
+  return { moved: row?.baseMoved === true, asked };
+}
 
+describe('a comment on a removed line, sent as the base branch changes', () => {
   test('says it may be on another line where it isn’t the same one there, or Lo can’t tell', async () => {
-    const other = await says(onOldLine(7));
+    const other = await saysMoved(onOldLine(7));
     expect(other.moved).toBe(true);
     expect(other.asked).toEqual([
       [onOldLine(), { at: null, base: STARTS[0] }, { at: null, base: STARTS[1] }],
     ]);
-    expect((await says('gone')).moved).toBe(true);
-    expect((await says(undefined)).moved).toBe(true);
+    expect((await saysMoved('gone')).moved).toBe(true);
+    expect((await saysMoved(undefined)).moved).toBe(true);
   });
 
   test('says nothing where it’s the same line, the base didn’t change, or did long after, nor for one on the new side', async () => {
-    expect((await says(onOldLine())).moved).toBe(false);
-    expect((await says('gone', { base: STARTS[0] })).asked).toEqual([]);
-    expect((await says('gone', { after: 61_000 })).asked).toEqual([]);
-    expect((await says('gone', { place: onLine() })).asked).toEqual([]);
+    expect((await saysMoved(onOldLine())).moved).toBe(false);
+    expect((await saysMoved('gone', { base: STARTS[0] })).asked).toEqual([]);
+    expect((await saysMoved('gone', { after: 61_000 })).asked).toEqual([]);
+    expect((await saysMoved('gone', { place: onLine() })).asked).toEqual([]);
   });
 });
 
