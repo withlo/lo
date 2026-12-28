@@ -290,17 +290,16 @@ describe('how a tab stands with GitHub', () => {
   });
 
   it('says GitHub answers its checks with an error, and why, with Try again', () => {
-    const failing = (cause: Cause, error = '502 Bad Gateway') =>
-      connectionNote({ kind: 'failing', cause, error }, clockAt);
-    expect(failing({ kind: 'github' })).toEqual({
+    const failing = { kind: 'failing', cause: { kind: 'github' }, error: '502' } as const;
+    expect(connectionNote(failing, clockAt)).toEqual({
       kind: 'failed',
       tone: 'warn',
       label: 'GitHub error',
       line: explain({ kind: 'github' }),
-      details: '502 Bad Gateway',
+      details: '502',
       action: { label: 'Try again', do: { kind: 'retry' } },
     });
-    expect(failing({ kind: 'github' }, '')?.details).toBeUndefined();
+    expect(connectionNote({ ...failing, error: '' }, clockAt)?.details).toBeUndefined();
   });
 
   it('says “No response” where GitHub took a read and never answered, and why else it gave none', () => {
