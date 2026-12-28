@@ -3,6 +3,7 @@
 // diff on screen has them, and to GitHub's page everywhere else.
 
 import type { Plain, Tree } from '@lo/markdown';
+import { LinkMenu, type LinkPage } from '@lo/ui';
 import { Markdown, type MarkdownExtension } from '@lo/ui/markdown';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -92,6 +93,9 @@ beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 });
 
+/** Opens a link's menu, for the page it's to. */
+const menu = vi.fn<(page: LinkPage) => boolean>(() => true);
+
 /** Draws a post of view `t1` that shows the code at `url`, and returns the link over it. */
 function linkOver(url: string): HTMLElement {
   const tree: Tree = {
@@ -105,7 +109,13 @@ function linkOver(url: string): HTMLElement {
     act(() => root.unmount());
     host.remove();
   });
-  act(() => root.render(<Markdown tree={tree} extension={EXTENSION} />));
+  act(() =>
+    root.render(
+      <LinkMenu open={menu}>
+        <Markdown tree={tree} extension={EXTENSION} />
+      </LinkMenu>,
+    ),
+  );
   return host.querySelector<HTMLElement>('[role="link"]')!;
 }
 
@@ -124,9 +134,17 @@ test('it goes to the lines in the diff, or to their page on GitHub, and says whi
   expect(link.getAttribute('aria-description')).toBe('Shows lines 7–9 of a.ts in the diff');
   act(() => link.click());
   expect(diff.showPlace.mock.calls).toEqual([['t1', 'a.ts', 7, { from: 7, to: 9 }]]);
+  // Its menu has the page on GitHub too, and the way to the lines as the link's own.
+  act(() => {
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  });
+  const page = menu.mock.lastCall?.[0];
+  expect(page).toMatchObject({ url: `${PAGE}/${HEAD}/a.ts#L7-L9` });
+  page?.show?.();
+  expect(diff.showPlace).toHaveBeenCalledTimes(2);
   const older = linkOver(`${PAGE}/${'b'.repeat(40)}/a.ts#L7-L9`);
   expect(older.textContent).toBe('e2e/a.ts');
   expect(older.getAttribute('aria-description')).toContain('https://github.com/rozed-dev/');
   act(() => older.click());
-  expect(diff.showPlace).toHaveBeenCalledOnce();
+  expect(diff.showPlace).toHaveBeenCalledTimes(2);
 });

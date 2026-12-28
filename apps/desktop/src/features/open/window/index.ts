@@ -8,11 +8,14 @@ import keys from '../keys.ts';
 import {
   canClearFilter,
   clearFilter,
+  copyLinkOf,
   filterable,
   focusFilter,
   openable,
+  openLinkOf,
   openRow,
   pasteLink,
+  pageName,
   said,
   steppable,
   stepChosen,
@@ -34,6 +37,16 @@ export default {
     openRecent: { run: () => openRow(), enabled: openable },
     nextRecent: { run: () => stepChosen(1), enabled: steppable },
     previousRecent: { run: () => stepChosen(-1), enabled: steppable },
+    showLink: {
+      run: ({ show }) => show?.(),
+      listed: ({ show }) => show !== undefined,
+    },
+    openLink: {
+      run: openLinkOf,
+      listed: (link) => pageName(link) !== undefined,
+      named: pageName,
+    },
+    copyLink: { run: copyLinkOf },
     installCommand: {
       run: async () => {
         await installCommand();

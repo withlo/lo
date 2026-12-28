@@ -360,6 +360,7 @@ class WholeFile implements FileView {
       case 'box':
       case 'lines':
       case 'notice':
+      case 'link':
       case 'none':
         return undefined;
       default:

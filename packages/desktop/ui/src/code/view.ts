@@ -3516,6 +3516,7 @@ class View implements DiffView {
       case 'box':
       case 'lines':
       case 'notice':
+      case 'link':
       case 'none':
         return undefined;
       default:

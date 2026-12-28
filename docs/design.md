@@ -163,7 +163,9 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 - **Links** open only `https` addresses, in your default browser. In a comment or an overview, an
   `http` one opens over `https` when it's on a public name with no port. Any other, such as
   `http://localhost:3000`, is copied for you to open. Each link shows where it goes before you
-  follow it, unless its words are that address. The window can't navigate away or open new windows.
+  follow it, unless its words are that address. A right-click on one, or `Menu` or `⇧F10`, opens its
+  page in the browser, a pull request's too, which a click opens in Lo, or copies the address as it
+  was written. The window can't navigate away or open new windows.
 
 ### Local data
 

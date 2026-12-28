@@ -327,7 +327,8 @@ where the action's target is.
   (`data-shy-scope`, with `data-focused` as for a chip) or has focus in, and while its menu is open,
   coming and going in a Tint. `Tab` still stops at it, and shows it. A scope inside another shows
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
-  every comment's.
+  every comment's. A link in a line of text has a menu and no `⋯`, which would take room in the
+  line: a press follows it, and its menu, the same everywhere (`LinkMenu`), has its page's address.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
   runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
   from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,

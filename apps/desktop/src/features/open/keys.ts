@@ -1,5 +1,5 @@
 // Opening pull requests: the open box, from anywhere but a dialog or a palette; the Recent list's
-// keys, in its own scope; and installing the `lo` command.
+// keys, in its own scope; what a link's menu does; and installing the `lo` command.
 
 import { defineCommands } from '@lo/ui/commands';
 
@@ -69,6 +69,37 @@ export default defineCommands(
       keys: ['k', 'up'],
       when: { scope: 'recent' },
       repeat: true,
+    },
+    /**
+     * A link's menu, which any link to a web page has in a post, an event or an overview: over code
+     * shown in place of a link to it, to those lines where the diff on screen has them, as a click
+     * goes.
+     */
+    showLink: {
+      label: 'Show in diff',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 0 },
+    },
+    /**
+     * The link's page in the browser, a pull request's too, which a click opens in Lo. One on GitHub
+     * says so.
+     */
+    openLink: {
+      label: 'Open in browser',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 10 },
+    },
+    /** The address the link's writer gave. */
+    copyLink: {
+      label: 'Copy link',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 20 },
     },
     /**
      * Installs `lo`, which reviews a pull request from a terminal: done once, so it has no key. It's
