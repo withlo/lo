@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
-import { useServedMedia } from '../../../window/images.ts';
+import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
   runViewId,
@@ -613,6 +613,7 @@ export function useWithout(tab: string): Without | undefined {
 const NO_MEDIA: ReturnType<typeof useServedMedia> = {
   images: () => undefined,
   videos: () => undefined,
+  sizes: imageSizes,
 };
 
 /**
