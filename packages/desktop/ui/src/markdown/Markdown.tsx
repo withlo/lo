@@ -111,6 +111,7 @@ export function Markdown<X extends Extension = Plain>({
       follow,
       extension: extension ?? NONE,
       interactive: true,
+      dir: 'auto',
       ...served,
       sizes,
       replaced,

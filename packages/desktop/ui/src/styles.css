@@ -803,12 +803,23 @@
   }
 }
 
-/* A box of text in a post, such as an alert, keeps to the read measure, unless it holds a code
-   block, which takes the post's width: then only its text does, by `.lo-prose`'s own rules. */
-@utility measured {
-  &:not(:has(pre)) {
-    max-width: var(--lo-read-measure);
-  }
+/* A task's mark in a list: a checkbox where its bullet would be, on the middle of its first line, so
+   its lines start under one another. */
+@utility task-box {
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--lo-sp-20));
+  top: calc((1lh - 14px) / 2);
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--lo-r-xs);
+  box-shadow: inset 0 0 0 1.5px var(--lo-fg-dim);
+}
+@utility task-box-done {
+  color: var(--lo-bg);
+  background: var(--lo-fg-muted);
+  box-shadow: none;
 }
 
 /* A video in a text. Its box is as wide as the text it's in, and as tall as a picture of 16 by 9
