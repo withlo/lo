@@ -303,6 +303,12 @@ and the whole-file view.
 - **Sign-in.** Git signs in with the account's token, and your git config is never touched.
 - **Checkouts.** Trusted repos get a checkout at the PR head for language servers. The old side is
   read straight from git.
+- **A PR read before** opens on what Lo saved of it, without waiting for GitHub or for a fetch of
+  another tab's: its header, timeline and threads as GitHub last gave them, and its files and diff
+  from the copy, at the revision GitHub last named. After a restart, offline, or while GitHub is
+  slow to answer, it can be read all the same. What GitHub then says changes in place, and a push Lo
+  hadn't seen waits in its banner once the diff is drawn, as one made while you read does. Loading
+  it shows what changed since you last looked, as opening there does.
 - **Before the copy is ready.** Lo shows GitHub's own diff, builds the file tree from GitHub's API
   and shows the overview. A stack's layer shows GitHub's comparison with the layer below instead,
   which lists 300 files at most. When GitHub can't compare them, the layer shows its own pull
@@ -575,6 +581,9 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   above the PR's base, and comparing revisions doesn't change it: files that only changed between
   two revisions aren't in it. A layer's own files are good for the head and start they were listed
   at: after a push or a new start, GitHub's count shows until they're listed again.
+- **At the newest revision only.** GitHub marks a file as of the PR's newest push, so Lo marks one
+  only while that's on screen. In a PR that has just opened on what Lo saved, it asks GitHub which
+  push is the newest before it marks, and takes the mark back, saying why, if there's a newer one.
 - **Changed since viewed.** When a push changes a viewed file, GitHub resets it to "changed since
   viewed." Lo remembers, on this computer, the revision at which you marked each file viewed, and
   opens the file to what changed since then. For a file marked viewed elsewhere, it shows what

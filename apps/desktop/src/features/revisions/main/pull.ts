@@ -166,6 +166,11 @@ export class RevisionsTab {
   /** Each revision's base tip, and base, by head, once worked out. */
   readonly #tips = new Map<string, BaseTip>();
   readonly #bases = new Map<string, BaseOf>();
+  /**
+   * The base branch's tip taken for each revision pushed since the push history was read, by head,
+   * until a history that has it says which it was.
+   */
+  readonly #assumed = new Map<string, string>();
   /** "Last seen here", as it was when the tab first showed. */
   #lastSeen: string | undefined;
   /** The newest head the reader has seen in the tab, written as "last seen here" on leaving. */
@@ -311,6 +316,10 @@ export class RevisionsTab {
     const pushed = this.#newest() !== this.#builtTo;
     if (this.#revisions && (pushed || (info.local.kind === 'ready' && !this.#withCommits))) {
       void this.#rebuild();
+    }
+    const { local } = info;
+    if (local.kind === 'ready') {
+      this.#forgetAssumed((head, tip) => head === local.head && tip !== local.base);
     }
     this.#advance();
     this.#refreshSince();
@@ -558,6 +567,7 @@ export class RevisionsTab {
     this.#fetching = undefined;
     this.#tips.clear();
     this.#bases.clear();
+    this.#assumed.clear();
     this.#lastSeen = undefined;
     this.#seenNewest = undefined;
     this.#shownBefore = undefined;
@@ -905,6 +915,11 @@ export class RevisionsTab {
     const latest = this.#info?.latest;
     if (latest === undefined || history.head !== latest) return;
     if (this.#history === history) return;
+    if (this.#history?.head !== history.head) {
+      // It says where the base branch was as each was pushed.
+      this.#fetched = undefined;
+      this.#forgetAssumed(() => true);
+    }
     this.#history = history;
     const pull = this.#pull;
     if (pull) {
@@ -1157,10 +1172,13 @@ export class RevisionsTab {
     const bases = baseHistory(history, tip);
     const tips = new Map<string, BaseTip>();
     for (const revision of revisions) {
-      if (!revision.available) continue;
+      if (!revision.available || this.#sinceRead(revision.head)) continue;
       const found = baseTipAt(bases, revision.pushedAt, revision.head, () => false);
       if (found) tips.set(revision.head, found);
     }
+    // The one on screen's too, if it was pushed since the history was read.
+    const local = info?.local;
+    const shown = local?.kind === 'ready' && this.#sinceRead(local.head) ? local.head : undefined;
     const wanted = [...new Set([...tips.values()].map((each) => parseOid(each.commit)))];
     if (!repo.offline && wanted.length > 0) {
       try {
@@ -1169,8 +1187,8 @@ export class RevisionsTab {
         this.#options.log(`fetching the revisions' bases: ${describe(error)}`);
       }
     }
-    for (const [head, found] of tips) {
-      this.#tips.set(head, found);
+    for (const [head, found] of tips) this.#tips.set(head, found);
+    for (const head of [...tips.keys(), ...(shown === undefined ? [] : [shown])]) {
       await this.#baseOf(repo, head).catch((error: unknown) => {
         this.#options.log(`finding where ${this.#label(head)} branched off: ${describe(error)}`);
       });
@@ -1189,10 +1207,10 @@ export class RevisionsTab {
     if (known) return known;
     const label = this.#label(head);
     const oid = parseOid(head);
-    const tip = this.#tips.get(head);
     if (!(await repo.hasCommit(oid))) {
       throw new Uncompared({ kind: 'notFetched' }, `the local copy doesn’t have ${label}`);
     }
+    const tip = this.#tips.get(head) ?? (await this.#assumeTip(repo, head));
     if (!tip) {
       throw new Uncompared(
         { kind: 'noBase', head },
@@ -1218,6 +1236,49 @@ export class RevisionsTab {
     const found = { base, uncertain: holds || tip.source === 'uncertain' };
     this.#bases.set(head, found);
     return found;
+  }
+
+  /** Whether `head`'s revision was pushed since the push history was read, which says nothing of it. */
+  #sinceRead(head: string): boolean {
+    const at = this.#revisions?.position(head);
+    const read = this.#history && this.#revisions?.position(this.#history.head);
+    return at !== undefined && read !== undefined && at > read;
+  }
+
+  /**
+   * The base branch's tip for `head`'s revision, pushed since the push history was read: where the
+   * branch is now, as the local copy last fetched it, which meets the head where the tip then did
+   * unless the branch was force-pushed since.
+   */
+  async #assumeTip(repo: Repo, head: string): Promise<BaseTip | undefined> {
+    const history = this.#history;
+    const pull = this.#pull;
+    if (!history || !pull || !this.#sinceRead(head)) return undefined;
+    const local = this.#info?.local;
+    const commit =
+      local?.kind === 'ready' && local.head === head
+        ? local.base
+        : await repo.branchBase(pull.number, history.baseBranch);
+    if (commit === undefined) return undefined;
+    this.#assumed.set(head, commit);
+    return { commit, source: 'now' };
+  }
+
+  /**
+   * Forgets the bases worked out from the assumed tips that are `wrong`, or may be, now more is
+   * known. A comparison on screen that has one is made again from what's known now.
+   */
+  #forgetAssumed(wrong: (head: string, tip: string) => boolean): void {
+    const forgotten = [...this.#assumed].filter(([head, tip]) => wrong(head, tip));
+    for (const [head] of forgotten) {
+      this.#assumed.delete(head);
+      this.#bases.delete(head);
+    }
+    const chosen = this.#ready?.chosen;
+    if (!chosen || this.#preparing || !forgotten.some(([head]) => head === chosen.to)) return;
+    this.#preparing = chosen;
+    // Once the history that's being taken is the one known.
+    queueMicrotask(() => void this.#prepare(chosen));
   }
 
   /** Makes `chosen` ready to show: both sides fetched, their bases found. */
@@ -1251,6 +1312,8 @@ export class RevisionsTab {
       };
       const comparing = comparingOf(repo, sides.old, sides.new);
       this.#preparing = undefined;
+      // Made again, it came to the same.
+      if (this.#ready?.comparing.key === comparing.key) return;
       this.#ready = { chosen, comparing };
       this.#replay = undefined;
       this.#conflicted = 0;

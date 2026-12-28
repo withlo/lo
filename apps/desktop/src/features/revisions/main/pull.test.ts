@@ -328,20 +328,22 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
 
   it('opens again on what changed since last looked, up to GitHub’s newest, once that takes the place of the head Lo saved', async () => {
     const history = await e2eHistory();
-    const { headActivity } = history;
-    // As Lo saved it, before the second push.
+    const later = new Set<string>([APP_PULL.head, APP_PULL.base]);
+    const before2nd = <T extends (typeof history)['headActivity']>(activity: T): T => ({
+      ...activity,
+      pages: activity.pages.map((page) => ({
+        ...page,
+        entries: page.entries.filter(({ after }) => !later.has(after)),
+      })),
+    });
+    // As Lo saved it, before the base moved and the second push.
     const made = revisionsTab({
       repo: await e2eClone(),
       history: {
         ...history,
         head: APP_PULL.firstHead,
-        headActivity: {
-          ...headActivity,
-          pages: headActivity.pages.map((page) => ({
-            ...page,
-            entries: page.entries.filter(({ after }) => after !== APP_PULL.head),
-          })),
-        },
+        headActivity: before2nd(history.headActivity),
+        baseActivity: history.baseActivity.map(before2nd),
       },
       holdLimit: 30_000,
     });
@@ -360,11 +362,32 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     made.tab.update({ ...opened, latest: APP_PULL.head });
     await made.settled((sent) => sent.revisions.length === 2);
     expect(made.tab.onScreen().kind).toBe('head');
+    // The local copy has the push, but the base only as it was.
+    made.tab.update(e2eInfo({ ...READY, base: APP_PULL.firstBase, mergeBase: APP_PULL.firstBase }));
+    const comparing = async (base: string) => {
+      const screen = await made.onScreen(
+        (shown) => shown.kind === 'revisions' && shown.comparing.new.base === base,
+      );
+      if (screen.kind !== 'revisions') throw new Error('not comparing');
+      return screen.comparing;
+    };
+    expect((await comparing(APP_PULL.firstBase)).old.head).toBe(APP_PULL.firstHead);
+    expect(made.sent.at(-1)).toMatchObject({
+      comparison: { from: APP_PULL.firstHead, to: APP_PULL.head },
+      nothingNewSince: null,
+    });
+    // Once it has the base too, what the base changed is left out.
     made.tab.update(e2eInfo());
-    const screen = await made.onScreen((shown) => shown.kind !== 'waiting');
-    expect(screen.kind === 'revisions' && screen.comparing.old.head).toBe(APP_PULL.firstHead);
-    const after = await made.settled((sent) => sent.comparison?.from === APP_PULL.firstHead);
-    expect(after).toMatchObject({ comparison: { to: APP_PULL.head }, nothingNewSince: null });
+    const right = await comparing(APP_PULL.base);
+    const compared = await right.compared();
+    if ('refused' in compared) throw new Error('refused');
+    expect(compared.files.map((file) => file.path.toString())).toEqual(['src/parser.ts']);
+    // The history that has the push says the same, so nothing on screen changes.
+    made.source.read(history);
+    await made.settled((sent) => sent.revisions[1]?.pusher === 'rozed-bot');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const still = made.tab.onScreen();
+    expect(still.kind === 'revisions' && still.comparing).toBe(right);
   });
 
   it('keeps what it compares as it’s switched to another account, and only that account’s markers', async () => {
