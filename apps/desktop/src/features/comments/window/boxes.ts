@@ -3660,10 +3660,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
         box.joins = outcome.pending;
         closeSent(box);
         if (place.kind === 'conversation') wrotePull(view, { kind: 'posted', text });
-        if (outcome.landedOn && outcome.thread !== null) {
-          const thread = outcome.thread;
-          landed.update(view, (was) => new Set([...was, thread]));
-        }
+        if (outcome.landedOn) onNewer(view, outcome.thread);
         // "Send now" that went into the pending review says so, to a screen reader too: its card's
         // "Pending" tag shows the rest.
         if (outcome.joined) announce(JOINED);
@@ -3679,6 +3676,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
         }
         break;
       case 'lost':
+        if ('thread' in outcome) onNewer(view, outcome.thread);
         // Main looks whether it posted, and says so to its view. Once that's closed, or acts as
         // another account, the box says it isn't known, and its draft, back, says what main found.
         if (isGone(box)) box.set({ sending: 'unknown' });
@@ -3695,6 +3693,11 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     // What GitHub's answer said of its comment goes to the timeline with it, closed already or not.
     box.set({ busy: false });
   }
+}
+
+/** GitHub put thread `thread`, if it named one, on a newer push than it was written on. */
+function onNewer(view: string, thread: string | null | undefined): void {
+  if (thread) landed.update(view, (was) => new Set([...was, thread]));
 }
 
 /** What sending what's written at `place` does. */

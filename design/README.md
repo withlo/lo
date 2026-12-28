@@ -720,7 +720,9 @@ that floats.
   file finder, takes a `scope` of its own for them, inside `palette`'s. While its text stays, items
   that come later go under those there, and its `message` is under them all, so nothing the keys are
   on moves. With nothing under its field, the box is the field alone, with no line and no room under
-  it.
+  it. One whose first rows take a moment to know is `unseen` until it has them, for 100 ms at most:
+  it has focus and takes what's typed from the press, and comes with its rows, so none is put above
+  one that shows.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under

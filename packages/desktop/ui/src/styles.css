@@ -413,7 +413,8 @@
 
 /* Pop: a menu, popover, tooltip or palette fades in over 4 px from its anchor's side, and fades
    out where it is. Base UI's popups say which side they're on (`data-side`) and when they start
-   and end (`data-starting-style`, `data-ending-style`); anything else starts as it mounts. */
+   and end (`data-starting-style`, `data-ending-style`); anything else starts as it mounts, or, a
+   palette whose rows aren't known yet, as it's no longer `data-unseen`. */
 @property --pop-x {
   syntax: '<length>';
   inherits: false;
@@ -446,7 +447,8 @@
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
   }
-  &[data-starting-style] {
+  &[data-starting-style],
+  &[data-unseen] {
     opacity: 0;
     translate: var(--pop-x) var(--pop-y);
   }
@@ -486,7 +488,8 @@
   transition-property: opacity;
   transition-duration: var(--scrim-dur, var(--lo-dur));
   transition-timing-function: var(--lo-ease-out);
-  &[data-starting-style] {
+  &[data-starting-style],
+  &[data-unseen] {
     opacity: 0;
   }
   &[data-ending-style] {
