@@ -199,8 +199,9 @@ mark isn't an icon.
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
   in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something. Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
-  focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
+  something, but where a link goes (see [Comments](#comments)). Focus shows one only where a key
+  moved it there, as `Tab` does: a control that Lo gave focus, as a trigger has it when its popover
+  closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
   with no key and no reason, has none: under the pointer it reads as a second copy of the control.
   Its hint is `null` while its words show, as `CommandButton`'s is for a command with no key, and a
@@ -1196,8 +1197,19 @@ Markdown until GitHub's rendering of it is in. One whose Markdown holds an HTML 
 GitHub's rendering draws, holds three `Skeleton` lines at its line height instead (full, full and
 60%), and its rendering takes their place in one Swap. Its Markdown shows only when no rendering is
 coming, or when the reader just sent or saved it: their own text never leaves the screen. One that's
-edited keeps showing what it showed until its new text can take its place. Draw a comment's text
-with the comments feature's `Post`, which does this.
+edited keeps showing what it showed until its new text can take its place. Lo keeps each rendering,
+so a comment that still says what it did draws from it the next time, in its first frame. Draw a
+comment's text with the comments feature's `Post`, which does this.
+
+**A link says where it goes.** Its words can say anything, and nothing else in the window shows the
+address, as a browser's status bar does. So a link in a comment or an overview shows it in a
+tooltip, under the pointer or for focus a key moved to it, and a screen reader hears it as the
+link's description. The host is always whole, and what's after it is cut with an ellipsis past 60
+characters. A link whose words are its address shows none, nor does one to a place in the same text.
+One Lo can't open, such as `http://localhost:3000`, says "Copies http://localhost:3000", and once
+it's pressed, "Copied link" for two seconds, or "Couldn’t copy the link" in `lo-danger`. The text
+has one tooltip for all its links (`MarkdownProvider`): a `Tooltip` around each would take longer to
+draw than a long comment.
 
 **Text that changes is drawn into the elements it's in.** `Markdown` matches each part of a new tree
 to the one before, so an open fold stays open, an image isn't loaded again, and the selection and

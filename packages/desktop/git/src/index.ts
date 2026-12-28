@@ -8,6 +8,7 @@ export {
   IMAGES_FOLDER,
   type MaintenanceTimes,
   PACK_LIMIT,
+  POSTS_FOLDER,
   UNUSED_FOR,
 } from './cleanup.ts';
 export {
