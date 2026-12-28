@@ -532,6 +532,7 @@ describe('watching', () => {
     expect(github.paths()).toEqual([
       'rozed-dev/e2e/git/matching-refs/lo/pr/5',
       'contributor/e2e/git/matching-refs/lo/pr/5',
+      'rozed-dev/e2e/git/matching-refs/lo/kept/pr/5',
       `contributor/e2e/git/trees/${fromFork.commit}?recursive=1`,
       `contributor/e2e/git/blobs/${idOf(artifactText(5))}`,
       `contributor/e2e/commits/${fromFork.commit}`,
@@ -1388,6 +1389,49 @@ describe('copies', () => {
     await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
     await settle();
     expect(github.asked.slice(before).map(({ etag }) => etag !== null)).toEqual([true, true, true]);
+    tab.close();
+  });
+
+  it("shows the fork's own without waiting for the copy, asked for with it, or minding how that went", async () => {
+    const github = new FakeGithub();
+    const own = overview('own', { 'artifact.md': artifactText(5) });
+    github.push('contributor/e2e', 5, own);
+    const copy = Promise.withResolvers<Response>();
+    github.answer.set('rozed-dev/e2e/git/matching-refs/lo/kept/pr/5', () => copy.promise);
+    const { tab, last } = tabWith(github.client);
+    tab.update(info({ head: FORKED }), true, true);
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    copy.resolve(Response.json({ message: 'Server Error' }, { status: 502 }));
+    await settle();
+    expect(last()).toMatchObject({ overview: { id: own.commit, source: 'fork' }, problem: null });
+    tab.close();
+  });
+
+  it("holds a copy back while the fork can't say whether it has its own", async () => {
+    const github = new FakeGithub();
+    const copy = overview('copy', { 'artifact.md': artifactText(5) });
+    github.push('rozed-dev/e2e', 'refs/lo/kept/pr/5', copy);
+    const fork = Promise.withResolvers<Response>();
+    github.answer.set('contributor/e2e/git/matching-refs/lo/pr/5', () => fork.promise);
+    const { tab, last } = tabWith(github.client);
+    tab.update(info({ head: FORKED }), true, true);
+    await settle();
+    expect(github.paths().slice(1)).toEqual([
+      'contributor/e2e/git/matching-refs/lo/pr/5',
+      'rozed-dev/e2e/git/matching-refs/lo/kept/pr/5',
+    ]);
+    expect(last()?.overview ?? null).toBeNull();
+    fork.resolve(Response.json({ message: 'Server Error' }, { status: 502 }));
+    await settle();
+    expect(last()).toMatchObject({ overview: null, problem: { kind: 'failed' } });
+
+    const own = overview('own', { 'artifact.md': artifactText(5, '## tl;dr\n\nIts own.\n') });
+    github.answer.delete('contributor/e2e/git/matching-refs/lo/pr/5');
+    github.push('contributor/e2e', 5, own);
+    await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
+    await settle();
+    expect(last()?.overview).toMatchObject({ id: own.commit, source: 'fork' });
     tab.close();
   });
 

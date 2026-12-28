@@ -1415,14 +1415,15 @@ permalink to code shows its lines, and goes to them in the diff where the diff i
 has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
 read-only in Lo.
 
-It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
-show it, before what it reads in the background, and keeps it current from then on. A long one shows
-its newest events while the older ones are read. `j` and `k` move between its events, the one you're
-on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes through the
-links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it on GitHub.
-What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows on the
-event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see it, and a
-run of a stack's layers has none of its own.
+It's the third middle view, after the overview and the diff. Lo reads it from GitHub as the PR's tab
+comes on screen, and keeps it current from then on: at once while it's on screen, or while the tab
+finds out whether there's an overview to open on, and otherwise once what's on screen is in. A long
+one shows its newest events while the older ones are read. `j` and `k` move between its events, the
+one you're on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes
+through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
+on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
+on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
+it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1430,9 +1431,9 @@ button at the end of the events, or at the foot of the view while that end is fu
 "1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
 in the comment box, your focus and text stay as they are. An event that came out of sight is said
 the same way until it's been on screen, and so is a reply in a thread under a review, "1 new reply",
-whose line changes in place as it comes. An edit or a deletion held is "1 changed event". What you
-did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
-what you were reading stays where it is.
+whose line changes in place as it comes. What's there when you first come to it isn't new. An edit
+or a deletion held is "1 changed event". What you did yourself, in Lo or on GitHub, is never said to
+be new, and shows as it comes. Whatever comes, what you were reading stays where it is.
 
 - **What someone does at once.** The labels one person adds and removes within ten minutes, with
   nothing between, are one event that says them all, and so are the people they assign and those

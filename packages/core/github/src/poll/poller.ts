@@ -1059,6 +1059,14 @@ export class Poller {
     return this.#queue.gate(priority);
   }
 
+  /**
+   * Looks for what may go now, once someone waits on a read who didn't, as its `first` says
+   * ({@link Poller.readCached}), with nothing else changed that the poller hears of.
+   */
+  look(): void {
+    this.#queue.look();
+  }
+
   /** Where Lo is for the person at the computer, as the app last said. */
   get presence(): Presence {
     return this.#presence;
