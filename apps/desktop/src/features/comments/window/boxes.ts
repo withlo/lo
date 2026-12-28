@@ -2687,14 +2687,27 @@ interface BlockRelining {
   readonly shown: readonly number[];
 }
 
-/** Box `box`'s lines as they can change now, or why they can't. */
-function reliningOf(box: Box): Relining | BlockRelining | string {
+/**
+ * A box as {@link Relining} has it, while main hasn't said yet which lines of its file, numbered as
+ * `on` says, take a comment, as right after the diff starts elsewhere. `ask` asks it.
+ */
+interface Asking {
+  readonly kind: 'asking';
+  readonly on: Numbering;
+  readonly ask: () => Promise<Commentable>;
+}
+
+/**
+ * Box `box`'s lines as they can change now, or why they can't. With `own`, for a change asked for
+ * before the box's comment was sent: the send waits for it, so it doesn't hold them.
+ */
+function reliningOf(box: Box, own = false): Relining | BlockRelining | Asking | string {
   const { view, state } = box;
   const { place } = state;
   if (!box.composer) return '';
   if (box.drawnIn === 'block') return blockReliningOf(box);
   if (place.kind !== 'thread' || place.lines === null || box.drawnIn !== 'diff') return '';
-  const why = heldWhere(box);
+  const why = own && sendsWaiting.has(box) ? undefined : heldWhere(box);
   if (why !== undefined) return why;
   const diff = writingDiff(view);
   if (!diff) return '';
@@ -2703,8 +2716,11 @@ function reliningOf(box: Box): Relining | BlockRelining | string {
   const file = drawn.files.find((each) => githubPath(each) === place.path);
   if (!file) return '';
   const answer = takenNow(view, diff, file, place.path);
-  // Main hasn't said which lines take a comment, or can't tell.
-  if (!answer) return '';
+  if (!answer) {
+    const on = numberingOf(drawn);
+    const ask = () => commentableOf(view, on, place.path, previousOf(file));
+    return { kind: 'asking', on, ask };
+  }
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
   const { start, end } = place.lines;
   const last = Line.of(end.side, end.number);
@@ -2738,14 +2754,8 @@ function heldWhere(box: Box): string | undefined {
   return box.sentMark ? CHECK_FIRST : undefined;
 }
 
-/**
- * Where box `box`'s lines go as they change `how`, or why they can't: a new comment's, while it's
- * open in the diff or a code block and not on its way.
- */
-function relined(box: Box, how: LinesChange): Lines | BlockSpan | string {
-  const relining = reliningOf(box);
-  if (typeof relining === 'string') return relining;
-  if (relining.kind === 'block') return changedFromBlock(relining, how);
+/** Where the lines of the box being relined in the diff go as they change `how`, or why they can't. */
+function changedInDiff(relining: Relining, how: LinesChange): Lines | string {
   const lines = changedLines(relining.takes, relining.lines, how);
   if (typeof lines === 'string') return lines;
   return draftThere(relining, lines) ?? lines;
@@ -3090,15 +3100,68 @@ export function changeLines(box: Box, how: LinesChange): void {
     reliningOnBlock(box, (relining) => changedFromBlock(relining, how));
     return;
   }
-  const lines = relined(box, how);
-  if (typeof lines === 'string') {
-    if (lines !== '') refuse(lines);
+  relineInDiff(box, (relining) => changedInDiff(relining, how));
+}
+
+/**
+ * The last change to each box's lines in the diff that waits for main to say which lines take a
+ * comment, done once it is.
+ */
+const relinings = new WeakMap<Box, Promise<void>>();
+
+/**
+ * Moves box `box`, on lines of the diff, to those `change` gives for them as they are then, or says
+ * why it can't. That's now, where main has said which lines take a comment, else once it has, each
+ * change after those asked for before it. A box that's gone by then changes nothing.
+ */
+function relineInDiff(box: Box, change: (relining: Relining) => Lines | string): void {
+  const relining = reliningOf(box);
+  const before = relinings.get(box);
+  if (typeof relining === 'string' || (!before && relining.kind === 'diff')) {
+    relineAs(relining, change);
     return;
   }
-  const relining = reliningOf(box);
-  if (typeof relining !== 'string' && relining.kind === 'diff' && !('side' in lines)) {
-    moveTo(relining, lines);
+  const done = (async () => {
+    await before;
+    relineAs(await onceTaken(box), change);
+  })()
+    .catch((error: unknown) => console.error("Lo couldn't change a comment's lines:", error))
+    .finally(() => {
+      if (relinings.get(box) === done) relinings.delete(box);
+    });
+  relinings.set(box, done);
+}
+
+/** {@link relineInDiff}, of a box as `relining` has it. */
+function relineAs(
+  relining: Relining | BlockRelining | string,
+  change: (relining: Relining) => Lines | string,
+): void {
+  if (typeof relining === 'string') {
+    if (relining !== '') refuse(relining);
+    return;
   }
+  if (relining.kind === 'block') return;
+  const lines = change(relining);
+  if (typeof lines === 'string') refuse(lines);
+  else moveTo(relining, lines);
+}
+
+/**
+ * Box `box`'s lines as they can change once main has said which lines take a comment, or why they
+ * can't, as where main couldn't tell.
+ */
+async function onceTaken(box: Box): Promise<Relining | BlockRelining | string> {
+  let asked: Numbering | undefined;
+  let relining = reliningOf(box, true);
+  while (typeof relining !== 'string' && relining.kind === 'asking') {
+    // The diff can start elsewhere again meanwhile, which asks again.
+    if (asked && sameNumbers(asked, relining.on)) return NO_LINES;
+    asked = relining.on;
+    await relining.ask();
+    relining = reliningOf(box, true);
+  }
+  return relining;
 }
 
 /**
@@ -3122,22 +3185,10 @@ export function dragLines(box: Box, at: Place | Span): void {
     });
     return;
   }
-  const relining = reliningOf(box);
-  if (typeof relining === 'string' || relining.kind !== 'diff') {
-    if (typeof relining === 'string' && relining !== '') refuse(relining);
-    return;
-  }
-  const lines = linesAt(relining.takes, at);
-  if (!lines) {
-    refuse(NOT_IN_DIFF);
-    return;
-  }
-  const why = draftThere(relining, lines);
-  if (why !== undefined) {
-    refuse(why);
-    return;
-  }
-  moveTo(relining, lines);
+  relineInDiff(box, (relining) => {
+    const lines = linesAt(relining.takes, at);
+    return lines ? (draftThere(relining, lines) ?? lines) : NOT_IN_DIFF;
+  });
 }
 
 /**
@@ -3215,7 +3266,12 @@ export function changingLines(how: LinesChange): Handler<LinesTarget> {
     enabled(target) {
       const box = boxNamed(target.box);
       if (!box) return 'The comment box has closed.';
-      const lines = relined(box, how);
+      const relining = reliningOf(box);
+      if (typeof relining === 'string') return relining;
+      // It waits for main to say which lines take a comment.
+      if (relining.kind === 'asking') return true;
+      const lines =
+        relining.kind === 'block' ? changedFromBlock(relining, how) : changedInDiff(relining, how);
       return typeof lines === 'string' ? lines : true;
     },
     listed: (target) => linesChange(target.box),
@@ -3454,14 +3510,20 @@ export function takeBack(view: string, id: string): boolean {
   return true;
 }
 
+/** What a send of box `box`'s comment waits for, if anything, before its lines are where they go. */
+function linesWait(box: Box): Promise<void> | undefined {
+  return relinings.get(box) ?? placings.get(box)?.done;
+}
+
 /** {@link send}, of box `box`, which can go: calls `handed` once main has been asked to send it. */
 async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   const { view } = box;
   // Held from the press, where it waits for where its lines go.
-  const waits = placings.has(box);
+  const waits = linesWait(box) !== undefined;
   // Lo doesn't know for sure yet where its comment goes, as on a code block's lines it just opened
   // on or moved to: it's held until Lo does, as it's on its way, its text as it was at the press. It
-  // goes where the box said as it was pressed, or not at all.
+  // goes where the box said as it was pressed, or not at all. In the diff, a change of its lines
+  // pressed before the send is done first.
   if (waits) {
     const said = saysOf(box);
     box.saveNow();
@@ -3470,9 +3532,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     sendsWaiting.add(box);
     box.set({ busy: true, refusal: undefined });
     try {
-      for (let placing = placings.get(box); placing; placing = placings.get(box)) {
-        await placing.done;
-      }
+      for (let wait = linesWait(box); wait; wait = linesWait(box)) await wait;
     } finally {
       sendsWaiting.delete(box);
       drawing.delete(box);
