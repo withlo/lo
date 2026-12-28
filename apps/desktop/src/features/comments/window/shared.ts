@@ -30,7 +30,7 @@ import {
 import type { PostRef } from './bodies.ts';
 import { resolvedNow, resolveThread as resolveIt } from './acts.ts';
 import { main } from './main.ts';
-import { goToThread as goThere } from './panel.ts';
+import { enterThread } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
@@ -102,7 +102,7 @@ export function rereadThreads(view: string): Promise<void> {
  * focus in the code, in the diff of the revision it's on where the one on screen doesn't show it.
  */
 export function goToThread(tab: PullTab, thread: string): void {
-  goThere(tab, thread);
+  enterThread(tab, thread);
 }
 
 /**

@@ -87,6 +87,20 @@ const editors = new WeakMap<EditorView, CodeEditor>();
 /** The editors Vim is handling a key in, whose state is passing until it's done. */
 const busy = new WeakSet<EditorView>();
 
+/**
+ * Vim's jumps by what's around the cursor: a paragraph's ends, a bracket's other one, and lines on
+ * screen. Each by the last of its keys.
+ */
+const AROUND = new Set(['{', '}', '(', ')', '%', 'H', 'M', 'L']);
+
+/** The key Vim is handling in each editor: of a command of several, the last. */
+const handling = new WeakMap<EditorView, string>();
+
+/** Whether the jump Vim makes in `view` now reads about where the cursor is, rather than leaves it. */
+export function readsAround(view: EditorView): boolean {
+  return AROUND.has(handling.get(view) ?? '');
+}
+
 /** Whether Vim is in the middle of handling a key in `view`, after which it settles. */
 export function handlingKey(view: EditorView): boolean {
   return busy.has(view);
@@ -206,6 +220,15 @@ function viewOf(cm: unknown): EditorView | undefined {
   return view instanceof EditorView ? view : undefined;
 }
 
+/** What Vim's motion of Lo's stops at, by the word its keys are given with. */
+const STOPS: Readonly<Record<JumpTo, true>> = {
+  change: true,
+  file: true,
+  thread: true,
+  note: true,
+};
+const isStop = (to: unknown): to is JumpTo => typeof to === 'string' && Object.hasOwn(STOPS, to);
+
 let installed = false;
 
 /** Changes Vim for code views, once. */
@@ -218,7 +241,7 @@ export function installVim(): void {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
     const to: unknown = Reflect.get(motionArgs, 'to');
-    if (!editor || (to !== 'change' && to !== 'file' && to !== 'thread')) return head;
+    if (!editor || !isStop(to)) return head;
     const line = editor.jump(to, motionArgs.forward ?? true, head.line + 1, motionArgs.repeat);
     return line === undefined ? head : { line: line - 1, ch: 0 };
   });
@@ -227,15 +250,61 @@ export function installVim(): void {
   Vim.handleKey = (cm, key, origin) => {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
-    if (!view || !editor || busy.has(view)) return handleKey(cm, key, origin);
+    if (!view || !editor) return handleKey(cm, key, origin);
+    handling.set(view, key);
+    if (busy.has(view)) return handleKey(cm, key, origin);
+    stopAtFolds(view, cm);
     busy.add(view);
     try {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
     } finally {
       busy.delete(view);
+      handling.delete(view);
       editor.settled();
     }
   };
+}
+
+/** The editors whose Vim stops at folds. */
+const foldStops = new WeakSet<object>();
+
+/**
+ * Has Vim's `j`, `k` and kin come to lines drawn as one row, as collapsed ones are, as they come to
+ * any line: Vim passes over what it takes for hidden text. Down, the cursor is on the first of
+ * them, and up, on the last.
+ */
+function stopAtFolds(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
+  if (foldStops.has(cm)) return;
+  foldStops.add(cm);
+  const find = cm.findPosV.bind(cm);
+  cm.findPosV = (start, amount, unit, goal) => {
+    if (unit !== 'line') return find(start, amount, unit, goal);
+    const by = Math.sign(amount);
+    let at = start;
+    for (let left = Math.round(Math.abs(amount)); left > 0; left--) {
+      const next = find(at, by, unit, goal);
+      const fold = rowBeside(view, at.line + 1, by);
+      const passed = fold !== undefined && by * (next.line + 1 - fold) > 0;
+      at = passed ? { line: fold - 1, ch: 0 } : next;
+      if (!passed && next.hitSide) return next;
+    }
+    return at;
+  };
+}
+
+/**
+ * The document line `j`, or `k` with `by` below 0, comes to from line `line` where the next row
+ * draws several lines as one, or nothing where it draws one.
+ */
+function rowBeside(view: EditorView, line: number, by: number): number | undefined {
+  const { doc } = view.state;
+  const own = view.lineBlockAt(doc.line(Math.min(line, doc.lines)).from);
+  const pos = by > 0 ? own.to + 1 : own.from - 1;
+  if (pos < 0 || pos > doc.length) return undefined;
+  const { from, to } = view.lineBlockAt(pos);
+  const [first, last] = [doc.lineAt(from).number, doc.lineAt(to).number];
+  if (first === last) return undefined;
+  return by > 0 ? first : last;
 }
 
 /**

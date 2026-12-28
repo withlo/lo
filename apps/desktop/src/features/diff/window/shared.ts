@@ -38,6 +38,7 @@ import {
   type ShowHow,
   type ShowWhen,
 } from './places.ts';
+import { noMore as noMoreSaid } from './spent.ts';
 import { drawnFor, loaderOf, onDrawn, useSnapshot } from './tabs.ts';
 import {
   changed as changedThreads,
@@ -365,6 +366,11 @@ export function showThread(tab: string, thread: string, when: ShowWhen = 'now'):
  */
 export function goToThread(tab: string, thread: string, how: ShowHow = 'go'): boolean {
   return goToThreadAt(tab, thread, how);
+}
+
+/** Says there's no more of `what` that way, as the diff's keys do: "No more changes below". */
+export function noMore(what: string, forward: boolean): string {
+  return noMoreSaid(what, forward);
 }
 
 /**
