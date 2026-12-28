@@ -2,8 +2,8 @@
  * `catch-up`: which pull requests a run of the workflow finds something to do for, in what order,
  * what it leaves to the next, and what it does when one of them can't be caught up. The terms that
  * wait come first, however long ago their pull request ended; then what was updated since the last
- * run began, and what the runs before left. Local bare repositories stand in for the base repository
- * and the fork, and a fake GitHub for GitHub's answers.
+ * run began, and what the runs before left. Local bare repositories stand in for the base
+ * repository and the fork, and a fake GitHub for GitHub's answers.
  */
 
 import { join } from 'node:path';
@@ -373,7 +373,7 @@ describe('what a run leaves', () => {
       says: {
         refs: async () => {
           repos.push(base, other, LEFT_REF);
-          return new Map();
+          return new Set();
         },
       },
     });

@@ -36,8 +36,8 @@ permissions:
   contents: write
   pull-requests: read
 
-# One run at a time for each branch. A run looks at everything since the last one began, and what that
-# left, so one waiting behind another replaces any that waited before it.
+# One run at a time for each branch. A run looks at everything since the last one began, and at what
+# earlier ones left, so one waiting behind another replaces any that waited before it.
 concurrency:
   group: lo-overview-${{ inputs.pr || github.ref }}
   cancel-in-progress: false

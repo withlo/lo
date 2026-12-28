@@ -44,13 +44,12 @@ export interface WorkflowOptions {
   base: { name: string; remote: Remote };
   /** The remote for the repository named `name`, `owner/repo`, a fork. */
   fork: (name: string) => Remote;
-  /** How long one pull request's fork has, in milliseconds: {@link FORK_LIMIT} unless it's given. */
-  forkLimit?: number;
   /**
-   * What each ref of the base repository under `refs/lo/` points at, as GitHub listed them, once,
-   * and as the copies made since moved them.
+   * How long one pull request's fork has, in milliseconds: {@link FORK_LIMIT} unless it's given.
    */
-  refs: Map<string, string>;
+  forkLimit?: number;
+  /** The refs the base repository has under `refs/lo/`: listed once, and the copies made since. */
+  refs: Set<string>;
   github: GitHub;
   log: Log;
   /** What's fetched from the base repository goes here. */
@@ -104,7 +103,9 @@ interface Fork extends Repository {
   remote: Remote;
 }
 
-/** Copies the overview of the pull request `options` name, which is from `fork`, and its stack's. */
+/**
+ * Copies the overview of the pull request `options` name, which is from `fork`, and its stack's.
+ */
 async function copies(options: WorkflowOptions, fork: Fork): Promise<void> {
   const { pr, base, log, github } = options;
   const judged = await copy(options, fork, { pr });
@@ -219,7 +220,7 @@ async function copy(
   const pushed = await workspace.push(base.remote, tip, to);
   switch (pushed.kind) {
     case 'pushed':
-      refs.set(to, tip);
+      refs.add(to);
       log.info(
         kept === undefined
           ? `Copied ${fork.name}'s ${from}, ${tip}, to ${to}.`

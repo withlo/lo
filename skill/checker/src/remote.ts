@@ -144,8 +144,8 @@ export class Workspace {
   }
 
   /**
-   * A new, empty bare repository in a new folder under `parent`, whose git is stopped, and starts no
-   * more, once `signal` is aborted. Throws when there's no git.
+   * A new, empty bare repository in a new folder under `parent`, whose git is stopped, and starts
+   * no more, once `signal` is aborted. Throws when there's no git.
    */
   static async open(
     env: NodeJS.ProcessEnv = process.env,
@@ -196,8 +196,8 @@ export class Workspace {
   /**
    * Fetches each ref `from` names in `remote` into this repository's `refs/workflow/<to>`, with its
    * history or, given a `depth`, its last `depth` commits, and returns what each now points at.
-   * Throws with git's words when the fetch fails, as when a ref isn't there, or an object fetched is
-   * damaged.
+   * Throws with git's words when the fetch fails, as when a ref isn't there, or an object fetched
+   * is damaged.
    */
   async fetch(
     remote: Remote,
@@ -232,8 +232,8 @@ export class Workspace {
   }
 
   /**
-   * Fetches `from`, as {@link Workspace.fetch} does, and returns what it points at, or undefined when
-   * `remote` has no such ref. Only that ref is asked for, however many `remote` has.
+   * Fetches `from`, as {@link Workspace.fetch} does, and returns what it points at, or undefined
+   * when `remote` has no such ref. Only that ref is asked for, however many `remote` has.
    */
   async fetchIfThere(
     remote: Remote,
@@ -356,7 +356,9 @@ export class Workspace {
     return count.toString('utf8').trim() === '0';
   }
 
-  /** Removes the repository and its folder. A git that was just stopped may still be ending in it. */
+  /**
+   * Removes the repository and its folder. A git that was just stopped may still be ending in it.
+   */
   close(): void {
     rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 });
   }

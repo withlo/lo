@@ -1,9 +1,9 @@
 /**
  * What the workflow has left to do: the pull requests its runs found and haven't got to, or weren't
  * done with, and when to look for more from. It's `left.json`, the one file of the commit at
- * `refs/lo/left` in the base repository, which only the workflow writes, one commit a run, each on the
- * one before. So a run that ends with some left loses none, and the next goes on where it stopped
- * rather than over what's done.
+ * `refs/lo/left` in the base repository, which only the workflow writes, one commit a run, each on
+ * the one before. So a run that ends with some left loses none, and the next goes on where it
+ * stopped rather than over what's done.
  *
  * Whoever can push to the repository could change it, and all it says is where to look: each pull
  * request it names is asked for again, and checked as any other.
@@ -19,7 +19,9 @@ import { WorkflowError, type WorkflowOptions } from './keep.ts';
 /** Where the base repository has what's left. */
 export const LEFT_REF = 'refs/lo/left';
 
-/** The commit's one file, and the most of it that's read: some tens of thousands of pull requests. */
+/**
+ * The commit's one file, and the most of it that's read: some tens of thousands of pull requests.
+ */
 const LEFT_FILE = 'left.json';
 const LEFT_LIMIT = 8 * 1024 * 1024;
 
@@ -28,7 +30,9 @@ export interface LeftPull {
   pr: number;
   /** When it was updated, as the run that found it had it: the oldest goes first. */
   at: string;
-  /** The id of the fork it's from: 0 once that's deleted, and none for the repository's own branch. */
+  /**
+   * The id of the fork it's from: 0 once that's deleted, and none for the repository's own branch.
+   */
   fork?: number | undefined;
   /** Whether it had merged. */
   merged: boolean;
@@ -77,7 +81,9 @@ export async function readLeft({
   return { tip, left: undefined };
 }
 
-/** Writes what's `left` to the base repository, after the commit `tip` that {@link readLeft} read. */
+/**
+ * Writes what's `left` to the base repository, after the commit `tip` that {@link readLeft} read.
+ */
 export async function writeLeft(
   { base, log, workspace }: Options,
   tip: string | undefined,

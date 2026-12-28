@@ -1,8 +1,8 @@
 /**
  * What the workflow asks GitHub's REST API, with its token: the pull requests updated since a time,
- * each one's repositories and whether it's open, closed or merged, the overviews the repository has,
- * and the account a commit's author maps to. Every answer is read for only the fields used, each
- * checked for its shape, so an answer of any other shape is a failure, never a guess.
+ * each one's repositories and whether it's open, closed or merged, the overviews the repository
+ * has, and the account a commit's author maps to. Every answer is read for only the fields used,
+ * each checked for its shape, so an answer of any other shape is a failure, never a guess.
  */
 
 import { isId } from './git.ts';
@@ -48,8 +48,8 @@ export interface GitHub {
   pull(repo: string, number: number): Promise<PullRequest | undefined>;
   /** `repo`'s pull requests updated at `since` or later, every one. */
   updated(repo: string, since: Date): Promise<PullRequest[]>;
-  /** The refs of `repo` under `refs/lo/`, by their full names, and what each points at. */
-  refs(repo: string): Promise<Map<string, string>>;
+  /** The full name of each ref `repo` has under `refs/lo/`. */
+  refs(repo: string): Promise<Set<string>>;
   /**
    * The login of the account GitHub maps the author of `repo`'s commit `id` to, or undefined when
    * it maps it to none, or has no such commit.
@@ -161,14 +161,13 @@ export function gitHubApi(
     async refs(repo) {
       const answer = await get(`/repos/${repoPath(repo)}/git/matching-refs/lo/`);
       if (!Array.isArray(answer)) throw new GitHubError("GitHub's answer isn't a list of refs.");
-      const refs = new Map<string, string>();
+      const refs = new Set<string>();
       for (const each of answer) {
         const ref: unknown = isRecord(each) ? each['ref'] : undefined;
-        const id = isRecord(each) && isRecord(each['object']) ? each['object']['sha'] : undefined;
-        if (typeof ref !== 'string' || typeof id !== 'string' || !isId(id)) {
+        if (typeof ref !== 'string') {
           throw new GitHubError("GitHub's list holds something other than a ref.");
         }
-        refs.set(ref, id);
+        refs.add(ref);
       }
       return refs;
     },

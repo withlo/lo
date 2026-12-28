@@ -105,8 +105,8 @@ export function gitIn(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = proc
 }
 
 /**
- * Starts git with `args`, which hold neither a commit nor a path. One that a signal may stop runs in
- * a process group of its own, so what it starts is stopped with it.
+ * Starts git with `args`, which hold neither a commit nor a path. One that a signal may stop runs
+ * in a process group of its own, so what it starts is stopped with it.
  */
 function start({ program, cwd, env, signal }: Git, args: readonly string[]): ChildProcess {
   if (signal?.aborted) throw stopped(args);

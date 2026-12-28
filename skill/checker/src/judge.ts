@@ -118,7 +118,9 @@ export async function judgeShape(git: Git, id: string): Promise<Shaped> {
   }
 }
 
-/** Why a commit couldn't be judged, from what was thrown reading it. Throws where git was stopped. */
+/**
+ * Why a commit couldn't be judged, from what was thrown reading it. Throws where git was stopped.
+ */
 function unread(error: unknown): string {
   if (error instanceof NotOverview) return error.message;
   if (error instanceof GitError && !(error instanceof Stopped))

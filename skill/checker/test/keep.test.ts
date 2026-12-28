@@ -152,7 +152,7 @@ describe('copying a fork’s overview', () => {
     repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
     const other = repos.commit({ 'artifact.md': overviewText(PR, 'Another run’s.') });
     repos.push(base, other, KEPT);
-    await expect(run([fromFork(PR)], { refs: new Map() })).rejects.toThrow(
+    await expect(run([fromFork(PR)], { refs: new Set() })).rejects.toThrow(
       `${KEPT} moved as it was copied to`,
     );
     expect(repos.ref(base, KEPT)).toBe(other);

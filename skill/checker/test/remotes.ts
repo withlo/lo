@@ -128,15 +128,10 @@ export class Repos {
   }
 }
 
-/** The refs of the bare repository `repo` under `refs/lo/`, and what each points at. */
-export function refsIn(repo: string): Map<string, string> {
-  const listed = git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/lo/');
-  const refs = new Map<string, string>();
-  for (const line of listed.split('\n')) {
-    const [ref = '', id = ''] = line.split(' ');
-    if (ref !== '') refs.set(ref, id);
-  }
-  return refs;
+/** The refs the bare repository `repo` has under `refs/lo/`. */
+export function refsIn(repo: string): Set<string> {
+  const listed = git(repo, 'for-each-ref', '--format=%(refname)', 'refs/lo/');
+  return new Set(listed.split('\n').filter((ref) => ref !== ''));
 }
 
 /** An overview of `pr`'s `artifact.md`, with a tl;dr of `tldr` and then `body`. */
@@ -170,8 +165,8 @@ export function fromFork(number: number, more: Partial<PullRequest> = {}): PullR
 }
 
 /**
- * A GitHub that has `pulls`, maps the commits in `logins` to those accounts, and has the refs of the
- * bare repository `base`.
+ * A GitHub that has `pulls`, maps the commits in `logins` to those accounts, and has the refs of
+ * the bare repository `base`.
  */
 export function fakeGitHub(
   pulls: readonly PullRequest[],
@@ -193,7 +188,7 @@ export function fakeGitHub(
     },
     refs: async (repo) => {
       asked.push(`refs ${repo}`);
-      return base === undefined ? new Map() : refsIn(base);
+      return base === undefined ? new Set() : refsIn(base);
     },
     commitLogin: async (repo, id) => {
       asked.push(`commit ${repo} ${id}`);

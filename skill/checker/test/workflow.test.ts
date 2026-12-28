@@ -491,21 +491,14 @@ describe('what GitHub says', () => {
   });
 
   test('lists the overviews’ refs at once, by their prefix, and refuses a list of anything else', async () => {
-    const id = 'a'.repeat(40);
-    const ref = (name: string) => ({ ref: name, object: { type: 'commit', sha: id } });
-    const { asked, fetch } = fetcher(() => ({
-      status: 200,
-      body: [ref('refs/lo/pr/5'), ref('refs/lo/kept/pr/6')],
-    }));
+    const names = ['refs/lo/pr/5', 'refs/lo/kept/pr/6'];
+    const { asked, fetch } = fetcher(() => ({ status: 200, body: names.map((ref) => ({ ref })) }));
     const github = gitHubApi('https://api.github.com', 't', fetch);
-    expect([...(await github.refs('us/repo'))]).toEqual([
-      ['refs/lo/pr/5', id],
-      ['refs/lo/kept/pr/6', id],
-    ]);
+    expect([...(await github.refs('us/repo'))]).toEqual(names);
     expect(asked.map(({ url }) => url)).toEqual([
       'https://api.github.com/repos/us/repo/git/matching-refs/lo/',
     ]);
-    for (const body of [{}, [{}], [{ ref: 'refs/lo/pr/5', object: { sha: 'main' } }]]) {
+    for (const body of [{}, [{}], ['refs/lo/pr/5']]) {
       const odd = fetcher(() => ({ status: 200, body }));
       await expect(
         gitHubApi('https://api.github.com', 't', odd.fetch).refs('us/repo'),

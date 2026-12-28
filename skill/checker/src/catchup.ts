@@ -15,8 +15,9 @@
  *
  * It begins with none after {@link BUDGET}, and what goes wrong with one is said, and holds back no
  * other. What's left either way is written down for the next run, and while there's any, each run
- * does some that none before it did, whatever any fork does ({@link inOrder}). What goes wrong fails
- * the run at its end, the first time a run looks at that pull request. What a fork does never does.
+ * does some that none before it did, whatever any fork does ({@link inOrder}). What goes wrong
+ * fails the run at its end, the first time a run looks at that pull request. What a fork does never
+ * does.
  */
 
 import { keptRefOf, refOf } from './commit.ts';
@@ -151,7 +152,9 @@ interface Work {
   left: LeftPull;
   /** As GitHub listed it, or undefined for one only an earlier run found. */
   pull?: PullRequest | undefined;
-  /** Whether it ended before this run looks from, and has its overview here: it's suggested then. */
+  /**
+   * Whether a run before suggested from it: it ended before this one looks from, its overview here.
+   */
   suggested: boolean;
 }
 
@@ -164,7 +167,7 @@ function workIn(
   listed: readonly PullRequest[],
   since: Date,
   left: Left | undefined,
-  refs: ReadonlyMap<string, string>,
+  refs: ReadonlySet<string>,
 ): Map<number, Work> {
   const work = new Map<number, Work>();
   for (const each of left?.pulls ?? []) work.set(each.pr, { left: each, suggested: false });
@@ -183,7 +186,7 @@ function workIn(
     }
     const found = {
       pr,
-      // As it was found first, so a fork that updates it on and on moves it no later, or earlier.
+      // As it was first found, so updating it on and on moves it neither back nor ahead.
       at: known?.at ?? updatedAt,
       ...(isForked(pull) && { fork: head?.id ?? 0 }),
       merged,
