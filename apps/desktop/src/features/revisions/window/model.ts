@@ -156,9 +156,9 @@ export function rowsOf(
     label: 'base',
     line: view.base?.branch ?? 'Base branch',
     meta:
-      view.base?.tip === null || view.base === null
+      view.base?.commit === null || view.base === null
         ? 'Where each revision branched off'
-        : `at ${short(view.base.tip)}`,
+        : `at ${short(view.base.commit)}`,
     base: true,
   };
   return [...rows.toReversed(), base];

@@ -635,6 +635,7 @@ export class PullTab {
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
       latest: this.#started ? this.#latest : undefined,
+      base: this.#started ? this.#base?.sha : undefined,
       provisional: this.#provisional,
       local: this.#localState(),
       compareFrom: this.#compareFrom,
