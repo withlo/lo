@@ -1055,6 +1055,33 @@ describe('a press while Lo is still reading what it takes', () => {
     await behind.ended('merged');
   });
 
+  it('ends as soon as its tab hears of a newer push, or shows another revision, whatever it still reads', async () => {
+    const heard = reading();
+    await press(heard);
+    heard.set.latest(NEWER);
+    heard.merging.offers(...heard.read());
+    expect(heard.published.at(-1)?.state).toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'newerPush', newer: { from: HEAD, to: NEWER } },
+    });
+    const shown = reading();
+    await press(shown);
+    shown.merging.offers(...shown.read());
+    expect(shown.published.at(-1)?.state).toMatchObject({ kind: 'checking' });
+    shown.set.onScreen(NEWER);
+    shown.merging.offers(...shown.read());
+    expect(shown.published.at(-1)?.state).toEqual({
+      kind: 'notSent',
+      why: 'The revision has changed.',
+    });
+    for (const run of [heard, shown]) {
+      run.release();
+      await moment();
+      expect(run.sent).toEqual([]);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    }
+  });
+
   it('compared up to a push its tab hasn’t heard of, that’s never said to be older', async () => {
     const run = setup({ facts: factsOf({ head: NEWER }) });
     run.set.onScreen(NEWER);
