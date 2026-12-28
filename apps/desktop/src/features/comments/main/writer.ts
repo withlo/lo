@@ -41,6 +41,7 @@ import {
   type ReviewThreadList,
   type ReviewWrite,
   type ReviewWriteRefusal,
+  type SendHooks,
   type Sent,
   type CommentId,
   describeReviewRefusal,
@@ -981,7 +982,7 @@ export class Writer {
         poller,
         review,
         added: this.#added,
-        send: (each, going) => this.#sendReview(poller, target, each, going),
+        send: (each, going) => this.#sendReview(poller, target, each, { going }),
       });
     });
     // The next write waits for this one's answer, whatever it is.
@@ -1295,9 +1296,8 @@ export class Writer {
     while (!('refusal' in write)) {
       let sent;
       try {
-        sent = await this.#sendReview(poller, target, write, undefined, (made) =>
-          this.#knowMade(key, made.comment),
-        );
+        const made = ({ comment }: Sent) => this.#knowMade(key, comment);
+        sent = await this.#sendReview(poller, target, write, { made });
       } catch (error) {
         if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
         this.#lost(target, key, place, text, sentAt, how);
@@ -1370,22 +1370,20 @@ export class Writer {
   }
 
   /**
-   * Sends `write` to `target`'s pull request, unless `going` throws right before it goes, and notes
-   * whether the answer says what your pending review is now: where it does, the poller has it by then,
-   * unless it let go of the pull request. `made` hears what GitHub made of it before the poller's
-   * reads hold it.
+   * Sends `write` to `target`'s pull request, telling `hooks` as it goes and as GitHub has made it,
+   * and notes whether the answer says what your pending review is now: where it does, the poller has
+   * it by then, unless it let go of the pull request.
    */
   async #sendReview(
     poller: WriterPoller,
     target: Target,
     write: ReviewWrite,
-    going?: () => void,
-    made?: (sent: Sent) => void,
+    hooks?: SendHooks,
   ): Promise<Sent | ReviewWriteRefusal> {
     const key = keyOf(target);
     const before = this.#unsure.has(key);
     this.#unsure.add(key);
-    const sent = await poller.sendReview(target.pull, write, going, made);
+    const sent = await poller.sendReview(target.pull, write, hooks);
     // Not sent at all while GitHub asked Lo to hold off: nothing changed.
     const says =
       'refusal' in sent ? sent.refusal === 'paused' && !before : sent.now?.pending !== undefined;

@@ -148,7 +148,8 @@ export function useSend(state: SendState | undefined): Send {
     shown.current = {
       state,
       since,
-      before: [{ state: last, since: lastSince }, ...before].slice(0, CHANGES),
+      // Nothing's there while a dialog is closed: what it showed before counts for nothing after.
+      before: state ? [{ state: last, since: lastSince }, ...before].slice(0, CHANGES) : [],
       came: state && last ? came : drawn,
       act: known ? act : drawn,
     };

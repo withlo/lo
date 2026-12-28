@@ -9,6 +9,7 @@ import {
   type ReviewThreadList,
   type ReviewWrite,
   type ReviewWriteRefusal,
+  type SendHooks,
   type Sent,
 } from '@lo/github';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -250,12 +251,7 @@ function poller(
       const value = shown.now ? kept[kind.name]?.() : undefined;
       return value === undefined ? undefined : { value, fetchedAt: 0 };
     },
-    async sendReview(
-      _pull: PullRef,
-      write: ReviewWrite,
-      going?: () => void,
-      made?: (sent: Sent) => void,
-    ) {
+    async sendReview(_pull: PullRef, write: ReviewWrite, { going, made }: SendHooks = {}) {
       going?.();
       sent.push(write);
       const answer = await answers.shift();
