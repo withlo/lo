@@ -9,7 +9,13 @@ import { installBridge } from '../window/test/bridge.ts';
 import type { ThreadRow } from './comments/contract.ts';
 import { sentId } from './comments/window/outbox.ts';
 import { onPendingReview } from './comments/window/shared.ts';
-import { held, layComment, takeReview, takeThreads } from './comments/window/threads.ts';
+import {
+  held,
+  layComment,
+  liftComment,
+  takeReview,
+  takeThreads,
+} from './comments/window/threads.ts';
 import type { KeptReview, Submission, SubmitOutcome } from './review/contract.ts';
 import { heard, openDialog, submit, summaryBox, typed } from './review/window/actions.ts';
 import { kepts, pendings, reviewStore, takeReview as counts } from './review/window/store.ts';
@@ -224,9 +230,27 @@ test('pressed while its first comment is on its way, its answer lost, the next r
   await answers({ kind: 'lost' });
   adds('two');
   mainHas(commented('T1', 'PRR_1', 'one', true), commented('T2', 'PRR_2', 'two'));
+  // Not found, then looked for once more, as "Check again" does.
+  says('unknown');
+  says('checking');
   mainCounts('PRR_2', 1, 'one', 'two');
   expect(pending()).toEqual({ threads: ['T2'], counted: 1 });
   expect(pendings.get(open.tab.id)).toMatchObject({ id: 'PRR_2' });
   says(null, 'PRR_1');
   expect(pending()).toEqual({ threads: ['T2'], counted: 1 });
+});
+
+test('pressed with two comments on their way, the first refused, the other’s review counts none', async () => {
+  mainHas();
+  takeReview({ id: open.tab.id, review: { kind: 'none' } });
+  adds('one');
+  adds('two');
+  press();
+  liftComment(open.tab.id, 'one');
+  // GitHub has the other, which started the review, before the review itself is answered.
+  mainHas(commented('T2', 'PRR_1', 'two'));
+  mainCounts('PRR_1', 1, 'two');
+  expect(pending()).toEqual(NONE);
+  await answers({ kind: 'submitted', event: 'COMMENT', id: 'PRR_1' });
+  expect(pending()).toEqual(NONE);
 });
