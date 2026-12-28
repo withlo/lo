@@ -122,6 +122,8 @@ describe('watching', () => {
     // Sent once its text is read, then again with its byline.
     const shown = sent.map((state) => state.overview).filter((each) => each !== null);
     expect(shown.map(({ byline }) => byline?.login ?? null)).toEqual([null, 'rozed-bot']);
+    // That there's one is said before it's read.
+    expect(sent.find(({ found }) => found === 'commit')).toMatchObject({ overview: null });
     expect(last()).toEqual({
       id: 't1',
       ref: 'refs/lo/pr/80',
@@ -327,6 +329,34 @@ describe('watching', () => {
     expect(fork.paths()[1]).toBe('contributor/e2e/git/matching-refs/lo/pr/6');
     expect(other.last()?.overview).toMatchObject({ id: fromFork.commit, source: 'fork' });
     other.tab.close();
+  });
+
+  it('says there’s none as soon as the tab knows its head is in the repository itself, with no turn to wait for', async () => {
+    const github = new FakeGithub();
+    const sent: OverviewState[] = [];
+    let turns = 0;
+    const db = database();
+    const tab = new OverviewTab({
+      id: 't1',
+      reads: {
+        github: (_acting, request) => {
+          turns += 1;
+          return request(github.client);
+        },
+        blobs: new Blobs(db),
+        saved: new SavedRefs(db),
+      },
+      publish: (state) => sent.push(state),
+      log: () => {},
+    });
+    tab.update(info({ head: undefined }), true, true);
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ found: 'unknown' });
+    tab.update(info(), true, true);
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ found: 'none', overview: null, problem: null });
+    expect(turns).toBe(1);
+    tab.close();
   });
 
   it('reads what a tab opening waits for in one turn, ahead of background reads; its polls behind them', async () => {
@@ -657,8 +687,29 @@ describe('watching', () => {
     await vi.advanceTimersByTimeAsync(FOREGROUND_EVERY);
     await settle();
     expect(last()).toMatchObject({ found: 'none', overview: null });
-    expect(saved.get({ repository: 'rozed-dev/e2e', number: 5 })).toBeUndefined();
+    expect(saved.get({ repository: 'rozed-dev/e2e', number: 5 })).toBeNull();
     tab.close();
+  });
+
+  it('says at once the next time that there was none, until GitHub says there’s one', async () => {
+    const github = new FakeGithub();
+    const first = tabWith(github.client);
+    first.tab.update(info(), true, true);
+    expect(first.last()).toMatchObject({ found: 'unknown' });
+    await settle();
+    expect(first.last()).toMatchObject({ found: 'none', overview: null });
+    first.tab.close();
+
+    const made = overview('since', { 'artifact.md': artifactText(5) });
+    github.push('rozed-dev/e2e', 5, made);
+    const again = tabWith(github.client, first.db);
+    // Before it knows who it acts as, or where the head is.
+    again.tab.update(info({ acting: undefined, head: undefined }), true, true);
+    expect(again.last()).toMatchObject({ found: 'none', overview: null });
+    again.tab.update(info(), true, true);
+    await settle();
+    expect(again.last()).toMatchObject({ found: 'commit', overview: { id: made.commit } });
+    again.tab.close();
   });
 
   it('takes a ref that holds a tag, a tree or a blob for no overview, and reads nothing of it', async () => {

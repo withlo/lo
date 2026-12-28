@@ -133,9 +133,10 @@ const SPOOF: Writer = {
 
 /**
  * What the ref holds as the test goes: the overview the cassette recorded, none, one made here, or
- * a failure GitHub answers; and how long it takes to answer. And the repo's definitions, `terms`: a
- * commit made here that holds `terms.json`, else none, as the cassette recorded; each move Lo made
- * of their ref, `moves`; and what a move waits for, `moving`, as GitHub takes its time.
+ * a failure GitHub answers; how long it takes to answer; and how long the recorded overview's own
+ * commit takes, once the ref names it, `reading`. And the repo's definitions, `terms`: a commit made
+ * here that holds `terms.json`, else none, as the cassette recorded; each move Lo made of their ref,
+ * `moves`; and what a move waits for, `moving`, as GitHub takes its time.
  */
 interface Ref {
   holds:
@@ -144,6 +145,7 @@ interface Ref {
     | { kind: 'failing' }
     | { kind: 'made'; overview: Overview };
   delay: number;
+  reading?: number | undefined;
   terms?: Overview | undefined;
   moves?: Move[];
   moving?: Promise<void> | undefined;
@@ -431,6 +433,9 @@ async function frontOf(
             },
           ]);
         }
+      }
+      if (ref.reading !== undefined && path.includes(APP_PULL.overview)) {
+        await new Promise((resolve) => setTimeout(resolve, ref.reading));
       }
       if (overviews.some((overview) => answerFor(overview, path, outgoing))) return;
       const method = incoming.method ?? 'GET';
@@ -739,8 +744,8 @@ async function wheelTo(page: Page, part: number): Promise<void> {
     .toBe(true);
 }
 
-// What a tab opens on, by the suite's bound, which Lo knows within; the test of Lo giving up at the
-// bound asks for the real one.
+// What a tab opens on, by the suite's bound, which Lo knows within; the tests of what comes past the
+// bound ask for the real one.
 test.describe('as a pull request opens', () => {
   test('opens on its overview when Lo knows in time that it shows, with who wrote it and its mark', async ({
     page,
@@ -781,9 +786,10 @@ test.describe('as a pull request opens', () => {
       await expect
         .poll(() => current(page, id), { timeout: 20_000 })
         .toMatchObject({ found: 'commit' });
-      await expect(overviewTab(page).getByRole('img')).toBeVisible();
+      const mark = overviewTab(page).getByRole('img');
+      await expect(mark).toBeVisible();
+      await expect(mark).not.toHaveAccessibleName(/ready/);
       await expect(middleView(page, 'overview.view')).toBeHidden();
-      await expect(page.locator('footer')).not.toContainText('Overview ready');
       await overviewTab(page).click();
       await expect(overview(page, 'shown')).toBeVisible();
       await expect(middleView(page, 'diff.view')).toBeHidden();
@@ -844,34 +850,54 @@ test.describe('as a pull request opens', () => {
   });
 
   test.describe('past the real bound', () => {
-    // Lo giving up at the bound is what this is about, so it asks for the real one.
+    // How long Lo waits to know is what this is about, so it asks for the real bound.
     test.use({ holdLimit: HOLD_LIMIT });
 
-    test('opens on the timeline when the overview comes after the bound, and offers it', async ({
+    test('opens on the overview once GitHub says there’s one, however long it takes to read', async ({
+      page,
+      ref,
+    }) => {
+      ref.reading = 2500;
+      await open(page);
+      await expect(overview(page, 'shown')).toBeVisible({ timeout: 20_000 });
+      // The timeline was never drawn on the way.
+      await expect(middleView(page, 'timeline.view')).toHaveCount(0);
+    });
+
+    test('opens on the timeline when GitHub is slow to say there’s an overview, and offers it on its segment', async ({
       page,
       ref,
     }) => {
       ref.delay = 2500;
-      await watchHandOver(page);
-      const id = await open(page);
+      await open(page);
       await expect(middleView(page, 'timeline.view')).toBeVisible({ timeout: 10_000 });
-      await expect(middleView(page, 'overview.view')).toBeHidden();
-      // Nothing was the overview's while the tab waited the bound out.
-      await expect.poll(() => page.evaluate(() => window.loHandedOver)).toEqual([]);
-      await expect
-        .poll(() => current(page, id), { timeout: 20_000 })
-        .toMatchObject({ found: 'commit' });
-      const ready = page.locator('footer').getByText('Overview ready');
-      await expect(ready).toBeVisible({ timeout: 10_000 });
+      const mark = overviewTab(page).getByRole('img');
+      await expect(mark).toHaveAccessibleName('Overview ready · out of date', { timeout: 20_000 });
+      await expect(middleView(page, 'timeline.view')).toBeVisible();
+    });
+
+    test('offers an overview that comes while the timeline is on screen, on its segment, until it’s seen', async ({
+      page,
+      ref,
+    }) => {
+      const { holds } = ref;
+      ref.holds = { kind: 'none' };
+      const id = await open(page);
+      const mark = overviewTab(page).getByRole('img');
+      await expect(middleView(page, 'timeline.view')).toBeVisible({ timeout: 10_000 });
+      await expect(mark).toHaveAccessibleName('No overview yet');
+      ref.holds = holds;
+      await readAgain(page, id);
+      await expect(mark).toHaveAccessibleName('Overview ready · out of date', { timeout: 20_000 });
       // Offered, and the timeline stays.
       await expect(middleView(page, 'timeline.view')).toBeVisible();
       await expect(middleView(page, 'overview.view')).toBeHidden();
-      await ready.click();
+      await overviewTab(page).click();
       await expect(overview(page, 'shown')).toBeVisible();
       // Seen, it's no longer offered.
       await views(page).getByRole('tab', { name: 'Timeline' }).click();
       await expect(middleView(page, 'timeline.view')).toBeVisible();
-      await expect(ready).toHaveCount(0);
+      await expect(mark).toHaveAccessibleName('Overview · out of date');
     });
   });
 });
