@@ -20,8 +20,8 @@ code editor it started as.
 5. **Each view is a sheet.** The overview, diff and timeline sit on the ground (`lo-bg`) with round
    top corners, set into the lighter chrome the way the mark's ball sits in its socket. Two views
    side by side are two sheets, `lo-sp-8` of chrome apart. A page that isn't a pull request and has
-   no panels, as the Glossary and a merge queue, is a `Page`: no header and no sheet, the ground
-   from the tab strip down with square corners, its title in its content.
+   no panels, as the Glossary, a merge queue and Recent pull requests, is a `Page`: no header and no
+   sheet, the ground from the tab strip down with square corners, its title in its content.
 6. **Show what's true.** Real code, real states, real counts. Don't fake progress, round away errors
    or hide why something can't happen.
 
@@ -893,7 +893,7 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   it comes, one red item says the last check failed, even while Lo waits to try again, until a check
   goes through (`PageStatus`). It's not there while its chip or a `Problem` in its body says why,
   and no item names the account, which the page's head does. The chip, as in a pull request's
-  header, is for GitHub giving no answer.
+  header, is for GitHub giving no answer. Recent pull requests, which Lo keeps itself, has neither.
 - An item's details are, in order: what it is in one line, where its label doesn't say, as the code
   index's doesn't; one line of state (`StatusLine`); the facts it knows (`StatusFacts`), such as
   what it covers, where it is and when it last ran, never a number it doesn't know; and its actions
@@ -1009,7 +1009,7 @@ tokens. Their code is the source for how each one looks.
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Window           | PullRequestTab, TabBar, PRHeader, AccountButton, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                     |
 | Panels           | StackTree, FileTree                                                                                                                 |
-| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input                                     |
+| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input, SearchField                        |
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |
 | Floating         | Dialog, Popover, ThreadPopover, ContextMenu, Palette, FindBar, Tooltip, ToastStack                                                  |
 | Motion and waits | Collapse, Swap, Loading, Skeleton, Spinner, LogoMotion, Problem, EmptyState                                                         |
@@ -1025,7 +1025,13 @@ A `Page`'s head doesn't scroll: title, facts, tools. It shows whatever the body 
 can't be read still says what it is and who it's read as. Controls not known yet hold their row, and
 a row comes or goes only as the body shows something else, so nothing drawn moves. Its one column is
 `lo-timeline-w` at most, centred, and what fills the body, as a `Problem` does, has the tab's whole
-width.
+width. A press on its empty part gives its list the keys, where one on a bar leaves focus where it
+is. Recent pull requests, whose title says it all, has no facts, and at its title's end, where the
+others name their account, it says how many it's across.
+
+A row of a list of pull requests, in a merge queue or in Recent, is two lines: its title, and under
+it its number, then where it is and who wrote it. Both lines start at the same place in every row,
+so a title or a number is found by looking down one edge. What else the row says is at its end.
 
 Every `Avatar` of an account is given its picture's address, in the confirmations and lists too.
 With it, it's an empty disc on `lo-bg-raised` until the picture has loaded, which then fades in over

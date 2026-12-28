@@ -1,5 +1,5 @@
 // A pull request's parts in a list, drawn the same in the open box and in the Recent list: its
-// state's icon, and how many of its files are viewed.
+// state's icon, how many of its files are viewed, and the account it opens as.
 
 import { Icon, STATE_ICONS, type PullRequestState } from '@lo/ui';
 
@@ -26,6 +26,19 @@ export function Viewed({ pull: { state, viewed } }: { pull: ListedPull }) {
   return (
     <span role="img" aria-label={`${count} files viewed`} className="lo-num whitespace-nowrap">
       {count}
+    </span>
+  );
+}
+
+/** An account, as a list draws one beside its name. */
+export const PERSON = <Icon name="user-round" size={14} className="text-fg-muted" />;
+
+/** An account beside its icon, which tells it from a pull request's author. */
+export function Account({ login }: { login: string }) {
+  return (
+    <span className="flex items-center gap-4">
+      {PERSON}
+      {login}
     </span>
   );
 }

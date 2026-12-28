@@ -329,11 +329,13 @@ export function listen(win: Win, registry: Registry, options: ListenOptions = {}
   const presses = ['pointerdown', 'mousedown', 'click', 'contextmenu'] as const;
 
   // A press on the window's bars and controls, where there's nothing to type in or select, would
-  // take focus, and with it the keys, from the view the reader is in.
+  // take focus, and with it the keys, from the view the reader is in. A page's ground isn't one of
+  // them: it's for the page, which gives its list the keys.
   const keepFocus = (event: MouseEvent) => {
     const { target } = event;
     if (!(target instanceof win.Element) || findScope(target).name !== 'window') return;
     if (textKind(target) !== undefined) return;
+    if (target.closest('button, a, [tabindex], [data-lo-page]')?.matches('[data-lo-page]')) return;
     if (win.getComputedStyle(target).userSelect === 'none') event.preventDefault();
   };
 

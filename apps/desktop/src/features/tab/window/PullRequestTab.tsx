@@ -8,7 +8,7 @@
 // screen until the other has laid out (`hold.ts`). Until the diff and the threads arrive, the middle
 // says what's coming, and a pull request the tab can't show says why there.
 
-import { Panes, PRHeader, StatusBar, StatusKeys, StatusMode, type ViewFocus } from '@lo/ui';
+import { Panes, PRHeader, StatusBar, StatusMode, type ViewFocus } from '@lo/ui';
 import { focusedMode, onFocusedMode } from '@lo/ui/code';
 import {
   useCallback,
@@ -22,9 +22,9 @@ import {
 import { useStore } from 'zustand';
 
 import { menuStale } from '../../../window/commands/bar.ts';
+import { HeldKeys } from '../../../window/commands/held.tsx';
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { RefusedStatus } from '../../../window/commands/notices.tsx';
-import { registry } from '../../../window/commands/registry.ts';
 import { Slot, useViews } from '../../../window/slots.tsx';
 import { Account } from './Account.tsx';
 import { accountChoice, blocked } from './banners.ts';
@@ -113,19 +113,15 @@ function catchHidden(views: HTMLElement | null): void {
   if (views && hidden && views.contains(hidden)) focusNowhere();
 }
 
-const onHeldKeys = (listener: () => void) => registry().onHeldKeys(listener);
-const heldKeys = () => registry().heldKeys();
-
 /**
  * The keys held for a command still to come, and Vim's mode in the code view that has focus,
  * while one has, as the status bar's end shows them.
  */
 function FocusedMode() {
-  const held = useSyncExternalStore(onHeldKeys, heldKeys);
   const mode = useSyncExternalStore(onFocusedMode, focusedMode);
   return (
     <>
-      {held !== '' && <StatusKeys keys={held} />}
+      <HeldKeys />
       {mode !== undefined && <StatusMode name={mode} />}
     </>
   );
