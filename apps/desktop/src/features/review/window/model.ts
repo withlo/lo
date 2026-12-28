@@ -395,11 +395,9 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
-/** What a review that may be on GitHub is titled away from its pull request. */
-export function notConfirmedOn(event: ReviewEventRow | undefined, number: number): string {
-  return event === 'APPROVE'
-    ? `Approval of #${number} not confirmed`
-    : `Review of #${number} not confirmed`;
+/** What a review of `pull` that may be on GitHub is titled away from it. */
+export function notConfirmedOn(event: ReviewEventRow | undefined, pull: string): string {
+  return `${event === 'APPROVE' ? 'Approval' : 'Review'} of ${pull} not confirmed`;
 }
 
 /** What a review that may be on GitHub is titled, by the verdict it was sent with. */

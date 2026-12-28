@@ -20,6 +20,7 @@ import {
   DIFF_FIRST,
   DIFF_FIRST_VIM,
   expect,
+  FIND,
   keepMenus,
   KEYCHAIN,
   keysToDiff,
@@ -344,9 +345,6 @@ async function press(page: Page, ...keys: string[]): Promise<void> {
   for (const key of keys) await page.keyboard.press(key);
 }
 
-/** Find…'s key: `⌘F`, and on Linux, where Ctrl+F is Vim's page down, Ctrl+Shift+F. */
-const FIND = process.platform === 'darwin' ? 'Meta+KeyF' : 'Control+Shift+KeyF';
-
 /** Puts the cursor in the diff, at the first header, on the new side, or inline. */
 async function focusDiff(page: Page): Promise<void> {
   const added = page.locator('.lo-diffview .cm-editor:visible').last();
@@ -622,24 +620,40 @@ test('the edge between the sides: a drag keeps the old side’s share in the tab
   expect(await old()).toBeCloseTo(room / 2, 0);
 });
 
-test('Find…, by its key in the diff or from the app menu wherever focus is, opens the search at the foot of the diff’s code, and is dimmed with no diff on screen', async ({
+test('Find…, by its key in the diff or from the app menu wherever focus is, opens a bar over the diff that searches it, and is dimmed with no diff on screen', async ({
   app,
   page,
 }) => {
   if (process.platform !== 'darwin') await keepMenus(app);
-  await expect.poll(() => barItem(app, page, 'diff.find', 'enabled')).toBe(false);
+  await expect.poll(() => barItem(app, page, 'find.open', 'enabled')).toBe(false);
   await drawn(page);
-  await expect.poll(() => barItem(app, page, 'diff.find', 'enabled')).toBe(true);
-  const field = page.locator('.lo-codesearch__field');
+  await expect.poll(() => barItem(app, page, 'find.open', 'enabled')).toBe(true);
+  const bar = page.getByRole('search', { name: 'Find' });
+  const field = bar.getByRole('textbox');
   await focusDiff(page);
   await press(page, FIND);
   await expect(field).toBeFocused();
-  await press(page, 'Escape');
-  await expect(field).toHaveCount(0);
-  // From the tree, the menu's Find… opens it in the diff, with focus in it.
-  await page.locator('[role="tree"][data-lo-scope="tree"]').focus();
-  await clickBarItem(app, page, 'diff.find');
+  await page.keyboard.type('export');
+  await expect(bar.getByRole('status')).toHaveText(/^1 of \d+$/);
+  await press(page, 'Enter');
+  await expect(bar.getByRole('status')).toHaveText(/^2 of \d+$/);
   await expect(field).toBeFocused();
+  // The match is on screen, clear of the bar and of the file's header pinned under it.
+  const match = page.locator('.lo-diffview .lo-match.is-current');
+  await expect(match).toHaveText('export');
+  const over = (await bar.boundingBox())!;
+  expect((await match.boundingBox())!.y).toBeGreaterThanOrEqual(over.y + over.height);
+  // Closed, the cursor's on the match's line.
+  await press(page, 'Escape');
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator('.lo-diffview .lo-match')).toHaveCount(0);
+  await expect(page.locator('.lo-diffview .cm-content:focus')).toHaveCount(1);
+  expect(await cursor(page)).toMatchObject({ header: false });
+  // From the tree, the menu's Find… opens it over the diff, with focus in it, on the last search.
+  await page.locator('[role="tree"][data-lo-scope="tree"]').focus();
+  await clickBarItem(app, page, 'find.open');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('export');
 });
 
 test('Go’s steps through files and threads are on in the app menu wherever their keys would run, at a header and with focus outside the diff, and go from the diff’s cursor', async ({
@@ -673,13 +687,15 @@ test('Go’s steps through files and threads are on in the app menu wherever the
 test.describe('with Vim keys on', () => {
   test.use({ settings: DIFF_FIRST_VIM });
 
-  test('Find… opens Vim’s prompt, as `/` does', async ({ page }) => {
+  test('`/` opens Vim’s prompt, and Find… the bar all the same', async ({ page }) => {
     await drawn(page);
     await focusDiff(page);
-    await press(page, FIND);
+    await press(page, '/');
     await expect(page.locator('.cm-vim-panel input')).toBeFocused();
     await press(page, 'Escape');
     await expect(page.locator('.cm-vim-panel')).toHaveCount(0);
+    await press(page, FIND);
+    await expect(page.getByRole('search', { name: 'Find' }).getByRole('textbox')).toBeFocused();
   });
 
   test('Vim’s mode shows in the status bar while the diff has focus, and its cursor hides no header', async ({

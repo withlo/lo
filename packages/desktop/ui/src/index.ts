@@ -97,6 +97,8 @@ export {
   type WaitingEntry,
 } from './QueueTable.tsx';
 export { FactPerson, Facts, type FactItem } from './Facts.tsx';
+export { FindBar, foundWords, type FindBarProps, type FindCommands } from './FindBar.tsx';
+export { type Found, isComing, unsearched, type ViewFinder } from './find.ts';
 export { LayerList, type LayerListProps, type LayerRow } from './LayerList.tsx';
 export { TypeToConfirm, typedMatches, type TypeToConfirmProps } from './TypeToConfirm.tsx';
 export { Skeleton, Spinner, type SpinnerProps } from './Spinner.tsx';
@@ -239,7 +241,7 @@ export {
 } from './motion.ts';
 export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
 export { isSelected } from './selection.ts';
-export { inSight } from './sight.ts';
+export { bringBack } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
 export { Steps, type StepItem, type StepsProps, type StepState } from './Steps.tsx';
 export { Mark, type MarkProps } from './Mark.tsx';
@@ -275,6 +277,7 @@ export {
   FileMarks,
   FileTree,
   FileTreePanel,
+  isRowOnScreen,
   ROW_HEIGHT,
   type FileTreeChange,
   type FileTreeFile,

@@ -5,6 +5,7 @@
 // that stands for several, which `za` expands. A key on a row out of sight, which comes back first. And
 // a review's threads, a line for each.
 
+import type * as Code from '@lo/ui/code';
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { findScope, holdRegistry, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
@@ -85,8 +86,8 @@ const editors = vi.hoisted(() => ({
   /** What each tells its box. */
   on: [] as ComposerEvents[],
 }));
-vi.mock('@lo/ui/code', () => ({
-  plainKeys: {},
+vi.mock('@lo/ui/code', async (original) => ({
+  ...(await original<typeof Code>()),
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;

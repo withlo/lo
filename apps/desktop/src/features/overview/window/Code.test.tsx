@@ -37,6 +37,13 @@ vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
   ...(await original()),
   useLocalCopy: () => copy.local,
 }));
+/** Whether the find bar is open over the overview. */
+const search = vi.hoisted(() => ({ on: false }));
+
+vi.mock(import('../../find/window/shared.ts'), async (original) => ({
+  ...(await original()),
+  useSearching: () => search.on,
+}));
 /** How many times files were diffed. */
 const diffs = vi.hoisted(() => ({ count: 0 }));
 
@@ -147,6 +154,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', Observer);
   texts.clear();
   copy.local = undefined;
+  search.on = false;
   bridge.calls.length = 0;
 });
 
@@ -237,6 +245,16 @@ function blockOf(lines: number): ReactNode {
   return <ExcerptBlock node={excerpt('src/a.ts', 1, lines)} context={contextOf(RESOLVED)} />;
 }
 
+/** The first two lines of `src/a.ts` and of `src/b.ts`, a block each. */
+function twoBlocks(): ReactNode {
+  return (
+    <>
+      <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
+      <ExcerptBlock node={excerpt('src/b.ts', 1, 2)} context={contextOf(RESOLVED)} />
+    </>
+  );
+}
+
 /** `src/a.ts`, whose second line was `was` where the pull request's changes start. */
 function changedFrom(was: string): BlockText {
   return {
@@ -308,12 +326,7 @@ describe('a code block', () => {
   it('draws once far from the screen, in turn, for its height, then lets its code go', async () => {
     texts.set('src/a.ts', { kind: 'text', text: 'a\nb\n', base: { kind: 'same' } });
     texts.set('src/b.ts', { kind: 'text', text: 'c\nd\n', base: { kind: 'same' } });
-    const page = draw(
-      <>
-        <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
-        <ExcerptBlock node={excerpt('src/b.ts', 1, 2)} context={contextOf(RESOLVED)} />
-      </>,
-    );
+    const page = draw(twoBlocks());
     place(false);
     const bodies = [...page.querySelectorAll('[data-lo-code]')];
     await until(() => bodies.every((body) => body.getAttribute('data-lo-code') === 'measured'));
@@ -328,6 +341,33 @@ describe('a code block', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(asked()).toHaveLength(2);
+  });
+
+  it('draws in turn and stays while the overview is searched, however far, and says when it isn’t in', async () => {
+    texts.set('src/a.ts', { kind: 'text', text: 'a\nb\n', base: { kind: 'same' } });
+    texts.set('src/b.ts', { kind: 'text', text: 'c\nd\n', base: { kind: 'same' } });
+    const page = draw(twoBlocks());
+    const bodies = [...page.querySelectorAll('[data-lo-code]')];
+    const all = (state: string) =>
+      bodies.every((body) => body.getAttribute('data-lo-code') === state);
+    place(false);
+    await until(() => all('measured'));
+    expect(page.querySelectorAll('[data-lo-unsearched="code"]')).toHaveLength(2);
+    search.on = true;
+    page.again(twoBlocks());
+    await until(() => all('drawn'));
+    expect(page.querySelector('[data-lo-unsearched]')).toBeNull();
+    // Gone past, each stays drawn, and holds up no other's turn.
+    const views = [...page.querySelectorAll('.cm-editor')];
+    place(true);
+    place(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect([...page.querySelectorAll('.cm-editor')]).toEqual(views);
+    search.on = false;
+    page.again(twoBlocks());
+    await until(() => all('measured'));
   });
 
   it('reads and diffs a file once for every block on it', async () => {

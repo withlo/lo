@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { NO_TARGET } from '@lo/ui/commands';
+import { ROW_HEIGHT } from '@lo/ui';
+import { findScope, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -303,6 +304,48 @@ describe('following the diff', () => {
 });
 
 describe('the tree’s keys', () => {
+  it('bring back the row they’re for, scrolled out of sight, and the next acts', () => {
+    const { container, row } = render();
+    const tree = container.querySelector<HTMLElement>('[role="tree"]')!;
+    Object.defineProperty(tree, 'clientHeight', { value: ROW_HEIGHT * 3 });
+    screen.tab = TAB;
+    marks.clear();
+    onTestFinished(() => {
+      screen.tab = undefined;
+      marks.clear();
+    });
+    const press = (id: string) =>
+      act(() => {
+        registry().run(id, scopeTarget(findScope(tree)), undefined, true);
+      });
+    act(() => focus.set(TAB.id, 'assets/mark.png'));
+    tree.scrollTop = ROW_HEIGHT * 5;
+    press('tree.markViewed');
+    expect(tree.scrollTop).toBe(ROW_HEIGHT);
+    expect(marks.size).toBe(0);
+    press('tree.markViewed');
+    expect([...marks]).toEqual(['assets/mark.png']);
+    // A folder, as `⏎`, `h` and `l` open and close it.
+    act(() => focus.set(TAB.id, 'assets'));
+    for (const [key, open] of [
+      ['tree.show', 'false'],
+      ['tree.open', 'true'],
+      ['tree.close', 'false'],
+    ] as const) {
+      const was = row('assets')?.getAttribute('aria-expanded');
+      tree.scrollTop = ROW_HEIGHT * 5;
+      press(key);
+      expect(tree.scrollTop).toBe(0);
+      expect(row('assets')?.getAttribute('aria-expanded')).toBe(was);
+      press(key);
+      expect(row('assets')?.getAttribute('aria-expanded')).toBe(open);
+    }
+    // One that moves goes on from the row, wherever it is.
+    tree.scrollTop = ROW_HEIGHT * 5;
+    press('tree.down');
+    expect(focus.get(TAB.id)).not.toBe('assets');
+  });
+
   it('move down and up past the ends’ edges, open and close folders, and go to a row’s folder', () => {
     render();
     act(() => move(TAB.id, 1));
