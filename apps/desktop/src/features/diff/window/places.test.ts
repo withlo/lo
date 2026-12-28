@@ -350,6 +350,28 @@ describe('with code beside', () => {
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T3', focus: false });
   });
 
+  it('does what’s asked of a thread there once it shows, and nothing where it doesn’t', () => {
+    const done: string[] = [];
+    const then = () => done.push('reply');
+    // Not on screen: it waits with the thread.
+    showThread('t1', 'T1', 'now', then);
+    expect(done).toEqual([]);
+    const wanted = wantedIn('t1');
+    if (wanted?.kind === 'thread') wanted.after?.();
+    expect(done).toEqual(['reply']);
+    const asked = drawnDiff();
+    showThread('t1', 'T1', 'now', then);
+    expect(asked.slice(0, 2)).toEqual(['open T1', 'show T1']);
+    expect(done).toEqual(['reply', 'reply']);
+    // Shown now, and again if the diff is drawn anew: once.
+    showThread('t1', 'T1', 'both', then);
+    expect(done).toHaveLength(3);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    seen.drawn = { view: { openThread: () => false } };
+    expect(showThread('t1', 'T2', 'now', then)).toBe(false);
+    expect(done).toHaveLength(3);
+  });
+
   it('follows to a thread, opening only the last asked for, once a key that repeats comes up', () => {
     const asked = drawnDiff();
     expect(goToThread('t1', 'T1', 'follow')).toBe(true);

@@ -849,6 +849,8 @@ export function draw(options: DrawOptions): Drawing {
       view.showThread(wanted.thread);
       if (besideNow()) view.land({ kind: 'thread', thread: wanted.thread });
       if (wanted.focus) view.focus();
+      // Once the diff has its threads, and what draws a box over the code.
+      if (wanted.after) queueMicrotask(wanted.after);
       return;
     }
     if (wanted.left === drawnName(at, comparison)) return;

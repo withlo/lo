@@ -127,9 +127,15 @@ export type ShowWhen = 'now' | 'drawn' | 'both';
  * the top of the screen, a jump. With the diff on screen, `now` says whether it has the thread; a
  * diff not on screen comes on screen, and shows it once it's drawn with it, unless the reader does
  * anything else first. Focus stays where it is, as in the threads panel, which asks this: but with
- * code beside a reading view, the line Lands, and focus in either view goes to the code.
+ * code beside a reading view, the line Lands, and focus in either view goes to the code. `then` runs
+ * once it shows, once: never where it doesn't.
  */
-export function showThread(tab: string, thread: string, when: ShowWhen): boolean {
+export function showThread(
+  tab: string,
+  thread: string,
+  when: ShowWhen,
+  then?: () => void,
+): boolean {
   const drawn = drawnFor(tab);
   if (drawn && when !== 'drawn') {
     const has = drawn.view.openThread(thread, true);
@@ -144,11 +150,12 @@ export function showThread(tab: string, thread: string, when: ShowWhen): boolean
         if (focusInView()) drawn.view.focus();
       }
     }
-    if (when === 'both') wantThread(tab, thread);
+    if (when === 'both') wantThread(tab, thread, false, has ? undefined : then);
+    if (has) then?.();
     return true;
   }
   leave();
-  wantThread(tab, thread, besideNow() && focusInView());
+  wantThread(tab, thread, besideNow() && focusInView(), then);
   if (!drawn) showMiddle(tab, DIFF_VIEW);
   return true;
 }

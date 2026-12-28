@@ -1,11 +1,12 @@
 // What the comments share with other features' window code: a post's text, as threads and the
-// timeline draw it, from GitHub's rendering of it once main has read that; a comment box's
-// preview and attached files, for a box outside the diff, such as the submit dialog's summary; and
-// writing on a pull request itself, for its timeline: the box at the timeline's end, editing and
-// deleting your comments there, and what your own writes there changed, which the timeline shows
-// at once; the thread a review's first comment is in, for Show in diff; choosing Vim keys and how
-// threads show in code, for the welcome; and the comment on a file a refused line offers, for a
-// key that would take its `⏎`.
+// timeline draw it, from GitHub's rendering of it once main has read that; a comment box's preview
+// and attached files, for a box outside the diff, such as the submit dialog's summary; and writing
+// on a pull request itself, for its timeline: the box at the timeline's end, editing and deleting
+// your comments there, and what your own writes there changed, which the timeline shows at once;
+// the threads its reviews left comments in, as the timeline lists them, and what's asked of one
+// there: showing it in the diff, replying, resolving, and editing or deleting your comment in it;
+// choosing Vim keys and how threads show in code, for the welcome; and the comment on a file a
+// refused line offers, for a key that would take its `⏎`.
 
 import { createElement, type ReactNode, useMemo } from 'react';
 
@@ -36,7 +37,15 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
-import { atWork, resolveThread as resolveIt } from './acts.ts';
+import {
+  atWork,
+  edit,
+  remove,
+  reply,
+  resolveThread as resolveIt,
+  type ThreadKeyTarget,
+  whyNotOn,
+} from './acts.ts';
 import { main } from './main.ts';
 import { enterThread, threadIn } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
@@ -130,6 +139,47 @@ export async function resolveThread(
   const row = threadIn(held.get(tab.id).threads, thread);
   if (typeof row === 'string' || row.resolved === resolved) return;
   await resolveIt(tab, row);
+}
+
+/** Thread `thread`'s row in the timeline, as an act takes it, with the `comment` its words are of. */
+function rowOf(thread: string, comment?: string): ThreadKeyTarget {
+  return { kind: 'thread', thread, row: true, comment };
+}
+
+/**
+ * Opens a reply box in thread `thread` of tab `tab`, as `r` on it does anywhere, in the diff, which
+ * shows the thread first. Says why in a notice when it can't.
+ */
+export function replyInThread(tab: PullTab, thread: string): void {
+  reply(tab, rowOf(thread));
+}
+
+/**
+ * Opens a box that edits your comment `comment` in thread `thread` of tab `tab`, as `i` does, in the
+ * diff, which shows the thread first.
+ */
+export function editInThread(tab: PullTab, thread: string, comment: string): Promise<void> {
+  return edit(tab, rowOf(thread), comment);
+}
+
+/** Asks before deleting your comment `comment` in thread `thread`, and deletes it, as `dd` does. */
+export function deleteInThread(tab: PullTab, thread: string, comment: string): void {
+  remove(tab, rowOf(thread), comment);
+}
+
+/**
+ * Why `change` can't be made now to comment `comment` in thread `thread` of view `view`: it isn't
+ * yours, it's gone, or, for a delete, what was asked of the thread is still at work. Nothing when it
+ * can.
+ */
+export function whyNotChangeIn(
+  view: string,
+  thread: string,
+  comment: string,
+  change: 'edit' | 'delete',
+): string | undefined {
+  const busy = change === 'delete' ? whyNotNow(view, thread) : undefined;
+  return busy ?? whyNotOn(view, rowOf(thread, comment), change);
 }
 
 /**

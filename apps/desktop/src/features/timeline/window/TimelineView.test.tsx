@@ -34,6 +34,13 @@ let VIEW = 't0';
 /** Shows a thread in the diff. */
 const toThread = vi.hoisted(() => vi.fn<typeof Comments.goToThread>());
 
+/** What's asked of a thread, but resolving it, which main is asked. */
+const inThread = vi.hoisted(() => ({
+  replyInThread: vi.fn<typeof Comments.replyInThread>(),
+  editInThread: vi.fn<typeof Comments.editInThread>(),
+  deleteInThread: vi.fn<typeof Comments.deleteInThread>(),
+}));
+
 /** What the comments feature says is on its way, where a test says it, and not the feature. */
 const going = vi.hoisted(() => ({
   sent: undefined as readonly Comments.OnPull[] | undefined,
@@ -46,6 +53,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => {
     // they are.
     readyPosts: () => Promise.resolve(),
     goToThread: toThread,
+    ...inThread,
     useSentOnPull(view: string) {
       const sent = real.useSentOnPull(view);
       return going.sent ?? sent;
@@ -1026,6 +1034,31 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   expect(went()).toEqual([
     ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
   ]);
+});
+
+test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours', async () => {
+  const mine = thread('T1', 41);
+  Object.assign(mine.comments[0]!, {
+    author: 'rozed-bot',
+    viewerCanUpdate: true,
+    viewerCanDelete: true,
+  });
+  threads = held('ready', [mine, thread('T2', 60)]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(2)])));
+  await settle();
+  const [card, own, theirs] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
+  const press = (id: string, on: HTMLElement) =>
+    act(async () => command(id).run({ kind: 'row', row: on.dataset['key']! }));
+  await press('timeline.reply', theirs!);
+  expect(inThread.replyInThread.mock.lastCall?.[1]).toBe('T2');
+  await press('timeline.editComment', own!);
+  expect(inThread.editInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
+  await press('timeline.deleteComment', own!);
+  expect(inThread.deleteInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
+  expect(why('timeline.reply', card!)).toBe('This event isn’t a thread');
+  expect(why('timeline.editComment', theirs!)).toMatch(/\byours\b/);
+  expect(why('timeline.deleteComment', theirs!)).toMatch(/\byours\b/);
 });
 
 test('a drag over a thread’s line selects its words, and a click shows the thread in the diff', async () => {

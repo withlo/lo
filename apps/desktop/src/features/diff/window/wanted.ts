@@ -2,9 +2,10 @@
 // thread another feature asked for, such as the threads panel, when the diff isn't drawn, or is
 // about to be drawn anew, as for another comparison; or a place in the tab's history in another
 // comparison, which going back or forward asked for. The next diff drawn that has the thread opens
-// it and puts it at the top of the screen; the next diff drawn of another comparison than the one
-// on screen as it was asked for shows the place. The reader's next key, click or wheel drops what
-// still waits: they've moved on, and it would move what they're reading.
+// it and puts it at the top of the screen, and what was asked of the thread, such as a reply, is
+// done then; the next diff drawn of another comparison than the one on screen as it was asked for
+// shows the place. The reader's next key, click or wheel drops what still waits: they've moved on,
+// and it would move what they're reading.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -19,7 +20,13 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  * of, which isn't the one to show it in, named as {@link drawnName} names it.
  */
 export type Wanted =
-  | { readonly kind: 'thread'; readonly thread: string; readonly focus: boolean }
+  | {
+      readonly kind: 'thread';
+      readonly thread: string;
+      readonly focus: boolean;
+      /** What's done once it shows. */
+      readonly after?: (() => void) | undefined;
+    }
   | { readonly kind: 'place'; readonly target: Target; readonly left: string };
 
 /** What each tab's diff waits to show, and what stops it waiting. */
@@ -47,10 +54,10 @@ function want(tab: string, what: Wanted): void {
 
 /**
  * Has tab `tab`'s diff show thread `thread` once it's drawn with it, and with `focus`, give the code
- * focus, as a link to it from a view does.
+ * focus, as a link to it from a view does. `then` runs once it shows.
  */
-export function wantThread(tab: string, thread: string, focus = false): void {
-  want(tab, { kind: 'thread', thread, focus });
+export function wantThread(tab: string, thread: string, focus = false, then?: () => void): void {
+  want(tab, { kind: 'thread', thread, focus, after: then });
 }
 
 /**

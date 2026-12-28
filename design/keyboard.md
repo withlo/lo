@@ -49,7 +49,8 @@ every code view and comment box follows at once.
   things; in the diff, the table's meanings hold.
 - **One act has one key, wherever it is.** `gx` opens what has focus on GitHub, and the pull request
   itself where nothing smaller has focus; `i` edits; `dd` deletes, or removes what loses its place,
-  and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette.
+  and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette. So a
+  thing's keys go wherever it's listed: a thread's work in the threads panel and the timeline too.
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
   there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link;
   `j`/`k` or the arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A

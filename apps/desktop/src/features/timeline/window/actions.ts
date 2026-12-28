@@ -13,6 +13,7 @@ import {
   goToThread,
   rereadThreads,
   resolveThread,
+  type ReviewLine,
   whyNotNow,
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
@@ -346,23 +347,39 @@ export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
   else goToThread(tab, thread);
 }
 
-/**
- * Why `x` does nothing on `row` of a timeline: it's no thread, or one that isn't read yet, that's
- * gone, or that's being resolved. Nothing when it can.
- */
-export function whyNotResolve(row: Row, { tab }: DrawnTimeline): string | undefined {
+/** The thread `row` is, as its line has it, or why it isn't one a key can act on yet. */
+export function threadIn(row: Row): ReviewLine | string {
   if (row.kind !== 'thread') return 'This event isn’t a thread';
-  return row.line === undefined ? READING_COMMENTS : whyNotNow(tab.id, row.line.thread);
+  return row.line ?? READING_COMMENTS;
 }
 
-/** Resolves the thread `row` of tab `tab` is, or unresolves one its line says is resolved. */
-export async function resolveRow(tab: PullTab, row: Row): Promise<void> {
-  if (row.kind === 'thread' && row.line) {
-    await resolveThread(tab, row.line.thread, !row.line.resolved);
-  }
+/**
+ * A command on a line under a review, a thread, that acts on the thread, `act`, enabled where `why`
+ * doesn't say why not.
+ */
+export function onLine(
+  why: (line: ReviewLine, tab: PullTab) => string | undefined,
+  act: (line: ReviewLine, tab: PullTab) => void | Promise<void>,
+) {
+  return onRow(
+    (row, { tab }) => {
+      const line = threadIn(row);
+      return typeof line === 'string' ? line : why(line, tab);
+    },
+    async (row, { tab }) => {
+      const line = threadIn(row);
+      if (typeof line !== 'string') await act(line, tab);
+    },
+  );
 }
 
-/** What {@link resolveRow} would do to the row `target` names: "Unresolve thread". */
+/** `x`: resolves the thread, or unresolves one its line says is resolved. */
+export const resolveLine = onLine(
+  ({ thread }, tab) => whyNotNow(tab.id, thread),
+  ({ thread, resolved }, tab) => resolveThread(tab, thread, !resolved),
+);
+
+/** What {@link resolveLine} would do to the row `target` names: "Unresolve thread". */
 export function resolveName(target: RowTarget): string | undefined {
   const at = rowAt(target);
   if (typeof at === 'string' || at.row.kind !== 'thread' || !at.row.line) return undefined;

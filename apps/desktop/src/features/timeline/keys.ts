@@ -1,10 +1,12 @@
-// The timeline's keys, in its own view, the `timeline` scope: moving between its rows, and to what's
-// come since they were read, opening the row the keyboard is on on GitHub, and going through its
-// links and buttons with `Tab`, `Esc` going back to the list. `c` puts focus in the box at the
+// The timeline's keys, in its own view, the `timeline` scope: moving between its rows, and to
+// what's come since they were read, opening the row the keyboard is on on GitHub, and going through
+// its links and buttons with `Tab`, `Esc` going back to the list. `c` puts focus in the box at the
 // timeline's end, which comments on the pull request itself; on one of your comments, `i` edits it
-// and `dd` deletes it, after asking; on a review or a thread under it, `⏎` shows it in the diff, and
-// `x` resolves the thread. What a row's buttons do is also on the row's right-click menu, and in the
-// palette for the row the keyboard is on, without a key of its own where it has none.
+// and `dd` deletes it, after asking; on a review or a thread under it, `⏎` shows it in the diff;
+// and on a thread, its own keys: `r` replies, `x` resolves it, and `i` and `dd` are for the comment
+// its line shows, where that's yours. `r` and `i` write in the diff, which shows the thread first.
+// What a row's buttons do is also on the row's right-click menu, and in the palette for the row the
+// keyboard is on, without a key of its own where it has none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -83,7 +85,10 @@ export default defineCommands(
       when: timeline,
       control: 'the comment box at the timeline’s end',
     },
-    /** A box with your comment's text, in its card, to edit it and save it over GitHub's text. */
+    /**
+     * A box with your comment's text, in its card, to edit it and save it over GitHub's text; or, on
+     * a thread under a review, in the diff, for the comment its line shows.
+     */
     editComment: {
       label: 'Edit comment',
       group: 'Comments',
@@ -92,7 +97,7 @@ export default defineCommands(
       when: timeline,
       menu: { on: 'row', order: 2 },
     },
-    /** Deletes your comment, once you say so. */
+    /** Deletes your comment, or the one a thread's line under a review shows, once you say so. */
     deleteComment: {
       label: 'Delete comment…',
       group: 'Comments',
@@ -124,6 +129,15 @@ export default defineCommands(
       when: timeline,
       menu: { on: 'row', order: 10 },
       control: 'a click on a thread under a review',
+    },
+    /** A reply box in the thread under a review the keyboard is on, in the diff, as `r` there opens. */
+    reply: {
+      label: 'Reply',
+      group: 'Comments',
+      keys: ['r'],
+      targets: ['row'],
+      when: timeline,
+      menu: { on: 'row', order: 11 },
     },
     /** Resolves the thread under a review the keyboard is on, or unresolves it, as in the diff. */
     resolveThread: {

@@ -9,11 +9,12 @@
 // stack's layer shows its own threads, and its overview's code block the one on its lines. The
 // threads panel, `⌘⇧\`, lists them, without moving the diff's lines, and shows one in the diff, an
 // outdated one in the whole diff of the revision it was written on, which `⌃o` and `⌃i` compare
-// again; the last thread asked for wins. The stack's rows count each layer's unresolved threads.
-// Beside lines, Reply and Edit in a code block's popover write there, whatever other boxes are
-// drawn, in the timeline or the diff, and a draft opens there again by its mark, `⏎` on its line or
-// a toast's "Show thread". A code block cut off as its code came shows whole as the cursor goes
-// into what's cut off, and `⏎` there opens the thread's popover under its line.
+// again; the last thread asked for wins, and `r` on one replies there. The stack's rows count each
+// layer's unresolved threads. Beside lines, Reply and Edit in a code block's popover write there,
+// whatever other boxes are drawn, in the timeline or the diff, and a draft opens there again by its
+// mark, `⏎` on its line or a toast's "Show thread". A code block cut off as its code came shows
+// whole as the cursor goes into what's cut off, and `⏎` there opens the thread's popover under its
+// line.
 
 import { writeFileSync } from 'node:fs';
 
@@ -1377,6 +1378,20 @@ test('the threads panel lists the threads and shows one in the diff', async ({ p
     await expect.poll(() => placed(page), { timeout: 20_000 }).toContain('src/backoff.ts new 9');
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 9');
     // Back to the panel's list, where its keys work.
+    await panel(page).locator('[data-lo-scope="threads"]').focus();
+  });
+
+  await test.step('opens a reply in the diff that shows the thread, once it does', async () => {
+    // The diff on screen is r1's, which this one isn't in.
+    await page.keyboard.press('k');
+    await expect(focusedRow(page)).toContainText('Line 8');
+    await page.keyboard.press('r');
+    const box = page.locator('[data-lo-middle-view="diff.view"] .lo-diffcomposer');
+    await expect(box.locator('.cm-content')).toBeFocused({ timeout: 20_000 });
+    await expect(box.locator('.lo-diffcomposer__head')).toContainText('Reply');
+    expect(await cursor(page)).toBe('src/backoff.ts new 8');
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveCount(0);
     await panel(page).locator('[data-lo-scope="threads"]').focus();
   });
 

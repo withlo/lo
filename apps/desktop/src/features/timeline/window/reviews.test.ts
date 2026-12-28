@@ -32,6 +32,7 @@ function review(comments: number): Row {
 function line(thread: string, resolved = false): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/a.ts',
     where: 'line 5',
     words: `Words of ${thread}`,

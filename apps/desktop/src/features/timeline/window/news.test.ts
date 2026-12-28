@@ -196,6 +196,7 @@ describe('newsOf', () => {
 function line(thread: string): ReviewLine {
   return {
     thread,
+    comment: `${thread}.1`,
     path: 'src/a.ts',
     where: 'line 5',
     words: 'Nit.',

@@ -356,7 +356,7 @@ export function moveRow(step: 1 | -1): void {
 /** The thread the keyboard is on in view `view`'s panel, if it's listed, as a command takes it. */
 export function panelTarget(view: string): Target {
   const { on } = panelRows(view);
-  return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };
+  return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on, row: true };
 }
 
 /** A thread each filter lists, as the status bar counts it, and one and more as a note says them. */
@@ -589,17 +589,21 @@ function keysOf(id: string): string[] | undefined {
   return first && keyLabels(first, registry().system);
 }
 
-/** Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from. */
-export function showThread(tab: PullTab, id: string): void {
+/**
+ * Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from.
+ * `then`, what's asked of it there, such as a reply, runs once it shows: at once where the diff on
+ * screen has it, otherwise as one that has it is drawn, unless the reader does anything else first.
+ */
+export function showThread(tab: PullTab, id: string, then?: () => void): void {
   strayed(tab.id, 'jump');
-  goToThread(tab, id);
+  goToThread(tab, id, then);
 }
 
 /**
  * Shows thread `id` of `tab`'s in the diff, and makes it the panel's thread on screen and the one
- * the keyboard is on, as {@link planShow} decides.
+ * the keyboard is on, as {@link planShow} decides. `then` runs once it shows.
  */
-function goToThread(tab: PullTab, id: string): void {
+function goToThread(tab: PullTab, id: string, then?: () => void): void {
   const row = threadIn(held.get(tab.id).threads, id);
   if (typeof row === 'string') {
     refuse(row);
@@ -613,18 +617,18 @@ function goToThread(tab: PullTab, id: string): void {
     here === undefined ? HERE : planShow(row, here, revisionsOf(tab.id), comparisonComing(tab.id));
   switch (plan.kind) {
     case 'here':
-      showInDiff(tab.id, row.id, 'now');
+      showInDiff(tab.id, row.id, 'now', then);
       return;
     case 'callOff':
       compareTo(tab.id, plan.compared);
-      showInDiff(tab.id, row.id, 'both');
+      showInDiff(tab.id, row.id, 'both', then);
       return;
     case 'coming':
-      showInDiff(tab.id, row.id, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn', then);
       return;
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
-      showInDiff(tab.id, row.id, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn', then);
       // Said as it's asked for, with the way back, and taken back if a later move calls it off,
       // or once its way back is taken, so its Back never stands for a step further back.
       const title = `Showing ${plan.label} for this thread`;

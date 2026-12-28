@@ -362,10 +362,16 @@ export function onDiffLines(listener: (tab: string) => void): () => void {
  * once the diff is drawn anew, as when another comparison that shows it is coming; or `both`, now
  * and again if the diff is drawn anew, as when a comparison that was coming is called off. A diff
  * not on screen comes on screen and shows it once it's drawn with it. What waits is dropped once
- * the reader does anything else.
+ * the reader does anything else. `then`, what's asked of the thread there, such as a reply, runs once
+ * it shows, and never where it doesn't.
  */
-export function showThread(tab: string, thread: string, when: ShowWhen = 'now'): boolean {
-  return showThreadAt(tab, thread, when);
+export function showThread(
+  tab: string,
+  thread: string,
+  when: ShowWhen = 'now',
+  then?: () => void,
+): boolean {
+  return showThreadAt(tab, thread, when, then);
 }
 
 /**
