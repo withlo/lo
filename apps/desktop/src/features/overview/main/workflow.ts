@@ -7,12 +7,6 @@ import { workflowFile, type GithubClient, type RepoRef, type WorkflowFile } from
 
 import type { RepoWorkflow } from '../contract.ts';
 
-/**
- * What the file starts with in every version the skill's installer has written, and one a team wrote
- * for itself doesn't: the installer never writes over that.
- */
-const MARK = "# Lo's overview workflow, written by `npx @withlo/overview install --repo`";
-
 /** Which workflow `file` is: the installer's, by the one version of the checker it runs. */
 export function workflowIn(file: WorkflowFile): RepoWorkflow {
   switch (file.kind) {
@@ -21,7 +15,12 @@ export function workflowIn(file: WorkflowFile): RepoWorkflow {
     case 'other':
       return { kind: 'unknown' };
     case 'file': {
-      if (!file.text.startsWith(MARK)) return { kind: 'unknown' };
+      // Every version the skill's installer has written starts so, and one a team wrote for itself
+      // doesn't: the installer never writes over that.
+      const mark = file.text.startsWith(
+        "# Lo's overview workflow, written by `npx @withlo/overview install --repo`",
+      );
+      if (!mark) return { kind: 'unknown' };
       const runs = file.text.matchAll(/@withlo\/overview@(\S+)/g);
       const [version, ...others] = new Set([...runs].map((run) => run[1]));
       return version !== undefined && others.length === 0 && /^\d+\.\d+\.\d+$/.test(version)

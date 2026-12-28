@@ -59,7 +59,7 @@ it('is read each time it’s asked for, once for those that ask at once, and fai
   expect(await Promise.all([ask(), ask(new RepoRef('Rozed-Dev', 'e2e'))])).toEqual([old, old]);
   expect(github.asked).toHaveLength(1);
   github.answer.set(PATH, () => Response.json({ message: 'Server Error' }, { status: 500 }));
-  await expect(ask()).rejects.toThrow();
+  await expect(ask()).rejects.toThrow('Server Error');
   // Put right since.
   github.answer.set(PATH, () => fileOf(written('0.1.20')));
   expect(await ask()).toEqual({ kind: 'installed', version: '0.1.20' });

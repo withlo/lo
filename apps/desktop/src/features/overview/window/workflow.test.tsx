@@ -96,9 +96,11 @@ it('says what’s wrong with the workflow, with the command to copy, until it’
   expect(host.textContent).toBe('');
 });
 
-it('asks nothing for who can’t push, or with every term joined', async () => {
+it.each([
+  ['for who can’t push', 2, false],
+  ['with every term joined', 0, true],
+])('asks nothing %s', async (_, late, push) => {
   workflow = { kind: 'none' };
-  expect((await noted(2, false)).host.textContent).toBe('');
-  expect((await noted(0, true)).host.textContent).toBe('');
+  expect((await noted(late, push)).host.textContent).toBe('');
   expect(bridge.calls).toEqual([]);
 });
