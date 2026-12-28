@@ -24,6 +24,23 @@ export const TITLE_LIMIT = 1024;
 export const heading = z.strictObject({ title: z.string().max(TITLE_LIMIT), state: pullState });
 export type Heading = z.output<typeof heading>;
 
+/**
+ * What a list's row says of its pull request that the pull request's tab shows until GitHub does: its
+ * title and state, where the row has both, since one that came after the other would move it.
+ */
+export function headingIn({
+  title,
+  state,
+}: {
+  readonly title: string | null;
+  readonly state: PullState | null;
+}): Heading | undefined {
+  if (title === null || title === '' || title.length > TITLE_LIMIT || state === null) {
+    return undefined;
+  }
+  return { title, state };
+}
+
 /** A tab's id, which main gives it as it opens. */
 export const tabId = z.string().min(1).max(64);
 
@@ -796,11 +813,12 @@ export const contract = defineContract('tab', {
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view
      * of that pull request, made the first time, which lives until the tab closes. The pull request
-     * the tab opened on is its own layer. A run of layers on screen is left for it. Replies with
-     * the view's id: nothing when there's no such tab.
+     * the tab opened on is its own layer. A run of layers on screen is left for it. A layer nothing
+     * has been said of yet shows `heading`, what its stack's row said, until GitHub says how it is.
+     * Replies with the view's id: nothing when there's no such tab.
      */
     layer: {
-      input: z.strictObject({ id: tabId, number: pullNumber }),
+      input: z.strictObject({ id: tabId, number: pullNumber, heading: heading.optional() }),
       reply: reply<string | undefined>(),
     },
     /**

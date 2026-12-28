@@ -12,13 +12,13 @@ import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
 import { layersIn, onLayers } from '../../stacks/window/shared.ts';
-import { contract as tabs, type Heading } from '../../tab/contract.ts';
+import { contract as tabs, headingIn, type Heading } from '../../tab/contract.ts';
 import { activeTab, type Tab } from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts';
 import { openedLinks, refreshRecent } from './actions.ts';
 import { grown, groupsOf, knownPull, type Groups, type Listing, type Row } from './listing.ts';
 import { main } from './main.ts';
-import { headingOf, issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
+import { issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
 import { recentStore } from './rows.ts';
 import { readTyped, type RepoName, type Typed } from './typed.ts';
 import {
@@ -494,7 +494,7 @@ export function openListed(row: Row): void {
       return;
     case 'as': {
       const { pull, login, remember } = row;
-      void openText(rowLink(pull), { login, remember }, headingOf(pull));
+      void openText(rowLink(pull), { login, remember }, headingIn(pull));
       return;
     }
     case 'way':
@@ -504,7 +504,7 @@ export function openListed(row: Row): void {
       const { pull, blocked } = row;
       if (blocked === undefined) {
         const chose = pull.login ? { login: pull.login } : undefined;
-        void openText(rowLink(pull), chose, headingOf(pull));
+        void openText(rowLink(pull), chose, headingIn(pull));
         return;
       }
       if (blocked.why.kind === 'issue') {

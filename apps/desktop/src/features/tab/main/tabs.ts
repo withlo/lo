@@ -127,9 +127,10 @@ export interface TabList {
   /**
    * Shows pull request's tab `id`, or the tab of view `id`, at layer `number`, and returns the id
    * of its view of it, which is made the first time and lives until the tab closes. Nothing for a
-   * tab that isn't a pull request's.
+   * tab that isn't a pull request's. A layer nothing has been said of yet shows `heading`, what its
+   * stack's row said, until GitHub says how it is.
    */
-  layer(id: string, number: number): string | undefined;
+  layer(id: string, number: number, heading?: Heading): string | undefined;
   /**
    * Shows a run of `run.layers` as one diff in pull request's tab `id`, or the tab of view `id`, in
    * place of the layer on screen, chosen from the layer view `id` shows: its view of that layer is
@@ -344,16 +345,22 @@ export function createTabs(options: TabListOptions): TabList {
 
   /**
    * Shows `tab`, the kept pull request's tab at `index`, at `layer`, making its view of it if it
-   * has none, and leaving the run of layers it shows, if any, and returns that view's id. `left` are
+   * has none, and leaving the run of layers it shows, if any, and returns that view's id. A layer
+   * that comes on screen with nothing said of it yet shows `heading`, if a list said it. `left` are
    * the tabs closed then.
    */
-  const showAt = ({ index, tab }: Placed, layer: number, left = closed): string => {
+  const showAt = (
+    { index, tab }: Placed,
+    layer: number,
+    { left = closed, heading }: { left?: readonly Closed[]; heading?: Heading | undefined } = {},
+  ): string => {
     const id = viewId(tab, layer);
     const same = layerOf(tab) === layer;
     if (same && tab.run === undefined) {
       show(tab.id, left);
       return id;
     }
+    if (heading && !same && !described.has(id)) described.set(id, heading);
     // Leaving a run for the layer it was chosen from, the strip shows what it showed.
     const kept =
       same && tab.title !== undefined && tab.state !== undefined
@@ -481,13 +488,7 @@ export function createTabs(options: TabListOptions): TabList {
         case 'pull': {
           const { owner, repo, number } = opening;
           const holder = holderOf(number, [new RepoRef(owner, repo)]);
-          if (holder) {
-            // A layer the tab has a view of already shows what it did.
-            if (heading && !layersOf(holder.tab).includes(number)) {
-              described.set(viewId(holder.tab, number), heading);
-            }
-            return showAt(holder, number);
-          }
+          if (holder) return showAt(holder, number, { heading });
           const tab: Kept = {
             id: newId(),
             kind: 'pull',
@@ -555,7 +556,7 @@ export function createTabs(options: TabListOptions): TabList {
       const left = closed.slice(at + 1);
       if (holder && tab.kind === 'pull') {
         places.move(tab.id, holder.tab.id);
-        showAt(holder, layerOf(tab), left);
+        showAt(holder, layerOf(tab), { left });
         return;
       }
       const back = comeBack(tab, newId());
@@ -575,9 +576,9 @@ export function createTabs(options: TabListOptions): TabList {
       if (chosen && chosen.kind !== 'recent') show(chosen.id);
     },
 
-    layer(id, number) {
+    layer(id, number, heading) {
       const found = viewOf(id);
-      return found && showAt(found, number);
+      return found && showAt(found, number, { heading });
     },
 
     openRun(id, { layers, start }) {
