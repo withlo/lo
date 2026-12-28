@@ -595,11 +595,11 @@ class Writer {
     if (!(larger ** 2 <= area * 1.01)) throw new Refused('has a line that a transform bends');
     const { width: across, height: down } = this.#drawing.view ?? this.#view;
     const width = line.width * larger;
-    if (!(width <= Math.min(across, down) / 10))
+    if (!(width <= Math.min(across, down) * 10))
       throw new Refused('has a line wider than Lo draws');
     const covers = length * larger * width + (pieces + 1) * width ** 2 * line.miter;
-    this.#drawing.draw(COSTS.picture * this.#drawing.square(Math.sqrt(covers)));
-    this.#drawing.draw(COSTS.lined * numbers * far);
+    if (this.#drawing.square(Math.sqrt(covers)) > 0)
+      this.#drawing.draw(COSTS.lined * numbers * far);
   }
 
   /** Where a picture in it is, and the picture. */
