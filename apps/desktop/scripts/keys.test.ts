@@ -32,6 +32,13 @@ const diff = defineCommands('diff', {
     bar: { menu: 'App', section: 'app', order: 2 },
     menu: { on: 'none', order: 2 },
   },
+  copyLink: {
+    label: 'Copy link',
+    group: 'Tabs',
+    keys: [],
+    targets: ['link'],
+    menu: { on: 'link', order: 1 },
+  },
   about: {
     label: 'About',
     group: 'Tabs',
@@ -118,6 +125,12 @@ describe('docs/keys.md', () => {
     );
     expect(section('## Tabs')).toContain(
       '| Undo | None: its control or the command palette | Anywhere | `diff.undo` |',
+    );
+  });
+
+  it('says the command palette has none that only acts on a link', () => {
+    expect(section('## Tabs')).toContain(
+      '| Copy link | None: its right-click menu | Anywhere | `diff.copyLink` |',
     );
   });
 
