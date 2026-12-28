@@ -141,8 +141,9 @@ function linkTo(to: number, rel: 'next' | 'last'): string {
 }
 
 /**
- * GitHub listing `count` pages of one file each, named by its page, and the pages it was asked for,
- * in order. With `left`, that's how many requests it says are left after the first page.
+ * GitHub listing `count` pages of one file each, named by its page, none after them, and the pages it
+ * was asked for, in order. With `left`, that's how many requests it says are left after the first
+ * page.
  */
 function listing(count: number, left?: number) {
   const asked: number[] = [];
@@ -160,9 +161,8 @@ function listing(count: number, left?: number) {
       headers.set('x-ratelimit-reset', String(Math.floor(Date.now() / 1000) + 3_600));
       headers.set('x-ratelimit-resource', 'core');
     }
-    const files = [
-      { filename: `${at}.ts`, status: 'added', additions: 1, deletions: 0, changes: 1 },
-    ];
+    const file = { filename: `${at}.ts`, status: 'added', additions: 1, deletions: 0, changes: 1 };
+    const files = at > count ? [] : [file];
     const { promise, resolve } = Promise.withResolvers<Response>();
     answers.set(at, () => resolve(Response.json(files, { headers })));
     return promise;
@@ -193,6 +193,30 @@ test('the pages after the first are asked for at once', async () => {
   for (const at of [4, 2, 3]) github.answer(at);
   const files = await reading;
   expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts', '4.ts']);
+});
+
+test.for<[string, number, number[][]]>([
+  ['how many files there are', 320, [[1, 2, 3, 4]]],
+  [
+    'fewer than there are',
+    150,
+    [
+      [1, 2],
+      [3, 4],
+    ],
+  ],
+  ['more than there are', 501, [[1, 2, 3, 4, 5, 6]]],
+])('the pages are asked for at once, by %s', async ([, count, rounds]) => {
+  const github = listing(4);
+  const client = new GithubClient({ fetch: github.fetch });
+  const reading = readPullFiles(client, PULL, ALL_PAGES, count);
+  for (const [at, round] of rounds.entries()) {
+    await vi.waitFor(() => expect(github.asked).toEqual(rounds.slice(0, at + 1).flat()));
+    for (const page of round) github.answer(page);
+  }
+  const { files, cutShort } = await reading;
+  expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts', '4.ts']);
+  expect(cutShort).toBeUndefined();
 });
 
 test('reading stops after the pages asked for', async () => {

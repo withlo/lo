@@ -1,7 +1,14 @@
 import { cassette } from '@lo/testing';
 import { expect, test } from 'vitest';
 
+import { unchecked } from '../json.ts';
+import type { MergeFacts } from '../merge.ts';
+import type { PullRequestCheck } from '../queries.ts';
+import type { PullRequestSidebar } from '../sidebar.ts';
+import type { ReviewThreadList } from '../threads.ts';
+import type { PullRequestTimeline } from '../timeline.ts';
 import {
+  changedBefore,
   MERGE_FACTS,
   PENDING_REVIEW,
   PULL_REQUEST_SIDEBAR,
@@ -10,6 +17,7 @@ import {
   STACK_LAYERS,
   stamp,
   TIMELINE,
+  type AnyReadKind,
 } from './reads.ts';
 
 /** The check as JSON, edited freely. */
@@ -192,6 +200,119 @@ test('what decides a merge is read again when github may decide otherwise', () =
   ]) {
     expect.soft(moved(kind.watched)).toBe(false);
   }
+});
+
+/** {@link check}, with its head's checks passed, a review asked for and the pull request queued. */
+function checked(): Json {
+  const pull = check();
+  pull.statusCheckRollup = { state: 'SUCCESS' };
+  pull.checkCounts = counts(0, 3);
+  pull.reviewDecision = 'REVIEW_REQUIRED';
+  pull.mergeQueueEntry = { state: 'QUEUED', position: 2 };
+  return pull;
+}
+
+/** Whether the first read of each kind that goes beside the check, all as {@link checked}, is as `now` has it. */
+function agreeing(now: Json): Map<AnyReadKind, boolean | undefined> {
+  const pull = checked();
+  const against = unchecked<PullRequestCheck>(now);
+  const threads = unchecked<ReviewThreadList>({ ...pull.reviewThreads, missing: 0 });
+  const timeline = unchecked<PullRequestTimeline>({
+    description: { lastEditedAt: undefined },
+    items: [{ item: { kind: 'commit', commit: { oid: pull.headRefOid, checks: 'SUCCESS' } } }],
+    shownUpdatedAt: pull.timelineEvents.updatedAt,
+  });
+  const facts = unchecked<MergeFacts>({
+    pullRequest: {
+      state: 'OPEN',
+      draft: false,
+      head: pull.headRefOid,
+      base: pull.baseRefName,
+      reviewDecision: 'REVIEW_REQUIRED',
+      mergeState: pull.mergeStateStatus,
+      queuePosition: 2,
+      unresolvedThreads: 1,
+      pendingReview: { comments: { totalCount: 1 } },
+      checkCounts: counts(0, 3),
+    },
+  });
+  return new Map<AnyReadKind, boolean | undefined>([
+    [REVIEW_THREADS, REVIEW_THREADS.agrees?.(threads, against)],
+    [TIMELINE, TIMELINE.agrees?.(timeline, against)],
+    [
+      PULL_REQUEST_SIDEBAR,
+      PULL_REQUEST_SIDEBAR.agrees?.(unchecked<PullRequestSidebar>({ isDraft: false }), against),
+    ],
+    [MERGE_FACTS, MERGE_FACTS.agrees?.(facts, against)],
+  ]);
+}
+
+/** A value of the shape of `value` that says otherwise throughout. */
+function other(value: unknown): unknown {
+  if (Array.isArray(value)) return [];
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, other(each)]));
+  }
+  if (typeof value === 'number') return value + 1;
+  return typeof value === 'boolean' ? !value : 'OTHER';
+}
+
+/** {@link checked}, with the field `pointer` names saying otherwise, and nothing else. */
+function otherwise(pointer: string): Json {
+  const pull = checked();
+  const names = pointer.slice(1).split('/');
+  const last = names.pop() ?? '';
+  const within = names.reduce<Json>((found, name) => found[name], pull);
+  within[last] = other(within[last]);
+  return pull;
+}
+
+/**
+ * The fields each kind watches that its first read can't be compared with. GitHub dates a change to
+ * each, but for the merge facts' first two: the base's commit, which those don't have, and the
+ * checks' combined state, which follows from their counts. A kind that watches one more has to
+ * compare it, or say here what tells of it.
+ */
+const NOT_COMPARED = new Map([
+  [REVIEW_THREADS.name, ['/headRefOid', '/viewerPendingReview']],
+  [TIMELINE.name, ['/updatedAt']],
+  [PULL_REQUEST_SIDEBAR.name, ['/updatedAt', '/timelineEvents', '/submittedReviews/totalCount']],
+  [
+    MERGE_FACTS.name,
+    [
+      '/baseRefOid',
+      '/statusCheckRollup',
+      '/submittedReviews/totalCount',
+      '/timelineEvents/filteredCount',
+    ],
+  ],
+]);
+
+test('a first read is compared with the check on each field it watches, but for those that are dated', () => {
+  expect([...agreeing(checked()).values()]).toEqual([true, true, true, true]);
+  for (const kind of agreeing(checked()).keys()) {
+    const same = kind.watched.filter((pointer) => agreeing(otherwise(pointer)).get(kind));
+    expect.soft(same, kind.name).toEqual(NOT_COMPARED.get(kind.name));
+  }
+});
+
+test('a first read has a change github dates to well before it was sent', () => {
+  const dated = (edit: (pull: Json) => void) => {
+    const pull = checked();
+    edit(pull);
+    return changedBefore(unchecked<PullRequestCheck>(pull), Date.parse('2026-11-07T12:00:00.500Z'));
+  };
+  const at = (time: string) => dated((pull) => (pull.updatedAt = `2026-11-07T${time}Z`));
+  expect([at('11:50:00'), at('11:59:59'), at('12:00:00'), at('12:00:03')]).toEqual([
+    true,
+    // Not every one of GitHub's servers may have had it yet.
+    false,
+    // Its dates are cut to the second, so this may be of after it.
+    false,
+    false,
+  ]);
+  // An item of the timeline has its date before the pull request does.
+  expect(dated((pull) => (pull.timelineEvents.updatedAt = '2026-11-07T12:00:01Z'))).toBe(false);
 });
 
 test('a stamp holds the watched fields values', () => {

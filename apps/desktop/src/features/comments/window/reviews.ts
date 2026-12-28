@@ -57,6 +57,8 @@ export interface ReviewThreads {
   readonly replies: ReadonlyMap<string, readonly Reply[]>;
   /** Whether the lines are in the files' order: they go by path until the files are known. */
   readonly ordered: boolean;
+  /** They put right the first ones GitHub gave, so no reply they add to those is new. */
+  readonly amends?: boolean | undefined;
 }
 
 /** What a thread's lines are made from. */
@@ -180,6 +182,7 @@ export function useReviewThreads(view: string): ReviewThreads {
       }),
       replies: repliesIn(threads.threads),
       ordered,
+      amends: threads.amends,
     };
     // `read`, `changes` and `kept` say when what they stand for is to be read again.
   }, [view, threads, order, ordered, revisions, read, changes, kept]);

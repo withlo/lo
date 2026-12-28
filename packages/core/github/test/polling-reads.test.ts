@@ -31,7 +31,7 @@ import { GithubError } from '../src/errors.ts';
 import { MAX_PAGES } from '../src/files.ts';
 import type { ReadPriority } from '../src/poll/queue.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
-import { readPullSummary } from '../src/pulls.ts';
+import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import {
   PULL_REQUEST_SIDEBAR,
   STACK_LAYERS,
@@ -782,6 +782,165 @@ test('the reads and the details of a pr opened go together once its check is in'
 });
 
 /**
+ * A made-up read whose first run goes beside the first check: how many comments PR #1 has, which the
+ * check says too. A write that comments changes it, as it does a timeline.
+ */
+const BESIDE: ReadKind<number> = {
+  name: 'Timeline',
+  watched: ['/comments', '/headRefOid'],
+  agrees: (value, check) => value === check.comments.totalCount,
+};
+
+/** PR #1 as GitHub has it: how many comments, and when it last changed, in seconds from the start. */
+interface Commented {
+  comments: number;
+  changed: number;
+}
+
+/**
+ * Opens PR #1, as GitHub has it in `there` whenever it's asked, with a {@link BESIDE} read of it that
+ * takes a second, half as long as its check, and is from when it had `before` comments, if given.
+ * GitHub's clock is `ahead` seconds ahead of this computer's. Notes when each run went, and whether
+ * each `read` event amends the first.
+ */
+async function besideCheck(
+  name: string,
+  there: Commented,
+  { ahead = 0, before }: { ahead?: number; before?: number } = {},
+) {
+  const r = recorded();
+  const t = await Polling.start(name, [...r, comment(r)], {
+    ahead,
+    delay(what) {
+      if (what === 'PullRequestCheck') return 2000;
+      return what.startsWith('POST') ? 500 : 1000;
+    },
+    there: (what) =>
+      what === 'PullRequestCheck'
+        ? checkWith(r, (pull) => {
+            pull['comments'] = { totalCount: there.comments };
+            pull['updatedAt'] = new Date(wall(there.changed + ahead)).toISOString();
+          })
+        : undefined,
+  });
+  const runs: number[] = [];
+  const amends: boolean[] = [];
+  t.poller.onEvent((event) => {
+    if (event.kind === 'read') amends.push(event.amends === true);
+  });
+  const keep = () => {
+    void t.poller.setOpen(pr(1));
+    void t.poller.readCached(pr(1), BESIDE, async (github) => {
+      runs.push(t.now());
+      const value = runs.length === 1 && before !== undefined ? before : there.comments;
+      await github.get(pr(1).restPath(), readPullSummary);
+      return value;
+    });
+  };
+  keep();
+  await t.run();
+  return { t, runs, amends, keep, value: () => t.poller.cachedRead(pr(1), BESIDE)?.value };
+}
+
+test('a first read goes beside the first check, and once where that says it’s current', async () => {
+  const { t, runs, amends, keep, value } = await besideCheck('beside_check', {
+    comments: 3,
+    changed: -60,
+  });
+  // It shows as it comes, before the check does.
+  await t.runUntil(1);
+  expect([value(), t.poller.check(pr(1))]).toEqual([3, undefined]);
+  await t.runUntil(100);
+  expect([runs, amends]).toEqual([[0], [false]]);
+  // The cache has what it was read at, so Lo started again doesn't read it again.
+  await t.restart();
+  keep();
+  await t.runUntil(140);
+  expect([runs, value()]).toEqual([[0], 3]);
+});
+
+test.for<[string, Commented]>([
+  ['dates a change to after it was sent', { comments: 3, changed: 1 }],
+  // GitHub's dates are cut to the second.
+  ['dates a change to the second it was sent in', { comments: 3, changed: 0 }],
+  ['has a change without a date', { comments: 4, changed: -60 }],
+])('a first read is read again where the check %s', async ([, there]) => {
+  const { t, runs, value } = await besideCheck('beside_check_old', there, { before: 3 });
+  // It shows meanwhile, and what's read since takes its place.
+  await t.runUntil(1);
+  expect([runs, value()]).toEqual([[0], 3]);
+  await t.runUntil(100);
+  expect([runs, value()]).toEqual([[0, 2], there.comments]);
+});
+
+test('what puts a first read right isn’t news, and what comes later is', async () => {
+  const there = { comments: 4, changed: 0 };
+  const { t, amends, value } = await besideCheck('beside_check_news', there, { before: 3 });
+  await t.runUntil(3);
+  expect([amends, value()]).toEqual([[false, true], 4]);
+  there.comments = 5;
+  there.changed = 10;
+  await t.runUntil(60);
+  expect([amends, value()]).toEqual([[false, true, false], 5]);
+});
+
+test.for<[string, number, Commented, number[]]>([
+  // Which is in half an hour by this computer's.
+  ['it’s current as of an hour ago', 5400, { comments: 3, changed: -3600 }, [0]],
+  // Which was an hour ago by this computer's.
+  ['it changed as the read went', -3600, { comments: 3, changed: 0 }, [0, 2]],
+])('a first read goes by github’s clock where %s by that', async ([, ahead, there, runs]) => {
+  const beside = await besideCheck('beside_check_clock', there, { ahead });
+  await beside.t.runUntil(100);
+  expect(beside.runs).toEqual(runs);
+});
+
+test('a first read is read again once github dates a change to it late', async () => {
+  const there = { comments: 3, changed: -60 };
+  const { t, runs } = await besideCheck('beside_check_late', there);
+  await t.runUntil(10);
+  expect(runs).toEqual([0]);
+  // The first check had the change, as a push has threads move, before it had its date.
+  there.changed = 1;
+  await t.runUntil(30);
+  expect(runs).toHaveLength(2);
+  // A date alone says nothing of it after that.
+  there.changed = 40;
+  await t.runUntil(100);
+  expect(runs).toHaveLength(2);
+});
+
+test('a write between a first read and the first check has it read again', async () => {
+  const { t, runs, value } = await besideCheck('beside_check_write', { comments: 3, changed: -60 });
+  await t.runUntil(1);
+  expect(value()).toBe(3);
+  // In before the check, which doesn't say what it changed.
+  void postComment(t.poller);
+  await t.runUntil(10);
+  expect(runs).toHaveLength(2);
+  await t.runUntil(100);
+  expect(runs).toHaveLength(2);
+});
+
+test('nothing goes beside the check of a pr github won’t answer for once that failed', async () => {
+  const gone = withBody(at(recorded(), 1), (body) => {
+    object(body, 'data')['repository'] = { pullRequest: null };
+  });
+  const t = await Polling.start('beside_check_gone', recorded(), {
+    delay: 1000,
+    there: (what) => (what === 'PullRequestCheck' ? gone : undefined),
+  });
+  let runs = 0;
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), BESIDE, () => {
+    runs += 1;
+    return Promise.reject(new GithubError({ kind: 'notFound', message: 'It isn’t there.' }));
+  });
+  await t.runUntil(300);
+  expect(runs).toBe(1);
+});
+
+/**
  * A pull request's files, which the diff and the tree each list from GitHub as a tab opens, are
  * read once for both, and kept a little while for whoever asks next, by head.
  */
@@ -803,6 +962,38 @@ test('a pull requests files are read once for everyone who asks', async () => {
   await t.run();
   expect(await later).toBe(diff);
   expect(t.requests().filter(([, what]) => what.includes('/files'))).toHaveLength(1);
+});
+
+test('every page of a prs files is asked for at once where its summary says how many it changes', async () => {
+  const r = recorded();
+  const pull = withBody(at(r, 0), (body) => {
+    object(body)['changed_files'] = 150;
+  });
+  const page: Interaction = { ...pull, response: { status: 200, headers: {}, body: [] } };
+  const t = await Polling.start('pull_files_counted', [pull, ...r.slice(1)], {
+    delay: 1000,
+    there: (what) => (what.includes('/files') ? page : undefined),
+  });
+  const files = () => t.requests().filter(([, what]) => what.includes('/files'));
+  const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
+  const asker = { wanted: () => true, priority: () => 'foreground' } as const;
+  const summary = readPullSummary(pull.response.body);
+  const reading = Promise.withResolvers<PullSummary | undefined>();
+  void t.poller.setOpen(pr(1), reading.promise);
+  await t.run();
+  // As a tab does, once its own read of it says the head, before the poller has taken that in.
+  void t.poller.pullFiles(pr(1), summary.head.sha, limits, asker);
+  reading.resolve(summary);
+  await t.run();
+  expect(files()).toEqual([
+    [0, 'GET /pulls/1/files?per_page=100'],
+    [0, 'GET /pulls/1/files?per_page=100&page=2'],
+  ]);
+  await t.runUntil(2);
+  // It says nothing of another head's.
+  void t.poller.pullFiles(pr(1), 'another head', limits, asker);
+  await t.run();
+  expect(files()).toEqual([[2, 'GET /pulls/1/files?per_page=100']]);
 });
 
 /** A made-up read named as a timeline is: a newest page, then `older` more, a request each. */

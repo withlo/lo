@@ -52,6 +52,7 @@ export function factsOf(pull: PullFields = {}, rest: Partial<MergeFacts> = {}): 
       checks: [],
       checksPending: false,
       queuedApps: [],
+      checkCounts: undefined,
       ...pull,
     },
     stack: undefined,

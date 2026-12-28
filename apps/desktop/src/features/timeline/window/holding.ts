@@ -102,8 +102,8 @@ export function shows(timeline: Timeline, claim: Claim): boolean {
 /**
  * Whether `next`, what main sent of a view's timeline, goes on screen at once, whatever it moves
  * there: when the timeline isn't on screen, when there are no rows shown yet, or none to show, when
- * what's shown is the newest page while the rest is read, and while one of `claims`, the reader's
- * own writes, is still to come at `now`.
+ * what's shown is the newest page while the rest is read, or the first answer, which `next` amends,
+ * and while one of `claims`, the reader's own writes, is still to come at `now`.
  */
 export function atOnce(
   next: TimelineView,
@@ -113,7 +113,7 @@ export function atOnce(
   now: number,
 ): boolean {
   if (!onScreen) return true;
-  if (!shown?.timeline || !next.timeline || shown.status === 'loading') return true;
+  if (!shown?.timeline || !next.timeline || shown.status === 'loading' || next.amends) return true;
   return claims.some((claim) => claim.until > now);
 }
 

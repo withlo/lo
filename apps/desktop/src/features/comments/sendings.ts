@@ -33,6 +33,6 @@ export function viewOf(sent: ThreadsSent, held: AsOf | undefined): ThreadsView |
     if (row === undefined) return undefined;
     threads.push(row);
   }
-  const { id, status, missing, compared, problem, stall } = sent;
-  return { id, status, threads, missing, compared, problem, stall };
+  const { id, status, missing, compared, problem, stall, amends } = sent;
+  return { id, status, threads, missing, compared, problem, stall, amends };
 }
