@@ -1,0 +1,663 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "Timeline",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 23,
+      "last": 100,
+      "before": null
+    },
+    "query_sha256": "47e40bcb3b8456549af3dbad87d4732dad4ffddd79ccf959341968d142bcaac6"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4932",
+      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "68"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4932,
+          "used": 68,
+          "resetAt": "2026-12-28T00:10:22Z"
+        },
+        "repository": {
+          "pullRequest": {
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "Fixture E11 (review writes): Lo's recordings of comments, replies and reviews are written here as rozed-bot, which can only comment on its own pull request. `e11/review.txt` changes lines 10, 11, 30 and 50, so the diff has three hunks with lines outside them, and `e11/notes.md` changes one line, for file-level comments. The recordings delete the comments they can afterwards; submitted reviews stay. It targets `e11/base`, which adds the files it changes to `main`. Made by `script/e2e/fixtures.sh` in scornz/lo.",
+            "createdAt": "2026-11-07T05:58:18Z",
+            "lastEditedAt": null,
+            "timelineEvents": {
+              "updatedAt": "2026-12-27T23:15:56Z"
+            },
+            "timelineItems": {
+              "filteredCount": 26,
+              "pageInfo": {
+                "hasPreviousPage": false,
+                "startCursor": "Y3Vyc29yOnYyOpPPAAABobSWEMAH2gAzNTE5ODk0MTkzMzo1YTQ4ZDIyNTU4MTdmMGYxOWRmZGZjMzE2ODkyNWYwY2RiODVjNjMw"
+              },
+              "edges": [
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABobSWEMAH2gAzNTE5ODk0MTkzMzo1YTQ4ZDIyNTU4MTdmMGYxOWRmZGZjMzE2ODkyNWYwY2RiODVjNjMw",
+                  "node": {
+                    "__typename": "PullRequestCommit",
+                    "gitCommit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630",
+                      "messageHeadline": "test(e11): change lines in three places",
+                      "committedDate": "2026-11-07T05:58:16Z",
+                      "author": {
+                        "name": "rozed-bot",
+                        "user": {
+                          "login": "rozed-bot"
+                        }
+                      },
+                      "statusCheckRollup": null
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABobSZmwAFqjU4MTA0NTI2MzM=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWlR4mQ",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-07T06:01:55Z",
+                    "submittedAt": "2026-11-07T06:02:08Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5810452633",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABobSZukAFqjU4MTA0NTQ3Nzc=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWlSA-Q",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-07T06:02:16Z",
+                    "submittedAt": "2026-11-07T06:02:16Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5810454777",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABobTTshgFqjU4MTA3MDExMDQ=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWlhDMA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-07T07:05:21Z",
+                    "submittedAt": "2026-11-07T07:05:35Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5810701104",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABobTT1UAFqjU4MTA3MDMwNjc=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWlhK2w",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-07T07:05:44Z",
+                    "submittedAt": "2026-11-07T07:05:44Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5810703067",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABob3EotgFqjU4MjA1MDQ2Mjk=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWu3aNQ",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-09T00:45:36Z",
+                    "submittedAt": "2026-11-09T00:45:43Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5820504629",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABob3E4VgFqjU4MjA1MDU2NDI=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWu3eKg",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "A summary written before submitting (body left out of the submit).",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-09T00:45:52Z",
+                    "submittedAt": "2026-11-09T00:45:59Z",
+                    "lastEditedAt": "2026-11-11T05:24:57Z",
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5820505642",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABob3FnNgFqjU4MjA1MDg5NDI=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWu3rDg",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "A summary written before submitting (Lo's mutation, body sent as null).",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-09T00:46:39Z",
+                    "submittedAt": "2026-11-09T00:46:47Z",
+                    "lastEditedAt": "2026-11-11T05:24:58Z",
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5820508942",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABob6KzVAFqjU4MjE2MjYyODQ=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWv73rA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-09T04:21:55Z",
+                    "submittedAt": "2026-11-09T04:22:10Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5821626284",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABob6K7JAFqjU4MjE2MjgxNDk=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABWv7-9Q",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-09T04:22:18Z",
+                    "submittedAt": "2026-11-09T04:22:18Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5821628149",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABocilRggFqjU4NTMzNzk1MTI=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABXON7uA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-11T03:27:04Z",
+                    "submittedAt": "2026-11-11T03:27:17Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-5853379512",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABodZI5YACqzIxOTU4MTQ4MTA0",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-13T19:01:04Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 136,
+                      "title": "feat(desktop): show a pull request's timeline",
+                      "url": "https://github.com/withlo/lo/pull/136",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABohkND0ACqzI1MjU4ODExMzM1",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-26T18:10:16Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 310,
+                      "title": "feat(desktop): show code beside the overview or the timeline, one arrangement for the window",
+                      "url": "https://github.com/withlo/lo/pull/310",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABoht4-ngFqjYwODM4NTg3MjQ=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABaqBRJA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-27T05:27:09Z",
+                    "submittedAt": "2026-11-27T05:27:23Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6083858724",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABoht5HaAFqjYwODM4NjEwMzI=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABaqBaKA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-27T05:27:32Z",
+                    "submittedAt": "2026-11-27T05:27:32Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6083861032",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABohuGUIgCqzI1MzY4NDA4NDQ1",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-27T05:41:57Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 325,
+                      "title": "fix(desktop): show a review's comments in the diff by the review each comment names",
+                      "url": "https://github.com/withlo/lo/pull/325",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABoiBVCvACqzI1NTkzNjc3NDA3",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-28T04:06:14Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 328,
+                      "title": "feat(ui): start GitHub's alerts with their icons, as GitHub draws them",
+                      "url": "https://github.com/withlo/lo/pull/328",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABoiBdzSACqzI1NTk0ODQ3MjEx",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-28T04:15:48Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 329,
+                      "title": "fix(desktop): show a merge once in the timeline, without the close GitHub records with it",
+                      "url": "https://github.com/withlo/lo/pull/329",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornE53gFqjY1MjQzMjA2NTg=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOE7kg",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:10:05Z",
+                    "submittedAt": "2026-12-27T23:10:19Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524320658",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornFAtAFqjY1MjQzMjIyMjM=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOFBrw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:10:26Z",
+                    "submittedAt": "2026-12-27T23:10:26Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524322223",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornHb-gFqjY1MjQzMzMwMjU=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOFr4Q",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:12:52Z",
+                    "submittedAt": "2026-12-27T23:13:05Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524333025",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornHjygFqjY1MjQzMzQ1MTM=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOFxsQ",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:13:13Z",
+                    "submittedAt": "2026-12-27T23:13:13Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524334513",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornJ8IgFqjY1MjQzNDUyMjI=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:15:36Z",
+                    "submittedAt": "2026-12-27T23:15:49Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 5
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornKBBAFqjY1MjQzNDY1NzE=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOGgyw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:15:55Z",
+                    "submittedAt": "2026-12-27T23:15:54Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346571",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornKC-AFqjY1MjQzNDY2NDg=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOGhGA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:15:56Z",
+                    "submittedAt": "2026-12-27T23:15:56Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346648",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABornKC-AFqjY1MjQzNDY3MDA=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhOGhTA",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-27T23:15:56Z",
+                    "submittedAt": "2026-12-27T23:15:56Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346700",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

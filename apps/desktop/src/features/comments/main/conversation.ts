@@ -38,7 +38,8 @@ export function postOnPull(
 
 /**
  * Whether `timeline` holds a comment of `login`'s on the pull request itself whose text is `sent`,
- * made no earlier than `sentAt`, by GitHub's clock, give or take `slack` milliseconds.
+ * made no earlier than `sentAt`, by GitHub's clock, give or take `slack` milliseconds, and isn't one
+ * of `taken`, which other sends made.
  */
 export function holdsPullComment(
   timeline: Pick<PullRequestTimeline, 'items'>,
@@ -46,11 +47,13 @@ export function holdsPullComment(
   sent: string,
   sentAt: number,
   slack: number,
+  taken?: ReadonlySet<string>,
 ): boolean {
   const lower = login.toLowerCase();
   return timeline.items.some(
     ({ item }) =>
       item.kind === 'comment' &&
+      !taken?.has(item.comment.id) &&
       item.comment.author?.login.toLowerCase() === lower &&
       Date.parse(item.comment.createdAt) >= sentAt - slack &&
       sameCommentText(item.comment.body, sent),

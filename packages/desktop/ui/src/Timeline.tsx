@@ -4,6 +4,7 @@ import {
   use,
   useId,
   useMemo,
+  useRef,
   type HTMLAttributes,
   type ReactNode,
   type Ref,
@@ -13,7 +14,9 @@ import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
 import { Chevron, type ChevronProps } from './Chevron.tsx';
 import { Collapse } from './Collapse.tsx';
+import { CommandButton } from './CommandButton.tsx';
 import type { CopySaid } from './CopyButton.tsx';
+import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Label } from './Label.tsx';
@@ -221,6 +224,8 @@ export interface TimelineProps extends Omit<
   listRef?: Ref<HTMLOListElement> | undefined;
   /** What stands above the rows, outside the list: a {@link TimelineSkeleton} while they're read. */
   lead?: ReactNode;
+  /** What's between the rows and what follows them: a {@link TimelineNews}, which takes no room. */
+  news?: ReactNode;
   /** What follows the rows, outside the list: the box at the timeline's end, a {@link TimelineEnd}. */
   end?: ReactNode;
 }
@@ -238,6 +243,7 @@ export function Timeline({
   links,
   listRef,
   lead,
+  news,
   end,
   className = '',
   ...rest
@@ -259,6 +265,7 @@ export function Timeline({
           >
             <RowsContext value={rows}>{children}</RowsContext>
           </ol>
+          {news}
           {end}
         </TipsProvider>
       </div>
@@ -266,8 +273,54 @@ export function Timeline({
   );
 }
 
+export interface TimelineNewsProps {
+  /** The command that shows what's new and goes to it, by its id. */
+  command: string;
+  /** What's new, as the button says it: "1 new comment". Nothing while there's nothing. */
+  says: string | undefined;
+  /**
+   * The rows' end is out of sight above the pane, under a box taller than it: the button would be
+   * over the box, so {@link TimelineEnd}'s says it instead.
+   */
+  above?: boolean | undefined;
+  /** `false` while its key doesn't work, as while the reader types in the box: no chip shows it. */
+  chip?: boolean | undefined;
+}
+
+/**
+ * What came to a timeline that the reader hasn't seen, on a small button between its rows and what
+ * follows them, over the last row's foot, or at the pane's foot while the rows' end is under it. It
+ * takes no room, so it moves nothing as it comes and goes, and never covers the box at the end. A
+ * screen reader hears its words as it comes, and not each time their count changes. Draw it with
+ * nothing to say too, so that it's heard.
+ */
+export function TimelineNews({ command, says, above = false, chip }: TimelineNewsProps) {
+  const heard = useRef<string | undefined>(undefined);
+  if (says === undefined) heard.current = undefined;
+  else heard.current ??= says;
+  return (
+    <div className="sticky bottom-12 z-1 flex h-0 items-end justify-center">
+      <span role="status" className="sr-only">
+        {heard.current}
+      </span>
+      <Collapse open={says !== undefined && !above}>
+        <div className="rounded-md bg-bg-overlay p-2 shadow-pop">
+          <HintButton command={command} chip={chip}>
+            {says}
+          </HintButton>
+        </div>
+      </Collapse>
+    </div>
+  );
+}
+
 export interface TimelineEndProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
   marker: TimelineMarker;
+  /**
+   * What's new while the rows' end is out of sight above ({@link TimelineNews}'s `above`): an arrow
+   * under the marker, which stays in sight beside what's here, with its words in its tooltip.
+   */
+  news?: { readonly command: string; readonly says: string } | undefined;
   children: ReactNode;
 }
 
@@ -275,10 +328,29 @@ export interface TimelineEndProps extends Omit<HTMLAttributes<HTMLDivElement>, '
  * What follows a timeline's rows, outside its list, laid out as a row is, off the rail: a marker,
  * such as the avatar of whoever writes in the box at the timeline's end, and what's beside it.
  */
-export function TimelineEnd({ marker, children, className = '', ...rest }: TimelineEndProps) {
+export function TimelineEnd({ marker, news, children, className = '', ...rest }: TimelineEndProps) {
   return (
     <div {...rest} className={`mx-auto flex max-w-timeline-w tl-marked px-8 py-8 ${className}`}>
-      <Marker marker={marker} />
+      <div className="flex flex-none flex-col items-center gap-8">
+        <Marker marker={marker} />
+        {news && (
+          // It takes no room: the marker's column is narrower than it in a narrow pane.
+          <div className="sticky top-12 flex size-0 justify-center">
+            <CommandButton
+              command={news.command}
+              icon
+              size="sm"
+              aria-label={news.says}
+              hint={news.says}
+              keyless
+              // A click leaves focus in the box, with what's typed there.
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <Icon name="arrow-up" size={14} />
+            </CommandButton>
+          </div>
+        )}
+      </div>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

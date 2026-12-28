@@ -12,15 +12,19 @@ import {
   deleteComment,
   deletePendingReview,
   describeReviewRefusal,
+  type Done,
   editComment,
   Fields,
   GithubClient,
   GithubError,
+  type Now,
   pendingReview,
   type PendingReviewRead,
   PullRef,
   pullRequestCheck,
   type PullRequestCheck,
+  type PullRequestTimeline,
+  readTimeline,
   resolveThread,
   reviewComment,
   type ReviewCommentRead,
@@ -61,11 +65,11 @@ const SETTLE = 2000;
 
 export const PULL = new PullRef('rozed-dev', 'e2e', NUMBER);
 
+/** When a timeline is read, which decides nothing here. */
+const WHEN = new Date('2026-12-27T00:00:00Z');
+
 /** What a write answered: what it made, or why GitHub refused it. */
 export type Answer = Sent | ReviewWriteRefusal;
-
-/** What an edit or a delete answered: nothing, or why GitHub refused it. */
-export type Done = undefined | ReviewWriteRefusal;
 
 function text(what: string): string {
   return `${MARK} ${what}`;
@@ -117,15 +121,10 @@ function made(answer: Answer): Sent {
   return answer;
 }
 
-/** The node ID `answer` made, which must not be a refusal. */
-function idOf(answer: string | ReviewWriteRefusal): string {
-  if (typeof answer !== 'string') throw new Error(`refused: ${describeReviewRefusal(answer)}`);
-  return answer;
-}
-
-/** Nothing, as an edit or a delete answers when GitHub took it. */
-function accepted(answer: Done): void {
-  if (answer !== undefined) throw new Error(`refused: ${describeReviewRefusal(answer)}`);
+/** The comment `answer` posted on the pull request itself, which must not be a refusal. */
+function idOf(answer: Awaited<ReturnType<typeof addConversationComment>>): string {
+  if ('refusal' in answer) throw new Error(`refused: ${describeReviewRefusal(answer)}`);
+  return answer.comment;
 }
 
 /** Sends what `review` planned and records its acceptance there, as the UI does. */
@@ -298,12 +297,14 @@ export interface Posted {
   joined: Sent;
   submittedEmpty: Sent;
   after: PendingReviewRead;
+  timeline: PullRequestTimeline;
 }
 
 /**
  * Posts a reply, a line thread, a file-level comment and a review with only a summary at once;
  * tries approving, requesting changes and an empty comment, which GitHub refuses its author; then a
- * reply as the first comment of a pending review, submitted without a summary.
+ * reply as the first comment of a pending review, submitted without a summary. The timeline is
+ * read last.
  */
 export async function posted(client: GithubClient, pause: Pause): Promise<Posted> {
   const { id, head } = await pullRequest(client);
@@ -355,6 +356,7 @@ export async function posted(client: GithubClient, pause: Pause): Promise<Posted
   const submittedEmpty = made(await send(client, review, submit));
   await pause(SETTLE);
   const after = await pendingReview(client, PULL, BOT);
+  const timeline = await readTimeline(client, PULL, { now: WHEN });
   return {
     reply,
     line,
@@ -367,6 +369,7 @@ export async function posted(client: GithubClient, pause: Pause): Promise<Posted
     joined,
     submittedEmpty,
     after,
+    timeline,
   };
 }
 
@@ -445,6 +448,9 @@ export const FIRST_EDITED = 'a comment on the pull request itself, edited.';
 export interface Conversation {
   first: string;
   second: string;
+  /** What GitHub answered the second with, and the timeline read after it. */
+  answered: Now | undefined;
+  timeline: PullRequestTimeline;
   /** The check read at the start, then after commenting, editing and deleting. */
   checks: [
     initial: PullRequestCheck,
@@ -465,9 +471,11 @@ export async function conversation(client: GithubClient, pause: Pause): Promise<
   const initial = await check(client);
   const first = idOf(await addConversationComment(client, id, text(FIRST)));
   await pause(SETTLE);
-  const second = idOf(await addConversationComment(client, id, text(SECOND)));
+  const answer = await addConversationComment(client, id, text(SECOND));
+  const second = idOf(answer);
   await pause(SETTLE);
   const afterCommenting = await check(client);
+  const timeline = await readTimeline(client, PULL, { now: WHEN });
   const edited = await editComment(client, { kind: 'conversation', id: first }, text(FIRST_EDITED));
   await pause(SETTLE);
   const afterEditing = await check(client);
@@ -480,6 +488,8 @@ export async function conversation(client: GithubClient, pause: Pause): Promise<
   return {
     first,
     second,
+    answered: 'refusal' in answer ? undefined : answer.now,
+    timeline,
     checks: [initial, afterCommenting, afterEditing, afterDeleting],
     edited,
     deleted,
@@ -494,7 +504,7 @@ export const STALE_ORPHAN = 'a reply to a thread deleted since.';
 
 /** What the stale scenario saw. */
 export interface Stale {
-  deleted: Done;
+  deleted: undefined | ReviewWriteRefusal;
   threadOnDeleted: Answer;
   submitDeleted: Answer;
   submitted: Sent;
@@ -615,6 +625,9 @@ async function readComment(
 
 /** What the edits scenario saw. */
 export interface Edits {
+  /** What starting the review, posting the thread and replying in it answered, each with the threads read after. */
+  sent: { started: Sent; posted: Sent; replied: Sent };
+  lists: { started: ReviewThreadList; posted: ReviewThreadList; replied: ReviewThreadList };
   pendingThread: string;
   pending: string;
   pendingRead: Found;
@@ -650,7 +663,7 @@ export async function edits(client: GithubClient, pause: Pause): Promise<Edits> 
   const review = new YourReview(id);
   const line30 = thread(REVIEWED, Lines.one(Line.right(30)), EDIT_PENDING);
   const start = planned(review.add(head, head, line30));
-  made(await send(client, review, start));
+  const started = made(await send(client, review, start));
   await pause(SETTLE);
   const pendingThreads = await reviewThreads(client, PULL);
   const pendingThread = threadSaying(pendingThreads, EDIT_PENDING).id;
@@ -666,20 +679,21 @@ export async function edits(client: GithubClient, pause: Pause): Promise<Edits> 
   const reviewAfterDelete = await pendingReview(client, PULL, BOT);
   // What's below posts at once, which a pending review left behind would take.
   if (reviewAfterDelete.kind === 'read' && reviewAfterDelete.review !== undefined) {
-    accepted(await deletePendingReview(client, reviewAfterDelete.review.id));
+    const refused = await deletePendingReview(client, reviewAfterDelete.review.id);
+    if (refused) throw new Error(`refused: ${describeReviewRefusal(refused)}`);
     await pause(SETTLE);
   }
 
   const none = new YourReview(id);
   const line50 = thread(REVIEWED, Lines.one(Line.right(50)), EDIT_POSTED);
   const postThread = now(none.post(head, head, line50));
-  made(await send(client, none, postThread));
+  const posting = made(await send(client, none, postThread));
   await pause(SETTLE);
   const postedThreads = await reviewThreads(client, PULL);
   const postedThread = threadSaying(postedThreads, EDIT_POSTED).id;
   const first = commentSaying(postedThreads, EDIT_POSTED);
   const postReply = now(none.post(head, head, replyTo(postedThread, EDIT_REPLY)));
-  made(await send(client, none, postReply));
+  const replied = made(await send(client, none, postReply));
   await pause(SETTLE);
   const repliedThreads = await reviewThreads(client, PULL);
   const reply = commentSaying(repliedThreads, EDIT_REPLY);
@@ -697,6 +711,8 @@ export async function edits(client: GithubClient, pause: Pause): Promise<Edits> 
   await pause(SETTLE);
   const threadsEnd = await reviewThreads(client, PULL);
   return {
+    sent: { started, posted: posting, replied },
+    lists: { started: pendingThreads, posted: postedThreads, replied: repliedThreads },
     pendingThread,
     pending: pendingComment,
     pendingRead,

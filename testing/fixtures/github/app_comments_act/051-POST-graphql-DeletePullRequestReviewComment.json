@@ -1,0 +1,54 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "DeletePullRequestReviewComment",
+    "variables": {
+      "id": "PRRC_kwDOVleUfc8AAAABLjJxNA"
+    },
+    "query_sha256": "9837e5ab7b93ae4d2388cce54de575b4be9231d4dd5d04b1f51b2b8e9764ed61"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4953",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "47"
+    },
+    "body": {
+      "data": {
+        "deletePullRequestReviewComment": {
+          "pullRequestReview": {
+            "id": "PRR_kwDOVleUfc8AAAABhPQpOw"
+          },
+          "now": {
+            "id": "PRR_kwDOVleUfc8AAAABhPQpOw",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "",
+            "state": "COMMENTED",
+            "createdAt": "2026-12-28T03:17:56Z",
+            "submittedAt": "2026-12-28T03:17:56Z",
+            "lastEditedAt": null,
+            "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-6525561147",
+            "isMinimized": false,
+            "commit": {
+              "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+            },
+            "comments": {
+              "totalCount": 0
+            },
+            "replies": {
+              "nodes": []
+            }
+          }
+        }
+      }
+    }
+  }
+}

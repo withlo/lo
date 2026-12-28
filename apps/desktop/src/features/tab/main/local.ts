@@ -165,6 +165,7 @@ function progressLine(progress: Progress): string {
 /** What a local copy uses of a clone. */
 export type Clone = Pick<
   Repo,
+  | 'hasPull'
   | 'fetchPull'
   | 'fetchCommit'
   | 'fetchCommits'
@@ -279,7 +280,8 @@ type Fetching =
 
 /**
  * One pull request's local copy. It waits for git and its cache, then fetches what it's asked to
- * want, one fetch at a time, and says the head on screen is ready once the clone has it. A fetch
+ * want and the clone lacks, one fetch at a time, and says the head on screen is ready once the clone
+ * has it. A fetch
  * that fails is tried again after 5 s, doubling to 5 minutes, unless waiting won't help; while
  * GitHub can't be reached, the head on screen is still ready if an earlier fetch brought it.
  */
@@ -294,11 +296,21 @@ export class LocalCopy<R extends Clone = Repo> {
   #shown: Shown | undefined;
   /** Whether it has looked for the head on screen in what the clone has. */
   #looked = false;
+  /**
+   * The base branch's commit GitHub has the head on screen on, where the clone couldn't get it, for
+   * another fetch to bring.
+   */
+  #lacks: Oid | undefined;
   #ready: Ready | undefined;
-  /** The head on screen as GitHub has it, while its changes are held where Lo saved they start. */
+  /**
+   * The head on screen as GitHub has it, while its changes go on starting elsewhere: where Lo saved
+   * they do, or where GitHub first said, before its base branch changed.
+   */
   #next: Ready | undefined;
   /** Whether what its changes from there need is in the clone, so they come at once. */
   #nextIn = false;
+  /** What brings that into the clone, while it's under way. */
+  #bringing: Promise<void> | undefined;
   #fetching: Fetching = { kind: 'idle' };
   /** How many fetches in a row have failed: while any have, what's ready is an earlier fetch's. */
   #failures = 0;
@@ -347,11 +359,12 @@ export class LocalCopy<R extends Clone = Repo> {
   }
 
   /**
-   * Whether GitHub has the changes start elsewhere than they do here, until they're taken: once
-   * what they need from there is in the clone.
+   * Whether GitHub has the changes start elsewhere than Lo saved they do, until they're taken: once
+   * what they need from there is in the clone. Where GitHub had said where they start, and its base
+   * branch changed since, the state has their new start instead.
    */
   get moved(): boolean {
-    return this.#next !== undefined && this.#nextIn;
+    return !this.said && this.#next !== undefined && this.#nextIn;
   }
 
   /**
@@ -374,13 +387,31 @@ export class LocalCopy<R extends Clone = Repo> {
     return this.#looked || (status !== undefined && status.status !== 'found');
   }
 
-  /** The changes start where GitHub has them start, where they're held elsewhere. */
+  /** The changes start where GitHub has them start now, where they go on starting elsewhere. */
   take(): void {
     const next = this.#next;
     if (this.#closed || next === undefined) return;
     this.#ready = next;
     this.#next = undefined;
     this.#changed();
+  }
+
+  /** Settles once what it was last asked for is in, or can't be for now, and what follows from it. */
+  async caughtUp(): Promise<void> {
+    const busy = () => this.#running ?? this.#looking ?? this.#bringing;
+    while (busy()) await busy();
+  }
+
+  /** The changes would start as `next` has it, if it's anything, once they're taken. */
+  #wait(opened: R, next: Ready | undefined): void {
+    const waited = this.#next;
+    this.#next = next;
+    if (!next || (waited && waited.mergeBase === next.mergeBase)) return;
+    this.#nextIn = false;
+    const bringing = this.#fetchNext(opened, next).finally(() => {
+      if (this.#bringing === bringing) this.#bringing = undefined;
+    });
+    this.#bringing = bringing;
   }
 
   /** Fetches into `opened` what the changes from `next`'s start need, and says they've moved. */
@@ -402,11 +433,13 @@ export class LocalCopy<R extends Clone = Repo> {
   #current(): LocalState {
     const ready = this.#ready;
     if (ready) {
+      const newStart = ready.said && this.#nextIn ? this.#next?.mergeBase : undefined;
       return {
         kind: 'ready',
         head: ready.head,
         base: ready.base,
         mergeBase: ready.mergeBase ?? null,
+        ...(newStart === undefined ? {} : { newStart }),
         ...(ready.from === undefined ? {} : { from: ready.from }),
         // What an earlier fetch brought, since the last fetch failed.
         offline: this.#failures > 0,
@@ -458,15 +491,27 @@ export class LocalCopy<R extends Clone = Repo> {
     this.#wanted = refs;
     this.#fetches = fetch;
     // Already fetching it, or waiting to try it again, or fetched.
-    if (wanted && (this.#fetching.kind !== 'idle' || sameRefs(this.#fetched, refs))) return;
+    if (wanted && (this.#fetching.kind !== 'idle' || sameRefs(this.#fetched, refs))) {
+      if (this.#fetching.kind === 'idle') void this.#lookAgain();
+      return;
+    }
     this.#fetch();
+  }
+
+  /** Works out what's on screen again once another fetch has brought the base commit it lacks. */
+  async #lookAgain(): Promise<void> {
+    const lacks = this.#lacks;
+    const opened = await this.#repo?.catch(() => undefined);
+    if (lacks !== undefined && (await opened?.hasCommit(lacks)) && this.#lacks === lacks) {
+      await this.#settle();
+    }
   }
 
   /**
    * Puts `showing` on screen: ready once the clone has it. The head there now stays ready meanwhile,
    * said with what it was compared with until then; and while the reader may be in the middle of
    * something ({@link LocalCopyOptions.held}), what GitHub first says of a head Lo saved waits until
-   * it's {@link LocalCopy.take taken}.
+   * it's {@link LocalCopy.take taken}, as what it says of its base branch later always does.
    */
   show({ head, base, from }: Showing): void {
     const before = this.#shown;
@@ -567,8 +612,9 @@ export class LocalCopy<R extends Clone = Repo> {
         await looking;
         return;
       }
-      await repo.fetchPull(wanted);
+      if (!(await repo.hasPull(wanted))) await repo.fetchPull(wanted);
       if (this.#closed) return;
+
       // The head on screen, if GitHub has moved on from it since, by its ID.
       const shown = this.#shown?.head;
       if (shown !== undefined && !(await repo.hasCommit(shown))) {
@@ -641,6 +687,7 @@ export class LocalCopy<R extends Clone = Repo> {
       if (this.#closed || this.#shown !== shown) return;
       if (found) this.#found(opened, found);
     } catch (error) {
+      if (this.#closed) return;
       this.#options.log(`reading ${this.#name()}: ${failureOf(error).message}`);
       if (this.#shown !== shown) return;
     }
@@ -654,6 +701,7 @@ export class LocalCopy<R extends Clone = Repo> {
     if (!(await opened.hasCommit(head))) return undefined;
     const given = shown.base.commit;
     let has = await this.#get(opened, given, 'the base GitHub has it on', shown);
+    if (this.#shown === shown) this.#lacks = has === false ? given : undefined;
     let base: Oid | undefined = given;
     if (has === 'coming') {
       // The one it's on already does until the fetch under way brings where the branch is now.
@@ -691,7 +739,7 @@ export class LocalCopy<R extends Clone = Repo> {
     return { head, base, mergeBase, from: compared, folder: opened.folder, said };
   }
 
-  /** What's on screen is ready as `found`, unless what's ready now stays, or waits to be left. */
+  /** What's on screen is ready as `found`, or stays as it is, with `found` waiting to be taken. */
   #found(opened: R, found: Ready): void {
     const drawn = this.#ready;
     if (!drawn) {
@@ -702,23 +750,22 @@ export class LocalCopy<R extends Clone = Repo> {
     if (drawn.said || !found.said) {
       // Its diff is drawn from where GitHub first said it starts, and stays as it is while its
       // base branch changes under it: that's where it starts for everything that reads it, until
-      // it's shown anew, or compared with another commit.
-      if (compared && drawn.mergeBase !== undefined) {
-        if (found.said || !drawn.said) this.#ready = { ...drawn, base: found.base };
-      } else this.#ready = { ...found, said: drawn.said || found.said };
-      return;
-    }
-    const waits = this.#next;
-    this.#next = undefined;
-    if (compared && drawn.mergeBase === found.mergeBase) {
+      // the reader asks for where it starts now, or it's shown anew, or compared with another commit.
+      if (!compared || drawn.mergeBase === undefined) {
+        this.#ready = { ...found, said: drawn.said || found.said };
+        return;
+      }
+      if (found.said || !drawn.said) this.#ready = { ...drawn, base: found.base };
+      if (!drawn.said || !found.said) return;
+      const elsewhere = found.mergeBase !== undefined && found.mergeBase !== drawn.mergeBase;
+      this.#wait(opened, elsewhere ? found : undefined);
+    } else if (compared && drawn.mergeBase === found.mergeBase) {
+      this.#wait(opened, undefined);
       this.#ready = { ...found, from: drawn.from };
     } else if (this.#options.held?.() === true) {
-      this.#next = found;
-      if (!waits || waits.mergeBase !== found.mergeBase) {
-        this.#nextIn = false;
-        void this.#fetchNext(opened, found);
-      }
+      this.#wait(opened, found);
     } else {
+      this.#wait(opened, undefined);
       this.#ready = found;
     }
   }

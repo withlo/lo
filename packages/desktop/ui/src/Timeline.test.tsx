@@ -3,7 +3,7 @@
 // checks, one-line events and the note about older events. Labels take their color from the style
 // property, and only when it is six hex digits.
 
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss } from '../scripts/stylesheet.ts';
 import { missingRules } from '../test/classes.ts';
@@ -23,6 +23,7 @@ import {
   TimelineForcePush,
   TimelineLink,
   TimelineName,
+  TimelineNews,
   TimelineOlder,
   TimelinePush,
   TimelineReview,
@@ -72,6 +73,17 @@ function button(within: Element, label: string): HTMLButtonElement {
   );
   if (found === undefined) throw new Error(`No button ${label}.`);
   return found;
+}
+
+/** A timeline whose button for what's new says `says`. */
+function news(says: string | undefined, chip = true) {
+  return (
+    <Timeline news={<TimelineNews command="overview.nextBlock" says={says} chip={chip} />}>
+      <TimelineEvent glyph="tag" when="now">
+        added
+      </TimelineEvent>
+    </Timeline>
+  );
 }
 
 describe('Label', () => {
@@ -756,10 +768,79 @@ describe('Timeline', () => {
     expect(sent.querySelectorAll('button')).toHaveLength(1);
   });
 
-  it("only uses utilities that Lo's stylesheet has, and runs the rail marker to marker", async () => {
-    holdCommands();
+  it('says what’s new on a button that goes to it, heard once however its count changes', () => {
+    const ran: Ran[] = [];
+    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
+
+    const host = render(news(undefined));
+    // There from the start, so what comes in it is heard.
+    const status = host.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe('');
+    expect(host.querySelector('button')).toBeNull();
+    rerender(host, news('1 new comment'));
+    expect(status.textContent).toBe('1 new comment');
+    expect(button(host, '1 new comment').closest('ol')).toBeNull();
+    // Two now: the button says it, and nothing more is heard.
+    rerender(host, news('2 new comments'));
+    expect(status.textContent).toBe('1 new comment');
+    click(button(host, '2 new comments'));
+    expect(ran.map(([command]) => command)).toEqual(['overview.nextBlock']);
+    // Its key doesn't work while the reader types.
+    expect(button(host, '2 new comments').querySelector('kbd')).not.toBeNull();
+    rerender(host, news('2 new comments', false));
+    expect(button(host, '2 new comments').querySelector('kbd')).toBeNull();
+    // Seen: what comes next is heard again.
+    rerender(host, news(undefined));
+    expect(status.textContent).toBe('');
+    rerender(host, news('1 new review'));
+    expect(status.textContent).toBe('1 new review');
+  });
+
+  it('says what’s new beside the box at the end while the rows’ end is out of sight above it', () => {
+    const ran: Ran[] = [];
+    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
     const host = render(
-      <Timeline links={LINKS} end={<TimelineEnd marker={{ login: 'a' }}>box</TimelineEnd>}>
+      <Timeline
+        links={LINKS}
+        news={<TimelineNews command="overview.nextBlock" says="1 new comment" above />}
+        end={
+          <TimelineEnd
+            marker={{ login: 'tess-okafor' }}
+            news={{ command: 'overview.nextBlock', says: '1 new comment' }}
+          >
+            <textarea />
+          </TimelineEnd>
+        }
+      >
+        <TimelineEvent glyph="tag" when="now">
+          added
+        </TimelineEvent>
+      </Timeline>,
+    );
+    const buttons = host.querySelectorAll('button');
+    expect([...buttons].map((each) => each.getAttribute('aria-label'))).toEqual(['1 new comment']);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('1 new comment');
+    // A press leaves focus in the box, as the browser moves it on a press that isn't prevented.
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    buttons[0]!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    click(buttons[0]!);
+    expect(ran).toHaveLength(1);
+  });
+
+  it("only uses utilities that Lo's stylesheet has, and runs the rail marker to marker", async () => {
+    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands() })));
+    const said = { command: 'overview.nextBlock', says: '1 new comment' };
+    const host = render(
+      <Timeline
+        links={LINKS}
+        news={<TimelineNews {...said} />}
+        end={
+          <TimelineEnd marker={{ login: 'a' }} news={said}>
+            box
+          </TimelineEnd>
+        }
+      >
         <TimelineDescription
           author="ravi-k"
           bot

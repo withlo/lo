@@ -41,6 +41,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { useStore } from 'zustand';
 
 import { returnToMiddle, registry, systemOf } from '../../../window/commands/registry.ts';
 import { chipLabel, explain } from '../../../window/explain.ts';
@@ -70,6 +71,7 @@ import {
   GITHUB_ERROR,
   hiddenFrom,
   localNote,
+  newestOf,
   systemClock,
   type BannerDo,
   type BannerSpec,
@@ -77,6 +79,7 @@ import {
 import { answerLocalCopies } from './localCopy.ts';
 import { main } from './main.ts';
 import { dismissedNewer, useSaysNewer } from './newer.ts';
+import { refreshingStore } from './refresh.ts';
 import {
   banners as bannerSlot,
   pullOf,
@@ -488,6 +491,12 @@ export function LimitItem({ connection }: { connection: Connection | undefined }
   );
 }
 
+/** Whether the tab of view `view` is being read again, as the reader asked. */
+function useRefreshing(view: string): boolean {
+  const tab = useTabs().tabs.find((each) => viewIds([each]).includes(view))?.id;
+  return useStore(refreshingStore, ({ ids }) => tab !== undefined && ids.has(tab));
+}
+
 /** Which banner each tab shows, of those it has, by its id: the most urgent, until "+1" moves on. */
 const front = tabState<string | null>(() => null);
 
@@ -547,11 +556,14 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
   const dismissed = useTabState(dismissedNewer, tab.id);
   const chosen = useTabState(front, tab.id);
   const revisions = useRevisions(tab.id);
+  const refreshing = useRefreshing(tab.id);
+  // A push waits for its name; a base branch that changed, for the refresh that shows it at once.
+  const pushed = view !== undefined && view.newer !== null;
   const says = useSaysNewer(
     tab.id,
-    view?.newer ?? null,
-    revisions?.revisions,
-    revisions?.status === 'loading' || revisions?.status === 'ready',
+    newestOf(view),
+    pushed ? revisions?.revisions : undefined,
+    pushed ? revisions?.status === 'loading' || revisions?.status === 'ready' : refreshing,
   );
   const own = says ? bannersFor(view, dismissed, revisions?.revisions) : [];
   const views: readonly BannerView[] = useViews(bannerSlot);
@@ -644,7 +656,7 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
   });
   const body =
     entry === undefined ? null : 'own' in entry ? (
-      <OwnBanner tab={tab} spec={entry.own} newer={view?.newer ?? null} />
+      <OwnBanner tab={tab} spec={entry.own} newer={newestOf(view)} />
     ) : (
       <Held view={entry.view} tab={tab} drawn={drawn} />
     );
@@ -664,8 +676,8 @@ export function Banners({ tab, view }: { tab: PullTab; view: PullView | undefine
 }
 
 /**
- * One of the tab's own banners: a newer push, which it can show, or put away until a newer one.
- * `newer` is the push it's about.
+ * One of the tab's own banners: a newer push, or a base branch that changed, which it can show, or
+ * put away until another. `newer` is the commit it's about.
  */
 function OwnBanner({ tab, spec, newer }: { tab: PullTab; spec: BannerSpec; newer: string | null }) {
   const [first] = spec.actions;

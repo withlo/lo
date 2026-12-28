@@ -447,6 +447,8 @@ describe('rowsOf', () => {
     expect(rows).toEqual([
       expect.objectContaining({
         kind: 'comment',
+        // Not its cursor, which one a write answered with doesn't have yet.
+        key: 'IC_1',
         id: 'IC_1',
         at: AT,
         edited: LATER,
@@ -458,6 +460,7 @@ describe('rowsOf', () => {
       }),
       expect.objectContaining({
         kind: 'review',
+        key: 'PRR_1',
         id: 'PRR_1',
         verdict: 'changes',
         revision: 1,
