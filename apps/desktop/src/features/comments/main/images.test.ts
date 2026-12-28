@@ -14,10 +14,11 @@ import {
   keyOf,
   mayFetch,
   type ImageLimits,
+  type KeptPictures,
 } from './images.ts';
 import { BotPictures } from './bots.ts';
 import type { MeasuredImage } from '../contract.ts';
-import { attachmentPlace, avatarPlace, type KeptPictures, type Place } from './pictures.ts';
+import { attachmentPlace, avatarPlace, type Place } from './kept.ts';
 import { SIGNED_FOR, Signatures } from './signatures.ts';
 
 /** Stand-in tokens, shaped like one: octocat's, and hubot's. */

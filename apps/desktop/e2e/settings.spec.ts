@@ -480,7 +480,7 @@ test.describe('with git', () => {
     await openSettings(page);
     const cache = row(page, 'settings.cache');
     await expect(cache.getByRole('meter')).toBeVisible({ timeout: 15_000 });
-    await expect(cache.getByText(/of 10 GB · .* of images/)).toBeVisible();
+    await expect(cache.getByText(/of 10 GB · .* of comments and images/)).toBeVisible();
     await cache.getByRole('button', { name: 'Clear cache' }).click();
     await expect(cache.getByRole('button', { name: 'Clear cache' })).not.toHaveAttribute(
       'aria-busy',

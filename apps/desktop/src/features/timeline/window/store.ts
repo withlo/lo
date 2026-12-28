@@ -3,11 +3,12 @@
 // keyboard is on, the hidden comments the reader chose to show and the rows they expanded. Each is
 // kept with its tab and goes when the tab closes. What main sends while the timeline is on screen is
 // held where it would move what's there, unless it's what the reader did (`holding.ts`,
-// `place.ts`), and what they haven't seen is said (`news.ts`), until they ask for it.
+// `place.ts`), and what they haven't seen is said (`news.ts`), until they ask for it. Its first rows
+// wait a moment for the posts among them, so none changes its size once it's drawn.
 
-import type { PullWrite } from '../../comments/window/shared.ts';
+import { type PostRef, type PullWrite, readyPosts } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
-import { namedIn, pullOf, tabState } from '../../tab/window/shared.ts';
+import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
@@ -145,8 +146,36 @@ export function takeTimeline(view: TimelineView): void {
   timelines.set(id, view);
   noteNew(before, view);
   const go = atOnce(view, shownTimelines.get(id), looked.has(id), claims.get(id), Date.now());
-  if (go) showHeld(id);
-  else showIfStill(id);
+  const pull = asked.get(id);
+  if (!go) showIfStill(id);
+  else if (!pull || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
+  else if (!readying.has(id)) {
+    readying.add(id);
+    void readyPosts(id, pull, firstPosts(view.timeline)).then(() => {
+      readying.delete(id);
+      showHeld(id);
+    });
+  }
+}
+
+/** The views whose first rows wait for their posts. */
+const readying = new Set<string>();
+
+/** How many posts are made ready before a timeline's first rows: more than fill a tall window. */
+const FIRST_POSTS = 8;
+
+/** The first posts of `timeline` with a text to draw, its description first. */
+function firstPosts({ description, items }: Timeline): { post: PostRef; markdown: string }[] {
+  const posts: { post: PostRef; markdown: string }[] = [
+    { post: { kind: 'description' }, markdown: description.body },
+  ];
+  for (const { item } of items) {
+    if (posts.length > FIRST_POSTS) break;
+    const said =
+      item.kind === 'comment' ? item.comment : item.kind === 'review' ? item.review : undefined;
+    if (said) posts.push({ post: { kind: 'post', id: said.id }, markdown: said.body });
+  }
+  return posts.filter(({ markdown }) => markdown.trim() !== '');
 }
 
 /**
@@ -214,15 +243,17 @@ export function takeRevisions(view: ComparisonView): void {
   comparisons.set(view.id, view);
 }
 
-const asked = new Set<string>();
+/** The pull request of each view whose timeline main was asked for. */
+const asked = new Map<string, PullTab>();
 
 /**
- * The timeline of view `id` is shown: main reads it, the first time, and answers with what it has,
+ * The timeline of `tab` is shown: main reads it, the first time, and answers with what it has,
  * which fills in what it hasn't sent yet; the tab's revisions likewise.
  */
-export function showTimeline(id: string): void {
+export function showTimeline(tab: PullTab): void {
+  const { id } = tab;
   if (asked.has(id)) return;
-  asked.add(id);
+  asked.set(id, tab);
   main()
     .show({ id })
     .then(({ timeline, sidebar }) => {

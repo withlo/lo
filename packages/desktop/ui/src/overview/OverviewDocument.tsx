@@ -27,6 +27,7 @@ import type { Code } from '@lo/markdown';
 import { Collapse } from '../Collapse.tsx';
 import { heldRegistry } from '../commands/control.ts';
 import { NO_TARGET } from '../commands/targets.ts';
+import type { CopySaid } from '../CopyButton.tsx';
 import { HintButton } from '../HintButton.tsx';
 import { Icon } from '../Icon.tsx';
 import {
@@ -139,10 +140,10 @@ export interface OverviewDocumentProps {
   /** How big its images are, for those whose text doesn't say. */
   sizes?: MarkdownProps['sizes'];
   /**
-   * A link was followed, from `from`. A section or a term has already been brought into view,
-   * and a web target is always an `https://` page, for main to open.
+   * A link was followed, from `from`. A section or a term has already been brought into view, and
+   * a page is one for main to open, or an address to copy, as `Markdown` hands it.
    */
-  onFollow?: ((target: OverviewTarget, from: Element) => void) | undefined;
+  onFollow?: ((target: OverviewTarget, from: Element) => void | Promise<CopySaid>) | undefined;
   /**
    * What each focused block's chip offers, given the block and its number: by default, what its
    * kind can do, on whatever has focus. It's asked again whenever it's a new function, so one that
@@ -286,7 +287,7 @@ export function OverviewDocument({
         setTarget(to.key);
         reveal(root.current, glossary.termId(to.key));
       }
-      handler.current?.(to, from);
+      return handler.current?.(to, from);
     },
     [anchors, glossary, sections, places, goInto],
   );
