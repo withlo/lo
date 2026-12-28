@@ -99,7 +99,7 @@ vi.mock('@lo/ui/code', () => ({
     reveal: (target) => {
       moved.push(`reveal ${target.kind === 'file' ? target.file : target.kind}`);
       // The view says so of any jump, whoever asked for it.
-      on.strayed?.();
+      on.strayed?.('jump');
       return true;
     },
     revealAtTop: (target) => {
@@ -930,7 +930,7 @@ describe('review threads', () => {
 
   it('in a diff drawn anew, the cursor is on none, and `]t` goes on from the last until the reader goes elsewhere', async () => {
     const landed = vi.fn<(tab: string, thread: string | undefined) => void>();
-    const strayed = vi.fn<(tab: string) => void>();
+    const strayed = vi.fn<(tab: string, by: string) => void>();
     const stop = setThreader({
       threadsIn: () => ({ threads: [], counts: new Map() }),
       render: () => () => ({ update: () => undefined, destroy: () => undefined }),
@@ -950,7 +950,7 @@ describe('review threads', () => {
       expect(strayed).not.toHaveBeenCalled();
       expect(moved.at(-1)).toBe('walk from T1');
       drawing?.view.reveal({ kind: 'file', file: 'd0' });
-      expect(strayed.mock.calls).toEqual([[TAB.id]]);
+      expect(strayed.mock.calls).toEqual([[TAB.id, 'jump']]);
     } finally {
       stop();
       threadsTold.length = 0;

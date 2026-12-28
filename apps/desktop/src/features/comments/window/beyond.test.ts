@@ -149,7 +149,7 @@ function read(): void {
 
 beforeEach(() => {
   Object.assign(screen, { compared: [], asked: [], said: [] });
-  strayed(VIEW);
+  strayed(VIEW, 'jump');
   drawn(HEAD, ['one', 'two'], 'two');
 });
 
@@ -254,8 +254,8 @@ test('once the reader goes elsewhere, `]t` goes by the diff on screen again', ()
   drawn(FIRST, ['one', 'old1'], 'old1');
   read();
   expect(stopsAt(VIEW, 'one')).toBe(false);
-  // By a click, a jump or into another file, as the diff says.
-  strayed(VIEW);
+  // By a jump, as the diff says.
+  strayed(VIEW, 'jump');
   expect(stopsAt(VIEW, 'one')).toBe(true);
   // To another comparison, and then back to that one.
   drawn(HEAD, ['one', 'two'], 'two');
@@ -275,9 +275,52 @@ test('a diff drawn anew is told where `]t` is, while it compares the same and th
   expect(lastStop(VIEW)).toBe('two');
   drawn(FIRST, ['one'], undefined);
   expect(lastStop(VIEW)).toBeUndefined();
-  drawn(HEAD, ['one', 'two'], 'one');
-  strayed(VIEW);
-  expect(lastStop(VIEW)).toBeUndefined();
+  for (const by of ['moved', 'jump'] as const) {
+    drawn(HEAD, ['one', 'two'], 'one');
+    strayed(VIEW, by);
+    expect(lastStop(VIEW)).toBeUndefined();
+  }
+});
+
+test('a click, or a line key into another file, beside an outdated thread doesn’t lose the place in the panel’s list', () => {
+  list(row('one', 4), row('two', 9), row('old1', 5, FIRST), row('old2', 7, SECOND));
+  threadsSpent(VIEW, true, 0);
+  drawn(FIRST, ['one', 'old1'], 'old1');
+  read();
+  strayed(VIEW, 'moved');
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old2 drawn']);
+  drawn(SECOND, ['old2'], 'old2');
+  strayed(VIEW, 'moved');
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['No more unresolved threads below']);
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+});
+
+test('one the reader moved away from before its revision was drawn is the next, either way, and only once', () => {
+  list(row('one', 4), row('old1', 5, FIRST), row('old2', 7, SECOND), row('two', 9));
+  threadsSpent(VIEW, true, 0);
+  // A scroll, or `j`, while it loads: its diff comes, and nothing goes to it.
+  read();
+  drawn(FIRST, ['one', 'old1'], undefined);
+  expect(stopsAt(VIEW, 'one')).toBe(false);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['old1 drawn', 'old1 now']);
+  stoppedOn(VIEW, 'old1');
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked.at(-1)).toBe('old2 drawn');
+  drawn(SECOND, ['old2'], 'old2');
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 drawn');
+  read();
+  drawn(FIRST, ['one', 'old1'], undefined);
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('old1 now');
+  // Asked for where it is, it isn't asked for again, though the diff couldn't show it.
+  threadsSpent(VIEW, false, 0);
+  expect(screen.asked.at(-1)).toBe('two drawn');
 });
 
 test('says how many threads the panel lists that it can’t get to, rather than that there are none', () => {

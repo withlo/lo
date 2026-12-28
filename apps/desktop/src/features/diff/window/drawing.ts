@@ -17,6 +17,7 @@ import {
   type RenderPopover,
   type RenderThread,
   type Spot,
+  type Strayed,
   type Target,
   type ThreadView,
   type Viewport,
@@ -502,8 +503,8 @@ export function draw(options: DrawOptions): Drawing {
   let showing: (() => void)[] | undefined;
   /** Whether the view is drawn, and what moves its cursor is the reader. */
   let made = false;
-  /** The reader went somewhere in the diff by another way than `]t`. */
-  const strayed = (): void => threader()?.strayed?.(tab.id);
+  /** The reader went somewhere in the diff by another way than `]t`: by a jump, unless it says. */
+  const strayed = (by: Strayed = 'jump'): void => threader()?.strayed?.(tab.id, by);
   /**
    * Puts file `id`'s header at the top of the screen with the cursor on it, on the side the cursor
    * goes to: the reader's jump, so it lands there however near the end it is. Says whether the view
@@ -558,7 +559,7 @@ export function draw(options: DrawOptions): Drawing {
       stopsAt: (thread) => threader()?.stopsAt?.(tab.id, thread) ?? true,
       landed: (thread) => threader()?.landed?.(tab.id, thread),
       // Not as it's drawn, when the cursor goes back where it was.
-      strayed: () => made && strayed(),
+      strayed: (by) => made && strayed(by),
       entering: (id) => enter(id),
       spent(of, forward, out) {
         const given = threader();

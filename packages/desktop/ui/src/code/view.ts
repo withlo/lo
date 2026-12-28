@@ -98,6 +98,7 @@ import type {
   SideEdge,
   Span,
   Spot,
+  Strayed,
   ThreadsMode,
   ThreadView,
   Viewport,
@@ -155,6 +156,7 @@ import {
   openFind,
   ownChange,
   passToVim,
+  readsAround,
   selectedLines,
   setVimKeys,
   vimCount,
@@ -3314,7 +3316,7 @@ class View implements DiffView {
     event.preventDefault();
     this.#hideAdd();
     // Another line's thread than the one `]t` is on: the cursor goes there.
-    if (marked.thread !== this.#walk?.thread) this.#stray();
+    if (marked.thread !== this.#walk?.thread) this.#stray('moved');
     this.#beside.clicked(marked.at);
   };
 
@@ -3335,7 +3337,7 @@ class View implements DiffView {
   reveal(at: Target): boolean {
     const found = this.#atOf(at);
     if (!found) return false;
-    this.#stray();
+    this.#stray('jump');
     this.#moveCursor(found);
     return true;
   }
@@ -3343,15 +3345,15 @@ class View implements DiffView {
   revealAtTop(at: Target): boolean {
     const found = this.#atOf(at);
     if (!found) return false;
-    this.#stray();
+    this.#stray('jump');
     this.#moveCursor(found, true);
     return true;
   }
 
   /** The reader went somewhere by another way than `]t`, which goes on from the cursor then. */
-  #stray(): void {
+  #stray(by: Strayed): void {
     this.#walk = undefined;
-    this.#on.strayed?.();
+    this.#on.strayed?.(by);
   }
 
   land(at: Target): void {
@@ -4659,7 +4661,7 @@ class View implements DiffView {
     // Into another file than the one `]t` brought them to, or they were in.
     const was = this.#walk?.file ?? this.#cursorIn;
     this.#cursorIn = at.file;
-    if (was !== undefined && was !== at.file) this.#stray();
+    if (was !== undefined && was !== at.file) this.#stray('moved');
     if (this.#mode === 'beside') this.#beside.cursorMoved(pane, line.number, at);
     this.#keepKeyLit(pane, line.number);
     this.#markKeyed(at);
@@ -5667,6 +5669,8 @@ class View implements DiffView {
         ) {
           return;
         }
+        // A search or `G` goes elsewhere in the file. `{`, `}`, `%` and their like read about it.
+        if (!going && !readsAround(view)) this.#stray('moved');
         // Vim says where it goes before it's there: what an earlier jump has yet to scroll comes
         // first, so what's on screen is what the reader sees.
         if (handlingKey(view)) this.#measured();
@@ -5707,7 +5711,9 @@ class View implements DiffView {
       codeEditor(this.#nonce, moved),
       // A click in the code.
       EditorView.updateListener.of((update) => {
-        if (update.transactions.some((each) => each.isUserEvent('select.pointer'))) this.#stray();
+        if (update.transactions.some((each) => each.isUserEvent('select.pointer'))) {
+          this.#stray('moved');
+        }
       }),
       // The threads' popover is placed again as what the editor draws changes size.
       EditorView.updateListener.of((update) => {
@@ -7049,15 +7055,17 @@ class View implements DiffView {
    */
   #stopsPast(pane: Pane, file: number, forward: boolean, from?: At): boolean {
     if (from?.line === 0 && !forward) return false;
+    // Inline, lines that aren't in the document yet are in the order they have side by side.
+    const by = pane === 'inline' && !this.#inline?.layout.lines[file] ? 'new' : pane;
     const placed = from && from.line > 0 && this.#loaded.has(file);
-    const line = placed ? this.#docLine(pane, from) : undefined;
+    const line = placed ? this.#docLine(by, from) : undefined;
     for (const [key, threads] of this.#threads[file] ?? []) {
       if (key === 'new:0' || !threads.some(this.#wantsStop)) continue;
       if (line === undefined) return true;
-      const by = this.#docLine(pane, { file, ...placeOf(threads[0]!.at) }) - line;
-      if (forward ? by > 0 : by < 0) return true;
+      const past = this.#docLine(by, { file, ...placeOf(threads[0]!.at) }) - line;
+      if (forward ? past > 0 : past < 0) return true;
       // Between lines, each of a line's threads is a stop.
-      if (by === 0 && this.#mode === 'between' && threads.length > 1) return true;
+      if (past === 0 && this.#mode === 'between' && threads.length > 1) return true;
     }
     return false;
   }
@@ -7122,13 +7130,14 @@ class View implements DiffView {
         this.#enter(file);
       }
       const stops = this.#threadStops(pane, file);
-      // Where it goes on from: the thread, or its line, where any others are still to come between
-      // lines, once it's gone.
+      // Where it goes on from: the thread, or its line, where any others come again between lines,
+      // either way, once it's gone.
       const own = elsewhere ? undefined : stops.find((stop) => stop.thread === here.thread);
       const at = own?.line ?? this.#docLine(pane, here);
       const onHere = stops.filter((stop) => stop.line === at);
       const gone = here.thread !== undefined && this.#mode === 'between';
-      const rank = own ? onHere.indexOf(own) : gone ? -1 : 0;
+      const all = forward ? -1 : onHere.length;
+      const rank = own ? onHere.indexOf(own) : gone ? all : 0;
       if (!forward) stops.reverse();
       for (const stop of stops) {
         // Of the cursor's line's threads, those after the one it's at, or before it.
@@ -7402,7 +7411,7 @@ class View implements DiffView {
     count: number,
   ): number | undefined {
     const found = this.#stopAfter(pane, target, forward, line, count);
-    if (found !== undefined && target !== 'thread') this.#stray();
+    if (found !== undefined && target !== 'thread') this.#stray('jump');
     if (found === undefined) {
       this.#on.spent?.(
         target,

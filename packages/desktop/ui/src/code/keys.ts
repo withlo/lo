@@ -87,6 +87,20 @@ const editors = new WeakMap<EditorView, CodeEditor>();
 /** The editors Vim is handling a key in, whose state is passing until it's done. */
 const busy = new WeakSet<EditorView>();
 
+/**
+ * Vim's jumps by what's around the cursor: a paragraph's ends, a bracket's other one, and lines on
+ * screen. Each by the last of its keys.
+ */
+const AROUND = new Set(['{', '}', '(', ')', '%', 'H', 'M', 'L']);
+
+/** The key Vim is handling in each editor: of a command of several, the last. */
+const handled = new WeakMap<EditorView, string>();
+
+/** Whether the jump Vim makes in `view` now reads about where the cursor is, rather than leaves it. */
+export function readsAround(view: EditorView): boolean {
+  return AROUND.has(handled.get(view) ?? '');
+}
+
 /** Whether Vim is in the middle of handling a key in `view`, after which it settles. */
 export function handlingKey(view: EditorView): boolean {
   return busy.has(view);
@@ -206,6 +220,15 @@ function viewOf(cm: unknown): EditorView | undefined {
   return view instanceof EditorView ? view : undefined;
 }
 
+/** What Vim's motion of Lo's stops at, by the word its keys are given with. */
+const STOPS: Readonly<Record<JumpTo, true>> = {
+  change: true,
+  file: true,
+  thread: true,
+  note: true,
+};
+const isStop = (to: unknown): to is JumpTo => typeof to === 'string' && Object.hasOwn(STOPS, to);
+
 let installed = false;
 
 /** Changes Vim for code views, once. */
@@ -218,7 +241,7 @@ export function installVim(): void {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
     const to: unknown = Reflect.get(motionArgs, 'to');
-    if (!editor || (to !== 'change' && to !== 'file' && to !== 'thread')) return head;
+    if (!editor || !isStop(to)) return head;
     const line = editor.jump(to, motionArgs.forward ?? true, head.line + 1, motionArgs.repeat);
     return line === undefined ? head : { line: line - 1, ch: 0 };
   });
@@ -227,13 +250,16 @@ export function installVim(): void {
   Vim.handleKey = (cm, key, origin) => {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
-    if (!view || !editor || busy.has(view)) return handleKey(cm, key, origin);
+    if (!view || !editor) return handleKey(cm, key, origin);
+    handled.set(view, key);
+    if (busy.has(view)) return handleKey(cm, key, origin);
     stopAtFolds(view, cm);
     busy.add(view);
     try {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
     } finally {
       busy.delete(view);
+      handled.delete(view);
       editor.settled();
     }
   };

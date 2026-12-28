@@ -436,6 +436,9 @@ export type RenderNotes = (
 /** Where a jump goes: the next change, file, thread or overview note, counted from the cursor. */
 export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 
+/** How the reader went from the thread `]t` took them to: see `strayed`. */
+export type Strayed = 'moved' | 'jump';
+
 /**
  * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
  * around it: `open` 20 more (`zo`), `all` of them (`zO`), or `close` them (`zc`). To the `file`,
@@ -1128,11 +1131,12 @@ export interface DiffEvents {
   /** The cursor is on thread `id`, which `]t` or `[t` took it to, or, with none, left the one it was on. */
   landed?(id: string | undefined): void;
   /**
-   * The reader went somewhere by another way than `]t`: a click in the code, a jump, or another file.
-   * It goes on from the cursor then, and until then from the last thread it went to, wherever they
-   * move the cursor in its file to read.
+   * The reader went somewhere by another way than `]t`, which goes on from the cursor then: they
+   * `moved` the cursor there, by a click, a search, or a line key into another file; or it was a
+   * `jump`, to a change, a file or a place asked for. Until then it goes on from the last thread it
+   * went to, wherever they move the cursor in its file to read.
    */
-  strayed?(): void;
+  strayed?(by: Strayed): void;
   /**
    * `]t`, or `showThread`, goes into file `id` for a thread in it, which shows none of its lines: a
    * caller that keeps lines of it out gives them now. The view opens it after, if it's closed.

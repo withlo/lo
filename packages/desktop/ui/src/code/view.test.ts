@@ -572,8 +572,101 @@ describe('jumps', () => {
     expect(strayed).not.toHaveBeenCalled();
   });
 
+  test('`%`, `{` and `}` read about the thread `]t` is on, and a search or `G` leaves it, so it goes on from the cursor', () => {
+    const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
+    const lines = ['', '', 'one(', 'x', ')', '', 'between', '', 'two', '', 'three', 'one'];
+    const shown = open(
+      { ...events(), strayed },
+      {
+        files: [
+          {
+            id: 'a',
+            path: 'src/a.ts',
+            change: 'added',
+            lines: { old: [], new: lines },
+            header: { additions: 12, deletions: 0 },
+          },
+        ],
+      },
+    );
+    const stops = [3, 4, 9, 11];
+    shown.setThreads(
+      stops.map((line) => thread(`on ${line}`, at('a', 'new', line))),
+      plain().render,
+    );
+    shown.reveal(onLine('a', 'new', 1));
+    strayed.mockClear();
+    const after = vimIn('After');
+    /** The line the cursor is on once `keys` are pressed. */
+    const lineAfter = (...keys: string[]): number | undefined => {
+      after.keys(...keys);
+      const spot = shown.probe.cursor()?.at;
+      return spot?.kind === 'line' ? spot.at.line : undefined;
+    };
+    expect(lineAfter(']', 't')).toBe(3);
+    expect(lineAfter('%')).toBe(5);
+    expect(lineAfter(']', 't')).toBe(4);
+    expect(lineAfter('}', '}', '}')).toBe(10);
+    expect(lineAfter(']', 't')).toBe(9);
+    expect(lineAfter('{', '{', '{')).toBe(2);
+    expect(lineAfter(']', 't')).toBe(11);
+    expect(strayed).not.toHaveBeenCalled();
+    lineAfter('g', 'g');
+    expect(lineAfter(']', 't')).toBe(3);
+    expect(lineAfter('*')).toBe(12);
+    expect(lineAfter('[', 't')).toBe(11);
+    expect(lineAfter('n', 'n')).toBe(3);
+    expect(lineAfter(']', 't')).toBe(4);
+    expect(lineAfter('G')).toBe(12);
+    expect(lineAfter('[', 't')).toBe(11);
+    // None of them a jump, which would lose its place in the caller's list too.
+    expect(new Set(strayed.mock.calls.flat())).toEqual(new Set(['moved']));
+  });
+
+  test('on a line that has others, a thread that goes while `]t` is on it leaves none of them out, either way', () => {
+    const stops: string[] = [];
+    const landed = (id: string | undefined): void => void (id !== undefined && stops.push(id));
+    const shown = open({ ...events(), landed });
+    const [first, ...line] = [
+      thread('first', at('a', 'new', 2)),
+      thread('one', at('a', 'new', 4)),
+      thread('two', at('a', 'new', 4)),
+      thread('three', at('a', 'new', 4)),
+    ];
+    const without = line.filter(({ id }) => id !== 'two');
+    for (const step of [1, -1]) {
+      shown.setThreads([first!, ...line], plain().render);
+      expect(shown.showThread('two')).toBe(true);
+      shown.setThreads([first!, ...without], plain().render);
+      stops.length = 0;
+      shown.jump('thread', step);
+      shown.jump('thread', step);
+      expect(stops.toSorted()).toEqual(['one', 'three']);
+    }
+  });
+
+  test('inline for the first time, `]t` goes on into the file closed over the thread it was on', () => {
+    const shown = open();
+    shown.setThreads(
+      [thread('one', at('b', 'new', 4)), thread('two', at('b', 'new', 8))],
+      plain().render,
+    );
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    shown.setCollapsed('b', true);
+    shown.setLayout('inline');
+    shown.jump('thread', 1);
+    expect(shown.foldOf('b')).toBe('collapse');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 8));
+    // Closed over the last, there's nothing in it to open it for.
+    shown.setCollapsed('b', true);
+    shown.jump('thread', 1);
+    expect(shown.foldOf('b')).toBe('expand');
+  });
+
   test('once the reader clicks in the code, jumps or goes into another file, `]t` goes on from the cursor', () => {
-    const strayed = vi.fn<() => void>();
+    const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
     const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
     const shown = open({ ...events(), strayed, spent });
     shown.setThreads(
@@ -597,16 +690,17 @@ describe('jumps', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
     strayed.mockClear();
     goTo('line 9', 'select.pointer');
-    expect(strayed).toHaveBeenCalledTimes(1);
+    expect(strayed.mock.calls).toEqual([['moved']]);
     after.keys(']', 't');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
     shown.jump('change', -1);
+    expect(strayed).toHaveBeenLastCalledWith('jump');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
     after.keys(']', 't');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 8));
     strayed.mockClear();
     goTo('b 5');
-    expect(strayed).toHaveBeenCalledTimes(1);
+    expect(strayed.mock.calls).toEqual([['moved']]);
     expect(spent).not.toHaveBeenCalled();
     after.keys(']', 't');
     expect(spent).toHaveBeenLastCalledWith('thread', true, 0);
@@ -5122,6 +5216,25 @@ describe('overview notes beside lines', () => {
 });
 
 describe('overview notes between lines', () => {
+  test('with Vim keys on, `] o` and `[ o` go to the next ball and the one before, opening its notes', () => {
+    const shown = open(events(), {
+      vimKeys: [
+        { kind: 'motion', command: 'diff.nextNote', keys: ']o' },
+        { kind: 'motion', command: 'diff.previousNote', keys: '[o' },
+      ],
+    });
+    shown.setMarks([overview('new', 2, 3), overview('new', 5, 6, 'two', 'The second.')]);
+    shown.reveal(onLine('a', 'new', 1));
+    const after = vimIn('After');
+    after.keys(']', 'o');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    expect(noted('After')).toEqual([expect.stringContaining('A query')]);
+    after.keys(']', 'o');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 6));
+    after.keys('[', 'o');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+  });
+
   test('`] o` and `[ o` open each ball’s notes under their line, the range lit', () => {
     const shown = open();
     shown.setMarks([overview('new', 2, 3), overview('new', 5, 6, 'two', 'The second.')]);
