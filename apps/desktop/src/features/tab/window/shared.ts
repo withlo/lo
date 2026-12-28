@@ -588,6 +588,14 @@ export function usePull(tab: string): PullView | undefined {
   return useStore(pullsStore, (state) => state.views.get(tab));
 }
 
+/** The login of the account view `tab` acts as, or nothing for nobody, re-rendering as it changes. */
+export function useLogin(tab: string): string | undefined {
+  return useStore(pullsStore, (state) => {
+    const acting = state.views.get(tab)?.acting;
+    return acting?.kind === 'account' ? acting.login : undefined;
+  });
+}
+
 /**
  * Whether tab `tab` can't show its pull request now, so why takes its view's place, and what's
  * around the view, such as the files beside it, has nothing to show or act on. Re-renders when that

@@ -450,6 +450,11 @@ export function looksAttachable(name: string): boolean {
   return /\.(png|jpe?g|gif|webp|svg|mp4|mov|webm)$/i.test(name);
 }
 
+/** Whether a file's name is a video's. */
+function isVideo(name: string): boolean {
+  return /\.(mp4|mov|webm)$/i.test(name);
+}
+
 /** An image's alt text from its file's name, as GitHub's uploader writes it. */
 export function altOf(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -488,14 +493,30 @@ export function withoutPlaceholder(text: string, placeholder: string): TextChang
   return { from, to, insert: '' };
 }
 
-/** `text` with `placeholder` in it replaced by `markdown`. */
+/**
+ * `text` with `placeholder` in it replaced by `markdown`: `alone`, as a video is, in a paragraph of
+ * its own, since GitHub draws a player only for one that is.
+ */
 export function inPlaceOf(
   text: string,
   placeholder: string,
   markdown: string,
+  alone = false,
 ): TextChange | undefined {
   const from = text.indexOf(placeholder);
-  return from === -1 ? undefined : { from, to: from + placeholder.length, insert: markdown };
+  if (from === -1) return undefined;
+  const to = from + placeholder.length;
+  if (!alone) return { from, to, insert: markdown };
+  const above = text.slice(0, from);
+  const below = text.slice(to);
+  const over = above.trim() === '' ? '' : missing(above.slice(above.trimEnd().length));
+  const under = below.trim() === '' ? '' : missing(below.slice(0, -below.trimStart().length));
+  return { from, to, insert: `${over}${markdown}${under}` };
+}
+
+/** The line breaks that `gap`, the space beside a paragraph, wants of the two that set it apart. */
+function missing(gap: string): string {
+  return '\n'.repeat(Math.max(0, 3 - gap.split('\n').length));
 }
 
 /**
@@ -523,6 +544,14 @@ function edit(
     });
   }
   return true;
+}
+
+/** Puts `written`, a video's in `box`'s text, in a paragraph of its own, where it isn't. */
+function setApart(box: Attachable, written: string): void {
+  edit(box, (text) => {
+    const change = inPlaceOf(text, written, written, true);
+    return change?.insert === written ? undefined : change;
+  });
 }
 
 /**
@@ -674,7 +703,16 @@ export function attachFiles(box: Attachable, files: readonly File[]): void {
   }
   if (coming.length > 0) {
     attaching.files.push(...coming.map(({ attachment }) => attachment));
-    box.composer?.insert(coming.map(({ attachment }) => attachment.placeholder).join('\n'));
+    // A line each, and a paragraph for a video, with one after it for what's written next.
+    const lines = coming.map(({ attachment: { name, placeholder } }, at) => {
+      const next = coming[at + 1]?.attachment.name;
+      if (isVideo(name) || (next !== undefined && isVideo(next))) return `${placeholder}\n\n`;
+      return next === undefined ? placeholder : `${placeholder}\n`;
+    });
+    box.composer?.insert(lines.join(''));
+    for (const { attachment } of coming) {
+      if (isVideo(attachment.name)) setApart(box, attachment.placeholder);
+    }
   }
   attaching.changed();
   void (async () => {
@@ -783,7 +821,7 @@ async function attachOne(file: File, attachment: Attachment): Promise<void> {
       attachment.markdown = outcome.markdown;
       // Its placeholder went meanwhile: its row offers to insert it.
       attachment.unplaced = !edit(among.box, (text) =>
-        inPlaceOf(text, attachment.placeholder, outcome.markdown),
+        inPlaceOf(text, attachment.placeholder, outcome.markdown, isVideo(name)),
       );
       // What's left of a placeholder edited meanwhile goes: its row offers to insert the file.
       if (attachment.unplaced) clearStranded(among.box);
@@ -861,7 +899,10 @@ export function insertUpload(box: Attachable, key: string): void {
   const attaching = attachings.get(box);
   const file = attaching?.files.find((each) => each.key === key);
   if (!attaching || !file?.unplaced || file.markdown === undefined || !box.composer) return;
-  box.composer.insert(file.markdown);
+  if (isVideo(file.name)) {
+    box.composer.insert(`${file.markdown}\n\n`);
+    setApart(box, file.markdown);
+  } else box.composer.insert(file.markdown);
   file.unplaced = false;
   attaching.changed();
 }

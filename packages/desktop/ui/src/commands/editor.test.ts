@@ -275,6 +275,29 @@ describe('the keymap file', () => {
     expect(apply('bind cmd+enter diff.go', [box, diff]).errors).toEqual([]);
   });
 
+  test('may bind the keys of one that has them before the registry, but not to it', () => {
+    const player = feature(
+      {
+        play: {
+          label: 'Play',
+          group: 'View',
+          keys: ['f'],
+          editor: 'first',
+          when: { scope: 'dialog' },
+        },
+      },
+      'comments',
+    );
+    const anywhere = feature({ every: { label: 'Every', group: 'Review', keys: ['y'] } }, 'view');
+    expect(apply('bind f view.every', [player, anywhere]).errors).toEqual([]);
+    expect(apply('bind f y view.every', [player, anywhere]).errors).toEqual([]);
+    expect(apply('bind x comments.play', [player]).errors).toEqual([
+      { line: 1, message: message('comments.play') },
+    ]);
+    expect(checkClashes([player, anywhere])).toEqual([]);
+    expect(isOwned(commandsOf(player)[0]!)).toBe(true);
+  });
+
   test('can’t unbind it by name', () => {
     expect(apply('unbind cmd+enter comments.add').errors).toEqual([
       { line: 1, message: message('comments.add') },

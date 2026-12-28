@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { SIGNED_FOR, SIGNED_KEPT, Signatures } from './signatures.ts';
+import { READ_WAIT, SIGNED_FOR, SIGNED_KEPT, Signatures } from './signatures.ts';
 
 const UUID = '08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
 const LASTING = `https://github.com/user-attachments/assets/${UUID}`;
 const signedAt = (jwt: string, uuid = UUID) =>
   `https://private-user-images.githubusercontent.com/353226052/761278237-${uuid}.png?jwt=${jwt}`;
+
+/** One whose signature says when it lapses, in seconds. */
+const lapsing = (exp: number) =>
+  signedAt(`a.${Buffer.from(JSON.stringify({ iss: 'github.com', exp })).toString('base64url')}.c`);
 
 /** The UUID of attachment `at`, of many. */
 const numbered = (at: number) => `08c730b3-f0b0-4c7d-93a2-${String(at).padStart(12, '0')}`;
@@ -58,6 +62,7 @@ describe('Signatures', () => {
       `<img alt="${signedAt('a.b.c')}" title='src="${signedAt('a.b.c')}"' src="a.png">`,
       '<img src="https://camo.githubusercontent.com/abc/def">',
       `<a href="https://example.com/?url=${signedAt('a.b.c')}">a</a>`,
+      `<a href="https://example.com/?u=1,${signedAt('a.b.c')}">a</a>`,
       `<img src="https://private-user-images.githubusercontent.com.example.com/1/2-${UUID}.png?jwt=x">`,
     ].join('');
     expect(take('octocat', html)).toBe(html);
@@ -100,6 +105,43 @@ describe('Signatures', () => {
     expect(kept.find('octocat', LASTING)).toBeUndefined();
   });
 
+  it('keeps the one GitHub signed last, so one copied from another post never takes its place', () => {
+    const { kept, take, pass } = signatures();
+    const [copied, good, next] = [lapsing(1_000), lapsing(1_300), lapsing(1_600)];
+    const found = () => kept.find('octocat', LASTING)?.href;
+    // Whatever the computer's clock says, which may be far ahead of GitHub's.
+    pass(1_000_000_000);
+    take('octocat', shown(copied));
+    expect(found()).toBe(copied);
+    take('octocat', shown(good));
+    expect(take('octocat', shown(copied))).toBe(shown(LASTING));
+    expect(found()).toBe(good);
+    take('octocat', shown(next));
+    expect(found()).toBe(next);
+    // Once it hasn't opened its attachment, any other may.
+    kept.drop('octocat', LASTING, kept.find('octocat', LASTING)!);
+    take('octocat', shown(good));
+    expect(found()).toBe(good);
+  });
+
+  it('keeps a real one over one that claims to last for days, whichever was read first', () => {
+    const forged = shown(lapsing(9_999_999_999));
+    for (const posts of [
+      [forged, shown(lapsing(300))],
+      [shown(lapsing(300)), forged],
+    ]) {
+      const { kept, take } = signatures();
+      for (const post of posts) expect(take('octocat', post)).toBe(shown(LASTING));
+      expect(kept.find('octocat', LASTING)?.href).toBe(lapsing(300));
+    }
+    // Where the computer's clock is days behind, they're all the same to it, and GitHub's says.
+    const { kept, take } = signatures();
+    const [older, newer] = [lapsing(1_000_000), lapsing(1_000_300)];
+    take('octocat', shown(newer));
+    take('octocat', shown(older));
+    expect(kept.find('octocat', LASTING)?.href).toBe(newer);
+  });
+
   it('keeps the newest, so many at most', () => {
     const { kept, take } = signatures();
     for (let at = 0; at <= SIGNED_KEPT; at++) {
@@ -130,9 +172,12 @@ describe('Signatures', () => {
     pass(SIGNED_FOR);
     expect(await kept.renew('hubot', LASTING)).toBeUndefined();
     expect(reads).toBe(0);
-    // One that fails is asked for again, and one serves every attachment in the post.
+    // One that fails is read again only after a wait, and one serves every attachment in the post.
     html = Promise.reject(new Error('offline'));
     expect(await kept.renew('octocat', LASTING)).toBeUndefined();
+    expect(await kept.renew('octocat', other)).toBeUndefined();
+    expect(reads).toBe(1);
+    pass(READ_WAIT);
     html = Promise.resolve(`<img src="${signedAt('d.e.f')}">`);
     const [renewed, removed] = await Promise.all([
       kept.renew('octocat', LASTING),

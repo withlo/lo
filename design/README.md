@@ -352,7 +352,7 @@ time.
 | Pop   | A menu, popover, tooltip or palette fades in over 4 px from its anchor's side.                     | 90 ms in, 90 ms out  | `Popover`, `ContextMenu`, `Tooltip`, `Palette`, `Dialog` with `over`. |
 | Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                             |
 | Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                           |
-| Slide | Something that stays on screen goes from one place to another: a thumb.                            | 160 ms               | `move-slide`. `SegmentedControl` and `Switch` have it.                |
+| Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.       |
 | Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                               |
 | Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                 |
 | Fill  | A merge lands with no dialog to say so: the header's merge dot fills from a ring of its color.     | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
@@ -949,7 +949,7 @@ tokens. Their code is the source for how each one looks.
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |
 | Floating         | Dialog, Popover, ThreadPopover, ContextMenu, Palette, Tooltip, ToastStack                                                           |
 | Motion and waits | Collapse, Swap, Loading, Skeleton, Spinner, LogoMotion, Problem, EmptyState                                                         |
-| Review           | Thread, Note, Diff, CodeView, CommentBox                                                                                            |
+| Review           | Thread, Note, Diff, CodeView, CommentBox, Video                                                                                     |
 | Overview         | OverviewDocument, CodeBlock, Figure, Walkthrough, TabsAndFolds, Glossary, TermCard, TermRow, SectionHead, OverviewLine, StackLayers |
 | Flows            | Choice, Checklist, Composer, Peek, Timeline, SetupList, SetupItem, SetupDone                                                        |
 | Settings         | SettingsPage, SettingsGroup, Setting, SettingsList, SettingsListItem, SettingsCommand, ScopedList                                   |
@@ -1170,6 +1170,28 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**A video plays in its place,** wherever Markdown is drawn, with Lo's own player (`Video`).
+
+- **Its box never changes size:** 16 by 9 over a 32 px bar, as wide as the text up to 853 px, from
+  the first frame, whatever shape the video turns out to be. Its first picture is asked for once
+  it's within a screen of the one on screen, three at a time and the nearest first. One the reader
+  plays never waits.
+- **At rest** it has a play disc in the middle, and its bar says the file's name, where GitHub's
+  HTML does, and its length. Once it's played or moved, the bar has the time and the scrubber
+  instead. Sound, Show large and Open on GitHub stay at the bar's end.
+- **Nothing plays by itself,** one plays at a time, and it pauses once its view is hidden. Sound
+  starts off, and the reader's choice is every video's while the window is open.
+- **Keys** are its own while focus is in it, which a click gives it: `Space`, `←`, `→` and `⏎`
+  (`takeKeys`, and `editor: 'first'` in `keys.ts`). Every other key is the view's. It's one stop for
+  `Tab`, then Sound and Open on GitHub.
+- **Large,** it's the same element, grown from its place over the scrim, at the video's own shape
+  and 40 px clear of the window's edges. `Esc`, `⏎` or a click outside closes it, and `f` fills the
+  screen. No other key does anything, with a modifier or without, but the app's own, as `⌘Q`:
+  nothing behind it hears one.
+- **A wait** shows a spinner in the disc after 300 ms, once the reader has played it. **A failure**
+  says "Couldn’t play the video" in the picture's place, with "Try again"; it's also tried again as
+  the network comes back, and plays on from where it was.
 
 ## Overviews
 
