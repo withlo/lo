@@ -9,7 +9,7 @@ import { isMainThread } from 'node:worker_threads';
 
 import type { MessagePortMain } from 'electron';
 
-import { host, idOf, type Execute } from './host.ts';
+import { atWork, host, idOf, type Execute } from './host.ts';
 import { mainWay, memoryCap, pool, poolSize } from './pool.ts';
 import { findJob, largestHeap, loadRunners, windowRunners, type Runner } from './runners.ts';
 import testing from './testing.ts';
@@ -24,10 +24,17 @@ const found = import.meta.glob<Runner>('../features/*/background/index.ts', {
 // in it only in a build run from source, and only when asked.
 const runners = [...loadRunners(found), ...(process.env.LO_TEST_JOBS === '1' ? [testing] : [])];
 
+/** Tells main as the process gets to work, and as it's done, so its memory is measured meanwhile. */
+const working = atWork((now) => {
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a port, not a window.
+  process.parentPort.postMessage(now);
+});
+
 /** Answers the jobs of `served` sent on `port`, running them through `execute`. */
 function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[]): void {
   const jobs = host(served, execute);
   port.on('message', ({ data }) => {
+    const answered = working();
     jobs
       .receive(data)
       .catch((error: unknown) => {
@@ -39,6 +46,7 @@ function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[
           : { id, ok: false, error: { code: 'failed', message: 'The job request failed.' } };
       })
       .then((reply) => reply && port.postMessage(reply))
+      .finally(answered)
       .catch((error: unknown) => console.error("The background process couldn't reply:", error));
   });
   port.start();
