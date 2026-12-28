@@ -44,6 +44,11 @@ export interface FeatureContext<C extends Contract> {
   /** Git, which only main runs: what Lo found, and the cache of repositories once it's open. */
   readonly git: LocalGit;
   /**
+   * Lo's cache folder, which holds what it can get again: the repositories', once the cache is open,
+   * and whatever a feature keeps in a folder of its own there, made as it's first needed.
+   */
+  readonly cacheFolder: string;
+  /**
    * One of this feature's own services, or another feature's that it lists in its `uses`. It
    * answers once every feature has provided its services: in `start`, `stop` and handlers, not in
    * `provide`.
@@ -205,6 +210,7 @@ export function createRouter(
     /** Lo's database, migrated, for every feature's handlers. */
     database: Database;
     git: LocalGit;
+    cacheFolder: string;
     /** Every service the features' `service.ts` files define, which they must all provide. */
     services: readonly Service<unknown>[];
     /** How long features may take to stop: {@link STOP_LIMITS} unless said otherwise. */
@@ -221,6 +227,7 @@ export function createRouter(
     },
     database: options.database,
     git: options.git,
+    cacheFolder: options.cacheFolder,
     use(service) {
       const own = service.feature === contract.feature;
       if (!own && !uses.some((used) => used.id === service.id)) {

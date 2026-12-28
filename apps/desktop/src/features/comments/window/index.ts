@@ -140,6 +140,7 @@ import {
   showPopover,
 } from './popover.ts';
 import { renderPopover, renderThreads } from './render.ts';
+import { followSizes } from './sizes.ts';
 import { keepOnly } from './store.ts';
 import { checkUploads, keepUploadsOf, takeProgress } from './uploads.ts';
 import {
@@ -434,6 +435,7 @@ export default {
   ],
   start() {
     void askNonce();
+    followSizes();
     followVim();
     // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
     followThreadsMode((next) => {

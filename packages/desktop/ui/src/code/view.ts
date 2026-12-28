@@ -6998,7 +6998,9 @@ class View implements DiffView {
   /**
    * The change that gives the inline document, as `state` has it, file `file`'s lines from its diff
    * now, in place of those it had, whose placeholders were `gaps`' lines, for
-   * {@link View.#refreshAll} to draw: the inline layout has them at once.
+   * {@link View.#refreshAll} to draw: the inline layout has them at once. A closed file that had
+   * none gets them as it opens: until then a key that goes to its end stops at its header, not on a
+   * line nobody sees.
    */
   #replaceInline(
     file: number,
@@ -7007,7 +7009,7 @@ class View implements DiffView {
   ): Transaction[] {
     const inline = this.#inline!;
     const had = inline.layout.lines[file];
-    if (!had) return this.#addInline(file, state);
+    if (!had) return this.#closed.has(file) ? [] : this.#addInline(file, state);
     const diff = this.#diffs[file];
     const lines = this.#lines[file]!;
     const { header, count } = inline.layout.files[file]!;

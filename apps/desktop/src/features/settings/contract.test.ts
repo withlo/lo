@@ -213,13 +213,15 @@ describe('the contract', () => {
 
   it('says how much room the cache takes, or why it has none', () => {
     expect(cacheUsage.safeParse({ status: 'checking' }).success).toBe(true);
-    expect(cacheUsage.safeParse({ status: 'unavailable' }).success).toBe(true);
-    expect(cacheUsage.safeParse({ status: 'ready', used: 0, cap: 1 }).success).toBe(true);
+    expect(cacheUsage.safeParse({ status: 'unavailable', images: 0 }).success).toBe(true);
+    const ready = { status: 'ready', used: 0, cap: 1, images: 0 };
+    expect(cacheUsage.safeParse(ready).success).toBe(true);
     for (const bad of [
       { status: 'ready' },
-      { status: 'ready', used: -1, cap: 1 },
-      { status: 'ready', used: 1.5, cap: 1 },
-      { status: 'ready', used: 1, cap: 0 },
+      { ...ready, used: -1 },
+      { ...ready, used: 1.5 },
+      { ...ready, cap: 0 },
+      { ...ready, images: -1 },
       { status: 'checking', used: 1 },
       { status: 'gone' },
     ]) {

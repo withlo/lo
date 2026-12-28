@@ -810,7 +810,8 @@ interface Jump {
     key?: string;
     on: 'editor' | 'window';
   };
-  to: { path: string; header: boolean };
+  /** On the file's header or a line of it, or on its header only inline. */
+  to: { path: string; header: boolean | 'inline' };
 }
 
 const finder = (page: Page) => page.getByRole('dialog', { name: 'Go to file' });
@@ -829,11 +830,12 @@ const JUMPS: Jump[] = [
     to: { path: 'pnpm-lock.yaml', header: true },
   },
   {
+    // The last file starts closed: inline, its lines come only as it opens.
     name: 'G',
     ready: async () => {},
     go: (page) => press(page, 'Shift+G'),
     heard: { type: 'keydown', key: 'G', on: 'editor' },
-    to: { path: 'pnpm-lock.yaml', header: false },
+    to: { path: 'pnpm-lock.yaml', header: 'inline' },
   },
   {
     name: 'the finder',
@@ -1011,7 +1013,11 @@ for (const layout of ['inline', 'split'] as const) {
               .slice(shown)
               .filter((frame) => !frame.onScreen || Math.abs(frame.top - top) >= 1);
             expect(moved, `the cursor's line was at ${top}`).toEqual([]);
-            expect(await cursor(page)).toMatchObject(jump.to);
+            const { path, header } = jump.to;
+            expect(await cursor(page)).toMatchObject({
+              path,
+              header: header === 'inline' ? layout === 'inline' : header,
+            });
           });
         }
       }

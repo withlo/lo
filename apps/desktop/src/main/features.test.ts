@@ -54,6 +54,7 @@ function router() {
     log,
     database,
     git: noGit,
+    cacheFolder: '/cache',
     services,
   });
   routes.start();
@@ -208,6 +209,7 @@ describe('createRouter', () => {
       log: () => {},
       database: openDatabase(':memory:'),
       git: noGit,
+      cacheFolder: '/cache',
       services: [],
     });
     expect(() => routes.start()).toThrow(z.ZodError);
@@ -224,6 +226,7 @@ function start(features: readonly Feature[], defined: readonly Service<unknown>[
     log: () => {},
     database: openDatabase(':memory:'),
     git: noGit,
+    cacheFolder: '/cache',
     services: defined,
   });
   routes.start();
@@ -249,6 +252,7 @@ function routerOf(features: readonly Feature[], stopLimits?: StopLimits) {
     log,
     database: openDatabase(':memory:'),
     git: noGit,
+    cacheFolder: '/cache',
     services: [],
     stopLimits,
   });
