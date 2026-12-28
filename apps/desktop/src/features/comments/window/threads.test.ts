@@ -238,6 +238,17 @@ function shown(id: string): string[] | undefined {
   return held.get(id).threads?.threads.map((each) => each.id);
 }
 
+/** Main's threads of view `id`, with the comment of send `one` alone, in your pending review. */
+function ownPending(id: string): ThreadsView {
+  return view(id, [takenAs('T1', 'one', 'PENDING')]);
+}
+
+/** How many pending comments the window counts in view `id`. */
+function counted(id: string): number {
+  const review = held.get(id).review?.review;
+  return review?.kind === 'pending' ? review.comments : 0;
+}
+
 describe('threads with a comment the reader sent', () => {
   let drawn: string[] = [];
 
@@ -308,11 +319,6 @@ describe('threads with a comment the reader sent', () => {
 
   it('hold one GitHub has before its answer comes once, and count it once, whichever is read first', () => {
     const none = { kind: 'none' } as const;
-    const own = (id: string) => view(id, [takenAs('T1', 'one', 'PENDING')]);
-    const count = (id: string) => {
-      const review = held.get(id).review?.review;
-      return review?.kind === 'pending' ? review.comments : 0;
-    };
     const before = (id: string) => {
       takeThreads(view(id, []));
       takeReview({ id, review: none });
@@ -322,19 +328,19 @@ describe('threads with a comment the reader sent', () => {
     // The review first, then the threads, which name it.
     const first = before(fresh());
     takeReview(pending(first, 1));
-    expect([shown(first), count(first)]).toEqual([[sentId('one')], 1]);
-    takeThreads(own(first));
-    expect([shown(first), count(first)]).toEqual([['T1'], 1]);
+    expect([shown(first), counted(first)]).toEqual([[sentId('one')], 1]);
+    takeThreads(ownPending(first));
+    expect([shown(first), counted(first)]).toEqual([['T1'], 1]);
     takeReview(pending(first, 1, ['one']));
     layComment(first, going('one', { state: 'sent' }));
-    expect([shown(first), count(first)]).toEqual([['T1'], 1]);
+    expect([shown(first), counted(first)]).toEqual([['T1'], 1]);
     // The threads first, with the review as it was, though main counts it there by then.
     const second = before(fresh());
-    takeThreads(own(second));
+    takeThreads(ownPending(second));
     takeReview({ id: second, review: none, sent: ['one'] });
-    expect([shown(second), count(second)]).toEqual([['T1'], 1]);
+    expect([shown(second), counted(second)]).toEqual([['T1'], 1]);
     takeReview(pending(second, 1, ['one']));
-    expect([shown(second), count(second)]).toEqual([['T1'], 1]);
+    expect([shown(second), counted(second)]).toEqual([['T1'], 1]);
   });
 
   it('let one GitHub took go, drawn again, where they never come to hold it', () => {

@@ -1770,6 +1770,16 @@ async function uploading() {
   return { drawn, box, draft: box.state.text, uploaded, end };
 }
 
+/** A box sent with a file still on its way into it. */
+async function sentUploading() {
+  const made = await uploading();
+  made.box.set({ focused: true });
+  let answer!: (outcome: SendOutcome) => void;
+  answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
+  const sent = send(made.box, 'review');
+  return { ...made, sent, answer: (outcome: SendOutcome) => answer(outcome) };
+}
+
 /** `c` on old line 5, which the diff has on line 7 once it starts elsewhere, `text` typed. */
 async function onOldFive(text: string) {
   const fake = fakeDiff();
@@ -3532,16 +3542,6 @@ describe('sending', () => {
   });
 
   describe('while a file uploads', () => {
-    /** A box sent, `how`, with a file still on its way into it. */
-    const sentUploading = async () => {
-      const made = await uploading();
-      made.box.set({ focused: true });
-      let answer!: (outcome: SendOutcome) => void;
-      answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
-      const sent = send(made.box, 'review');
-      return { ...made, sent, answer: (outcome: SendOutcome) => answer(outcome) };
-    };
-
     test('it’s the comment it is from the press, and goes once the file is in, with it', async () => {
       const { drawn, box, draft, sent, uploaded, answer } = await sentUploading();
       expect(drawn[0]!.composer.closed).toBe('close');
@@ -3578,14 +3578,9 @@ describe('sending', () => {
 
     test('gone offline by the time the file is in, nothing goes, and its box says so', async () => {
       const { box, sent, uploaded } = await sentUploading();
-      const pull = said.pull as object;
-      onTestFinished(() => {
-        said.pull = pull;
+      said.pull = pull({
+        connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: 'down' },
       });
-      said.pull = {
-        ...pull,
-        connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: '' },
-      };
       uploaded();
       await sent;
       expect(asked('comments.send')).toEqual([]);
