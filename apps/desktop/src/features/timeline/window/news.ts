@@ -121,6 +121,10 @@ const CALLED = {
 } as const;
 type Called = keyof typeof CALLED;
 
+function calledOf(kind: Row['kind']): Called {
+  return kind === 'comment' || kind === 'review' ? kind : 'event';
+}
+
 /** Replies that came to a thread and haven't been on screen: how many, and the review it's under. */
 export interface NewReplies {
   readonly count: number;
@@ -176,7 +180,7 @@ export function newsOf(
   const held = new Set(came.map((row) => row.key));
   const fresh = next.flatMap(({ key, kind }): { key: string; called: Called; count: number }[] => [
     ...(kind !== 'older' && !own.has(key) && (held.has(key) || unseen.has(key))
-      ? [{ key, called: kind === 'comment' || kind === 'review' ? kind : 'event', count: 1 }]
+      ? [{ key, called: calledOf(kind), count: 1 }]
       : []),
     ...[...replies].flatMap(([line, { review, count }]) =>
       review === key ? [{ key: line, called: 'reply' as const, count }] : [],
