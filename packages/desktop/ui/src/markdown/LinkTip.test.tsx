@@ -69,6 +69,13 @@ async function after(change: () => void): Promise<void> {
   });
 }
 
+/** Lets `ms` go by. */
+function pass(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
 const mouse = (target: Element, type: string) => () => {
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
 };
@@ -85,6 +92,32 @@ describe('a link’s tooltip', () => {
     expect(links.map((link) => tipOf(link))).toEqual(said);
     expect(links.map((link) => link.getAttribute('aria-description') ?? undefined)).toEqual(said);
     expect(page.querySelector('[title], [href]')).toBeNull();
+  });
+
+  it('comes at once beside one that’s showing or just went, and after a rest otherwise', () => {
+    // Long after those of the tests before.
+    vi.advanceTimersByTime(60_000);
+    const page = render(<Markdown tree={linking([PAGE, 'here'], [LOCAL, 'there'])} />);
+    const [here, there] = [...page.querySelectorAll('a')];
+    act(mouse(here!, 'mouseover'));
+    pass(TOOLTIP_DELAY - 1);
+    expect(tip()).toBeNull();
+    pass(1);
+    expect(tip()?.textContent).toBe(PAGE);
+    act(() => {
+      mouse(here!, 'mouseout')();
+      mouse(there!, 'mouseover')();
+    });
+    expect(tip()?.textContent).toBe(`Copies ${LOCAL}`);
+    act(mouse(there!, 'mouseout'));
+    pass(300);
+    expect(tip()).toBeNull();
+    act(mouse(here!, 'mouseover'));
+    expect(tip()?.textContent).toBe(PAGE);
+    act(mouse(here!, 'mouseout'));
+    pass(TOOLTIP_DELAY);
+    act(mouse(there!, 'mouseover'));
+    expect(tip()).toBeNull();
   });
 
   it('comes for focus a key moved to it, and never for focus put on it', async () => {

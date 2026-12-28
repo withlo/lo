@@ -6,7 +6,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { COPIED_MS, type CopySaid } from '../CopyButton.tsx';
-import { TipAt, TOOLTIP_DELAY } from '../Tooltip.tsx';
+import { TipAt, tooltipDelay } from '../Tooltip.tsx';
 
 /** What the tooltip says, and of which link, on which of the lines it wraps to. */
 interface Said {
@@ -36,14 +36,16 @@ export class LinkTips {
     this.#say = say;
   }
 
-  /** The pointer came onto `link`, at `at`: its tooltip comes once it has rested there. */
+  /**
+   * The pointer came onto `link`, at `at`: its tooltip comes once it has rested there, or at once
+   * after another's, so a line of links can be read by running the pointer along it.
+   */
   rest(link: HTMLElement, words: string, at: Point): void {
     this.#drop();
-    const line = lineAt(link, at);
-    this.#next = {
-      link,
-      timer: setTimeout(() => this.#show({ link, line, words }), TOOLTIP_DELAY),
-    };
+    const said = { link, line: lineAt(link, at), words };
+    const delay = tooltipDelay();
+    if (delay === 0) this.#show(said);
+    else this.#next = { link, timer: setTimeout(() => this.#show(said), delay) };
   }
 
   /** A key moved focus to `link`: its tooltip comes at once. */

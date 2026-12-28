@@ -4,6 +4,7 @@ import {
   Fragment,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactElement,
@@ -17,6 +18,33 @@ import { Key } from './Key.tsx';
 
 /** How long the pointer rests on a control before its tooltip comes, in milliseconds. */
 export const TOOLTIP_DELAY = 500;
+
+/** How long after a tooltip has gone the next one still comes at once, in milliseconds. */
+const TOOLTIP_STILL = 400;
+
+/** The tooltips on screen now, and when the last one went. */
+const showing = { count: 0, until: Number.NEGATIVE_INFINITY };
+
+/**
+ * How long the pointer rests on something before the tooltip its owner opens comes ({@link TipAt}):
+ * not at all while another shows or just did, as in a {@link TooltipGroup}.
+ */
+export function tooltipDelay(): number {
+  const isShowing = showing.count > 0 || performance.now() - showing.until < TOOLTIP_STILL;
+  return isShowing ? 0 : TOOLTIP_DELAY;
+}
+
+/** In each tooltip, for as long as it's on screen. */
+function Showing(): null {
+  useEffect(() => {
+    showing.count += 1;
+    return () => {
+      showing.count -= 1;
+      showing.until = performance.now();
+    };
+  }, []);
+  return null;
+}
 
 const Container = createContext<HTMLElement | null | undefined>(undefined);
 
@@ -33,7 +61,7 @@ export interface TooltipGroupProps {
  */
 export function TooltipGroup({ children, container }: TooltipGroupProps) {
   return (
-    <Base.Provider delay={TOOLTIP_DELAY} closeDelay={0}>
+    <Base.Provider delay={TOOLTIP_DELAY} closeDelay={0} timeout={TOOLTIP_STILL}>
       <Container value={container}>{children}</Container>
     </Base.Provider>
   );
@@ -183,6 +211,7 @@ function Box({
         className="z-tooltip"
       >
         <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
+          <Showing />
           {children}
         </Base.Popup>
       </Base.Positioner>
