@@ -77,10 +77,12 @@ function at(line: number) {
   return { kind: 'line', at: { file: 'f', side: 'new', line } } as const;
 }
 
-describe('a line another revision may have', () => {
-  /** Line `line` of `WAS`, as `lines` have it. */
-  const still = (line: number, lines: readonly string[]) => lineStill(nearby(WAS, line)!, lines);
+/** Line `line` of `WAS`, as `lines` have it, if they do. */
+function still(line: number, lines: readonly string[]): number | undefined {
+  return lineStill(nearby(WAS, line)!, lines);
+}
 
+describe('a line another revision may have', () => {
   it('is there with some of what was around it', () => {
     expect(still(8, WAS)).toBe(8);
     expect(still(8, ['// new', ...WAS.slice(0, 8)])).toBe(9);

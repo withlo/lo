@@ -202,7 +202,7 @@ export class CodeIndex {
         (each) => each.new === commit || each.old === commit,
       ) ?? now;
     if (!input) return undefined;
-    const side = (commit: Oid): Side => ({ commit, tree: this.#builds.get(commit)?.tree });
+    const side = (at: Oid): Side => ({ commit: at, tree: this.#builds.get(at)?.tree });
     return {
       clone: input.clone,
       new: side(input.new),
