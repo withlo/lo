@@ -1,27 +1,31 @@
-// Each view's timeline in the window: what main last sent of it and what of that is on screen,
-// what goes beside its description, the tab's revisions, the row the keyboard is on, and the hidden
-// comments the reader chose to show. Each is kept with its tab and goes when the tab closes. What
-// main sends while the timeline is on screen waits for the reader's next key, click or scroll,
-// unless it's what their own write changed (`holding.ts`).
-
-import { KEY_EVENT } from '@lo/ui/commands';
+// Each view's timeline in the window: what main last sent of it, what of that is on screen, and what
+// of it the reader hasn't seen; what goes beside its description, the tab's revisions, the row the
+// keyboard is on, and the hidden comments the reader chose to show. Each is kept with its tab and
+// goes when the tab closes. What main sends while the timeline is on screen is held where it would
+// move what's there, unless it's what the reader did (`holding.ts`, `place.ts`), and what they
+// haven't seen is said (`news.ts`), until they ask for it.
 
 import type { PullWrite } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
-import { tabState } from '../../tab/window/shared.ts';
-import type { Sidebar, SidebarView, TimelineView } from '../contract.ts';
+import { namedIn, pullOf, tabState } from '../../tab/window/shared.ts';
+import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
+import { type Changes, changesOf, type News, newsOf, ownIn } from './news.ts';
+import { type Row, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
 export const timelines = tabState<TimelineView | undefined>(() => undefined);
-/** What of it is on screen: what main last sent, or, while the reader looks, what came before. */
+/** What of it is on screen: what main last sent, or, while that's held, what came before. */
 export const shownTimelines = tabState<TimelineView | undefined>(() => undefined);
+/**
+ * The events that have come to each view's timeline since it was read and haven't been on screen,
+ * by their rows' keys: none that the reader did.
+ */
+export const unseen = tabState<ReadonlySet<string>>(() => new Set());
 /** The reader's own writes whose change each view's timeline shows at once, as it comes. */
 const claims = tabState<readonly Claim[]>(() => []);
-/** The views whose timeline is on screen. */
-const looked = new Set<string>();
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
 export const comparisons = tabState<ComparisonView | undefined>(() => undefined);
 /** The row the keyboard is on, by its key: the first row until the reader moves. */
@@ -29,71 +33,155 @@ export const focusedRows = tabState<string | undefined>(() => undefined);
 /** The hidden comments and reviews the reader chose to show, by their keys. */
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 
-/** What takes each view's reading place as its timeline changes on screen. */
-const placeTakers = new Map<string, () => void>();
+/** A timeline on screen, as what comes to it asks of it. */
+export interface OnScreen {
+  /** Takes where the reader is in it, just before what main sent goes on screen. */
+  take(): void;
+  /** Whether nothing on screen moves by itself as `changes` come to its rows. */
+  still(changes: Changes): boolean;
+  /** Which of the rows `keys` are on screen. */
+  seen(keys: ReadonlySet<string>): readonly string[];
+}
 
-/**
- * Says `take` takes where the reader is in view `view`'s timeline, just before what main sent goes
- * on screen, until the returned function.
- */
-export function beforeShowing(view: string, take: () => void): () => void {
-  placeTakers.set(view, take);
-  return () => {
-    if (placeTakers.get(view) === take) placeTakers.delete(view);
+/** Each view's timeline that's on screen. */
+const looked = new Map<string, OnScreen>();
+
+/** The rows of a timeline that isn't read yet. */
+export const NO_ROWS: readonly Row[] = [];
+
+/** The rows each timeline was last drawn as, and what they were made from beside it. */
+const drawnAs = new WeakMap<
+  Timeline,
+  { readonly repository: string; readonly context: RowsContext; readonly rows: readonly Row[] }
+>();
+
+/** The rows `view` is drawn as, the same ones until something they're made from changes. */
+export function rowsIn(view: TimelineView): readonly Row[] {
+  const { id, timeline } = view;
+  if (!timeline) return NO_ROWS;
+  const named = namedIn(id);
+  const repository = named ? `${named.owner}/${named.repo}` : '';
+  const context: RowsContext = {
+    sidebar: sidebars.get(id),
+    revisions: comparisons.get(id),
+    author: pullOf(id)?.header?.author ?? undefined,
+    // A timeline that's still loading is its newest page, while the older events are read.
+    reading: view.status === 'loading',
   };
+  const last = drawnAs.get(timeline);
+  if (
+    last?.repository === repository &&
+    last.context.sidebar === context.sidebar &&
+    last.context.revisions === context.revisions &&
+    last.context.author === context.author &&
+    last.context.reading === context.reading
+  ) {
+    return last.rows;
+  }
+  const rows = rowsOf(timeline, repository, context);
+  drawnAs.set(timeline, { repository, context, rows });
+  return rows;
+}
+
+/** A timeline's rows, with what they change of those drawn, and what's news of that. */
+interface Held {
+  readonly drawn: readonly Row[];
+  readonly login: string | undefined;
+  readonly changes: Changes;
+  /** What's news, with the events that hadn't been on screen as it was worked out. */
+  news?: { readonly unseen: ReadonlySet<string>; readonly said: News | undefined };
+}
+
+/** What each timeline's rows changed of those drawn, as last worked out: once for each two. */
+const heldAs = new WeakMap<readonly Row[], Held>();
+
+/** What `next`, what main last sent of a timeline, changes of `drawn`, what's on screen of it. */
+function heldIn(drawn: TimelineView, next: TimelineView): Held {
+  const [before, rows] = [rowsIn(drawn), rowsIn(next)];
+  const login = loginOf(next.id);
+  const last = heldAs.get(rows);
+  if (last?.drawn === before && last.login === login) return last;
+  const held = { drawn: before, login, changes: changesOf(before, rows, login) };
+  heldAs.set(rows, held);
+  return held;
 }
 
 /** Puts what main last sent of view `id`'s timeline on screen. */
-function show(id: string): void {
+export function showHeld(id: string): void {
   const view = timelines.get(id);
   if (view === undefined || view === shownTimelines.get(id)) return;
-  placeTakers.get(id)?.();
+  looked.get(id)?.take();
   shownTimelines.set(id, view);
   const waiting = claims.get(id);
   if (waiting.length > 0) claims.set(id, stillToCome(waiting, view.timeline, Date.now()));
 }
 
+/** Shows what main last sent of view `id`'s timeline if that moves nothing on screen. */
+function showIfStill(id: string): void {
+  const [drawn, next, place] = [shownTimelines.get(id), timelines.get(id), looked.get(id)];
+  if (!drawn || !next || drawn === next) return;
+  if (place?.still(heldIn(drawn, next).changes)) showHeld(id);
+}
+
+/** What came to a timeline as `view` took the place of `before`, which the reader has yet to see. */
+function noteNew(before: TimelineView | undefined, view: TimelineView): void {
+  // What the first read brings, a page at a time, isn't new.
+  if (before?.status !== 'ready' || !before.timeline || !view.timeline) return;
+  const had = new Set(rowsIn(before).map((row) => row.key));
+  const rows = rowsIn(view);
+  const own = ownIn(rows, loginOf(view.id));
+  const came = rows.flatMap(({ key }) => (had.has(key) || own.has(key) ? [] : [key]));
+  if (came.length > 0) unseen.update(view.id, (keys) => new Set([...keys, ...came]));
+}
+
 export function takeTimeline(view: TimelineView): void {
-  timelines.set(view.id, view);
-  const go = atOnce(
-    view,
-    shownTimelines.get(view.id),
-    looked.has(view.id),
-    claims.get(view.id),
-    Date.now(),
-  );
-  if (go) show(view.id);
+  const { id } = view;
+  const before = timelines.get(id);
+  timelines.set(id, view);
+  noteNew(before, view);
+  const go = atOnce(view, shownTimelines.get(id), looked.has(id), claims.get(id), Date.now());
+  if (go) showHeld(id);
+  else showIfStill(id);
 }
 
 /**
- * The reader's input that shows what came while they looked: a key, as the key listener tells the
- * focused element of it once it's their input (`KEY_EVENT`), those Lo's commands take among them
- * and a sequence's only as it ends; a click; or a scroll.
+ * View `id`'s timeline is on screen, `place`, until the returned function. What comes while it isn't
+ * goes on screen at once, and so does what's held, as it goes.
  */
-const INPUT = [KEY_EVENT, 'pointerdown', 'wheel', 'touchstart'] as const;
-
-/**
- * Has view `id`'s timeline show what's come since at the reader's next key, click or scroll, until
- * the returned function stops it.
- */
-export function showHeldOnInput(id: string): () => void {
-  const input = () => show(id);
-  for (const type of INPUT) document.addEventListener(type, input, true);
+export function look(id: string, place: OnScreen): () => void {
+  looked.set(id, place);
   return () => {
-    for (const type of INPUT) document.removeEventListener(type, input, true);
+    if (looked.get(id) !== place) return;
+    looked.delete(id);
+    showHeld(id);
   };
 }
 
 /**
- * Says whether view `id`'s timeline is on screen. What comes while it isn't goes on screen at once,
- * and so does what came while it was, as it goes.
+ * What's on screen of view `id`'s timeline changed, as the reader scrolled it or its rows came: the
+ * new events there have been seen, and what's held shows if it moves nothing there now.
  */
-export function setLooked(id: string, on: boolean): void {
-  if (on) looked.add(id);
-  else {
-    looked.delete(id);
-    show(id);
+export function lookAgain(id: string): void {
+  showIfStill(id);
+  const keys = unseen.get(id);
+  if (keys.size === 0) return;
+  const seen = looked.get(id)?.seen(keys) ?? [];
+  if (seen.length === 0) return;
+  const left = new Set(keys);
+  for (const key of seen) left.delete(key);
+  unseen.set(id, left);
+}
+
+/** What has come to view `id`'s timeline that the reader hasn't seen, if anything has. */
+export function newsIn(id: string): News | undefined {
+  const [drawn, next] = [shownTimelines.get(id), timelines.get(id)];
+  if (!drawn?.timeline || !next?.timeline) return undefined;
+  const held = heldIn(drawn, next);
+  const keys = unseen.get(id);
+  if (held.news?.unseen !== keys) {
+    held.news = { unseen: keys, said: newsOf(rowsIn(next), held.changes, keys) };
   }
+  return held.news.said;
 }
 
 /**
@@ -110,7 +198,7 @@ export function claim(view: string, write: PullWrite): void {
     { write, until: Date.now() + CLAIM_FOR, had, after, by },
   ]);
   // It may be here already, held.
-  show(view);
+  showHeld(view);
 }
 
 export function takeSidebar(view: SidebarView): void {

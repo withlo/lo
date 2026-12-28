@@ -316,59 +316,37 @@ function side(path: Buffer, mode: FileMode | undefined, oid: Oid): FileVersion |
 }
 
 /**
- * The blobs on both sides of `git diff --raw -z --no-renames` output, without submodules' commits
- * or the zeros of a side that isn't there. Each entry is its header, then its path, so a path
- * that starts with `:` is never taken for an entry.
+ * A path two trees differ at, and what each has there, as `git diff --raw -z --no-renames` lists it:
+ * a renamed file is one removed and one added.
  */
-export function rawDiffBlobs(output: Uint8Array, maxEntries = MAX_ENTRIES): Oid[] {
-  checkCount(output, maxEntries, 'git diff --raw');
-  const fields = new Fields(output);
-  const blobs: Oid[] = [];
-  while (!fields.done) {
-    const field = fields.next();
-    if (field === undefined) break;
-    if (field.length === 0) continue;
-    // Its path.
-    fields.next();
-    const header = field.toString('latin1');
-    if (!header.startsWith(':')) {
-      throw new GitError({
-        kind: 'git',
-        command: 'git diff --raw',
-        message: `printed an unexpected entry ${JSON.stringify(displayPath(field))}`,
-      });
-    }
-    const [oldMode, newMode, oldOid, newOid] = header.slice(1).split(' ');
-    for (const [mode, oid] of [
-      [oldMode, oldOid],
-      [newMode, newOid],
-    ]) {
-      if (mode === undefined || oid === undefined || mode === '160000' || /^0+$/.test(oid)) {
-        continue;
-      }
-      blobs.push(parseOid(oid));
-    }
-  }
-  return blobs;
-}
-
-/** One file of `git diff --raw -z --no-renames`: its path, and each side's mode and blob. */
-export interface RawRecord {
+export interface ChangedEntry {
   readonly path: Buffer;
   /** `A`dded, `D`eleted, `M`odified, or `T`, its type changed. */
   readonly status: string;
   /** Each side's mode, none for a side that isn't there. */
   readonly oldMode: FileMode | undefined;
   readonly newMode: FileMode | undefined;
+  /** Each side's blob, or a submodule's commit: zeros for a side that isn't there. */
   readonly oldOid: Oid;
   readonly newOid: Oid;
 }
 
+/**
+ * The blobs on both sides of `entries`, without submodules' commits or the zeros of a side that
+ * isn't there.
+ */
+export function entryBlobs(entries: readonly ChangedEntry[]): Oid[] {
+  return entries.flatMap(({ oldMode, newMode, oldOid, newOid }) => [
+    ...(oldMode === undefined || oldMode === 'submodule' ? [] : [oldOid]),
+    ...(newMode === undefined || newMode === 'submodule' ? [] : [newOid]),
+  ]);
+}
+
 /** Reads `git diff --raw -z --no-renames --no-abbrev`: a header, then a path, for each file. */
-export function parseRawRecords(output: Uint8Array, maxEntries = MAX_ENTRIES): RawRecord[] {
+export function parseChangedEntries(output: Uint8Array, maxEntries = MAX_ENTRIES): ChangedEntry[] {
   checkCount(output, maxEntries, 'git diff --raw');
   const fields = new Fields(output);
-  const records: RawRecord[] = [];
+  const entries: ChangedEntry[] = [];
   while (!fields.done) {
     const field = fields.next();
     const path = fields.next();
@@ -376,7 +354,7 @@ export function parseRawRecords(output: Uint8Array, maxEntries = MAX_ENTRIES): R
       throw unexpected(`entry ${JSON.stringify(displayPath(field ?? Buffer.alloc(0)))}`);
     }
     const { status, oldMode, newMode, oldOid, newOid } = parseRawHeader(ascii(field));
-    records.push({ path, status, oldMode, newMode, oldOid, newOid });
+    entries.push({ path, status, oldMode, newMode, oldOid, newOid });
   }
-  return records;
+  return entries;
 }
