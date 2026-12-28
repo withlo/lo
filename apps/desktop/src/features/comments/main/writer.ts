@@ -1755,7 +1755,8 @@ export class Writer {
 
   /** The views that passed over a draft of `target`'s on its way look where it goes, now it isn't. */
   #lookAgain({ login, pull }: Target): void {
-    for (const id of this.#passed) {
+    // A copy: a look adds the view again where another draft is still on its way.
+    for (const id of [...this.#passed]) {
       const at = this.#targetOf(id);
       if (at && !(sameLogin(at.login, login) && at.pull.equals(pull))) continue;
       this.#passed.delete(id);
