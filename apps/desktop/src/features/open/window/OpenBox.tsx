@@ -232,6 +232,10 @@ function footNote(state: BoxState, typed: Typed, preview: Preview | undefined): 
     const failed = state.searched?.words === typed.words && state.searched.failed !== null;
     return failed ? <span role="status">{SEARCH_FAILED}</span> : undefined;
   }
+  // Over the pull requests a number matches otherwise.
+  if (preview?.kind === 'blocked') {
+    return <span role="status">{blockedWords(preview.why, preview).title}</span>;
+  }
   if (preview?.kind !== 'pull' || preview.as.kind !== 'ask') return undefined;
   return preview.as.remember === 'owner'
     ? `Remembered for every ${preview.owner} repo`
