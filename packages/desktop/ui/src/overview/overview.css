@@ -327,17 +327,27 @@
  * amber when it's out of date, red when it can't be shown, a hollow ring when there's none.
  */
 .lo-ovmark {
+  --mark: var(--lo-accent);
   flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--lo-accent);
+  color: var(--mark);
+  background: var(--mark);
 }
 .lo-ovmark--stale {
-  background: var(--lo-warning);
+  --mark: var(--lo-warning);
 }
 .lo-ovmark--error {
-  background: var(--lo-danger);
+  --mark: var(--lo-danger);
+}
+/* It came after the tab went on without it, and hasn't been seen: a ring of its color round it, and
+   its segment's name as bright as the chosen one's. */
+.lo-ovmark--ready {
+  outline: 3px solid color-mix(in srgb, var(--mark) 30%, transparent);
+}
+button:has(> .lo-ovmark--ready) {
+  color: var(--lo-fg);
 }
 .lo-ovmark--none {
   background: transparent;

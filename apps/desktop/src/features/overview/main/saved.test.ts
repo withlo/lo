@@ -27,6 +27,23 @@ describe('SavedRefs', () => {
     expect(saved.get({ repository: 'rozed-dev/e2e', number: 80 })).toBeUndefined();
   });
 
+  it('keeps that a pull request had none, which isn’t the same as not having read it', () => {
+    const db = database();
+    const saved = new SavedRefs(db);
+    const pull = { repository: 'rozed-dev/e2e', number: 80 };
+    saved.set(pull, null);
+    expect(saved.get(pull)).toBeNull();
+    // Closed, there's nothing of it to hold.
+    saved.close(pull, true);
+    expect(saved.get(pull)).toBeNull();
+    saved.set(pull, COMMIT);
+    expect(saved.get(pull)).toEqual(COMMIT);
+    // None now: the files it held are let go.
+    saved.set(pull, null);
+    expect(saved.get(pull)).toBeNull();
+    expect(db.prepare('SELECT count(*) AS rows FROM overview_ref_files').get()?.rows).toBe(0);
+  });
+
   it('forgets one that no longer reads as the window takes it', () => {
     const db = database();
     const lines: string[] = [];

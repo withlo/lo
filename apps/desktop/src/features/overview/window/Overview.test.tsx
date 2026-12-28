@@ -3,8 +3,8 @@
 // overview checked as the window checks it, in this process: what it draws while the tab opens and
 // after, each state, and that a result checked again, or copied, leaves every node on screen as it
 // was, its folds open and its focus where it was. Which view the tab opened on, as Settings said,
-// and showing the timeline in the overview's place are stood in for, so each test says what the tab
-// opened on and sees when the tab hands over to the timeline.
+// what main said of its pull request, and showing another view in the overview's place are stood in
+// for, so each test says what the tab opened on and sees when the tab hands over to that view.
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import { commandsOf, findScope, listen, NO_TARGET, scopeTarget } from '@lo/ui/commands';
@@ -21,6 +21,7 @@ import { Slots } from '../../../window/slots.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import { HOLD_LIMIT } from '../../revisions/contract.ts';
 import tabKeys from '../../tab/keys.ts';
+import type { PullView } from '../../tab/contract.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { OverviewCommit, OverviewState, SkillState } from '../contract.ts';
 import keys from '../keys.ts';
@@ -34,23 +35,26 @@ import { copyPrompt as copyPromptOf } from './copy.ts';
 import { standingOf } from './facts.ts';
 import { revealBlock, setOpener } from './follow.ts';
 import { OverviewMark } from './Mark.tsx';
-import { choosing, openings, overviewPlace } from './opening.ts';
+import { choosing, offered, openings, overviewPlace } from './opening.ts';
 import { OverviewView } from './Overview.tsx';
 import { folds, isCollapsed, openShown } from './sections.ts';
 import { blockInOverview, blockKey } from './shared.ts';
-import { OverviewStatus } from './Status.tsx';
 import { stackStates, subjects } from './stack.ts';
 import { checked, publish, readAgain, states } from './store.ts';
 
-/** The middle view the tab opened on, as Settings said, the tab on screen, and the one of a run. */
+/**
+ * The middle view the tab opened on, as Settings said, the tab on screen, the one of a run, and what
+ * main said of the pull request, with its header there.
+ */
 const tabs = vi.hoisted(() => ({
   opened: 'overview.view' as string | undefined,
   active: undefined as PullTab | undefined,
   run: undefined as PullTab | undefined,
+  pull: undefined as PullView | undefined,
 }));
-/** The timeline, shown in the overview's place as the tab hands over to it. */
+/** The view shown in the overview's place as the tab hands over to it. */
 const showInstead = vi.hoisted(() =>
-  vi.fn<(tab: string, asOpens?: boolean) => boolean>(() => true),
+  vi.fn<(tab: string, asOpens?: boolean, view?: string) => boolean>(() => true),
 );
 
 vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
@@ -59,6 +63,7 @@ vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
   openedOn: () => tabs.opened,
   runOf: (id: string) => (tabs.run?.id === id ? tabs.run.run : undefined),
   showInstead,
+  usePull: () => tabs.pull,
 }));
 
 const encoder = new TextEncoder();
@@ -163,6 +168,7 @@ const nextLayer = vi.hoisted(() => vi.fn<() => void>());
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  tabs.pull = pullAs('account', false);
   // Listened to as the window listens, which holds it too, so keys run their commands and the
   // views' buttons find theirs.
   listen(
@@ -192,6 +198,7 @@ afterEach(() => {
   vi.useRealTimers();
   tabs.opened = 'overview.view';
   tabs.run = undefined;
+  tabs.pull = pullAs('account', false);
   showInstead.mockClear();
   checkUpdates.mockClear();
   copyPrompt.mockClear();
@@ -274,6 +281,33 @@ async function until(done: () => boolean): Promise<void> {
   expect(done()).toBe(true);
 }
 
+/** What main says of the pull request, read as an account or as nobody, its header there or not. */
+function pullAs(kind: 'account' | 'anonymous', header = true): PullView {
+  return {
+    id: 't0',
+    loading: !header,
+    acting: kind === 'account' ? { kind, login: 'ravi-k' } : { kind },
+    header: header
+      ? {
+          title: 'Limit bursts',
+          state: 'open',
+          author: 'ravi-k',
+          head: { branch: 'burst', fork: null },
+          base: { branch: 'main' },
+        }
+      : null,
+    connection: { kind: 'live' },
+    problem: null,
+    shown: null,
+    newer: null,
+  };
+}
+
+/** What the view switch's mark says of the overview. */
+function markSays(view: HTMLElement): string | null | undefined {
+  return view.querySelector('.lo-ovmark')?.getAttribute('aria-label');
+}
+
 /** What keys act on, and the menu key opens the menu of, where focus is. */
 function focusedTarget() {
   return scopeTarget(findScope(document.activeElement));
@@ -296,8 +330,7 @@ async function checkedFor(tab: PullTab): Promise<void> {
 
 /**
  * The overview's view for `tab`, in a window of its own, or in `parent`, with the overview's mark
- * and its item in the status bar beside it; on screen until `shown` says the reader showed another
- * view.
+ * beside it; on screen until `shown` says the reader showed another view.
  */
 function render(tab: PullTab, parent: HTMLElement = document.body) {
   const container = document.createElement('div');
@@ -309,9 +342,6 @@ function render(tab: PullTab, parent: HTMLElement = document.body) {
       root.render(
         <Slots views={[]}>
           <OverviewMark tab={tab} />
-          <footer>
-            <OverviewStatus tab={tab} />
-          </footer>
           <OverviewView tab={tab} shown={shown} />
         </Slots>,
       ),
@@ -414,13 +444,19 @@ describe('as the tab opens', () => {
     expect(status()?.querySelector('p')?.textContent).toBe('Opening pull request…');
     expect(skeleton()).toBeNull();
     expect(choosing.now(tab.id)).toBe(true);
-    // There's one, whose code is still coming.
+    // There's one, still being read: the view is the overview's, and waits as it for as long as it
+    // takes, past the bound on not knowing.
+    act(() => states.set(tab.id, stateOf(tab, { overview: null })));
+    expect(skeleton()).not.toBeNull();
+    expect(choosing.now(tab.id)).toBe(false);
+    expect(waits(view)).toBe(true);
+    // Its text is there, whose code is still coming.
     const checking = checkingFor(tab);
     act(() => states.set(tab.id, stateOf(tab)));
     checking.take(stateOf(tab));
-    await until(() => skeleton() !== null);
+    await until(() => view.querySelector('[data-lo-overview="shown"]') !== null);
+    expect(skeleton()).not.toBeNull();
     expect(choosing.now(tab.id)).toBe(false);
-    expect(view.querySelector('[data-lo-overview="shown"]')).not.toBeNull();
     act(() => states.set(tab.id, stateOf(tab, { code: 'noGit' })));
     checking.take(stateOf(tab, { code: 'noGit' }));
     await until(() => view.querySelector('[data-lo-placeholder]') === null);
@@ -516,6 +552,7 @@ describe('as the tab opens', () => {
 
   it('goes to the timeline at the bound when a check keeps failing, says why, and only offers one that goes through later', async () => {
     vi.useFakeTimers();
+    tabs.pull = pullAs('account');
     const tab = tabOf();
     const commit = commitOf();
     act(() => {
@@ -545,11 +582,16 @@ describe('as the tab opens', () => {
     await until(() => checked.get(tab.id)?.kind === 'checked');
     expect(openings.get(tab.id)).toMatchObject({ on: 'timeline' });
     expect(showInstead).toHaveBeenCalledTimes(1);
-    expect(view.querySelector('footer')?.textContent).toContain('Overview ready');
+    // Said on its segment in the view switch, until it's seen.
+    expect(markSays(view)).toBe('Overview ready');
+    view.shown(true);
+    view.shown(false);
+    expect(markSays(view)).toBe('Overview');
   });
 
   it('goes to the timeline at the bound when it still doesn’t know, and never comes back', () => {
     vi.useFakeTimers();
+    tabs.pull = pullAs('account');
     const tab = tabOf();
     const view = render(tab);
     act(() => {
@@ -561,14 +603,55 @@ describe('as the tab opens', () => {
       vi.advanceTimersByTime(1);
     });
     expect(openings.get(tab.id)).toMatchObject({ on: 'timeline' });
-    expect(showInstead).toHaveBeenCalledWith(tab.id, true);
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'timeline.view');
     expect(waits(view)).toBe(true);
     view.shown(false);
     expect(view.querySelector('[data-lo-overview="reading"]')).not.toBeNull();
   });
 
+  it('waits past the bound while the pull request itself isn’t there, and opens on the overview however late', async () => {
+    vi.useFakeTimers();
+    const tab = tabOf();
+    const view = render(tab);
+    act(() => {
+      vi.advanceTimersByTime(HOLD_LIMIT * 5);
+    });
+    expect(openings.get(tab.id).on).toBeUndefined();
+    expect(waits(view)).toBe(true);
+    vi.useRealTimers();
+    const checking = checkingFor(tab);
+    act(() => states.set(tab.id, stateOf(tab)));
+    checking.take(stateOf(tab));
+    await until(() => view.querySelector('[data-lo-overview="shown"]') !== null);
+    expect(openings.get(tab.id)).toMatchObject({ on: 'overview' });
+    expect(showInstead).not.toHaveBeenCalled();
+  });
+
+  it('goes to the timeline when the one that was coming can’t be shown', () => {
+    const tab = tabOf();
+    const view = render(tab);
+    act(() => states.set(tab.id, stateOf(tab, { overview: null })));
+    expect(openings.get(tab.id)).toMatchObject({ on: undefined, coming: true });
+    const why = { kind: 'failed', message: 'GitHub said no.', retryAt: Date.now() + 5000 } as const;
+    act(() => states.set(tab.id, stateOf(tab, { overview: null, problem: why })));
+    expect(openings.get(tab.id)).toMatchObject({ on: 'timeline' });
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'timeline.view');
+    expect(waits(view)).toBe(true);
+  });
+
+  it('goes to the diff, signed out, when there’s no overview, since the timeline only asks to sign in', () => {
+    tabs.pull = pullAs('anonymous');
+    const tab = tabOf();
+    render(tab);
+    act(() => states.set(tab.id, stateOf(tab, { found: 'none', overview: null })));
+    expect(openings.get(tab.id)).toMatchObject({ on: 'diff' });
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'diff.view');
+    expect(overviewPlace(openings.get(tab.id))).toBe('diff');
+  });
+
   it('stays on the view the reader picks while it waits', () => {
     vi.useFakeTimers();
+    tabs.pull = pullAs('account');
     const tab = tabOf();
     const view = render(tab);
     // The reader shows the diff, then the overview again.
@@ -584,6 +667,7 @@ describe('as the tab opens', () => {
 
   it('shows the overview the reader picks while it waits, as it is, and stays there', () => {
     vi.useFakeTimers();
+    tabs.pull = pullAs('account');
     const tab = tabOf();
     const view = render(tab);
     expect(waits(view)).toBe(true);
@@ -652,7 +736,8 @@ describe('as the tab opens', () => {
     expect(openings.get(tab.id)).toMatchObject({ on: 'overview' });
     expect(showInstead).not.toHaveBeenCalled();
     // Nothing is offered: the tab didn't go anywhere for want of one.
-    expect(view.querySelector('footer')?.textContent).toBe('');
+    act(() => states.set(tab.id, stateOf(tab)));
+    expect(offered(openings.get(tab.id), 'shown')).toBe(false);
   });
 
   it('goes to the timeline at once when there’s no overview, where the description is first, drawing nothing of the overview on the way', () => {
@@ -661,7 +746,7 @@ describe('as the tab opens', () => {
     expect(waits(view)).toBe(true);
     act(() => states.set(tab.id, stateOf(tab, { found: 'none', overview: null })));
     expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', handing: true });
-    expect(showInstead).toHaveBeenCalledWith(tab.id, true);
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'timeline.view');
     // Still on screen until the timeline takes its place, it draws the wait the timeline takes over.
     expect(waits(view)).toBe(true);
     expect(choosing.now(tab.id)).toBe(true);
@@ -680,7 +765,7 @@ describe('as the tab opens', () => {
     const tab = tabOf();
     act(() => states.set(tab.id, stateOf(tab, { found: 'none', overview: null })));
     const view = render(tab);
-    expect(showInstead).toHaveBeenCalledWith(tab.id, true);
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'timeline.view');
     expect(openings.get(tab.id)).toMatchObject({ on: 'timeline', handing: false });
     expect(waits(view)).toBe(false);
     expect(view.querySelector('[data-lo-overview="none"]')).not.toBeNull();
@@ -709,7 +794,7 @@ describe('as the tab opens', () => {
     const tab = tabOf();
     const view = render(tab, middle);
     act(() => states.set(tab.id, stateOf(tab, { found: 'none', overview: null })));
-    expect(showInstead).toHaveBeenCalledWith(tab.id, true);
+    expect(showInstead).toHaveBeenCalledWith(tab.id, true, 'timeline.view');
     view.shown(false);
     expect(document.activeElement).toBe(middle);
     // `]` before the timeline has drawn, and `s` once it has taken focus.

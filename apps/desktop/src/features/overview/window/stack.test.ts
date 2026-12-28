@@ -173,7 +173,7 @@ describe('which stack overview a layer shows', () => {
     expect(stackOf({ kind: 'none', lone: null }, 7, new Map())).toBe(7);
     expect(stackOf({ kind: 'unknown', layers: 3 }, 7, new Map())).toBe(7);
     // A layer's own overview names one once it's shown; one Lo can't show names none.
-    expect(namedBy({ kind: 'reading' })).toBe(undefined);
+    expect(namedBy({ kind: 'reading', coming: false })).toBe(undefined);
     expect(namedBy({ kind: 'none', notCommit: false })).toBe(null);
   });
 });
