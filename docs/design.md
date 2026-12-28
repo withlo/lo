@@ -1333,9 +1333,9 @@ panels back as they first were. A window too narrow for a panel beside a view at
 px) puts it away, the threads panel first, but never the one asked for last before the other, and
 brings it back when there's room. A panel's button shows what's drawn: one put away reads unpressed,
 and pressing it asks for it, so the other gives way. One that can't fit at all is dimmed: "Widen the
-window first". A panel opened by its key, its button or Reset layout fades in, and so does one back
-as its key or button closes the other; one back as the window widens, or as a drag closes the other,
-is just there. Focus in a panel that closes or is put away goes back to the view that had it last.
+window first". A panel, or the code beside a view, comes whole in the frame that makes room for it,
+and one view takes another's place in one frame, once it's laid out. Focus in a panel that closes or
+is put away goes back to the view that had it last.
 
 Code beside, `o` or the header's button between the view switch and the threads panel's, shows two
 views: the overview or the timeline on the left, and the diff, always inline, on the right, two

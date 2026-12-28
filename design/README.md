@@ -366,7 +366,7 @@ time.
 | Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                             |
 | Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                           |
 | Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.       |
-| Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                               |
+| Swap  | What replaces something in the same box fades in over it: a skeleton's content, a newer diff.      | 90 ms                | `Swap`.                                                               |
 | Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                 |
 | Fill  | A dot in the header fills from a ring of its color: a merge that lands, an overview that comes.    | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
 
@@ -395,8 +395,9 @@ time.
   nothing where something was drawn: a box fading in from nothing shows the ground for most of the
   move. A layer is laid out a frame after it's drawn, once it shows no `Loading` (`loadingIn`); one
   that still does when a wait would show it (`LOADING_DELAY_MS`) comes then, with its wait, so
-  nothing is held longer. The diff's code views and the switch between a tab's middle views work
-  this way. Never put `move-swap` on an element yourself.
+  nothing is held longer. The diff's code views work this way, and so does the switch between a
+  tab's middle views, but for the move: the next is shown whole, and the last hidden, in one frame.
+  Never put `move-swap` on an element yourself.
 - **`reveal(element, { block })`** brings an element into view by scrolling its own pane and nothing
   else. Use it in place of `scrollIntoView`, which scrolls the window's shell too. A jump (`start`,
   `center`, `end`) lands; keeping a cursor in view (`nearest`, the default) doesn't. An element
@@ -445,7 +446,8 @@ Lo waits in three ways. Use the first that fits, and never two for one wait. Nev
 content with a wait: what's drawn stays until what replaces it is ready and laid out, marked as at
 work where it says so (a `Spinner` in its bar), and takes no input; then the new content takes its
 place in one Swap, over it, and whatever else says what it shows (a bar's line, a list beside it)
-changes in the same frame.
+changes in the same frame. One of a tab's middle views takes another's place with no Swap, since the
+text of both would show at once.
 
 | When                                 | What shows                                                                                                                                        | Component                               |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -907,10 +909,10 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   the preference, still changes it. As the seam moves, the first row under the pinned header keeps
   its place and the rows stay level in every frame. Sides let go at even keep no share, as the
   default.
-- Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives fades
-  in with Swap. Nothing draws under its minimum: `fit` puts away the threads panel, then the left
-  panel, then the view without focus, never what was asked for last, and brings each back when
-  there's room.
+- Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives in the
+  room it makes is whole in that frame: a panel that faded in would show its room empty first.
+  Nothing draws under its minimum: `fit` puts away the threads panel, then the left panel, then the
+  view without focus, never what was asked for last, and brings each back when there's room.
 - The layout is the window's, not a preference: one for every tab, saved as it changes, with no row
   in Settings. Reset layout puts it back. The window opens where it was, as big.
 - The window never scrolls. Panes do. The shell hides what overflows it and puts itself back if a

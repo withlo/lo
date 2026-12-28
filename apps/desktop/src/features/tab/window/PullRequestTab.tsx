@@ -8,7 +8,7 @@
 // out (`hold.ts`). Until the diff and the threads arrive, the middle says what's coming, and a pull
 // request the tab can't show says why there.
 
-import { Panes, PRHeader, StatusBar, StatusKeys, StatusMode, swapIn, type ViewFocus } from '@lo/ui';
+import { Panes, PRHeader, StatusBar, StatusKeys, StatusMode, type ViewFocus } from '@lo/ui';
 import { focusedMode, onFocusedMode } from '@lo/ui/code';
 import {
   useCallback,
@@ -60,15 +60,7 @@ import {
   type Choosing,
 } from './panels.ts';
 import { useHold, type Drawn } from './hold.ts';
-import {
-  layout,
-  row,
-  SHEET,
-  useBesideDrawn,
-  usePanelDrawn,
-  viewCounts,
-  viewFocus,
-} from './layout.ts';
+import { layout, row, useBesideDrawn, usePanelDrawn, viewCounts, viewFocus } from './layout.ts';
 import { MiddleViewOf, Placeholder, useAllWaiting, useWaiting } from './Placeholder.tsx';
 import { LeftPanel, RightPanel, ViewsRow, type Sheet } from './Row.tsx';
 import { BesideToggle, LeftToggle, RightToggle } from './Toggles.tsx';
@@ -94,8 +86,7 @@ function sheetOf(id: string): Sheet {
 }
 
 /**
- * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground, so one that comes
- * covers the one under it as it fades in. Only the one on screen takes input; the one coming is
+ * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground. Only the one on screen takes input; the one coming is
  * drawn unseen, and takes focus and keys, but not the pointer.
  */
 const VIEW: Record<Drawn, string> = {
@@ -244,24 +235,13 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   // Focus left in a view as it's hidden goes where keys typed meanwhile go on.
   const views = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => catchHidden(views.current));
-  // A view shown in another's place comes once it has laid out, over the one it replaces: in the
-  // same sheet, it fades in over that view; in the other, its sheet fades in over that one's. In
-  // place of one that only waits, it comes at once, and takes the wait over.
+  // A view shown in another's place takes it once it has laid out, in the same sheet or in the
+  // other's. In place of one that only waits, it comes at once, and takes the wait over.
   const waiting = useWaiting(tab.id);
   const drawnOf = useHold(onScreen, {
     holds: !failed,
     element: (id) => viewIn(views.current, id),
     waiting,
-    swap: (came, went) =>
-      came.flatMap((id) => {
-        const element = viewIn(views.current, id);
-        if (!element) return [];
-        if (!went.some((each) => sheetOf(each) === sheetOf(id))) {
-          return [element.closest(SHEET) ?? element];
-        }
-        swapIn(element);
-        return [element];
-      }),
   });
   const sheetsOf = (drawn: Drawn) =>
     new Set(middles.filter((each) => drawnOf(each.id) === drawn).map((each) => sheetOf(each.id)));
