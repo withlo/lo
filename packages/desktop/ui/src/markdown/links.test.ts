@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { goingTo, linkTip } from './links.ts';
+import { fileTip, goingTo, linkTip } from './links.ts';
 
 /** What following a link to `url` does, in a line. */
 function does(url: string): string {
@@ -86,6 +86,12 @@ describe('linkTip', () => {
     // A Cyrillic letter, and a name that isn't the one it goes to.
     expect(tip('https://gіthub.com/', 'https://gіthub.com/')).toMatch(/^https:\/\/xn--/);
     expect(tip('https://example.com/a', 'https://github.com/a')).toBe('https://example.com/a');
+  });
+
+  it('shows a file’s whole path at a short commit, for a link by its name, which can be cut', () => {
+    const path = `packages/${'folder/'.repeat(12)}render.tsx#L7-L9`;
+    const of = (commit: string) => `https://github.com/rozed-dev/e2e/blob/${commit}/${path}`;
+    expect(fileTip(goingTo(of('0123abc'.padEnd(40, 'd')))!)).toBe(of('0123abc'));
   });
 
   it('shows a host whole, however long, and cuts only what’s after it', () => {

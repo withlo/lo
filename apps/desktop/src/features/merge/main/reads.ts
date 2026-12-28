@@ -56,8 +56,10 @@ export interface MergeReadsOptions<P extends MergePoller> {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
+  /** Whether GitHub took an approval of the head by `login` that this read may be from before of. */
+  readonly given: (login: string, pull: PullRef, read: Cached<MergeFacts>) => boolean;
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
-  readonly placing: Pick<Placing, 'known'>;
+  readonly placing: Pick<Placing, 'known' | 'again'>;
   /**
    * What the merge panel of `view` offers, as `poller`'s account, from `facts` and where the pull
    * request sits, once that's known.
@@ -240,6 +242,18 @@ export class MergeReads<P extends MergePoller> {
     for (const followed of this.#views.values()) {
       if (followed.pull.equals(pull) && sameLogin(followed.login, login)) this.#again(followed);
     }
+  }
+
+  /**
+   * Reads where view `id`'s pull request sits again, and what decides its merge, which says where GitHub
+   * has it, for someone who waits on it. Says whether it did: a view that reads nothing doesn't.
+   */
+  async tryAgain(id: string): Promise<boolean> {
+    const { poller, pull, facts } = this.#views.get(id) ?? {};
+    if (!poller || !pull || !facts) return false;
+    poller.readMergeFactsAgain(pull);
+    await this.#options.placing.again(poller, pull, facts.value);
+    return true;
   }
 
   /** View `id`'s status now: loading for one not followed yet, nothing for no view. */
@@ -469,6 +483,7 @@ export class MergeReads<P extends MergePoller> {
       headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
+      approved: this.#options.given(poller.login, followed.pull, cached),
     };
     const state = stateOf({
       facts: rules,

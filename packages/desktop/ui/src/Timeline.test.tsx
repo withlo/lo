@@ -3,6 +3,7 @@
 // checks, one-line events and the note about older events. Labels take their color from the style
 // property, and only when it is six hex digits.
 
+import { act } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss } from '../scripts/stylesheet.ts';
@@ -13,6 +14,7 @@ import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
 import { exactly } from './formats.ts';
 import { Label, labelColor } from './Label.tsx';
+import { LOADING_DELAY_MS } from './Loading.tsx';
 import {
   Timeline,
   TimelineChecks,
@@ -22,6 +24,8 @@ import {
   TimelineEvent,
   TimelineForcePush,
   TimelineLink,
+  TimelineMoreThreads,
+  TimelineUnread,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -29,6 +33,7 @@ import {
   TimelineReview,
   TimelineRow,
   TimelineSkeleton,
+  TimelineThread,
   type TimelineLinks,
 } from './Timeline.tsx';
 
@@ -244,8 +249,7 @@ describe('Timeline', () => {
     expect(onShow).toHaveBeenCalledOnce();
   });
 
-  it('draws a review as a card: what was said on which revision, the comments and the way to the diff', () => {
-    const onShowInDiff = vi.fn<() => void>();
+  it('draws a review as a card: what was said on which revision, and that it no longer counts', () => {
     const host = render(
       <Timeline links={LINKS}>
         <TimelineReview
@@ -255,33 +259,128 @@ describe('Timeline', () => {
           verdict="changes"
           revision="r2"
           body={<p>Close. Two things before I'm happy.</p>}
-          comments={{ count: 2, on: 'rate-limit.ts' }}
-          onShowInDiff={onShowInDiff}
         />
         <TimelineReview author="jun-park" when="1 day ago" at={AT} verdict="approved" />
-        <TimelineReview
-          author="mira-chen"
-          when="1 day ago"
-          at={AT}
-          verdict="approved"
-          dismissed
-          comments={{ count: 0 }}
-        />
+        <TimelineReview author="mira-chen" when="1 day ago" at={AT} verdict="approved" dismissed />
       </Timeline>,
     );
     const [changes, approved, dismissed] = [row(host, 0), row(host, 1), row(host, 2)];
     expect(changes.textContent).toContain('tess-okafor requested changes · r2');
     expect(changes.textContent).toContain('Close. Two things before I');
-    expect(changes.textContent).toContain('2 comments · rate-limit.ts');
-    click(button(changes, 'Show in diff'));
-    expect(onShowInDiff).toHaveBeenCalledOnce();
     expect(approved.textContent).toContain('jun-park approved these changes');
-    // No comments, no footer.
-    expect(approved.textContent).not.toContain('Show in diff');
-    // What it said, and that it no longer counts.
     expect(dismissed.textContent).toContain('mira-chen approved these changesDismissed');
     expect(approved.textContent).not.toContain('Dismissed');
-    expect(dismissed.textContent).not.toContain('Show in diff');
+  });
+
+  it('draws the threads a review left comments in as lines under it, options of the timeline’s own', () => {
+    const host = render(
+      <Timeline links={LINKS} aria-label="Timeline" focused="t1">
+        <TimelineReview
+          item="r1"
+          author="ravi-k"
+          when="2 h ago"
+          at={AT}
+          verdict="changes"
+          under
+          railEnds
+        />
+        <TimelineThread
+          item="t1"
+          rail={false}
+          thread={{
+            path: 'src/net/retry.ts',
+            where: 'line 41',
+            words: 'Should this back off?',
+            replies: 2,
+            last: 'jun-park',
+            pending: 1,
+            resolved: false,
+          }}
+        />
+        <TimelineThread
+          rail={false}
+          thread={{
+            path: 'limits.ts',
+            where: 'line 9 · r2',
+            words: 'Nit: name it.',
+            replies: 1,
+            last: 'ravi-k',
+            resolved: true,
+            outdated: true,
+          }}
+        />
+        <TimelineThread rail={false} last thread={undefined} />
+      </Timeline>,
+    );
+    const [, first, second, waiting] = [0, 1, 2, 3].map((at) => row(host, at));
+    expect(first!.textContent).toBe(
+      'retry.ts · line 41Should this back off?2 replies · jun-park1 pending',
+    );
+    expect(tipOf(first!.querySelector('.code-small')!)).toBe('src/net/retry.ts');
+    expect(second!.textContent).toBe(
+      'limits.ts · line 9 · r2Out of dateNit: name it.1 reply · ravi-kResolved',
+    );
+    // Until it's read, nothing to see is said of it.
+    expect(waiting!.textContent).toBe('Reading comment…');
+    expect(waiting!.getAttribute('aria-busy')).toBe('true');
+    // The keyboard goes to a line as it does to an event.
+    expect([...host.querySelectorAll('[role="option"]')]).toHaveLength(4);
+    expect(first!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('says how many more threads a review has, and how many of them still need someone', () => {
+    const ran = holdCommands();
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineMoreThreads count={34} unresolved={4} open={false} command={EXPAND} />
+        <TimelineMoreThreads count={34} unresolved={0} open command={EXPAND} />
+        <TimelineMoreThreads count={34} open={false} command={EXPAND} />
+      </Timeline>,
+    );
+    expect([0, 1, 2].map((at) => row(host, at).textContent)).toEqual([
+      '34 more · 4 unresolved',
+      '34 more',
+      '34 more',
+    ]);
+    click(row(host).querySelector('button')!);
+    expect(ran).toHaveLength(1);
+  });
+
+  it('says once that a review’s comments can’t be shown, all of them or some, with a way to read them again', () => {
+    const onRetry = vi.fn<() => void>();
+    const review = { author: 'ravi-k', when: '2 h ago', at: AT, verdict: 'commented' } as const;
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineReview {...review} unread={{ count: 3, onRetry }} />
+        <TimelineReview {...review} unread={{ count: 1, onRetry }} />
+        <TimelineUnread count={2} onRetry={onRetry} />
+        <TimelineUnread count={1} trying onRetry={onRetry} />
+      </Timeline>,
+    );
+    expect(row(host, 0).textContent).toContain('Can’t show its 3 comments');
+    expect(row(host, 1).textContent).toContain('Can’t show its comment');
+    // Some of them only, after those that can be.
+    expect(row(host, 2).textContent).toContain('Can’t show 2 more comments');
+    // It says so in the button's place while they're read again.
+    expect(row(host, 3).textContent).toContain('Can’t show 1 more commentTrying…');
+    click(button(row(host, 0), 'Try again'));
+    click(button(row(host, 2), 'Try again'));
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('says how many comments a review left while their threads have no lines yet', () => {
+    const onShowInDiff = vi.fn<() => void>();
+    const review = { author: 'ravi-k', when: 'just now', at: AT, verdict: 'commented' } as const;
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineReview {...review} comments={{ count: 2, onShowInDiff }} />
+        <TimelineReview {...review} comments={{ count: 1, onShowInDiff }} />
+      </Timeline>,
+    );
+    expect(row(host, 0).textContent).toContain('2 comments');
+    expect(row(host, 1).textContent).toContain('1 comment');
+    click(button(row(host, 0), 'Show in diff'));
+    expect(onShowInDiff).toHaveBeenCalledOnce();
   });
 
   it('draws consecutive commits as one push with their revision, and a lone one in the singular', () => {
@@ -741,7 +840,11 @@ describe('Timeline', () => {
     ]);
   });
 
-  it('says a comment is on its way in its time’s place, as it will be drawn, with its buttons held back', () => {
+  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const host = render(
       <Timeline links={LINKS}>
         <TimelineComment
@@ -750,19 +853,22 @@ describe('Timeline', () => {
           at={AT}
           mine
           menu
-          sending="Sending…"
+          going={{ since: Date.now() }}
           body={<p>Mine.</p>}
         />
         <TimelineComment author="tess-okafor" when="now" at={AT} mine menu body={<p>Sent.</p>} />
       </Timeline>,
     );
-    const [sending, sent] = [row(host, 0), row(host, 1)];
-    expect(sending.textContent).toContain('tess-okafor (you) commented');
-    expect(sending.textContent).toContain('Sending…');
-    expect(sending.querySelector('time')).toBeNull();
-    expect(sending.querySelector('button')).toBeNull();
-    expect(sending.textContent).toContain('Mine.');
-    // Once GitHub has it, its time shows, and its `⋯` with it.
+    const [going, sent] = [row(host, 0), row(host, 1)];
+    expect(going.textContent).toContain('tess-okafor (you) commented');
+    expect(going.textContent).toContain('Mine.');
+    // In the room its time will take, nothing at first.
+    expect(going.querySelector('.invisible')?.textContent).toBe('now');
+    expect(going.querySelector('.spinner')).toBeNull();
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(going.querySelector('.spinner')).not.toBeNull();
+    // Its `⋯` is there from the start, so nothing moves as GitHub has it.
+    expect(going.querySelectorAll('button')).toHaveLength(1);
     expect(sent.querySelector('time')?.textContent).toBe('now');
     expect(sent.querySelectorAll('button')).toHaveLength(1);
   });
@@ -863,9 +969,26 @@ describe('Timeline', () => {
           verdict="changes"
           dismissed
           body="x"
-          comments={{ count: 1 }}
+          under
+          unread={{ count: 1, onRetry: () => undefined }}
           menu
         />
+        <TimelineThread
+          thread={{
+            path: 'src/a.ts',
+            where: 'line 5',
+            words: 'text',
+            replies: 1,
+            last: 'a',
+            pending: 1,
+            resolved: false,
+            outdated: true,
+          }}
+          menu
+        />
+        <TimelineThread thread={undefined} rail={false} />
+        <TimelineMoreThreads count={3} unresolved={1} open={false} command={EXPAND} menu />
+        <TimelineUnread count={2} onRetry={() => undefined} last menu />
         <TimelinePush
           actor="a"
           when="now"
@@ -902,7 +1025,9 @@ describe('Timeline', () => {
     expect(await missingRules(render(<TimelineSkeleton />))).toEqual([]);
     const css = await buildCss(['tl-row']);
     expect(css).toMatch(/&:first-child::before\s*\{\s*top: calc\(/);
-    expect(css).toMatch(/&:last-child::before\s*\{\s*bottom: calc\(/);
+    expect(css).toMatch(
+      /&:last-child::before,\s*&\[data-rail='ends'\]::before\s*\{\s*bottom: calc\(/,
+    );
     // The row is inset by what the rail's line is offset by, so the line stays at the marker.
     expect(css).toMatch(/padding-inline: var\(--lo-sp-8\)/);
     expect(css).toMatch(/inset-inline-start: calc\(var\(--lo-sp-8\) \+ var\(--lo-sp-16\)/);

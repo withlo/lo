@@ -18,7 +18,14 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { aheadOfRows, boxFocused, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
+import {
+  aheadOfRows,
+  boxFocused,
+  boxOpen,
+  leavingFrom as leaving,
+  takeBack as takeBackBox,
+  takeOffer,
+} from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -28,6 +35,10 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
+import { atWork, resolvedNow, resolveThread as resolveIt } from './acts.ts';
+import { main } from './main.ts';
+import { enterThread, threadIn } from './panel.ts';
+import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
 import {
@@ -43,21 +54,20 @@ import {
   attachFiles as attach,
   draggingOver as dragging,
   endUploads as end,
+  isUploading as filesComing,
   leaveUploads as leave,
   takeUploads as take,
   pickFiles as pick,
   takeAddresses as addresses,
-  uploadsHold as hold,
   uploadsIn as placeholdersIn,
   type Attachable,
-  type UploadsHold,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
-import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
+import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed } from './outbox.ts';
+import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, onReview, threadOfReview } from './threads.ts';
+import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -65,10 +75,11 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, Saved, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
+export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
@@ -78,6 +89,54 @@ export type { OnPull, SentBefore } from './onpull.ts';
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
+}
+
+/**
+ * The threads each of view `view`'s reviews left comments in, as lines the timeline lists under the
+ * review, again as they change.
+ */
+export function useReviewThreads(view: string): ReviewThreads {
+  return reviewThreadsOf(view);
+}
+
+/**
+ * Reads view `view`'s threads again, once the last read of them failed or left some comments out.
+ * It settles once they're read, or can't be.
+ */
+export function rereadThreads(view: string): Promise<void> {
+  return main().reread({ id: view });
+}
+
+/**
+ * Shows thread `thread` of tab `tab` in the diff, as following a link to code does: a jump, with
+ * focus in the code, in the diff of the revision it's on where the one on screen doesn't show it.
+ */
+export function goToThread(tab: PullTab, thread: string): void {
+  enterThread(tab, thread);
+}
+
+/**
+ * Resolves thread `thread` of tab `tab`, or unresolves it, as `resolved` says and as `x` on it does
+ * anywhere: nothing when it's that already, as when someone else just did it. Says why in a notice
+ * when it can't.
+ */
+export async function resolveThread(
+  tab: PullTab,
+  thread: string,
+  resolved: boolean,
+): Promise<void> {
+  const row = threadIn(held.get(tab.id).threads, thread);
+  if (typeof row === 'string' || resolvedNow(tab.id, row) === resolved) return;
+  await resolveIt(tab, row);
+}
+
+/**
+ * Why nothing can be asked of thread `thread` of view `view` now: it's gone, or what was asked of it
+ * is still at work, which it says: "Resolving…". Nothing when something can.
+ */
+export function whyNotNow(view: string, thread: string): string | undefined {
+  const row = threadIn(held.get(view).threads, thread);
+  return typeof row === 'string' ? row : atWork(view, thread);
 }
 
 /**
@@ -94,6 +153,14 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * The node IDs of `login`'s pending comments in view `view`'s threads, as {@link useThreads} has
+ * them: what goes with a review submitted from what's on screen.
+ */
+export function pendingIn(view: string, login: string): string[] {
+  return pendingOf(threadsOf(view), login);
+}
 
 /**
  * Tells `listener` of your pending review on each view as it changes, until the returned function:
@@ -190,12 +257,9 @@ export function draggingOver(box: Attachable, count: number): void {
   dragging(box, count);
 }
 
-/**
- * Why what comment box `box` is in isn't sent yet for its files, if it isn't: a file is still on its
- * way in.
- */
-export function uploadsHold(box: Attachable): UploadsHold | undefined {
-  return hold(box);
+/** Whether a file is still on its way into comment box `box`, which what it's in waits for. */
+export function isUploading(box: Attachable): boolean {
+  return filesComing(box);
 }
 
 /** Whether `text` holds a file's placeholder, which goes as the file is in, or didn't attach. */
@@ -286,6 +350,24 @@ export function whyNotChange(
   return pullChangeRefusal(comment, login, change);
 }
 
+/**
+ * Takes back your comment `id`, as view `view`'s timeline draws it, or your edit of it, that waits
+ * for a file to upload: nothing of it has gone, and its box is open again. Says whether there was one.
+ */
+export function takeBack(view: string, id: string): boolean {
+  return takeBackBox(view, id);
+}
+
+/** Whether a comment sent into view `view`'s pending review waits for a file in it to upload. */
+export function reviewUploading(view: string): boolean {
+  return reviewWaits(outbox.get(view));
+}
+
+/** {@link reviewUploading}, again as it changes. */
+export function useReviewUploading(view: string): boolean {
+  return useTabState(outbox, view, reviewWaits);
+}
+
 /** Opens a box with your comment's text, in its card, to edit it, as `i` does. */
 export function editPullComment(tab: PullTab, comment: PullComment): Promise<void> {
   return editOnPull(tab, comment);
@@ -332,12 +414,11 @@ export function settleSent(view: string, keys: ReadonlySet<string>): void {
 }
 
 /**
- * Has `read` say what view `view`'s timeline on screen holds of the reader's comments with the
- * text `text`, as one is sent from the box at its end, which tells GitHub's copy of it: nothing
- * while it has none.
+ * Has `read` say what each view's timeline on screen holds as the reader sends a comment from the box
+ * at its end, or edits one there, which tells what GitHub shows of that from what it did before.
  */
-export function readSentBefore(read: (view: string, text: string) => SentBefore | undefined): void {
-  readBeforeWith(read);
+export function readTimelineOnScreen(read: OnScreen): void {
+  readOnScreenWith(read);
 }
 
 /**

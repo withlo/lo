@@ -26,6 +26,7 @@ import {
   showTabOf,
   tabState,
   useActiveTab,
+  usePostMedia,
   useRunLayers,
   useTabState,
   type PullView,
@@ -102,6 +103,23 @@ describe('a view of a pull request', () => {
     stop();
     showPull(viewSaid('fd'));
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** Whether a post in view `tab` loads its picture and its video, from the tab's account. */
+function Media({ tab }: { tab: string }) {
+  const { images, videos } = usePostMedia(tab);
+  const at = 'https://github.com/user-attachments/assets/2b7f1c1e-0a51-4d0b-9f6a-3c1a7f3b8a10';
+  return [images(at), videos(at)].map((address) => (address === undefined ? 'link' : 'drawn'));
+}
+
+describe('a view the window stopped on twice', () => {
+  it('loads none of its posts’ pictures and videos, until it’s drawn whole again', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd', without: { fd: 'media' } });
+    const [stopped, other] = [render(<Media tab="fd" />), render(<Media tab="bat" />)];
+    expect([stopped.text(), other.text()]).toEqual(['linklink', 'drawndrawn']);
+    act(() => showTabs({ tabs: [fd, bat], active: 'fd' }));
+    expect(stopped.text()).toBe('drawndrawn');
   });
 });
 

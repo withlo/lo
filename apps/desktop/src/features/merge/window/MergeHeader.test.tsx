@@ -30,8 +30,7 @@ import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts';
-import { canShip } from './shipping.ts';
-import { merging, panels, shipping } from './store.ts';
+import { merging, panels } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
 
 // The tab on screen, as the tab feature names it: none, unless a test says. And the view of each,
@@ -339,13 +338,11 @@ it('dims what merges, each saying why, until the tab is read as the account its 
     auto: { kind: 'on' },
   });
   saysOfT48(READY);
-  expect(canShip()).toBe(true);
   act(() => page.querySelector('button')?.click());
   await until(() => primary() !== undefined && primary()?.getAttribute('aria-disabled') === null);
 
   const off = 'Reading as rozed-bot…';
   saysOfT48({ ...READY, readAt: NOW + 1 }, true);
-  expect(canShip()).toBe(off);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(primary()?.getAttribute('aria-description')).toBe(off);
   act(() => primary()?.click());
@@ -373,15 +370,19 @@ it('closes the panel as the tab’s repo is switched to another account, and kee
       ...each,
       open: true,
       bypass: { typed: '138', list: undefined, before: undefined },
+      ship: true,
       trouble: { title: 'x', reason: 'x', details: undefined },
     }));
-    shipping.setState({ dialog: { kind: 'planning', id: 't48', number: 138 } });
     on.left?.('another');
   });
   expect(panels.get('t48').open).toBe(true);
   act(() => on.left?.('t48'));
-  expect(shipping.getState().dialog).toBeUndefined();
-  expect(panels.get('t48')).toMatchObject({ open: false, bypass: undefined, trouble: undefined });
+  expect(panels.get('t48')).toMatchObject({
+    open: false,
+    bypass: undefined,
+    ship: false,
+    trouble: undefined,
+  });
 });
 
 it('asks main for a tab drawn before main said anything', async () => {
@@ -412,9 +413,9 @@ it('says it can’t check merge status once a read failed, and its panel says wh
   );
   act(() => page.querySelector('button')?.click());
   await until(() => panel() !== null);
-  const problem = panel()?.querySelector('[role="alert"]');
-  expect(problem?.textContent).toContain('Can’t check merge status');
-  expect(problem?.textContent).toContain('GitHub didn’t answer.');
+  // The title says it, and the box only why.
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t check merge status');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe('GitHub didn’t answer.');
 });
 
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {
@@ -743,8 +744,9 @@ it('says why it can’t merge where it sits, with the pull request on GitHub a c
   const page = draw(<MergeHeader tab={tabOf('t21')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
-  await until(() => panel()?.textContent?.includes('Can’t merge #138') === true);
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain(why);
+  await until(() => panel()?.textContent?.includes(why) === true);
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t merge');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe(why);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(primary()?.getAttribute('aria-description')).toBe(why);
   act(() => buttonSaying('Open on GitHub', panel() ?? undefined)?.click());

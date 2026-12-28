@@ -37,6 +37,7 @@ import {
   type MergeMethod,
 } from './github.ts';
 import { sameLogin } from './reviews.ts';
+import { onceYouApproved } from './ship.ts';
 
 /** What GitHub doesn't say: what's on screen, what Lo remembers and what the local copy knows. */
 export interface Local {
@@ -52,6 +53,11 @@ export interface Local {
    * nothing, and the snapshot says it can't tell (`outOfDate` is `unknown`).
    */
   readonly headContainsBase: boolean | undefined;
+  /**
+   * Whether GitHub took your approval of its head a moment ago, which these facts may be from before
+   * of: it counts all the same ({@link onceYouApproved}).
+   */
+  readonly approved?: boolean | undefined;
 }
 
 /** The list name GitHub gives the head's checks. */
@@ -434,7 +440,7 @@ export function mergeSnapshot(facts: MergeFacts, local: Local): MergeSnapshot {
   }
   const autoMerge = pull.autoMerge;
   const defaultMethod = facts.repository.viewerDefaultMergeMethod;
-  return {
+  const snapshot: MergeSnapshot = {
     url: pull.url,
     state: knownGithubValue(PULL_REQUEST_STATES, pull.state) ?? 'CLOSED',
     draft: pull.draft,
@@ -478,4 +484,5 @@ export function mergeSnapshot(facts: MergeFacts, local: Local): MergeSnapshot {
     checksCutShort: checksCutShort(facts),
     leftOut: facts.leftOut.length > 0,
   };
+  return local.approved === true ? onceYouApproved(snapshot) : snapshot;
 }

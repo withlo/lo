@@ -18,7 +18,13 @@ import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { redrawBot } from '../../../window/images.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { onDiffDrawn, setThreader, threadsChanged, writingDiff } from '../../diff/window/shared.ts';
+import {
+  onDiffDrawn,
+  onDiffLines,
+  setThreader,
+  threadsChanged,
+  writingDiff,
+} from '../../diff/window/shared.ts';
 import {
   blockLines,
   blockThreadsChanged,
@@ -79,12 +85,13 @@ import {
   commentOnFile,
   discarding,
   draftsIn,
+  fileSought,
   focusAgainIn,
   frameWith,
   keepBoxesOf,
   keptAway,
   knowPull,
-  landBoxes,
+  landEdits,
   leaveBoxes,
   leavingFrom,
   linesTaken,
@@ -97,8 +104,10 @@ import {
   openDraftsBetween,
   reopenAll,
   restore,
+  restoreSoon,
   restoreBlock,
   saveAll,
+  sayUnsaid,
   showKeptDrafts,
   takeDrafts,
   takeEarlyDrafts,
@@ -480,6 +489,10 @@ export default {
     main().subscribe('joined', takeJoined);
     main().subscribe('uploads', takeProgress);
     main().subscribe('bots', ({ login }) => redrawBot(login));
+    // What the window before this one had wait for its files didn't go.
+    sayUnsaid().catch((error: unknown) => {
+      console.error("Lo couldn't ask which comments didn't go:", error);
+    });
     frameWith(frameOf);
     onDiffDrawn((view) => {
       catchUpDrafts(view);
@@ -490,6 +503,8 @@ export default {
       void checkUploads(view);
       queueMicrotask(() => restore(view));
     });
+    // A box whose lines weren't drawn yet opens as they are.
+    onDiffLines(restoreSoon);
     // A draft written on a block opens under it while the overview has it, and otherwise where it
     // would with none: which, as the overview changes.
     onOverviewChanged(() => queueMicrotask(reopenAll));
@@ -501,10 +516,12 @@ export default {
       // A change GitHub took that the threads now show is done with, in the same drawing.
       settleActs(view.id);
       changed(view.id);
-      // A reply's or an edit's mark is on its thread's, which may have come only now.
+      // A reply's or an edit's mark is on its thread's, which may have come only now, and so is its
+      // box.
       marksSoon(view.id);
-      // Once they're drawn: an edit's box that showed its comment until its card did goes with it.
-      landBoxes(view.id);
+      restoreSoon(view.id);
+      // Once they're drawn: an edit they show GitHub has is done with.
+      landEdits(view.id);
     });
     // A comment sent from here is drawn with them from the press, until they have GitHub's.
     drawThreadsWith(changed);
@@ -521,9 +538,18 @@ export default {
         if (!sameCounts(before, placed.byKey)) fileCountsChanged(view);
         return { ...placed, threads: markFailures(view, placed.threads) };
       },
+      pathOf: (view, thread) =>
+        held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
+      sought: fileSought,
       render(tab, toggle) {
         knowPull(tab);
-        return renderThreads(tab, toggle);
+        const draw = renderThreads(tab, toggle);
+        return (host, thread) => {
+          // A reply's or an edit's box opens only once its thread is drawn, which can be a while
+          // after it came.
+          restoreSoon(tab.id);
+          return draw(host, thread);
+        };
       },
       mode: threadsMode,
       popover(tab) {

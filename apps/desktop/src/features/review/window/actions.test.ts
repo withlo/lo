@@ -6,13 +6,14 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
+import type * as MergeShared from '../../merge/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
@@ -77,6 +78,8 @@ const written = vi.hoisted(() => ({
   /** The boxes whose files went on as their tab closed, and those that took files. */
   moved: [] as unknown[],
   leaving: undefined as Promise<unknown> | undefined,
+  /** A comment sent waits for a file in it to upload. */
+  uploading: false,
   threads: [] as unknown[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
@@ -86,6 +89,15 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   leaveUploads: (box: unknown) => written.moved.push({ left: box }),
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
+  reviewUploading: () => written.uploading,
+}));
+
+/** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
+const merges = vi.hoisted(() => ({ says: [] as unknown[] }));
+vi.mock('../../merge/window/shared.ts', async (original) => ({
+  ...(await original<typeof MergeShared>()),
+  saysApproval: (repo: string, number: number, head: string | undefined) =>
+    merges.says.includes(`${repo}#${number} at ${head ?? 'any'}`),
 }));
 
 const answers: Record<string, (input: unknown) => unknown> = {};
@@ -154,6 +166,7 @@ beforeEach(() => {
   written.threads = [];
   tabs.open = [TAB];
   tabs.active = TAB;
+  merges.says = [];
   view.now = {};
   answers['review.submit'] = (input) => ({
     kind: 'submitted',
@@ -608,6 +621,37 @@ test('a review found or submitted elsewhere says so in the header, and in a toas
   expect(toasts()).toContain('Approved #94');
 });
 
+test('an approval the merge status says has no toast of its own, and any other review has', () => {
+  tabs.active = undefined;
+  const approved = { ...standing(null), submitted: { event: 'APPROVE', on: HEAD } } as const;
+  merges.says = [`rozed-dev/e2e#94 at ${HEAD}`];
+  heard(approved);
+  heard({ ...approved, submitted: { event: 'APPROVE', on: 'b'.repeat(40) } });
+  expect(toasts()).toEqual(['Approved #94']);
+  // Once what followed it ended, a later review of that revision is said, whatever came of it.
+  merges.says = [];
+  heard({ ...approved, submitted: { event: 'REQUEST_CHANGES', on: HEAD } });
+  expect(toasts()).toContain('Requested changes on #94');
+});
+
+test('an approval a merge follows takes the place of a review that didn’t go, in the header', async () => {
+  const late = { kind: 'late' as const };
+  answers['review.submit'] = () => ({ kind: 'refused', refusal: late });
+  open('APPROVE');
+  submit();
+  await answered();
+  heard(standing('sending'));
+  heard(standing(null));
+  expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal: late });
+  const review = { event: 'APPROVE' as const, on: HEAD };
+  heard({ ...standing('sending'), review });
+  expect(sents.get('v0')).toEqual({ ...review, stage: 'going', followed: true });
+  // Refused, the merge status says so, and why.
+  heard(standing(null));
+  expect(sents.get('v0')).toBeUndefined();
+  expect(toasts()).toEqual([]);
+});
+
 test('a review sent right after a comment waits for it, and its tab’s closing for the review', async () => {
   const first = Promise.withResolvers<void>();
   written.leaving = first.promise;
@@ -679,6 +723,22 @@ test('nothing is submitted until the tab is read as the account its repo was swi
   expect(sent()).toEqual([]);
   view.now = {};
   expect(stepNow()?.off).toBeUndefined();
+});
+
+test('while a comment sent waits for its file, nothing goes, and once it’s in the review does', async () => {
+  written.uploading = true;
+  onTestFinished(() => {
+    written.uploading = false;
+  });
+  open('COMMENT');
+  submit();
+  expect(sent()).toEqual([]);
+  expect(stepNow()?.off).toBe('A file is still uploading');
+  written.uploading = false;
+  submit();
+  await answered();
+  expect(sent()).toHaveLength(1);
+  said('COMMENT');
 });
 
 test('while GitHub asks Lo to hold off nothing goes, and once it’s over the review does', async () => {

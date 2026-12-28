@@ -3,6 +3,7 @@
 // closes; and what places them in the view's diff and counts them for its tree, as the diff and the
 // tree ask.
 
+import { sameLogin } from '@lo/github';
 import type { ThreadView } from '@lo/ui/code';
 
 import { tabState } from '../../tab/window/shared.ts';
@@ -34,6 +35,11 @@ interface Threads {
 
 /** What main last sent of each view's threads and pending review. */
 const said = tabState<Threads>(() => ({}));
+
+/** View `view`'s threads as main last sent them, with nothing of the reader's laid over them. */
+export function rowsSaid(view: string): readonly ThreadRow[] {
+  return said.get(view).threads?.threads ?? [];
+}
 
 /**
  * Each view's threads and pending review as the window shows them: as main last sent them, with the
@@ -90,6 +96,16 @@ export function threadOfReview(threads: readonly ThreadRow[], review: string): s
     }
   }
   return first?.thread;
+}
+
+/** The node IDs of the comments of `login`'s pending review among `threads`. */
+export function pendingOf(threads: readonly ThreadRow[], login: string): string[] {
+  return threads
+    .flatMap(({ comments }) => comments)
+    .filter(
+      ({ state, author }) => state === 'PENDING' && author !== null && sameLogin(author, login),
+    )
+    .map(({ id }) => id);
 }
 
 /** Main's threads last laid over, with what was going, and what that made. */
@@ -172,14 +188,16 @@ export function drawThreadsWith(given: (view: string) => void): void {
 }
 
 /**
- * Draws `sent`, a comment sent from view `view`, as the comment it is, wherever its threads are drawn
- * and counted, until main's threads hold GitHub's; or, drawn already, as it stands now.
+ * Draws `sent`, a comment sent from view `view` or an edit saved there, as the comment it is,
+ * wherever its threads are drawn and counted, until main's threads hold GitHub's; or, drawn already,
+ * as it stands now.
  */
 export function layComment(view: string, sent: Outgoing): void {
   const { send, state } = sent;
   const was = outbox.get(view).find((each) => each.send === send)?.state;
   note(view, sent, said.get(view).review);
   if (state === 'sent' && was !== 'sent') setTimeout(() => liftComment(view, send), SENT_KEPT);
+  holdThreads(view, rowsSaid(view));
   if (layOver(view)) drawAgain(view);
 }
 

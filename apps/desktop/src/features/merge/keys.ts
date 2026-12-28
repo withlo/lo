@@ -10,9 +10,9 @@
 // right-click menu that opens the panel, and each reason one that opens its page: both are rows to
 // the menus, which only the merge feature's commands are listed for. When Lo can't tell whether a
 // merge it sent went, the status's menu checks again, as the panel's main button does.
-// `⌘⇧⏎` approves and ships the pull request on screen, from anywhere in its tab but where a box, a
-// dialog, the palette or a menu has the keys, through one dialog that lists each step; the status's
-// menu offers it too.
+// `⌘⇧⏎` opens it on approving first, from anywhere in a pull request's tab but where a box, a dialog,
+// the palette or a menu has the keys, and in the panel turns it to that: its main button then approves
+// the revision on screen and does what follows. The panel's own button and the status's menu do too.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -28,6 +28,7 @@ export default defineCommands(
       group: 'Merge',
       keys: ['m'],
       targets: ['row', 'none'],
+      acts: 'none',
       overVim: true,
       when: { except: ['menu', 'dialog', 'palette', 'box', 'merge', 'commit'], mode: 'normal' },
       menu: { on: 'row', order: 0 },
@@ -111,20 +112,22 @@ export default defineCommands(
       group: 'Merge',
       keys: [],
       targets: ['row', 'none'],
+      acts: 'none',
       when: { except: ['menu', 'dialog', 'palette', 'box'] },
       menu: { on: 'row', order: 10 },
     },
     /**
-     * Approves the revision on screen and merges it, adds it to the merge queue or turns on
-     * auto-merge, as GitHub allows once approved, through one dialog that lists each step to
-     * confirm.
+     * Opens the panel on approving the revision on screen, then merging it, adding it to the merge
+     * queue or turning on auto-merge, as GitHub allows once approved: it lists each step, and its main
+     * button does them.
      */
     ship: {
-      label: 'Approve and ship…',
+      label: 'Approve and merge…',
       description: 'Approves, then merges, adds to the merge queue or turns on auto-merge.',
       group: 'Review',
       keys: ['cmd+shift+enter'],
       targets: ['row', 'none'],
+      acts: 'none',
       when: { except: ['box', 'dialog', 'palette', 'menu'] },
       menu: { on: 'row', order: 5 },
       bar: { menu: 'Review', section: 'merge', order: 20 },

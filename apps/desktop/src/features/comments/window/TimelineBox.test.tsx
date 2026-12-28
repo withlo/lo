@@ -2,14 +2,14 @@
 // The box at the end of a pull request's timeline, for the pull request's draft written on a code
 // block of the overview: what it says in the box's place while the draft isn't its own, the draft it
 // shows, which it keeps whatever the overview does, and that draft opening under its block once the
-// timeline goes.
+// timeline goes. And what it shows from the moment a comment is sent from it.
 
 import type { Composer, ComposerEvents, ComposerInit, DraftMark } from '@lo/ui/code';
-import { KEY_EVENT } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
+import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
@@ -18,8 +18,17 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { DraftHomeRow, DraftRow, SendOutcome } from '../contract.ts';
 import type { Rendered } from '../jobs.ts';
-import { keepBoxesOf, reopenAll, restoreBlock, send, takeDrafts, timelineBox } from './boxes.ts';
+import {
+  type Box,
+  keepBoxesOf,
+  reopenAll,
+  restoreBlock,
+  send,
+  takeDrafts,
+  timelineBox,
+} from './boxes.ts';
 import type * as Main from './main.ts';
+import { onPull } from './onpull.ts';
 import { PullBox } from './TimelineBox.tsx';
 import { ON_PULL } from './writing.ts';
 
@@ -62,6 +71,7 @@ vi.mock('@lo/ui/code', () => ({
       freeze() {},
       hold() {},
       close: () => field.remove(),
+      leave: () => on.close(field.value.trim() !== ''),
       dismiss() {
         drawn.dismissed = true;
         field.remove();
@@ -326,11 +336,10 @@ test('once the timeline goes, a draft it showed opens under its block, though th
 });
 
 /**
- * Sends `text` from the box at the end of the timeline, focused, its focus going to `list` as the
- * comment goes, as the timeline gives it; `meanwhile` runs while it's on its way, and GitHub then
- * refuses it. What had focus then.
+ * Sends "Ship it." from the box at the end of the timeline, focused, and returns the box and what
+ * has GitHub refuse it.
  */
-async function sendRefused(list: HTMLElement, meanwhile: () => void): Promise<Element | null> {
+async function sendShipIt(): Promise<{ box: Box; refuse: () => Promise<void> }> {
   let answer!: (outcome: SendOutcome) => void;
   answers['comments.send'] = () =>
     new Promise<SendOutcome>((resolve) => {
@@ -340,51 +349,87 @@ async function sendRefused(list: HTMLElement, meanwhile: () => void): Promise<El
     delete answers['comments.send'];
   });
   takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [] });
-  await drawBox(() => list.focus());
+  await drawBox();
   const box = timelineBox(VIEW, ON_PULL)!;
-  const [drawn] = editors.drawn;
-  drawn!.field.focus();
+  editors.drawn[0]!.field.focus();
   box.set({ focused: true, text: 'Ship it.' });
   let sending!: Promise<void>;
-  await act(async () => {
+  act(() => {
     sending = send(box, 'now');
-    await vi.waitFor(() => expect(answer).toBeDefined());
   });
-  expect(document.activeElement).toBe(list);
-  // As its frame says once focus has left it.
-  box.set({ focused: false });
-  meanwhile();
+  const refuse = () =>
+    act(async () => {
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
+      await sending;
+    });
+  return { box, refuse };
+}
+
+/** The editor drawn now. */
+function drawnNow(): HTMLTextAreaElement {
+  return editors.drawn.at(-1)!.field;
+}
+
+test('from the press, an empty box stands where the sent one was, with its focus', async () => {
+  const { box } = await sendShipIt();
+  expect(editors.drawn.map(({ dismissed }) => dismissed)).toEqual([true, false]);
+  expect(drawnNow().value).toBe('');
+  expect(document.activeElement).toBe(drawnNow());
+  // The comment is the timeline's, on its way.
+  expect(onPull.get(VIEW)).toMatchObject([{ key: box.id, text: 'Ship it.', state: 'sending' }]);
+  expect(timelineBox(VIEW, ON_PULL)).not.toBe(box);
+});
+
+test('a comment that couldn’t be sent is back in the box, and focus stays there', async () => {
+  const { box, refuse } = await sendShipIt();
+  await refuse();
+  expect(onPull.get(VIEW)).toEqual([]);
+  expect(timelineBox(VIEW, ON_PULL)).toBe(box);
+  expect(drawnNow().value).toBe('Ship it.');
+  expect(document.activeElement).toBe(drawnNow());
+});
+
+test('a comment that couldn’t be sent leaves focus where the reader took it', async () => {
+  const { refuse } = await sendShipIt();
+  const elsewhere = document.createElement('button');
+  document.body.append(elsewhere);
+  onTestFinished(() => elsewhere.remove());
+  act(() => {
+    elsewhere.focus();
+    // As its frame says once focus has left it.
+    timelineBox(VIEW, ON_PULL)!.set({ focused: false });
+  });
+  await refuse();
+  expect(drawnNow().value).toBe('Ship it.');
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+test('a comment that couldn’t be sent never takes the place of one being written, and a toast shows it', async () => {
+  const { box, refuse } = await sendShipIt();
+  const next = timelineBox(VIEW, ON_PULL)!;
+  act(() => next.composer!.replace(0, 0, 'And this'));
+  const written = drawnNow();
+  await refuse();
+  expect(drawnNow()).toBe(written);
+  expect(written.value).toBe('And this');
+  expect(document.activeElement).toBe(written);
+  expect(notice()).toMatchObject({ body: 'Validation failed', action: { label: 'Show comment' } });
+  // Shown, it's in the box, and the other waits, there again once this one is sent and left.
   await act(async () => {
-    answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
-    await sending;
+    notice()!.action!.onClick();
+    await Promise.resolve();
   });
-  expect(box.state.text).toBe('Ship it.');
-  return document.activeElement;
-}
-
-/** A focusable element on the page, gone once the test is. */
-function focusable(tag: string): HTMLElement {
-  const element = document.createElement(tag);
-  element.tabIndex = 0;
-  document.body.append(element);
-  onTestFinished(() => element.remove());
-  return element;
-}
-
-test('a comment that couldn’t be sent is back in the box, and so is focus still in the list it went to', async () => {
-  const list = focusable('ol');
-  expect(await sendRefused(list, () => {})).toBe(editors.drawn[0]?.field);
-});
-
-test('a comment that couldn’t be sent leaves focus where the reader took it from the list', async () => {
-  const list = focusable('ol');
-  const elsewhere = focusable('button');
-  expect(await sendRefused(list, () => elsewhere.focus())).toBe(elsewhere);
-});
-
-test('a comment that couldn’t be sent leaves focus in the list where the reader moved on in it, as with `j`', async () => {
-  const list = focusable('ol');
-  // A key Lo's command took in the list, as the key listener tells it.
-  const moved = () => list.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
-  expect(await sendRefused(list, moved)).toBe(list);
+  expect(timelineBox(VIEW, ON_PULL)).toBe(box);
+  expect(drawnNow().value).toBe('Ship it.');
+  act(() => void send(box, 'now'));
+  expect(drawnNow().value).toBe('');
+  const last = timelineBox(VIEW, ON_PULL)!;
+  act(() => {
+    last.set({ focused: false });
+    last.composer!.leave();
+  });
+  await settle();
+  expect(timelineBox(VIEW, ON_PULL)).toBe(next);
+  expect(drawnNow().value).toBe('And this');
 });

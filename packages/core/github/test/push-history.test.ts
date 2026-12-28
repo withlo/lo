@@ -30,6 +30,7 @@ import {
 import { GithubClient } from '../src/client.ts';
 import { unchecked } from '../src/json.ts';
 import {
+  MAX_EVENT_PAGES,
   pullRequestRevisionsPaged,
   PUSH_HISTORY_WATCHED,
   pushHistoryIsComplete,
@@ -286,14 +287,15 @@ test('a repository that is gone has no pushes to show', async () => {
 
 /**
  * e2e#14's answer, read one a page, with the force-push event and the review on separate pages:
- * the timeline's second page brings a made-up force-push.
+ * the timeline's second page brings a made-up force-push, which the first page's count leaves out,
+ * as GitHub's can.
  */
 function pagedRevisions(): Interaction[] {
   const [first] = recorded('push_history_e2e_14');
   if (!first) throw new Error('no answers');
   object(first.request.variables)['first'] = 1;
   const firstPull = pullOf(first);
-  object(firstPull['timelineItems'])['filteredCount'] = 2;
+  object(firstPull['timelineItems'])['filteredCount'] = 0;
   object(firstPull['timelineItems'])['pageInfo'] = { hasNextPage: true, endCursor: 'T1' };
   object(firstPull['reviews'])['pageInfo'] = { hasNextPage: false, endCursor: 'R1' };
 
@@ -333,6 +335,25 @@ test('reads every page of force pushes and reviews', async () => {
   expect(pull.timelineItems.nodes).toHaveLength(2);
   expect(pull.reviews?.nodes).toHaveLength(1);
   expect(fetch.seen).toHaveLength(2);
+});
+
+test('gives up on force pushes that never end, saying there were more', async () => {
+  const [first] = pagedRevisions();
+  const pages = Array.from({ length: MAX_EVENT_PAGES + 1 }, (_, before) => {
+    const each = structuredClone(first!);
+    const variables = object(each.request.variables);
+    variables['timelineAfter'] = before === 0 ? null : `T${before}`;
+    variables['reviewsAfter'] = before === 0 ? null : 'R1';
+    const pageInfo = { hasNextPage: true, endCursor: `T${before + 1}` };
+    object(pullOf(each)['timelineItems'])['pageInfo'] = pageInfo;
+    return each;
+  });
+  const fetch = answering('endless_revisions', pages);
+
+  await expect(
+    pullRequestRevisionsPaged(client(fetch), 'rozed-dev', 'e2e', 14, BOT, 1),
+  ).rejects.toThrow(`GitHub still had timeline events left after ${MAX_EVENT_PAGES + 1} pages`);
+  expect(fetch.seen).toHaveLength(MAX_EVENT_PAGES + 1);
 });
 
 /** The value at the JSON pointer `pointer` in `value`. */
