@@ -20,10 +20,10 @@ export { HintButton, type HintButtonProps } from './HintButton.tsx';
 export { HintRow, type HintRowProps } from './HintRow.tsx';
 export { Key, keyAria, type KeyAria, type KeyProps } from './Key.tsx';
 export { keyCap } from './keyCap.ts';
+export { keepToastsClear } from './clear.ts';
 export {
   Toast,
   ToastRegion,
-  toastsOver,
   ToastStack,
   TOAST_LONG_MS,
   TOAST_MAX,

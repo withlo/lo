@@ -32,8 +32,8 @@ export function withoutWhitespaceChanges(base: string, head: string): string {
   // The diff numbers lines from 1.
   for (const change of changes) {
     matched(change.old.start - 1);
-    text.push(...baseLines.slice(change.old.start - 1, change.old.end - 1));
-    atBase = change.old.end - 1;
+    // One by one: a change can have more lines than a call takes arguments.
+    for (; atBase < change.old.end - 1; atBase++) text.push(baseLines[atBase]!);
     atHead = change.new.end - 1;
   }
   matched(baseLines.length);
