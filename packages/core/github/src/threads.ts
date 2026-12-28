@@ -4,6 +4,9 @@
  * `ReviewThreadCursors` for where each starts. A thread with more comments than a page holds reads the
  * rest with `ReviewThreadComments`, whose comments have the same fields. They come back as GitHub
  * gives them; `@lo/review` maps them into its threads.
+ *
+ * A write to a few of them whose answer was lost is settled with `WrittenNow`, which asks for those
+ * alone, by ID.
  */
 
 import type { GithubClient } from './client.ts';
@@ -13,6 +16,7 @@ import {
   ReviewThreadsDocument,
   type ReviewThreadsQuery,
   type ThreadFieldsFragment,
+  WrittenNowDocument,
 } from './generated/graphql.ts';
 import { inconsistent, notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { PullRef } from './refs.ts';
@@ -243,6 +247,54 @@ async function threadsPage(
   const threads = data.repository?.pullRequest?.reviewThreads;
   if (!threads) throw notFound(`pull request ${pull.toString()}`);
   return threads;
+}
+
+/** What GitHub has now by one ID: a thread, without its comments, a comment, or nothing. */
+export type WrittenNow =
+  | { readonly kind: 'thread'; readonly fields: ThreadFieldsFragment }
+  | { readonly kind: 'comment' }
+  | { readonly kind: 'gone' };
+
+/** How many IDs one request names: as many as GitHub takes. */
+const IDS_AT_ONCE = 100;
+
+/**
+ * What GitHub has now of `pull`'s threads and comments `ids`, by ID, those on the pull request itself
+ * too. One it left out with an error that says nothing of whether it's there isn't in it. 1 point for
+ * each hundred, however many threads `pull` has.
+ *
+ * GitHub says the same of what's gone and of what an account can no longer see, so where it's `pull`
+ * the account can't see, that throws "not found".
+ */
+export async function writtenNow(
+  client: GithubClient,
+  pull: PullRef,
+  ids: readonly string[],
+): Promise<Map<string, WrittenNow>> {
+  const { owner, name } = pull.repo;
+  const asked: string[][] = [];
+  for (let at = 0; at < ids.length; at += IDS_AT_ONCE) asked.push(ids.slice(at, at + IDS_AT_ONCE));
+  const answers = await Promise.all(
+    asked.map(async (some) => {
+      const { data, errors } = await client.graphqlWithErrors(
+        WrittenNowDocument,
+        { owner, name, number: pull.number, ids: some },
+        1,
+      );
+      if (!data.repository?.pullRequest) throw notFound(`pull request ${pull.toString()}`);
+      return some.flatMap((id, at): [string, WrittenNow][] => {
+        const node = data.nodes[at];
+        if (node) {
+          return [
+            [id, 'isResolved' in node ? { kind: 'thread', fields: node } : { kind: 'comment' }],
+          ];
+        }
+        const isGone = errors.some(({ type, path }) => type === 'NOT_FOUND' && path[1] === at);
+        return isGone ? [[id, { kind: 'gone' }]] : [];
+      });
+    }),
+  );
+  return new Map(answers.flat());
 }
 
 /** Where the hundred of `pull`'s threads after `after`, or the first, are in the list. */

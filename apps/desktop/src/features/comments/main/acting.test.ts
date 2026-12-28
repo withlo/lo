@@ -6,6 +6,7 @@
 import {
   type CommentId,
   GithubError,
+  type GraphQLError,
   type PendingReviewRead,
   PullRef,
   type ReviewThread,
@@ -159,6 +160,23 @@ function poller(answers: Answer[]) {
   const comments = new Map<string, Now | Error>();
   /** Whether the account can still see the pull request, which GitHub says it can't find if not. */
   const pull = { seen: true };
+  /** What GitHub has by each of `ids`, with an error for one that's gone, or that it can't say of. */
+  const byId = (ids: readonly string[]) => {
+    const { now } = threads;
+    if (now instanceof Error) return Promise.reject(now);
+    if (!pull.seen) return Promise.reject(new GithubError({ kind: 'notFound', message: 'gone' }));
+    const errors: GraphQLError[] = [];
+    const nodes = ids.map((id, at) => {
+      const isComment = comments.has(id) || id === MINE;
+      const found = isComment ? comments.get(id) : now.nodes.find((each) => each?.id === id);
+      if (found && !(found instanceof Error)) return isComment ? { id } : found;
+      const unsaid = found instanceof Error || (!isComment && now.missing > 0);
+      errors.push({ type: unsaid ? undefined : 'NOT_FOUND', path: ['nodes', at], message: 'x' });
+      return null;
+    });
+    const repository = { pullRequest: { id: 'PR_94' } };
+    return Promise.resolve({ data: { repository, nodes }, errors });
+  };
   const client = {
     githubAhead: () => undefined,
     get: () =>
@@ -193,8 +211,9 @@ function poller(answers: Answer[]) {
         },
       });
     },
-    graphqlWithErrors(_document: unknown, variables: Record<string, unknown>) {
+    graphqlWithErrors(_document: unknown, variables: { ids?: readonly string[] }) {
       readAt.push(Date.now());
+      if (variables.ids) return byId(variables.ids);
       // Only your pending review's names whose it is.
       if ('login' in variables) {
         const nodes = reviews.now ? [reviews.now] : [];
@@ -412,7 +431,7 @@ describe('resolving', () => {
     expect(stands()).toEqual([]);
   });
 
-  test('an answer that was lost is settled from a read of the threads made after, never sent again', async () => {
+  test('an answer that was lost is settled from a read of the thread made after, never sent again', async () => {
     vi.useFakeTimers();
     const fake = poller([lost()]);
     const { made, stands } = writer(fake);
@@ -452,6 +471,21 @@ describe('resolving', () => {
     expect(await unknown.made.resolve('t1', THREAD, true)).toEqual({ kind: 'done' });
     expect(refusing.sent).toHaveLength(2);
     expect(unknown.stands()).toEqual([]);
+  });
+
+  test('an answer that was lost is looked for again while GitHub can’t say of the thread', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    const { made, stands } = writer(fake);
+    await made.resolve('t1', THREAD, true);
+    fake.threads.now = { nodes: [], missing: 1 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.readAt).toHaveLength(1);
+    expect(stands()).toMatchObject([{ stands: 'checking' }]);
+    fake.threads.now = threadIs(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(stands()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
   });
 
   test('one found to have gone is in the threads as it’s said to be, so taking it back is sent', async () => {
@@ -832,20 +866,20 @@ describe('a change whose window has gone', () => {
     }
   });
 
-  test('is said nowhere where GitHub shows it done, though the read of another there fails', async () => {
-    const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'offline' });
+  test('is said nowhere where GitHub shows it done, though it can’t say of another, asked for at once', async () => {
     const deleted = { comment: MINE, change: 'delete' } as const;
-    for (const fails of ['comment', 'threads'] as const) {
+    for (const unsaid of ['comment', 'thread'] as const) {
       const database = keptBy({ thread: 'PRRT_2' });
       const { act } = left({ ...deleted, stands: 'sending' });
       new PressedStore(database).keep({ login: 'rozed-bot', pull: PULL, act, sentAt: null });
       const next = poller([]);
-      // The thread is gone, and so is the comment, wherever GitHub could be read.
-      if (fails === 'comment') next.comments.set(MINE, offline);
-      else next.threads.now = offline;
+      // The thread is gone, and so is the comment, wherever GitHub says.
+      if (unsaid === 'comment') next.comments.set(MINE, new Error('Odd.'));
+      else next.threads.now = { nodes: [], missing: 1 };
       const { made, undone } = writer(next, info(), database);
       await vi.waitFor(() => expect(undone.times).toBe(1));
-      const said = fails === 'comment' ? deleted : { thread: 'PRRT_2' };
+      expect(next.readAt).toHaveLength(1);
+      const said = unsaid === 'comment' ? deleted : { thread: 'PRRT_2' };
       expect(says(made)).toEqual([left({ ...said, ...quit })]);
       expect(new PressedStore(database).list()).toEqual([]);
     }
