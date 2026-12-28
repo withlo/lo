@@ -10,6 +10,7 @@ import {
   ReviewThreadCommentsDocument,
   ReviewThreadsDocument,
   type ReviewThreadsQuery,
+  type ThreadFieldsFragment,
 } from './generated/graphql.ts';
 import { notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { PullRef } from './refs.ts';
@@ -54,6 +55,84 @@ export function threadsAround(
     (thread.comments.nodes ?? []).some((comment) => comment !== null && written.has(comment.id));
   const kept = new Map(known.nodes.filter(changed).map((thread) => [thread.id, thread]));
   return { ...list, nodes: list.nodes.map((thread) => kept.get(thread.id) ?? thread) };
+}
+
+/** `list` with `thread`, just made, last, as GitHub lists them: as it is where it has it already. */
+export function withThread(list: ReviewThreadList, thread: ReviewThread): ReviewThreadList {
+  if (list.nodes.some(({ id }) => id === thread.id)) return list;
+  return { ...list, nodes: [...list.nodes, thread] };
+}
+
+/** `list` with `comment`, just made, last in the thread `thread`: as it is where it has it already. */
+export function withReply(
+  list: ReviewThreadList,
+  thread: string,
+  comment: ReviewThreadComment,
+): ReviewThreadList {
+  return inThreads(list, (each) => {
+    const nodes = each.comments.nodes ?? [];
+    if (each.id !== thread || nodes.some((held) => held?.id === comment.id)) return each;
+    return withComments(each, [...nodes, comment]);
+  });
+}
+
+/** `list` with the comment `comment` is as `change` makes it: gone where that's nothing, with its thread if it was the last. */
+export function withComment(
+  list: ReviewThreadList,
+  comment: string,
+  change: (held: ReviewThreadComment) => ReviewThreadComment | undefined,
+): ReviewThreadList {
+  return inThreads(list, (each) => {
+    const nodes = each.comments.nodes ?? [];
+    if (!nodes.some((held) => held?.id === comment)) return each;
+    const kept = nodes.flatMap((held) => {
+      const now = held?.id === comment ? change(held) : held;
+      return now === undefined ? [] : [now];
+    });
+    return kept.length === 0 ? undefined : withComments(each, kept);
+  });
+}
+
+/** `list` with the thread `fields` are of as they say, its comments as they were. */
+export function withFields(list: ReviewThreadList, fields: ThreadFieldsFragment): ReviewThreadList {
+  return inThreads(list, (each) => (each.id === fields.id ? { ...each, ...fields } : each));
+}
+
+/** `list` with the comments of the review `review`, submitted just now, posted. */
+export function withSubmitted(list: ReviewThreadList, review: string): ReviewThreadList {
+  const posted = (held: ReviewThreadComment | null) =>
+    held?.pullRequestReview?.id === review && held.state === 'PENDING'
+      ? { ...held, state: 'SUBMITTED' as const }
+      : held;
+  return inThreads(list, (each) => {
+    const nodes = each.comments.nodes ?? [];
+    const now = nodes.map(posted);
+    return now.every((held, at) => held === nodes[at]) ? each : withComments(each, now);
+  });
+}
+
+/** `list` with each thread as `change` makes it, gone where that's nothing: `list` itself where nothing changed. */
+function inThreads(
+  list: ReviewThreadList,
+  change: (thread: ReviewThread) => ReviewThread | undefined,
+): ReviewThreadList {
+  const nodes = list.nodes.flatMap((thread) => change(thread) ?? []);
+  const same =
+    nodes.length === list.nodes.length && nodes.every((now, at) => now === list.nodes[at]);
+  return same ? list : { ...list, nodes };
+}
+
+/** `thread` with `nodes` as every comment it has. */
+function withComments(
+  thread: ReviewThread,
+  nodes: readonly (ReviewThreadComment | null)[],
+): ReviewThread {
+  const added = nodes.length - (thread.comments.nodes ?? []).length;
+  const { comments } = thread;
+  return {
+    ...thread,
+    comments: { ...comments, totalCount: comments.totalCount + added, nodes: [...nodes] },
+  };
 }
 
 /** `pull`'s review threads, each with every comment. */

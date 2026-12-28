@@ -2,16 +2,14 @@
 // code views in normal mode, as `gv` does the revision picker: Vim's marks are little use in a
 // diff. In it, `j` and `k` move between the reasons, `o` opens the page of the one the keyboard is
 // on, `Tab` and `⇧Tab` step through the merge methods the repository allows, `e` edits the squash
-// commit's title and message, `]t` goes to the next unresolved thread, and `Esc` closes it; each
-// has its control in the panel. In the commit's fields, `Esc` goes back to the panel. The header's
-// merge status has a right-click menu that opens the panel, and each reason one that opens its
-// page: both are rows to the menus, which only the merge feature's commands are listed for. `⌘⏎` in
-// the panel, and in its commit's fields, its main button, merges, or adds the pull request to the
-// merge queue, once the dialog it opens is confirmed. Review › Merge… in the app menu
-// opens the panel first. `a`, the panel's auto-merge button, turns auto-merge on the same way,
-// through the dialog, or with it on turns it off at once, and `⌥⏎` merges past the base branch's
-// rules, which its dialog confirms only with the pull request's number typed. When Lo can't tell
-// whether a merge it sent went, the status's menu checks again, as the banner that says so does.
+// commit's title and message, and `]t` goes to the next unresolved thread; each has its control in
+// the panel. As in any dialog, `⌘⏎` presses its main button, from its commit's fields too, which
+// merges, adds the pull request to the merge queue or turns on auto-merge, and `Esc` closes it; from
+// the commit's fields `Esc` goes back to the panel. `a` turns auto-merge on or off, at once. A merge
+// past the base branch's rules has no key, only its button. The header's merge status has a
+// right-click menu that opens the panel, and each reason one that opens its page: both are rows to
+// the menus, which only the merge feature's commands are listed for. When Lo can't tell whether a
+// merge it sent went, the status's menu checks again, as the panel's main button does.
 // `⌘⇧⏎` approves and ships the pull request on screen, from anywhere in its tab but where a box, a
 // dialog, the palette or a menu has the keys, through one dialog that lists each step; the status's
 // menu offers it too.
@@ -33,6 +31,7 @@ export default defineCommands(
       overVim: true,
       when: { except: ['menu', 'dialog', 'palette', 'box', 'merge', 'commit'], mode: 'normal' },
       menu: { on: 'row', order: 0 },
+      bar: { menu: 'Review', section: 'merge', order: 10 },
     },
     down: {
       label: 'Next reason',
@@ -93,43 +92,19 @@ export default defineCommands(
       control: 'Next thread on the merge panel’s unresolved threads reason',
     },
     /**
-     * Plans the merge the panel offers, and opens the dialog that confirms it in the panel's place:
-     * straight in with the method shown, or into the merge queue. With the panel closed, as from
-     * the app menu, it opens the panel first.
-     */
-    merge: {
-      label: 'Merge…',
-      group: 'Merge',
-      keys: ['cmd+enter'],
-      when: { scope: ['merge', 'commit'] },
-      bar: { menu: 'Review', section: 'merge', order: 10 },
-      control: 'the merge panel’s main button',
-    },
-    /**
-     * Plans auto-merge, for the dialog to confirm, when only waits block the merge: GitHub merges
-     * it, or adds it to the merge queue, once they clear. With auto-merge on, turns it off at once.
+     * Turns on auto-merge when only waits block the merge: GitHub merges it, or adds it to the merge
+     * queue, once they clear. With auto-merge on, turns it off.
      */
     autoMerge: {
-      label: 'Turn on auto-merge…',
+      label: 'Turn on auto-merge',
       group: 'Merge',
       keys: ['a'],
       when: panel,
       control: 'the merge panel’s auto-merge button',
     },
     /**
-     * Plans a merge past the base branch's rules, for an account GitHub lets bypass them, and opens
-     * the dialog that confirms it with the pull request's number typed.
-     */
-    override: {
-      label: 'Bypass rules and merge…',
-      group: 'Merge',
-      keys: ['alt+enter'],
-      when: panel,
-      control: 'Bypass rules and merge… in the merge panel',
-    },
-    /**
-     * After Lo couldn't tell whether a merge it sent went: asks GitHub again, as the banner's
-     * "Check again" does. A read: nothing is sent again.
+     * After Lo couldn't tell whether a merge it sent went: asks GitHub again, as the panel's "Check
+     * again" does. A read: nothing is sent again.
      */
     askAgain: {
       label: 'Check merge again',
@@ -153,13 +128,6 @@ export default defineCommands(
       when: { except: ['box', 'dialog', 'palette', 'menu'] },
       menu: { on: 'row', order: 5 },
       bar: { menu: 'Review', section: 'merge', order: 20 },
-    },
-    close: {
-      label: 'Close merge panel',
-      group: 'Merge',
-      keys: ['esc'],
-      when: panel,
-      control: 'the merge panel’s ×',
     },
     /** Leaves the commit's fields for the panel, keeping what was typed. */
     leaveCommit: {

@@ -6,6 +6,7 @@ import { mergeSnapshot, type Local } from '@lo/review';
 import { expect, test } from 'vitest';
 
 import { mergeState, mergeView } from '../contract.ts';
+import type { Place } from './placing.ts';
 import { bypassedOf, namedOf, pageOf, pagesOf, stateOf } from './status.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 
@@ -161,6 +162,43 @@ test('a read GitHub left part of out, or whose checks were cut short, says so', 
   expect(partial.partial).toBe(true);
 });
 
+/** It merges under the rules it's under now. */
+const onto: Place['onto'] = (facts) => facts;
+
+test('auto-merge and a merge past the rules, which take nothing with them, say why where it sits', () => {
+  const waiting = {
+    mergeState: 'BLOCKED',
+    reviewDecision: 'REVIEW_REQUIRED',
+    viewerCanMergeAsAdmin: true,
+  };
+  const at = (place: Place | undefined) => {
+    const {
+      auto,
+      override,
+      place: sits,
+    } = stateOf({
+      facts: factsOf(waiting),
+      local: LOCAL,
+      readAt: 5,
+      pull: PULL,
+      place,
+    });
+    return { auto, override, sits };
+  };
+  // Not known yet, or alone.
+  const go = { auto: { kind: 'on' }, override: { kind: 'override' } };
+  expect(at(undefined)).toEqual({ ...go, sits: null });
+  const alone = { kind: 'alone' } as const;
+  expect(at({ where: alone, taking: alone, onto })).toEqual({ ...go, sits: alone });
+  const above = at({
+    where: { kind: 'chainAbove', bottom: 137 },
+    taking: { kind: 'refused', why: 'Merge #137 first' },
+    onto,
+  });
+  expect(above.auto).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
+  expect(above.override).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
+});
+
 test('a stall and GitHub giving no answer cross as causes the contract takes', () => {
   const facts = factsOf();
   const stalled = stateOf({
@@ -263,6 +301,12 @@ test('a merge past the rules names each one Lo can’t tell is met', () => {
   expect(kinds(false).past.toSorted()).toEqual(['approvals', 'outOfDate']);
   expect(kinds(undefined).past.toSorted()).toEqual(['approvals', 'outOfDate']);
   expect(kinds(undefined).merge).toEqual(['approvals']);
+
+  // Blocked for no reason Lo sees: being out of date explains it only where Lo knows it is.
+  const unexplained = factsOf({ ...owed, reviewDecision: 'APPROVED' }, { rules: facts.rules });
+  expect(kinds(true, unexplained).past).toEqual(['unexplained']);
+  expect(kinds(false, unexplained).past).toEqual(['outOfDate']);
+  expect(kinds(undefined, unexplained).past.toSorted()).toEqual(['outOfDate', 'unexplained']);
 
   // A merge queue brings the head up to date itself, so only a merge straight past it names that.
   const queued = factsOf({ ...owed, queueRequired: true }, { rules: facts.rules });

@@ -1,6 +1,7 @@
 # Replies to a thread: in your pending review $pullRequestReviewId, or, without it, posted at once as
 # a review of its own. Sent without a review id while you have one pending, GitHub quietly adds it
 # to that one instead.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation AddPullRequestReviewThreadReply(
   $pullRequestReviewThreadId: ID!
   $body: String!
@@ -19,6 +20,12 @@ mutation AddPullRequestReviewThreadReply(
       pullRequestReview {
         id
         state
+      }
+    }
+    now: comment {
+      ...ReviewComment
+      review: pullRequestReview {
+        ...ReviewItem
       }
     }
   }

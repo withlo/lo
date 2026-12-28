@@ -3,6 +3,8 @@
 # the diff ("Line could not be resolved"), and can't take a file-level one. GitHub refuses a second
 # review while you have one pending, even one posted at once, and a COMMENT with neither a body nor
 # a thread, with an empty message. Absent variables are left out, not sent as null.
+# `now` is what Lo's reads would say of what it changed, so it shows with the answer rather than once
+# they've run: an error under it leaves only that out.
 mutation AddPullRequestReview(
   $pullRequestId: ID!
   $commitOID: GitObjectID!
@@ -26,6 +28,27 @@ mutation AddPullRequestReview(
       comments(first: 1) {
         nodes {
           id
+        }
+      }
+    }
+    now: pullRequestReview {
+      ...ReviewItem
+      # A thread it was started with is the pull request's newest, unless someone else's came since.
+      pullRequest {
+        reviewThreads(last: 3) {
+          nodes {
+            ...ThreadFields
+            comments(first: 1) {
+              totalCount
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                ...ReviewComment
+              }
+            }
+          }
         }
       }
     }

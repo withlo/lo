@@ -1,0 +1,47 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "UpdateIssueComment",
+    "variables": {
+      "id": "IC_kwDOVleUfc8AAAAB5QwnpQ",
+      "body": "Posted from the timeline’s box. Then edited."
+    },
+    "query_sha256": "7062462e4ff7327b3898dff860c68acd0dda638ccc5ab2ed398cefb582cb9f47"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4938",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "62"
+    },
+    "body": {
+      "data": {
+        "updateIssueComment": {
+          "issueComment": {
+            "id": "IC_kwDOVleUfc8AAAAB5QwnpQ"
+          },
+          "now": {
+            "id": "IC_kwDOVleUfc8AAAAB5QwnpQ",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "Posted from the timeline’s box. Then edited.",
+            "createdAt": "2026-12-28T03:19:35Z",
+            "lastEditedAt": "2026-12-28T03:19:43Z",
+            "url": "https://github.com/rozed-dev/e2e/pull/94#issuecomment-8137746341",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "viewerCanUpdate": true,
+            "viewerCanDelete": true
+          }
+        }
+      }
+    }
+  }
+}

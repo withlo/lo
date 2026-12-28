@@ -302,6 +302,7 @@ function orderedInfo(info: CassetteInfo): CassetteInfo {
   if (info.synthetic) ordered.synthetic = true;
   if (info.recorded_at !== undefined) ordered.recorded_at = info.recorded_at;
   if (info.repo !== undefined) ordered.repo = info.repo;
+  if (info.pulls !== undefined) ordered.pulls = info.pulls;
   if (info.schema !== undefined) ordered.schema = info.schema;
   if (info.setup !== undefined) ordered.setup = info.setup;
   return ordered;

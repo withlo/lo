@@ -129,6 +129,9 @@ type Asked =
   | { kind: 'delete'; comment: CommentId }
   | { kind: 'review'; write: ReviewWrite };
 
+/** Your pending review, or that you have none. */
+type YourReview = Extract<PendingReviewRead, { kind: 'read' }>['review'];
+
 /**
  * An account's poller whose writes take the next of `answers`, whose threads as last read are
  * `threads.held`, and whose fresh reads of a comment find `comments`, or nothing.
@@ -144,6 +147,8 @@ function poller(answers: Answer[]) {
     },
     now: { nodes: [], missing: 0 },
   };
+  /** Your pending review as last read, and as a read of it made now finds it. */
+  const reviews: { held: YourReview; now: YourReview } = { held: undefined, now: undefined };
   /** What a fresh read of each comment finds: an error to throw, or nothing for a comment gone. */
   const comments = new Map<string, Now | Error>();
   const client = {
@@ -176,8 +181,16 @@ function poller(answers: Answer[]) {
         },
       });
     },
-    graphqlWithErrors() {
+    graphqlWithErrors(_document: unknown, variables: Record<string, unknown>) {
       readAt.push(Date.now());
+      // Only your pending review's names whose it is.
+      if ('login' in variables) {
+        const nodes = reviews.now ? [reviews.now] : [];
+        return Promise.resolve({
+          data: { repository: { pullRequest: { reviews: { nodes } } } },
+          errors: [],
+        });
+      }
       const { now } = threads;
       if (now instanceof Error) return Promise.reject(now);
       const reviewThreads = {
@@ -198,13 +211,12 @@ function poller(answers: Answer[]) {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each test answers in kind.
     return Promise.resolve(next as T);
   };
-  const pending: PendingReviewRead = { kind: 'read', review: undefined };
   const fake = {
     pullRequest: () => ({ details: { id: 'PR_94', headRefOid: HEAD } }),
     cachedRead: (_pull: PullRef, kind: { name: string }) =>
       kind.name === 'ReviewThreads'
         ? { value: threads.held, fetchedAt: 0 }
-        : { value: pending, fetchedAt: 0 },
+        : { value: { kind: 'read', review: reviews.held }, fetchedAt: 0 },
     sendReview: (_pull: PullRef, write: ReviewWrite) => answer({ kind: 'review', write }),
     resolveThread: (_pull: PullRef, id: string, resolved: boolean) =>
       answer({ kind: 'resolve', thread: id, resolved }),
@@ -226,6 +238,7 @@ function poller(answers: Answer[]) {
     afresh,
     readAt,
     threads,
+    reviews,
     comments,
   };
 }
@@ -518,6 +531,22 @@ describe('deleting', () => {
     fake.comments.set(MINE, { body: 'Start higher?' });
     expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({ kind: 'done' });
     expect(fake.sent).toEqual([{ kind: 'delete', comment: { kind: 'thread', id: MINE } }]);
+  });
+
+  test('of a pending comment has the next one planned from your pending review as it’s read then', async () => {
+    const fake = poller([undefined, { review: 'PRR_2' }, { review: 'PRR_2', comment: 'C_2' }]);
+    // Its review goes with it, which the poller doesn't have yet.
+    fake.reviews.held = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+    const { made } = writer(fake);
+    const question = { ...asked, pending: true };
+    expect(await made.remove('t1', THREAD, MINE, question)).toEqual({ kind: 'done' });
+    const reply = { kind: 'reply' as const, thread: THREAD };
+    expect(await made.send('t1', reply, 'Agreed.', 'review')).toMatchObject({ kind: 'sent' });
+    expect(fake.sent.slice(1)).toMatchObject([
+      { write: { kind: 'startReview' } },
+      { write: { kind: 'addReply', variables: { pullRequestReviewId: 'PRR_2' } } },
+    ]);
   });
 
   test('is refused, with nothing sent, for a comment changed, gone, or someone else’s', async () => {
