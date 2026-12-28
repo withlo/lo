@@ -283,6 +283,7 @@ export default {
         const tab = onBlock(target);
         return typeof tab === 'string' ? tab : true;
       },
+      labelled: (target) => (target.kind === 'line' && 'line' in target.at ? 'Comment' : undefined),
       // On a block's menu, only a code block's.
       listed: (target) => {
         const tab = activeTab();
