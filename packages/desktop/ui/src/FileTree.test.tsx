@@ -6,6 +6,8 @@ import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
 import { FileTree, FileTreePanel, type FileTreeRow } from './FileTree.tsx';
 
+afterEach(cleanUp);
+
 const rows: FileTreeRow[] = [
   { kind: 'group', key: 'g', label: 'Source and tests' },
   { kind: 'folder', key: 'src/api', names: ['src', 'api'], depth: 0, open: true, changes: 3 },
