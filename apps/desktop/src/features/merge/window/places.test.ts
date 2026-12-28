@@ -77,6 +77,11 @@ function left(why: LeftQueue['why'], partial = false): LeftQueue {
   return { at: Date.parse('2026-11-16T19:24:30Z'), why, partial };
 }
 
+/** The panel's line for one ready to squash into a merge queue, with `ahead` read. */
+function joins(ahead: Parameters<typeof aheadWords>[0]) {
+  return joinLine('SQUASH', { kind: 'read', ahead });
+}
+
 describe('the panel’s line', () => {
   it('says where a queued pull request is, fresher than GitHub’s read of it, or that it’s leaving', () => {
     const queued = state();
@@ -126,15 +131,13 @@ describe('the panel’s line', () => {
     const head = panelHead(READY);
     expect(queueHead(head, READY, undefined)).toEqual(head);
     expect(joinLine('SQUASH', { kind: 'reading' })).toBe('Squash, set by the merge queue');
-    const read = (ahead: Parameters<typeof aheadWords>[0]) =>
-      joinLine('SQUASH', { kind: 'read', ahead });
-    expect(read({ kind: 'queue', count: 4, atLeast: false, timeToMerge: 1080 })).toBe(
+    expect(joins({ kind: 'queue', count: 4, atLeast: false, timeToMerge: 1080 })).toBe(
       'Squash, set by the merge queue · 4 ahead · merges in about 18 min',
     );
-    expect(read({ kind: 'queue', count: 0, atLeast: false, timeToMerge: null })).toBe(
+    expect(joins({ kind: 'queue', count: 0, atLeast: false, timeToMerge: null })).toBe(
       'Squash, set by the merge queue · 0 ahead',
     );
-    expect(read({ kind: 'none' })).toBe('Squash, set by the merge queue');
+    expect(joins({ kind: 'none' })).toBe('Squash, set by the merge queue');
     expect(joinLine(null, { kind: 'failed', why: 'x' })).toBe(
       'Method set by the merge queue · place not known',
     );

@@ -93,14 +93,14 @@ const said = (page: Page, text: string) => page.getByRole('status').filter({ has
 const rows = (page: Page, list: 'Layers' | 'Steps') =>
   panel(page).getByRole('list', { name: list }).locator('li');
 
-/** Waits for the header to say it merged into `base`. */
-async function merged(page: Page, base: string): Promise<void> {
+/** Waits for the header to say it merged into `branch`. */
+async function merged(page: Page, branch: string): Promise<void> {
   await expect(
     header(page)
       .locator('[data-gives="title"]')
       .filter({ hasText: /^Merged$/ }),
   ).toBeVisible({ timeout: MERGING });
-  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${base}`, {
+  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${branch}`, {
     timeout: MERGING,
   });
 }

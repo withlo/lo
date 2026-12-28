@@ -181,8 +181,8 @@ test.describe('where the repository doesn’t allow auto-merge', () => {
     await page.keyboard.press('a');
     await expect(panel(page)).toContainText('Couldn’t turn on auto-merge', { timeout: MERGING });
     await expect(panel(page)).toContainText('rozed-dev/e2e');
-    // A button, never a switch, named for what it does now.
-    await expect(panel(page).getByRole('button', { name: /^Turn on auto-merge/ })).toBeVisible();
+    // Read again, the repository doesn't allow it, so nothing offers it any more.
+    await expect(panel(page).getByRole('button', { name: /auto-merge/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(panel(page)).toBeHidden();
     await expect(status(page)).toContainText('Can’t merge yet');

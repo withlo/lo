@@ -267,6 +267,11 @@ it('hangs from the control it’s over, its buttons in its head over it, and the
   Reflect.deleteProperty(document.documentElement, 'clientWidth');
 });
 
+/** The room after the dialog, which says where it ends. */
+function end(): string {
+  return popup().parentElement!.style.paddingRight;
+}
+
 it('puts its main button where a control wider than it was clicked, and never past that control’s end', async () => {
   const opener = document.createElement('button');
   document.body.append(opener);
@@ -285,7 +290,6 @@ it('puts its main button where a control wider than it was clicked, and never pa
   );
   const host = render(clicked(400));
   await settle();
-  const end = () => popup().parentElement!.style.paddingRight;
   // It ends at 460, half its width past the click, with 12 px of room round it.
   expect(end()).toBe('528px');
   rerender(host, clicked(790));

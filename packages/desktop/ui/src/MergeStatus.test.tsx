@@ -91,13 +91,14 @@ describe('MergeStatus', () => {
 
   it('turns a ring in the dot’s place while GitHub hasn’t answered yet, once that takes a moment', () => {
     vi.useFakeTimers();
-    const status = (busy: boolean) => <MergeStatus kind="ready" verdict="Merging…" busy={busy} />;
-    const host = render(status(true));
+    const host = render(<MergeStatus kind="ready" verdict="Merging…" busy />);
     const ring = () => host.querySelector('.spinner') !== null;
     expect([ring(), host.textContent]).toEqual([false, 'Merging…']);
-    act(() => vi.advanceTimersByTime(LOADING_DELAY_MS));
+    act(() => {
+      vi.advanceTimersByTime(LOADING_DELAY_MS);
+    });
     expect([ring(), host.textContent]).toEqual([true, 'Merging…']);
-    rerender(host, status(false));
+    rerender(host, <MergeStatus kind="ready" verdict="Merging…" />);
     expect(ring()).toBe(false);
     vi.useRealTimers();
   });

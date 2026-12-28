@@ -38,19 +38,19 @@ const TAB: PullTab = {
 };
 
 vi.mock('../../tab/window/shared.ts', async (original) => {
-  const view = () => ({
+  const view = {
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
     shown: 'a'.repeat(40),
     newer: null,
     header: { title: 'Rate limit by cost', state: 'open', base: { branch: 'main' } },
-  });
+  };
   return {
     ...(await original<typeof TabShared>()),
     activeTab: () => TAB,
     namedIn: () => TAB,
-    pullOf: view,
-    usePull: view,
+    pullOf: () => view,
+    usePull: () => view,
   };
 });
 
@@ -360,10 +360,9 @@ it('checks a merge whose answer was lost, and never sends it again', async () =>
   expect(header(page)).toContain('Merge not confirmed');
 });
 
-it('moves the layers a chain’s merge left, from the panel the merged header opens', async () => {
-  const page = draw(<MergeHeader tab={TAB} />);
-  says(stateOf());
-  const together = (phase: 'moving' | 'stopped'): Progress => ({
+/** A chain's merge once it landed, moving the layer on it onto main, or stopped before it did. */
+function chain(phase: 'moving' | 'stopped'): Progress {
+  return {
     kind: 'chain',
     phase,
     moves: [
@@ -376,8 +375,13 @@ it('moves the layers a chain’s merge left, from the panel the merged header op
     ],
     needsRebase: [139],
     text: null,
-  });
-  goes(jobOf({ kind: 'merged' }, { together: together('stopped') }));
+  };
+}
+
+it('moves the layers a chain’s merge left, from the panel the merged header opens', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(stateOf());
+  goes(jobOf({ kind: 'merged' }, { together: chain('stopped') }));
   expect(header(page)).toContain('Merged');
   expect(header(page)).toContain('#139 wasn’t moved onto main');
   act(() => page.querySelector('button')?.click());
@@ -386,10 +390,10 @@ it('moves the layers a chain’s merge left, from the panel the merged header op
   act(() => button('Move #139')?.click());
   await until(() => asked('merge.moveLayers').length === 1);
   expect(asked('merge.moveLayers')).toEqual([{ key: KEYS.merge, as: 'rozed-bot' }]);
-  goes(jobOf({ kind: 'merged' }, { together: together('moving') }));
+  goes(jobOf({ kind: 'merged' }, { together: chain('moving') }));
   expect(header(page)).toContain('moving #139 onto main');
   // Dismissed instead, it's not said again.
-  goes(jobOf({ kind: 'merged' }, { together: together('stopped') }));
+  goes(jobOf({ kind: 'merged' }, { together: chain('stopped') }));
   act(() => page.querySelector('button')?.click());
   await until(() => button('Dismiss') !== undefined);
   act(() => button('Dismiss')?.click());

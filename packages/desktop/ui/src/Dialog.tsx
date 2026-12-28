@@ -310,16 +310,16 @@ export function Dialog(props: DialogProps) {
   // to copy, or the main button after a failure with nothing to do again. The panel takes focus
   // then, so the dialog's keys go on working.
   useLayoutEffect(() => {
-    const at = panel.current;
-    if (!open || !at) return;
-    const active = at.ownerDocument.activeElement;
+    const { current } = panel;
+    if (!open || !current) return;
+    const active = current.ownerDocument.activeElement;
     // Gone from the page with what had it, focus is on the page's body.
-    const gone = active === null || active === at.ownerDocument.body;
+    const gone = active === null || active === current.ownerDocument.body;
     const hidden =
       active instanceof HTMLElement &&
-      at.contains(active) &&
+      current.contains(active) &&
       !(active.checkVisibility?.({ visibilityProperty: true }) ?? true);
-    if (gone || hidden) at.focus({ preventScroll: true });
+    if (gone || hidden) current.focus({ preventScroll: true });
   }, [state, open, drawn]);
   const busy = state === 'working' || action?.busy === true;
   const done = state === 'done';

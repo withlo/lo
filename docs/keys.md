@@ -40,7 +40,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Last term              | `G`, `End`        | In `glossary`                                                                                           | `glossary.bottom`        |
 | Page down              | `PgDn`            | In `glossary`                                                                                           | `glossary.pageDown`      |
 | Page up                | `PgUp`            | In `glossary`                                                                                           | `glossary.pageUp`        |
-| Go to view             | `Esc`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `keys.escape`            |
+| Go to view             | `Esc`             | Anywhere but `menu`, `dialog`, `palette`, `merge` and `box`; in code views, only in normal mode         | `keys.escape`            |
 | Back                   | `⌃o`              | Anywhere but `box`                                                                                      | `keys.back`              |
 | Forward                | `⌃i`              | Anywhere but `box`                                                                                      | `keys.forward`           |
 | Stack overview         | `g s`             | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `overview.showStack`     |

@@ -17,7 +17,7 @@ import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
 import { shownState } from './standing.ts';
 import { panels, statuses, type PanelTrouble } from './store.ts';
-import { leftLayers, rowPage, shownMethod, steppedMethod, type Row, type Who } from './words.ts';
+import { leftLayers, rowPage, steppedMethod, type Row, type Who } from './words.ts';
 
 /** Why the panel's own commands can't run while it's closed. */
 export const PANEL_FIRST = 'Open the merge panel first';

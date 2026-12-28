@@ -105,7 +105,6 @@ import {
   methodNote,
   methodsOf,
   moveLabel,
-  numbers,
   onceLine,
   OUT_OF_DATE,
   outcomeDetail,
