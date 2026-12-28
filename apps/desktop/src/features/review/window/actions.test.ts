@@ -26,9 +26,11 @@ import {
   leaveSummary,
   leaveWindow,
   leftScreen,
+  named,
   openDialog,
   readKept,
   runPrimary,
+  showRevision,
   stepNow,
   stepVerdict,
   subjectOf,
@@ -187,6 +189,51 @@ test('at the press the dialog closes, the review goes once at the revision on sc
   expect(toasts()).not.toContain('Approved #94');
 });
 
+describe('a push that comes on screen behind the dialog', () => {
+  const PUSHED = 'b'.repeat(40);
+  beforeEach(() => {
+    answers['review.names'] = () => undefined;
+  });
+
+  test('is never what’s approved: the review is of the revision the dialog opened on', async () => {
+    open('APPROVE');
+    view.now = { shown: PUSHED };
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
+    expect(sents.get('v0')?.on).toBe(HEAD);
+    said('APPROVE');
+  });
+
+  test('nor once the dialog, opened before Lo knew a revision, has named one', async () => {
+    view.now = { shown: null };
+    open('APPROVE');
+    expect(subjectOf('v0')).toBeUndefined();
+    view.now = {};
+    named('v0', subjectOf('v0')?.on ?? '');
+    view.now = { shown: PUSHED };
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    expect(bridge.calls).toContainEqual(['review.names', { id: 'v0', on: HEAD }]);
+    closeDialog();
+    // Closed, the next one opens on what's on screen.
+    open('APPROVE');
+    expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('is, once the reader has the dialog show it', async () => {
+    let shows = () => undefined as void;
+    answers['revisions.compare'] = () => new Promise<void>((resolve) => (shows = resolve));
+    open('APPROVE');
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    shows();
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+});
+
 test('pressed before your pending review is read, the review goes, and says none of it was shown', async () => {
   pendings.set('v0', { kind: 'loading' });
   open('APPROVE');
@@ -225,9 +272,11 @@ describe('a pending comment the dialog hadn’t shown', () => {
     open('APPROVE');
     submit();
     expect(dialog()).toBeUndefined();
+    // A push comes on screen meanwhile: the review that comes back is still of what it was.
+    view.now = { shown: 'b'.repeat(40) };
     await answered();
     expect(sent()).toMatchObject([{ shown: { count: 1, ids: ['PRRC_1'] } }]);
-    expect(dialog()).toMatchObject({ event: 'APPROVE', text: 'Ship it.' });
+    expect(dialog()).toMatchObject({ event: 'APPROVE', on: HEAD, text: 'Ship it.' });
     expect(subjectOf('v0')?.pending).toEqual({ kind: 'pending', ...four });
     expect(stepNow()?.problem).toEqual({
       title: `Couldn’t approve ${HEAD.slice(0, 7)}`,

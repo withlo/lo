@@ -66,9 +66,10 @@ export function pendingNow(view: string): PendingReviewRow | undefined {
 
 /**
  * The submit dialog, for view `view` of pull request `number`, `over` the control it opened from,
- * and which opening of it this is (`round`): `as`, who it's from; `event`, the verdict chosen;
- * `text`, the summary as it stands; `tried`, once it was pressed while it couldn't go, which says
- * why; and `checking`, once the reader asked Lo to look again for the review last sent.
+ * and which opening of it this is (`round`): `as`, who it's from; `on`, the revision it reviews;
+ * `event`, the verdict chosen; `text`, the summary as it stands; `tried`, once it was pressed while
+ * it couldn't go, which says why; and `checking`, once the reader asked Lo to look again for the
+ * review last sent.
  */
 export interface Dialog {
   readonly view: string;
@@ -76,6 +77,11 @@ export interface Dialog {
   readonly over: Element | null;
   readonly round: number;
   readonly as: string | undefined;
+  /**
+   * The revision that was on screen as it opened, or once that was known: a push that comes on
+   * screen behind it is never what the review is of.
+   */
+  readonly on: string | undefined;
   readonly event: ReviewEventRow;
   readonly text: string;
   readonly tried: boolean;

@@ -78,6 +78,7 @@ function render(event: ReviewEventRow, by = 'mira-chen', comments = 2, opener = 
         over: null,
         round: 1,
         as: 'rozed-bot',
+        on: undefined,
         event,
         text: '',
         tried: false,
@@ -137,6 +138,7 @@ test('the revision it names stays on screen, so what’s reviewed never changes 
   bridge.calls.length = 0;
   render('APPROVE');
   expect(bridge.calls).toEqual([['review.names', { id: 'v0', on: HEAD }]]);
+  expect(reviewStore.getState().dialog?.on).toBe(HEAD);
 });
 
 test('`⌘⏎` that opened it, pressed again at once, submits nothing', () => {

@@ -7,7 +7,7 @@
 // verdict, with why.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
@@ -20,8 +20,8 @@ import {
   choose,
   closeDialog,
   isHeld,
-  keepOnScreen,
   keptOn,
+  named,
   runPrimary,
   showRevision,
   stepNow,
@@ -105,8 +105,8 @@ export function SubmitDialog() {
   const step = stepNow();
   const subject = open && subjectOf(open.view);
   const on = subject?.on;
-  useEffect(() => {
-    if (view !== '' && on !== undefined) keepOnScreen(view, on);
+  useLayoutEffect(() => {
+    if (view !== '' && on !== undefined) named(view, on);
   }, [view, on]);
   const event: ReviewEventRow = open?.event ?? 'COMMENT';
   const login = open?.as;

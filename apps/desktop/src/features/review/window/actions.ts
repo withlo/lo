@@ -280,9 +280,10 @@ function openerOf(event: ReviewEventRow): Element | null {
 /**
  * Opens the submit dialog on view `tab`, its verdict `event`: `A` and the header's "Approve…" on
  * Approve, and `⌘⏎`, "Submit review…" and the status item on Comment, so a comment typed in haste
- * never approves. It's there at once, with the summary as it stands.
+ * never approves. It's there at once, with the summary as it stands, for the revision on screen, or
+ * for `on`, the one a review that comes back was for.
  */
-export function openDialog(tab: PullTab, event: ReviewEventRow): void {
+export function openDialog(tab: PullTab, event: ReviewEventRow, on = shownOn(tab.id)): void {
   const view = tab.id;
   if (reviewStore.getState().dialog) return;
   const box = summaryBox(view);
@@ -294,6 +295,7 @@ export function openDialog(tab: PullTab, event: ReviewEventRow): void {
       over: openerOf(event),
       round: (round += 1),
       as: box.login,
+      on,
       event,
       text: box.state.text,
       tried: false,
@@ -302,8 +304,12 @@ export function openDialog(tab: PullTab, event: ReviewEventRow): void {
   readKept(view, true);
 }
 
-/** Has revision `on`, which the dialog on view `view` names, stay on screen while it's read. */
-export function keepOnScreen(view: string, on: string): void {
+/**
+ * The dialog on view `view` names revision `on`: it's what the review is of from here, and stays on
+ * screen while it's read.
+ */
+export function named(view: string, on: string): void {
+  if (reviewStore.getState().dialog?.on === undefined) changeDialog(view, { on });
   main()
     .names({ id: view, on })
     .catch((error: unknown) => {
@@ -364,16 +370,25 @@ function takeKept(view: string, kept: KeptReview): void {
   else if (reviewStore.getState().dialog?.view === view) changeDialog(view, { text });
 }
 
-/** What a review from view `view` is of, as the window has it now, once its pull request is read. */
+/** The revision on screen in view `view`, once it's known. */
+function shownOn(view: string): string | undefined {
+  return (headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined)?.toLowerCase();
+}
+
+/**
+ * What a review from view `view` is of, once its pull request is read: the revision its dialog
+ * names, or the one on screen, and what goes with it as the window has it now.
+ */
 export function subjectOf(view: string): Subject | undefined {
   const pull = pullOf(view);
   const tab = tabHolding(view);
-  const on = headOnScreen(revisions.get(view)) ?? pull?.shown;
-  if (!pull?.header || tab?.kind !== 'pull' || on == null) return undefined;
+  const { dialog } = reviewStore.getState();
+  const on = (dialog?.view === view ? dialog.on : undefined) ?? shownOn(view);
+  if (!pull?.header || tab?.kind !== 'pull' || on === undefined) return undefined;
   return {
     repo: tab.repo,
     own: ownPull(pull.header.author, loginOf(view)),
-    on: on.toLowerCase(),
+    on,
     pending: pendingNow(view) ?? { kind: 'loading' },
   };
 }
@@ -725,7 +740,7 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   if (tabHolding(view) && onScreen(pull)) {
     const tab = pullOnScreen();
     const here = typeof tab !== 'string' && tab.id === view && inputsSoFar() === asked;
-    if (refusal.kind === 'pendingUnseen' && here) openDialog(tab, sent.event);
+    if (refusal.kind === 'pendingUnseen' && here) openDialog(tab, sent.event, sent.on);
     return;
   }
   const { reason, details } = whyOf(refusal, label);
@@ -915,7 +930,8 @@ export function showRevision(view: string, head: string): void {
     pull?.newer?.toLowerCase() === head.toLowerCase()
       ? tabs().reload({ id: view })
       : revisionsClient().compare({ id: view, from: null, to: head });
-  asked.catch((error: unknown) =>
-    changeDialog(view, { unshown: { head, details: messageOf(error) } }),
+  asked.then(
+    () => changeDialog(view, { on: head.toLowerCase() }),
+    (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
   );
 }
