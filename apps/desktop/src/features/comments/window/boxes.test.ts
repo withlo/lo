@@ -1925,9 +1925,12 @@ describe('its tab closing', () => {
     takes = true;
     await vi.waitFor(() => expect(drawn).toHaveLength(1));
     expect(drawn).toMatchObject([
-      { at: { file: 'f0', side: 'new', line: 5 }, composer: { text: 'Ship it?' } },
+      {
+        at: { file: 'f0', side: 'new', line: 5 },
+        options: { focus: true },
+        composer: { text: 'Ship it?' },
+      },
     ]);
-    expect(drawn[0]!.composer.focused).toBeGreaterThan(0);
     expect(diff.listeners.size).toBe(0);
   });
 
