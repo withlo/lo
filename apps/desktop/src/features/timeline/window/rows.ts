@@ -146,6 +146,8 @@ export type Row =
       readonly unresolved: number | undefined;
       readonly open: boolean;
     } & Gathered)
+  /** The last line under a review some of whose comments couldn't be read: how many. */
+  | { readonly kind: 'unread'; readonly key: string; readonly count: number }
   | ({
       readonly kind: 'push';
       readonly key: string;

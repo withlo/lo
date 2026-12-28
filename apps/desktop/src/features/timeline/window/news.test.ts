@@ -194,6 +194,7 @@ function line(thread: string, replies: number, last?: string): ReviewLine {
     url: `https://github.com/rozed-dev/e2e/pull/94#${thread}`,
     replies,
     last,
+    own: 1,
     pending: 0,
     resolved: false,
     outdated: false,

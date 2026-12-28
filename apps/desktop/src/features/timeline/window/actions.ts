@@ -339,6 +339,7 @@ export function linkOf(tab: PullTab, row: Row): string {
       return row.line?.url ?? pullPage(tab);
     case 'description':
     case 'moreThreads':
+    case 'unread':
     case 'older':
     case 'sent':
       return pullPage(tab);

@@ -1351,7 +1351,8 @@ what you were reading stays where it is.
   diff, with `⌃o` back, and `x` resolves or unresolves it. Past six, the first unresolved ones show,
   then a line that says how many more there are and how many of those are unresolved, which `za` or
   a click opens. Resolving one while you're there leaves it where it is. If the threads can't be
-  read, the review says so once, with Try again.
+  read, the review says so once, with Try again, and if only some can, its last line says how many
+  of its comments are missing: "Can’t show 2 more comments".
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link
