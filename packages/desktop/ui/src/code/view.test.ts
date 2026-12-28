@@ -635,9 +635,9 @@ describe('jumps', () => {
     ];
     const without = line.filter(({ id }) => id !== 'two');
     for (const step of [1, -1]) {
-      shown.setThreads([first!, ...line], plain().render);
+      shown.setThreads([first, ...line], plain().render);
       expect(shown.showThread('two')).toBe(true);
-      shown.setThreads([first!, ...without], plain().render);
+      shown.setThreads([first, ...without], plain().render);
       stops.length = 0;
       shown.jump('thread', step);
       shown.jump('thread', step);
