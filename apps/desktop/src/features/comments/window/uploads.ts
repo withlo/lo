@@ -264,14 +264,9 @@ function isLeft(attaching: Attaching): boolean {
   return [...left.values()].includes(attaching);
 }
 
-/** Why `box`'s text isn't sent yet for the files attached to it: one is still on its way in. */
-export interface UploadsHold {
-  readonly kind: 'running';
-}
-
-/** Why `box`'s text isn't sent yet for its files, if it isn't. */
-export function uploadsHold(box: Attachable): UploadsHold | undefined {
-  return (attachings.get(box)?.running.length ?? 0) > 0 ? { kind: 'running' } : undefined;
+/** Whether a file is still on its way into `box`. */
+export function isUploading(box: Attachable): boolean {
+  return (attachings.get(box)?.running.length ?? 0) > 0;
 }
 
 /**

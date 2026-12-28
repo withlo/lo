@@ -50,14 +50,13 @@ import {
   attachFiles as attach,
   draggingOver as dragging,
   endUploads as end,
+  isUploading as filesComing,
   leaveUploads as leave,
   takeUploads as take,
   pickFiles as pick,
   takeAddresses as addresses,
-  uploadsHold as hold,
   uploadsIn as placeholdersIn,
   type Attachable,
-  type UploadsHold,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
@@ -71,7 +70,7 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, Saved, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
@@ -184,12 +183,9 @@ export function draggingOver(box: Attachable, count: number): void {
   dragging(box, count);
 }
 
-/**
- * Why what comment box `box` is in isn't sent yet for its files, if it isn't: a file is still on its
- * way in.
- */
-export function uploadsHold(box: Attachable): UploadsHold | undefined {
-  return hold(box);
+/** Whether a file is still on its way into comment box `box`, which what it's in waits for. */
+export function isUploading(box: Attachable): boolean {
+  return filesComing(box);
 }
 
 /** Whether `text` holds a file's placeholder, which goes as the file is in, or didn't attach. */

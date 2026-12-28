@@ -224,6 +224,7 @@ beforeAll(() => {
 beforeEach(() => {
   nextView();
   editors.drawn.length = 0;
+  editors.on.length = 0;
 });
 
 afterEach(() => unmount());

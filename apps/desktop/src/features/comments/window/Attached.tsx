@@ -27,7 +27,6 @@ import {
   pickFiles,
   uploadsIn,
   uploadsOff,
-  type UploadsHold,
   whyNoAttach,
 } from './uploads.ts';
 
@@ -41,10 +40,6 @@ export interface BoxUploads {
   /** Its notes of them: why the view takes none, the warning, what went from each, and refusals. */
   readonly notes: CommentBoxNote[];
   readonly attach: CommentBoxAttach;
-  /**
-   * Why the comment isn't sent yet for its files: one is on its way in.
-   */
-  readonly hold: UploadsHold | undefined;
 }
 
 /**

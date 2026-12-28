@@ -149,7 +149,7 @@ import {
   standing,
   type SentBefore,
 } from './onpull.ts';
-import { asKept, type Going, sentId, textIn } from './outbox.ts';
+import { asKept, type Outgoing, sentId, textIn } from './outbox.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import { held, layComment, liftComment, liftComments, rowsSaid, shownAt } from './threads.ts';
 import {
@@ -157,11 +157,12 @@ import {
   clearStranded,
   draggingOver,
   endUploads,
+  filesIn,
+  isUploading,
   leaveUploads,
   pickFiles,
   type Saved,
   takeUploads,
-  uploadsHold,
 } from './uploads.ts';
 import { wrotePull } from './written.ts';
 import {
@@ -3362,11 +3363,15 @@ export async function send(box: Box, how: Send): Promise<void> {
   }
 }
 
-/** Names box `box`'s send, as it's pressed to go as `how` says, for the comment GitHub makes of it. */
-function nameSend(box: Box, how: Send): void {
+/**
+ * Names box `box`'s send, as it's pressed to go as `how` says, for the comment GitHub makes of it:
+ * by the name returned.
+ */
+function nameSend(box: Box, how: Send): string {
+  const name = crypto.randomUUID();
   box.lastHow = how;
   box.sends += 1;
-  box.send = crypto.randomUUID();
+  box.send = name;
   box.wentAt = Date.now();
   box.joins = how === 'review' || joinsPending(box.view);
   box.sentAt = undefined;
@@ -3379,34 +3384,34 @@ const awaiting = new Map<Box, () => void>();
 
 /**
  * Has box `box`'s comment, pressed to go as `how` says, wait for its files still on their way in,
- * drawn as the comment it is from the press, and says whether it can go then, each in its text: not
- * where one didn't attach, where it goes changed or it can't go now, as offline, which its box says,
- * open again, nor where the reader took it back ({@link takeBack}).
+ * drawn as the comment it is from the press. Gives the name it goes by once each is in its text, or
+ * nothing where it can't go: one didn't attach, where it goes changed or it can't go now, as
+ * offline, which its box says, open again; or the reader took it back ({@link takeBack}).
  */
-async function filesFor(box: Box, how: Send): Promise<boolean> {
+async function filesFor(box: Box, how: Send): Promise<string | undefined> {
   const { view } = box;
   const said = saysOf(box);
   // Saved as it is, in case it doesn't go.
   box.saveNow();
-  nameSend(box, how);
+  const name = nameSend(box, how);
   const back = new Promise<'back'>((resolve) => awaiting.set(box, () => resolve('back')));
   const files = filesIn(box);
   box.set({ busy: true, uploading: true, refusal: undefined });
   const all = await Promise.race([files, back]);
-  if (all === 'back') return false;
+  if (all === 'back') return undefined;
   awaiting.delete(box);
   const here = boxesOf(view).get(box.key) === box;
   if (here && !(all && saysOf(box) === said)) {
     const kind = all ? 'elsewhere' : 'notAttached';
     box.set({ busy: false, uploading: false, refusal: { kind } });
-    return false;
+    return undefined;
   }
   // Gone meanwhile, as with its tab, or it can't go now.
   if (!here || !sendable(box, true)) {
     letGo(box);
-    return false;
+    return undefined;
   }
-  return true;
+  return name;
 }
 
 /** View `view`'s box whose comment, `id` as it's drawn, or an edit of `id`, waits for a file. */
@@ -3487,9 +3492,10 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   // One on the pull request itself waits for nothing: the next key is for the box that's there then.
   // Nor does one with a file still on its way in, which goes once that's in.
   const pull = pullIn(view);
-  const files = uploadsHold(box) !== undefined;
-  if (files) {
-    if (!(await filesFor(box, how))) return;
+  let name: string | undefined;
+  if (isUploading(box)) {
+    name = await filesFor(box, how);
+    if (name === undefined) return;
   } else if (pull && box.state.place.kind !== 'conversation') {
     // Saved as it is, in case it doesn't go.
     box.saveNow();
@@ -3512,8 +3518,9 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     return;
   }
   box.dropSave();
-  if (files) box.wentAt = Date.now();
-  else nameSend(box, how);
+  // One that waited for its files went as they came in, by the name it's drawn by already.
+  if (name === undefined) name = nameSend(box, how);
+  else box.wentAt = Date.now();
   box.before = editedIn(view, place);
   box.sentBefore = place.kind === 'conversation' ? beforeOnPull(view, text) : undefined;
   box.set({ busy: true, uploading: false, refusal: undefined });
@@ -3532,7 +3539,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
             how,
             moves: heard.get(view) || undefined,
             on: numbersOf(place, box.numbered),
-            send: box.send,
+            send: name,
           });
     handed();
     const outcome = await sent;
@@ -3945,7 +3952,7 @@ function followOnPull(box: Box): void {
 }
 
 /** `box`'s comment, sent, as its threads draw it while it stands as `state` says: none in no thread. */
-function goingOf(box: Box, state: Going['state']): Going | undefined {
+function goingOf(box: Box, state: Outgoing['state']): Outgoing | undefined {
   const { view, wentAt, joins, before, login } = box;
   const { place, text } = box.state;
   const name = nameOf(box);
@@ -3953,7 +3960,9 @@ function goingOf(box: Box, state: Going['state']): Going | undefined {
   if (name === undefined || login === undefined) return undefined;
   const on = place.kind === 'thread' ? place.commit : (pullOf(view)?.shown ?? null);
   const sent = { send: name, place, text, author: login, on, state, at: wentAt };
-  return place.kind === 'edit' ? { ...sent, before, pending: false } : { ...sent, pending: joins };
+  return place.kind === 'edit'
+    ? { ...sent, over: before, pending: false }
+    : { ...sent, pending: joins };
 }
 
 /** What names `box`'s comment, sent, among those on their way: its send, or, an edit's, its box. */

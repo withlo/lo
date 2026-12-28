@@ -240,9 +240,11 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(box).toHaveCount(0, { timeout: 20_000 });
     await page.keyboard.press('Shift');
-    await expect(thread).toContainText('Three tries at most. Then it gives up.', {
-      timeout: 20_000,
-    });
+    // Its card has the new text from the press, and its time once GitHub has it too.
+    const edited = thread
+      .locator('[data-comment]')
+      .filter({ hasText: 'Three tries at most. Then it gives up.' });
+    await expect(edited.locator('time')).toBeVisible({ timeout: 20_000 });
   });
 
   await test.step('`dd` asks first, and `⌘⏎` deletes the reply', async () => {
@@ -347,9 +349,9 @@ test.describe('in the timeline', () => {
       await page.keyboard.type(' Then edited.');
       await page.keyboard.press(`${cmd}+Enter`);
       await expect(edit).toHaveCount(0, { timeout: 20_000 });
-      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.', {
-        timeout: 20_000,
-      });
+      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.');
+      // GitHub has it too once its time is back.
+      await expect(comment.locator('time').first()).toBeVisible({ timeout: 20_000 });
     });
 
     await test.step('its `⋯` opens its row’s menu, with Edit and Delete and their keys, and `Esc` closes it', async () => {

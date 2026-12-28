@@ -438,7 +438,7 @@ test('nothing is submitted until the tab is read as the account its repo was swi
   expect(stepNow()?.off).toBeUndefined();
 });
 
-test('while a comment sent waits for its file, nothing goes, and once it’s in the review does', () => {
+test('while a comment sent waits for its file, nothing goes, and once it’s in the review does', async () => {
   written.uploading = true;
   onTestFinished(() => {
     written.uploading = false;
@@ -449,7 +449,9 @@ test('while a comment sent waits for its file, nothing goes, and once it’s in 
   expect(stepNow()?.off).toBe('A file is still uploading');
   written.uploading = false;
   submit();
+  await answered();
   expect(sent()).toHaveLength(1);
+  said('COMMENT');
 });
 
 test('while GitHub asks Lo to hold off nothing goes, and once it’s over the review does', async () => {
