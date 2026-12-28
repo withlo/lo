@@ -653,8 +653,5 @@ it('a newer push before approving says the revision is out of date, and offers t
   expect(buttons()).toEqual(['Close', 'Show r4']);
   click('Show r4');
   expect(shipping.getState().dialog).toBeUndefined();
-  expect(bridge.calls).toContainEqual([
-    'revisions.compare',
-    { id: plan.id, from: null, to: NEWER },
-  ]);
+  expect(bridge.calls).toContainEqual(['tab.reload', { id: plan.id, head: NEWER }]);
 });
