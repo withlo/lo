@@ -47,8 +47,11 @@ const test = base.extend<{ github: ReplayServer; remote: string; tokenFile: stri
   // oxlint-disable-next-line no-empty-pattern
   github: async ({}, use) => {
     const server = await serveReplay('app_e2e');
-    await use(server);
-    await server.close();
+    // Closed once, by the test that takes GitHub away or after it.
+    let closing: Promise<void> | undefined;
+    const close = () => (closing ??= server.close());
+    await use({ ...server, close });
+    await close();
   },
   // oxlint-disable-next-line no-empty-pattern
   remote: async ({}, use) => {
