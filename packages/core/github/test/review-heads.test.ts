@@ -87,8 +87,14 @@ function added(line: number | 'file', head: string | null, comments = true): Int
   });
 }
 
-/** GitHub's answer to deleting the comment `PRRC_<line>`: deleted, a `null` payload, or an error. */
-function deleted(line: number, answered: 'deleted' | 'null' | 'lost' | 'limited'): Interaction {
+/**
+ * GitHub's answer to deleting the comment `PRRC_<line>`: deleted, a `null` payload, "not found", or
+ * an error.
+ */
+function deleted(
+  line: number,
+  answered: 'deleted' | 'null' | 'gone' | 'lost' | 'limited',
+): Interaction {
   const asked = { id: `PRRC_${line}` };
   switch (answered) {
     case 'lost':
@@ -103,6 +109,17 @@ function deleted(line: number, answered: 'deleted' | 'null' | 'lost' | 'limited'
       limited.response.headers['retry-after'] = '60';
       return limited;
     }
+    case 'gone':
+      return graphql('DeletePullRequestReviewComment', asked, {
+        data: { deletePullRequestReviewComment: null },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            path: ['deletePullRequestReviewComment'],
+            message: `Could not resolve to a node with the global id of 'PRRC_${line}'.`,
+          },
+        ],
+      });
     case 'null':
     case 'deleted':
       return graphql('DeletePullRequestReviewComment', asked, {
@@ -114,37 +131,6 @@ function deleted(line: number, answered: 'deleted' | 'null' | 'lost' | 'limited'
     default:
       throw new Error(
         `an answer to a delete Lo doesn't know: ${JSON.stringify(answered satisfies never)}`,
-      );
-  }
-}
-
-/** GitHub's answer to reading the comment `PRRC_<line>`: still there, gone ("not found"), or failed. */
-function read(line: number, found: 'there' | 'gone' | 'failed'): Interaction {
-  const asked = { comment: `PRRC_${line}`, thread: `PRRT_${line}` };
-  switch (found) {
-    case 'failed':
-      return graphql('ReviewComment', asked, { message: 'Server Error' }, 502);
-    case 'gone':
-      return graphql('ReviewComment', asked, {
-        data: { comment: null, thread: null },
-        errors: [
-          {
-            type: 'NOT_FOUND',
-            path: ['comment'],
-            message: `Could not resolve to a node with the global id of 'PRRC_${line}'.`,
-          },
-        ],
-      });
-    case 'there':
-      return graphql('ReviewComment', asked, {
-        data: {
-          comment: { __typename: 'PullRequestReviewComment', id: `PRRC_${line}`, state: 'PENDING' },
-          thread: { __typename: 'PullRequestReviewThread', isResolved: false },
-        },
-      });
-    default:
-      throw new Error(
-        `an answer to a read Lo doesn't know: ${JSON.stringify(found satisfies never)}`,
       );
   }
 }
@@ -185,58 +171,31 @@ test('a line thread on a head github doesnt name is taken back', async () => {
   ]);
 });
 
-test('a delete github answers without saying it deleted is checked with a read', async () => {
-  const { t, send } = await sending('heads_null_delete', [
-    added(3, PUSHED),
-    deleted(3, 'null'),
-    read(3, 'there'),
-    added(4, PUSHED),
-    deleted(4, 'null'),
-    read(4, 'gone'),
-  ]);
-  // Still there: flagged, and never said to be taken back, so sending the draft again can't post
-  // it twice.
-  expect(await send(addThread(3))).toEqual({ ...made(3, PUSHED), landedOn: { head: PUSHED } });
-  // Gone after all.
-  expect(await send(addThread(4))).toEqual({ refusal: 'headMoved', head: PUSHED });
-  expect(t.requests().map(([, what]) => what)).toEqual([
-    'AddPullRequestReviewThread',
-    'DeletePullRequestReviewComment',
-    'ReviewComment',
-    'AddPullRequestReviewThread',
-    'DeletePullRequestReviewComment',
-    'ReviewComment',
-  ]);
-});
-
-test('a delete whose answer was lost is checked with a read, and flagged when that fails', async () => {
-  const { t, send } = await sending('heads_lost_delete', [
-    added(3, PUSHED),
-    deleted(3, 'lost'),
-    read(3, 'there'),
-    added(4, null),
-    deleted(4, 'lost'),
-    read(4, 'failed'),
-  ]);
-  expect(await send(addThread(3))).toEqual({ ...made(3, PUSHED), landedOn: { head: PUSHED } });
-  // No commit named, and nothing that says where the thread is now: flagged all the same.
-  expect(await send(addThread(4))).toEqual({
-    ...made(4, undefined),
-    landedOn: { head: undefined },
-  });
-  expect(t.requests().map(([, what]) => what)).toEqual([
-    'AddPullRequestReviewThread',
-    'DeletePullRequestReviewComment',
-    'ReviewComment',
-    'AddPullRequestReviewThread',
-    'DeletePullRequestReviewComment',
-    'ReviewComment',
-  ]);
+test('a delete whose answer is lost, or doesnt say it deleted, leaves the thread flagged as one that may be gone', async () => {
+  // Lost; answered with nothing; and not found, as for one the account can no longer see.
+  const answers = ['lost', 'null', 'gone'] as const;
+  const { t, send } = await sending(
+    'heads_maybe_gone',
+    answers.flatMap((answered, line) => [added(line, PUSHED), deleted(line, answered)]),
+  );
+  for (const [line] of answers.entries()) {
+    expect(await send(addThread(line))).toEqual({
+      ...made(line, PUSHED),
+      landedOn: { head: PUSHED, unsure: true },
+    });
+  }
+  // Nothing's read this soon: GitHub's reads can be a moment behind its writes.
+  expect(t.requests().map(([, what]) => what)).toEqual(
+    answers.flatMap(() => ['AddPullRequestReviewThread', 'DeletePullRequestReviewComment']),
+  );
 });
 
 test('a delete github refuses for the rate limit leaves the thread flagged and holds writes', async () => {
   const { t, send } = await sending('heads_limited', [added(3, PUSHED), deleted(3, 'limited')]);
-  expect(await send(addThread(3))).toEqual({ ...made(3, PUSHED), landedOn: { head: PUSHED } });
+  expect(await send(addThread(3))).toEqual({
+    ...made(3, PUSHED),
+    landedOn: { head: PUSHED, unsure: false },
+  });
   // Not done, so there's nothing to read; and GitHub's limit holds the writes after it.
   expect(t.requests()).toEqual(
     log([0, 'AddPullRequestReviewThread'], [1, 'DeletePullRequestReviewComment']),
@@ -248,7 +207,10 @@ test('a delete isnt sent once github asks lo to hold off, and the thread is flag
   // The add's answer used up GraphQL's limit, until 600 s.
   const usedUp = withHeaders(added(3, PUSHED), rateLimit('graphql', 0, 600));
   const { t, send } = await sending('heads_held', [usedUp]);
-  expect(await send(addThread(3))).toEqual({ ...made(3, PUSHED), landedOn: { head: PUSHED } });
+  expect(await send(addThread(3))).toEqual({
+    ...made(3, PUSHED),
+    landedOn: { head: PUSHED, unsure: false },
+  });
   expect(t.requests()).toEqual(log([0, 'AddPullRequestReviewThread']));
   expect(t.poller.writesHeldUntil()).toBe(wall(600));
 });
@@ -295,7 +257,7 @@ test('a thread github answers without its comment is flagged', async () => {
     thread: 'PRRT_3',
     comment: undefined,
     commit: undefined,
-    landedOn: { head: undefined },
+    landedOn: { head: undefined, unsure: false },
   });
   expect(t.requests().map(([, what]) => what)).toEqual(['AddPullRequestReviewThread']);
 });

@@ -45,7 +45,6 @@ import {
   editComment,
   offHead,
   resolveThread,
-  reviewComment,
   sendReviewWrite,
   type CommentId,
   type Done,
@@ -158,10 +157,10 @@ function heldComment(
  * GitHub puts a line thread added to your pending review on the pull request's head when it gets
  * it. When that isn't the head the comment was planned on, or GitHub doesn't say which it is
  * ({@link offHead}), Lo takes the thread back ({@link takeBack}) and refuses the write as
- * `headMoved`, so the draft stays for the head it was written on. One it can't take back comes
- * back flagged with where it landed ({@link Sent.landedOn}). The delete goes in the add's own turn
- * in the account's queue, so no write waiting there, such as your review's submit, can go before
- * it and publish the thread where it landed.
+ * `headMoved`, so the draft stays for the head it was written on. One it can't take back, or can't
+ * tell whether it did, comes back flagged with where it landed ({@link Sent.landedOn}). The delete
+ * goes in the add's own turn in the account's queue, so no write waiting there, such as your
+ * review's submit, can go before it and publish the thread where it landed.
  *
  * It's never sent again by itself. When it fails in a way that may have posted it anyway
  * ({@link GithubError.mayHavePosted}), the UI compares the draft with your newest comments, as the
@@ -231,7 +230,7 @@ export async function sendReview(
     },
   );
   if ('refusal' in sent || !offHead(write, sent)) return sent;
-  return takeBack(writer, sent, deleting);
+  return takeBack(sent, deleting);
 }
 
 /**
@@ -239,56 +238,30 @@ export async function sendReview(
  * planned, or on one it didn't name. `deleting` is the delete of its comment, which takes the
  * thread with it, sent the spacing after the add in the add's own turn, or nothing when it wasn't
  * sent: GitHub asked Lo to hold off by then, or there's no comment to delete. Once GitHub says the
- * comment is deleted, or gone, the write is refused as `headMoved`. When GitHub's answer doesn't
- * say so, or is lost, Lo reads whether the comment is still there. When it is, when that can't be
- * read, or when the delete wasn't sent or was refused, the thread comes back flagged with the head
- * it landed on.
+ * comment is deleted, the write is refused as `headMoved`. When the delete wasn't sent, or was
+ * refused, the thread comes back flagged with the head it landed on. When GitHub's answer doesn't
+ * say, or is lost, it comes back flagged as one that may be gone (`unsure`): what a read finds this
+ * soon says nothing, as GitHub's reads can be a moment behind its writes. So does one GitHub says it
+ * can't find, which it also says of one the account can no longer see.
  */
 async function takeBack(
-  writer: ReviewWriter,
   sent: Sent,
   deleting: Promise<Done> | undefined,
 ): Promise<Sent | ReviewWriteRefusal> {
-  const moved: ReviewWriteRefusal = { refusal: 'headMoved', head: sent.commit };
   // The reads don't hold what it left, as it was to be taken back: they're made again.
-  const flagged: Sent = { ...sent, landedOn: { head: sent.commit }, now: undefined };
-  const { comment, thread } = sent;
-  if (comment === undefined || deleting === undefined) return flagged;
-  let deleted: Result<undefined | ReviewWriteRefusal>;
+  const flagged = (unsure: boolean): Sent => ({
+    ...sent,
+    landedOn: { head: sent.commit, unsure },
+    now: undefined,
+  });
+  if (deleting === undefined) return flagged(false);
   try {
-    deleted = { ok: true, value: settled(await deleting) };
+    const refused = settled(await deleting);
+    if (refused === undefined) return { refusal: 'headMoved', head: sent.commit };
+    return flagged(refused.refusal === 'gone' || refused.refusal === 'unexplained');
   } catch (error) {
-    deleted = { ok: false, error };
-  }
-  if (deleted.ok) {
-    // Deleted, by GitHub's answer, or gone already.
-    if (deleted.value === undefined || deleted.value.refusal === 'gone') return moved;
-    // Answered with nothing that says it was deleted: it may have been.
-    if (deleted.value.refusal !== 'unexplained') return flagged;
-  } else if (!(deleted.error instanceof GithubError) || !deleted.error.mayHavePosted()) {
-    // Not done: never sent, or refused, as for the rate limit.
-    return flagged;
-  }
-  return (await confirmedGone(writer, comment, thread)) ? moved : flagged;
-}
-
-/**
- * Whether the comment `comment`, in the thread `thread`, is gone, by a read: true only when GitHub
- * says it is. A comment that's gone answers "not found".
- */
-async function confirmedGone(
-  writer: ReviewWriter,
-  comment: string,
-  thread: string | undefined,
-): Promise<boolean> {
-  if (thread === undefined) return false;
-  try {
-    const read = await writer.readOnce((client) => reviewComment(client, comment, thread));
-    if (!read.comment) return true;
-    const { __typename: typename } = read.comment;
-    return typename !== 'PullRequestReviewComment';
-  } catch (error) {
-    return error instanceof GithubError && error.detail.kind === 'notFound';
+    // Else it's not done: never sent, or refused, as for the rate limit.
+    return flagged(error instanceof GithubError && error.mayHavePosted());
   }
 }
 
