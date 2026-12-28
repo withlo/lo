@@ -36,7 +36,7 @@ import {
   type Compared,
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, showRight, tabState, type PullTab } from '../../tab/window/shared.ts';
 import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
@@ -654,12 +654,37 @@ function goToThread(tab: PullTab, id: string): void {
 /**
  * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
  * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
- * the panel shows it, in the whole diff of the revision it's on.
+ * the panel shows it, in the whole diff of the revision it's on. Where the threads couldn't be read,
+ * the panel shows, which says why.
  */
 export function enterThread(tab: PullTab, id: string): void {
-  const row = threadIn(held.get(tab.id).threads, id);
+  const { threads } = held.get(tab.id);
+  if (threads?.status === 'failed') {
+    showRight(tab.id, 'comments.panel');
+    return;
+  }
+  const row = threadIn(threads, id);
   const elsewhere = typeof row !== 'string' && onScreenNow(tab.id, row) === false;
   if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
+}
+
+/**
+ * Whether what says where {@link enterThread} shows thread `id` of view `view` has come, as after its
+ * tab opens: its threads, or that they couldn't be read; its diff with its files, unless those
+ * couldn't be; and, where that doesn't show the thread, the revisions to compare.
+ */
+export function canEnter(view: string, id: string): boolean {
+  const { threads } = held.get(view);
+  if (threads?.status === 'failed') return true;
+  if (threads?.status !== 'ready') return false;
+  const row = threadIn(threads, id);
+  if (typeof row === 'string') return true;
+  const diff = diffStateOf(view);
+  if (!diff || (diff.files === null && diff.problem === null)) return false;
+  const here = onScreenNow(view, row);
+  if (here !== false) return here === true;
+  const known = revisionsOf(view);
+  return known !== undefined && known.status !== 'loading';
 }
 
 /**

@@ -13,19 +13,39 @@
 // have, puts the card back and says so on it, with why, and puts the dot on the thread's mark while
 // it does. Where the card isn't on screen to say it, as beside lines once its popover has closed, a
 // toast says it too, whose "Show thread" shows the card: one for all those alike, saying how many.
+// So does one that ended with no window to hear it, as Lo quit: the next to open asks for those, a
+// toast at a time.
 
 import { sameLogin } from '@lo/github';
 import { deleteFacts, newestYours, changeRefusal, type ThreadComment } from '@lo/review';
+import type { ToastAction } from '@lo/ui';
 import type { ThreadView } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, ThreadTarget } from '@lo/ui/commands';
 
 import { Answers, type Asked } from '../../../window/answers.ts';
-import { notices, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
-import { inputsSoFar } from '../../../window/inputs.ts';
-import { diffOnScreen, goToThread, writingDiff } from '../../diff/window/shared.ts';
-import { writingBlockAsked } from '../../overview/window/shared.ts';
-import { activeTab, namedIn, showTabOf, tabState, type PullTab } from '../../tab/window/shared.ts';
 import {
+  notices,
+  notify,
+  onceRoom,
+  refuse,
+  saidBy,
+  withdraw,
+} from '../../../window/commands/notices.tsx';
+import { inputsSoFar } from '../../../window/inputs.ts';
+import { diffOnScreen, onDiffState, showDiff, writingDiff } from '../../diff/window/shared.ts';
+import { writingBlockAsked } from '../../overview/window/shared.ts';
+import { onRevisions } from '../../revisions/window/shared.ts';
+import {
+  activeTab,
+  namedIn,
+  onActiveTab,
+  showTabOf,
+  tabHolding,
+  tabState,
+  type PullTab,
+} from '../../tab/window/shared.ts';
+import {
+  actKey,
   type ActOutcome,
   type ActRefusal,
   type ActRow,
@@ -34,6 +54,7 @@ import {
   refusedAtOnce,
   type ReviewView,
   type ThreadRow,
+  type UnsaidAct,
 } from '../contract.ts';
 import { type Act, acting, showsDone, underWay } from './asked.ts';
 import {
@@ -54,7 +75,7 @@ import {
 } from './boxes.ts';
 import { main } from './main.ts';
 import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
-import { showThread } from './panel.ts';
+import { canEnter, enterThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
@@ -66,11 +87,6 @@ const NOT_HERE = 'This thread isn’t in this diff';
 
 /** The changes whose note the reader closed, by view: each by {@link noteKey}. */
 export const closedActs = tabState<ReadonlySet<string>>(() => new Set());
-
-/** What a change is kept by: its thread, or the comment on the pull request itself it's to. */
-export function actKey(row: Pick<ActRow, 'thread' | 'comment'>): string {
-  return row.thread ?? row.comment ?? '';
-}
 
 /**
  * What a change's note is closed by: the change and how it stands, so that it stays closed however
@@ -220,11 +236,9 @@ function answered(view: string, asked: Asked, outcome: ActOutcome, as: string): 
         put(view, key, undefined);
         return false;
       }
-      const why = actReason(refusal, act.change, as);
-      const again = !FOR_GOOD.has(refusal.kind);
-      const back: Act = { ...act, open: false, stands: 'notDone', refused: { why, again } };
+      const back: Act = { ...act, open: false, stands: 'notDone', refusal, as };
       put(view, key, back);
-      sayBack(view, back);
+      sayBack(view, back, true);
       break;
     }
     case 'done':
@@ -239,13 +253,16 @@ function answered(view: string, asked: Asked, outcome: ActOutcome, as: string): 
   return true;
 }
 
-/** `row`, a change as main says it stands now, where the window had it as `before`, if at all. */
-function actFrom(row: ActRow, before: Act | undefined): Act {
+/**
+ * `row`, a change asked as account `as`, as main says it stands now, where the window had it as
+ * `before`, if at all.
+ */
+function actFrom(row: ActRow, before: Act | undefined, as: string | undefined): Act {
   // Another asked of the same thread is a change of its own.
   const same = underWay(before) && before.done !== true && underWay(row);
   return same && before.change === row.change
     ? { ...before, ...row }
-    : { ...row, since: before?.stands === row.stands ? before.since : Date.now() };
+    : { ...row, as, since: before?.stands === row.stands ? before.since : Date.now() };
 }
 
 /**
@@ -256,7 +273,7 @@ function actFrom(row: ActRow, before: Act | undefined): Act {
  */
 function leftOf(view: string, before: Act): Act | undefined {
   if (before.open === true || before.done === true) return before;
-  if (before.refused !== undefined) return shows(view, before) ? undefined : before;
+  if (before.refusal !== undefined) return shows(view, before) ? undefined : before;
   if (before.stands !== 'checking' || shows(view, before)) return undefined;
   return { ...before, done: true };
 }
@@ -282,7 +299,7 @@ export function takeActs(view: ActsView): void {
     const before = was.get(key);
     // What it says of one asked here since is of the one before.
     if (older.has(key) || (before?.open === true && !underWay(row))) continue;
-    now.set(key, actFrom(row, before));
+    now.set(key, actFrom(row, before, view.login ?? undefined));
   }
   for (const [key, before] of was) {
     if (now.has(key)) continue;
@@ -297,11 +314,12 @@ export function takeActs(view: ActsView): void {
   for (const { about } of moved) claim(view.id, about);
   layActs(view.id, now);
   // Said as it comes: the card's note is drawn with its words on it. A change the reader saw go
-  // that didn't, or may not have, with its card off screen, in a toast.
+  // that didn't, or may not have, with its card off screen, in a toast. One that had ended before
+  // this view knew of it was said then, or a toast says it ({@link sayUnsaidActs}).
   for (const { before, after } of moved) {
     if (!after) continue;
     if (underWay(before)) sayBack(view.id, after);
-    else hear(noteOf(after, false, false));
+    else if (saysSo(view.id, after)) hear(noteOf(after, false, false));
   }
   // A closed note's change is closed while it stands as it did.
   const live = new Set([...now.values()].map(noteKey));
@@ -311,9 +329,17 @@ export function takeActs(view: ActsView): void {
   }
 }
 
-/** Closes the note of `row`, a change of view `view`'s that didn't go, or may not have. */
+/**
+ * Closes the note of `row`, a change of view `view`'s that didn't go, or may not have. It's been
+ * read, so no toast says it any more ({@link sayUnsaidActs}).
+ */
 export function closeAct(view: string, row: ActRow): void {
   closedActs.update(view, (was) => new Set([...was, noteKey(row)]));
+  const [named, as] = [namedIn(view), loginOf(view)];
+  if (!named || as === undefined) return;
+  main()
+    .saidActs({ acts: [{ pull: { kind: 'pull', ...named }, as, node: actKey(row) }] })
+    .catch((error: unknown) => console.error("Lo couldn't note that a card was read:", error));
 }
 
 /** What a card says of a change asked of it that didn't go, or may not have. */
@@ -329,8 +355,8 @@ export interface ActNote {
   readonly again?: 'try' | 'check' | undefined;
 }
 
-/** A change as its card tells of it: with why, where it was refused. */
-type Told = ActRow & Pick<Act, 'refused'>;
+/** A change as its card tells of it: with whose it is, where it was refused. */
+type Told = ActRow & Pick<Act, 'as'>;
 
 /**
  * What a thread's card says of the change asked of it, if anything: that it didn't go, or may not
@@ -380,23 +406,32 @@ function titleOf(row: ActRow, count?: number): string {
 }
 
 /**
+ * Why `count` changes that stand as `row` does didn't go, or aren't known to have, on a card or in a
+ * toast. Of one that may have gone and been taken back since, how its thread is now.
+ */
+function whyOf({ refusal, change, stands, as, earlier }: Told, count = 1): string {
+  if (refusal) return actReason(refusal, change, as, count);
+  if (stands === 'notShown' && change === 'unresolve') {
+    return count === 1 ? 'The thread is resolved now.' : 'The threads are resolved now.';
+  }
+  if (stands === 'notShown') {
+    return count === 1 ? 'The thread isn’t resolved now.' : 'The threads aren’t resolved now.';
+  }
+  return earlier === true ? 'GitHub hadn’t answered before Lo quit.' : 'GitHub didn’t respond.';
+}
+
+/**
  * What a card says of the change `row` asked of it, if anything: nothing while it's on its way, when
  * the card shows it as done, nor once it's done (`asked`), or the reader dismissed the note. One
- * known not to have gone offers to try it again, unless it was refused for good; one nobody knows
- * about, to look again whether it went, as a comment's does.
+ * GitHub doesn't show offers to try it again, unless it was refused for good; one Lo couldn't look
+ * for, to look again whether it went, as a comment's does.
  */
 export function noteOf(row: Told, asked: boolean, isClosed: boolean): ActNote | undefined {
   if (isClosed || asked || underWay(row)) return undefined;
-  const title = titleOf(row);
-  if (row.refused) {
-    const { why, again } = row.refused;
-    return { title, text: why, again: again ? 'try' : undefined };
-  }
-  return {
-    title,
-    text: 'GitHub didn’t respond.',
-    again: row.stands === 'notDone' ? 'try' : 'check',
-  };
+  const { refusal, stands } = row;
+  const again = stands === 'unknown' ? 'check' : 'try';
+  const isForGood = refusal !== undefined && FOR_GOOD.has(refusal.kind);
+  return { title: titleOf(row), text: whyOf(row), again: isForGood ? undefined : again };
 }
 
 /**
@@ -528,13 +563,13 @@ function titledOf({ id, named }: Of, title: string): string {
 }
 
 /** A toast's button that shows view `view`'s thread `thread`, whose card offers what to do. */
-function showing(view: string, thread: string) {
+function showing(view: string, thread: string): ToastAction {
   return { label: SHOW_THREAD, onClick: () => showActed(view, thread) };
 }
 
 /** What one toast says of changes alike, while it shows. */
 interface Away {
-  /** What they're alike in: their view, what was asked, and what came of it. */
+  /** What they're alike in: {@link alikeIn}. */
   readonly alike: string;
   /** What each was asked of, by {@link actKey}, the first first. */
   readonly keys: readonly string[];
@@ -545,33 +580,57 @@ interface Away {
 /** The toasts of changes, those gone since among them until the next. */
 let aways: readonly Away[] = [];
 
-/**
- * Says `text` in a toast of `row`, a change that didn't go, or may not have, asked on the pull
- * request `of`, at danger tone, or warning where nobody knows whether it went. Those alike are one
- * toast, which says how many, leaving out those `over` since. Its "Show thread" shows the first's
- * card, where there's one to `show`: nothing is asked of GitHub from the toast.
- */
-function toastAway(
-  of: Of,
-  row: ActRow,
-  text: string,
-  show: boolean,
-  over: (key: string) => boolean = () => false,
-): void {
+/** What the changes one toast says are alike in: their pull request, what was asked, and what came. */
+function alikeIn({ id }: Of, row: Told): string {
+  const { thread, change, stands } = row;
+  return [id, thread === null, change, stands, whyOf(row)].join('|');
+}
+
+/** The toast of those alike in `alike`, while it shows. */
+function toastOf(alike: string): Away | undefined {
   const now = notices();
   aways = aways.filter((each) =>
     now.some(({ title, body }) => title === each.title && body === each.text),
   );
-  const alike = [of.id, show, row.thread === null, row.change, row.stands, text].join('|');
-  const was = aways.find((each) => each.alike === alike);
+  return aways.find((each) => each.alike === alike);
+}
+
+/** Whether the toast of those alike in `alike`, if it shows, says `row` already. */
+function saidAway(alike: string, row: ActRow): boolean {
+  return toastOf(alike)?.keys.includes(actKey(row)) === true;
+}
+
+/** A toast of changes that didn't go, or may not have: {@link toastAway}. */
+interface Toasted {
+  /** The pull request they were asked on. */
+  readonly of: Of;
+  /** The changes, all alike. */
+  readonly rows: readonly Told[];
+  /** Its button, for the first of them, by {@link actKey}. */
+  readonly action?: ((first: string) => ToastAction) | undefined;
+  /** Whether one said in it before is over since. */
+  readonly over?: ((key: string) => boolean) | undefined;
+}
+
+/**
+ * Says why in a toast of changes that didn't go, or may not have, at danger tone, or warning where
+ * nobody knows whether they went. Those alike are one toast, which says how many, with those it said
+ * before that aren't over. Nothing is asked of GitHub from the toast.
+ */
+function toastAway({ of, rows, action, over }: Toasted): void {
+  const [row] = rows;
+  if (!row) return;
+  const alike = alikeIn(of, row);
+  const was = toastOf(alike);
   if (was) withdraw(was.title, was.text);
-  const left = was?.keys.filter((key) => !over(key)) ?? [];
-  const keys = [...new Set([...left, actKey(row)])];
+  const left = was?.keys.filter((key) => over?.(key) !== true) ?? [];
+  const keys = [...new Set([...left, ...rows.map(actKey)])];
   const [first = actKey(row)] = keys;
   const title = titledOf(of, titleOf(row, keys.length));
+  const text = whyOf(row, keys.length);
   aways = [...aways.filter((each) => each !== was), { alike, keys, title, text }];
   notify(title, text, {
-    action: show ? showing(of.id, first) : undefined,
+    action: action?.(first),
     tone: row.stands === 'notDone' ? 'danger' : 'warning',
   });
 }
@@ -586,8 +645,8 @@ function refusedAway(
   refusal: ActRefusal,
   as: string,
 ): void {
-  const row = { thread, comment, change, stands: 'notDone' as const };
-  toastAway({ id: tab.id, named: tab }, row, actReason(refusal, change, as), false);
+  const row = { thread, comment, change, stands: 'notDone' as const, refusal, as };
+  toastAway({ of: { id: tab.id, named: tab }, rows: [row] });
 }
 
 /** Has a screen reader say `note`, which a card shows from the start with its words on it. */
@@ -604,9 +663,10 @@ const DRAWN_AGAIN = 100;
 /**
  * Says that `act`, a change of view `view`'s the reader saw go, didn't, or may not have, once what
  * it was asked of is drawn as it was: on its card, which a screen reader hears, or in a toast where
- * the card isn't on screen. Nothing where the thread shows what was asked anyway.
+ * the card isn't on screen. Nothing where the thread shows what was asked anyway, nor where a toast
+ * says it already ({@link sayUnsaidActs}), unless it's `anew`, as one asked again and refused again.
  */
-function sayBack(view: string, act: Act): void {
+function sayBack(view: string, act: Act, anew = false): void {
   // Asked again since, or dismissed with its tab.
   const isOver = (key: string) => {
     const now = acting.get(view).get(key);
@@ -620,7 +680,9 @@ function sayBack(view: string, act: Act): void {
     if (saysSo(view, act)) hear(note);
     else {
       const of = { id: view, named: namedIn(view) };
-      toastAway(of, act, note.text, act.thread !== null, isOver);
+      if (!anew && saidAway(alikeIn(of, act), act)) return;
+      const action = act.thread === null ? undefined : (first: string) => showing(view, first);
+      toastAway({ of, rows: [act], action, over: isOver });
     }
   };
   if (act.change === 'delete') setTimeout(say, DRAWN_AGAIN);
@@ -628,19 +690,120 @@ function sayBack(view: string, act: Act): void {
 }
 
 /**
+ * Says each change that didn't go, or may not have, and that ended with no window to hear it, in a
+ * toast for those alike, once that sends no other away: as this one opens, and as main says there's
+ * one. Its button shows the thread, or the pull request, opened again as whoever pressed it where it
+ * isn't open: the card says the rest.
+ */
+export function sayUnsaidActs(): void {
+  onceRoom(sayNext)
+    .then((said) => {
+      if (said) sayUnsaidActs();
+    })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't ask which changes to threads didn't go:", error);
+    });
+}
+
+/** The pull request a change no window heard the end of was asked on, as its toast says it. */
+function ofUnsaid({ pull, as, view }: UnsaidAct): Of {
+  return { id: view ?? `${as} on ${pull.owner}/${pull.repo}#${pull.number}`, named: pull };
+}
+
+/**
+ * Says the first of them, with those alike, and says whether there was one. Main keeps each until
+ * it's said here.
+ */
+async function sayNext(): Promise<boolean> {
+  const unsaid = (await main().unsaidActs()).map((each) => {
+    const { as, act } = each;
+    const row: Told = { ...act, as };
+    return { ...each, row, alike: alikeIn(ofUnsaid(each), row) };
+  });
+  const [next] = unsaid;
+  if (!next) return false;
+  const all = unsaid.filter(({ alike }) => alike === next.alike);
+  // One whose card says so already, or whose toast does, as in a tab open since it was asked.
+  const left = all.filter(
+    ({ view, act }) => !saidAway(next.alike, act) && (view === null || !saysSo(view, act)),
+  );
+  const [first] = left;
+  if (first) {
+    // Its thread may be what's gone.
+    const there = first.act.thread !== null && first.act.refusal?.kind !== 'gone';
+    toastAway({
+      of: ofUnsaid(first),
+      rows: left.map(({ row }) => row),
+      action: (thread) => ({
+        label: there ? SHOW_THREAD : `Open #${first.pull.number}`,
+        onClick: () => showUnsaid(first, there ? thread : undefined),
+      }),
+    });
+  }
+  const acts = all.map(({ pull, as, act }) => ({ pull, as, node: actKey(act) }));
+  await main().saidActs({ acts });
+  return true;
+}
+
+/**
+ * The button of a toast of `unsaid`: its pull request comes on screen, opened again as whoever
+ * pressed it where no view shows it, and `thread` in it ({@link enterOnce}).
+ */
+function showUnsaid({ pull, as, view }: UnsaidAct, thread: string | undefined): void {
+  if (view !== null && tabHolding(view) && thread !== undefined) {
+    showActed(view, thread);
+    return;
+  }
+  const inputs = inputsSoFar();
+  main()
+    .openAgain({ pull, as })
+    .then((opened) => {
+      if (thread !== undefined) enterOnce(opened, thread, inputs);
+    })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't open a pull request again:", error);
+      notify(`Couldn’t open #${pull.number}`, '', { details: saidBy(error) });
+    });
+}
+
+/**
  * A toast's "Show thread": the thread in its view's diff, which comes on screen first, its popover
- * pinned, focus on its line; compared first where the diff on screen doesn't have it, as the threads
- * panel shows one.
+ * pinned, focus on its line ({@link enterOnce}).
  */
 function showActed(view: string, thread: string): void {
+  const inputs = inputsSoFar();
   showTabOf(view).then(
-    () => {
-      const tab = activeTab();
-      if (tab?.kind !== 'pull' || tab.id !== view) return;
-      if (!goToThread(view, thread)) showThread(tab, thread);
-    },
+    () => enterOnce(view, thread, inputs),
     (error: unknown) => console.error("Lo couldn't show the tab:", error),
   );
+}
+
+/**
+ * Shows thread `thread` of view `view` as the threads panel does, compared first where the diff on
+ * screen doesn't have it: once its tab is on screen, with what says where the thread is, unless the
+ * reader has done anything since `inputs`.
+ */
+function enterOnce(view: string, thread: string, inputs: number): void {
+  const stops: (() => void)[] = [];
+  let over = false;
+  const look = (): void => {
+    if (over) return;
+    const moved = inputsSoFar() !== inputs;
+    const tab = activeTab();
+    const there = tab?.kind === 'pull' && tab.id === view ? tab : undefined;
+    if (!moved && !(there && canEnter(view, thread))) {
+      // Its diff says where the thread is, whichever view the tab opened on.
+      if (there && !diffOnScreen(view)) showDiff(view);
+      return;
+    }
+    over = true;
+    for (const stop of stops) stop();
+    if (there && !moved) enterThread(there, thread);
+  };
+  // Once what came is drawn.
+  const soon = () => queueMicrotask(look);
+  stops.push(onActiveTab(soon), held.subscribe(soon), onDiffState(view, soon), onRevisions(soon));
+  look();
 }
 
 /** A key's target that names a thread, or may, as `]t` or the cursor's line does. */

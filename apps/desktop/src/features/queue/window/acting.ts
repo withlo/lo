@@ -14,7 +14,7 @@
 import { runControl, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
 
-import { announce, notify, withdraw } from '../../../window/commands/notices.tsx';
+import { announce, notify, onceRoom, withdraw } from '../../../window/commands/notices.tsx';
 import { explain } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
 import { askAutoMerge, closePanel, queuedPull } from '../../merge/window/shared.ts';
@@ -1130,16 +1130,26 @@ function toast(change: Omit<Unsaid, 'kind'>, title: string): void {
   });
 }
 
-/** Says what was pressed that didn't go, or isn't known to have, and no window heard, as Lo last quit. */
+/**
+ * Says each change pressed that didn't go, or isn't known to have, and no window heard, as Lo last
+ * quit, in a toast, once that sends no other away.
+ */
 export function sayUnsaid(): void {
-  main()
-    .unsaid({})
-    .then((changes) => {
-      for (const change of changes) toast(change, unsaidTitle(change));
+  onceRoom(sayNext)
+    .then((said) => {
+      if (said) sayUnsaid();
     })
     .catch((error: unknown) =>
       console.error('Lo couldn’t ask how the queue’s changes went:', error),
     );
+}
+
+/** Says the next of them, and says whether there was one. */
+async function sayNext(): Promise<boolean> {
+  const next = await main().unsaid({});
+  if (next === null) return false;
+  toast(next, unsaidTitle(next));
+  return true;
 }
 
 /** Follows each merge queue's tab as main says it, for the dialog's question and the rows' problems. */

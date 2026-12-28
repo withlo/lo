@@ -58,7 +58,7 @@ export default defineFeature(contract, {
     autoMergeOff: ({ id, as, number }, _context, { page }) =>
       acting().autoMergeOff(id, as, number, page),
     look: ({ id }) => (pulls?.found(id) ? pulls.look(id) : started().look(id)),
-    unsaid: () => acts?.unsaid() ?? [],
+    unsaid: () => acts?.unsaid() ?? null,
   },
   start(context) {
     const access = context.use(github);
