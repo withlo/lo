@@ -1039,7 +1039,13 @@ export class Merging {
     if (!mergeFactsComplete(facts)) return readingOn('facts');
     const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
     const approved = this.#approved(pull, poller, facts);
-    const local = { headOnScreen: head, approved };
+    // Neither the method nor the base branch says whose review is there.
+    const local = {
+      headOnScreen: head,
+      preferredMethod: undefined,
+      headContainsBase: undefined,
+      approved,
+    };
     const goesWith = (planned: MergePlan): Found => ({
       kind: 'plan',
       plan: planned,

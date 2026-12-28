@@ -437,6 +437,7 @@ async function realWatch() {
     approvals: {
       summary: () => 'none',
       given: () => false,
+      took: () => undefined,
       unsure: () => false,
       approve: () => Promise.reject(new Error('not here')),
       settled: () => Promise.reject(new Error('not here')),
