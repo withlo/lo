@@ -12,17 +12,23 @@ import {
 
 import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
+import { Chevron, type ChevronProps } from './Chevron.tsx';
 import { Collapse } from './Collapse.tsx';
 import { CommandButton } from './CommandButton.tsx';
+import type { CopySaid } from './CopyButton.tsx';
 import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Label } from './Label.tsx';
+import { Link } from './Link.tsx';
 import { LinkButton } from './LinkButton.tsx';
+import { goingTo, linkTip } from './markdown/links.ts';
 import { MoreButton } from './MoreButton.tsx';
 import { Skeleton, Spinner } from './Spinner.tsx';
 import { STATE_ICONS } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
+import { Time } from './Time.tsx';
+import { TipsProvider } from './Tips.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /** What a one-line event or a row's marker draws: an icon, or a ring. */
@@ -113,13 +119,32 @@ function Marker({ marker }: { marker: TimelineMarker }) {
   );
 }
 
-/** What a timeline tells its rows: how their ids start, and which row the keyboard is on. */
+/** What a timeline's links open. */
+export interface TimelineLinks {
+  /** A commit's page. */
+  commit: (oid: string) => string;
+  /** Follows a link to `address`, or says how copying it went, where that's what it does. */
+  follow: (address: string) => void | Promise<CopySaid>;
+}
+
+/**
+ * What a timeline tells its rows: how their ids start, which row the keyboard is on, and where what
+ * they name is.
+ */
 interface Rows {
   readonly prefix: string;
   readonly focused: string | undefined;
+  readonly links: TimelineLinks;
 }
 
 const RowsContext = createContext<Rows | undefined>(undefined);
+
+/** What the links in the timeline around it open. */
+function useLinks(): TimelineLinks {
+  const rows = use(RowsContext);
+  if (!rows) throw new Error('A row’s links are only in a Timeline.');
+  return rows.links;
+}
 
 /** The id of the row whose `item` is `item`, in the timeline whose ids start with `prefix`. */
 function rowId(prefix: string, item: string): string {
@@ -193,6 +218,8 @@ export interface TimelineProps extends Omit<
    * and rings it while the timeline has keyboard focus. It must be one of the rows.
    */
   focused?: string | undefined;
+  /** What the links in its rows open. */
+  links: TimelineLinks;
   /** The list itself, which can take focus, with the row the keyboard is on as its active descendant. */
   listRef?: Ref<HTMLOListElement> | undefined;
   /** What stands above the rows, outside the list: a {@link TimelineSkeleton} while they're read. */
@@ -213,6 +240,7 @@ export interface TimelineProps extends Omit<
 export function Timeline({
   children,
   focused,
+  links,
   listRef,
   lead,
   news,
@@ -221,23 +249,25 @@ export function Timeline({
   ...rest
 }: TimelineProps) {
   const prefix = useId();
-  const rows = useMemo<Rows>(() => ({ prefix, focused }), [prefix, focused]);
+  const rows = useMemo<Rows>(() => ({ prefix, focused, links }), [prefix, focused, links]);
   return (
     <div className="@container py-24">
       <div className="timeline-inset">
-        {lead}
-        <ol
-          ref={listRef}
-          role="listbox"
-          aria-label="Timeline"
-          aria-activedescendant={focused === undefined ? undefined : rowId(prefix, focused)}
-          {...rest}
-          className={`group/timeline mx-auto flex max-w-timeline-w list-none flex-col ${className}`}
-        >
-          <RowsContext value={rows}>{children}</RowsContext>
-        </ol>
-        {news}
-        {end}
+        <TipsProvider>
+          {lead}
+          <ol
+            ref={listRef}
+            role="listbox"
+            aria-label="Timeline"
+            aria-activedescendant={focused === undefined ? undefined : rowId(prefix, focused)}
+            {...rest}
+            className={`group/timeline mx-auto flex max-w-timeline-w list-none flex-col ${className}`}
+          >
+            <RowsContext value={rows}>{children}</RowsContext>
+          </ol>
+          {news}
+          {end}
+        </TipsProvider>
       </div>
     </div>
   );
@@ -326,9 +356,27 @@ export function TimelineEnd({ marker, news, children, className = '', ...rest }:
   );
 }
 
-/** Who did something, in a one-line event. */
-export function TimelineName({ children }: { children: ReactNode }) {
-  return <span className="font-semibold text-fg">{children}</span>;
+/** Who did something, and that it's a bot, where it is. */
+export function TimelineName({
+  children,
+  bot = false,
+}: {
+  children: ReactNode;
+  bot?: boolean | undefined;
+}) {
+  return (
+    <>
+      <span className="font-semibold text-fg">{children}</span>
+      {bot && (
+        <>
+          {' '}
+          <span className="inline-flex align-middle">
+            <Tag>Bot</Tag>
+          </span>
+        </>
+      )}
+    </>
+  );
 }
 
 /** A revision's number, such as `r2`. */
@@ -340,9 +388,62 @@ function Revision({ children }: { children: string }) {
   );
 }
 
-/** A commit's id, shortened. */
-function Oid({ children }: { children: string }) {
-  return <span className="text-fg-muted code-small">{children.slice(0, 7)}</span>;
+/**
+ * What a row's line names that has a page of its own, such as a pull request that mentions this one:
+ * where it goes is in its tooltip, and the timeline's owner follows it (`TimelineLinks`).
+ */
+export function TimelineLink({ address, children }: { address: string; children: ReactNode }) {
+  const { follow } = useLinks();
+  const going = goingTo(address);
+  if (!going) return children;
+  return (
+    <Link
+      tip={linkTip(going)}
+      onFollow={() => follow(address)}
+      className="cursor-pointer rounded-xs text-link underline-offset-2 hover:text-link-hover hover:underline focus-visible:shadow-ring"
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** A commit's ID, shortened, which opens its page. */
+function Oid({ children: oid }: { children: string }) {
+  const { commit } = useLinks();
+  return (
+    <span className="code-small">
+      <TimelineLink address={commit(oid)}>{oid.slice(0, 7)}</TimelineLink>
+    </span>
+  );
+}
+
+/** When a row's event was. */
+interface RowTime {
+  /** How long ago, as the row says it: "3 d ago". */
+  when: string;
+  /** The time itself, in ISO 8601, which its tooltip says. */
+  at: string;
+}
+
+/** When a post was written, and when it was last edited, if it was: "3 d ago · edited". */
+interface PostTime extends RowTime {
+  edited?: string | undefined;
+}
+
+function When({ when, at, edited }: PostTime) {
+  return (
+    <span className="whitespace-nowrap">
+      <Time at={at}>{when}</Time>
+      {edited !== undefined && (
+        <>
+          {' · '}
+          <Time at={edited} says={(exact) => `Edited ${exact}`}>
+            edited
+          </Time>
+        </>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -367,19 +468,23 @@ function shyScope(shown: boolean): { 'data-shy-scope'?: '' } {
  */
 function Line({
   children,
-  when,
+  time,
   menu = false,
 }: {
   children: ReactNode;
-  when?: string | undefined;
+  time?: RowTime | undefined;
   menu?: boolean | undefined;
 }) {
   return (
     <div className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-4 text-fg-muted text-ui">
       {children}
-      {(when !== undefined || menu) && (
+      {(time || menu) && (
         <span className="ms-auto flex flex-none items-center gap-x-8 pe-12">
-          {when !== undefined && <time className="text-small">{when}</time>}
+          {time && (
+            <span className="text-small">
+              <When {...time} />
+            </span>
+          )}
           {menu && <MoreButton shy />}
         </span>
       )}
@@ -387,13 +492,11 @@ function Line({
   );
 }
 
-export interface TimelineEventProps extends TimelineRowAttributes, RowMenu {
+export interface TimelineEventProps extends TimelineRowAttributes, RowMenu, RowTime {
   glyph: TimelineGlyph;
   tone?: TimelineTone | undefined;
-  /** How long ago, as the row says it: "3 d ago". */
-  when?: string | undefined;
   focused?: boolean | undefined;
-  /** The sentence: who did what, with {@link TimelineName} for the names and {@link Label}s. */
+  /** The sentence: who did what, with {@link TimelineName} for the names, {@link Label}s and {@link TimelineLink}s. */
   children: ReactNode;
 }
 
@@ -407,14 +510,16 @@ export function TimelineEvent({
   glyph,
   tone,
   when,
+  at,
   menu = false,
   children,
   ...row
 }: TimelineEventProps) {
   return (
     <TimelineRow marker={{ glyph, tone }} {...row} {...shyScope(menu)}>
-      <Line when={when} menu={menu}>
-        {children}
+      <Line time={{ when, at }} menu={menu}>
+        {/* Beside its time however long it is, as one that names many labels. */}
+        <span className="min-w-0 flex-1">{children}</span>
       </Line>
     </TimelineRow>
   );
@@ -432,37 +537,61 @@ export interface TimelineChecksProps extends TimelineRowAttributes, RowMenu {
   state: keyof typeof CHECKS;
   /** The revision they ran on: "r2". */
   revision?: string | undefined;
-  when?: string | undefined;
   focused?: boolean | undefined;
 }
 
 /** A commit's checks, as their state and the revision they ran on: "Checks failed · r2". */
-export function TimelineChecks({ state, revision, when, focused, ...row }: TimelineChecksProps) {
+export function TimelineChecks({ state, revision, menu = false, ...row }: TimelineChecksProps) {
   const { words, glyph, tone } = CHECKS[state];
   return (
-    <TimelineEvent glyph={glyph} tone={tone} when={when} focused={focused} {...row}>
-      <span>
-        {words}
-        {revision !== undefined && ` · ${revision}`}
-      </span>
-    </TimelineEvent>
+    <TimelineRow marker={{ glyph, tone }} {...row} {...shyScope(menu)}>
+      <Line menu={menu}>
+        <span>
+          {words}
+          {revision !== undefined && ` · ${revision}`}
+        </span>
+      </Line>
+    </TimelineRow>
   );
 }
 
-export interface TimelinePushProps extends TimelineRowAttributes, RowMenu {
+/** A commit, as a push lists it. */
+export interface TimelineCommit {
+  oid: string;
+  headline: string;
+}
+
+/** The commits a push brought, oldest first. */
+function Commits({ commits }: { commits: readonly TimelineCommit[] }) {
+  return (
+    <ul className="mt-6 flex list-none flex-col gap-4">
+      {commits.map((commit) => (
+        <li key={commit.oid} className="flex items-center gap-8 text-fg text-small">
+          <Oid>{commit.oid}</Oid>
+          <span className="min-w-0 truncate">{commit.headline}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export interface TimelinePushProps extends TimelineRowAttributes, RowMenu, RowTime {
   actor: string;
-  when: string;
+  /** A bot did it. */
+  bot?: boolean | undefined;
   /** The revision the push made: "r2". */
   revision?: string | undefined;
   /** The commits, oldest first. Consecutive commits are one push. */
-  commits: readonly { oid: string; headline: string }[];
+  commits: readonly TimelineCommit[];
   focused?: boolean | undefined;
 }
 
 /** Consecutive commits as one row: who pushed how many, the revision, and each commit's headline. */
 export function TimelinePush({
   actor,
+  bot,
   when,
+  at,
   revision,
   commits,
   focused,
@@ -471,30 +600,20 @@ export function TimelinePush({
 }: TimelinePushProps) {
   return (
     <TimelineRow marker={{ glyph: 'commits' }} focused={focused} {...row} {...shyScope(menu)}>
-      <Line when={when} menu={menu}>
-        <TimelineName>{actor}</TimelineName>{' '}
+      <Line time={{ when, at }} menu={menu}>
+        <TimelineName bot={bot}>{actor}</TimelineName>{' '}
         <span>
           pushed {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
         </span>{' '}
         {revision !== undefined && <Revision>{revision}</Revision>}
       </Line>
-      <ul className="mt-6 flex list-none flex-col gap-4">
-        {commits.map((commit) => (
-          <li key={commit.oid} className="flex items-center gap-8 text-fg text-small">
-            <Oid>{commit.oid}</Oid>
-            <span className="min-w-0 truncate">{commit.headline}</span>
-          </li>
-        ))}
-      </ul>
+      <Commits commits={commits} />
     </TimelineRow>
   );
 }
 
-export interface TimelineForcePushProps extends TimelineRowAttributes, RowMenu {
-  actor: string;
-  when: string;
-  /** The head branch, or the base branch. */
-  branch?: 'head' | 'base' | undefined;
+/** What a force-push did. */
+export interface TimelineForced {
   /** The branch's commit before and after, when GitHub still has them. */
   before?: string | undefined;
   after?: string | undefined;
@@ -502,25 +621,75 @@ export interface TimelineForcePushProps extends TimelineRowAttributes, RowMenu {
   revision?: string | undefined;
   /** The comparison of what changed: "Compare r2 → r3", which the button sets. */
   compare?: { from: string; to: string; onCompare?: (() => void) | undefined } | undefined;
+}
+
+function Forced({ before, after, revision, compare }: TimelineForced) {
+  return (
+    <>
+      {before !== undefined && after !== undefined && (
+        <span className="inline-flex items-center gap-4">
+          <Oid>{before}</Oid>
+          <Glyphs text="→" />
+          <Oid>{after}</Oid>
+        </span>
+      )}{' '}
+      {revision !== undefined && <Revision>{revision}</Revision>}
+      {compare !== undefined && (
+        <Button variant="ghost" size="sm" onClick={compare.onCompare}>
+          <span>
+            <Glyphs text={`Compare ${compare.from} → ${compare.to}`} />
+          </span>
+        </Button>
+      )}
+    </>
+  );
+}
+
+export interface TimelineForcePushProps
+  extends TimelineRowAttributes, RowMenu, TimelineForced, RowTime {
+  actor: string;
+  /** A bot did it. */
+  bot?: boolean | undefined;
+  /** The head branch, or the base branch. */
+  branch?: 'head' | 'base' | undefined;
+  /** The commits it brought, oldest first, where GitHub lists them with it. */
+  commits?: readonly TimelineCommit[] | undefined;
+  /**
+   * Each of several force-pushes with nothing between them, oldest first, which the row stands for
+   * as one: it says how many, what they did together, and lists them while its chevron is `open`.
+   */
+  each?:
+    | {
+        pushes: readonly (TimelineForced & RowTime)[];
+        /** The command that opens and closes the list. */
+        command: ChevronProps['command'];
+        open: boolean;
+      }
+    | undefined;
   focused?: boolean | undefined;
 }
 
 /**
- * A force-push, never folded into the pushes around it: the commit before and after it, its
- * revision, and a button that compares the revision before with it.
+ * A force-push: the commit before and after it, its revision, a button that compares the revision
+ * before with it, and the commits it brought; or several, one after another, as one.
  */
 export function TimelineForcePush({
   actor,
+  bot,
   when,
+  at,
   branch = 'head',
   before,
   after,
   revision,
   compare,
+  commits = [],
+  each,
   focused,
   menu = false,
   ...row
 }: TimelineForcePushProps) {
+  const list = useId();
   return (
     <TimelineRow
       marker={{ glyph: 'force', tone: 'warn' }}
@@ -528,25 +697,37 @@ export function TimelineForcePush({
       {...row}
       {...shyScope(menu)}
     >
-      <Line when={when} menu={menu}>
-        <TimelineName>{actor}</TimelineName>{' '}
-        <span>force-pushed{branch === 'base' && ' the base branch'}</span>{' '}
-        {before !== undefined && after !== undefined && (
-          <span className="inline-flex items-center gap-4">
-            <Oid>{before}</Oid>
-            <Glyphs text="→" />
-            <Oid>{after}</Oid>
-          </span>
-        )}{' '}
-        {revision !== undefined && <Revision>{revision}</Revision>}
-        {compare !== undefined && (
-          <Button variant="ghost" size="sm" onClick={compare.onCompare}>
-            <span>
-              <Glyphs text={`Compare ${compare.from} → ${compare.to}`} />
-            </span>
-          </Button>
+      <Line time={{ when, at }} menu={menu}>
+        <TimelineName bot={bot}>{actor}</TimelineName>{' '}
+        <span>
+          force-pushed{branch === 'base' && ' the base branch'}
+          {each && ` ${each.pushes.length} times`}
+        </span>{' '}
+        {each && (
+          <Chevron
+            command={each.command}
+            open={each.open}
+            controls={each.open ? list : undefined}
+          />
         )}
+        <Forced before={before} after={after} revision={revision} compare={compare} />
       </Line>
+      {each && (
+        <Collapse open={each.open}>
+          <ol id={list} className="flex list-none flex-col gap-4 pt-4">
+            {each.pushes.map(({ when: said, at: then, ...forced }, index) => (
+              <li
+                key={index}
+                className="flex min-h-24 flex-wrap items-center gap-x-6 gap-y-4 text-fg-muted text-small"
+              >
+                <Forced {...forced} />
+                <When when={said} at={then} />
+              </li>
+            ))}
+          </ol>
+        </Collapse>
+      )}
+      {commits.length > 0 && <Commits commits={commits} />}
     </TimelineRow>
   );
 }
@@ -594,10 +775,11 @@ function Text({ children }: { children: ReactNode }) {
   return <div className="lo-selectable px-12 py-12 text-fg read-comment">{children}</div>;
 }
 
-export interface TimelineCommentProps extends TimelineRowAttributes, RowMenu {
+export interface TimelineCommentProps extends TimelineRowAttributes, RowMenu, PostTime {
   author: string;
+  /** A bot wrote it. */
+  bot?: boolean | undefined;
   image?: string | undefined;
-  when: string;
   /** It's yours: it says so. Edit and Delete are in its menu, as no one else's are. */
   mine?: boolean | undefined;
   /** Written by the pull request's author. */
@@ -628,8 +810,11 @@ export interface TimelineCommentProps extends TimelineRowAttributes, RowMenu {
  */
 export function TimelineComment({
   author,
+  bot,
   image,
   when,
+  at,
+  edited,
   mine,
   byAuthor,
   body,
@@ -655,13 +840,13 @@ export function TimelineComment({
       <div className={card}>
         <div className={cardHead({ edge: 'below' })}>
           <span>
-            <TimelineName>{author}</TimelineName>
+            <TimelineName bot={bot}>{author}</TimelineName>
             {mine === true && <span> (you)</span>} commented
           </span>
           {byAuthor && <Tag>Author</Tag>}
           <span className="ms-auto flex flex-wrap items-center justify-end gap-x-8">
             {sending === undefined ? (
-              <time>{when}</time>
+              <When when={when} at={at} edited={edited} />
             ) : (
               <span className="inline-flex items-center gap-6 whitespace-nowrap">
                 <Spinner />
@@ -684,20 +869,25 @@ export function TimelineComment({
 }
 
 /** What a review said. */
-export type TimelineVerdict = 'approved' | 'changes' | 'commented' | 'dismissed';
+export type TimelineVerdict = 'approved' | 'changes' | 'commented';
 
-const VERDICTS: Readonly<Record<TimelineVerdict, { words: string; marker: TimelineMarker }>> = {
-  approved: { words: 'approved these changes', marker: { glyph: 'check', tone: 'ok' } },
-  changes: { words: 'requested changes', marker: { glyph: 'changes', tone: 'fail' } },
-  commented: { words: 'left a review', marker: { glyph: 'comment' } },
-  dismissed: { words: 'left a review', marker: { glyph: 'comment' } },
-};
+const VERDICTS = {
+  approved: { words: 'approved these changes', glyph: 'check', tone: 'ok' },
+  changes: { words: 'requested changes', glyph: 'changes', tone: 'fail' },
+  commented: { words: 'left a review', glyph: 'comment', tone: 'neutral' },
+} as const satisfies Record<
+  TimelineVerdict,
+  { words: string; glyph: TimelineGlyph; tone: TimelineTone }
+>;
 
-export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu {
+export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, PostTime {
   author: string;
+  /** A bot reviewed. */
+  bot?: boolean | undefined;
   image?: string | undefined;
-  when: string;
   verdict: TimelineVerdict;
+  /** It was dismissed since: it says what it said, and that it no longer counts. */
+  dismissed?: boolean | undefined;
   /** The revision it reviewed: "r2". */
   revision?: string | undefined;
   /** The review's summary, already drawn, if it has one. */
@@ -716,9 +906,13 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu {
  */
 export function TimelineReview({
   author,
+  bot,
   image,
   when,
+  at,
+  edited,
   verdict,
+  dismissed = false,
   revision,
   body,
   hidden,
@@ -728,9 +922,14 @@ export function TimelineReview({
   menu = false,
   ...row
 }: TimelineReviewProps) {
-  const { words, marker } = VERDICTS[verdict];
+  const { words, glyph, tone } = VERDICTS[verdict];
   return (
-    <TimelineRow marker={marker} focused={focused} {...row} {...shyScope(menu)}>
+    <TimelineRow
+      marker={{ glyph, tone: dismissed ? 'neutral' : tone }}
+      focused={focused}
+      {...row}
+      {...shyScope(menu)}
+    >
       <div className={card}>
         <div
           className={cardHead({
@@ -739,12 +938,12 @@ export function TimelineReview({
         >
           <Avatar login={author} image={image} size="sm" />
           <span>
-            <TimelineName>{author}</TimelineName> {words}
+            <TimelineName bot={bot}>{author}</TimelineName> {words}
             {revision !== undefined && ` · ${revision}`}
           </span>
-          {verdict === 'dismissed' && <Tag>Dismissed</Tag>}
+          {dismissed && <Tag>Dismissed</Tag>}
           <span className="ms-auto flex items-center gap-x-8">
-            <time>{when}</time>
+            <When when={when} at={at} edited={edited} />
             {menu && <MoreButton shy />}
           </span>
         </div>
@@ -810,11 +1009,11 @@ function Reviewer({ reviewer }: { reviewer: TimelineReviewer }) {
   );
 }
 
-export interface TimelineDescriptionProps extends TimelineRowAttributes, RowMenu {
+export interface TimelineDescriptionProps extends TimelineRowAttributes, RowMenu, PostTime {
   author: string;
+  /** A bot opened it. */
+  bot?: boolean | undefined;
   image?: string | undefined;
-  /** How long ago it was opened: "3 d ago". */
-  when: string;
   /** The description, already drawn. A pull request with none says so. */
   body?: ReactNode;
   /** It's a draft. */
@@ -831,8 +1030,11 @@ export interface TimelineDescriptionProps extends TimelineRowAttributes, RowMenu
  */
 export function TimelineDescription({
   author,
+  bot,
   image,
   when,
+  at,
+  edited,
   body,
   draft,
   labels = [],
@@ -846,7 +1048,8 @@ export function TimelineDescription({
       <div className={card}>
         <div className={cardHead({ edge: 'below' })}>
           <span>
-            <TimelineName>{author}</TimelineName> opened this {when}
+            <TimelineName bot={bot}>{author}</TimelineName> opened this{' '}
+            <When when={when} at={at} edited={edited} />
           </span>
           <Tag>Author</Tag>
           {draft && <Tag>Draft</Tag>}

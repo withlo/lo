@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { reply } from '../../ipc/contract.ts';
 import { defineJobs } from '../../ipc/jobs.ts';
-import { ATTACHMENT_LIMIT, fileName } from './contract.ts';
+import { ATTACHMENT_LIMIT, fileName, MARKDOWN_LIMIT } from './contract.ts';
 
 /**
  * The most characters of GitHub's rendering a post's tree is made from: as many as `@lo/markdown`
@@ -18,12 +18,6 @@ import { ATTACHMENT_LIMIT, fileName } from './contract.ts';
  * Markdown, as it would past the limit.
  */
 export const HTML_LIMIT = DEFAULT_LIMITS.html;
-
-/**
- * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
- * characters as code points, and more than `@lo/markdown` reads of it.
- */
-export const MARKDOWN_LIMIT = 4 * DEFAULT_LIMITS.length;
 
 /** A repository as GitHub allows its owner and name. */
 const repo = z.strictObject({

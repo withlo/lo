@@ -1,8 +1,9 @@
 // The timeline's rows, from what main read: the description card, then each item GitHub lists as
 // the row the design draws for its kind, in the reviewer's words. Consecutive commits are one push,
 // split where a revision ends, with its revision and its last commit's checks; a force-push says
-// which revisions it compares; reviews and comments are cards; the rest are one-line events. Plain
-// functions of what main sent, so each kind's words are tested alone.
+// which revisions it compares; reviews and comments are cards; the rest are one-line events. What
+// one person does at once is one row: the labels they add together, and each force-push after
+// another. Plain functions of what main sent, so each kind's words are tested alone.
 
 import type { TimelineGlyph, TimelineReviewerState, TimelineTone, TimelineVerdict } from '@lo/ui';
 
@@ -23,12 +24,19 @@ export interface Person {
 export type Part =
   /** Lo's own words. */
   | { readonly kind: 'text'; readonly text: string }
-  /** Someone's login, or a team's slug. */
-  | { readonly kind: 'name'; readonly name: string }
+  /** Someone's login, or a team's slug, and whether it's a bot's. */
+  | { readonly kind: 'name'; readonly name: string; readonly bot: boolean }
   /** A label, in its color when GitHub gave one Lo takes. */
   | { readonly kind: 'label'; readonly name: string; readonly color: string | undefined }
-  /** A branch, a commit or an environment, as code. */
+  /** A branch or an environment, as code. */
   | { readonly kind: 'code'; readonly text: string }
+  /** A commit, or an issue or pull request with its title, by the page it links to. */
+  | {
+      readonly kind: 'link';
+      readonly url: string;
+      readonly code: string;
+      readonly title: string | undefined;
+    }
   /** Text from someone, such as a title or a reason, set apart from Lo's words. */
   | { readonly kind: 'quote'; readonly text: string };
 
@@ -38,13 +46,39 @@ export interface RevisionMark {
   readonly head: string;
 }
 
-/** A row of the timeline. Each has a key that stays the same as the timeline is read again. */
+/** A force-push: when, the branch's commit before and after it, and what "Compare" compares. */
+export interface ForcePush {
+  readonly at: string;
+  readonly before: string | undefined;
+  readonly after: string | undefined;
+  /** The revision it made. */
+  readonly revision: number | undefined;
+  /** The revisions before and after it, when both can be compared. */
+  readonly compare: { readonly from: RevisionMark; readonly to: RevisionMark } | undefined;
+}
+
+/** Someone's post: when it was written, and when it was last edited, if it was, as ISO times. */
+interface Written {
+  readonly at: string;
+  readonly edited: string | undefined;
+}
+
+/** A row that stands for several items: the key of the first is its own. */
+interface Gathered {
+  /** The keys of the others, which each would have alone: none, for a row of one. */
+  readonly also: readonly string[];
+}
+
+/**
+ * A row of the timeline. Each has a key that stays the same as the timeline is read again: a
+ * comment's or a review's is its node ID, since one a write answered with has no cursor of
+ * GitHub's yet.
+ */
 export type Row =
-  | {
+  | ({
       readonly kind: 'description';
       readonly key: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly draft: boolean;
       readonly labels: readonly { readonly name: string; readonly color: string | undefined }[];
@@ -52,7 +86,7 @@ export type Row =
         readonly person: Person;
         readonly state: TimelineReviewerState;
       }[];
-    }
+    } & Written)
   /**
    * The older items: left out, past the pages Lo reads, or still being read (`reading`), while the
    * newest page is drawn.
@@ -63,12 +97,11 @@ export type Row =
       readonly count: number;
       readonly reading: boolean;
     }
-  | {
+  | ({
       readonly kind: 'comment';
       readonly key: string;
       readonly id: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly url: string;
       readonly byAuthor: boolean;
@@ -77,30 +110,30 @@ export type Row =
       /** Whether GitHub lets the account edit it, and delete it. */
       readonly canUpdate: boolean;
       readonly canDelete: boolean;
-    }
-  | {
+    } & Written)
+  | ({
       readonly kind: 'review';
       readonly key: string;
       /** Its ID, which each comment it left names as its review. */
       readonly id: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly url: string;
       readonly verdict: TimelineVerdict;
+      readonly dismissed: boolean;
       readonly revision: number | undefined;
       readonly hidden: boolean;
       /** How many comments it left in threads. */
       readonly comments: number;
-    }
-  | {
+    } & Written)
+  | ({
       readonly kind: 'push';
       readonly key: string;
-      readonly actor: string;
+      readonly actor: Person;
       readonly at: string;
       readonly commits: readonly { readonly oid: string; readonly headline: string }[];
       readonly revision: number | undefined;
-    }
+    } & Gathered)
   | {
       readonly kind: 'checks';
       readonly key: string;
@@ -108,19 +141,19 @@ export type Row =
       readonly oid: string;
       readonly revision: number | undefined;
     }
-  | {
+  /** A force-push, or several with nothing between, from the first's `before` to the last's `after`. */
+  | ({
       readonly kind: 'forcePush';
       readonly key: string;
-      readonly actor: string;
-      readonly at: string;
+      readonly actor: Person;
       readonly branch: 'head' | 'base';
-      readonly before: string | undefined;
-      readonly after: string | undefined;
-      readonly revision: number | undefined;
-      /** The revisions before and after it, which "Compare" sets, when both can be compared. */
-      readonly compare: { readonly from: RevisionMark; readonly to: RevisionMark } | undefined;
-    }
-  | {
+      /** Each of them, oldest first. */
+      readonly pushes: readonly ForcePush[];
+      /** The commits the last brought, where GitHub lists them right beside it. */
+      readonly commits: readonly { readonly oid: string; readonly headline: string }[];
+    } & Gathered &
+      ForcePush)
+  | ({
       readonly kind: 'event';
       readonly key: string;
       readonly glyph: TimelineGlyph;
@@ -129,7 +162,7 @@ export type Row =
       readonly at: string;
       /** Where it points on GitHub, when that's somewhere other than the pull request. */
       readonly url: string | undefined;
-    }
+    } & Gathered)
   /**
    * A comment the reader sent from the box at the timeline's end that the timeline doesn't show
    * yet, drawn as its card will be: on its way (`sending`, `checking`, with what its card says in
@@ -163,12 +196,27 @@ export interface RowsContext {
   readonly reading?: boolean | undefined;
 }
 
-/** What GitHub calls an account it deleted. */
-const GHOST = 'ghost';
+/** An account GitHub deleted, as it calls one. */
+export const GHOST: Person = { login: 'ghost', type: '' };
 
 /** `actor` as a row names them. */
 export function personOf(actor: Actor | undefined): Person | undefined {
   return actor && { login: actor.login, type: actor.type };
+}
+
+/** What Git and REST write after a bot's login, which GraphQL leaves out. */
+const BOT = '[bot]';
+
+/** Who `login` is, where that's all that's known: what pushed a revision, or a commit's author. */
+function accountOf(login: string): Person {
+  return login.endsWith(BOT)
+    ? { login: login.slice(0, -BOT.length), type: 'Bot' }
+    : { login, type: 'User' };
+}
+
+/** Whether `person` is a bot, which rows say beside its name. */
+export function isBot(person: Person | undefined): boolean {
+  return person?.type === 'Bot';
 }
 
 /** Who someone a reviewer asked is, as a row names them. */
@@ -209,8 +257,6 @@ function verdictOf(state: string): TimelineVerdict {
       return 'approved';
     case 'CHANGES_REQUESTED':
       return 'changes';
-    case 'DISMISSED':
-      return 'dismissed';
     default:
       return 'commented';
   }
@@ -299,8 +345,25 @@ export function deploymentOf(state: string | undefined): {
 }
 
 const text = (said: string): Part => ({ kind: 'text', text: said });
-const name = (actor: Actor | undefined): Part => ({ kind: 'name', name: actor?.login ?? GHOST });
+const name = (person: Person = GHOST): Part => ({
+  kind: 'name',
+  name: person.login,
+  bot: isBot(person),
+});
 const code = (said: string): Part => ({ kind: 'code', text: said });
+
+/** `each`, as a list in a sentence: "a, b and c". */
+function inList(each: readonly (readonly Part[])[]): Part[] {
+  return each.flatMap((parts, at) => {
+    if (at === 0) return parts;
+    return [text(at === each.length - 1 ? ' and ' : ', '), ...parts];
+  });
+}
+
+/** The page of commit `oid` of `repository`, `owner/name`, on GitHub. */
+export function commitPage(repository: string, oid: string): string {
+  return `https://github.com/${repository}/commit/${oid}`;
+}
 
 /** A commit's ID as rows show it. */
 export function shortOid(oid: string): string {
@@ -314,47 +377,116 @@ function eventRow(
   at: string,
   parts: Part[],
   { tone = 'neutral', url }: { tone?: TimelineTone; url?: string | undefined } = {},
-): Row {
-  return { kind: 'event', key, glyph, tone, parts, at, url };
+): Extract<Row, { kind: 'event' }> {
+  return { kind: 'event', key, also: [], glyph, tone, parts, at, url };
 }
 
-/** The row an item that isn't a comment, a review or a commit makes, or none. */
-function eventOf(key: string, item: Item, repository: string): Row | undefined {
+/** What one person does several of at once, and its glyph. */
+const AT_ONCE_GLYPHS = {
+  label: 'tag',
+  assignment: 'person',
+  reviewRequest: 'eye',
+} as const satisfies Partial<Record<Item['kind'], TimelineGlyph>>;
+
+/** An item that's gathered with those like it. */
+type Gatherable = Extract<Item, { kind: keyof typeof AT_ONCE_GLYPHS }>;
+
+function isGatherable(item: Item): item is Gatherable {
+  return item.kind in AT_ONCE_GLYPHS;
+}
+
+/** How far apart, in ms, two things one person did can be, and be done at once. */
+const AT_ONCE = 10 * 60_000;
+
+/** Whether whoever did `first` did `next` with it, when nothing came between. */
+function isWith(first: Gatherable, next: Gatherable): boolean {
+  if (first.kind !== next.kind) return false;
+  if (!sameLogin(first.event.actor?.login, next.event.actor?.login)) return false;
+  return Date.parse(next.event.at) - Date.parse(first.event.at) <= AT_ONCE;
+}
+
+/** What someone did to one thing: "asked ", a name, " for a review". */
+interface Act {
+  readonly does: string;
+  readonly what?: Part;
+  readonly ends?: string;
+}
+
+/** What GitHub hides from the account, as a team it can't see. */
+const A_TEAM = text('a team');
+
+function actOf(item: Gatherable): Act {
   switch (item.kind) {
     case 'label':
-      return eventRow(key, 'tag', item.event.at, [
-        name(item.event.actor),
-        text(item.added ? ' added ' : ' removed '),
-        { kind: 'label', name: item.name, color: item.color },
-      ]);
-    case 'assignment': {
-      const self = sameLogin(item.assignee?.login, item.event.actor?.login);
-      const parts = self
-        ? [
-            name(item.event.actor),
-            text(item.added ? ' self-assigned this' : ' removed their assignment'),
-          ]
-        : [
-            name(item.event.actor),
-            text(item.added ? ' assigned ' : ' unassigned '),
-            name(item.assignee),
-          ];
-      return eventRow(key, 'person', item.event.at, parts);
-    }
-    case 'reviewRequest': {
-      // GitHub names no reviewer it hides from the account, such as a team it can't see.
-      if (item.reviewer === undefined) {
-        return eventRow(key, 'eye', item.event.at, [
-          name(item.event.actor),
-          text(item.added ? ' asked for a review' : ' removed a review request'),
-        ]);
+      return {
+        does: item.added ? 'added ' : 'removed ',
+        what: { kind: 'label', name: item.name, color: item.color },
+      };
+    case 'assignment':
+      if (sameLogin(item.assignee?.login, item.event.actor?.login)) {
+        return { does: item.added ? 'self-assigned this' : 'removed their assignment' };
       }
-      const asked: Part = { kind: 'name', name: reviewerOf(item.reviewer).login };
-      const parts = item.added
-        ? [name(item.event.actor), text(' asked '), asked, text(' for a review')]
-        : [name(item.event.actor), text(' removed the review request for '), asked];
-      return eventRow(key, 'eye', item.event.at, parts);
+      return { does: item.added ? 'assigned ' : 'unassigned ', what: name(item.assignee) };
+    case 'reviewRequest': {
+      const { reviewer } = item;
+      const what = reviewer === undefined ? A_TEAM : name(reviewerOf(reviewer));
+      return item.added
+        ? { does: 'asked ', what, ends: ' for a review' }
+        : { does: 'removed the review request for ', what };
     }
+    default:
+      item satisfies never;
+      return { does: '' };
+  }
+}
+
+/** The things one act was done to: labels side by side, or names as a list, hidden teams last. */
+function thingsOf(whats: readonly Part[]): Part[] {
+  if (whats[0]?.kind === 'label')
+    return whats.flatMap((what, at) => (at ? [text(' '), what] : what));
+  const seen = whats.filter((what) => what !== A_TEAM);
+  const hidden = whats.length - seen.length;
+  const teams = hidden === 0 ? [] : [hidden === 1 ? A_TEAM : text(`${hidden} teams`)];
+  return inList([...seen, ...teams].map((what) => [what]));
+}
+
+/** What one person did, in the order they did it, saying each act once for all it was done to. */
+function sentenceOf(acts: readonly Act[]): Part[] {
+  const said: { does: string; ends: string; whats: Part[] }[] = [];
+  for (const { does, what, ends = '' } of acts) {
+    const whats = what ? [what] : [];
+    const last = said.at(-1);
+    if (last?.does === does) last.whats.push(...whats);
+    else said.push({ does, ends, whats });
+  }
+  return inList(
+    said.map(({ does, ends, whats }) => [text(does), ...thingsOf(whats), text(ends)]),
+  ).filter((part) => part.kind !== 'text' || part.text !== '');
+}
+
+/** What one person did at once: the first thing, all they did, and the row that says it. */
+interface AtOnce {
+  readonly first: Gatherable;
+  readonly acts: readonly Act[];
+  readonly row: Extract<Row, { kind: 'event' }>;
+}
+
+/** `item`, by its `cursor`, as a row that says it with what was done `before` it, if anything was. */
+function atOnce(cursor: string, item: Gatherable, before: AtOnce | undefined): AtOnce {
+  const { event } = item;
+  const acts = [...(before?.acts ?? []), actOf(item)];
+  const parts = [name(event.actor), text(' '), ...sentenceOf(acts)];
+  const row = eventRow(before?.row.key ?? cursor, AT_ONCE_GLYPHS[item.kind], event.at, parts);
+  return {
+    first: before?.first ?? item,
+    acts,
+    row: { ...row, also: before ? [...before.row.also, cursor] : [] },
+  };
+}
+
+/** The row an item with one of its own makes, or none. */
+function eventOf(key: string, item: Item, repository: string): Row | undefined {
+  switch (item.kind) {
     case 'crossReference': {
       const { source } = item;
       if (!source) {
@@ -371,9 +503,7 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
         [
           name(item.event.actor),
           text(' mentioned this in '),
-          code(`${where}#${source.number}`),
-          text(' '),
-          { kind: 'quote', text: source.title },
+          { kind: 'link', url: source.url, code: `${where}#${source.number}`, title: source.title },
         ],
         { url: source.url },
       );
@@ -388,7 +518,12 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
           : [
               name(item.event.actor),
               text(' merged '),
-              code(shortOid(item.commit)),
+              {
+                kind: 'link',
+                url: commitPage(repository, item.commit),
+                code: shortOid(item.commit),
+                title: undefined,
+              },
               text(' into '),
               code(item.into),
             ],
@@ -545,6 +680,9 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
     case 'review':
     case 'commit':
     case 'forcePushed':
+    case 'label':
+    case 'assignment':
+    case 'reviewRequest':
     case 'other':
       return undefined;
     default:
@@ -552,6 +690,8 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
       return undefined;
   }
 }
+
+type ForcePushed = Extract<Item, { kind: 'forcePushed' }>;
 
 /** How far apart, in ms, a merge and the close GitHub records with it can be, and be one act. */
 const MERGE_MOMENT = 60_000;
@@ -588,14 +728,76 @@ function closedByMerge(items: Timeline['items']): ReadonlySet<string> {
 }
 
 /**
+ * The cursors of what GitHub's merge queue did as it merged: it takes a pull request out of the
+ * queue then, with "merged" as why, which the merge says.
+ */
+function dequeuedByMerge(items: Timeline['items']): ReadonlySet<string> {
+  if (!items.some(({ item }) => item.kind === 'merged')) return new Set();
+  return new Set(
+    items.flatMap(({ cursor, item }) =>
+      item.kind === 'mergeQueue' && !item.added && item.reason?.toLowerCase() === 'merged'
+        ? [cursor]
+        : [],
+    ),
+  );
+}
+
+/**
+ * When each head the timeline names came, or a time it can't have come before, in milliseconds: a
+ * commit's own time, or its force-push's. The first item to name one says, since a branch can be
+ * pushed back to a head it had, and one only named as what a force-push replaced was there before.
+ */
+function whenHeadsCame(items: Timeline['items']): ReadonlyMap<string, number> {
+  const came = new Map<string, number>();
+  const first = (oid: string | undefined, at: number) => {
+    if (oid !== undefined && !came.has(oid)) came.set(oid, at);
+  };
+  for (const { item } of items) {
+    if (item.kind === 'commit') first(item.commit.oid, Date.parse(item.commit.committedAt));
+    if (item.kind === 'forcePushed' && item.branch === 'head') {
+      first(item.before, 0);
+      first(item.after, Date.parse(item.event.at));
+    }
+  }
+  return came;
+}
+
+/**
+ * Takes off the end of `rows` the push that `item`, a force-push, brought the commits of, and that
+ * push's checks: GitHub lists commits by when they were made, so they're right before it.
+ */
+function takeBrought(rows: Row[], { branch, after }: ForcePushed) {
+  const at = rows.at(-1)?.kind === 'checks' ? -2 : -1;
+  const brought = rows.at(at);
+  if (branch !== 'head' || brought?.kind !== 'push' || brought.commits.at(-1)?.oid !== after) {
+    return { brought: undefined, checks: [] };
+  }
+  const [, ...checks] = rows.splice(at);
+  return { brought, checks };
+}
+
+/** Takes off the end of `rows` what the person who did `item`, a force-push, force-pushed before. */
+function takeEarlier(rows: Row[], { branch, event }: ForcePushed) {
+  const last = rows.at(-1);
+  if (last?.kind !== 'forcePush' || last.branch !== branch || last.commits.length > 0)
+    return undefined;
+  if (!sameLogin(last.actor.login, event.actor?.login)) return undefined;
+  rows.pop();
+  return last;
+}
+
+/**
  * The rows of `timeline`, oldest first: the description card, a note of the older items Lo didn't
- * read, or is still reading, then a row for each item, commits grouped into pushes, and nothing for
- * the close GitHub records with a merge (`closedByMerge`). `repository` is `owner/name`, which a
- * mention from the same repository leaves out.
+ * read, or is still reading, then a row for each item, commits grouped into pushes and what one
+ * person did at once into one row, and nothing for what GitHub records with a merge
+ * (`closedByMerge`, `dequeuedByMerge`). `repository` is `owner/name`, which a mention from the same
+ * repository leaves out.
  */
 export function rowsOf(timeline: Timeline, repository: string, context: RowsContext): Row[] {
   const settled = context.revisions?.settled ? context.revisions.revisions : [];
   const byHead = revisionsByHead(settled);
+  const revisionOf = (head: string | undefined) =>
+    head === undefined ? undefined : byHead.get(head);
   const pushers = new Map<string, string>();
   for (const revision of settled) {
     if (revision.pusher !== null) pushers.set(revision.head, revision.pusher);
@@ -607,6 +809,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
       key: 'description',
       author: personOf(description.author),
       at: description.createdAt,
+      edited: description.lastEditedAt,
       body: description.body,
       draft: context.sidebar?.isDraft ?? false,
       labels: (context.sidebar?.labels ?? []).map((label) => ({
@@ -621,18 +824,22 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
     rows.push({ kind: 'older', key: 'older', count: timeline.leftOut, reading });
   }
 
-  /** The commits of the push being gathered, with the cursor of its first. */
-  let push: { key: string; commits: Extract<Item, { kind: 'commit' }>['commit'][] } | undefined;
+  /** The commits of the push being gathered, with their cursors. */
+  let push:
+    { cursors: string[]; commits: Extract<Item, { kind: 'commit' }>['commit'][] } | undefined;
   const endPush = () => {
     const gathered = push;
     push = undefined;
     const last = gathered?.commits.at(-1);
-    if (!gathered || !last) return;
+    const [key, ...also] = gathered?.cursors ?? [];
+    if (!gathered || !last || key === undefined) return;
     const revision = byHead.get(last.oid);
+    const author = pushers.get(last.oid) ?? last.authorLogin ?? last.authorName;
     rows.push({
       kind: 'push',
-      key: gathered.key,
-      actor: pushers.get(last.oid) ?? last.authorLogin ?? last.authorName ?? GHOST,
+      key,
+      also,
+      actor: author === undefined ? GHOST : accountOf(author),
       at: last.committedAt,
       commits: gathered.commits.map(({ oid, headline }) => ({ oid, headline })),
       revision: revision?.number,
@@ -641,7 +848,8 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
     if (checks !== undefined) {
       rows.push({
         kind: 'checks',
-        key: `checks:${gathered.key}`,
+        // Its commit's, which stays the same as commits before it are read.
+        key: `checks:${last.oid}`,
         state: checks,
         oid: last.oid,
         revision: revision?.number,
@@ -654,25 +862,69 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
     settled.flatMap((revision) => (revision.available ? [revision.head] : [])),
   );
 
-  const mergeCloses = closedByMerge(timeline.items);
+  /** What "Compare" compares for a push from `before` to `after`, when both can be compared. */
+  const compared = (before: string | undefined, after: string | undefined) => {
+    const from = revisionOf(before);
+    const to = revisionOf(after);
+    if (!from || !to || !available.has(from.head) || !available.has(to.head)) return undefined;
+    return (positions.get(from.head) ?? 0) < (positions.get(to.head) ?? 0)
+      ? { from, to }
+      : undefined;
+  };
+
+  const came = whenHeadsCame(timeline.items);
+  /**
+   * The revision a review of `commit` was on: that commit's, or, when it came after the review, the
+   * newest there was. GitHub moves an approval to the commit that brings the branch up to date. A
+   * commit's own time is its author's clock, which can be fast, so the push's counts too.
+   */
+  const reviewed = (commit: string | undefined, submittedAt: string) => {
+    const isLater = (head: string) => {
+      const pushed = settled[positions.get(head) ?? -1]?.pushedAt;
+      const at = pushed?.kind === 'exact' ? pushed.at : Infinity;
+      return Math.min(came.get(head) ?? 0, at) > Date.parse(submittedAt);
+    };
+    if (commit === undefined || !isLater(commit)) return revisionOf(commit)?.number;
+    const before = settled.slice(0, positions.get(commit) ?? 0);
+    return (
+      before.findLast(({ head, number }) => number !== null && !isLater(head))?.number ?? undefined
+    );
+  };
+  /** What each review dismissed said before it was, by its ID. */
+  const dismissed = new Map(
+    timeline.items.flatMap(({ item }) =>
+      item.kind === 'reviewDismissed' && item.review !== undefined
+        ? [[item.review, item.previousState] as const]
+        : [],
+    ),
+  );
+
+  const saidByMerge = new Set([
+    ...closedByMerge(timeline.items),
+    ...dequeuedByMerge(timeline.items),
+  ]);
+  /** What the last row says one person did at once, so far. */
+  let done: AtOnce | undefined;
   for (const { cursor, item } of timeline.items) {
     if (item.kind === 'commit') {
-      push ??= { key: cursor, commits: [] };
+      push ??= { cursors: [], commits: [] };
+      push.cursors.push(cursor);
       push.commits.push(item.commit);
       // A revision ends here: what comes after it is another push.
       if (byHead.has(item.commit.oid)) endPush();
       continue;
     }
-    if (item.kind === 'other' || mergeCloses.has(cursor)) continue;
+    if (item.kind === 'other' || saidByMerge.has(cursor)) continue;
     endPush();
     if (item.kind === 'comment') {
       const { comment } = item;
       rows.push({
         kind: 'comment',
-        key: cursor,
+        key: comment.id,
         id: comment.id,
         author: personOf(comment.author),
         at: comment.createdAt,
+        edited: comment.lastEditedAt,
         body: comment.body,
         url: comment.url,
         byAuthor: sameLogin(comment.author?.login, context.author ?? description.author?.login),
@@ -686,39 +938,53 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
       if (review.submittedAt === undefined || review.state === 'PENDING') continue;
       rows.push({
         kind: 'review',
-        key: cursor,
+        key: review.id,
         id: review.id,
         author: personOf(review.author),
         at: review.submittedAt,
+        edited: review.lastEditedAt,
         body: review.body,
         url: review.url,
-        verdict: verdictOf(review.state),
-        revision: review.commit === undefined ? undefined : byHead.get(review.commit)?.number,
+        verdict: verdictOf(dismissed.get(review.id) ?? review.state),
+        dismissed: review.state === 'DISMISSED',
+        revision: reviewed(review.commit, review.submittedAt),
         hidden: review.hidden,
         comments: review.comments,
       });
     } else if (item.kind === 'forcePushed') {
-      const head = item.branch === 'head';
-      const before = item.before === undefined ? undefined : byHead.get(item.before);
-      const after = item.after === undefined ? undefined : byHead.get(item.after);
-      const comparable =
-        head &&
-        before !== undefined &&
-        after !== undefined &&
-        available.has(before.head) &&
-        available.has(after.head) &&
-        (positions.get(before.head) ?? 0) < (positions.get(after.head) ?? 0);
-      rows.push({
-        kind: 'forcePush',
-        key: cursor,
-        actor: item.event.actor?.login ?? GHOST,
-        at: item.event.at,
-        branch: item.branch,
-        before: item.before,
-        after: item.after,
-        revision: head ? after?.number : undefined,
-        compare: comparable ? { from: before, to: after } : undefined,
+      const { branch, after, event } = item;
+      /** A force-push from `before` to where this one left the branch: Lo's revisions are the head's. */
+      const from = (before: string | undefined): ForcePush => ({
+        at: event.at,
+        before,
+        after,
+        revision: branch === 'head' ? revisionOf(after)?.number : undefined,
+        compare: branch === 'head' ? compared(before, after) : undefined,
       });
+      const { brought, checks } = takeBrought(rows, item);
+      const earlier = takeEarlier(rows, item);
+      rows.push(
+        {
+          kind: 'forcePush',
+          key: earlier?.key ?? cursor,
+          also: [
+            ...(earlier ? [...earlier.also, cursor] : []),
+            ...(brought ? [brought.key, ...brought.also] : []),
+          ],
+          actor: personOf(event.actor) ?? GHOST,
+          branch,
+          ...from(earlier ? earlier.before : item.before),
+          pushes: [...(earlier?.pushes ?? []), from(item.before)],
+          commits: brought?.commits ?? [],
+        },
+        ...checks,
+      );
+    } else if (isGatherable(item)) {
+      const before =
+        done && rows.at(-1) === done.row && isWith(done.first, item) ? done : undefined;
+      if (before) rows.pop();
+      done = atOnce(cursor, item, before);
+      rows.push(done.row);
     } else {
       const row = eventOf(cursor, item, repository);
       if (row) rows.push(row);
@@ -728,7 +994,41 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
   return rows;
 }
 
+/** The keys `row` goes by: its own, and those of the others it stands for. */
+export function keysIn(row: Row): string[] {
+  return [row.key, ...('also' in row ? row.also : [])];
+}
+
+/**
+ * The row of `rows` that stands for the item `key` names, by itself or with others: what was a row
+ * of its own can be in one with others since, as older events are read.
+ */
+export function rowNamed(rows: readonly Row[], key: string | undefined): Row | undefined {
+  if (key === undefined) return undefined;
+  return (
+    rows.find((row) => row.key === key) ??
+    rows.find((row) => 'also' in row && row.also.includes(key))
+  );
+}
+
 /** The words of a one-line event, as plain text. */
 export function sentence(parts: readonly Part[]): string {
-  return parts.map((part) => ('text' in part ? part.text : part.name)).join('');
+  return parts
+    .map((part) => {
+      switch (part.kind) {
+        case 'name':
+        case 'label':
+          return part.name;
+        case 'link':
+          return [part.code, part.title].filter((each) => each !== undefined).join(' ');
+        case 'text':
+        case 'code':
+        case 'quote':
+          return part.text;
+        default:
+          part satisfies never;
+          return '';
+      }
+    })
+    .join('');
 }

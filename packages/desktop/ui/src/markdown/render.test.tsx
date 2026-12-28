@@ -11,12 +11,13 @@ import {
   markdownTree,
   type Block,
   type Code,
+  type CodeSource,
   type Image,
   type Inline,
   type Tree,
 } from '@lo/markdown';
 
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 
 import { buildCss, hasRule } from '../../scripts/stylesheet.ts';
 import { cleanUp, click, disallowed, ids, press, render, rerender } from '../../test/dom.ts';
@@ -295,6 +296,14 @@ describe('Markdown', () => {
     expect(numbers.textContent).toBe('7\n8\n9');
     expect(numbers.classList).toContain('select-none');
     expect(page.querySelector('code')?.textContent).toBe(code.text);
+    // Whoever shows the document can put its own name there, in place of the link or around it.
+    const source = (from: CodeSource, own: ReactNode) => (
+      <b>
+        {from.line} {own}
+      </b>
+    );
+    const named = render(<Markdown tree={tree([code])} extension={{ source }} />);
+    expect(named.querySelector('b [role="link"]')?.textContent).toBe('r/a.ts');
     const one: Code = { ...code, text: 'x', from: { ...code.from!, commit: '0123abc' } };
     expect(render(<Markdown tree={tree([one])} />).textContent).toContain('line 7 · 0123abc');
   });
@@ -519,6 +528,7 @@ function followed() {
           link('https://example.com/a', 'secure'),
           text(' '),
           link('http://example.com/b', 'plain'),
+          link('http://localhost:3000/', 'local'),
         ),
         paragraph({
           kind: 'image',
@@ -540,22 +550,27 @@ const web = (url: string): Inline => ({
 });
 
 describe('links', () => {
-  it('hands an https:// page to whoever shows the text, by a click or ⏎, and has no address', () => {
+  it('hands a page to whoever shows the text, by a click or ⏎, and has no address', () => {
     const { page, onFollow } = followed();
     const links = [...page.querySelectorAll('a')];
-    expect(links.map((link) => link.textContent)).toEqual(['secure', 'Image']);
+    expect(links.map((link) => link.textContent)).toEqual(['secure', 'plain', 'local', 'Image']);
     click(links[0]!);
     press(links[0]!, 'Enter');
+    // A plain http:// one is handed over as what it opens, or as the address to copy.
+    click(links[1]!);
+    click(links[2]!);
     expect(onFollow.mock.calls.map(([target]) => target)).toEqual([
       { kind: 'web', url: 'https://example.com/a' },
       { kind: 'web', url: 'https://example.com/a' },
+      { kind: 'web', url: 'https://example.com/b' },
+      { kind: 'web', url: 'http://localhost:3000' },
     ]);
     expect(onFollow.mock.calls[0]?.[1]).toBe(links[0]);
     // An image shows as a link to itself, and loads nothing.
-    click(links[1]!);
+    click(links[3]!);
     expect(onFollow).toHaveBeenLastCalledWith(
       { kind: 'web', url: 'https://user-images.githubusercontent.com/1/a.png' },
-      links[1],
+      links[3],
     );
     expect(page.querySelector('[href], [src], img')).toBeNull();
     // Links take focus, and say they're links.
@@ -564,16 +579,7 @@ describe('links', () => {
     );
   });
 
-  it('shows a plain http:// page as its text, which no key or click follows', () => {
-    const { page, onFollow } = followed();
-    const words = [...page.querySelectorAll('p')][0]!;
-    expect(words.textContent).toBe('secure plain');
-    expect([...words.querySelectorAll('a')].map((link) => link.textContent)).toEqual(['secure']);
-    click(words);
-    expect(onFollow).not.toHaveBeenCalled();
-  });
-
-  it('never makes a link of an address that isn’t an https:// page, even one put in a tree', () => {
+  it('never makes a link of an address that isn’t a web page’s, even one put in a tree', () => {
     const onFollow = vi.fn<(target: Followed, from: Element) => void>();
     const addresses = [
       'javascript:alert(1)',

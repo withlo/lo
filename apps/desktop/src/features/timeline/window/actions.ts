@@ -11,8 +11,8 @@ import { notify } from '../../../window/commands/notices.tsx';
 import { firstThreadOf } from '../../comments/window/shared.ts';
 import { goToThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
-import type { Row, RevisionMark } from './rows.ts';
-import { focusedRows, newsIn, showHeld, shownHidden } from './store.ts';
+import { keysIn, rowNamed, type Row, type RevisionMark } from './rows.ts';
+import { expandedRows, focusedRows, newsIn, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -45,21 +45,23 @@ export const READING = 'Reading timeline…';
 /** The row the keyboard is on in `timeline`: the first, until the reader moves. */
 export function focusedRow(timeline: DrawnTimeline): Row | undefined {
   const key = focusedRows.get(timeline.tab.id);
-  return timeline.rows.find((row) => row.key === key) ?? timeline.rows[0];
+  return rowNamed(timeline.rows, key) ?? timeline.rows[0];
 }
 
 /**
- * The row the keyboard stays on, by its key, as the rows drawn go from `before` to `after`: `key`'s
- * while it's there. Once it's gone, as a comment deleted, its neighbour: the next of `before` still
- * there, or else the one before it. The first row only when none of them is.
+ * The row the keyboard stays on, by its key, as the rows drawn go from `before` to `after`: the one
+ * that stands for what `key` names, while there's one. Once it's gone, as a comment deleted, its
+ * neighbour: the next of `before` still there, or else the one before it. The first row only when
+ * none of them is.
  */
 export function keptRow(
   before: readonly Row[],
   after: readonly Row[],
   key: string | undefined,
 ): string | undefined {
+  const same = rowNamed(after, key);
+  if (same) return same.key;
   const there = new Set(after.map((row) => row.key));
-  if (key !== undefined && there.has(key)) return key;
   const at = before.findIndex((row) => row.key === key);
   if (at >= 0) {
     const next = before.slice(at + 1).find((row) => there.has(row.key));
@@ -94,7 +96,7 @@ export function rowTarget(timeline: DrawnTimeline | undefined): Target {
 function rowAt(target: RowTarget): { timeline: DrawnTimeline; row: Row } | string {
   const timeline = onScreen();
   if (typeof timeline === 'string') return timeline;
-  const row = timeline.rows.find((each) => each.key === target.row);
+  const row = rowNamed(timeline.rows, target.row);
   return row ? { timeline, row } : 'That event is no longer on the timeline';
 }
 
@@ -139,8 +141,8 @@ export function focusRow(timeline: DrawnTimeline, key: string): void {
 
 /**
  * `j` and `k`: the next or previous row, staying put at the ends, as the app's other lists do, but
- * for `j` on the last row while something new is held, which it shows and goes to. The list takes
- * focus back from a link or button in the row it leaves.
+ * for `j` on the last row while something new is held, there or after it, which it shows and goes to.
+ * The list takes focus back from a link or button in the row it leaves.
  */
 export function move(by: 1 | -1): void {
   const timeline = onScreen();
@@ -148,7 +150,8 @@ export function move(by: 1 | -1): void {
   const at = indexOfFocused(timeline);
   const next = timeline.rows[Math.min(Math.max(at + by, 0), timeline.rows.length - 1)];
   const first = newsIn(timeline.tab.id)?.first;
-  const held = first !== undefined && !timeline.rows.some((row) => row.key === first);
+  const drawn = timeline.rows.findIndex((row) => row.key === first);
+  const held = first !== undefined && (drawn < 0 || drawn === at);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
   const list = timeline.list();
@@ -309,6 +312,41 @@ export function stillHidden(tab: string, row: Row | undefined): boolean {
   if (row?.kind !== 'comment' && row?.kind !== 'review') return false;
   const hidden = row.kind === 'comment' ? row.hidden !== undefined : row.hidden;
   return hidden && !shownHidden.get(tab).has(row.key);
+}
+
+/** Whether `row` stands for several events that it lists while it's expanded. */
+export function canExpand(row: Row): row is Extract<Row, { kind: 'forcePush' }> {
+  return row.kind === 'forcePush' && row.pushes.length > 1;
+}
+
+/** Whether `row` of tab `tab`'s timeline is expanded, by any of the events it stands for. */
+export function isExpanded(tab: string, row: Row): boolean {
+  const expanded = expandedRows.get(tab);
+  return canExpand(row) && keysIn(row).some((key) => expanded.has(key));
+}
+
+/**
+ * Expands `row` of `timeline`, or collapses it: focus on a button in its list, which goes, is the
+ * timeline's then.
+ */
+export function toggleRow({ tab, list }: DrawnTimeline, row: Row): void {
+  if (!canExpand(row)) return;
+  const keys = keysIn(row);
+  const isOpen = isExpanded(tab.id, row);
+  if (isOpen && stopWithFocus()?.closest('ol')?.matches('li ol')) {
+    list()?.focus({ preventScroll: true });
+  }
+  expandedRows.update(tab.id, (expanded) => {
+    const others = [...expanded].filter((key) => !keys.includes(key));
+    return new Set(isOpen ? others : [...others, row.key]);
+  });
+}
+
+/** What {@link toggleRow} would do to the row `target` names: "Collapse event". */
+export function toggleName(target: RowTarget): string | undefined {
+  const at = rowAt(target);
+  if (typeof at === 'string') return undefined;
+  return isExpanded(at.timeline.tab.id, at.row) ? 'Collapse event' : 'Expand event';
 }
 
 /** Compares revision `from` with `to`, as a force-push's "Compare" does, and shows the diff. */

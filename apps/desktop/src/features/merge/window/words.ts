@@ -1,14 +1,16 @@
-// How the window words a pull request's merge status: the header's one line, and the merge panel's
-// head, reasons and foot, from what main decided; and a merge's confirmation and how it goes, a
-// GitHub stack's layers and a chain's base branch moves among it. Text from GitHub, such as logins,
-// branches and check names, is drawn as text without the characters that turn text around, which
-// the components take out, or `MergeHeader` where it draws the text itself. Nothing here draws.
+// How the window words a pull request's merge status: the header's one line, a merge Lo sent among
+// it, and the merge panel's head, reasons and what a press of its main button does, a GitHub stack's
+// layers and a chain's base branch moves among it, from what main decided; and how a merge went.
+// Text from GitHub, such as logins, branches and check names, is drawn as text without the characters
+// that turn text around, which the components take out, or `MergePanel` where it draws the text
+// itself. Nothing here draws.
 
 import { about, ago, type MergeKind } from '@lo/ui';
 
 import { explain, offlineLabel, type Cause } from '../../../window/explain.ts';
 import type {
   Action,
+  Asked,
   Blocker,
   Check,
   InQueue,
@@ -19,6 +21,8 @@ import type {
   Method,
   Named,
   Off,
+  Offer,
+  Offering,
   Placement,
   PlanKind,
   Refusal,
@@ -26,6 +30,7 @@ import type {
   StackLayer,
   Together,
   Unchecked,
+  WriteKind,
 } from '../contract.ts';
 
 /** The header's merge status: a dot, a verdict and the reasons or method after it. */
@@ -35,6 +40,8 @@ export interface HeaderLine {
   readonly detail: string | undefined;
   /** Whether it opens the merge panel: not once the pull request has merged or closed. */
   readonly opens: boolean;
+  /** It says what was just asked for, which GitHub hasn't answered yet. */
+  readonly busy?: boolean | undefined;
 }
 
 /** A link a reason offers, to a page main may open. */
@@ -127,7 +134,7 @@ export function numbers(prs: readonly number[]): string {
 }
 
 /** How many layers a merge with `together` merges, its pull request among them: 1 for one alone. */
-export function layersOf(together: Together | null): number {
+function layersOf(together: Together | null): number {
   return together?.kind === 'stack' ? together.below.length + 1 : 1;
 }
 
@@ -162,7 +169,7 @@ export function methodLabel(method: Method): string {
   }
 }
 
-/** What the dialog's merge button says, whatever the method: "Merge #264". */
+/** What a button that merges says, whatever the method: "Merge #264". */
 export function mergeLabel(number: number): string {
   return `Merge #${number}`;
 }
@@ -371,7 +378,7 @@ export function headerLine(view: MergeView | undefined, queue?: InQueue): Header
 function knownLine(state: MergeState): HeaderLine {
   switch (state.verdict) {
     case 'merged':
-      return { kind: 'merged', verdict: 'Merged', detail: undefined, opens: false };
+      return { kind: 'merged', verdict: 'Merged', detail: `into ${state.base}`, opens: false };
     case 'closed':
       return { kind: 'closed', verdict: 'Closed', detail: undefined, opens: false };
     case 'queued':
@@ -451,55 +458,72 @@ function queuedLine(line: HeaderLine, state: MergeState, queue: InQueue | undefi
   };
 }
 
-/** The merge panel's head for `state`. */
-export function panelHead(state: MergeState, who: Who = SOMEONE): PanelHead {
-  const line = knownLine(state);
-  const things = rowsOf(state, undefined, who).filter((row) => row.inTheWay).length;
-  const head = { kind: line.kind, verdict: line.verdict };
-  const into = (after: string | undefined): PanelHead => ({
-    ...head,
-    before: 'into',
-    branch: state.base,
-    after,
-  });
-  const count = things > 0 ? `· ${counted(things, 'reason')}` : undefined;
-  switch (state.verdict) {
-    case 'queued':
-      return { ...head, before: 'In the merge queue for', branch: state.base, after: undefined };
-    case 'ready': {
-      if (state.action.kind === 'enqueue') {
-        return { ...head, before: undefined, branch: state.base, after: 'has a merge queue' };
-      }
-      const said = [
-        state.approvedBy.length > 0 ? `approved by ${listed(state.approvedBy)}` : undefined,
-        state.checks.total > 0 ? `${counted(state.checks.passed, 'check')} passed` : undefined,
-      ].filter((part) => part !== undefined);
-      return into(said.length > 0 ? `· ${said.join(' · ')}` : undefined);
-    }
-    case 'waiting':
-      if (state.autoMerge) {
-        const { method, by } = state.autoMerge;
-        // The line starts at its first word, in sentence case: "Squash · turned on by rozed-bot".
-        const said = [
-          method === null ? undefined : methodLabel(method),
-          by === null ? undefined : `${method === null ? 'Turned' : 'turned'} on by ${by}`,
-        ].filter((part) => part !== undefined);
-        return {
-          ...head,
-          before: undefined,
-          branch: undefined,
-          after: said.length > 0 ? said.join(' · ') : undefined,
-        };
-      }
-      return into(count);
-    case 'merged':
-    case 'closed':
-    case 'blocked':
-      return into(count);
+/** What a merge takes to its branch, and whose it is: the revision, and the account's login. */
+export interface Goes {
+  readonly revision?: string | undefined;
+  readonly login?: string | undefined;
+}
+
+/** What goes where, and as whom, round its branch: "r5 into" and "as mira-chen". */
+export function goesInto({ revision, login }: Goes): Pick<PanelHead, 'before' | 'after'> {
+  return {
+    before: revision === undefined ? 'Into' : `${revision} into`,
+    after: login === undefined ? undefined : `as ${login}`,
+  };
+}
+
+/** What a press that's held does once Lo has checked it, round its branch, as {@link goesInto} says. */
+export function thenGoes(
+  kind: WriteKind,
+  { revision, login }: Goes,
+): Pick<PanelHead, 'before' | 'after'> {
+  const what = revision ?? 'it';
+  const after = login === undefined ? undefined : `as ${login}`;
+  switch (kind) {
+    case 'merge':
+    case 'override':
+      return { before: `Then merges ${what} into`, after };
+    case 'enqueue':
+      return { before: `Then adds ${what} to the merge queue for`, after };
+    case 'autoMerge':
+    case 'whenReady':
+      return { before: 'Then turns on auto-merge into', after };
+    case 'autoMergeOff':
+      return { before: 'Then turns off auto-merge into', after };
     default:
-      state.verdict satisfies never;
-      return into(undefined);
+      kind satisfies never;
+      return { before: undefined, after };
   }
+}
+
+/** The merge panel's head for `state`, whose merge takes what `goes` says. */
+export function panelHead(state: MergeState, goes: Goes = {}): PanelHead {
+  const line = knownLine(state);
+  const head = { kind: line.kind, verdict: line.verdict };
+  if (state.verdict === 'queued') {
+    return { ...head, before: 'In the merge queue for', branch: state.base, after: undefined };
+  }
+  if (state.verdict === 'waiting' && state.autoMerge) {
+    const { method, by } = state.autoMerge;
+    // The line starts at its first word, in sentence case: "Squash · turned on by rozed-bot".
+    const said = [
+      method === null ? undefined : methodLabel(method),
+      by === null ? undefined : `${method === null ? 'Turned' : 'turned'} on by ${by}`,
+    ].filter((part) => part !== undefined);
+    const after = said.length > 0 ? said.join(' · ') : undefined;
+    return { ...head, before: undefined, branch: undefined, after };
+  }
+  return { ...head, ...goesInto(goes), branch: state.base };
+}
+
+/** What a pull request that's ready has behind it: "Approved by jun-park · 5 checks passed". */
+export function passedLine(state: MergeState): string | undefined {
+  if (state.verdict !== 'ready') return undefined;
+  const said = [
+    state.approvedBy.length > 0 ? `approved by ${listed(state.approvedBy)}` : undefined,
+    state.checks.total > 0 ? `${counted(state.checks.passed, 'check')} passed` : undefined,
+  ].filter((part) => part !== undefined);
+  return said.length > 0 ? capitalized(said.join(' · ')) : undefined;
 }
 
 /** A check under a reason, with its run linked when it has one. */
@@ -820,29 +844,54 @@ export function methodNote(state: MergeState): string | undefined {
 }
 
 /**
- * The method the panel shows: the one chosen there, if still allowed, else the one picked first.
- * Into a merge queue, the queue's own, which merges it whatever was picked, or none when the
- * account may not read it.
+ * The methods to choose from for what's `asked` of the panel, in GitHub's order: none where a merge
+ * queue's settings choose, or it can't go.
  */
-export function shownMethod(state: MergeState, chosen: Method | undefined): Method | undefined {
-  const { action } = state;
-  if (action.kind === 'merge') {
-    return chosen !== undefined && action.methods.includes(chosen) ? chosen : action.method;
-  }
-  if (action.kind === 'enqueue') return action.method ?? undefined;
-  if (state.queue.required) return state.queue.method ?? undefined;
-  return state.picked ?? undefined;
+export function methodsOf(state: MergeState, asked: Asked): readonly Method[] {
+  const { action, methods } = state;
+  if (asked === 'merge') return action.kind === 'merge' ? action.methods : [];
+  if (asked === 'autoMerge' && state.queue.required) return [];
+  const allowed: [Method, boolean][] = [
+    ['MERGE', methods.merge],
+    ['SQUASH', methods.squash],
+    ['REBASE', methods.rebase && !state.signedCommits],
+  ];
+  return allowed.filter(([, on]) => on).map(([method]) => method);
 }
 
-/** The method `step` places on from `method` among those `state` allows, round. */
+/**
+ * The method the panel shows for what's `asked` of it: the one chosen there, if still allowed, else
+ * the one picked first. Into a merge queue, the queue's own, which merges it whatever was picked, or
+ * none when the account may not read it.
+ */
+export function shownMethod(
+  state: MergeState,
+  chosen: Method | undefined,
+  asked: Asked,
+): Method | undefined {
+  if (chosen !== undefined && methodsOf(state, asked).includes(chosen)) return chosen;
+  const { action } = state;
+  if (asked === 'merge' && action.kind !== 'notPossible') return action.method ?? undefined;
+  if (asked !== 'override' && state.queue.required) return state.queue.method ?? undefined;
+  return offerIn(state.offers[asked])?.method ?? state.picked ?? undefined;
+}
+
+/** The plan `offering` has to confirm, if it has one. */
+export function offerIn(offering: Offering): Offer | undefined {
+  return offering.kind === 'goes' ? offering.offer : undefined;
+}
+
+/** The method `step` places on from the one shown, among those to choose from, round. */
 export function steppedMethod(
   state: MergeState,
   chosen: Method | undefined,
+  asked: Asked,
   step: 1 | -1,
 ): Method | undefined {
-  if (state.action.kind !== 'merge') return undefined;
-  const { methods } = state.action;
-  const at = methods.indexOf(shownMethod(state, chosen) ?? state.action.method);
+  const methods = methodsOf(state, asked);
+  if (methods.length === 0) return undefined;
+  const shown = shownMethod(state, chosen, asked);
+  const at = shown === undefined ? 0 : methods.indexOf(shown);
   return methods[(at + step + methods.length) % methods.length];
 }
 
@@ -874,7 +923,7 @@ export function offWords(off: Off, who: Who = SOMEONE): string {
 
 /**
  * What a refusal says: GitHub giving no answer, by its `cause`, as {@link offWords} says it, else
- * main's `text`, which is a refused plan's `why`.
+ * main's `text`.
  */
 export function refusalText(refusal: {
   readonly text: string;
@@ -893,9 +942,15 @@ function titlesOf(rows: readonly Row[], keep: (row: Row) => boolean): string {
     .join('\n');
 }
 
+/** Why nothing goes from `state` now, whatever it says: Lo is cut off, or GitHub cut its answer short. */
+function offOf(state: MergeState, number: number, who: Who): string | undefined {
+  if (state.incomplete === 'checksCutShort') return `#${number} has over 1,000 checks`;
+  return state.off === null ? undefined : offWords(state.off, who);
+}
+
 /**
- * Why `⌘⏎` in the panel can't merge now, or nothing when it can: a dimmed control's reason, in a
- * few words. Blocked, it's the reasons' titles, a line each, which the panel lists above it.
+ * Why the panel can't merge now, or nothing when it can: a dimmed control's reason, in a few words.
+ * Blocked, it's the reasons' titles, a line each, which the panel lists.
  */
 export function cantMerge(
   state: MergeState,
@@ -922,14 +977,12 @@ export function cantMerge(
         return 'Blocked by GitHub';
     }
   }
-  if (state.incomplete === 'checksCutShort') return `#${number} has over 1,000 checks`;
-  return state.off === null ? undefined : offWords(state.off, who);
+  return offOf(state, number, who);
 }
 
 /**
- * The dialog's title, the same from the check until the merge is done: "Merge #4821", "Add #4821
- * to merge queue", "Turn on auto-merge", "Bypass rules and merge", and for a stack's `layers`,
- * "Merge 3 layers".
+ * What a merge does, as a title: "Merge #4821", "Add #4821 to merge queue", "Turn on auto-merge",
+ * "Bypass rules and merge", and for a stack's `layers`, "Merge 3 layers".
  */
 export function mergeTitle(kind: PlanKind, number: number, layers: number): string {
   const what = layers > 1 ? `${layers} layers` : `#${number}`;
@@ -949,40 +1002,35 @@ export function mergeTitle(kind: PlanKind, number: number, layers: number): stri
   }
 }
 
-/** A plan's {@link mergeTitle}. */
-export function confirmTitle(
-  plan: Pick<MergePlan, 'kind' | 'number'> & { readonly together?: Together | null },
-): string {
-  return mergeTitle(plan.kind, plan.number, layersOf(plan.together ?? null));
-}
-
 /**
- * What the confirmation's main button says, the same whatever the method: "Merge #264", or "Merge
- * 3 layers" for a stack. The title has the count for the merge queue.
+ * What the button that sends a merge says, the same whatever the method: "Merge #264", or "Merge 3
+ * layers" for a stack, which join a merge queue together too.
  */
-export function confirmLabel(
-  plan: Pick<MergePlan, 'kind' | 'number'> & { readonly together?: Together | null },
-): string {
-  const layers = layersOf(plan.together ?? null);
-  switch (plan.kind) {
+export function confirmLabel({
+  kind,
+  number,
+  together = null,
+}: Pick<MergePlan, 'kind' | 'number'> & { readonly together?: Together | null }): string {
+  const layers = layersOf(together);
+  switch (kind) {
     case 'merge':
-      return layers > 1 ? `Merge ${layers} layers` : mergeLabel(plan.number);
+      return layers > 1 ? `Merge ${layers} layers` : mergeLabel(number);
     case 'enqueue':
-      return 'Add to merge queue';
+      return layers > 1 ? `Add ${layers} layers to merge queue` : 'Add to merge queue';
     case 'autoMerge':
     case 'whenReady':
       return 'Turn on auto-merge';
     case 'override':
       return 'Bypass rules and merge';
     default:
-      plan.kind satisfies never;
-      return mergeLabel(plan.number);
+      kind satisfies never;
+      return mergeLabel(number);
   }
 }
 
 /**
- * What the confirmation's main button says while what it was pressed for runs: the verb of
- * {@link confirmLabel}, as a progress label.
+ * What that button says while what it was pressed for runs: the verb of {@link confirmLabel}, as a
+ * progress label.
  */
 export function confirmWorking(plan: Pick<MergePlan, 'kind'>): string {
   switch (plan.kind) {
@@ -1000,15 +1048,12 @@ export function confirmWorking(plan: Pick<MergePlan, 'kind'>): string {
   }
 }
 
-/**
- * What a confirmation of auto-merge or of a merge past the rules names, and the branch it merges
- * into: as the plan carries it, or a view's status says it.
- */
+/** What auto-merge or a merge past the rules names, and the branch it merges into. */
 export type Said = Named & { readonly base: string };
 
-/** What the confirmation of `plan` names, as main planned it. */
-export function saidOf(plan: MergePlan): Said | undefined {
-  return plan.named === null ? undefined : { ...plan.named, base: plan.base };
+/** What `offer` names beyond the merge itself, as main read it, if it's either of those. */
+export function saidOf(offer: Pick<Offer, 'named' | 'base'>): Said | undefined {
+  return offer.named === null ? undefined : { ...offer.named, base: offer.base };
 }
 
 /**
@@ -1042,16 +1087,16 @@ export function waitsFor(state: Said): string {
 }
 
 /**
- * What turning auto-merge on does, as its confirmation says: "GitHub merges #4821 into main once
- * e2e (chromium) and typecheck pass.", or on a branch with a merge queue, "#4821 joins the merge
- * queue for main once ci passes."
+ * What turning auto-merge on for pull request `number` does: "GitHub merges #4821 into main once e2e
+ * (chromium) and typecheck pass.", or on a branch with a merge queue, "#4821 joins the merge queue
+ * for main once ci passes."
  */
-export function onceLine(plan: MergePlan): string {
+export function onceLine(plan: Pick<Offer, 'kind' | 'named' | 'base'>, number: number): string {
   const said = saidOf(plan);
   const once = said === undefined ? 'nothing blocks it' : waitsFor(said);
   return plan.kind === 'whenReady'
-    ? `#${plan.number} joins the merge queue for ${plan.base} once ${once}.`
-    : `GitHub merges #${plan.number} into ${plan.base} once ${once}.`;
+    ? `#${number} joins the merge queue for ${plan.base} once ${once}.`
+    : `GitHub merges #${number} into ${plan.base} once ${once}.`;
 }
 
 /** What turning auto-merge on warns of a commit pushed before it merges, if anything. */
@@ -1143,6 +1188,7 @@ export function cantAutoMerge(
   who: Who = SOMEONE,
 ): string | undefined {
   const { auto } = state;
+  if (auto.kind === 'where') return auto.why;
   if (auto.kind === 'notPossible') {
     switch (auto.reason) {
       case 'merged':
@@ -1172,16 +1218,19 @@ export function cantAutoMerge(
         return 'Blocked by GitHub';
     }
   }
-  return state.off === null ? undefined : offWords(state.off, who);
+  // Turning it off takes no checks.
+  if (auto.kind === 'off') return state.off === null ? undefined : offWords(state.off, who);
+  return offOf(state, number, who);
 }
 
-/** Why `⌥⏎` in the panel can't merge past the rules now, or nothing when it can. */
+/** Why the panel can't merge past the rules now, or nothing when it can. */
 export function cantOverride(
   state: MergeState,
   number: number,
   who: Who = SOMEONE,
 ): string | undefined {
   const { override } = state;
+  if (override.kind === 'where') return override.why;
   if (override.kind === 'notPossible') {
     switch (override.reason) {
       case 'merged':
@@ -1207,13 +1256,12 @@ export function cantOverride(
         return 'Blocked by GitHub';
     }
   }
-  return state.off === null ? undefined : offWords(state.off, who);
+  return offOf(state, number, who);
 }
 
 /**
- * The merge panel's main button for a pull request that sits as `placement` says, which opens the
- * confirmation: "Merge #264…", "Add to merge queue…", and for a stack's layer, "Merge 3 layers…"
- * or "Add 3 layers to merge queue…".
+ * What the merge panel's main button says of a pull request that sits as `placement` says, while it
+ * can't merge or Lo is still finding out what would merge with it, as {@link confirmLabel} says it.
  */
 export function panelLabel(
   placement: Placement | undefined,
@@ -1221,35 +1269,8 @@ export function panelLabel(
   number: number,
 ): string {
   const layers = placement?.kind === 'stack' ? placement.below.length + 1 : 1;
-  if (queued) return layers > 1 ? `Add ${layers} layers to merge queue…` : 'Add to merge queue…';
-  return layers > 1 ? `Merge ${layers} layers…` : `${mergeLabel(number)}…`;
-}
-
-/**
- * What the dialog's main button says for a pull request that sits as `placement` says: "Merge 3
- * layers" for a stack's layer, else what merging alone would say, `alone`.
- */
-export function placedLabel(placement: Placement | undefined, queued: boolean, alone: string) {
-  if (placement?.kind !== 'stack' || queued) return alone;
-  return `Merge ${placement.below.length + 1} layers`;
-}
-
-/** Why `⌘⏎` in the merge panel doesn't merge where the pull request sits, if it doesn't. */
-export function placedWhy(placement: Placement | undefined): string | undefined {
-  switch (placement?.kind) {
-    case 'convert':
-      return 'Convert to GitHub stack first';
-    case 'refused':
-      return placement.why;
-    case undefined:
-    case 'alone':
-    case 'stack':
-    case 'chain':
-      return undefined;
-    default:
-      placement satisfies never;
-      return undefined;
-  }
+  if (queued) return layers > 1 ? `Add ${layers} layers to merge queue` : 'Add to merge queue';
+  return layers > 1 ? `Merge ${layers} layers` : mergeLabel(number);
 }
 
 /** A step of a chain's merge, in words. */
@@ -1262,7 +1283,7 @@ export interface ChainStep {
 }
 
 /**
- * What a chain's confirmation says of its base branch moves, each a step: "Move #4818 onto main.",
+ * What a chain's merge says of its base branch moves, each a step: "Move #4818 onto main.",
  * then the merge, then "Move #4819 onto main.", each layer on it marked "Needs a rebase." when the
  * merge leaves its commits out of the base, as a squash or a rebase does; nothing where the method
  * isn't known, as into a merge queue whose method Lo can't read. After a merge commit, which lands
@@ -1311,7 +1332,7 @@ export function chainSteps(
 }
 
 /**
- * Where a GitHub stack's layer stands, in its confirmation: "Approved · checks passed". Nothing
+ * Where a GitHub stack's layer stands, as it merges: "Approved · checks passed". Nothing
  * before the stack's layers were read.
  */
 export function layerLine(layer: Pick<StackLayer, 'review' | 'checks'>): string | undefined {
@@ -1359,9 +1380,9 @@ export function queueLine(method: Method | null): string {
 }
 
 /**
- * What a merge's result says once it's done, in its dialog or its toast: "Merged #4821", "Merged 3
- * layers", "Added #4821 to merge queue". For a chain, once it has moved the layers on it, and where
- * they moved for those the reader had moved after: "Moved #4822 onto main". Nothing before then.
+ * What a merge's result says once it's done, in a toast: "Merged #4821", "Merged 3 layers", "Added
+ * #4821 to merge queue". For a chain, once it has moved the layers on it, and where they moved for
+ * those the reader had moved after: "Moved #4822 onto main". Nothing before then.
  */
 export function doneLine(job: JobView): string | undefined {
   const { together } = job;
@@ -1378,6 +1399,8 @@ export function doneLine(job: JobView): string | undefined {
       return `Turned on auto-merge for #${job.number}`;
     case 'autoMergeOff':
       return `Turned off auto-merge for #${job.number}`;
+    case 'checking':
+    case 'notSent':
     case 'sending':
     case 'pending':
     case 'refused':
@@ -1398,6 +1421,22 @@ export function leftLayers(job: JobView) {
   return together.moves.filter(
     ({ before, status }) => !before && status !== 'done' && status !== 'unchanged',
   );
+}
+
+/** The pull request above the one `job` merged, if it merged and has one: what's next. */
+export function nextOf({ state, together }: JobView): number | undefined {
+  if (state.kind !== 'merged') return undefined;
+  switch (together?.kind) {
+    case undefined:
+      return undefined;
+    case 'stack':
+      return together.above[0];
+    case 'chain':
+      return together.moves.find(({ before }) => !before)?.move.pr ?? together.needsRebase[0];
+    default:
+      together satisfies never;
+      return undefined;
+  }
 }
 
 /** The button that moves the layers `job` left where they were: "Move #4822", "Move 2 layers". */
@@ -1441,6 +1480,10 @@ export function outcomeTitle(job: JobView): string | undefined {
       return auto || job.kind === 'autoMergeOff'
         ? 'Auto-merge not confirmed'
         : 'Merge not confirmed';
+    case 'notSent':
+      // Taken back, it's what the reader asked for.
+      return job.state.why === '' ? undefined : notSentTitle(job);
+    case 'checking':
     case 'sending':
     case 'pending':
     case 'merged':
@@ -1454,9 +1497,37 @@ export function outcomeTitle(job: JobView): string | undefined {
   }
 }
 
+/** What a press that never went didn't do: "#138 not merged". */
+export function notSentTitle({ kind, number }: Pick<JobView, 'kind' | 'number'>): string {
+  switch (kind) {
+    case 'merge':
+    case 'override':
+      return `#${number} not merged`;
+    case 'enqueue':
+      return `#${number} not added to merge queue`;
+    case 'autoMerge':
+    case 'whenReady':
+      return 'Auto-merge not turned on';
+    case 'autoMergeOff':
+      return 'Auto-merge not turned off';
+    default:
+      kind satisfies never;
+      return `#${number} not merged`;
+  }
+}
+
+/** Whether `job` is a press the reader took back before it went. */
+export function takenBack({ state }: Pick<JobView, 'state'>): boolean {
+  return state.kind === 'notSent' && state.why === '';
+}
+
+/** What a chain whose merge isn't confirmed does while Lo is open, as it reads the merge. */
+const CHAIN_CHECKS = 'Still checking. The layers above move once it merges.';
+
 /** The reason under {@link outcomeTitle}, in the core's words, and what GitHub showed since. */
 export function outcomeDetail(job: JobView): string {
   const said: string[] = [];
+  if (job.state.kind === 'notSent') said.push(job.state.why);
   if (job.state.kind === 'refused') said.push(refusalText(job.state.refusal));
   if (job.state.kind === 'unknown') {
     said.push(job.state.text);
@@ -1465,6 +1536,9 @@ export function outcomeDetail(job: JobView): string {
   const { together } = job;
   if (together?.kind === 'chain' && together.text !== null && together.phase === 'stopped') {
     if (!said.includes(together.text)) said.push(together.text);
+  }
+  if (together?.kind === 'chain' && together.phase === 'waiting' && job.state.kind === 'unknown') {
+    said.push(CHAIN_CHECKS);
   }
   return said.filter((part) => part !== '').join(' ');
 }

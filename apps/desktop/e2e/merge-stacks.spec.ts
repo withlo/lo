@@ -1,7 +1,7 @@
 // Merging a GitHub stack as one, and a chain a layer at a time: Lo, started on the replay server as
 // rozed-bot, on generation 8 of `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as
 // `app_merge_stack` and `app_merge_chain` recorded from the app with writes. A GitHub stack's top
-// layer merges with the layer below it as one, and the dialog shows how GitHub gets on
+// layer merges with the layer below it as one, which the merge panel lists, and shows as it goes
 // (`app_merge_stack_polled`: the recording, with the answers Lo here may ask for that it didn't).
 // A chain's bottom layer, with two layers on it, so no GitHub stack, merges alone, and Lo then moves
 // both onto its base. The panel says where a chain's layer sits once Lo has looked up the merged
@@ -15,7 +15,7 @@ import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
 
 /** The generation both were recorded on. */
 const { pulls } = MERGE_PULLS[8];
@@ -77,32 +77,33 @@ async function panelOf(page: Page, number: number): Promise<void> {
   await expect(panel(page)).toBeVisible();
 }
 
+/** The header of the tab on screen, which says how its merge goes. */
+const header = (page: Page) => page.locator('header.pr-header:visible');
+
 /** The header's merge status, while it opens the panel. */
-const status = (page: Page) =>
-  page.locator('header.pr-header:visible').locator('button[aria-haspopup="dialog"]');
+const status = (page: Page) => header(page).locator('button[aria-haspopup="dialog"]');
 
 /** The merge panel, once open. */
 const panel = (page: Page) => page.locator('[data-lo-scope="merge"]');
 
-/** The merge's dialog. */
-const dialog = (page: Page) => page.getByTestId('merge-confirm');
-
-/**
- * Waits for the merge's dialog to ask under `title`: the title is there while Lo still checks, so
- * this waits for its main button to stop being busy too.
- */
-async function asks(page: Page, title: string, options: { timeout?: number } = {}): Promise<void> {
-  await expect(dialog(page).getByRole('heading', { name: title, exact: true })).toBeVisible(
-    options,
-  );
-  await expect(dialog(page).locator('button[aria-busy="true"]')).toHaveCount(0);
-}
-
 /** The note Lo says at the bottom of the window. */
 const said = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
 
-/** The rows of the dialog's list, as each reads. */
-const rows = (page: Page) => dialog(page).locator('li');
+/** The rows of the panel's list of layers or steps, as each reads. */
+const rows = (page: Page, list: 'Layers' | 'Steps') =>
+  panel(page).getByRole('list', { name: list }).locator('li');
+
+/** Waits for the header to say it merged into `branch`. */
+async function merged(page: Page, branch: string): Promise<void> {
+  await expect(
+    header(page)
+      .locator('[data-gives="title"]')
+      .filter({ hasText: /^Merged$/ }),
+  ).toBeVisible({ timeout: MERGING });
+  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${branch}`, {
+    timeout: MERGING,
+  });
+}
 
 test('a GitHub stack’s top layer merges with the layer below it as one, showing how GitHub gets on', async ({
   page,
@@ -111,27 +112,20 @@ test('a GitHub stack’s top layer merges with the layer below it as one, showin
   test.setTimeout(PLACED + 30_000);
   const { stack1, stack2 } = pulls;
   await panelOf(page, stack2.number);
-  await expect(panel(page)).toContainText(
-    `#${stack1.number} merges too, below it in the GitHub stack.`,
-    { timeout: PLACED },
-  );
-  await expect(panel(page).getByRole('button', { name: /Merge 2 layers…/ })).toBeVisible();
-
-  await page.keyboard.press('ControlOrMeta+Enter');
-  await asks(page, 'Merge 2 layers');
-  await expect(rows(page)).toHaveText([
+  // Every layer it merges, by its title: the button counts them.
+  await expect(panel(page).getByRole('button', { name: 'Merge 2 layers' })).toBeVisible({
+    timeout: PLACED,
+  });
+  await expect(rows(page, 'Layers')).toHaveText([
     new RegExp(`#${stack1.number} Fixture M8: stack, first layer`),
     new RegExp(`#${stack2.number} Fixture M8: stack, second layer`),
   ]);
 
-  await sendAgain(page);
-  // The dialog stays, its main button busy, until it says it's done; no toast says it meanwhile.
-  await expect(dialog(page).getByRole('status').filter({ hasText: 'Merged 2 layers' })).toBeVisible(
-    { timeout: MERGING },
-  );
-  await expect(said(page, 'Merged 2 layers')).toHaveCount(1);
-  await dialog(page).getByRole('button', { name: /^Done/ }).click();
-  await expect(dialog(page)).toBeHidden();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(panel(page)).toBeHidden();
+  await expect(status(page)).toContainText('Merging…');
+  await merged(page, 'merge/8/base');
+  await expect(said(page, 'Merged 2 layers')).toHaveCount(0);
   // The tree keeps them both.
   await expect(page.getByRole('region', { name: 'Stack' })).toContainText('2 merged', {
     timeout: MERGING,
@@ -164,36 +158,26 @@ test.describe('a chain that can’t be a GitHub stack', () => {
     test.setTimeout(PLACED + 30_000);
     const { chain1, chain2, draft } = pulls;
     await panelOf(page, chain1.number);
-    await expect(panel(page)).toContainText(
-      `#${chain1.number} merges alone. #${draft.number} and #${chain2.number} then move onto merge/8/base, while Lo is open.`,
+    // With a merge commit, GitHub's default here, the layers moved need no rebase.
+    await expect(rows(page, 'Steps')).toHaveText(
+      [
+        new RegExp(`Merge #${chain1.number} into merge/8/base\\.`),
+        new RegExp(`Move #${draft.number} onto merge/8/base\\.`),
+        new RegExp(`Move #${chain2.number} onto merge/8/base\\.`),
+      ],
       { timeout: PLACED },
     );
-
-    await page.keyboard.press('ControlOrMeta+Enter');
-    await asks(page, `Merge #${chain1.number}`);
-    // With a merge commit, GitHub's default here, the layers moved need no rebase.
-    await expect(dialog(page)).toContainText('Merge commit');
-    await expect(rows(page)).toHaveText([
-      new RegExp(`Merge #${chain1.number} into merge/8/base\\.`),
-      new RegExp(`Move #${draft.number} onto merge/8/base\\.`),
-      new RegExp(`Move #${chain2.number} onto merge/8/base\\.`),
-    ]);
-    await expect(dialog(page)).not.toContainText('rebase');
-    await expect(dialog(page)).toContainText(
+    await expect(panel(page)).not.toContainText('rebase');
+    await expect(panel(page)).toContainText(
       'The layers above move once it has merged, while Lo is open.',
     );
 
-    await sendAgain(page);
-    // The dialog says it's done once the layers above have moved, and no toast does.
-    await expect(
-      dialog(page)
-        .getByRole('status')
-        .filter({ hasText: `Merged #${chain1.number}` }),
-    ).toBeVisible({ timeout: MERGING });
-    await expect(said(page, `Merged #${chain1.number}`)).toHaveCount(1);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(panel(page)).toBeHidden();
+    await merged(page, 'merge/8/base');
+    await expect(said(page, `Merged #${chain1.number}`)).toHaveCount(0);
     await expect(said(page, 'rebase')).toHaveCount(0);
     // The tree keeps it, under the layers that moved off its branch.
-    await dialog(page).getByRole('button', { name: /^Done/ }).click();
     const stack = page.getByRole('region', { name: 'Stack' });
     await expect(stack).toContainText('1 of 3 merged', { timeout: MERGING });
     await expect(stack.locator(`[data-key="${chain1.number}"]`)).toContainText(/Merged/);

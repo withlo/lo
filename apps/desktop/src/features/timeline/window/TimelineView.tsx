@@ -24,6 +24,7 @@ import {
   TimelineDescription,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -34,7 +35,9 @@ import {
   useReadyPicture,
   type AvatarSize,
   type ProblemAction,
+  type TimelineCommit,
   type TimelineHidden,
+  type TimelineLinks,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
 import {
@@ -67,6 +70,7 @@ import {
   useEditsOnPull,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
+import { followLink } from '../../open/window/shared.ts';
 import {
   besideNow,
   focusNowhereFor,
@@ -83,10 +87,12 @@ import {
 } from '../../tab/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
 import {
+  canExpand,
   compare,
   focusRow,
   hasCode,
   inStop,
+  isExpanded,
   keptRow,
   READING,
   revealHidden,
@@ -106,10 +112,20 @@ import {
   type ReadingPlace,
   seenIn,
 } from './place.ts';
-import type { Part, Person, Row } from './rows.ts';
+import {
+  commitPage,
+  GHOST,
+  isBot,
+  rowNamed,
+  type ForcePush,
+  type Part,
+  type Person,
+  type Row,
+} from './rows.ts';
 import { sentRows } from './sent.ts';
 import {
   comparisons,
+  expandedRows,
   focusedRows,
   look,
   lookAgain,
@@ -281,8 +297,8 @@ function SignIn() {
 
 function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
-    if (shown) showTimeline(tab.id);
-  }, [tab.id, shown]);
+    if (shown) showTimeline(tab);
+  }, [tab, shown]);
   const view = useTabState(shownTimelines, tab.id);
   // What its rows are made from beside it (`rowsIn`).
   useTabState(sidebars, tab.id);
@@ -512,7 +528,9 @@ function useHolding(
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    if (kept && root.current) keepPlace(root.current, kept);
+    if (kept && root.current) {
+      keepPlace(root.current, { ...kept, key: rowNamed(rows, kept.key)?.key ?? kept.key });
+    }
     if (shown) lookAgain(tab);
   }, [tab, shown, rows, root]);
   useLayoutEffect(findSpot, [findSpot, rows]);
@@ -616,9 +634,10 @@ function Rows({
   const kept = useTabState(focusedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
-  const focused = rows.some((row) => row.key === on) ? on : rows[0]?.key;
+  const focused = (rowNamed(rows, on) ?? rows[0])?.key;
   const now = useNow(shown);
   useTabState(shownHidden, tab.id);
+  useTabState(expandedRows, tab.id);
   const login = useLogin(tab.id);
   const ends = !waiting || ahead;
   // The marker by the box at its end, which a comment it sends is drawn with from its first frame.
@@ -634,6 +653,10 @@ function Rows({
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
+  const links = useMemo<TimelineLinks>(
+    () => ({ commit: (oid) => commitPage(`${owner}/${repo}`, oid), follow: followLink }),
+    [owner, repo],
+  );
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
   const latest = useRef<DrawnTimeline>(drawn);
   latest.current = drawn;
@@ -644,9 +667,8 @@ function Rows({
       registry().history.register(tab.id, 'timeline', (at) => {
         const timeline = latest.current;
         const there = viewsShown(tab.id).includes(TIMELINE_VIEW);
-        if (at.kind === 'row' && timeline.rows.some((row) => row.key === at.row)) {
-          focusRow(timeline, at.row);
-        }
+        const row = at.kind === 'row' ? rowNamed(timeline.rows, at.row) : undefined;
+        if (row) focusRow(timeline, row.key);
         showMiddle(tab.id, TIMELINE_VIEW);
         // On screen already, beside the code, it takes focus back itself.
         if (there) timeline.list()?.focus({ preventScroll: true });
@@ -699,6 +721,7 @@ function Rows({
         listRef={list}
         tabIndex={0}
         focused={focused}
+        links={links}
         aria-label="Timeline"
         aria-busy={waiting || undefined}
         lead={lead}
@@ -751,10 +774,15 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
           case 'text':
             return <span key={at}>{part.text}</span>;
           case 'name':
-            return <TimelineName key={at}>{withoutBidi(part.name)}</TimelineName>;
+            return (
+              <TimelineName key={at} bot={part.bot}>
+                {withoutBidi(part.name)}
+              </TimelineName>
+            );
           case 'label':
             return (
-              <span key={at} className="inline-flex align-middle">
+              // With room between two lines of them, where a row that adds many wraps.
+              <span key={at} className="inline-flex py-2 align-middle">
                 <Label color={part.color ?? ''}>{withoutBidi(part.name)}</Label>
               </span>
             );
@@ -763,6 +791,15 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
               <span key={at} className="text-fg code-small">
                 {withoutBidi(part.text)}
               </span>
+            );
+          case 'link':
+            return (
+              <TimelineLink key={at} address={part.url}>
+                <span className="code-small">{withoutBidi(part.code)}</span>
+                {part.title !== undefined && (
+                  <span className="text-fg"> {withoutBidi(part.title)}</span>
+                )}
+              </TimelineLink>
             );
           case 'quote':
             return (
@@ -779,14 +816,53 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
   );
 }
 
-/** Where to load `person`'s avatar from, drawn at `size`: nothing keeps their initials. */
-function imageOf(person: Person | undefined, size: AvatarSize): string | undefined {
-  return person && avatarImage(person, size);
+/** Who wrote a post, as its card says them, with their avatar drawn at `size`. */
+function authorOf(author: Person = GHOST, size: AvatarSize = 'xl') {
+  return {
+    author: withoutBidi(author.login),
+    bot: isBot(author),
+    image: avatarImage(author, size),
+  };
+}
+
+/** Who did something, as a push's line says them. */
+function actorOf(actor: Person) {
+  return { actor: withoutBidi(actor.login), bot: isBot(actor) };
+}
+
+/** When a post was written, and last edited, as its card says it. */
+function writtenAt({ at, edited }: { at: string; edited: string | undefined }, now: number) {
+  return { when: when(at, now), at, edited };
 }
 
 /** A revision's number as a tag shows it. */
 function revisionOf(number: number | undefined): string | undefined {
   return number === undefined ? undefined : `r${number}`;
+}
+
+/** The commits a push brought, as its row lists them. */
+function commitsOf(commits: Extract<Row, { kind: 'push' }>['commits']): TimelineCommit[] {
+  return commits.map(({ oid, headline }) => ({ oid, headline: withoutBidi(headline) }));
+}
+
+/** What a force-push in tab `tab` did, and when, as its row says it. */
+function forcedOf(
+  tab: string,
+  { at, before, after, revision, compare: pair }: ForcePush,
+  now: number,
+) {
+  return {
+    when: when(at, now),
+    at,
+    before,
+    after,
+    revision: revisionOf(revision),
+    compare: pair && {
+      from: `r${pair.from.number}`,
+      to: `r${pair.to.number}`,
+      onCompare: () => compare(tab, pair.from, pair.to),
+    },
+  };
 }
 
 /**
@@ -854,9 +930,8 @@ function RowOf({
       return (
         <TimelineDescription
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          {...authorOf(row.author)}
+          {...writtenAt(row, now)}
           draft={row.draft}
           body={
             row.body.trim() === '' ? undefined : (
@@ -866,7 +941,7 @@ function RowOf({
           labels={row.labels.map(labelOf)}
           reviewers={row.reviewers.map(({ person, state }) => ({
             login: withoutBidi(person.login),
-            image: imageOf(person, 'sm'),
+            image: avatarImage(person, 'sm'),
             state,
           }))}
           menu
@@ -897,9 +972,8 @@ function RowOf({
       return (
         <TimelineComment
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'xl')}
-          when={when(row.at, now)}
+          {...authorOf(row.author)}
+          {...writtenAt(row, now)}
           byAuthor={row.byAuthor}
           hidden={hidden()}
           mine={yours?.mine}
@@ -924,10 +998,10 @@ function RowOf({
       return (
         <TimelineReview
           {...attributes}
-          author={withoutBidi(row.author?.login ?? 'ghost')}
-          image={imageOf(row.author, 'sm')}
-          when={when(row.at, now)}
+          {...authorOf(row.author, 'sm')}
+          {...writtenAt(row, now)}
           verdict={row.verdict}
+          dismissed={row.dismissed}
           revision={revisionOf(row.revision)}
           hidden={hidden()}
           body={
@@ -949,13 +1023,11 @@ function RowOf({
       return (
         <TimelinePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
+          {...actorOf(row.actor)}
           when={when(row.at, now)}
+          at={row.at}
           revision={revisionOf(row.revision)}
-          commits={row.commits.map(({ oid, headline }) => ({
-            oid,
-            headline: withoutBidi(headline),
-          }))}
+          commits={commitsOf(row.commits)}
           menu
         />
       );
@@ -968,28 +1040,26 @@ function RowOf({
           menu
         />
       );
-    case 'forcePush': {
-      const { compare: pair } = row;
+    case 'forcePush':
       return (
         <TimelineForcePush
           {...attributes}
-          actor={withoutBidi(row.actor)}
-          when={when(row.at, now)}
+          {...actorOf(row.actor)}
           branch={row.branch}
-          before={row.before}
-          after={row.after}
-          revision={revisionOf(row.revision)}
-          compare={
-            pair && {
-              from: `r${pair.from.number}`,
-              to: `r${pair.to.number}`,
-              onCompare: () => compare(tab, pair.from, pair.to),
-            }
+          {...forcedOf(tab, row, now)}
+          commits={commitsOf(row.commits)}
+          each={
+            canExpand(row)
+              ? {
+                  pushes: row.pushes.map((push) => forcedOf(tab, push, now)),
+                  command: { command: 'timeline.expand', target: { kind: 'row', row: row.key } },
+                  open: isExpanded(tab, row),
+                }
+              : undefined
           }
           menu
         />
       );
-    }
     case 'event':
       return (
         <TimelineEvent
@@ -997,6 +1067,7 @@ function RowOf({
           glyph={row.glyph}
           tone={row.tone}
           when={when(row.at, now)}
+          at={row.at}
           menu
         >
           <Sentence parts={row.parts} />
@@ -1009,9 +1080,10 @@ function RowOf({
         <TimelineComment
           {...attributes}
           data-sent=""
-          author={withoutBidi(row.author.login)}
-          image={imageOf(row.author, 'xl')}
-          when={row.at === undefined ? '' : when(row.at, now)}
+          {...authorOf(row.author)}
+          // Only once GitHub has it: until then, its card says it's on its way instead.
+          when={when(row.at ?? '', now)}
+          at={row.at ?? ''}
           mine
           byAuthor={row.byAuthor}
           sending={row.sending}

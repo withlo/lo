@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { about, ago, agoAlone, bytes, duration } from './formats.ts';
+import { about, ago, agoAlone, bytes, duration, exactly } from './formats.ts';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+describe('exactly', () => {
+  it('says the day, with its year, and the time, and nothing for no time', () => {
+    expect(exactly(new Date(2026, 10, 12, 14, 5).getTime())).toMatch(/^Nov 12, 2026, (?:2|14):05/);
+    expect(exactly(Number.NaN)).toBe('');
+  });
+});
 
 describe('ago', () => {
   const now = new Date(2025, 10, 30, 12).getTime();

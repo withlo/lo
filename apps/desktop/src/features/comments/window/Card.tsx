@@ -366,11 +366,13 @@ export function ThreadCard({
     id: comment.id,
     // GitHub shows a deleted account as "ghost".
     author: comment.author ?? 'ghost',
+    bot: comment.authorType === 'Bot',
     image:
       comment.author === null
         ? undefined
         : avatarImage({ login: comment.author, type: comment.authorType ?? '' }, 'sm'),
     when: ago(Date.parse(comment.createdAt), now),
+    at: comment.createdAt,
     byAuthor: same(comment.author, author),
     pending: comment.state === 'PENDING',
     mine: actions !== undefined && login !== undefined && same(comment.author, login),

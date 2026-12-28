@@ -1,18 +1,23 @@
 // What the merge panel's keys do: open it on the pull request on screen, move between its reasons,
 // open a reason's page, step through the methods, go to the squash commit's text, and close it,
-// going on to the next unresolved thread when asked.
+// going on to the next unresolved thread when asked. And what stands over from its commit's fields,
+// or from the one a merge past the rules has its number typed in: `Esc` leaves them for the panel.
 
 import { runControl, type Target } from '@lo/ui/commands';
 
 import { focusedTarget } from '../../../window/commands/bar.ts';
 import { focusMiddle, registry } from '../../../window/commands/registry.ts';
-import { activeTab, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
 import { panelRows } from './places.ts';
+import { listOf } from './bypass.ts';
+import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
+import { seenIn, sentOf } from './sent.ts';
+import { shownState } from './standing.ts';
 import { panels, statuses, type PanelTrouble } from './store.ts';
-import { rowPage, shownMethod, steppedMethod, type Row, type Who } from './words.ts';
+import { leftLayers, offerIn, rowPage, steppedMethod, type Row, type Who } from './words.ts';
 
 /** Why the panel's own commands can't run while it's closed. */
 export const PANEL_FIRST = 'Open the merge panel first';
@@ -48,8 +53,8 @@ export function onStatus(target: Target): boolean {
 }
 
 /**
- * View `id`'s merge status, for pull request `number`, or why its panel can't open. Before the
- * first read, or once a read failed, it opens without one, saying so.
+ * View `id`'s merge status, as the panel shows it, for pull request `number`, or why its panel can't
+ * open. Before the first read, or once a read failed, it opens without one, saying so.
  */
 function statusOf(
   id: string,
@@ -63,11 +68,16 @@ function statusOf(
       return { id, state: undefined };
     case 'none':
       return withoutBidi(view.why);
-    case 'known':
-      // The header says so, and opens nothing.
-      if (view.state.verdict === 'merged') return `#${number} is already merged`;
+    case 'known': {
+      const pull = namedIn(id);
+      const sent = pull && sentOf({ ...pull, id });
+      // The header says so, and opens nothing, but on layers it left to move.
+      if (view.state.verdict === 'merged' && !(sent?.needs && leftLayers(sent.job).length > 0)) {
+        return `#${number} is already merged`;
+      }
       if (view.state.verdict === 'closed') return `#${number} is closed`;
-      return { id, state: view.state };
+      return { id, state: shownState(view.state, sent) };
+    }
     default:
       view satisfies never;
       return { id, state: undefined };
@@ -108,37 +118,53 @@ export function isOpen(): true | string {
 
 /**
  * Opens the merge panel on the pull request on screen, or on view `id` of pull request `number`,
- * at its first reason.
+ * at its first reason: where the header's status was clicked, `at`, if it was.
  */
-export function openPanel(id?: string, number = 0): void {
+export function openPanel(id?: string, number = 0, at?: number): void {
   const found = id === undefined ? onScreen() : statusOf(id, number);
   if (typeof found === 'string') return;
   const [first] = found.state ? reasonsOf(found.id, found.state) : [];
-  panels.update(found.id, (panel) => ({ ...panel, open: true, focused: first?.key }));
+  panels.update(found.id, (panel) => ({ ...panel, open: true, at, focused: first?.key }));
 }
 
 /**
  * Says what went wrong with something the merge panel did, or was asked to do from elsewhere, in
- * view `id`'s merge panel, above its foot, opening it to say so: a failure is said where it
- * happened, never in a toast. It stays until the panel closes or is asked again.
+ * view `id`'s merge panel, opening it to say so: a failure is said where it happened, never in a
+ * toast. It stays until the panel closes or is asked again.
  */
 export function panelTrouble(id: string, number: number, trouble: PanelTrouble): void {
   if (!panels.get(id).open) openPanel(id, number);
   panels.update(id, (panel) => ({ ...panel, trouble }));
 }
 
-/** Opens or closes view `id`'s merge panel, as a click on the header's status does. */
-export function togglePanel(id: string, number: number): void {
-  if (panels.get(id).open) closePanel(id);
-  else openPanel(id, number);
+/**
+ * Closes view `id`'s merge panel: what it said of a press that didn't go, or of a merge that ended,
+ * has been seen, and a merge past the rules has its number typed again.
+ */
+export function closePanel(id: string): void {
+  if (!panels.get(id).open) return;
+  panels.update(id, (panel) => ({
+    ...panel,
+    open: false,
+    held: undefined,
+    bypass: undefined,
+    note: undefined,
+    trouble: undefined,
+  }));
+  seenIn(id);
 }
 
-/** Closes view `id`'s merge panel, or the one on screen's. */
-export function closePanel(id?: string): void {
-  const tab = id ?? activeTab()?.id;
-  if (tab !== undefined && panels.get(tab).open) {
-    panels.update(tab, (panel) => ({ ...panel, open: false, trouble: undefined }));
-  }
+/** "Bypass rules…" in view `id`'s merge panel: its field, for the number, comes up in its place. */
+export function startBypass(id: string): void {
+  const open = opened();
+  const offering = open?.id === id ? open.state.offers.override : undefined;
+  const list = listOf(offering && offerIn(offering));
+  panels.update(id, (panel) => ({
+    ...panel,
+    bypass: { typed: '', list, before: undefined },
+    note: undefined,
+    trouble: undefined,
+  }));
 }
 
 /** Moves the keyboard `step` reasons on in the open panel, stopping at either end. */
@@ -208,11 +234,20 @@ export function canStep(): true | string {
   return opened() ? true : PANEL_FIRST;
 }
 
+/** Whether view `id`'s pull request has a press that's held until Lo has read what it takes. */
+function heldIn(id: string): boolean {
+  const pull = namedIn(id);
+  return pull !== undefined && sentOf({ ...pull, id })?.held === true;
+}
+
 /** Chooses the method `step` places on from the one shown. */
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
-  const method = steppedMethod(open.state, panels.get(open.id).method, step);
+  const { method: chosen, bypass, sending } = panels.get(open.id);
+  // It was pressed with the one shown.
+  if (sending !== undefined || heldIn(open.id)) return;
+  const method = steppedMethod(open.state, chosen, askedOf(open.state, bypass), step);
   if (method !== undefined) panels.update(open.id, (panel) => ({ ...panel, method }));
 }
 
@@ -228,10 +263,7 @@ export function keepTitleField(field: HTMLInputElement | null): void {
 export function canEdit(): true | string {
   const open = opened();
   if (!open) return PANEL_FIRST;
-  const { state } = open;
-  const squashing =
-    state.action.kind === 'merge' && shownMethod(state, panels.get(open.id).method) === 'SQUASH';
-  return squashing && titleField?.isConnected ? true : 'Only Squash has a commit message';
+  return titleField?.isConnected ? true : 'Only Squash has a commit message';
 }
 
 /** Goes to the squash commit's title. */
@@ -239,8 +271,14 @@ export function edit(): void {
   if (titleField?.isConnected) titleField.focus();
 }
 
-/** Leaves the commit's fields for the panel's reasons, or the panel itself. */
+/**
+ * Leaves the commit's fields for the panel's reasons, or the panel itself; and the field a merge past
+ * the rules has its number typed in, which goes, with "Bypass rules…" back in its place.
+ */
 export function leaveCommit(): void {
+  const open = opened();
+  const field = document.activeElement?.closest('[data-lo-bypass]');
+  if (open && field) panels.update(open.id, (now) => ({ ...now, bypass: undefined }));
   const panel = document.querySelector<HTMLElement>('[data-lo-scope="merge"]');
   const list = panel?.querySelector<HTMLElement>('[role="listbox"], [role="group"]');
   (list ?? panel)?.focus({ preventScroll: true });

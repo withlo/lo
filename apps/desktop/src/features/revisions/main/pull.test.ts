@@ -569,6 +569,35 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(view.settled).toBe(true);
   });
 
+  it('compares up to a push the reader just loaded, though its push history isn’t read yet', async () => {
+    const history = await e2eHistory();
+    const { headActivity } = history;
+    // As it was before the push.
+    const before: PushHistory = {
+      ...history,
+      head: APP_PULL.firstHead,
+      headActivity: {
+        ...headActivity,
+        pages: headActivity.pages.map((page) => ({
+          ...page,
+          entries: page.entries.filter(({ after }) => after !== APP_PULL.head),
+        })),
+      },
+      headForcePushes: [],
+      checkSuites: [],
+    };
+    const made = revisionsTab({ repo: await e2eClone(), history: before });
+    const at = APP_PULL.firstHead;
+    made.tab.update({ ...e2eInfo(), shown: at, latest: at });
+    const first = await made.settled((sent) => sent.status === 'ready');
+    expect(first.revisions.map((revision) => revision.head)).toEqual([APP_PULL.firstHead]);
+    made.tab.update(e2eInfo());
+    made.tab.compare(APP_PULL.firstHead, APP_PULL.head);
+    made.source.read(history);
+    const view = await made.settled((sent) => sent.comparison?.from === APP_PULL.firstHead);
+    expect(view.comparison).toEqual({ from: APP_PULL.firstHead, to: APP_PULL.head });
+  });
+
   it('refuses a comparison that isn’t from an older revision to a newer one', async () => {
     const made = revisionsTab({ repo: await e2eClone(), history: await e2eHistory() });
     made.tab.update(e2eInfo());

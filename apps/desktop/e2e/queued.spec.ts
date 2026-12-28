@@ -63,7 +63,7 @@ test('the panel of one ready for the queue says what’s ahead of it', async ({ 
   await expect(status(page)).toContainText('Ready for merge queue');
   await page.keyboard.press('m');
   await expect(panel(page)).toContainText(
-    'e4/queued has a merge queue · 2 ahead · merges in about 11 min',
+    'Squash, set by the merge queue · 2 ahead · merges in about 11 min',
   );
 });
 

@@ -153,6 +153,8 @@ export interface FinderOptions {
    * the commit leaves out.
    */
   compareFrom(id: string, commit: string | undefined, below: string | undefined): void;
+  /** Hears the commit tab `id`'s layer's own changes start at, or nothing for its base branch. */
+  ownStart?: ((id: string, commit: string | undefined) => void) | undefined;
   /**
    * Whether `notice` is offered for pull requests `numbers` of a repository (by `RepoRef.key`):
    * not once it's dismissed for one of them, or turned off. Always, without this. Say
@@ -189,6 +191,8 @@ interface Followed {
   seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
+  /** Where its layer's own changes start, as last said, unless at its base branch. */
+  own: string | undefined;
   /** When GitHub said what it last had the open pull requests listed again for. */
   listedFor: number | undefined;
   /** The branch it last looked up the pull requests merged from, and the poller it asked. */
@@ -324,6 +328,7 @@ export class StackFinder {
           recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
+          own: undefined,
           listedFor: undefined,
           looked: undefined,
           offered: undefined,
@@ -616,6 +621,7 @@ export class StackFinder {
     const used = new Set<string>();
     const pollers = new Map<Followed, FinderPoller | undefined>();
     const starts: [id: string, commit: string | undefined, below: string | undefined][] = [];
+    const owns: [string, string | undefined][] = [];
     for (const followed of this.#followed.values()) {
       const { tab } = followed;
       const poller = tab.login === undefined ? undefined : this.#poller(tab.login);
@@ -685,6 +691,12 @@ export class StackFinder {
         starts.push([tab.id, plan.set ?? undefined, below ?? tab.below]);
       }
       followed.offered = plan?.offer && { offer: plan.offer, start: plan.start, below };
+      const own = plan?.start?.kind === 'baseBranch' ? undefined : plan?.start?.commit;
+      // Until what came of the layer below is looked up, they start where they did.
+      if (!plan?.look && own !== followed.own) {
+        followed.own = own;
+        owns.push([tab.id, own]);
+      }
       const view =
         plan?.note && out.view.kind === 'stack'
           ? { ...out.view, notes: [...out.view.notes, plan.note] }
@@ -722,6 +734,7 @@ export class StackFinder {
     for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked, this.#records]) {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
+    for (const [id, commit] of owns) this.#options.ownStart?.(id, commit);
     for (const [id, commit, below] of starts) this.#options.compareFrom(id, commit, below);
   }
 

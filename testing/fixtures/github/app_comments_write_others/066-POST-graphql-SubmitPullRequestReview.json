@@ -1,0 +1,61 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "SubmitPullRequestReview",
+    "variables": {
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhPP2rw",
+      "event": "REQUEST_CHANGES",
+      "body": "One question inline."
+    },
+    "query_sha256": "82a9e65015654967a140585747da11fdb44074cef0c35d492dc757848f0045a2"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4985",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "15"
+    },
+    "body": {
+      "data": {
+        "submitPullRequestReview": {
+          "pullRequestReview": {
+            "id": "PRR_kwDOVleUfc8AAAABhPP2rw",
+            "state": "CHANGES_REQUESTED"
+          },
+          "now": {
+            "id": "PRR_kwDOVleUfc8AAAABhPP2rw",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "One question inline.",
+            "state": "CHANGES_REQUESTED",
+            "createdAt": "2026-12-28T03:15:37Z",
+            "submittedAt": "2026-12-28T03:15:53Z",
+            "lastEditedAt": null,
+            "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-6525548207",
+            "isMinimized": false,
+            "commit": {
+              "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+            },
+            "comments": {
+              "totalCount": 1
+            },
+            "replies": {
+              "nodes": [
+                {
+                  "replyTo": null
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

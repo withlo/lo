@@ -1640,40 +1640,49 @@ export async function retarget(
   return isRefusal(moved) ? moved : moved.pull;
 }
 
-/** {@link retarget}, saying whether it changed the base: not when it was on `move.to` already. */
+/**
+ * {@link retarget}, saying whether it changed the base: not when it was on `move.to` already. `going`
+ * is called right before the change itself goes.
+ */
 export async function retargetMoving(
   client: GithubClient,
   repo: RepoRef,
   move: Retarget,
+  going?: () => void,
 ): Promise<{ pull: PullSummary; moved: boolean } | MergeRefusal> {
   const pull = PullRef.of(repo, move.pr);
   const now = await client.get(pull.restPath(), readPullSummary);
   if (now.base.ref === move.to) return { pull: now, moved: false };
   if (now.base.ref !== move.from) return { refusal: 'baseChanged', now: now.base.ref };
+  going?.();
   const changed = await changeBase(client, pull, move.to);
   return isRefusal(changed) ? changed : { pull: changed, moved: true };
 }
 
 /**
  * Runs one step of "Make this a GitHub stack". Run the steps in order, and stop at the first that
- * fails; `@lo/stacks`' `rollback` says how to undo those that ran.
+ * fails; `@lo/stacks`' `rollback` says how to undo those that ran. `going` is called right before its
+ * write goes: what comes before it only reads.
  */
 export async function runConversionStep(
   client: GithubClient,
   repo: RepoRef,
   step: ConversionStep,
+  going?: () => void,
 ): Promise<StepDone | MergeRefusal> {
   switch (step.kind) {
     case 'retarget': {
-      const moved = await retargetMoving(client, repo, step.retarget);
+      const moved = await retargetMoving(client, repo, step.retarget, going);
       if (isRefusal(moved)) return moved;
       return { kind: moved.moved ? 'retargeted' : 'alreadyThere', pull: moved.pull };
     }
     case 'createStack': {
+      going?.();
       const made = await createStack(client, repo, step.prs);
       return isRefusal(made) ? made : { kind: 'stacked', stack: made };
     }
     case 'addToStack': {
+      going?.();
       const added = await addToStack(client, repo, step.stack, step.prs);
       return isRefusal(added) ? added : { kind: 'stacked', stack: added };
     }

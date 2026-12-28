@@ -2,6 +2,7 @@
 # `subjectType: FILE`. GitHub puts it on the pull request's current head, whatever the review's
 # commit, and refuses a line outside the diff by answering `thread: null` with no error. `side` and
 # `startSide` default to RIGHT, so a range from the base starts with `startSide: LEFT`.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation AddPullRequestReviewThread(
   $pullRequestReviewId: ID!
   $path: String!
@@ -36,6 +37,22 @@ mutation AddPullRequestReviewThread(
           }
           pullRequestReview {
             id
+          }
+        }
+      }
+    }
+    now: thread {
+      ...ThreadFields
+      comments(first: 1) {
+        totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          ...ReviewComment
+          review: pullRequestReview {
+            ...ReviewItem
           }
         }
       }
