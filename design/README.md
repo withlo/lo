@@ -97,6 +97,11 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   through them as on any other code. They're for the code's ground alone: on another they'd read as
   another color. Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral
   ground, with the label over the block carrying the meaning, so it never reads as a selection.
+- Selected code stays readable: every code color reaches 4.5:1 on `lo-code-selection` and on
+  `lo-code-line-selected`, the ground of a comment's lines, on added, removed and moved lines too. A
+  selection is a blue close to the ground's own lightness, so what shows is the color, and no code
+  fades into it. Changed words are the exception: the faintest code is just under 4.5:1 on their
+  ground before anything is selected.
 - Syntax uses the `lo-syn-*` tokens only, named after tree-sitter captures. Parameters, comments and
   `this` are italic; nothing else is.
 
