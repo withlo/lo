@@ -1220,7 +1220,7 @@ describe('sending', () => {
       const { drawn, made, last } = based(fake);
       made.save('t1', 'rozed-bot', removed, 'Why?');
       drawn.from = fake.shown.base = STARTS[1];
-      const sent = await made.send('t1', removed, 'Why?', 'now', 0, on);
+      const sent = await made.send('t1', removed, 'Why?', 'now', { on });
       expect(sent).toMatchObject({ kind: 'refused' });
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: null, sent: null }]);
