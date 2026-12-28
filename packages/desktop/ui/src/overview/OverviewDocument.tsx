@@ -136,6 +136,8 @@ export interface OverviewDocumentProps {
   /** Where its images and videos load from, as `Markdown` takes them: without these, each is a link. */
   images?: MarkdownProps['images'];
   videos?: MarkdownProps['videos'];
+  /** How big its images are, for those whose text doesn't say. */
+  sizes?: MarkdownProps['sizes'];
   /**
    * A link was followed, from `from`. A section or a term has already been brought into view,
    * and a web target is always an `https://` page, for main to open.
@@ -196,6 +198,7 @@ export function OverviewDocument({
   views,
   images,
   videos,
+  sizes,
   onFollow,
   hints = blockHints,
   container,
@@ -301,8 +304,8 @@ export function OverviewDocument({
   const extension = useMemo(() => overviewExtension(views), [views]);
   const served = useServed(tree.blocks, images, videos);
   const rendering = useMemo<Rendering<Overview>>(
-    () => ({ anchors, follow, extension, interactive: true, ...served }),
-    [anchors, follow, extension, served],
+    () => ({ anchors, follow, extension, interactive: true, ...served, sizes }),
+    [anchors, follow, extension, served, sizes],
   );
   const terms = useMemo<GlossaryState>(
     () => ({ glossary, container: cards, terms: shownTerms }),

@@ -741,10 +741,16 @@ function infoRow(row: Pick<Row, 'key' | 'title' | 'detail' | 'link'>): Row {
   };
 }
 
+/** Whether a pull request that sits at `place` merges from here, with the commits it holds. */
+function takesCommits(place: Placement | null): boolean {
+  return place !== null && place.kind !== 'refused' && place.kind !== 'convert';
+}
+
 /**
  * The merge panel's rows for `state`: a row for each reason it can't merge, in `blockers`' order,
  * the checks of a state together, each a sub-row with its run; then what may be missing, as rules
- * Lo doesn't check, a read GitHub left part of out, or a block not all of whose rules are shown;
+ * Lo doesn't check, a read GitHub left part of out, a block not all of whose rules are shown, or
+ * another pull request whose commits it may take;
  * and, at `now`, when it was read when it may be out of date. `who` names the account and repo.
  */
 export function rowsOf(state: MergeState, now: number = Date.now(), who: Who = SOMEONE): Row[] {
@@ -820,6 +826,16 @@ export function rowsOf(state: MergeState, now: number = Date.now(), who: Who = S
         title: 'Some rules aren’t shown',
         detail: undefined,
         link: { label: ON_GITHUB, url: state.url },
+      }),
+    );
+  }
+  if (state.commits === 'unread' && takesCommits(state.place)) {
+    rows.push(
+      infoRow({
+        key: 'commits',
+        title: 'May include commits from other open pull requests Lo couldn’t read',
+        detail: undefined,
+        link: undefined,
       }),
     );
   }

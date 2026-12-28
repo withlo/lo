@@ -249,7 +249,7 @@ describe('the merge panel’s main button', () => {
 
   it('presses for all the panel says: the revision, the branch, the method, the account and the kind', () => {
     // Before Lo has read what it takes, a press is for what the status says, with no key.
-    const reading = lit(stateOf({ place: null }))?.press;
+    const reading = lit(stateOf({ place: null, commits: 'reading' }))?.press;
     expect(reading).toEqual({
       asked: 'merge',
       key: undefined,
@@ -261,6 +261,7 @@ describe('the merge panel’s main button', () => {
         head: HEAD,
         named: null,
         together: null,
+        commits: 'reading',
       },
       typed: undefined,
     });
@@ -293,6 +294,13 @@ describe('the merge panel’s main button', () => {
     expect(pressed({ base: 'release' })?.base).toBe('release');
     const stacked = lit(stateOf({ place: { kind: 'stack', stack: 90, below: [137] } }));
     expect(stacked?.press?.shown.together).toMatchObject({ kind: 'stack', stack: 90 });
+    // Whose commits it takes holds up no press, which says what the panel had of them.
+    for (const commits of ['reading', 'unread', 'read'] as const) {
+      expect(lit(stateOf({ commits }))).toMatchObject({
+        now: READY,
+        press: { shown: { commits } },
+      });
+    }
     expect(lit(stateOf(), held({ method: 'REBASE' }))?.press?.shown.method).toBe('REBASE');
     expect(lit(waitingOf())?.press?.shown.kind).toBe('autoMerge');
   });

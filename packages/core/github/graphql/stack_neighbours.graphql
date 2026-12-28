@@ -1,0 +1,269 @@
+# The open pull requests around some of a repository's: what finding stacks reads of them
+# (`docs/design.md`, "Finding stacks"), a step at a time out from the ones Lo shows, so it never
+# reads a repository's whole list, which in a large one takes GitHub ten seconds and more.
+#
+# $ids are pull requests found already. Each comes as it is now, with the other layers of its GitHub
+# stack. Who else holds its commits is asked apart (`CommitHolders`), since that alone may take
+# GitHub seconds.
+#
+# Each of the ten branches is asked for the pull requests onto it ($base) or from it ($head), newest
+# first. $ask leaves out those not needed, which then cost nothing. It costs 1 point, or 10 for ten
+# branches' next pages of a hundred, and takes GitHub about half a second.
+query StackNeighbours(
+  $owner: String!
+  $name: String!
+  $ids: [ID!]!
+  $first: Int!
+  $base0: String
+  $head0: String
+  $after0: String
+  $ask0: Boolean!
+  $base1: String
+  $head1: String
+  $after1: String
+  $ask1: Boolean!
+  $base2: String
+  $head2: String
+  $after2: String
+  $ask2: Boolean!
+  $base3: String
+  $head3: String
+  $after3: String
+  $ask3: Boolean!
+  $base4: String
+  $head4: String
+  $after4: String
+  $ask4: Boolean!
+  $base5: String
+  $head5: String
+  $after5: String
+  $ask5: Boolean!
+  $base6: String
+  $head6: String
+  $after6: String
+  $ask6: Boolean!
+  $base7: String
+  $head7: String
+  $after7: String
+  $ask7: Boolean!
+  $base8: String
+  $head8: String
+  $after8: String
+  $ask8: Boolean!
+  $base9: String
+  $head9: String
+  $after9: String
+  $ask9: Boolean!
+) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    id
+    defaultBranchRef {
+      name
+    }
+    branch0: pullRequests(
+      states: [OPEN]
+      baseRefName: $base0
+      headRefName: $head0
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after0
+    ) @include(if: $ask0) {
+      ...OpenPullRequestPage
+    }
+    branch1: pullRequests(
+      states: [OPEN]
+      baseRefName: $base1
+      headRefName: $head1
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after1
+    ) @include(if: $ask1) {
+      ...OpenPullRequestPage
+    }
+    branch2: pullRequests(
+      states: [OPEN]
+      baseRefName: $base2
+      headRefName: $head2
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after2
+    ) @include(if: $ask2) {
+      ...OpenPullRequestPage
+    }
+    branch3: pullRequests(
+      states: [OPEN]
+      baseRefName: $base3
+      headRefName: $head3
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after3
+    ) @include(if: $ask3) {
+      ...OpenPullRequestPage
+    }
+    branch4: pullRequests(
+      states: [OPEN]
+      baseRefName: $base4
+      headRefName: $head4
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after4
+    ) @include(if: $ask4) {
+      ...OpenPullRequestPage
+    }
+    branch5: pullRequests(
+      states: [OPEN]
+      baseRefName: $base5
+      headRefName: $head5
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after5
+    ) @include(if: $ask5) {
+      ...OpenPullRequestPage
+    }
+    branch6: pullRequests(
+      states: [OPEN]
+      baseRefName: $base6
+      headRefName: $head6
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after6
+    ) @include(if: $ask6) {
+      ...OpenPullRequestPage
+    }
+    branch7: pullRequests(
+      states: [OPEN]
+      baseRefName: $base7
+      headRefName: $head7
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after7
+    ) @include(if: $ask7) {
+      ...OpenPullRequestPage
+    }
+    branch8: pullRequests(
+      states: [OPEN]
+      baseRefName: $base8
+      headRefName: $head8
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after8
+    ) @include(if: $ask8) {
+      ...OpenPullRequestPage
+    }
+    branch9: pullRequests(
+      states: [OPEN]
+      baseRefName: $base9
+      headRefName: $head9
+      orderBy: { field: CREATED_AT, direction: DESC }
+      first: $first
+      after: $after9
+    ) @include(if: $ask9) {
+      ...OpenPullRequestPage
+    }
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      ...OpenPullRequestFields
+      state
+      mergeCommit {
+        ...MergeCommitFields
+      }
+      inStack: stackEntry {
+        stack {
+          entries(first: 50) {
+            nodes {
+              pullRequest {
+                id
+                number
+                state
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment OpenPullRequestPage on PullRequestConnection {
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  nodes {
+    ...OpenPullRequestFields
+  }
+}
+
+# What finding stacks reads of an open pull request: its branches, recent commits and place in a
+# GitHub stack, and the title and author a stack's tree shows. Each layer's review, checks and queue
+# state come from `StackLayers`, which keeps them current; here they'd be stale until the next push.
+fragment OpenPullRequestFields on PullRequest {
+  id
+  number
+  title
+  isDraft
+  createdAt
+  author {
+    __typename
+    login
+  }
+  baseRefName
+  baseRef {
+    # The base branch's tip now. Null once the branch is deleted.
+    target {
+      __typename
+      oid
+    }
+    # The pattern of the branch protection rule that covers it, which people who can't administer
+    # the repository see too, unlike its branchProtectionRules.
+    refUpdateRule {
+      pattern
+    }
+  }
+  headRefName
+  headRefOid
+  headRef {
+    refUpdateRule {
+      pattern
+    }
+  }
+  isCrossRepository
+  # Oldest first, so the last is the head.
+  commits(last: 20) {
+    totalCount
+    nodes {
+      commit {
+        id
+        oid
+      }
+    }
+  }
+  stackEntry {
+    position
+    stack {
+      number
+      size
+      baseRefName
+    }
+  }
+}
+
+# A merged pull request's head is in its base branch when it's this commit or one of its parents:
+# after a merge commit or a fast-forward, not a squash or a rebase.
+fragment MergeCommitFields on Commit {
+  oid
+  parents(first: 2) {
+    nodes {
+      oid
+    }
+  }
+}

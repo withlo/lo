@@ -305,6 +305,7 @@ export function stateOf({
     stall: stall ?? null,
     off: off ?? null,
     place: place ? placedAs(place) : null,
+    commits: place?.commits ?? 'reading',
     offers,
   };
 }

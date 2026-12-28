@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { DEFAULT_LIMITS, type Block, type Extension, type Plain, type Tree } from '@lo/markdown';
 
 import { NodeKeys } from './keys.ts';
+import type { ImageSizes } from './Picture.tsx';
 import {
   firstImages,
   MarkdownBlocks,
@@ -36,6 +37,8 @@ export interface MarkdownProps<X extends Extension = Plain> {
    * without this, none do.
    */
   videos?: ((url: string) => string | undefined) | undefined;
+  /** How big its images are, for those whose text doesn't say. */
+  sizes?: ImageSizes | undefined;
   /**
    * The lines a suggested change in it replaces, where the tree doesn't say, as a tree made from
    * Markdown alone doesn't: those the comment is on, as the diff shows them.
@@ -79,6 +82,7 @@ export function Markdown<X extends Extension = Plain>({
   extension,
   images,
   videos,
+  sizes,
   replaced,
   className,
 }: MarkdownProps<X>) {
@@ -109,10 +113,11 @@ export function Markdown<X extends Extension = Plain>({
       interactive: true,
       dir: 'auto',
       ...served,
+      sizes,
       replaced,
       keys,
     }),
-    [anchors, follow, extension, served, replaced, keys],
+    [anchors, follow, extension, served, sizes, replaced, keys],
   );
   return (
     <MarkdownProvider rendering={rendering}>

@@ -144,6 +144,7 @@ function forest(
     listedAt: NOW - 1000,
     listEvery: EVERY,
     whole: true,
+    covers: () => true,
     ...change,
   };
 }
@@ -156,7 +157,6 @@ function view(number: number, more: Partial<WhereView> = {}, at: Repository = MA
   const layer = layerOf(at.stacks, number);
   return {
     number,
-    repo: 'rozed-dev/e2e',
     facts: layer ? placedIn(layer, at) : { base: 'main', stack: undefined },
     forest: forest({}, at),
     now: NOW,
@@ -209,20 +209,24 @@ describe('where a pull request sits', () => {
 });
 
 describe('where a pull request sits is unknown', () => {
-  it('until the stacks are known', () => {
-    expect(where(view(1, { forest: undefined }))).toEqual({
+  it('until its stack is known, though another’s in the repository is', () => {
+    const answer = {
       kind: 'unknown',
       why: { kind: 'unread' },
       text: '',
       listAgain: false,
-    });
+    };
+    expect(where(view(1, { forest: undefined }))).toEqual(answer);
+    const others = forest({ covers: (number) => number !== 1 });
+    expect(where(view(1, { forest: others }))).toEqual(answer);
+    expect(where(view(3, { forest: others })).kind).not.toBe('unknown');
   });
 
-  it('for good when the list holds only the newest 1,000 open pull requests', () => {
+  it('for good when over 1,000 pull requests are around it', () => {
     const answer = {
       kind: 'unknown',
       why: { kind: 'tooMany' },
-      text: 'rozed-dev/e2e has over 1,000 open pull requests.',
+      text: '#1’s stack has over 1,000 pull requests.',
       listAgain: false,
     };
     expect(where(view(1, { forest: forest({ whole: false }) }))).toEqual(answer);
@@ -398,8 +402,11 @@ describe('where a pull request sits is unknown', () => {
         open(4, 'c', 'g'),
         open(5, 'd', 'h'),
       ],
-      totalCount: 5,
+      around: [1, 2, 3, 4, 5],
+      partial: false,
       truncated: false,
+      leftOut: [],
+      commits: { reading: [], unread: [] },
       defaultBranch: 'main',
       merged: [],
       lookups: [{ branch: 'a', tip: undefined, found: [], at: NOW }],

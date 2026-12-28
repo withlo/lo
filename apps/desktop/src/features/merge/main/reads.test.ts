@@ -518,7 +518,8 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   };
   expect(said()).toBeNull();
 
-  place = { where: { kind: 'alone' }, taking: { kind: 'alone' }, onto: (facts) => facts };
+  const moves = { onto: (facts: MergeFacts) => facts, commits: 'read' } as const;
+  place = { ...moves, where: { kind: 'alone' }, taking: { kind: 'alone' } };
   // Another account's, or another pull request's, isn't this view's.
   placed.followed.placed(PULL, 'jun-park');
   placed.followed.placed(new PullRef('rozed-dev', 'e2e', 1), 'rozed-bot');
@@ -528,9 +529,9 @@ test('a status says where an open pull request sits once Lo knows, and again as 
 
   // Asked again as what the stacks are found from is read again.
   place = {
+    ...moves,
     where: { kind: 'chainAbove', bottom: 137 },
     taking: { kind: 'refused', why: 'Merge #137 first' },
-    onto: (facts) => facts,
   };
   placed.fake.trunks();
   expect(said()).toEqual({ kind: 'refused', why: 'Merge #137 first', again: false });
@@ -569,7 +570,12 @@ test('a chain’s bottom layer that moves onto the root first is judged by the r
   };
   const moving = reads({
     poller: fakePoller(factsOf({ base: 'm137' }, { rules: noBranchRules('m137') })),
-    known: () => ({ where: { kind: 'chainBottom', above: [] }, taking: chain, onto }),
+    known: () => ({
+      where: { kind: 'chainBottom', above: [] },
+      taking: chain,
+      onto,
+      commits: 'read',
+    }),
   });
   moving.followed.follow('t1');
   await settled();
@@ -598,6 +604,7 @@ test('a status carries what its panel offers, from what was read and where it si
     where: { kind: 'alone' },
     taking: { kind: 'alone' },
     onto: (facts) => facts,
+    commits: 'read',
   };
   const asked: unknown[] = [];
   let offers: Offers = NO_OFFERS;
@@ -631,6 +638,7 @@ test('a status carries what its panel offers, from what was read and where it si
         head: HEAD,
         named: null,
         together: null,
+        commits: 'read',
       },
     },
   };

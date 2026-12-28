@@ -129,10 +129,10 @@ export function pressShown(
   const method = shownMethod(state, chosen, asked) ?? null;
   const known = knownIn(state.offers[asked]);
   if (known) {
-    const { login, kind, base, named, together, approval } = known;
-    return { login, kind, method, base, head: known.head, named, together, approval };
+    const { login, kind, base, named, together, approval, commits } = known;
+    return { login, kind, method, base, head: known.head, named, together, approval, commits };
   }
-  const { blockers, unchecked, partial, afterPush, queue } = state;
+  const { blockers, unchecked, partial, afterPush, queue, commits } = state;
   // What's left to wait for once you've approved isn't the status's to say.
   const plain = asked === 'merge' || asked === 'ship';
   return {
@@ -143,6 +143,7 @@ export function pressShown(
     head,
     named: plain ? null : { blockers, unchecked, partial, afterPush, queue },
     together: null,
+    commits,
   };
 }
 

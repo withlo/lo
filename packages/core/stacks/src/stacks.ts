@@ -17,10 +17,11 @@ import type { Retarget as GithubRetarget } from '@lo/github';
  * A pull request, with the fields finding stacks reads. The doc on each field names the GraphQL
  * `PullRequest` field it comes from.
  *
- * Pass the repository's open pull requests, its recently merged ones, and the merged pull requests
- * from the branches open ones target: {@link branchesToLookUp} lists the branches still to read
- * (`pullRequests(headRefName:, states: MERGED)`). Merged pull requests link the layers above them,
- * so without them a layer whose lower layer merged sits on that layer's branch as a root.
+ * Pass the open pull requests around some of a repository's, the merged ones that hold their
+ * commits, and the merged pull requests from the branches open ones target: {@link branchesToLookUp}
+ * lists the branches still to read (`pullRequests(headRefName:, states: MERGED)`). Merged pull
+ * requests link the layers above them, so without them a layer whose lower layer merged sits on that
+ * layer's branch as a root.
  */
 export interface PullRequest {
   /** `number`. */
@@ -101,8 +102,9 @@ function byText(a: string, b: string): number {
 
 /**
  * The branches whose merged pull requests {@link findStacks} still needs: those that open pull
- * requests target, or that merged pull requests leading down from them target, which no open or
- * merged pull request in `prs` comes from and which aren't trunks. Sorted by name.
+ * requests target, or that merged pull requests leading down from them, by their branches or by
+ * commits they share, target, which no open or merged pull request in `prs` comes from and which
+ * aren't trunks. Sorted by name.
  */
 export function branchesToLookUp(prs: readonly PullRequest[], trunks: readonly string[]): string[] {
   const openHeads = new Set<string>();
@@ -117,7 +119,9 @@ export function branchesToLookUp(prs: readonly PullRequest[], trunks: readonly s
       else mergedByHead.set(pr.headRef, [pr.baseRef]);
     }
   }
-  const pending = prs.filter(isOpen).map((pr) => pr.baseRef);
+  const held = new Set(prs.filter(isOpen).flatMap((pr) => pr.commits));
+  const below = (pr: PullRequest) => isSquashed(pr) && pr.commits.some((oid) => held.has(oid));
+  const pending = prs.filter((pr) => isOpen(pr) || below(pr)).map((pr) => pr.baseRef);
   const seen = new Set<string>();
   const missing = new Set<string>();
   for (let branch = pending.pop(); branch !== undefined; branch = pending.pop()) {
@@ -302,8 +306,8 @@ export interface Stacks {
 /** Something the reads stacks were found from left out. */
 export type Gap =
   /**
-   * The repository has more open pull requests than Lo reads, so the oldest were left out, and a
-   * layer above one of them sits on its branch as a root.
+   * There are more open pull requests around the ones Lo shows than it reads, so some were left out,
+   * and a layer above one of them sits on its branch as a root.
    */
   | { readonly kind: 'openPullRequests' }
   /**

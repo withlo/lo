@@ -50,18 +50,11 @@ export default {
   ],
   start() {
     const settings = client(contract);
-    // Subscribed first, so no change between the two is missed. Whatever main pushes is newer
-    // than its answer, which it gave from the file as it was when it was asked.
-    let pushed = false;
-    settings.subscribe('state', (state) => {
-      pushed = true;
-      showSettings(state);
-    });
+    // Subscribed first, so no change between the two is missed.
+    settings.subscribe('state', showSettings);
     settings
       .read()
-      .then((state) => {
-        if (!pushed) showSettings(state);
-      })
+      .then(showSettings)
       .catch((error: unknown) => console.error("Lo couldn't read the settings:", error));
     followMotion();
   },

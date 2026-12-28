@@ -354,6 +354,7 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
         head: HEAD,
         named: null,
         together: null,
+        commits: 'read',
       },
       title: 'Rate limits',
       message: '',
@@ -381,6 +382,19 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
   goes(heldJob({ kind: 'sending' }));
   await until(() => panel() === null);
   expect(header(page)).toContain('Merging…');
+});
+
+it('sends what the panel said as the press was made, though it said more by the time that’s heard', async () => {
+  await opened(stateOf({ place: null, commits: 'reading' }));
+  const press = new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
+  await later();
+  says(stateOf({ place: null, commits: 'unread' }));
+  act(() => {
+    // Another key, so it isn't one doubled.
+    panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F13', bubbles: true }));
+    panel()?.dispatchEvent(press);
+  });
+  expect(asked('merge.hold')).toMatchObject([{ shown: { commits: 'reading' } }]);
 });
 
 it('takes a held press back with `Esc` or Cancel, and says it isn’t merged', async () => {

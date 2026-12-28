@@ -6,7 +6,6 @@
 import {
   actor,
   layerThreads,
-  MAX_OPEN_PULL_REQUESTS,
   openPullRequest,
   viewedFiles,
   type OpenPullRequestList,
@@ -42,6 +41,8 @@ import {
 import { heldBy, heldFrom, startFrom, type Held } from './runs.ts';
 import { calloutKind, calloutText, CHECKING_MERGED, numbers, type CalloutKind } from './words.ts';
 
+/** What the tree says when Lo doesn't read every pull request around the one on screen. */
+const SOME_LEFT_OUT = 'Some pull requests in this stack may not be shown';
 /** What the tree says when merged pull requests couldn't be looked up. */
 const MERGED_FAILED = 'Couldn’t check merged pull requests';
 
@@ -136,11 +137,11 @@ const MAX_HELD = 100;
 
 /**
  * The stack the tab of pull request `input.number` shows. It's unknown until the forest is, and for
- * one that landed, or whose open layers alone are no stack, until what GitHub keeps of its stack is.
- * Where GitHub said it has more layers than are open, it holds their place while they're read. It
- * shows when it has two layers or more, when the pull request is in a GitHub stack, or when it needs
- * a rebase, alone or not, so its note says why its diff starts where it does. A layer that merges or
- * closes keeps its row.
+ * one that landed, or whose open layers alone are no stack, until what GitHub keeps of its stack is,
+ * and who else holds its commits. Where GitHub said it has more layers than are open, it holds their
+ * place while they're read. It shows when it has two layers or more, when the pull request is in a
+ * GitHub stack, or when it needs a rebase, alone or not, so its note says why its diff starts where it
+ * does. A layer that merges or closes keeps its row.
  */
 export function viewOf(input: ViewInput): ViewOutput {
   const { forest, list, number, shown, record } = input;
@@ -172,7 +173,9 @@ export function viewOf(input: ViewInput): ViewOutput {
   const alone = own
     ? own.nativeStack === undefined && own.needsRebase === undefined
     : !pull?.nativeStack;
-  if (whole.layers.length < 2 && alone) return unread ? unknown() : none(input, layers);
+  if (whole.layers.length < 2 && alone) {
+    return unread || list.commits.reading.includes(number) ? unknown() : none(input, layers);
+  }
   if (unread && record === 'reading' && whole.layers.length < (layers ?? 0)) return unknown();
   return drawn(input);
 }
@@ -184,14 +187,14 @@ function readFailed(record: ViewInput['record']): boolean {
 
 /**
  * No stack: what to show of it all the same where its overview names one, or GitHub did, with
- * `layers` layers.
+ * `layers` layers, or where one may be there that Lo couldn't read.
  */
 function none(input: ViewInput, layers: number | null): ViewOutput {
   const { number, record } = input;
   const out = { shown: undefined, ids: [], left: [], pushed: [] };
-  if (record === undefined || record === 'reading' || record === 'waiting') {
-    return { view: { kind: 'none', lone: null }, ...out };
-  }
+  const leftOut = input.list?.leftOut.includes(number) === true;
+  const waits = record === undefined || record === 'reading' || record === 'waiting';
+  if (waits && !leftOut) return { view: { kind: 'none', lone: null }, ...out };
   const failed = readFailed(record);
   const { rows, root, start } =
     input.list && (input.forest ? layerOf(input.forest, number) : undefined) !== undefined
@@ -201,7 +204,10 @@ function none(input: ViewInput, layers: number | null): ViewOutput {
         : { rows: [], root: null, start: null };
   const note: Note = failed
     ? { kind: 'mergedFailed', text: MERGED_FAILED }
-    : (limitOf(record) ?? { kind: 'lost', merged: leftAs(input) === 'merged' });
+    : (limitOf(record) ??
+      (leftOut
+        ? { kind: 'busy', text: SOME_LEFT_OUT }
+        : { kind: 'lost', merged: leftAs(input) === 'merged' }));
   const row = rows.find((each) => each.number === number) ?? null;
   return {
     view: {
@@ -552,11 +558,8 @@ function notesOf(input: ViewInput, stack: WholeStack): Note[] {
   const inStack = new Set(stack.layers.map(({ number }) => number));
   const anyOpen = forest !== undefined && [...inStack].some((each) => layerOf(forest, each));
   const gaps = new Set(anyOpen ? forest.gaps.map((gap) => gap.kind) : []);
-  if (list && gaps.has('openPullRequests')) {
-    notes.push({
-      kind: 'busy',
-      text: `Stacks are found among the ${counted(MAX_OPEN_PULL_REQUESTS)} newest of ${counted(list.totalCount)} open pull requests.`,
-    });
+  if (gaps.has('openPullRequests') || list?.leftOut.some((number) => inStack.has(number))) {
+    notes.push({ kind: 'busy', text: SOME_LEFT_OUT });
   }
   const limit = limitOf(record);
   if (limit) notes.push(limit);
@@ -578,9 +581,4 @@ function cycleText({ prs }: Cycle): string {
   return named.length === 2
     ? `${named.join(' and ')} are each based on the other.`
     : `${named.slice(0, -1).join(', ')} and ${named.at(-1) ?? ''} are based on each other in a loop.`;
-}
-
-/** A count as the interface writes it: "1,342". */
-function counted(value: number): string {
-  return value.toLocaleString('en-US');
 }
