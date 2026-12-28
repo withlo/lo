@@ -8,8 +8,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { ThreadRow } from '../contract.ts';
-import { takeActs } from './acts.ts';
-import { acting } from './asked.ts';
+import { leaveActs, takeActs } from './acts.ts';
 import { resolveThread, whyNotNow } from './shared.ts';
 import { takeThreads } from './threads.ts';
 
@@ -77,7 +76,7 @@ const THREAD: ThreadRow = {
 
 beforeEach(() => {
   bridge.calls.length = 0;
-  acting.set(TAB.id, new Map());
+  leaveActs(TAB.id);
   takeThreads({
     id: TAB.id,
     status: 'ready',
