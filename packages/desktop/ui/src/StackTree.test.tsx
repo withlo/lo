@@ -458,7 +458,7 @@ describe('StackTree', () => {
       expect(said(row(other, 'a'))).not.toContain('Needs a rebase');
     });
 
-    it('marks whether it has an overview: current, out of date, none or one that cannot be shown', () => {
+    it('marks whether it has an overview: current, out of date, none, one that cannot be shown, or that Lo couldn’t check', () => {
       const host = render(<StackTree {...props()} />);
       const marks = (key: string) => row(host, key).querySelector('[data-overview]');
       expect(marks('a')?.getAttribute('aria-label')).toBe('Overview');
@@ -475,6 +475,12 @@ describe('StackTree', () => {
         <StackTree {...props({ layers: [{ ...first, overview: undefined }] })} />,
       );
       expect(fork.querySelector('.lo-ovmark')).toBeNull();
+      const unread = render(
+        <StackTree {...props({ layers: [{ ...first, overview: 'unread' }] })} />,
+      );
+      expect(unread.querySelector('.lo-ovmark--unread')?.getAttribute('aria-label')).toBe(
+        'Couldn’t check for an overview',
+      );
     });
 
     it('counts the files viewed, with a plus when only some were counted', () => {

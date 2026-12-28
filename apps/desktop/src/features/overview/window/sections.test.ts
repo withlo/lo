@@ -1,13 +1,31 @@
 // Which of an overview's sections are collapsed: those the reader folded by hand in the tab, by
 // heading, and the rest as `overview.collapsed` says for the repo. The tl;dr never is.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 import { sectionsOf } from '@lo/ui/overview';
 
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { Saved } from '../../tab/window/shared.ts';
 import { readScoped, type ScopedValue } from '../settings.ts';
-import { collapsedIn } from './sections.ts';
+import { collapsedIn, folds } from './sections.ts';
+
+// A tab's state starts as main kept it.
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  const main: Record<string, unknown> = { sections: { testing: true, 'how it works': false } };
+  return {
+    ...shared,
+    tabState: <T, K>(initial: () => T, saved?: Saved<T, K>) => ({
+      ...shared.tabState(initial, saved),
+      get: () => {
+        const kept = saved?.schema.safeParse(main[saved.part]);
+        return (kept?.success ? saved?.read(kept.data, 't1') : undefined) ?? initial();
+      },
+    }),
+  };
+});
 
 /** An overview with `headings`, each over a paragraph. */
 function overview(...headings: string[]): OverviewTree {
@@ -30,6 +48,13 @@ function shut(
     .filter((section) => collapsed.has(section.heading))
     .map((section) => section.name);
 }
+
+describe('the sections folded by hand', () => {
+  it('are kept across restarts, over what the setting says', () => {
+    const tree = overview('tl;dr', 'How it works', 'Testing');
+    expect(shut(tree, { '*': ['How it works'] }, folds.get('t1'))).toEqual(['Testing']);
+  });
+});
 
 describe('the sections collapsed', () => {
   it('start as the repo’s list says, matched as plain text', () => {

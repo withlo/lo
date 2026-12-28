@@ -1,6 +1,7 @@
 // What the merge feature's window offers the others: the merge panel, open on auto-merge, for a pull
 // request asked about elsewhere, as the merge queue's `a` does for one that left the queue; and the
-// account's own verdict on a pull request, as its merge status has it.
+// account's own verdict on a pull request, as its merge status has it, and whether how an approval
+// went is the merge status's to say.
 
 import { useStore } from 'zustand';
 
@@ -8,7 +9,7 @@ import { refuse } from '../../../window/commands/notices.tsx';
 import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
 import { openPanel, panelTrouble } from './actions.ts';
-import { shipping, statuses } from './store.ts';
+import { merging, pullKey, statuses } from './store.ts';
 import { cantAutoMerge, failedWhy } from './words.ts';
 
 /** How long Lo waits for a view to say whether it can merge before giving up: 30 s. */
@@ -117,13 +118,16 @@ function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
 }
 
 /**
- * Whether approve and ship's dialog shows view `id`'s pull request now: what it does there, an
- * approval among it, is said in the dialog, and nothing else says it again.
+ * Whether the merge status says how your approval of `head` on pull request `number` of `repo`,
+ * owner/repo, goes: one a merge follows, until it's known to have gone, or not, and unless the reader
+ * dismissed that it isn't. It says it with what comes of the merge, so nothing else says it again. Any
+ * approval of the last merge write, without a `head`.
  */
-export function shipShowing(id: string): boolean {
-  const { dialog } = shipping.getState();
-  if (!dialog) return false;
-  return (
-    (dialog.kind === 'planning' || dialog.kind === 'refused' ? dialog.id : dialog.plan.id) === id
-  );
+export function saysApproval(repo: string, number: number, head: string | undefined): boolean {
+  const [owner = '', name = ''] = repo.split('/');
+  const { jobs, seen } = merging.getState();
+  const job = jobs.get(pullKey(owner, name, number));
+  if (!job || seen.has(job.key)) return false;
+  if (job.approval !== 'now' && job.approval !== 'unknown') return false;
+  return head === undefined || job.head === head;
 }

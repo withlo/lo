@@ -56,6 +56,8 @@ export interface MergeReadsOptions<P extends MergePoller> {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
+  /** Whether GitHub took an approval of the head by `login` that this read may be from before of. */
+  readonly given: (login: string, pull: PullRef, read: Cached<MergeFacts>) => boolean;
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
   readonly placing: Pick<Placing, 'known'>;
   /**
@@ -469,6 +471,7 @@ export class MergeReads<P extends MergePoller> {
       headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
+      approved: this.#options.given(poller.login, followed.pull, cached),
     };
     const state = stateOf({
       facts: rules,

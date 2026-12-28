@@ -30,12 +30,19 @@ export interface Person {
 export type Part =
   /** Lo's own words. */
   | { readonly kind: 'text'; readonly text: string }
-  /** Someone's login, or a team's slug. */
-  | { readonly kind: 'name'; readonly name: string }
+  /** Someone's login, or a team's slug, and whether it's a bot's. */
+  | { readonly kind: 'name'; readonly name: string; readonly bot: boolean }
   /** A label, in its color when GitHub gave one Lo takes. */
   | { readonly kind: 'label'; readonly name: string; readonly color: string | undefined }
-  /** A branch, a commit or an environment, as code. */
+  /** A branch or an environment, as code. */
   | { readonly kind: 'code'; readonly text: string }
+  /** A commit, or an issue or pull request with its title, by the page it links to. */
+  | {
+      readonly kind: 'link';
+      readonly url: string;
+      readonly code: string;
+      readonly title: string | undefined;
+    }
   /** Text from someone, such as a title or a reason, set apart from Lo's words. */
   | { readonly kind: 'quote'; readonly text: string };
 
@@ -56,6 +63,12 @@ export interface ForcePush {
   readonly compare: { readonly from: RevisionMark; readonly to: RevisionMark } | undefined;
 }
 
+/** Someone's post: when it was written, and when it was last edited, if it was, as ISO times. */
+interface Written {
+  readonly at: string;
+  readonly edited: string | undefined;
+}
+
 /** A row that stands for several items: the key of the first is its own. */
 interface Gathered {
   /** The keys of the others, which each would have alone: none, for a row of one. */
@@ -68,11 +81,10 @@ interface Gathered {
  * GitHub's yet.
  */
 export type Row =
-  | {
+  | ({
       readonly kind: 'description';
       readonly key: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly draft: boolean;
       readonly labels: readonly { readonly name: string; readonly color: string | undefined }[];
@@ -80,7 +92,7 @@ export type Row =
         readonly person: Person;
         readonly state: TimelineReviewerState;
       }[];
-    }
+    } & Written)
   /**
    * The older items: left out, past the pages Lo reads, or still being read (`reading`), while the
    * newest page is drawn.
@@ -91,12 +103,11 @@ export type Row =
       readonly count: number;
       readonly reading: boolean;
     }
-  | {
+  | ({
       readonly kind: 'comment';
       readonly key: string;
       readonly id: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly url: string;
       readonly byAuthor: boolean;
@@ -109,14 +120,13 @@ export type Row =
       readonly going?: CommentGoing | undefined;
       /** Its text is the reader's own edit, which the timeline doesn't show yet. */
       readonly ahead?: boolean | undefined;
-    }
-  | {
+    } & Written)
+  | ({
       readonly kind: 'review';
       readonly key: string;
       /** Its ID, which each comment it left names as its review. */
       readonly id: string;
       readonly author: Person | undefined;
-      readonly at: string;
       readonly body: string;
       readonly url: string;
       readonly verdict: TimelineVerdict;
@@ -125,11 +135,11 @@ export type Row =
       readonly hidden: boolean;
       /** How many comments it left in threads. */
       readonly comments: number;
-    }
+    } & Written)
   | ({
       readonly kind: 'push';
       readonly key: string;
-      readonly actor: string;
+      readonly actor: Person;
       readonly at: string;
       readonly commits: readonly { readonly oid: string; readonly headline: string }[];
       readonly revision: number | undefined;
@@ -145,7 +155,7 @@ export type Row =
   | ({
       readonly kind: 'forcePush';
       readonly key: string;
-      readonly actor: string;
+      readonly actor: Person;
       readonly branch: 'head' | 'base';
       /** Each of them, oldest first. */
       readonly pushes: readonly ForcePush[];
@@ -195,12 +205,27 @@ export interface RowsContext {
   readonly reading?: boolean | undefined;
 }
 
-/** What GitHub calls an account it deleted. */
-const GHOST = 'ghost';
+/** An account GitHub deleted, as it calls one. */
+export const GHOST: Person = { login: 'ghost', type: '' };
 
 /** `actor` as a row names them. */
 export function personOf(actor: Actor | undefined): Person | undefined {
   return actor && { login: actor.login, type: actor.type };
+}
+
+/** What Git and REST write after a bot's login, which GraphQL leaves out. */
+const BOT = '[bot]';
+
+/** Who `login` is, where that's all that's known: what pushed a revision, or a commit's author. */
+function accountOf(login: string): Person {
+  return login.endsWith(BOT)
+    ? { login: login.slice(0, -BOT.length), type: 'Bot' }
+    : { login, type: 'User' };
+}
+
+/** Whether `person` is a bot, which rows say beside its name. */
+export function isBot(person: Person | undefined): boolean {
+  return person?.type === 'Bot';
 }
 
 /** Who someone a reviewer asked is, as a row names them. */
@@ -329,7 +354,11 @@ export function deploymentOf(state: string | undefined): {
 }
 
 const text = (said: string): Part => ({ kind: 'text', text: said });
-const name = (actor: Actor | undefined): Part => ({ kind: 'name', name: actor?.login ?? GHOST });
+const name = (person: Person = GHOST): Part => ({
+  kind: 'name',
+  name: person.login,
+  bot: isBot(person),
+});
 const code = (said: string): Part => ({ kind: 'code', text: said });
 
 /** `each`, as a list in a sentence: "a, b and c". */
@@ -338,6 +367,11 @@ function inList(each: readonly (readonly Part[])[]): Part[] {
     if (at === 0) return parts;
     return [text(at === each.length - 1 ? ' and ' : ', '), ...parts];
   });
+}
+
+/** The page of commit `oid` of `repository`, `owner/name`, on GitHub. */
+export function commitPage(repository: string, oid: string): string {
+  return `https://github.com/${repository}/commit/${oid}`;
 }
 
 /** A commit's ID as rows show it. */
@@ -404,8 +438,7 @@ function actOf(item: Gatherable): Act {
       return { does: item.added ? 'assigned ' : 'unassigned ', what: name(item.assignee) };
     case 'reviewRequest': {
       const { reviewer } = item;
-      const what: Part =
-        reviewer === undefined ? A_TEAM : { kind: 'name', name: reviewerOf(reviewer).login };
+      const what = reviewer === undefined ? A_TEAM : name(reviewerOf(reviewer));
       return item.added
         ? { does: 'asked ', what, ends: ' for a review' }
         : { does: 'removed the review request for ', what };
@@ -479,9 +512,7 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
         [
           name(item.event.actor),
           text(' mentioned this in '),
-          code(`${where}#${source.number}`),
-          text(' '),
-          { kind: 'quote', text: source.title },
+          { kind: 'link', url: source.url, code: `${where}#${source.number}`, title: source.title },
         ],
         { url: source.url },
       );
@@ -496,7 +527,12 @@ function eventOf(key: string, item: Item, repository: string): Row | undefined {
           : [
               name(item.event.actor),
               text(' merged '),
-              code(shortOid(item.commit)),
+              {
+                kind: 'link',
+                url: commitPage(repository, item.commit),
+                code: shortOid(item.commit),
+                title: undefined,
+              },
               text(' into '),
               code(item.into),
             ],
@@ -754,7 +790,7 @@ function takeEarlier(rows: Row[], { branch, event }: ForcePushed) {
   const last = rows.at(-1);
   if (last?.kind !== 'forcePush' || last.branch !== branch || last.commits.length > 0)
     return undefined;
-  if (!sameLogin(last.actor, event.actor?.login)) return undefined;
+  if (!sameLogin(last.actor.login, event.actor?.login)) return undefined;
   rows.pop();
   return last;
 }
@@ -782,6 +818,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
       key: 'description',
       author: personOf(description.author),
       at: description.createdAt,
+      edited: description.lastEditedAt,
       body: description.body,
       draft: context.sidebar?.isDraft ?? false,
       labels: (context.sidebar?.labels ?? []).map((label) => ({
@@ -806,11 +843,12 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
     const [key, ...also] = gathered?.cursors ?? [];
     if (!gathered || !last || key === undefined) return;
     const revision = byHead.get(last.oid);
+    const author = pushers.get(last.oid) ?? last.authorLogin ?? last.authorName;
     rows.push({
       kind: 'push',
       key,
       also,
-      actor: pushers.get(last.oid) ?? last.authorLogin ?? last.authorName ?? GHOST,
+      actor: author === undefined ? GHOST : accountOf(author),
       at: last.committedAt,
       commits: gathered.commits.map(({ oid, headline }) => ({ oid, headline })),
       revision: revision?.number,
@@ -895,6 +933,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
         id: comment.id,
         author: personOf(comment.author),
         at: comment.createdAt,
+        edited: comment.lastEditedAt,
         body: comment.body,
         url: comment.url,
         byAuthor: sameLogin(comment.author?.login, context.author ?? description.author?.login),
@@ -912,6 +951,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
         id: review.id,
         author: personOf(review.author),
         at: review.submittedAt,
+        edited: review.lastEditedAt,
         body: review.body,
         url: review.url,
         verdict: verdictOf(dismissed.get(review.id) ?? review.state),
@@ -940,7 +980,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
             ...(earlier ? [...earlier.also, cursor] : []),
             ...(brought ? [brought.key, ...brought.also] : []),
           ],
-          actor: event.actor?.login ?? GHOST,
+          actor: personOf(event.actor) ?? GHOST,
           branch,
           ...from(earlier ? earlier.before : item.before),
           pushes: [...(earlier?.pushes ?? []), from(item.before)],
@@ -982,5 +1022,22 @@ export function rowNamed(rows: readonly Row[], key: string | undefined): Row | u
 
 /** The words of a one-line event, as plain text. */
 export function sentence(parts: readonly Part[]): string {
-  return parts.map((part) => ('text' in part ? part.text : part.name)).join('');
+  return parts
+    .map((part) => {
+      switch (part.kind) {
+        case 'name':
+        case 'label':
+          return part.name;
+        case 'link':
+          return [part.code, part.title].filter((each) => each !== undefined).join(' ');
+        case 'text':
+        case 'code':
+        case 'quote':
+          return part.text;
+        default:
+          part satisfies never;
+          return '';
+      }
+    })
+    .join('');
 }

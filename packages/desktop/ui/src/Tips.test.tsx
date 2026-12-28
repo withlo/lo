@@ -5,11 +5,11 @@ import type { Inline, Tree } from '@lo/markdown';
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { cleanUp, render, rerender, tipOf } from '../../test/dom.ts';
-import { catchFocus } from '../commands/focus.ts';
-import { COPIED_MS, type CopySaid } from '../CopyButton.tsx';
-import { TOOLTIP_DELAY } from '../Tooltip.tsx';
-import { Markdown, type Followed } from './index.ts';
+import { cleanUp, render, rerender, tipOf } from '../test/dom.ts';
+import { catchFocus } from './commands/focus.ts';
+import { COPIED_MS, type CopySaid } from './CopyButton.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
+import { Markdown, type Followed } from './markdown/index.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);

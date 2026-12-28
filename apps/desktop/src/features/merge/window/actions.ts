@@ -2,6 +2,7 @@
 // open a reason's page, step through the methods, go to the squash commit's text, and close it,
 // going on to the next unresolved thread when asked. And what stands over from its commit's fields,
 // or from the one a merge past the rules has its number typed in: `Esc` leaves them for the panel.
+// `⌘⇧⏎` opens it on approving first, or turns the open one to that.
 
 import { runControl, type Target } from '@lo/ui/commands';
 
@@ -10,8 +11,8 @@ import { focusMiddle, registry } from '../../../window/commands/registry.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
-import { panelRows } from './places.ts';
 import { listOf } from './bypass.ts';
+import { panelRows, shownRows } from './places.ts';
 import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
@@ -93,9 +94,9 @@ function onScreen(): { id: string; state: MergeState | undefined } | string {
   return statusOf(tab.id, tab.number);
 }
 
-/** The merge panel's reasons for view `id`'s status `state`, its merge queue's first. */
+/** The merge panel's reasons for view `id`'s status `state`, as the panel shows them. */
 function reasonsOf(id: string, state: MergeState): Row[] {
-  return panelRows(state, queueOf(id));
+  return shownRows(panelRows(state, queueOf(id)), state, askedOf(state, panels.get(id)));
 }
 
 /** The view whose panel is open, with its status, once Lo has read one. */
@@ -123,8 +124,18 @@ export function isOpen(): true | string {
 export function openPanel(id?: string, number = 0, at?: number): void {
   const found = id === undefined ? onScreen() : statusOf(id, number);
   if (typeof found === 'string') return;
+  const ship = approvesFirst(found.id);
+  panels.update(found.id, (panel) => ({ ...panel, open: true, at, ship }));
   const [first] = found.state ? reasonsOf(found.id, found.state) : [];
-  panels.update(found.id, (panel) => ({ ...panel, open: true, at, focused: first?.key }));
+  panels.update(found.id, (panel) => ({ ...panel, focused: first?.key }));
+}
+
+/** Whether what was pressed for view `id` approves first, and is held, or never went: its panel opens on that. */
+function approvesFirst(id: string): boolean {
+  const pull = namedIn(id);
+  const sent = pull && sentOf({ ...pull, id });
+  if (!sent || !(sent.held || sent.needs)) return false;
+  return sent.job.approval === 'waits' || sent.job.approval === 'failed';
 }
 
 /**
@@ -148,6 +159,7 @@ export function closePanel(id: string): void {
     open: false,
     held: undefined,
     bypass: undefined,
+    ship: false,
     note: undefined,
     trouble: undefined,
   }));
@@ -162,6 +174,24 @@ export function startBypass(id: string): void {
   panels.update(id, (panel) => ({
     ...panel,
     bypass: { typed: '', list, before: undefined },
+    ship: false,
+    note: undefined,
+    trouble: undefined,
+  }));
+}
+
+/**
+ * View `id`'s merge panel approves the revision on screen first, and then merges: opened on it for pull
+ * request `number`, or turned to it where it's open.
+ */
+export function startShip(id: string, number: number): void {
+  if (!panels.get(id).open) openPanel(id, number);
+  if (!panels.get(id).open) return;
+  panels.update(id, (panel) => ({
+    ...panel,
+    focused: undefined,
+    bypass: undefined,
+    ship: true,
     note: undefined,
     trouble: undefined,
   }));
@@ -244,11 +274,11 @@ function heldIn(id: string): boolean {
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
-  const { method: chosen, bypass, sending } = panels.get(open.id);
+  const panel = panels.get(open.id);
   // It was pressed with the one shown.
-  if (sending !== undefined || heldIn(open.id)) return;
-  const method = steppedMethod(open.state, chosen, askedOf(open.state, bypass), step);
-  if (method !== undefined) panels.update(open.id, (panel) => ({ ...panel, method }));
+  if (panel.sending !== undefined || heldIn(open.id)) return;
+  const method = steppedMethod(open.state, panel.method, askedOf(open.state, panel), step);
+  if (method !== undefined) panels.update(open.id, (now) => ({ ...now, method }));
 }
 
 /** The squash commit's fields, while the panel shows them. */

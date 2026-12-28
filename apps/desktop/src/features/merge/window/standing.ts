@@ -1,11 +1,14 @@
 // How a merge write Lo sent changes what the header and the merge panel say, from the press: a merge
 // is "Merging…" until GitHub has answered, and a queue entry, and auto-merge on or off, are already
-// what was asked for, with a ring while GitHub takes a while. One that's held until Lo has read what it
-// takes is "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has
-// seen why. Nothing here draws or reads a store.
+// what was asked for, with a ring while GitHub takes a while. With your approval first, all of them
+// are "Approving…" until GitHub has taken it. One that's held until Lo has read what it takes is
+// "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has seen why.
+// Nothing here draws or reads a store.
 
 import type { InQueue, JobView, MergeState, MergeView, Offers } from '../contract.ts';
 import {
+  APPROVING,
+  approvalFailed,
   headerLine,
   leftLayers,
   notSentTitle,
@@ -33,6 +36,7 @@ const LATER: Offers = {
   merge: { kind: 'reading', what: null },
   autoMerge: { kind: 'reading', what: null },
   override: { kind: 'reading', what: null },
+  ship: { kind: 'reading', what: null },
 };
 
 /** Whether `job` merges by itself, rather than changing how its pull request stands. */
@@ -40,8 +44,15 @@ export function merges(job: Pick<JobView, 'kind'>): boolean {
   return job.kind === 'merge' || job.kind === 'override';
 }
 
+/** Whether `job` still waits for GitHub to take your approval, before anything else of it goes. */
+export function approving(job: Pick<JobView, 'approval'>): boolean {
+  return job.approval === 'now';
+}
+
 /** `state` once GitHub has done what `job`, on its way, asks: in the queue, or auto-merge on or off. */
 export function asAsked(state: MergeState, job: JobView): MergeState {
+  // Nothing but the approval has gone.
+  if (approving(job)) return { ...state, offers: LATER };
   switch (job.kind) {
     case 'merge':
     case 'override':
@@ -81,32 +92,50 @@ export function shownState(state: MergeState, sent: Sent | undefined): MergeStat
 /** The verdict of a merge write that needs the reader, which the header has room for. */
 function needsVerdict(job: JobView): string {
   if (job.state.kind === 'notSent') {
+    if (job.approval === 'waits') return 'Not approved';
     if (merges(job)) return 'Not merged';
     return job.kind === 'enqueue' ? 'Not added to merge queue' : notSentTitle(job);
   }
   if (job.state.kind === 'refused' && job.together?.kind !== 'stack') {
-    if (merges(job)) return 'Couldn’t merge';
-    if (job.kind === 'enqueue') return 'Couldn’t add to merge queue';
+    if (approvalFailed(job)) return 'Couldn’t approve';
+    switch (job.kind) {
+      case 'merge':
+      case 'override':
+        return 'Couldn’t merge';
+      case 'enqueue':
+        return 'Couldn’t add to merge queue';
+      case 'autoMerge':
+      case 'whenReady':
+        return 'Couldn’t turn on auto-merge';
+      case 'autoMergeOff':
+        return 'Couldn’t turn off auto-merge';
+      default:
+        job.kind satisfies never;
+        return 'Couldn’t merge';
+    }
   }
   return outcomeTitle(job) ?? 'Merge not confirmed';
 }
 
 /** What the header says after "Checking…" for the press `job`, held: what it does next. */
-function heldDetail({ kind, base }: JobView): string {
+function heldDetail({ kind, base, approval, already }: JobView): string {
+  // The merge queue or auto-merge has it already.
+  if (approval && already) return 'then approves';
+  const then = approval ? 'then approves and' : 'then';
   switch (kind) {
     case 'merge':
     case 'override':
-      return `then merges into ${base}`;
+      return `${then} merges into ${base}`;
     case 'enqueue':
-      return `then joins the merge queue for ${base}`;
+      return `${then} joins the merge queue for ${base}`;
     case 'autoMerge':
     case 'whenReady':
-      return 'then turns on auto-merge';
+      return `${then} turns on auto-merge`;
     case 'autoMergeOff':
-      return 'then turns off auto-merge';
+      return `${then} turns off auto-merge`;
     default:
       kind satisfies never;
-      return `then merges into ${base}`;
+      return `${then} merges into ${base}`;
   }
 }
 
@@ -163,6 +192,9 @@ export function standingLine(
     const { job } = sent;
     const { state: at } = job;
     const busy = at.kind === 'sending' || at.kind === 'pending';
+    if (approving(job)) {
+      return { kind: 'ready', verdict: APPROVING, detail: undefined, opens: true, busy };
+    }
     if (merges(job)) {
       const detail =
         at.kind === 'pending' && at.trouble !== null ? troubleLine() : `into ${job.base}`;
@@ -174,10 +206,14 @@ export function standingLine(
   }
   if (sent?.needs) {
     const { job } = sent;
+    // What did go is said before why the rest didn't.
+    const short = job.state.kind === 'refused' || job.state.kind === 'notSent';
+    const approved = short && job.approval === 'done' ? 'Approved. ' : '';
+    const detail = `${approved}${why}`.trimEnd();
     return {
       kind: job.state.kind === 'refused' ? 'blocked' : 'waiting',
       verdict: needsVerdict(job),
-      detail: why === '' ? undefined : why,
+      detail: detail === '' ? undefined : detail,
       opens: true,
     };
   }

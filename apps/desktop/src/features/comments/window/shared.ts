@@ -64,7 +64,7 @@ import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } fr
 import type { ReviewView, ThreadRow } from '../contract.ts';
 import { isReviewNamed } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, onReview, threadOfReview } from './threads.ts';
+import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -101,6 +101,14 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * The node IDs of `login`'s pending comments in view `view`'s threads, as {@link useThreads} has
+ * them: what goes with a review submitted from what's on screen.
+ */
+export function pendingIn(view: string, login: string): string[] {
+  return pendingOf(threadsOf(view), login);
+}
 
 /**
  * Tells `listener` of your pending review on each view as it changes, until the returned function:
