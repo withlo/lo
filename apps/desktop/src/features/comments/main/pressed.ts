@@ -1,4 +1,4 @@
-// `comments_pressed`: each resolve, unresolve or delete pressed whose end no window has heard, for a
+// `comments_pressed`: each resolve, unresolve or delete pressed whose end no window has said, for a
 // Lo started again.
 
 import { PullRef } from '@lo/github';

@@ -39,7 +39,8 @@ const said = vi.hoisted(() => ({
   toasts: [] as { title: string; body: string; more: Parameters<typeof Notices.notify>[2] }[],
   told: [] as string[],
   shown: [] as string[],
-  inPanel: [] as string[],
+  /** Whether what says where a thread is has come. */
+  placeable: true,
   resolves: 0,
   screen: 'v0' as string | undefined,
   resolve: (() => Promise.resolve({ kind: 'done' })) as () => Promise<unknown>,
@@ -74,11 +75,11 @@ const said = vi.hoisted(() => ({
   login: 'rozed-bot',
   /** What's on screen's repo. */
   repo: 'e2e',
-  /** The changes no window heard the end of, as main gives them, once. */
+  /** The changes no window has said the end of, as main gives them until one says it has. */
   unsaid: [] as UnsaidAct[],
   /** What was asked to open again, which opens as view `v9`. */
   again: [] as unknown[],
-  /** Who hears that another tab comes on screen. */
+  /** Who hears that another tab comes on screen, or what its diff is. */
   fronts: new Set<() => void>(),
 }));
 
@@ -97,7 +98,10 @@ vi.mock('./threads.ts', async (original) => ({
   shownAt: () => (said.placed ? { file: 'a', side: 'new', line: 2 } : undefined),
 }));
 vi.mock('./Said.tsx', () => ({ tell: (text: string) => said.told.push(text) }));
-vi.mock('./panel.ts', () => ({ showThread: (_tab: unknown, id: string) => said.inPanel.push(id) }));
+vi.mock('./panel.ts', () => ({
+  canEnter: () => said.placeable,
+  enterThread: (tab: { id: string }, id: string) => said.shown.push(`${tab.id} ${id}`),
+}));
 vi.mock('./main.ts', () => ({
   main: () => ({
     resolve: () => {
@@ -106,7 +110,14 @@ vi.mock('./main.ts', () => ({
     },
     remove: () => said.remove(),
     editing: () => Promise.resolve({ kind: 'editing' }),
-    unsaidActs: () => Promise.resolve(said.unsaid.splice(0)),
+    unsaidActs: () => Promise.resolve([...said.unsaid]),
+    saidActs({ acts }: { acts: { pull: unknown; node: string }[] }) {
+      const isSaid = ({ pull, act }: UnsaidAct) =>
+        acts.some((each) => each.pull === pull && each.node === act.thread) ||
+        acts.some((each) => each.pull === pull && each.node === act.comment);
+      said.unsaid = said.unsaid.filter((each) => !isSaid(each));
+      return Promise.resolve();
+    },
     openAgain(asked: unknown) {
       said.again.push(asked);
       return Promise.resolve('v9');
@@ -150,9 +161,10 @@ vi.mock('../../diff/window/shared.ts', () => ({
       ? { claimThread: () => () => {}, openThread: () => true, hasFocus: () => said.diffFocused }
       : undefined,
   diffOnScreen: () => said.diffShown,
-  goToThread: (view: string, thread: string, how = 'go') => {
-    said.shown.push(`${view} ${thread}${how === 'go' ? '' : ` ${how}`}`);
-    return true;
+  showDiff: () => true,
+  onDiffState(_view: string, listener: () => void) {
+    said.fronts.add(listener);
+    return () => said.fronts.delete(listener);
   },
 }));
 vi.mock('../../overview/window/shared.ts', () => ({
@@ -257,7 +269,7 @@ beforeEach(() => {
     toasts: [],
     told: [],
     shown: [],
-    inPanel: [],
+    placeable: true,
     resolves: 0,
     screen: VIEW,
     resolve: () => Promise.resolve({ kind: 'done' }),
@@ -1086,7 +1098,7 @@ describe('changes that ended with no window to hear them', () => {
       left({ thread: null, comment: 'IC_1', change: 'delete', stands: 'unknown' }),
     );
     expect(toasts()).toEqual([
-      'Couldn’t resolve 2 threads on rozed-dev/playground#7: It wasn’t sent before Lo quit.',
+      'Couldn’t resolve 2 threads on rozed-dev/playground#7: They weren’t sent before Lo quit.',
       'Couldn’t resolve the thread on rozed-dev/playground#8: It wasn’t sent before Lo quit.',
       'Delete not confirmed on rozed-dev/playground#7: GitHub didn’t respond.',
     ]);
@@ -1100,7 +1112,39 @@ describe('changes that ended with no window to hear them', () => {
     expect(toasts()).toEqual([]);
   });
 
-  test('show their thread once its pull request is open again, unless the reader has moved on', async () => {
+  test('Lo looked for say how the thread is now, with a way to ask again; those it couldn’t, to look again', async () => {
+    const earlier = { earlier: true } as const;
+    const taken = { ...earlier, stands: 'notShown' } as const;
+    await saysLeft(
+      left(taken),
+      left({ ...taken, thread: 'T2' }),
+      left({ ...taken, thread: 'T3', change: 'unresolve' }),
+      left({ ...earlier, comment: 'C1', change: 'delete' }, { number: 8 }),
+      left({ ...earlier, stands: 'unknown' }, { number: 9 }),
+    );
+    expect(toasts()).toEqual([
+      '2 resolves not confirmed on rozed-dev/playground#7: The threads aren’t resolved now.',
+      'Unresolve not confirmed on rozed-dev/playground#7: The thread is resolved now.',
+      'Couldn’t delete the comment on rozed-dev/playground#8: Lo quit before GitHub answered.',
+      'Resolve not confirmed on rozed-dev/playground#9: Lo quit before GitHub answered.',
+    ]);
+    const note = (act: Partial<ActRow>) => actNote(left(act).act, row(), false);
+    expect(note(taken)).toEqual({
+      title: 'Resolve not confirmed',
+      text: 'The thread isn’t resolved now.',
+      again: 'try',
+    });
+    expect(note({ ...earlier, stands: 'unknown' })?.again).toBe('check');
+  });
+
+  test('refused until a time that’s past say the limit was reached, and name no time', async () => {
+    const paused = (until: number) => ({ refusal: { kind: 'paused', until } }) as const;
+    await saysLeft(left(paused(Date.now() - 1)), left(paused(Date.now() + 60_000), { number: 8 }));
+    expect(said.toasts[0]?.body).toBe('GitHub’s rate limit was reached.');
+    expect(said.toasts[1]?.body).toMatch(/^GitHub’s rate limit resets at /);
+  });
+
+  test('show their thread once what says where it is has come, unless the reader has moved on', async () => {
     for (const moves of [false, true]) {
       await saysLeft(left(quit));
       said.toasts[0]!.more?.action?.onClick();
@@ -1112,10 +1156,14 @@ describe('changes that ended with no window to hear them', () => {
         },
       ]);
       expect(said.shown).toEqual([]);
-      if (moves) said.inputs += 1;
+      said.placeable = false;
       said.screen = 'v9';
       for (const front of said.fronts) front();
       await Promise.resolve();
+      expect(said.shown).toEqual([]);
+      if (moves) said.inputs += 1;
+      said.placeable = true;
+      for (const front of said.fronts) front();
       await Promise.resolve();
       expect(said.shown).toEqual(moves ? [] : ['v9 T1']);
       expect(said.fronts.size).toBe(0);

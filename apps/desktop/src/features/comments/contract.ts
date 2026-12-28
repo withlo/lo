@@ -666,15 +666,18 @@ export type Change = z.output<typeof change>;
  * request itself when there's no `thread`, stands, from when it's asked until Lo knows it's done:
  * `waiting` for the answer to the last write to its pull request; `sending`; `checking`, after
  * GitHub's answer was lost, whether it went; `notDone`, when Lo found it didn't; `unknown`, when Lo
- * couldn't tell. One refused, whoever asked hears of from the answer, and it goes; where they had
- * gone by then, as Lo quit or its window closed, it's `notDone` too, with why (`refusal`).
+ * couldn't read whether it did. One refused, whoever asked hears of from the answer, and it goes;
+ * where they had gone by then, as Lo quit or its window closed, it's `notDone` too, with why
+ * (`refusal`). One sent before Lo last quit, which ended the wait for its answer (`earlier`), may
+ * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`.
  */
 export const actRow = z.strictObject({
   thread: nodeId.nullable(),
   comment: nodeId.nullable(),
   change,
-  stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'unknown']),
+  stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'notShown', 'unknown']),
   refusal: actRefusal.optional(),
+  earlier: z.boolean().optional(),
 });
 export type ActRow = z.output<typeof actRow>;
 
@@ -841,11 +844,21 @@ export const contract = defineContract('comments', {
     unsaid: { input: z.undefined(), reply: reply<UnsaidComment[]>() },
     /**
      * The changes to threads and comments that didn't go, or that Lo can't tell of, and that no
-     * window has heard the end of: a window asks as it opens, and as `undone` says there's one, and
-     * says each in a toast. Each is said once. `acts` says first how each view's changes stand, for
-     * a window that has just opened.
+     * window has said: a window asks as it opens, as `undone` says there's one, and after each toast,
+     * which says those alike. `acts` says first how each view's changes stand, for a window that has
+     * just opened.
      */
     unsaidActs: { input: z.undefined(), reply: reply<UnsaidAct[]>() },
+    /**
+     * A toast, or its card, says each of `acts` now, `node` being its thread, or the comment on the
+     * pull request itself: `unsaidActs` has it no more.
+     */
+    saidActs: {
+      input: z.strictObject({
+        acts: z.array(z.strictObject({ pull: pullOpening, as: account, node: nodeId })),
+      }),
+      reply: reply<void>(),
+    },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it), as view `id` shows it, its lines numbered as `on` says, from the local

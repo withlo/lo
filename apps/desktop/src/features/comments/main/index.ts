@@ -152,6 +152,12 @@ export default defineFeature(contract, {
           return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
         }),
     unsaidActs: () => started(writer).unsaidActs(),
+    saidActs({ acts }) {
+      for (const { pull, as, node } of acts) {
+        const { owner, repo, number } = pull;
+        started(writer).saidAct({ login: as, pull: new PullRef(owner, repo, number) }, node);
+      }
+    },
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
     send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>

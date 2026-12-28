@@ -386,7 +386,10 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
     case 'quit':
       return QUIT;
     case 'paused':
-      return `GitHub’s rate limit resets at ${clock(refusal.until)}`;
+      // Said later than it was refused, as after a restart, it may have been reset since.
+      return refusal.until > Date.now()
+        ? `GitHub’s rate limit resets at ${clock(refusal.until)}`
+        : 'GitHub’s rate limit was reached';
     case 'signIn':
       return SIGN_IN;
     case 'run':
@@ -400,11 +403,12 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
 }
 
 /**
- * The same, as the line under what wasn't done, on a card or in a toast: a sentence, with its full
- * stop.
+ * The same, as the line under what wasn't done, on a card or in a toast that says it of `count`: a
+ * sentence, with its full stop.
  */
-export function actReason(refusal: ActRefusal, doing: Doing, login?: string): string {
+export function actReason(refusal: ActRefusal, doing: Doing, login?: string, count = 1): string {
   if (refusal.kind === 'busy') return 'Another change to it is on its way.';
+  if (refusal.kind === 'quit' && count > 1) return 'They weren’t sent before Lo quit.';
   const why = actText(refusal, doing, login);
   return /[.…!?]$/u.test(why) ? why : `${why}.`;
 }

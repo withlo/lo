@@ -70,7 +70,7 @@ import {
   notify,
   refuse,
   remark,
-  roomForNote,
+  onceRoom,
   saidBy,
   withdraw,
 } from '../../../window/commands/notices.tsx';
@@ -3976,7 +3976,6 @@ export async function sayUnsaid(): Promise<void> {
   const waited = Map.groupBy(await main().unsaid(), ({ pull }) => pullKey(pull));
   for (const [first, ...others] of waited.values()) {
     if (!first) continue;
-    await roomForNote();
     const { pull, as, place } = first;
     const { owner, repo, number } = pull;
     const couldntSend = couldnt(doingAt(place), 1 + others.length);
@@ -3986,7 +3985,9 @@ export async function sayUnsaid(): Promise<void> {
       withdraw(title, STILL_UPLOADING);
       openDraft({ pull, as }, pull, place);
     };
-    notify(title, STILL_UPLOADING, { action: { label: OPEN_DRAFT, onClick } });
+    await onceRoom(() =>
+      notify(title, STILL_UPLOADING, { action: { label: OPEN_DRAFT, onClick } }),
+    );
   }
 }
 

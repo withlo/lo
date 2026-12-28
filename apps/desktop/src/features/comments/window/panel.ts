@@ -663,6 +663,21 @@ export function enterThread(tab: PullTab, id: string): void {
 }
 
 /**
+ * Whether what says where {@link enterThread} shows thread `id` of view `view` has come, as after its
+ * tab opens: its threads, its diff, and, where that doesn't show the thread, the revisions to compare.
+ */
+export function canEnter(view: string, id: string): boolean {
+  const { threads } = held.get(view);
+  if (threads === undefined || threads.status === 'loading') return false;
+  const row = threadIn(threads, id);
+  if (typeof row === 'string') return true;
+  const here = onScreenNow(view, row);
+  if (here !== false) return here === true;
+  const known = revisionsOf(view);
+  return known !== undefined && known.status !== 'loading';
+}
+
+/**
  * Whether the diff view `view` has on screen, or is drawing, has a place for `row`: its file, and
  * its lines there. Nothing before it's drawn.
  */

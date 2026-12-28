@@ -1,7 +1,7 @@
--- Each resolve, unresolve or delete pressed whose end no window has heard: from the press until its
--- answer reaches one. A Lo started again looks for one that may have gone, says one that didn't go,
--- once, and sends none of them again. Names match ignoring case, as on GitHub. Removing an account
--- removes its rows.
+-- Each resolve, unresolve or delete pressed whose end no window has said: from the press until its
+-- answer reaches the window it was pressed in, or another says it. A Lo started again looks on GitHub
+-- for each, says those it doesn't show, once, and sends none of them again. Names match ignoring
+-- case, as on GitHub. Removing an account removes its rows.
 
 CREATE TABLE comments_pressed (
   login TEXT NOT NULL COLLATE NOCASE,
