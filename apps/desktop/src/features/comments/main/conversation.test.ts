@@ -21,6 +21,7 @@ import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
 import type { ActsView, DraftPlaceRow, DraftsView, EditPlaceRow } from '../contract.ts';
 import { pullCommentIn } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
+import { PressedStore } from './pressed.ts';
 import { Writer, type WriterPoller } from './writer.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -224,6 +225,7 @@ function writer(fake: ReturnType<typeof poller>, database = fresh()) {
     view: (id) => (id === view.id ? view : undefined),
     written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
     drafts,
+    pressed: new PressedStore(database),
     publish: (each) => published.push(each),
     publishActs: (each) => acts.push(each),
     log: () => {},

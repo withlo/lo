@@ -540,12 +540,12 @@ export class QueueActs {
     }
   }
 
-  /** The changes that ended with no page to hear it, or that Lo quit first: each given once. */
-  unsaid(): Unsaid[] {
+  /** The first change that ended with no page to hear it, or that Lo quit first: each given once. */
+  unsaid(): Unsaid | undefined {
     const { pressed } = this.#options;
-    const ended = pressed.list().filter(({ key }) => !this.#pressing.has(key));
-    for (const { key } of ended) pressed.drop(key);
-    return ended.map((each) => each.unsaid);
+    const ended = pressed.list().find(({ key }) => !this.#pressing.has(key));
+    if (ended) pressed.drop(ended.key);
+    return ended?.unsaid;
   }
 
   /** Resolves once every change pressed so far has ended, as Lo quits, or `wait` milliseconds from now. */

@@ -178,7 +178,7 @@ export function notices(): readonly Note[] {
 }
 
 /** Resolves once another note sends none away: now, or as one of three goes. */
-export function roomForNote(): Promise<void> {
+function roomForNote(): Promise<void> {
   if (!full()) return Promise.resolve();
   return new Promise((resolve) => {
     const stop = subscribe(() => {
@@ -187,6 +187,19 @@ export function roomForNote(): Promise<void> {
       resolve();
     });
   });
+}
+
+/** Settles once everything that waited for room so far ({@link onceRoom}) has had its turn. */
+let turns: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `say`, which shows one note at most, once that sends none away, and gives what it does. What
+ * waits has its turn one after another, so two never go by the same free place.
+ */
+export function onceRoom<T>(say: () => T | Promise<T>): Promise<T> {
+  const turn = turns.then(roomForNote).then(say);
+  turns = turn.catch(() => undefined);
+  return turn;
 }
 
 /** Whether a dialog's or the palette's scrim is over the window, and its status bar with it. */
