@@ -1,10 +1,8 @@
 // What the Recent list's keys, menu and buttons do: move through it, open a row, here or on GitHub,
 // open the link on the clipboard, and go to the filter.
 
-import { NO_TARGET, type NoTarget, type RowTarget } from '@lo/ui/commands';
-
 import type { CopySaid } from '@lo/ui';
-import type { LinkTarget } from '@lo/ui/commands';
+import { NO_TARGET, type LinkTarget, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { goingTo } from '@lo/ui/markdown';
 
 import { announce, fail, notify, refuse } from '../../../window/commands/notices.tsx';
