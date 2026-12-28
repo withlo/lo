@@ -135,6 +135,11 @@ test('a next page off githubs api is refused', async () => {
   expect(fetch.seen).toHaveLength(1);
 });
 
+/** What a page of a listing links to: page `to`, which is `rel` to it, as GitHub writes it. */
+function linkTo(to: number, rel: 'next' | 'last'): string {
+  return `<https://api.github.com/repositories/9/pulls/7/files?per_page=100&page=${to}>; rel="${rel}"`;
+}
+
 /**
  * GitHub listing `count` pages of one file each, named by its page, and the pages it was asked for,
  * in order. With `left`, that's how many requests it says are left after the first page.
@@ -145,10 +150,10 @@ function listing(count: number, left?: number) {
   const fetch: typeof globalThis.fetch = (input) => {
     const at = Number(new URL(new Request(input).url).searchParams.get('page') ?? 1);
     asked.push(at);
-    const link = (to: number, rel: string) =>
-      `<https://api.github.com/repositories/9/pulls/7/files?per_page=100&page=${to}>; rel="${rel}"`;
     const headers = new Headers();
-    if (at < count) headers.set('link', [link(at + 1, 'next'), link(count, 'last')].join(', '));
+    if (at < count) {
+      headers.set('link', [linkTo(at + 1, 'next'), linkTo(count, 'last')].join(', '));
+    }
     if (left !== undefined) {
       headers.set('x-ratelimit-limit', '60');
       headers.set('x-ratelimit-remaining', String(left - asked.length + 1));

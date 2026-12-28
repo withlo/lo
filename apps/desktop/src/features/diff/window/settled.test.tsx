@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // A view's diff waits for its threads' first read only the first time it's drawn, and no longer
-// than that has had WAIT_FOR_THREADS since the view came on screen; drawn anew as its tab comes back on screen, it never waits. The middle
-// says it waits only once the wait outlasts LOADING_DELAY_MS.
+// than that has had WAIT_FOR_THREADS since the view came on screen; drawn anew as its tab comes
+// back on screen, it never waits. The middle says it waits only once the wait outlasts
+// LOADING_DELAY_MS.
 
 import { LOADING_DELAY_MS } from '@lo/ui';
 import { act } from 'react';
