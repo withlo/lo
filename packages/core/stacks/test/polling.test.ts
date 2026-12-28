@@ -208,8 +208,8 @@ test('lookups go one after another, and a write waits for none', async () => {
   await t.run();
   // A comment sent while the first lookup is under way, a second long, waits for neither.
   const before: [number, string][] = [];
-  for (let at = 0.5; at < 12 && !before.some(([, what]) => what === LOOKUP); at += 0.5) {
-    await t.runUntil(at);
+  for (let secs = 0.5; secs < 12 && !before.some(([, what]) => what === LOOKUP); secs += 0.5) {
+    await t.runUntil(secs);
     before.push(...t.requests());
   }
   const write = t.poller.writeChanging(

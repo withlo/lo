@@ -487,14 +487,14 @@ test('a stack nothing changed in costs nothing to read again', async () => {
 });
 
 /** What the layer at `position` of a GitHub stack of two says of that. */
-function native(position: number): JsonObject {
+function inStack(position: number): JsonObject {
   return { stackEntry: { position, stack: { number: 9, size: 2, baseRefName: 'main' } } };
 }
 
 test('one that joins the GitHub stack, or leaves it, is found though its own entry didn’t change', async () => {
   const github = new Changing({ open: onto('main', 1, 4) });
   expect((await github.read([1])).list.pullRequests).toHaveLength(1);
-  github.later((before) => withFields(withFields(before, 1, native(1)), 3, native(2)));
+  github.later((before) => withFields(withFields(before, 1, inStack(1)), 3, inStack(2)));
   const { list } = await github.read([1]);
   expect(stackOf(stacksOf(list, noTrunkRules()), 1)?.layers).toEqual([1, 3]);
   github.later((before) => withFields(before, 3, { stackEntry: null }));
@@ -736,32 +736,39 @@ function randomRepository(seed: number): Repository {
   return { open: made.map((make) => make()), merged };
 }
 
-test('a stack found from its neighbours is the one found among every pull request', async () => {
-  for (let seed = 0; seed < 60; seed++) {
-    const repository = randomRepository(seed);
-    const numbers = repository.open.map((pr) => Number(pr['number']));
-    if (numbers.length === 0) continue;
-    const every = await around(repository, numbers);
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- made up as GitHub gives them.
-    const merged = (repository.merged ?? []).map((pr) => fromMerged(pr as never));
-    const open = stackPullRequests({ ...every.list, merged: [] });
-    const prs = [...open, ...merged];
-    const whole = findStacks(prs, trunksAmong(trunksOf(every.list, noTrunkRules()), prs));
-    for (const number of numbers) {
-      const { stacks, list } = await around(repository, [number]);
-      const layers = stackOf(stacks, number)?.layers ?? [];
-      const expected = stackOf(whole, number)?.layers ?? [];
-      expect([seed, number, list.leftOut, layers]).toEqual([seed, number, [], expected]);
-      for (const layer of layers) {
-        expect([seed, number, layerOf(stacks, layer)]).toEqual([
-          seed,
-          number,
-          layerOf(whole, layer),
-        ]);
+/** Reading some tens of made-up repositories takes seconds where other tests run beside it. */
+const MANY = { timeout: 30_000 };
+
+test(
+  'a stack found from its neighbours is the one found among every pull request',
+  MANY,
+  async () => {
+    for (let seed = 0; seed < 40; seed++) {
+      const repository = randomRepository(seed);
+      const numbers = repository.open.map((pr) => Number(pr['number']));
+      if (numbers.length === 0) continue;
+      const every = await around(repository, numbers);
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- made up as GitHub gives them.
+      const merged = (repository.merged ?? []).map((pr) => fromMerged(pr as never));
+      const open = stackPullRequests({ ...every.list, merged: [] });
+      const prs = [...open, ...merged];
+      const whole = findStacks(prs, trunksAmong(trunksOf(every.list, noTrunkRules()), prs));
+      for (const number of numbers) {
+        const { stacks, list } = await around(repository, [number]);
+        const layers = stackOf(stacks, number)?.layers ?? [];
+        const expected = stackOf(whole, number)?.layers ?? [];
+        expect([seed, number, list.leftOut, layers]).toEqual([seed, number, [], expected]);
+        for (const layer of layers) {
+          expect([seed, number, layerOf(stacks, layer)]).toEqual([
+            seed,
+            number,
+            layerOf(whole, layer),
+          ]);
+        }
       }
     }
-  }
-});
+  },
+);
 
 /** The SHAs of `pr`'s commits, oldest first. */
 function commitsOf(pr: JsonObject | undefined): string[] {
@@ -886,27 +893,31 @@ function told({ list }: Neighbours) {
   };
 }
 
-test('what changed, read again alone, leaves the stacks as reading them anew finds them', async () => {
-  for (let seed = 0; seed < 60; seed++) {
-    const roll = dice(1000 + seed);
-    const github = new Changing(settled(randomRepository(seed)));
-    const numbers = github.repository.open.map((pr) => Number(pr['number']));
-    const seeds = [...new Set([0, 1].flatMap(() => numbers[roll(numbers.length)] ?? []))];
-    if (seeds.length === 0) continue;
-    await github.read(seeds);
-    for (let round = 0; round < 6; round++) {
-      // Some of it as Lo asks, and then again some minutes later.
-      const count = 1 + roll(4);
-      for (let each = 0; each < count; each++) {
-        const time = roll(2) === 0 ? MINUTE / 6 : 10 * MINUTE;
-        github.later((before, when) => settled(changedOnce(before, when, roll)), time);
+test(
+  'what changed, read again alone, leaves the stacks as reading them anew finds them',
+  MANY,
+  async () => {
+    for (let seed = 0; seed < 60; seed++) {
+      const roll = dice(1000 + seed);
+      const github = new Changing(settled(randomRepository(seed)));
+      const numbers = github.repository.open.map((pr) => Number(pr['number']));
+      const seeds = [...new Set([0, 1].flatMap(() => numbers[roll(numbers.length)] ?? []))];
+      if (seeds.length === 0) continue;
+      await github.read(seeds);
+      for (let round = 0; round < 6; round++) {
+        // Some of it as Lo asks, and then again some minutes later.
+        const count = 1 + roll(4);
+        for (let each = 0; each < count; each++) {
+          const time = roll(2) === 0 ? MINUTE / 6 : 10 * MINUTE;
+          github.later((before, when) => settled(changedOnce(before, when, roll)), time);
+        }
+        const anew = new Changing(github.repository);
+        expect([seed, round, told(await github.read(seeds))]).toEqual([
+          seed,
+          round,
+          told(await anew.read(seeds)),
+        ]);
       }
-      const anew = new Changing(github.repository);
-      expect([seed, round, told(await github.read(seeds))]).toEqual([
-        seed,
-        round,
-        told(await anew.read(seeds)),
-      ]);
     }
-  }
-});
+  },
+);

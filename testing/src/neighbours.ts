@@ -407,9 +407,9 @@ function commitNode(oid: Json): Json {
 function withCommits(pull: Fields): Fields {
   const commits = commitsOf(pull);
   const given = commits.slice(-COMMITS_GIVEN).map(commitNode);
-  const read = { ...pull, commits: { totalCount: commits.length, nodes: given } };
-  delete read['updatedAt'];
-  return read;
+  const node: Fields = { ...pull, commits: { totalCount: commits.length, nodes: given } };
+  delete node['updatedAt'];
+  return node;
 }
 
 /** `pull` as `CommitHolders` names one. */
