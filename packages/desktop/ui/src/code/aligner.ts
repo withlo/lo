@@ -332,10 +332,12 @@ export class Aligner {
   #lined: { old?: { from: number; to: number }; new?: { from: number; to: number } } = {};
   /** How wide each editor's text was when the last pass lined it up, which is where it wraps. */
   #widths: { old: number; new: number } | undefined;
-  /** The first line on screen as the last pass left it (`seenTop`). */
-  #topSeen: Anchor | undefined;
-  /** What `#topSeen` was before a pass this frame lined up a change of width, until it's drawn. */
-  #topBefore: Anchor | undefined;
+  /** The line the reader is at, as the view has it. */
+  readonly #reading: () => { side: Side; pos: number } | undefined;
+  /** The line the reader was at, on screen as the last pass left it, or the first (`seenAt`). */
+  #seenLine: Anchor | undefined;
+  /** What `#seenLine` was before a pass this frame lined up a change of width, until it's drawn. */
+  #seenBefore: Anchor | undefined;
   /** The holds under way on the first line under the pinned header, as the sides change width. */
   #holds = 0;
   /**
@@ -354,11 +356,13 @@ export class Aligner {
     layout: Layout,
     rows: (file: number) => FileRows,
     scroller: HTMLElement,
+    reading: () => { side: Side; pos: number } | undefined,
   ) {
     this.#views = views;
     this.#layout = layout;
     this.#rows = rows;
     this.#scroller = scroller;
+    this.#reading = reading;
     // A scroll brings rows into view that may not be drawn on both sides yet, without either
     // editor's viewport changing: take the anchor before the editors measure, and line up. The
     // editors measure as they hear of the scroll, so the pass hears of it first, as it captures.
@@ -437,16 +441,17 @@ export class Aligner {
   }
 
   /**
-   * The first line the reader saw on screen, and how far below the scroller's top, while the
-   * editors' text has changed width since the screen last showed them: what's drawn now is where
-   * the new wrapping put it, not where the reader saw it. A pass may have lined it up already, in a
-   * frame not drawn yet, scrolling to keep its own anchor: the line stays where the reader saw it.
-   * Before that pass, a scroll since moved it. Nothing while the width is as the screen showed it.
+   * The line the reader was at, while it was on screen, or else the first there, and how far below
+   * the scroller's top they saw it, while the editors' text has changed width since the screen last
+   * showed them: what's drawn now is where the new wrapping put it, not where the reader saw it. A
+   * pass may have lined it up already, in a frame not drawn yet, scrolling to keep its own anchor:
+   * the line stays where the reader saw it. Before that pass, a scroll since moved it. Nothing while
+   * the width is as the screen showed it.
    */
-  seenTop(): { side: Side; pos: number; offset: number } | undefined {
-    const before = this.#topBefore;
+  seenAt(): { side: Side; pos: number; offset: number } | undefined {
+    const before = this.#seenBefore;
     if (before) return { side: before.side, pos: before.pos, offset: before.offset };
-    const seen = this.#rewrapped() ? this.#topSeen : undefined;
+    const seen = this.#rewrapped() ? this.#seenLine : undefined;
     if (!seen) return undefined;
     const scrolled = this.#scroller.scrollTop - seen.scrollTop;
     return { side: seen.side, pos: seen.pos, offset: seen.offset - scrolled };
@@ -589,8 +594,8 @@ export class Aligner {
     this.#paused = paused;
     this.#anchor = undefined;
     // What the screen showed while it ran says nothing of what it shows next.
-    this.#topSeen = undefined;
-    this.#topBefore = undefined;
+    this.#seenLine = undefined;
+    this.#seenBefore = undefined;
     this.#topTaken = false;
     this.#chosen = false;
     this.#given = false;
@@ -742,11 +747,11 @@ export class Aligner {
       }
       this.#widths = this.#widthsNow();
       // What the reader saw stays known until the frame that lines up a change of width is drawn.
-      if (widened && this.#topBefore === undefined) {
-        this.#topBefore = this.#topSeen;
-        requestAnimationFrame(() => (this.#topBefore = undefined));
+      if (widened && this.#seenBefore === undefined) {
+        this.#seenBefore = this.#seenLine;
+        requestAnimationFrame(() => (this.#seenBefore = undefined));
       }
-      this.#topSeen = this.#underNow(0);
+      this.#seenLine = this.#readNow() ?? this.#underNow(0);
     } finally {
       this.#running = false;
       this.#selected = false;
@@ -1526,6 +1531,16 @@ export class Aligner {
       if (found) return found;
     }
     return this.#anchorNow();
+  }
+
+  /** The line the reader is at, while it starts on screen. */
+  #readNow(): Anchor | undefined {
+    const at = this.#reading();
+    const top = at && drawnTop(this.#views[at.side], at.pos);
+    if (top === undefined) return undefined;
+    const offset = top - this.#scroller.getBoundingClientRect().top;
+    if (offset < 0 || offset >= this.#scroller.clientHeight) return undefined;
+    return { ...at, for: at.side, offset, scrollTop: this.#scroller.scrollTop };
   }
 
   /**

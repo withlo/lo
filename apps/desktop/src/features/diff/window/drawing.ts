@@ -268,8 +268,6 @@ export interface DrawOptions {
   layout: 'split' | 'inline';
   /** How it's laid out where two sides are tight. */
   tight: 'split' | 'inline';
-  /** The room for two sides that the view it takes the place of is laid out for. */
-  laidFor?: DiffView['laidFor'] | undefined;
   nonce: string;
   packaged: boolean;
   /** Whether it's the middle view on screen as it's drawn. */
@@ -673,7 +671,6 @@ export function draw(options: DrawOptions): Drawing {
       files,
       layout: options.layout,
       tight: options.tight,
-      laidFor: options.laidFor,
       vimKeys: keys.vimKeys(),
       nonce: options.nonce,
       // Drawn behind another middle view, its place is held once it's first shown.

@@ -506,6 +506,21 @@ describe('jumps', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
   });
 
+  test('from the header of a file the cursor is past, as with the same arrow again, a change is the next after the cursor while that’s on screen', () => {
+    const shown = open();
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+    onScreen(['b 1']);
+    onTestFinished(() => vi.restoreAllMocks());
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onHeader('c', 'new'));
+    shown.reveal(onLine('b', 'new', 1));
+    shown.jump('change', -1, 'c');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 37));
+  });
+
   test('side by side, a thread under the other column’s line is a stop beside it, and acts there', () => {
     const shown = open();
     shown.setThreads(
@@ -2621,8 +2636,12 @@ function observers() {
   };
 }
 
-/** Tells the view its box is `width` wide now, in a window `across` wide. */
-function setWidth(sizes: ReturnType<typeof observers>, width: number, across: number): void {
+/** Tells the view its box is `width` wide now, in a window `across` wide, or as wide as it was. */
+function setWidth(
+  sizes: ReturnType<typeof observers>,
+  width: number,
+  across = window.innerWidth,
+): void {
   const was = window.innerWidth;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: across });
   onTestFinished(() => {
@@ -3895,98 +3914,76 @@ describe('the inline layout', () => {
     expect(shown.probe.cursor()).toMatchObject({ at: onHeader('b', 'new'), pane: 'new' });
   });
 
-  test('takes the place of two sides, or gives it back, as the window changes width, and not for a panel beside the diff, but where that leaves room for one', async () => {
+  test('takes the place of two sides, or gives it back, as the diff comes to have another width, for a panel beside it too', () => {
     const sizes = observers();
     const roomed = vi.fn<NonNullable<DiffEvents['roomed']>>();
     const shown = open({ ...events(), roomed }, { tight: 'inline' });
-    for (const [width, across, layout, laidFor] of [
-      [980, 1280, 'split', 'full'],
-      // A panel opens, is dragged wider and back, and closes.
-      [640, 1280, 'split', 'full'],
-      [440, 1280, 'inline', 'full'],
-      [640, 1280, 'split', 'full'],
-      [980, 1280, 'split', 'full'],
-      // It's open as the window narrows, and then closes.
-      [600, 1240, 'inline', 'tight'],
-      [940, 1240, 'inline', 'tight'],
-      [960, 1260, 'split', 'full'],
+    for (const [width, layout] of [
+      [980, 'split'],
+      [899, 'inline'],
+      [440, 'inline'],
+      [640, 'inline'],
+      [900, 'split'],
     ] as const) {
-      setWidth(sizes, width, across);
-      await nextFrame();
-      expect([shown.probe.layout, shown.laidFor]).toEqual([layout, laidFor]);
+      setWidth(sizes, width);
+      expect(shown.probe.layout).toBe(layout);
     }
-    // It says so each time there's another room for two sides, or another layout.
-    expect(roomed.mock.calls.flat()).toEqual([
-      'tight',
-      'none',
-      'tight',
-      'full',
-      'tight',
-      'full',
-      'full',
-    ]);
-    // A panel that goes in the frame the window narrows in, for want of room, is part of it.
-    setWidth(sizes, 560, 1200);
-    setWidth(sizes, 900, 1200);
-    expect([shown.probe.layout, shown.laidFor]).toEqual(['split', 'full']);
+    expect(roomed.mock.calls.flat()).toEqual(['tight', 'none', 'tight', 'full']);
   });
 
-  test('is the one for the width a panel left, once the reader changes the layout or the diff comes back on screen', () => {
+  test('takes the place of two sides at once as the window narrows, and gives it back once the window keeps its width', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const sizes = observers();
     const shown = open(events(), { tight: 'inline' });
     setWidth(sizes, 980, 1280);
-    setWidth(sizes, 640, 1280);
+    vi.advanceTimersByTime(1000);
+    const drawn = [899, 901, 899, 940, 950].map((width) => {
+      setWidth(sizes, width, width + 300);
+      vi.advanceTimersByTime(100);
+      return shown.probe.layout;
+    });
+    expect(drawn).toEqual(Array.from({ length: 5 }, () => 'inline'));
+    vi.advanceTimersByTime(100);
+    expect(shown.probe.layout).toBe('split');
+    // Out of sight as the window widens, it comes back as it fits.
+    setWidth(sizes, 600, 900);
+    setWidth(sizes, 0, 900);
+    setWidth(sizes, 0, 1280);
+    Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: 980 });
     shown.seen();
-    expect(shown.probe.layout).toBe('inline');
-    setWidth(sizes, 980, 1280);
-    expect(shown.probe.layout).toBe('inline');
-    shown.setLayout('split', { tight: 'inline' });
     expect(shown.probe.layout).toBe('split');
   });
 
   test.each([
-    [490, 'split'],
-    [470, 'inline'],
+    [900, 'inline', 910, 'split'],
+    [900, 'inline', 890, 'inline'],
+    [480, 'split', 490, 'split'],
+    [480, 'split', 470, 'inline'],
   ] as const)(
-    'comes once while an edge is dragged back and forth over the width two sides need, and let go at %i px, is %s',
-    (last, layout) => {
+    'comes once while an edge is dragged back and forth over %i px, %s where two sides are tight, and let go at %i px, is %s',
+    (at, tight, last, layout) => {
       const sizes = observers();
-      const roomed = vi.fn<NonNullable<DiffEvents['roomed']>>();
-      const shown = open({ ...events(), roomed });
-      setWidth(sizes, 640, 1280);
+      const shown = open(events(), { tight });
+      setWidth(sizes, 1000);
       const edge = parent!.appendChild(document.createElement('div'));
       // jsdom has no pointer capture.
       Object.assign(edge, { setPointerCapture() {}, hasPointerCapture: () => false });
-      dragEdge(edge, pointer('pointerdown', 640), {
-        from: 640,
-        range: () => ({ min: 340, max: 980 }),
+      dragEdge(edge, pointer('pointerdown', 1000), {
+        from: 1000,
+        range: () => ({ min: 340, max: 1200 }),
         grows: 'end',
-        onDrag: (width) => setWidth(sizes, width, 1280),
+        onDrag: (width) => setWidth(sizes, width),
         onEnd() {},
         onCancel() {},
       });
-      const drawn = [481, 479, 480, 478, 481, 600, last].map((x) => {
+      const drawn = [at + 1, at - 1, at, at - 2, at + 1, at + 80, last].map((x) => {
         edge.dispatchEvent(pointer('pointermove', x));
         return shown.probe.layout;
       });
       expect(drawn).toEqual(['split', ...Array.from({ length: 6 }, () => 'inline')]);
       edge.dispatchEvent(pointer('pointerup', last));
       expect(shown.probe.layout).toBe(layout);
-      expect(roomed.mock.calls.flat()).toEqual(
-        layout === 'split' ? ['tight', 'none', 'tight'] : ['tight', 'none'],
-      );
-    },
-  );
-
-  test.each([
-    [undefined, 'inline'],
-    ['full', 'split'],
-  ] as const)(
-    'where two sides are tight, in place of a diff laid out for %s, is drawn %s',
-    (laidFor, layout) => {
-      const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
-      onTestFinished(() => wide.mockRestore());
-      expect(open(events(), { tight: 'inline', laidFor }).probe.layout).toBe(layout);
     },
   );
 });
@@ -4814,7 +4811,7 @@ describe('writing beside lines', () => {
       [800, 'inline'],
       [1000, 'split'],
     ] as const) {
-      setWidth(sizes, width, width);
+      setWidth(sizes, width);
       // A popover with no lines to be by goes just after.
       await Promise.resolve();
       expect(shown.probe.layout).toBe(layout);

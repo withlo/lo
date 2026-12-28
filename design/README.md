@@ -932,13 +932,13 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   out, while Settings' Diff layout, the preference, still changes it. From there to twice
   `lo-side-w`, what a side needs for about 45 characters of code, a diff is inline unless its reader
   asked for side by side at such a width, which the window's layout keeps and Reset layout forgets,
-  without writing the layout asked for (`diff.layout`). Its width counts as it comes on screen, as
-  the window changes width and as its reader changes the layout, never for a panel beside it alone:
-  nothing they're reading changes for that. Where a panel's edge is dragged until there's no room
-  for two sides, the diff turns inline once, and side by side again as the edge is let go. As a diff
-  goes from one layout to the other with the window's width, the line at the top of the screen stays
-  where it is. As the seam moves, the first row under the pinned header keeps its place and the rows
-  stay level in every frame. Sides let go at even keep no share, as the default.
+  without writing the layout asked for (`diff.layout`). It goes from one layout to the other in one
+  frame, for a panel that opens or closes beside it as for the window, and the cursor's line stays
+  where it is, or the line at the top of the screen where the cursor is off it. Under a drag, of a
+  panel's edge or the window's, it turns inline once, as there's no room for two sides, and side by
+  side again only as the drag ends. As the seam moves, the first row under the pinned header keeps
+  its place and the rows stay level in every frame. Sides let go at even keep no share, as the
+  default.
 - Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives in the
   room it makes is whole in that frame: a panel that faded in would show its room empty first.
   Nothing draws under its minimum: `fit` puts away the threads panel, then the left panel, then the
@@ -1095,13 +1095,13 @@ by its address: the empty disc, then the Swap, once.
   "Show 18,000 lines", and runs what `za` runs there. Its tooltip gives the key.
 - Code is set as written: no ligatures. Every rule that sets the mono face turns them off with it.
 - A file's header reads once across both sides. Its arrows go to the change before and the next,
-  from the cursor, or from what's on screen of a file the cursor isn't in. They're shy, as its `⋯`
-  is, but in the pinned header, where they always show. The file you're in stays pinned at the top
-  of the diff, on an opaque band: the next file's header pushes it up as it comes under it, in step
-  with the scroll, and the row is that file's once its header reaches the top. A jump to another
-  file swaps the row's content in one Swap. What belongs to the file and not to a line (the button
-  that shows its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its header,
-  never a toast.
+  from the cursor, or from what's on screen of a file the cursor hasn't come to. They're shy, as its
+  `⋯` is, but in the pinned header, where they always show. The file you're in stays pinned at the
+  top of the diff, on an opaque band: the next file's header pushes it up as it comes under it, in
+  step with the scroll, and the row is that file's once its header reaches the top. A jump to
+  another file swaps the row's content in one Swap. What belongs to the file and not to a line (the
+  button that shows its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its
+  header, never a toast.
 - **The viewed ball is a checkbox drawn as the ball.** It has a checkbox's semantics
   (`role="checkbox"`, `aria-checked`, named "Viewed") and is never drawn as a box. A click marks or
   unmarks the file, as `e` does. Its tooltip is what a click does, with the key: "Mark viewed" or

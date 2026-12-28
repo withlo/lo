@@ -201,8 +201,6 @@ export interface DiffInit {
   layout: DiffLayout;
   /** How it's laid out where two sides are tight (`room`): as `layout` says, unless this does. */
   tight?: DiffLayout | undefined;
-  /** The room it's laid out for, where it takes the place of a view laid out for that (`laidFor`). */
-  laidFor?: SideRoom | undefined;
   /** The keys Vim runs Lo's motions with, and the keymap's `vim` lines, from the registry. */
   vimKeys: readonly VimKey[];
   /** The nonce the window's content security policy lets the view's style elements carry. */
@@ -826,17 +824,12 @@ export interface DiffView extends KeySource {
   ): void;
   /**
    * The box's room for two sides: `full` from 900 px, `tight` under that, and `none` under 480, where
-   * the diff is inline whatever was asked for. While an edge is dragged, `none` stays so until it's
-   * let go.
+   * the diff is inline whatever was asked for. As it changes, the diff is drawn as asked for in it,
+   * and `roomed` says so. The line the reader is at stays where it is, or the line at the top of the
+   * screen where that's off it. More room, while an edge is dragged or the window changes width,
+   * counts once that's over: dragged back and forth over 900 px, the diff turns inline once.
    */
   readonly room: SideRoom;
-  /**
-   * The room the diff is laid out for: the box's as the window last changed width, the reader last
-   * changed the layout, or it last came on screen (`seen`). As that changes, the diff is drawn as
-   * asked for in that room, keeping the line at the top of the screen where it is, and `roomed` says
-   * so. A panel that opens, closes or is dragged beside it leaves its layout as it is.
-   */
-  readonly laidFor: SideRoom;
   /**
    * Shares the width between the sides, side by side: the old side `share` of it, or half with
    * none, as the reader keeps it for every side-by-side diff. Each side keeps its minimum, the
@@ -1052,9 +1045,11 @@ export interface DiffView extends KeySource {
    * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
    * `] o` lands on opens, as a thread `] t` lands on does. With `file`, as from the arrows in its
    * header, it goes on from there where the cursor is in another: from the line at the top of the
-   * screen, or from the header while the file starts below it. Stops in a file on its way aren't
-   * passed unseen: it goes as far as the file's header, and another from there waits for its lines,
-   * and goes on into them once they're in, unless the reader does something else first.
+   * screen, or from the header while the file starts below it. Where the cursor is past that file
+   * already and on screen, as when the same arrow is pressed again, it goes on from the cursor.
+   * Stops in a file on its way aren't passed unseen: it goes as far as the file's header, and
+   * another from there waits for its lines, and goes on into them once they're in, unless the reader
+   * does something else first.
    */
   jump(to: JumpTo, count: number, file?: string): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */
@@ -1148,8 +1143,8 @@ export interface DiffView extends KeySource {
    */
   otherEnd(at: Place): Place | undefined;
   /**
-   * It's on screen, drawn `hidden`, or back on it: it's laid out for the room its box has now
-   * (`laidFor`). As it's first seen, its place on the page is where it is in the next frame.
+   * It's on screen, drawn `hidden`, or back on it, where it's laid out for the width its box has now
+   * (`room`). As it's first seen, its place on the page is where it is in the next frame.
    */
   seen(): void;
   focus(): void;

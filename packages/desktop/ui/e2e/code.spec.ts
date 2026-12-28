@@ -1334,11 +1334,11 @@ function drawnLayout(page: Page) {
   return page.evaluate(() => window.harness.drawn());
 }
 
-test('a side-by-side diff narrower than 480 px draws inline, and side by side again at 480, the line at the top of the screen staying where it is, the cursor and focus too', async () => {
+test('a side-by-side diff narrower than 480 px draws inline, and side by side again at 480, the cursor’s line staying where it is, the cursor and focus too', async () => {
   const page = await open('split', { below: 10 });
   await page.evaluate(() => window.harness.cursor(26));
   await frames(page);
-  const top = await lineTop(page, 20);
+  const top = await lineTop(page, 26);
   for (const [width, layout] of [
     [479, 'inline'],
     [480, 'split'],
@@ -1348,7 +1348,7 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
     await page.evaluate((wide) => window.harness.narrow(wide), width);
     await frames(page);
     expect((await drawnLayout(page)).layout).toBe(layout);
-    near([await lineTop(page, 20)], [top]);
+    near([await lineTop(page, 26)], [top]);
     expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
     // Focus stays in the code, in the editor drawn now.
     expect(await page.evaluate(() => document.activeElement?.closest('.cm-content') !== null)).toBe(
@@ -1362,7 +1362,7 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
   expect((await drawnLayout(page)).said).toEqual(['none', 'tight', 'none', 'tight']);
 });
 
-test('a diff asked for inline where two sides are tight is inline in a window that leaves it under 900 px and side by side from there, the line at the top of the screen staying where it is, and a panel beside it changes nothing', async () => {
+test('a diff asked for inline where two sides are tight is inline under 900 px and side by side from there, once a window that widens keeps its width, the line at the top of the screen staying where it is', async () => {
   const page = await open('split', { below: 10 });
   await page.evaluate(() => window.harness.layout('split', 'inline'));
   await frames(page);
@@ -1372,19 +1372,18 @@ test('a diff asked for inline where two sides are tight is inline in a window th
     [900, 'split'],
     [600, 'inline'],
   ] as const) {
-    await page.evaluate((wide) => window.harness.narrowWindow(wide), width);
+    await page.evaluate((wide) => window.harness.narrow(wide), width);
     await frames(page);
     expect((await drawnLayout(page)).layout).toBe(layout);
     near([await lineTop(page, 20)], [top]);
   }
-  // A panel closes, and opens again.
-  for (const [width, room] of [
-    [960, 'full'],
-    [600, 'tight'],
+  for (const [width, layout] of [
+    [960, 'split'],
+    [600, 'inline'],
   ] as const) {
-    await page.evaluate((wide) => window.harness.narrow(wide), width);
+    await page.evaluate((wide) => window.harness.narrowWindow(wide), width);
+    await expect.poll(async () => (await drawnLayout(page)).layout).toBe(layout);
     await frames(page);
-    expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', room });
     near([await lineTop(page, 20)], [top]);
   }
   // Asked for side by side there too, it is.

@@ -313,8 +313,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       before: another && !pushed ? undefined : before,
       onTop: another && !pushed ? file : undefined,
       marks: drawing.marks,
-      // Laid out as the one on screen is: a panel beside it may have changed its width since.
-      laidFor: view.current?.view.laidFor,
     });
     const under = view.current;
     if (!under) {
