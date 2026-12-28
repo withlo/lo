@@ -1,0 +1,51 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "PullRequestCheck",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "gone",
+      "number": 1
+    },
+    "query_sha256": "ca008209e496ac84a5c7317d266f8c0073cbcf8760c30f5896796e361b06bad0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4906",
+      "x-ratelimit-reset": "1798427483",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "94"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4906,
+          "used": 94,
+          "resetAt": "2026-12-28T03:11:23Z"
+        },
+        "repository": null
+      },
+      "errors": [
+        {
+          "type": "NOT_FOUND",
+          "path": [
+            "repository"
+          ],
+          "locations": [
+            {
+              "line": 16,
+              "column": 3
+            }
+          ],
+          "message": "Could not resolve to a Repository with the name 'rozed-dev/gone'."
+        }
+      ]
+    }
+  }
+}

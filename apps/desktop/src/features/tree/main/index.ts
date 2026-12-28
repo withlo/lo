@@ -2,7 +2,7 @@
 // screen and the files the pull request changes, sent to the window each time they change, with a
 // folder's files and a search by name on request.
 
-import type { FilesAsker, GithubClient } from '@lo/github';
+import type { FilesAsker, GithubClient, ReadPriority } from '@lo/github';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { defineFeature, type FeatureContext } from '../../../main/features.ts';
@@ -41,25 +41,21 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
   let tree = trees.get(id);
   if (!tree) {
     const access = context.use(github);
+    // The Files panel's list is beside the view the reader waits on, while it's on screen with its
+    // tab. The diff on screen asks for the files sooner.
+    const priority = (): ReadPriority =>
+      service.list().active === id && panels.has(id) ? 'next' : 'background';
     tree = new TreeTab({
       id,
       reads: {
         clone: () => service.clone(id),
         async github<T>(acting: Acting, request: (client: GithubClient) => Promise<T>) {
           if (acting.kind === 'anonymous') return request(access.anonymous);
-          const client = await access.client(acting.login);
           const poller = await access.poller(acting.login);
-          return poller.queue.read(() => request(client));
+          return poller.readOnce(request, undefined, priority);
         },
         async pullFiles(acting, pull, head, limits, wanted) {
-          // While the Files panel is on screen with its tab, its list goes right after what the
-          // view on screen waits on first, ahead of polls; hidden, it waits its turn. The diff on
-          // screen asks for them sooner.
-          const asker: FilesAsker = {
-            wanted,
-            priority: () =>
-              service.list().active === id && panels.has(id) ? 'next' : 'background',
-          };
+          const asker: FilesAsker = { wanted, priority };
           if (acting.kind === 'anonymous') {
             return access.anonymousPullFiles(pull, head, limits, asker);
           }

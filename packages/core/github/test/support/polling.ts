@@ -31,6 +31,7 @@ import {
   type WriteGuard,
 } from '../../src/poll/poller.ts';
 import type { PollConfig } from '../../src/poll/governor.ts';
+import { TIMELINE } from '../../src/poll/reads.ts';
 import { pullRequest, type PullRequest } from '../../src/queries.ts';
 import { PullRef, RepoRef } from '../../src/refs.ts';
 import { Token } from '../../src/token.ts';
@@ -119,12 +120,14 @@ export class Network {
   /** While set, every request fails as `fetch` does without a network. */
   offline = false;
   readonly #delay: Delay | undefined;
+  readonly #there: There | undefined;
   readonly #replayed: typeof globalThis.fetch;
 
-  constructor(replay: Replay, delay: Delay | undefined) {
+  constructor(replay: Replay, { delay, there }: Pick<PollingOptions, 'delay' | 'there'>) {
     this.replay = replay;
     this.start = performance.now();
     this.#delay = delay;
+    this.#there = there;
     this.#replayed = replayFetch(replay);
   }
 
@@ -139,12 +142,14 @@ export class Network {
     const what = describeRequest(request, bodyText(init?.body));
     this.log.push([sent, what]);
     const offline = this.offline;
+    const there = this.#there?.(what)?.response;
     const delay = typeof this.#delay === 'function' ? this.#delay(what) : this.#delay;
     if (delay !== undefined) await wait(delay, init?.signal ?? undefined);
     if (offline) {
       const down = Object.assign(new Error('the network is down'), { code: 'ENETDOWN' });
       throw new TypeError('fetch failed', { cause: down });
     }
+    if (there) return new Response(JSON.stringify(there.body), there);
     return this.#replayed(input, init);
   };
 }
@@ -180,9 +185,16 @@ function renew(): Promise<Grant> {
 /** How long each request takes, in milliseconds: all alike, or by what it is, as the log says. */
 export type Delay = number | ((what: string) => number | undefined);
 
+/**
+ * What GitHub answers a request, as things are when it's sent, however long the answer takes to come.
+ * Nothing leaves it to what was recorded.
+ */
+export type There = (what: string) => Interaction | undefined;
+
 export interface PollingOptions {
   /** How long each request takes, in milliseconds. */
   delay?: Delay | undefined;
+  there?: There | undefined;
   /** How the account signed in. */
   source?: AccountSource | undefined;
   /** Reads an account imported from `gh` from `gh` again, given the network. */
@@ -234,7 +246,7 @@ export class Polling {
     interactions: readonly Interaction[],
     options: PollingOptions = {},
   ): Promise<Polling> {
-    const http = new Network(new Replay(name, interactions), options.delay);
+    const http = new Network(new Replay(name, interactions), options);
     const rows = new MemoryAccountRows<Account>();
     const secrets = new MemorySecrets<Grant>();
     const accounts = await Polling.#accounts(http, rows, secrets, options);
@@ -338,9 +350,9 @@ export class Polling {
     return watched;
   }
 
-  /** The requests sent since the last call. */
+  /** The requests sent since the last call, as {@link log} orders them. */
   requests(): Logged[] {
-    return this.http.log.splice(0);
+    return log(...this.http.log.splice(0));
   }
 
   /** The events sent since the last call, briefly. */
@@ -386,9 +398,12 @@ export function outcome<T>(promise: Promise<T>): Promise<Outcome<T>> {
   );
 }
 
-/** `entries`, as the requests log holds them. */
+/**
+ * `entries` by the second they were sent in, and by name in each: several go at once, so which of
+ * them went first says nothing.
+ */
 export function log(...entries: Logged[]): Logged[] {
-  return entries;
+  return entries.toSorted(([a, one], [b, other]) => a - b || (one < other ? -1 : 1));
 }
 
 /**
@@ -532,6 +547,34 @@ function parseOrNothing(text: string): unknown {
   }
 }
 
+/** PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. */
+export interface PullThere {
+  head: string;
+  title: string;
+  merged?: boolean;
+}
+
+/** GitHub's answers about PR #1 as `pull` has it when each is asked. */
+export function living(r: readonly Interaction[], pull: PullThere): There {
+  return (what) => {
+    if (what.startsWith('GET /pulls/1')) {
+      return withBody(at(r, 0), (body) => {
+        object(body)['title'] = pull.title;
+        object(body, 'head')['sha'] = pull.head;
+        if (pull.merged) object(body)['merged_at'] = NOON[0];
+      });
+    }
+    const index = { PullRequestCheck: 1, PullRequest: 2 }[what];
+    if (index === undefined) return undefined;
+    return withBody(at(r, index), (body) => {
+      const found = object(body, 'data', 'repository', 'pullRequest');
+      found['headRefOid'] = pull.head;
+      if (pull.merged) found['state'] = 'MERGED';
+      if (what === 'PullRequest') found['title'] = pull.title;
+    });
+  };
+}
+
 /** The recorded details of PR #1, retitled. */
 export function detailsTitled(r: readonly Interaction[], title: string): Interaction {
   return withBody(at(r, 2), (body) => {
@@ -574,13 +617,16 @@ export function comment(r: readonly Interaction[]): Interaction {
 
 /** Comments on PR `number` with the poller's write. */
 export function postCommentOn(poller: Poller, number: number): Promise<unknown> {
-  return poller.write(pr(number), (client) =>
-    client.write(
-      'POST',
-      `/repos/rozed-dev/playground/issues/${number}/comments`,
-      JSON.stringify({ body: 'hi' }),
-      (json: unknown) => json,
-    ),
+  return poller.writeChanging(
+    [pr(number)],
+    (client) =>
+      client.write(
+        'POST',
+        `/repos/rozed-dev/playground/issues/${number}/comments`,
+        JSON.stringify({ body: 'hi' }),
+        (json: unknown) => json,
+      ),
+    { changes: [TIMELINE] },
   );
 }
 
@@ -596,10 +642,14 @@ export function idOf(answered: unknown): unknown {
     : undefined;
 }
 
-/** Fails unless each request was sent after the one before it finished, when each takes a second. */
-export function oneAtATime(requests: readonly Logged[]): boolean {
-  return requests.every((request, index) => {
-    const before = requests[index - 1];
-    return before === undefined || request[0] > before[0];
-  });
+/**
+ * Takes `places` of the places reads have in `poller`'s queue, as requests someone at the screen
+ * waits on do, `graphql`'s or not, until the function it resolves with is called.
+ */
+export async function hold(poller: Poller, places: number, graphql = false): Promise<() => void> {
+  const taking = Array.from({ length: places }, () => poller.gate('foreground')(graphql));
+  const held = await Promise.all(taking);
+  return () => {
+    for (const done of held) done();
+  };
 }

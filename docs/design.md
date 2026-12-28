@@ -244,6 +244,33 @@ and the whole-file view.
   refs.
 - **Client.** Lo makes both through its own small client on `fetch`, typed from GitHub's published
   REST description and GraphQL schema, with one client per account.
+- **Requests at once.** What the reader waits on goes first, and at once. Each account has a queue
+  that keeps up to eight requests under way: one write, and seven reads. Writes go one at a time, at
+  least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
+  looking for go first, among them the check of the PR on screen and what their own comment or merge
+  changed; then the rest of what the tab on screen shows, which leaves three places free for the
+  first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and a repo's
+  lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
+  refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
+  hidden, but one a press waits for, such as a merge's, keeps its place wherever the reader goes.
+  One several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A read
+  that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
+- **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
+  own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
+  waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
+  time, while writes and REST reads go on. A read nobody waits for that has waited half a minute may
+  start past 20 seconds, but never past 40, with each request under way counted for the 10 seconds
+  it may take, so none of them takes it to 60. Everything goes one at a time for 10 minutes after
+  GitHub asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it
+  gives one. When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries
+  again at a time, it does.
+- **Reads and writes.** Each write names what it changes, down to the thread or comment. What a read
+  sent before the write finished says of that never replaces what's on screen, but everything else
+  it brings does, so a push or someone else's reply shows as soon while you mark files or comment.
+  The read is then made again: at once the first time, and if writes overtake it again, after twice
+  as long as it took, so quick replies don't have GitHub read a large PR's threads without end. A
+  PR's head never goes back to the one before a push, a merged PR never goes back to open, and
+  what's read is as old as its request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
   else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
@@ -256,9 +283,9 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack's list included; a merge queue's tab reads its queue, and a glossary's tab its repo's
   definitions. A push it finds goes on screen at the reader's file and line, unless a comment box is
-  open or they've done anything since: then it waits in its banner. Its requests wait their turn and
-  for the rate limit as polls do, and the tab's mark in the strip turns until they're in, and for
-  400 ms at least, so a quick answer still shows it.
+  open or they've done anything since: then it waits in its banner. Its requests wait for the rate
+  limit as polls do, and the tab's mark in the strip turns until they're in, and for 400 ms at
+  least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -269,32 +296,31 @@ and the whole-file view.
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
   wrote it, and keeps them so an overview shows at once, offline too, and before a tab opened again
-  knows which account it acts as. As a tab opens, these reads go ahead of polls, in one turn of the
-  account's queue: the ref, the tree, the text, the first figures it names and the commit. The code
-  an overview shows comes from the local copy.
+  knows which account it acts as. As a tab opens, these reads go ahead of polls, one after another:
+  the ref, the tree, the text, the first figures it names and the commit. The code an overview shows
+  comes from the local copy.
 - **The repo's definitions come the same way.** Lo watches `refs/lo/terms` in the base repo with
   ETags, and for a commit it hasn't read, reads the top of its tree and `terms.json` by its ID,
-  never one larger than the store may be. It reads them for a tab with an overview to show, in a
-  turn after the overview's read, so the overview never waits for them: as the tab is shown, if they
-  weren't read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub
-  asks of polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for
-  it as they were last read, it reads them by themselves, three times at most, behind the account's
-  other requests (section 8): those follow the merge, not an interval, so that wait doesn't hold
-  them, and the next poll counts from them. Where none waits, the poll is all there is. A glossary's
-  tab, which shows nothing else, reads its repo's as its account in a turn of their own, ahead of
-  reads in the background: as it's shown, if they weren't read in the last 30 s, then every 5
-  minutes, checked every 30 s, while it's in front and Lo is. While a check fails because GitHub
-  gave no answer, returned an error of its own or reached its rate limit, the tab keeps the terms
-  GitHub gave the account. Refused, as signed out or unable to see the repo, it says why in their
-  place until a check goes through, whatever the next failure is, after a restart too. Terms kept
-  from before Lo started, or before the repo's account was switched, are listed only where GitHub
-  gave them to the account itself and hasn't refused it since: until its first check, and offline.
-  What another account read, or changed, is never listed to one GitHub hasn't given it to. One read
-  serves every tab of the repo that acts as the same account, and a read that began before a change
-  Lo wrote never puts back what that change replaced. What's read is kept for 30 days after its last
-  read, up to 16 MiB of files in all. With them, or where the repo has none yet, Lo asks once
-  whether the account has push access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a
-  change to a term needs.
+  never one larger than the store may be. It reads them for a tab with an overview to show, after
+  the overview's read, so the overview never waits for them: as the tab is shown, if they weren't
+  read in the last 30 s, and every 5 minutes while it's on screen, never sooner than GitHub asks of
+  polls (`x-poll-interval`, 5 minutes for a ref). As the PR merges, where a term waits for it as
+  they were last read, it reads them by themselves, three times at most, behind the account's other
+  requests (section 8): those follow the merge, not an interval, so that wait doesn't hold them, and
+  the next poll counts from them. Where none waits, the poll is all there is. A glossary's tab,
+  which shows nothing else, reads its repo's as its account, ahead of reads in the background: as
+  it's shown, if they weren't read in the last 30 s, then every 5 minutes, checked every 30 s, while
+  it's in front and Lo is. While a check fails because GitHub gave no answer, returned an error of
+  its own or reached its rate limit, the tab keeps the terms GitHub gave the account. Refused, as
+  signed out or unable to see the repo, it says why in their place until a check goes through,
+  whatever the next failure is, after a restart too. Terms kept from before Lo started, or before
+  the repo's account was switched, are listed only where GitHub gave them to the account itself and
+  hasn't refused it since: until its first check, and offline. What another account read, or
+  changed, is never listed to one GitHub hasn't given it to. One read serves every tab of the repo
+  that acts as the same account, and a read that began before a change Lo wrote never puts back what
+  that change replaced. What's read is kept for 30 days after its last read, up to 16 MiB of files
+  in all. With them, or where the repo has none yet, Lo asks once whether the account has push
+  access (`viewerPermission` `WRITE`, `MAINTAIN` or `ADMIN`), which a change to a term needs.
 - **A change to a term is written through the API too.** In one turn of the account's writes, Lo
   asks again for push access, reads the ref and `terms.json` afresh, makes the change in the
   background process, and writes a tree holding `terms.json` alone and a commit of it on the one the
@@ -1135,10 +1161,10 @@ trust.
   one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
   why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
   header, or once its tab closes with GitHub's answer lost, a toast says how it went.
-- **Quitting.** What you pressed goes: the window closes at once, and Lo waits up to 5 seconds for
-  the comments and reviews under way. A review that still didn't go is said in its pull request's
-  header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and why. A
-  comment that didn't is there as its draft.
+- **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
+  to 5 seconds for the comments and reviews under way. A review that still didn't go is said in its
+  pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the dialog
+  and why. A comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
