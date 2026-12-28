@@ -88,7 +88,6 @@ import { goesNow, type ReviewNow } from './reviewing.ts';
 import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
-export { SHOW_COMMENT } from './boxes.ts';
 export type { PostRef } from './bodies.ts';
 export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';

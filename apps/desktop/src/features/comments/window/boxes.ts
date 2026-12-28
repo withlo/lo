@@ -136,6 +136,7 @@ import {
   refusedAtOnce,
   type SendOutcome,
   type Sending,
+  SHOW_COMMENT,
   type ThreadPlaceRow,
   type ThreadRow,
 } from '../contract.ts';
@@ -4164,11 +4165,11 @@ function toastAway(box: Box, note: BoxNote, count = 1): void {
   });
 }
 
-/** The toast's button that shows a box whose comment wasn't sent, in the diff or a code block. */
+/**
+ * The toast's button that shows a box whose comment wasn't sent, in the diff or a code block: for one
+ * in the timeline it's {@link SHOW_COMMENT}.
+ */
 const SHOW_THREAD = 'Show thread';
-
-/** The same, for one in the timeline. */
-export const SHOW_COMMENT = 'Show comment';
 
 /**
  * Opens box `box` again where it was written, focused, its draft in it, as its mark's click, `⏎` on

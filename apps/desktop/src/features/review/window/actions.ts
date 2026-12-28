@@ -28,6 +28,7 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
+import { SHOW_COMMENT } from '../../comments/contract.ts';
 import {
   type Attachable,
   endUploads,
@@ -37,7 +38,6 @@ import {
   reviewNow,
   reviewUploading,
   type Saved,
-  SHOW_COMMENT,
   showing,
   takeUploads,
   typingIn,

@@ -644,6 +644,9 @@ export type ActRefusal = z.output<typeof actRefusal>;
 /** Why what was pressed before Lo last quit didn't go: a change to a thread or comment, or a review. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
+/** What the button says that shows the comment that wasn't sent, where it was written. */
+export const SHOW_COMMENT = 'Show comment';
+
 /**
  * Whether main gave `refusal` at once, before it said anything of what was asked on `drafts` or
  * `acts`: as nothing it can send (`signIn`, `run`), one on its way already (`busy`), one nobody

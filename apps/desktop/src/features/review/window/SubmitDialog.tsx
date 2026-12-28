@@ -14,7 +14,8 @@ import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
-import { type ReviewNow, SHOW_COMMENT, useReviewNow } from '../../comments/window/shared.ts';
+import { SHOW_COMMENT } from '../../comments/contract.ts';
+import { type ReviewNow, useReviewNow } from '../../comments/window/shared.ts';
 import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import { SUBMIT_THERE, type ReviewEventRow } from '../contract.ts';
