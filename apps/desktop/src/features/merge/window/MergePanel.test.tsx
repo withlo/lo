@@ -76,14 +76,23 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
   headOnScreen: () => on.compared ?? on.shown,
 }));
 
-/** Whether a comment that goes in your pending review waits for a file to upload. */
-const written = vi.hoisted(() => ({ uploading: false }));
+/** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
+const written = vi.hoisted(() => ({ uploading: false, heard: new Set<() => void>() }));
 
-vi.mock('../../comments/window/shared.ts', async (original) => ({
-  ...(await original<typeof CommentsShared>()),
-  pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
-  reviewUploading: () => written.uploading,
-}));
+vi.mock('../../comments/window/shared.ts', async (original) => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (listener: () => void) => {
+    written.heard.add(listener);
+    return () => written.heard.delete(listener);
+  };
+  const reviewUploading = () => written.uploading;
+  return {
+    ...(await original<typeof CommentsShared>()),
+    pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
+    reviewUploading,
+    useReviewUploading: () => useSyncExternalStore(subscribe, reviewUploading),
+  };
+});
 
 /** The panel as a tab has it before it's opened. */
 const unopened = panels.get(TAB.id);
@@ -180,6 +189,14 @@ function later(): Promise<void> {
 /** Main says #138's merge status is `state`. */
 function says(state: MergeState): void {
   act(() => bridge.push('merge.status', { id: TAB.id, view: { kind: 'known', state } }));
+}
+
+/** A comment that goes in your pending review waits for a file to upload, or, with `false`, no more. */
+function uploads(now: boolean): void {
+  act(() => {
+    written.uploading = now;
+    for (const listener of written.heard) listener();
+  });
 }
 
 /** Main says how the merge Lo sent stands. */
@@ -893,18 +910,20 @@ it('stays on approving first where what it named has changed, and closes back to
   expect(primary()?.textContent).toContain('Turn on auto-merge');
 });
 
-it('approves nothing while a comment that goes with it waits for a file, and says so', async () => {
-  written.uploading = true;
+it('approves nothing while a comment that goes with it waits for a file, and can again once that’s in', async () => {
   await opened(owedOf());
   act(() => ship());
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  uploads(true);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(panel()?.textContent).toContain('A file is still uploading.');
   await later();
   send();
   await later();
   expect(asked('merge.confirm')).toEqual([]);
-  written.uploading = false;
-  says(owedOf());
+  uploads(false);
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  await later();
   send();
   await until(() => asked('merge.confirm').length === 1);
 });

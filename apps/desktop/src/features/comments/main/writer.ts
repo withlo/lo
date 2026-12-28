@@ -641,8 +641,8 @@ export class Writer {
 
   /**
    * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
-   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began, as once
-   * the view acts as another account.
+   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began: once the
+   * view acts as another account, or its tab has closed.
    */
   async keeping<T>(
     id: string,
@@ -655,7 +655,7 @@ export class Writer {
     try {
       return await send();
     } catch (error) {
-      if (error instanceof IpcError && error.code === 'account') {
+      if (error instanceof IpcError && (error.code === 'account' || error.code === 'missing')) {
         this.save(id, as, place, text, undefined, on);
       }
       throw error;

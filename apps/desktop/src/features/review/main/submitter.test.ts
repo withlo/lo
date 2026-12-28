@@ -704,6 +704,16 @@ describe('submitting', () => {
     expect(summary()).toMatchObject({ text: 'Kept', sent: null });
   });
 
+  test('keeps the summary as it was pressed of a review that would go without a comment still uploading', async () => {
+    const { made, summary, sent } = setup({ uploading: true });
+    await expect(made.submit('t1', HEAD, 'COMMENT', 'Kept')).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'uploading' },
+    });
+    expect(summary()).toMatchObject({ text: 'Kept', sent: null });
+    expect(sent).toEqual([]);
+  });
+
   test('says the review is on its way, then that it isn’t, before every refusal but those it gives at once', async () => {
     const busy = setup({ answers: [lost()] });
     await busy.made.submit('t1', HEAD, 'COMMENT', 'Hm');

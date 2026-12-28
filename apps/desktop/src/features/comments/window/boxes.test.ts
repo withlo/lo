@@ -1206,6 +1206,17 @@ describe('a switch of the repo’s account', () => {
     await vi.waitFor(() => expect(saved().at(-1)).toEqual(['rozed-bot', `${SHOT}\nShip it?`]));
   });
 
+  test('says of two that wait for their files, at once, that neither went', async () => {
+    const { over } = await twoSentUploading();
+    switched();
+    expect(notice()).toMatchObject({
+      title: 'Couldn’t send 2 comments on #94',
+      body: ACCOUNT_CHANGED,
+    });
+    await over;
+    expect(asked('comments.send')).toEqual([]);
+  });
+
   test.each<[string, SendOutcome, string]>([
     [
       'is refused',
@@ -1822,6 +1833,23 @@ async function sentUploading() {
   return { ...made, sent, answer: (outcome: SendOutcome) => answer(outcome) };
 }
 
+/**
+ * One sent with a file still on its way into it, and another on line 6 after it: what settles once
+ * both sends are over.
+ */
+async function twoSentUploading() {
+  const { drawn, sent } = await sentUploading();
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 6 } }, 'review');
+  const { composer, on } = drawn.at(-1)!;
+  composer.insert = (text) => composer.replace(0, 0, `${text}\n`);
+  composer.replace(0, 0, 'And this?');
+  on.files?.([png()]);
+  await vi.waitFor(() => expect(composer.text).toContain('lo-upload:'));
+  const over = Promise.all([sent, send(boxIn(drawn.at(-1)!), 'review')]);
+  expect(outbox.get(VIEW).map(({ state }) => state)).toEqual(['uploading', 'uploading']);
+  return { over };
+}
+
 /** `c` on old line 5, which the diff has on line 7 once it starts elsewhere, `text` typed. */
 async function onOldFive(text: string) {
   const fake = fakeDiff();
@@ -1964,6 +1992,37 @@ describe('its tab closing', () => {
     openedAgain('again', [row(place, 'Ship it?', { restored: true })]);
     await vi.waitFor(() => expect(drawn.at(-1)?.composer).toMatchObject({ text: 'Ship it?' }));
     await vi.waitFor(() => expect(drawn.at(-1)?.composer.focused).toBeGreaterThan(0));
+  });
+
+  test('says how many of a pull request’s waited so, an edit with them, in one toast, and opens the first', async () => {
+    const on = (repo: string, number: number, place: DraftPlaceRow) => {
+      const pullRequest = { kind: 'pull', owner: 'rozed-dev', repo, number };
+      return { pull: pullRequest, as: 'rozed-bot', place };
+    };
+    answers['comments.unsaid'] = () => [
+      on('e2e', 94, onLines(null, 5)),
+      on('docs', 7, onLines(null, 5)),
+      on('e2e', 94, { kind: 'edit', thread: 'T1', comment: 'C1' }),
+    ];
+    await sayUnsaid();
+    const body = 'A file was still uploading.';
+    expect(notices()).toMatchObject([
+      { title: 'Couldn’t send 2 comments on rozed-dev/e2e#94', body },
+      { title: 'Couldn’t send the comment on rozed-dev/docs#7', body },
+    ]);
+    const { drawn } = fakeDiff();
+    answers['comments.openAgain'] = () => 'again';
+    notices()[0]!.action!.onClick();
+    await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
+    openedAgain('again', [
+      row(onLines(null, 5), 'Ship it?', { restored: true }),
+      row(onLines(null, 6), 'And this?', { restored: true }),
+    ]);
+    await vi.waitFor(() =>
+      expect(
+        drawn.find(({ composer }) => composer.text === 'Ship it?')?.composer.focused,
+      ).toBeGreaterThan(0),
+    );
   });
 
   test('takes no focus for a draft asked for once the reader has done something since', async () => {
@@ -3719,6 +3778,15 @@ describe('sending', () => {
       await sent;
       expect(asked('comments.send')).toEqual([]);
       await vi.waitFor(() => expect(saved().at(-1)).toEqual(['rozed-bot', `${SHOT}\nShip it?`]));
+    });
+
+    test('its tab closes with another that waits so, and one toast says that neither went', async () => {
+      const { over } = await twoSentUploading();
+      close();
+      await over;
+      expect(asked('comments.send')).toEqual([]);
+      const both = { title: 'Couldn’t send 2 comments on #94', body: 'Its tab closed first.' };
+      expect(notices()).toContainEqual(expect.objectContaining(both));
     });
   });
 

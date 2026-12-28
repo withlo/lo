@@ -663,9 +663,6 @@ export class Submitter {
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
     }
-    if (this.#options.reviews.uploading(login, pull)) {
-      return { kind: 'refused', refusal: { kind: 'uploading' } };
-    }
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
     const notShown = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
@@ -681,7 +678,11 @@ export class Submitter {
       }
       return { kind: 'refused', refusal };
     }
+    // Whatever comes of it: as it's pressed, its window leaves keeping the summary to main.
     this.#summaryChanges(target, () => this.#options.drafts.saveSummary(login, pull, body));
+    if (this.#options.reviews.uploading(login, pull)) {
+      return { kind: 'refused', refusal: { kind: 'uploading' } };
+    }
     this.#press(target, { event, on: at, pending: undefined }, press);
     this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.

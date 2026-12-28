@@ -3712,13 +3712,13 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
  * the note saying the rest. From another tab it names the pull request, and one whose tab closed
  * meanwhile opens that again too. One left with the account its view had is a draft of that account,
  * which the switch's own toast counts, with the way back: this one names the pull request, and has
- * no button.
+ * no button. Where the same is so of `count` of its pull request's, it says how many, once.
  */
-function toastAway(box: Box, note: BoxNote): void {
+function toastAway(box: Box, note: BoxNote, count = 1): void {
   const { place } = box.state;
   const { closedOn } = box;
   const left = switchedAway.has(box);
-  const title = note.title ?? couldnt(place.kind === 'edit' ? 'edit' : 'comment');
+  const title = note.title ?? couldnt(place.kind === 'edit' ? 'edit' : 'comment', count);
   const here = !left && activeTab()?.id === box.view;
   const elsewhere = closedOn ?? (here ? undefined : pullIn(box.view));
   const label = closedOn ? OPEN_DRAFT : inTimeline(place) ? SHOW_COMMENT : SHOW_THREAD;
@@ -3969,14 +3969,19 @@ function openSought(view: string): void {
 
 /**
  * Says each comment that waited for a file to upload as the window it was pressed in went, and so
- * didn't go, in a toast: as this window opens, each once there's room for it.
+ * didn't go, in a toast for each pull request, whose button opens the first there: as this window
+ * opens, each once there's room for it.
  */
 export async function sayUnsaid(): Promise<void> {
-  for (const { pull, as, place } of await main().unsaid()) {
+  const unsent = Map.groupBy(await main().unsaid(), ({ pull }) => pullKey(pull));
+  for (const [first, ...others] of unsent.values()) {
+    if (!first) continue;
     await roomForNote();
+    const { pull, as, place } = first;
     const { owner, repo, number } = pull;
+    const couldntSend = couldnt(place.kind === 'edit' ? 'edit' : 'comment', 1 + others.length);
     // Its tab may never have been open here, so its repo is said too.
-    const title = `${couldnt(place.kind === 'edit' ? 'edit' : 'comment')} on ${owner}/${repo}#${number}`;
+    const title = `${couldntSend} on ${owner}/${repo}#${number}`;
     const onClick = () => {
       withdraw(title, STILL_UPLOADING);
       openDraft({ pull, as }, pull, place);
@@ -4532,9 +4537,9 @@ export function draftsIn(view: string): number {
  * draft of the account that wrote it, which brings it back as the view acts as it again, with what
  * was sent on the pull request itself that its timeline doesn't show yet. What main refuses to save
  * is kept here meanwhile, as that account's ({@link keepUnsaved}). A draft that account discarded
- * doesn't come back as the other's. Of one that was sent, a toast says it didn't go, where main
- * hasn't been asked to send it yet, as while it waits for a file, or that it isn't confirmed, where
- * Lo is still looking for it.
+ * doesn't come back as the other's. Of those that were sent, a toast says they didn't go, where main
+ * hasn't been asked to send them yet, as while they wait for a file, or that one isn't confirmed,
+ * where Lo is still looking for it.
  */
 export function leaveBoxes(view: string): void {
   const own = views.get(view);
@@ -4557,13 +4562,13 @@ export function leaveBoxes(view: string): void {
   if (discarded?.view === view) setDiscarded(undefined);
   aheadOfRows.set(view, false);
   replyingChanged(view);
+  const unsent = boxes.filter((box) => handing.has(box));
+  for (const box of unsent) stopWaiting(box);
+  const [first] = unsent;
+  const note = { key: 'switched', tone: 'danger', text: ACCOUNT_CHANGED } as const;
+  if (first) toastAway(first, note, unsent.length);
   for (const box of boxes) {
-    if (handing.has(box)) {
-      stopWaiting(box);
-      toastAway(box, { key: 'switched', tone: 'danger', text: ACCOUNT_CHANGED });
-    } else if (box.state.sending === 'checking') {
-      box.set({ sending: 'unknown' });
-    }
+    if (!unsent.includes(box) && box.state.sending === 'checking') box.set({ sending: 'unknown' });
   }
 }
 
@@ -4591,15 +4596,17 @@ function withdrawSaved(key: string): void {
 /**
  * Says that the drafts among `boxes`, whose tab showed `pull` and closed, are saved, once main has
  * them, or that it couldn't save one. Its button opens the one that was open, or the last, again.
- * One on its way to GitHub says itself how that goes, and one sent that main didn't have yet as the
- * tab closed says it didn't go.
+ * One on its way to GitHub says itself how that goes, and a toast says how many sent that main didn't
+ * have yet as the tab closed didn't go.
  */
 function saySaved(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!pull) return;
   for (const box of boxes) box.closedOn = pull;
   const written = boxes.filter(hasWords);
   const late = written.filter((box) => handing.has(box));
-  for (const box of late) toastAway(box, { key: 'closed', tone: 'danger', text: CLOSED_FIRST });
+  const [first] = late;
+  const note = { key: 'closed', tone: 'danger', text: CLOSED_FIRST } as const;
+  if (first) toastAway(first, note, late.length);
   const drafts = written.filter((box) => !late.includes(box) && !box.state.busy);
   const kept = [...late, ...drafts];
   const last = drafts.findLast((box) => box.open) ?? kept.at(-1);
