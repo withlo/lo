@@ -330,6 +330,7 @@ describe('a review the reader submitted', () => {
       body: 'Ship it.',
       url: '',
       verdict: 'approved',
+      dismissed: false,
       revision: 2,
       hidden: false,
       comments: 2,
