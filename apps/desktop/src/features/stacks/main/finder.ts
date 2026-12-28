@@ -692,7 +692,8 @@ export class StackFinder {
       }
       followed.offered = plan?.offer && { offer: plan.offer, start: plan.start, below };
       const own = plan?.start?.kind === 'baseBranch' ? undefined : plan?.start?.commit;
-      if (own !== followed.own) {
+      // Until what came of the layer below is looked up, they start where they did.
+      if (!plan?.look && own !== followed.own) {
         followed.own = own;
         owns.push([tab.id, own]);
       }
