@@ -369,6 +369,12 @@ const WRITES_READ_BACK_AFTER = 2000;
  * poll that follows, in milliseconds.
  */
 const SUMMARY_FRESH_FOR = 5000;
+/**
+ * How many of GitHub's points finding one repository's stacks takes in an hour at most: a tenth of
+ * the 5,000 an account has.
+ */
+const STACK_POINTS = 500;
+const HOUR = 60 * 60_000;
 /** How long a repository's rulesets are kept before they're read again. */
 const TRUNK_RULES_MAX_AGE = 30 * 60_000;
 /**
@@ -599,11 +605,20 @@ interface RepoState {
    */
   needed: number;
   /**
-   * The pull requests the last poll to start reads around, by {@link seedKey}: one that's watched
-   * since, or has moved, has it polled at once.
+   * The pull requests the last poll that was answered read around, by {@link seedKey}: one that's
+   * watched since, or has moved, has it polled at once.
    */
   around: ReadonlySet<string>;
+  /** How many polls in a row failed, and when one that's owed at once may be tried again. */
+  failures: number;
+  retryAt: number | undefined;
   list: Cached<OpenPullRequestList> | undefined;
+  /** Whether `list` is only what a poll had found so far, which the cache doesn't have. */
+  partial: boolean;
+  /** What the last poll that was answered keeps for the next one ({@link Neighbours.kept}). */
+  kept: unknown;
+  /** The points its polls took in the last hour, each with when, by the monotonic clock. */
+  spent: { readonly at: number; readonly points: number }[];
   rules: Cached<TrunkRuleList> | undefined;
   /** How many reads of `rules` in a row couldn't read the rulesets, and when they may be read again. */
   rulesFailures: number;
@@ -678,6 +693,11 @@ type Outcome =
       kind: 'repo';
       list: OpenPullRequestList;
       rules: TrunkRuleList | undefined;
+      /** Whether the rulesets were read again, or tried. */
+      tried: boolean;
+      kept: unknown;
+      /** What it read around, by {@link seedKey}. */
+      around: ReadonlySet<string>;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
@@ -1031,7 +1051,12 @@ export class Poller {
         schedule: new Schedule(),
         needed: 0,
         around: new Set(),
+        failures: 0,
+        retryAt: undefined,
         list: undefined,
+        partial: false,
+        kept: undefined,
+        spent: [],
         rules: undefined,
         rulesFailures: 0,
         rulesRetryAt: undefined,
@@ -2595,21 +2620,21 @@ export class Poller {
       due.push({ ...each, priority: () => (this.#offline ? 'foreground' : priority()) });
     };
     /**
-     * Notes `job`, polled as `schedule` and `tier` say, or now if it's `owed`, unless its tier isn't
-     * polled at all.
+     * Notes `job`, polled as `schedule` and `tier` say, or at `owed` if it's owed sooner, unless its
+     * tier isn't polled at all.
      */
     const poll = (
       schedule: Schedule,
       tier: Tier,
       job: Job,
       priority: () => ReadPriority,
-      owed = false,
+      owed?: number,
     ) => {
       const every = interval(tier, this.#presence, rateLimit, config);
       if (every === undefined) return;
       const forced = schedule.isForced();
-      const last = owed ? undefined : schedule.lastPolled;
-      const at = forced ? now : this.#onceBack(last === undefined ? now : last + every);
+      const last = schedule.lastPolled;
+      const at = forced ? now : this.#onceBack(owed ?? (last === undefined ? now : last + every));
       add({ key: keyOf(job), job, at, priority, ticket: schedule.forced, forced });
     };
     /** Notes what else is due of `state`'s pull request. */
@@ -2645,7 +2670,8 @@ export class Poller {
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
       const owed = job.ask.seeds.some((seed) => !state.around.has(seedKey(seed)));
-      poll(state.schedule, 'watched', job, priority, owed);
+      const at = owed ? Math.max(now, state.retryAt ?? now) : undefined;
+      poll(state.schedule, 'watched', job, priority, at);
     }
     return due;
   }
@@ -2672,13 +2698,22 @@ export class Poller {
     if (seeds.length === 0) return undefined;
     const wall = this.#config.now();
     const { rules, list, rulesRetryAt, written } = state;
+    const spent = state.spent.reduce(
+      (total, { at, points }) => (now - at < HOUR ? total + points : total),
+      0,
+    );
     return {
       kind: 'repo',
       repo: state.repo,
       ask: {
         seeds,
+        front: this.#open?.repo.equals(state.repo) ? this.#open.number : undefined,
         known: list?.value,
         carry: list !== undefined && wall - list.fetchedAt < CARRY_MAX_AGE,
+        kept: state.kept,
+        afresh: state.schedule.isForced(),
+        room: STACK_POINTS - spent,
+        spend: (points) => state.spent.push({ at: this.#config.monotonic(), points }),
         rules: rules?.value,
         readRules:
           rules === undefined ||
@@ -2696,10 +2731,16 @@ export class Poller {
    * list; or whoever looks at the open pull request, whose stack isn't known yet or which they
    * refreshed, behind the rest of what's on screen.
    */
-  #listPriority({ repo, schedule, needed, list }: RepoState): ReadPriority {
+  #listPriority({ repo, schedule, needed, list, around, partial }: RepoState): ReadPriority {
     if (needed > schedule.served) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
-    const known = list !== undefined && isAround(list.value, this.#open.number);
+    const { number } = this.#open;
+    // One from the cache is from before Lo started.
+    const known =
+      list !== undefined &&
+      (around.size > 0 || partial) &&
+      isAround(list.value, number) &&
+      !list.value.commits.reading.includes(number);
     return known && !schedule.isForced() ? 'background' : 'next';
   }
 
@@ -2941,11 +2982,17 @@ export class Poller {
       case 'repo': {
         const { repo, ask, written } = job;
         const state = this.#repos.get(repo.key);
-        // Whatever comes of it: one that fails isn't tried again at once.
-        if (state) state.around = new Set(ask.seeds.map(seedKey));
         const read = this.#readNeighbours;
         if (read === undefined) throw new Error('nothing reads the open pull requests');
-        return { kind: 'repo', ...(await read(client, repo, ask)), written };
+        if (state)
+          state.spent = state.spent.filter(({ at }) => this.#config.monotonic() - at < HOUR);
+        const at = this.#config.now();
+        const part: NeighboursAsk['part'] = (list, rules) => {
+          if (state && written === state.written) this.#partRead(state, list, rules, at);
+        };
+        const found = await read(client, repo, { ...ask, part });
+        const around = new Set(ask.seeds.map(seedKey));
+        return { kind: 'repo', ...found, tried: ask.readRules, around, written };
       }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
@@ -2955,6 +3002,24 @@ export class Poller {
       default:
         throw new Error(`a poll Lo doesn't know: ${JSON.stringify(job satisfies never)}`);
     }
+  }
+
+  /**
+   * Takes in what a poll of a watched repository has found so far, which it began to read at `at`:
+   * the stack on screen, while the rest is still being read. The cache gets only the whole.
+   */
+  #partRead(state: RepoState, list: OpenPullRequestList, rules: TrunkRuleList, at: number): void {
+    const { repo } = state;
+    if (this.#repos.get(repo.key) !== state) return;
+    if (!state.rules) {
+      state.rules = { value: rules, fetchedAt: at };
+      this.#emit({ kind: 'trunkRules', repo });
+    }
+    state.list = { value: list, fetchedAt: at };
+    state.partial = true;
+    this.#emit({ kind: 'openPullRequests', repo, list });
+    this.#wake();
+    this.#changed();
   }
 
   /** Notes which reads kept for `pull` are out of date as its poll is sent ({@link ReadState.passed}). */
@@ -3028,6 +3093,13 @@ export class Poller {
       // Fetched or not, the next poll fetches them if they're still out of date.
       const state = this.#pulls.get(job.pull.key);
       if (state?.detailsDue === job.check) state.detailsDue = undefined;
+    }
+    const repo = job.kind === 'repo' && !result.ok ? this.#repos.get(job.repo.key) : undefined;
+    if (repo) {
+      const { openInterval, watchedInterval, jitter, random } = this.#config;
+      repo.failures += 1;
+      const wait = backoff(repo.failures, openInterval, watchedInterval, jitter, random());
+      repo.retryAt = now + wait;
     }
     let writes: CacheWrite[] = [];
     if (answered(result)) this.#offline = undefined;
@@ -3294,9 +3366,14 @@ export class Poller {
         if (!state) return writes;
         const { watchedInterval, jitter, random } = this.#config;
         const now = this.#config.monotonic();
-        const { rules, list } = outcome;
+        const { rules, list, kept, tried } = outcome;
+        state.around = outcome.around;
+        state.failures = 0;
+        state.retryAt = undefined;
         if (rules) {
-          if (rules.unavailable !== undefined) {
+          if (!tried) {
+            // Only a branch more was checked: they're read again when they're due.
+          } else if (rules.unavailable !== undefined) {
             state.rulesFailures += 1;
             const wait = backoff(
               state.rulesFailures,
@@ -3311,7 +3388,10 @@ export class Poller {
             state.rulesRetryAt = undefined;
           }
           const changed = !state.rules || !sameJson(state.rules.value, rules);
-          state.rules = { value: rules, fetchedAt: wall };
+          state.rules = {
+            value: rules,
+            fetchedAt: tried ? wall : (state.rules?.fetchedAt ?? wall),
+          };
           put(RULES, rules);
           if (changed) this.#emit({ kind: 'trunkRules', repo: target });
         }
@@ -3319,13 +3399,15 @@ export class Poller {
         // them before the write: they aren't kept. The poll the write asked for, still owed, reads
         // them again.
         if (outcome.written !== state.written) return writes;
-        const changed = !state.list || !sameJson(state.list.value, list);
-        // As of when their read started, not once the last of it was done.
-        state.list = { value: list, fetchedAt: sent.wall };
-        if (changed) {
-          put(LIST, list);
-          this.#emit({ kind: 'openPullRequests', repo: target, list });
-        } else touch(LIST);
+        state.kept = kept;
+        const same = state.list && sameJson(state.list.value, list) ? state.list.value : undefined;
+        // As of when their read started, not once the last of it was done. Unchanged, it stays the one
+        // it was, so nothing worked out from it is worked out again.
+        state.list = { value: same ?? list, fetchedAt: sent.wall };
+        if (same === undefined || state.partial) put(LIST, list);
+        else touch(LIST);
+        state.partial = false;
+        if (same === undefined) this.#emit({ kind: 'openPullRequests', repo: target, list });
         return writes;
       }
       case 'read': {

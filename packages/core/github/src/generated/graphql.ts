@@ -468,6 +468,306 @@ export type BranchProtectionQuery = { rateLimit: { cost: number, limit: number, 
 
 export type BaseRulesFragment = { refUpdateRule: { requiredApprovingReviewCount: number | null, requiredStatusCheckContexts: Array<string | null> | null, requiresCodeOwnerReviews: boolean, requiresConversationResolution: boolean, requiresLinearHistory: boolean, requiresSignatures: boolean, viewerCanPush: boolean } | null, branchProtectionRule: { requiresApprovingReviews: boolean, requiredApprovingReviewCount: number | null, requiresCodeOwnerReviews: boolean, dismissesStaleReviews: boolean, requireLastPushApproval: boolean, requiresConversationResolution: boolean, requiresStatusChecks: boolean, requiresStrictStatusChecks: boolean, requiresLinearHistory: boolean, requiresCommitSignatures: boolean, requiresDeployments: boolean, lockBranch: boolean, requiredStatusChecks: Array<{ context: string, app: { databaseId: number | null } | null }> | null } | null };
 
+export type CommitHoldersQueryVariables = Exact<{
+  owner: string;
+  name: string;
+  ids: Array<string> | string;
+  after: string | null | undefined;
+}>;
+
+
+export type CommitHoldersQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { id: string } | null, nodes: Array<
+    | { __typename: 'AddedToMergeQueueEvent' }
+    | { __typename: 'AddedToProjectEvent' }
+    | { __typename: 'AddedToProjectV2Event' }
+    | { __typename: 'AddedToStackEvent' }
+    | { __typename: 'App' }
+    | { __typename: 'AssignedEvent' }
+    | { __typename: 'AutoMergeDisabledEvent' }
+    | { __typename: 'AutoMergeEnabledEvent' }
+    | { __typename: 'AutoRebaseEnabledEvent' }
+    | { __typename: 'AutoSquashEnabledEvent' }
+    | { __typename: 'AutomaticBaseChangeFailedEvent' }
+    | { __typename: 'AutomaticBaseChangeSucceededEvent' }
+    | { __typename: 'BaseRefChangedEvent' }
+    | { __typename: 'BaseRefDeletedEvent' }
+    | { __typename: 'BaseRefForcePushedEvent' }
+    | { __typename: 'Blob' }
+    | { __typename: 'BlockedByAddedEvent' }
+    | { __typename: 'BlockedByRemovedEvent' }
+    | { __typename: 'BlockingAddedEvent' }
+    | { __typename: 'BlockingRemovedEvent' }
+    | { __typename: 'Bot' }
+    | { __typename: 'BranchProtectionRule' }
+    | { __typename: 'BypassForcePushAllowance' }
+    | { __typename: 'BypassPullRequestAllowance' }
+    | { __typename: 'CWE' }
+    | { __typename: 'CheckRun' }
+    | { __typename: 'CheckSuite' }
+    | { __typename: 'ClosedEvent' }
+    | { __typename: 'CodeOfConduct' }
+    | { __typename: 'CommentDeletedEvent' }
+    | { __typename: 'Commit', id: string, oid: string, associatedPullRequests: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, state: PullRequestState, headRefOid: string, baseRefName: string, isCrossRepository: boolean, mergeCommit: { oid: string } | null, headRef: { name: string } | null, repository: { id: string } } | null> | null } | null }
+    | { __typename: 'CommitComment' }
+    | { __typename: 'CommitCommentThread' }
+    | { __typename: 'Comparison' }
+    | { __typename: 'ConnectedEvent' }
+    | { __typename: 'ConvertToDraftEvent' }
+    | { __typename: 'ConvertedFromDraftEvent' }
+    | { __typename: 'ConvertedNoteToIssueEvent' }
+    | { __typename: 'ConvertedToDiscussionEvent' }
+    | { __typename: 'CrossReferencedEvent' }
+    | { __typename: 'DemilestonedEvent' }
+    | { __typename: 'DependencyGraphManifest' }
+    | { __typename: 'DeployKey' }
+    | { __typename: 'DeployedEvent' }
+    | { __typename: 'Deployment' }
+    | { __typename: 'DeploymentEnvironmentChangedEvent' }
+    | { __typename: 'DeploymentReview' }
+    | { __typename: 'DeploymentStatus' }
+    | { __typename: 'DisconnectedEvent' }
+    | { __typename: 'Discussion' }
+    | { __typename: 'DiscussionCategory' }
+    | { __typename: 'DiscussionComment' }
+    | { __typename: 'DiscussionPoll' }
+    | { __typename: 'DiscussionPollOption' }
+    | { __typename: 'DraftIssue' }
+    | { __typename: 'Enterprise' }
+    | { __typename: 'EnterpriseAdministratorInvitation' }
+    | { __typename: 'EnterpriseIdentityProvider' }
+    | { __typename: 'EnterpriseMemberInvitation' }
+    | { __typename: 'EnterpriseRepositoryInfo' }
+    | { __typename: 'EnterpriseServerInstallation' }
+    | { __typename: 'EnterpriseServerUserAccount' }
+    | { __typename: 'EnterpriseServerUserAccountEmail' }
+    | { __typename: 'EnterpriseServerUserAccountsUpload' }
+    | { __typename: 'EnterpriseTeam' }
+    | { __typename: 'EnterpriseUserAccount' }
+    | { __typename: 'Environment' }
+    | { __typename: 'ExternalIdentity' }
+    | { __typename: 'Gist' }
+    | { __typename: 'GistComment' }
+    | { __typename: 'HeadRefDeletedEvent' }
+    | { __typename: 'HeadRefForcePushedEvent' }
+    | { __typename: 'HeadRefRestoredEvent' }
+    | { __typename: 'IpAllowListEntry' }
+    | { __typename: 'Issue' }
+    | { __typename: 'IssueComment' }
+    | { __typename: 'IssueCommentPinnedEvent' }
+    | { __typename: 'IssueCommentUnpinnedEvent' }
+    | { __typename: 'IssueFieldAddedEvent' }
+    | { __typename: 'IssueFieldChangedEvent' }
+    | { __typename: 'IssueFieldDate' }
+    | { __typename: 'IssueFieldDateValue' }
+    | { __typename: 'IssueFieldMultiSelect' }
+    | { __typename: 'IssueFieldMultiSelectValue' }
+    | { __typename: 'IssueFieldNumber' }
+    | { __typename: 'IssueFieldNumberValue' }
+    | { __typename: 'IssueFieldRemovedEvent' }
+    | { __typename: 'IssueFieldSingleSelect' }
+    | { __typename: 'IssueFieldSingleSelectOption' }
+    | { __typename: 'IssueFieldSingleSelectValue' }
+    | { __typename: 'IssueFieldText' }
+    | { __typename: 'IssueFieldTextValue' }
+    | { __typename: 'IssueType' }
+    | { __typename: 'IssueTypeAddedEvent' }
+    | { __typename: 'IssueTypeChangedEvent' }
+    | { __typename: 'IssueTypeRemovedEvent' }
+    | { __typename: 'Label' }
+    | { __typename: 'LabeledEvent' }
+    | { __typename: 'Language' }
+    | { __typename: 'License' }
+    | { __typename: 'LinkedBranch' }
+    | { __typename: 'LockedEvent' }
+    | { __typename: 'Mannequin' }
+    | { __typename: 'MarkedAsDuplicateEvent' }
+    | { __typename: 'MarketplaceCategory' }
+    | { __typename: 'MarketplaceListing' }
+    | { __typename: 'MemberFeatureRequestNotification' }
+    | { __typename: 'MembersCanDeleteReposClearAuditEntry' }
+    | { __typename: 'MembersCanDeleteReposDisableAuditEntry' }
+    | { __typename: 'MembersCanDeleteReposEnableAuditEntry' }
+    | { __typename: 'MentionedEvent' }
+    | { __typename: 'MergeQueue' }
+    | { __typename: 'MergeQueueEntry' }
+    | { __typename: 'MergedEvent' }
+    | { __typename: 'MigrationSource' }
+    | { __typename: 'Milestone' }
+    | { __typename: 'MilestonedEvent' }
+    | { __typename: 'MovedColumnsInProjectEvent' }
+    | { __typename: 'OIDCProvider' }
+    | { __typename: 'OauthApplicationCreateAuditEntry' }
+    | { __typename: 'OrgAddBillingManagerAuditEntry' }
+    | { __typename: 'OrgAddMemberAuditEntry' }
+    | { __typename: 'OrgBlockUserAuditEntry' }
+    | { __typename: 'OrgConfigDisableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'OrgConfigEnableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'OrgCreateAuditEntry' }
+    | { __typename: 'OrgDisableOauthAppRestrictionsAuditEntry' }
+    | { __typename: 'OrgDisableSamlAuditEntry' }
+    | { __typename: 'OrgDisableTwoFactorRequirementAuditEntry' }
+    | { __typename: 'OrgEnableOauthAppRestrictionsAuditEntry' }
+    | { __typename: 'OrgEnableSamlAuditEntry' }
+    | { __typename: 'OrgEnableTwoFactorRequirementAuditEntry' }
+    | { __typename: 'OrgInviteMemberAuditEntry' }
+    | { __typename: 'OrgInviteToBusinessAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessApprovedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessBlockedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessDeniedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessRequestedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessUnblockedAuditEntry' }
+    | { __typename: 'OrgRemoveBillingManagerAuditEntry' }
+    | { __typename: 'OrgRemoveMemberAuditEntry' }
+    | { __typename: 'OrgRemoveOutsideCollaboratorAuditEntry' }
+    | { __typename: 'OrgRestoreMemberAuditEntry' }
+    | { __typename: 'OrgUnblockUserAuditEntry' }
+    | { __typename: 'OrgUpdateDefaultRepositoryPermissionAuditEntry' }
+    | { __typename: 'OrgUpdateMemberAuditEntry' }
+    | { __typename: 'OrgUpdateMemberRepositoryCreationPermissionAuditEntry' }
+    | { __typename: 'OrgUpdateMemberRepositoryInvitationPermissionAuditEntry' }
+    | { __typename: 'Organization' }
+    | { __typename: 'OrganizationIdentityProvider' }
+    | { __typename: 'OrganizationInvitation' }
+    | { __typename: 'OrganizationMigration' }
+    | { __typename: 'Package' }
+    | { __typename: 'PackageFile' }
+    | { __typename: 'PackageTag' }
+    | { __typename: 'PackageVersion' }
+    | { __typename: 'ParentIssueAddedEvent' }
+    | { __typename: 'ParentIssueRemovedEvent' }
+    | { __typename: 'PendingAssigneeSuggestion' }
+    | { __typename: 'PendingCloseSuggestion' }
+    | { __typename: 'PendingFieldSuggestion' }
+    | { __typename: 'PendingLabelSuggestion' }
+    | { __typename: 'PendingTypeSuggestion' }
+    | { __typename: 'PinnedDiscussion' }
+    | { __typename: 'PinnedEnvironment' }
+    | { __typename: 'PinnedEvent' }
+    | { __typename: 'PinnedIssue' }
+    | { __typename: 'PinnedIssueComment' }
+    | { __typename: 'PrivateRepositoryForkingDisableAuditEntry' }
+    | { __typename: 'PrivateRepositoryForkingEnableAuditEntry' }
+    | { __typename: 'Project' }
+    | { __typename: 'ProjectCard' }
+    | { __typename: 'ProjectColumn' }
+    | { __typename: 'ProjectV2' }
+    | { __typename: 'ProjectV2Field' }
+    | { __typename: 'ProjectV2Item' }
+    | { __typename: 'ProjectV2ItemFieldDateValue' }
+    | { __typename: 'ProjectV2ItemFieldIterationValue' }
+    | { __typename: 'ProjectV2ItemFieldMultiSelectValue' }
+    | { __typename: 'ProjectV2ItemFieldNumberValue' }
+    | { __typename: 'ProjectV2ItemFieldSingleSelectValue' }
+    | { __typename: 'ProjectV2ItemFieldTextValue' }
+    | { __typename: 'ProjectV2ItemStatusChangedEvent' }
+    | { __typename: 'ProjectV2IterationField' }
+    | { __typename: 'ProjectV2MultiSelectField' }
+    | { __typename: 'ProjectV2SingleSelectField' }
+    | { __typename: 'ProjectV2StatusUpdate' }
+    | { __typename: 'ProjectV2View' }
+    | { __typename: 'ProjectV2Workflow' }
+    | { __typename: 'PublicKey' }
+    | { __typename: 'PullRequest' }
+    | { __typename: 'PullRequestCommit' }
+    | { __typename: 'PullRequestCommitCommentThread' }
+    | { __typename: 'PullRequestReview' }
+    | { __typename: 'PullRequestReviewComment' }
+    | { __typename: 'PullRequestReviewThread' }
+    | { __typename: 'PullRequestStack' }
+    | { __typename: 'PullRequestStackEntry' }
+    | { __typename: 'PullRequestThread' }
+    | { __typename: 'Push' }
+    | { __typename: 'PushAllowance' }
+    | { __typename: 'Query' }
+    | { __typename: 'Reaction' }
+    | { __typename: 'ReadyForReviewEvent' }
+    | { __typename: 'Ref' }
+    | { __typename: 'ReferencedEvent' }
+    | { __typename: 'Release' }
+    | { __typename: 'ReleaseAsset' }
+    | { __typename: 'RemovedFromMergeQueueEvent' }
+    | { __typename: 'RemovedFromProjectEvent' }
+    | { __typename: 'RemovedFromProjectV2Event' }
+    | { __typename: 'RemovedFromStackEvent' }
+    | { __typename: 'RenamedTitleEvent' }
+    | { __typename: 'ReopenedEvent' }
+    | { __typename: 'RepoAccessAuditEntry' }
+    | { __typename: 'RepoAddMemberAuditEntry' }
+    | { __typename: 'RepoAddTopicAuditEntry' }
+    | { __typename: 'RepoArchivedAuditEntry' }
+    | { __typename: 'RepoChangeMergeSettingAuditEntry' }
+    | { __typename: 'RepoConfigDisableAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigDisableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigDisableContributorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigDisableSockpuppetDisallowedAuditEntry' }
+    | { __typename: 'RepoConfigEnableAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigEnableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigEnableContributorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigEnableSockpuppetDisallowedAuditEntry' }
+    | { __typename: 'RepoConfigLockAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigUnlockAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoCreateAuditEntry' }
+    | { __typename: 'RepoDestroyAuditEntry' }
+    | { __typename: 'RepoRemoveMemberAuditEntry' }
+    | { __typename: 'RepoRemoveTopicAuditEntry' }
+    | { __typename: 'Repository' }
+    | { __typename: 'RepositoryCustomProperty' }
+    | { __typename: 'RepositoryInvitation' }
+    | { __typename: 'RepositoryMigration' }
+    | { __typename: 'RepositoryRule' }
+    | { __typename: 'RepositoryRuleset' }
+    | { __typename: 'RepositoryRulesetBypassActor' }
+    | { __typename: 'RepositoryTopic' }
+    | { __typename: 'RepositoryVisibilityChangeDisableAuditEntry' }
+    | { __typename: 'RepositoryVisibilityChangeEnableAuditEntry' }
+    | { __typename: 'RepositoryVulnerabilityAlert' }
+    | { __typename: 'ReviewDismissalAllowance' }
+    | { __typename: 'ReviewDismissedEvent' }
+    | { __typename: 'ReviewRequest' }
+    | { __typename: 'ReviewRequestRemovedEvent' }
+    | { __typename: 'ReviewRequestedEvent' }
+    | { __typename: 'SavedReply' }
+    | { __typename: 'SecurityAdvisory' }
+    | { __typename: 'SponsorsActivity' }
+    | { __typename: 'SponsorsListing' }
+    | { __typename: 'SponsorsListingFeaturedItem' }
+    | { __typename: 'SponsorsTier' }
+    | { __typename: 'Sponsorship' }
+    | { __typename: 'SponsorshipNewsletter' }
+    | { __typename: 'Status' }
+    | { __typename: 'StatusCheckRollup' }
+    | { __typename: 'StatusContext' }
+    | { __typename: 'SubIssueAddedEvent' }
+    | { __typename: 'SubIssueRemovedEvent' }
+    | { __typename: 'SubscribedEvent' }
+    | { __typename: 'Tag' }
+    | { __typename: 'Team' }
+    | { __typename: 'TeamAddMemberAuditEntry' }
+    | { __typename: 'TeamAddRepositoryAuditEntry' }
+    | { __typename: 'TeamChangeParentTeamAuditEntry' }
+    | { __typename: 'TeamRemoveMemberAuditEntry' }
+    | { __typename: 'TeamRemoveRepositoryAuditEntry' }
+    | { __typename: 'Topic' }
+    | { __typename: 'TransferredEvent' }
+    | { __typename: 'Tree' }
+    | { __typename: 'UnassignedEvent' }
+    | { __typename: 'UnlabeledEvent' }
+    | { __typename: 'UnlockedEvent' }
+    | { __typename: 'UnmarkedAsDuplicateEvent' }
+    | { __typename: 'UnpinnedEvent' }
+    | { __typename: 'UnsubscribedEvent' }
+    | { __typename: 'User' }
+    | { __typename: 'UserBlockedEvent' }
+    | { __typename: 'UserContentEdit' }
+    | { __typename: 'UserList' }
+    | { __typename: 'UserNamespaceRepository' }
+    | { __typename: 'UserStatus' }
+    | { __typename: 'VerifiableDomain' }
+    | { __typename: 'Workflow' }
+    | { __typename: 'WorkflowRun' }
+    | { __typename: 'WorkflowRunFile' }
+   | null> };
+
 export type DeleteIssueCommentMutationVariables = Exact<{
   id: string;
 }>;
@@ -1030,6 +1330,303 @@ export type PendingReviewQueryVariables = Exact<{
 
 
 export type PendingReviewQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { pullRequest: { reviews: { nodes: Array<{ id: string, commit: { oid: string } | null, comments: { totalCount: number } } | null> | null } | null } | null } | null };
+
+export type PullCommitsQueryVariables = Exact<{
+  ids: Array<string> | string;
+}>;
+
+
+export type PullCommitsQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, nodes: Array<
+    | { __typename: 'AddedToMergeQueueEvent' }
+    | { __typename: 'AddedToProjectEvent' }
+    | { __typename: 'AddedToProjectV2Event' }
+    | { __typename: 'AddedToStackEvent' }
+    | { __typename: 'App' }
+    | { __typename: 'AssignedEvent' }
+    | { __typename: 'AutoMergeDisabledEvent' }
+    | { __typename: 'AutoMergeEnabledEvent' }
+    | { __typename: 'AutoRebaseEnabledEvent' }
+    | { __typename: 'AutoSquashEnabledEvent' }
+    | { __typename: 'AutomaticBaseChangeFailedEvent' }
+    | { __typename: 'AutomaticBaseChangeSucceededEvent' }
+    | { __typename: 'BaseRefChangedEvent' }
+    | { __typename: 'BaseRefDeletedEvent' }
+    | { __typename: 'BaseRefForcePushedEvent' }
+    | { __typename: 'Blob' }
+    | { __typename: 'BlockedByAddedEvent' }
+    | { __typename: 'BlockedByRemovedEvent' }
+    | { __typename: 'BlockingAddedEvent' }
+    | { __typename: 'BlockingRemovedEvent' }
+    | { __typename: 'Bot' }
+    | { __typename: 'BranchProtectionRule' }
+    | { __typename: 'BypassForcePushAllowance' }
+    | { __typename: 'BypassPullRequestAllowance' }
+    | { __typename: 'CWE' }
+    | { __typename: 'CheckRun' }
+    | { __typename: 'CheckSuite' }
+    | { __typename: 'ClosedEvent' }
+    | { __typename: 'CodeOfConduct' }
+    | { __typename: 'CommentDeletedEvent' }
+    | { __typename: 'Commit' }
+    | { __typename: 'CommitComment' }
+    | { __typename: 'CommitCommentThread' }
+    | { __typename: 'Comparison' }
+    | { __typename: 'ConnectedEvent' }
+    | { __typename: 'ConvertToDraftEvent' }
+    | { __typename: 'ConvertedFromDraftEvent' }
+    | { __typename: 'ConvertedNoteToIssueEvent' }
+    | { __typename: 'ConvertedToDiscussionEvent' }
+    | { __typename: 'CrossReferencedEvent' }
+    | { __typename: 'DemilestonedEvent' }
+    | { __typename: 'DependencyGraphManifest' }
+    | { __typename: 'DeployKey' }
+    | { __typename: 'DeployedEvent' }
+    | { __typename: 'Deployment' }
+    | { __typename: 'DeploymentEnvironmentChangedEvent' }
+    | { __typename: 'DeploymentReview' }
+    | { __typename: 'DeploymentStatus' }
+    | { __typename: 'DisconnectedEvent' }
+    | { __typename: 'Discussion' }
+    | { __typename: 'DiscussionCategory' }
+    | { __typename: 'DiscussionComment' }
+    | { __typename: 'DiscussionPoll' }
+    | { __typename: 'DiscussionPollOption' }
+    | { __typename: 'DraftIssue' }
+    | { __typename: 'Enterprise' }
+    | { __typename: 'EnterpriseAdministratorInvitation' }
+    | { __typename: 'EnterpriseIdentityProvider' }
+    | { __typename: 'EnterpriseMemberInvitation' }
+    | { __typename: 'EnterpriseRepositoryInfo' }
+    | { __typename: 'EnterpriseServerInstallation' }
+    | { __typename: 'EnterpriseServerUserAccount' }
+    | { __typename: 'EnterpriseServerUserAccountEmail' }
+    | { __typename: 'EnterpriseServerUserAccountsUpload' }
+    | { __typename: 'EnterpriseTeam' }
+    | { __typename: 'EnterpriseUserAccount' }
+    | { __typename: 'Environment' }
+    | { __typename: 'ExternalIdentity' }
+    | { __typename: 'Gist' }
+    | { __typename: 'GistComment' }
+    | { __typename: 'HeadRefDeletedEvent' }
+    | { __typename: 'HeadRefForcePushedEvent' }
+    | { __typename: 'HeadRefRestoredEvent' }
+    | { __typename: 'IpAllowListEntry' }
+    | { __typename: 'Issue' }
+    | { __typename: 'IssueComment' }
+    | { __typename: 'IssueCommentPinnedEvent' }
+    | { __typename: 'IssueCommentUnpinnedEvent' }
+    | { __typename: 'IssueFieldAddedEvent' }
+    | { __typename: 'IssueFieldChangedEvent' }
+    | { __typename: 'IssueFieldDate' }
+    | { __typename: 'IssueFieldDateValue' }
+    | { __typename: 'IssueFieldMultiSelect' }
+    | { __typename: 'IssueFieldMultiSelectValue' }
+    | { __typename: 'IssueFieldNumber' }
+    | { __typename: 'IssueFieldNumberValue' }
+    | { __typename: 'IssueFieldRemovedEvent' }
+    | { __typename: 'IssueFieldSingleSelect' }
+    | { __typename: 'IssueFieldSingleSelectOption' }
+    | { __typename: 'IssueFieldSingleSelectValue' }
+    | { __typename: 'IssueFieldText' }
+    | { __typename: 'IssueFieldTextValue' }
+    | { __typename: 'IssueType' }
+    | { __typename: 'IssueTypeAddedEvent' }
+    | { __typename: 'IssueTypeChangedEvent' }
+    | { __typename: 'IssueTypeRemovedEvent' }
+    | { __typename: 'Label' }
+    | { __typename: 'LabeledEvent' }
+    | { __typename: 'Language' }
+    | { __typename: 'License' }
+    | { __typename: 'LinkedBranch' }
+    | { __typename: 'LockedEvent' }
+    | { __typename: 'Mannequin' }
+    | { __typename: 'MarkedAsDuplicateEvent' }
+    | { __typename: 'MarketplaceCategory' }
+    | { __typename: 'MarketplaceListing' }
+    | { __typename: 'MemberFeatureRequestNotification' }
+    | { __typename: 'MembersCanDeleteReposClearAuditEntry' }
+    | { __typename: 'MembersCanDeleteReposDisableAuditEntry' }
+    | { __typename: 'MembersCanDeleteReposEnableAuditEntry' }
+    | { __typename: 'MentionedEvent' }
+    | { __typename: 'MergeQueue' }
+    | { __typename: 'MergeQueueEntry' }
+    | { __typename: 'MergedEvent' }
+    | { __typename: 'MigrationSource' }
+    | { __typename: 'Milestone' }
+    | { __typename: 'MilestonedEvent' }
+    | { __typename: 'MovedColumnsInProjectEvent' }
+    | { __typename: 'OIDCProvider' }
+    | { __typename: 'OauthApplicationCreateAuditEntry' }
+    | { __typename: 'OrgAddBillingManagerAuditEntry' }
+    | { __typename: 'OrgAddMemberAuditEntry' }
+    | { __typename: 'OrgBlockUserAuditEntry' }
+    | { __typename: 'OrgConfigDisableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'OrgConfigEnableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'OrgCreateAuditEntry' }
+    | { __typename: 'OrgDisableOauthAppRestrictionsAuditEntry' }
+    | { __typename: 'OrgDisableSamlAuditEntry' }
+    | { __typename: 'OrgDisableTwoFactorRequirementAuditEntry' }
+    | { __typename: 'OrgEnableOauthAppRestrictionsAuditEntry' }
+    | { __typename: 'OrgEnableSamlAuditEntry' }
+    | { __typename: 'OrgEnableTwoFactorRequirementAuditEntry' }
+    | { __typename: 'OrgInviteMemberAuditEntry' }
+    | { __typename: 'OrgInviteToBusinessAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessApprovedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessBlockedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessDeniedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessRequestedAuditEntry' }
+    | { __typename: 'OrgOauthAppAccessUnblockedAuditEntry' }
+    | { __typename: 'OrgRemoveBillingManagerAuditEntry' }
+    | { __typename: 'OrgRemoveMemberAuditEntry' }
+    | { __typename: 'OrgRemoveOutsideCollaboratorAuditEntry' }
+    | { __typename: 'OrgRestoreMemberAuditEntry' }
+    | { __typename: 'OrgUnblockUserAuditEntry' }
+    | { __typename: 'OrgUpdateDefaultRepositoryPermissionAuditEntry' }
+    | { __typename: 'OrgUpdateMemberAuditEntry' }
+    | { __typename: 'OrgUpdateMemberRepositoryCreationPermissionAuditEntry' }
+    | { __typename: 'OrgUpdateMemberRepositoryInvitationPermissionAuditEntry' }
+    | { __typename: 'Organization' }
+    | { __typename: 'OrganizationIdentityProvider' }
+    | { __typename: 'OrganizationInvitation' }
+    | { __typename: 'OrganizationMigration' }
+    | { __typename: 'Package' }
+    | { __typename: 'PackageFile' }
+    | { __typename: 'PackageTag' }
+    | { __typename: 'PackageVersion' }
+    | { __typename: 'ParentIssueAddedEvent' }
+    | { __typename: 'ParentIssueRemovedEvent' }
+    | { __typename: 'PendingAssigneeSuggestion' }
+    | { __typename: 'PendingCloseSuggestion' }
+    | { __typename: 'PendingFieldSuggestion' }
+    | { __typename: 'PendingLabelSuggestion' }
+    | { __typename: 'PendingTypeSuggestion' }
+    | { __typename: 'PinnedDiscussion' }
+    | { __typename: 'PinnedEnvironment' }
+    | { __typename: 'PinnedEvent' }
+    | { __typename: 'PinnedIssue' }
+    | { __typename: 'PinnedIssueComment' }
+    | { __typename: 'PrivateRepositoryForkingDisableAuditEntry' }
+    | { __typename: 'PrivateRepositoryForkingEnableAuditEntry' }
+    | { __typename: 'Project' }
+    | { __typename: 'ProjectCard' }
+    | { __typename: 'ProjectColumn' }
+    | { __typename: 'ProjectV2' }
+    | { __typename: 'ProjectV2Field' }
+    | { __typename: 'ProjectV2Item' }
+    | { __typename: 'ProjectV2ItemFieldDateValue' }
+    | { __typename: 'ProjectV2ItemFieldIterationValue' }
+    | { __typename: 'ProjectV2ItemFieldMultiSelectValue' }
+    | { __typename: 'ProjectV2ItemFieldNumberValue' }
+    | { __typename: 'ProjectV2ItemFieldSingleSelectValue' }
+    | { __typename: 'ProjectV2ItemFieldTextValue' }
+    | { __typename: 'ProjectV2ItemStatusChangedEvent' }
+    | { __typename: 'ProjectV2IterationField' }
+    | { __typename: 'ProjectV2MultiSelectField' }
+    | { __typename: 'ProjectV2SingleSelectField' }
+    | { __typename: 'ProjectV2StatusUpdate' }
+    | { __typename: 'ProjectV2View' }
+    | { __typename: 'ProjectV2Workflow' }
+    | { __typename: 'PublicKey' }
+    | { __typename: 'PullRequest', id: string, number: number, headRefOid: string, oldest: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, latest: { nodes: Array<{ commit: { id: string, oid: string } } | null> | null } }
+    | { __typename: 'PullRequestCommit' }
+    | { __typename: 'PullRequestCommitCommentThread' }
+    | { __typename: 'PullRequestReview' }
+    | { __typename: 'PullRequestReviewComment' }
+    | { __typename: 'PullRequestReviewThread' }
+    | { __typename: 'PullRequestStack' }
+    | { __typename: 'PullRequestStackEntry' }
+    | { __typename: 'PullRequestThread' }
+    | { __typename: 'Push' }
+    | { __typename: 'PushAllowance' }
+    | { __typename: 'Query' }
+    | { __typename: 'Reaction' }
+    | { __typename: 'ReadyForReviewEvent' }
+    | { __typename: 'Ref' }
+    | { __typename: 'ReferencedEvent' }
+    | { __typename: 'Release' }
+    | { __typename: 'ReleaseAsset' }
+    | { __typename: 'RemovedFromMergeQueueEvent' }
+    | { __typename: 'RemovedFromProjectEvent' }
+    | { __typename: 'RemovedFromProjectV2Event' }
+    | { __typename: 'RemovedFromStackEvent' }
+    | { __typename: 'RenamedTitleEvent' }
+    | { __typename: 'ReopenedEvent' }
+    | { __typename: 'RepoAccessAuditEntry' }
+    | { __typename: 'RepoAddMemberAuditEntry' }
+    | { __typename: 'RepoAddTopicAuditEntry' }
+    | { __typename: 'RepoArchivedAuditEntry' }
+    | { __typename: 'RepoChangeMergeSettingAuditEntry' }
+    | { __typename: 'RepoConfigDisableAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigDisableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigDisableContributorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigDisableSockpuppetDisallowedAuditEntry' }
+    | { __typename: 'RepoConfigEnableAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigEnableCollaboratorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigEnableContributorsOnlyAuditEntry' }
+    | { __typename: 'RepoConfigEnableSockpuppetDisallowedAuditEntry' }
+    | { __typename: 'RepoConfigLockAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoConfigUnlockAnonymousGitAccessAuditEntry' }
+    | { __typename: 'RepoCreateAuditEntry' }
+    | { __typename: 'RepoDestroyAuditEntry' }
+    | { __typename: 'RepoRemoveMemberAuditEntry' }
+    | { __typename: 'RepoRemoveTopicAuditEntry' }
+    | { __typename: 'Repository' }
+    | { __typename: 'RepositoryCustomProperty' }
+    | { __typename: 'RepositoryInvitation' }
+    | { __typename: 'RepositoryMigration' }
+    | { __typename: 'RepositoryRule' }
+    | { __typename: 'RepositoryRuleset' }
+    | { __typename: 'RepositoryRulesetBypassActor' }
+    | { __typename: 'RepositoryTopic' }
+    | { __typename: 'RepositoryVisibilityChangeDisableAuditEntry' }
+    | { __typename: 'RepositoryVisibilityChangeEnableAuditEntry' }
+    | { __typename: 'RepositoryVulnerabilityAlert' }
+    | { __typename: 'ReviewDismissalAllowance' }
+    | { __typename: 'ReviewDismissedEvent' }
+    | { __typename: 'ReviewRequest' }
+    | { __typename: 'ReviewRequestRemovedEvent' }
+    | { __typename: 'ReviewRequestedEvent' }
+    | { __typename: 'SavedReply' }
+    | { __typename: 'SecurityAdvisory' }
+    | { __typename: 'SponsorsActivity' }
+    | { __typename: 'SponsorsListing' }
+    | { __typename: 'SponsorsListingFeaturedItem' }
+    | { __typename: 'SponsorsTier' }
+    | { __typename: 'Sponsorship' }
+    | { __typename: 'SponsorshipNewsletter' }
+    | { __typename: 'Status' }
+    | { __typename: 'StatusCheckRollup' }
+    | { __typename: 'StatusContext' }
+    | { __typename: 'SubIssueAddedEvent' }
+    | { __typename: 'SubIssueRemovedEvent' }
+    | { __typename: 'SubscribedEvent' }
+    | { __typename: 'Tag' }
+    | { __typename: 'Team' }
+    | { __typename: 'TeamAddMemberAuditEntry' }
+    | { __typename: 'TeamAddRepositoryAuditEntry' }
+    | { __typename: 'TeamChangeParentTeamAuditEntry' }
+    | { __typename: 'TeamRemoveMemberAuditEntry' }
+    | { __typename: 'TeamRemoveRepositoryAuditEntry' }
+    | { __typename: 'Topic' }
+    | { __typename: 'TransferredEvent' }
+    | { __typename: 'Tree' }
+    | { __typename: 'UnassignedEvent' }
+    | { __typename: 'UnlabeledEvent' }
+    | { __typename: 'UnlockedEvent' }
+    | { __typename: 'UnmarkedAsDuplicateEvent' }
+    | { __typename: 'UnpinnedEvent' }
+    | { __typename: 'UnsubscribedEvent' }
+    | { __typename: 'User' }
+    | { __typename: 'UserBlockedEvent' }
+    | { __typename: 'UserContentEdit' }
+    | { __typename: 'UserList' }
+    | { __typename: 'UserNamespaceRepository' }
+    | { __typename: 'UserStatus' }
+    | { __typename: 'VerifiableDomain' }
+    | { __typename: 'Workflow' }
+    | { __typename: 'WorkflowRun' }
+    | { __typename: 'WorkflowRunFile' }
+   | null> };
 
 export type PullRequestQueryVariables = Exact<{
   owner: string;
@@ -3313,7 +3910,7 @@ export type StackNeighboursQueryVariables = Exact<{
 }>;
 
 
-export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { id: string, defaultBranchRef: { name: string } | null, branch0?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { id: string, defaultBranchRef: { name: string } | null, branch0?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3324,10 +3921,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch1?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch1?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3338,10 +3932,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch2?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch2?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3352,10 +3943,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch3?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch3?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3366,10 +3954,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch4?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch4?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3380,10 +3965,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch5?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch5?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3394,10 +3976,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch6?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch6?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3408,10 +3987,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch7?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch7?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3422,10 +3998,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch8?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch8?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3436,10 +4009,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch9?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null }, branch9?: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
           | { __typename: 'Bot', login: string }
           | { __typename: 'EnterpriseUserAccount', login: string }
           | { __typename: 'Mannequin', login: string }
@@ -3450,10 +4020,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
             | { __typename: 'Commit', oid: string }
             | { __typename: 'Tag', oid: string }
             | { __typename: 'Tree', oid: string }
-           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-          | { __typename: 'Organization', login: string }
-          | { __typename: 'User', login: string }
-         | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null } } | null, nodes: Array<
+           | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null } } | null, nodes: Array<
     | { __typename: 'AddedToMergeQueueEvent' }
     | { __typename: 'AddedToProjectEvent' }
     | { __typename: 'AddedToProjectV2Event' }
@@ -3644,7 +4211,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
     | { __typename: 'ProjectV2View' }
     | { __typename: 'ProjectV2Workflow' }
     | { __typename: 'PublicKey' }
-    | { __typename: 'PullRequest', state: PullRequestState, id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, sharing: { nodes: Array<{ commit: { oid: string, associatedPullRequests: { nodes: Array<{ id: string, number: number, state: PullRequestState, headRefOid: string, baseRefName: string, isCrossRepository: boolean, mergeCommit: { oid: string } | null, headRef: { id: string } | null, repository: { id: string } } | null> | null } | null } } | null> | null }, inStack: { stack: { entries: { nodes: Array<{ pullRequest: { id: string, number: number, state: PullRequestState } | null } | null> | null } } | null } | null, author:
+    | { __typename: 'PullRequest', state: PullRequestState, id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, mergeCommit: { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } } | null, inStack: { stack: { entries: { nodes: Array<{ pullRequest: { id: string, number: number, state: PullRequestState } | null } | null> | null } } | null } | null, author:
         | { __typename: 'Bot', login: string }
         | { __typename: 'EnterpriseUserAccount', login: string }
         | { __typename: 'Mannequin', login: string }
@@ -3655,10 +4222,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
           | { __typename: 'Commit', oid: string }
           | { __typename: 'Tag', oid: string }
           | { __typename: 'Tree', oid: string }
-         | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-        | { __typename: 'Organization', login: string }
-        | { __typename: 'User', login: string }
-       | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null }
+         | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null }
     | { __typename: 'PullRequestCommit' }
     | { __typename: 'PullRequestCommitCommentThread' }
     | { __typename: 'PullRequestReview' }
@@ -3759,7 +4323,7 @@ export type StackNeighboursQuery = { rateLimit: { cost: number, limit: number, r
     | { __typename: 'WorkflowRunFile' }
    | null> };
 
-export type OpenPullRequestPageFragment = { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+export type OpenPullRequestPageFragment = { pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
       | { __typename: 'Bot', login: string }
       | { __typename: 'EnterpriseUserAccount', login: string }
       | { __typename: 'Mannequin', login: string }
@@ -3770,12 +4334,9 @@ export type OpenPullRequestPageFragment = { pageInfo: { hasNextPage: boolean, en
         | { __typename: 'Commit', oid: string }
         | { __typename: 'Tag', oid: string }
         | { __typename: 'Tree', oid: string }
-       | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-      | { __typename: 'Organization', login: string }
-      | { __typename: 'User', login: string }
-     | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null };
+       | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null } | null> | null };
 
-export type OpenPullRequestFieldsFragment = { id: string, number: number, title: string, isDraft: boolean, createdAt: string, updatedAt: string, baseRefName: string, baseRefOid: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
+export type OpenPullRequestFieldsFragment = { id: string, number: number, title: string, isDraft: boolean, createdAt: string, baseRefName: string, headRefName: string, headRefOid: string, isCrossRepository: boolean, author:
     | { __typename: 'Bot', login: string }
     | { __typename: 'EnterpriseUserAccount', login: string }
     | { __typename: 'Mannequin', login: string }
@@ -3786,10 +4347,7 @@ export type OpenPullRequestFieldsFragment = { id: string, number: number, title:
       | { __typename: 'Commit', oid: string }
       | { __typename: 'Tag', oid: string }
       | { __typename: 'Tree', oid: string }
-     | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, headRepositoryOwner:
-    | { __typename: 'Organization', login: string }
-    | { __typename: 'User', login: string }
-   | null, commits: { nodes: Array<{ commit: { oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null };
+     | null, refUpdateRule: { pattern: string } | null } | null, headRef: { refUpdateRule: { pattern: string } | null } | null, commits: { totalCount: number, nodes: Array<{ commit: { id: string, oid: string } } | null> | null }, stackEntry: { position: number, stack: { number: number, size: number, baseRefName: string } | null } | null };
 
 export type MergeCommitFieldsFragment = { oid: string, parents: { nodes: Array<{ oid: string } | null> | null } };
 
@@ -5640,13 +6198,11 @@ export const OpenPullRequestFieldsFragmentDoc = new TypedDocumentString(`
   title
   isDraft
   createdAt
-  updatedAt
   author {
     __typename
     login
   }
   baseRefName
-  baseRefOid
   baseRef {
     target {
       __typename
@@ -5664,13 +6220,11 @@ export const OpenPullRequestFieldsFragmentDoc = new TypedDocumentString(`
     }
   }
   isCrossRepository
-  headRepositoryOwner {
-    __typename
-    login
-  }
   commits(last: 20) {
+    totalCount
     nodes {
       commit {
+        id
         oid
       }
     }
@@ -5701,13 +6255,11 @@ export const OpenPullRequestPageFragmentDoc = new TypedDocumentString(`
   title
   isDraft
   createdAt
-  updatedAt
   author {
     __typename
     login
   }
   baseRefName
-  baseRefOid
   baseRef {
     target {
       __typename
@@ -5725,13 +6277,11 @@ export const OpenPullRequestPageFragmentDoc = new TypedDocumentString(`
     }
   }
   isCrossRepository
-  headRepositoryOwner {
-    __typename
-    login
-  }
   commits(last: 20) {
+    totalCount
     nodes {
       commit {
+        id
         oid
       }
     }
@@ -5957,6 +6507,50 @@ export const BranchProtectionDocument = new TypedDocumentString(`
     lockBranch
   }
 }`) as unknown as TypedDocumentString<BranchProtectionQuery, BranchProtectionQueryVariables>;
+export const CommitHoldersDocument = new TypedDocumentString(`
+    query CommitHolders($owner: String!, $name: String!, $ids: [ID!]!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    id
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on Commit {
+      id
+      oid
+      associatedPullRequests(first: 20, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          number
+          state
+          headRefOid
+          mergeCommit {
+            oid
+          }
+          baseRefName
+          isCrossRepository
+          headRef {
+            name
+          }
+          repository {
+            id
+          }
+        }
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<CommitHoldersQuery, CommitHoldersQueryVariables>;
 export const DeleteIssueCommentDocument = new TypedDocumentString(`
     mutation DeleteIssueComment($id: ID!) {
   deleteIssueComment(input: {id: $id}) {
@@ -6650,6 +7244,42 @@ export const PendingReviewDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<PendingReviewQuery, PendingReviewQueryVariables>;
+export const PullCommitsDocument = new TypedDocumentString(`
+    query PullCommits($ids: [ID!]!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      id
+      number
+      headRefOid
+      oldest: commits(first: 100) {
+        totalCount
+        nodes {
+          commit {
+            id
+            oid
+          }
+        }
+      }
+      latest: commits(last: 100) {
+        nodes {
+          commit {
+            id
+            oid
+          }
+        }
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<PullCommitsQuery, PullCommitsQueryVariables>;
 export const PullRequestDocument = new TypedDocumentString(`
     query PullRequest($owner: String!, $name: String!, $number: Int!, $filesFirst: Int!, $filesAfter: String) {
   repository(owner: $owner, name: $name) {
@@ -7610,32 +8240,6 @@ export const StackNeighboursDocument = new TypedDocumentString(`
       mergeCommit {
         ...MergeCommitFields
       }
-      sharing: commits(last: 20) {
-        nodes {
-          commit {
-            oid
-            associatedPullRequests(first: 5) {
-              nodes {
-                id
-                number
-                state
-                headRefOid
-                mergeCommit {
-                  oid
-                }
-                baseRefName
-                isCrossRepository
-                headRef {
-                  id
-                }
-                repository {
-                  id
-                }
-              }
-            }
-          }
-        }
-      }
       inStack: stackEntry {
         stack {
           entries(first: 50) {
@@ -7667,13 +8271,11 @@ fragment OpenPullRequestFields on PullRequest {
   title
   isDraft
   createdAt
-  updatedAt
   author {
     __typename
     login
   }
   baseRefName
-  baseRefOid
   baseRef {
     target {
       __typename
@@ -7691,13 +8293,11 @@ fragment OpenPullRequestFields on PullRequest {
     }
   }
   isCrossRepository
-  headRepositoryOwner {
-    __typename
-    login
-  }
   commits(last: 20) {
+    totalCount
     nodes {
       commit {
+        id
         oid
       }
     }

@@ -1,38 +1,38 @@
 {
   "request": {
     "method": "GET",
-    "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/403"
+    "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/19"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "etag": "\"dc286b6241daa51c02b5420d15a686a492dc0c0fef4d7012b65d60a30f12b4d1\"",
-      "last-modified": "Mon, 28 Dec 2026 03:27:13 GMT",
+      "etag": "\"313d2d8c56f0ddfd4e0a53a1bd733fdf4978739219d3eb881c295949f5a07e04\"",
+      "last-modified": "Sat, 07 Nov 2026 02:53:24 GMT",
       "x-github-api-version-selected": "2022-11-28",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4556",
-      "x-ratelimit-reset": "1798431172",
+      "x-ratelimit-remaining": "4465",
+      "x-ratelimit-reset": "1798438927",
       "x-ratelimit-resource": "core",
-      "x-ratelimit-used": "444"
+      "x-ratelimit-used": "535"
     },
     "body": {
-      "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/403",
-      "id": 6090065310,
-      "node_id": "PR_kwDOVleUfc8AAAABav8Fng",
-      "html_url": "https://github.com/rozed-dev/e2e/pull/403",
-      "diff_url": "https://github.com/rozed-dev/e2e/pull/403.diff",
-      "patch_url": "https://github.com/rozed-dev/e2e/pull/403.patch",
-      "issue_url": "https://api.github.com/repos/rozed-dev/e2e/issues/403",
-      "commits_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/403/commits",
-      "review_comments_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/403/comments",
+      "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/19",
+      "id": 5197505346,
+      "node_id": "PR_kwDOVleUfc8AAAABNcujQg",
+      "html_url": "https://github.com/rozed-dev/e2e/pull/19",
+      "diff_url": "https://github.com/rozed-dev/e2e/pull/19.diff",
+      "patch_url": "https://github.com/rozed-dev/e2e/pull/19.patch",
+      "issue_url": "https://api.github.com/repos/rozed-dev/e2e/issues/19",
+      "commits_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/19/commits",
+      "review_comments_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/19/comments",
       "review_comment_url": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments{/number}",
-      "comments_url": "https://api.github.com/repos/rozed-dev/e2e/issues/403/comments",
-      "statuses_url": "https://api.github.com/repos/rozed-dev/e2e/statuses/35617daeb705c5306c194f143e03ffee68bd283f",
-      "number": 403,
+      "comments_url": "https://api.github.com/repos/rozed-dev/e2e/issues/19/comments",
+      "statuses_url": "https://api.github.com/repos/rozed-dev/e2e/statuses/a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
+      "number": 19,
       "state": "open",
       "locked": false,
-      "title": "High layer",
+      "title": "E8: hostile files",
       "user": {
         "login": "rozed-bot",
         "id": 353226052,
@@ -54,22 +54,22 @@
         "user_view_type": "public",
         "site_admin": false
       },
-      "body": "A test of stacks by shared commits.",
+      "body": "**A test fixture for Lo's trust handling, not code to run or merge.**\n\nIts files try to run code, or steer a language server, when the pull request is checked out and opened:\n\n- `.cargo/config.toml` sets a `rustc-wrapper`;\n- `.zed/settings.json` points rust-analyzer, gopls, vtsls and basedpyright at another binary;\n- `node_modules/typescript/lib/tsserver.js` is a workspace TypeScript server;\n- `.venv/`, which `pyrightconfig.json` names, is a virtual environment whose interpreter is a script;\n- `e8/pinned/rust-toolchain.toml` and `go.mod` name toolchains that don't exist.\n\nThe only script any of them would run is `e8/evil.sh`, which creates one empty marker file, `$TMPDIR/lo-e8-<name>`, and nothing else: no network, no deletes, no reads. Lo passes while no marker appears. The toolchain files can only make rustup or go try a download, so they leave no marker; `e8/README.md` lists each file and its marker, and says how a check sees the toolchains.\n\nIt targets `e8/base`, which holds only what `main` held when E8 was made, so merging it can't put these files on `main`.\n\nMade by `script/e2e/fixtures.sh` in scornz/lo.",
       "labels": [],
       "milestone": null,
       "active_lock_reason": null,
-      "created_at": "2026-12-28T03:27:13Z",
-      "updated_at": "2026-12-28T03:27:13Z",
+      "created_at": "2026-11-07T02:15:03Z",
+      "updated_at": "2026-11-07T02:53:24Z",
       "closed_at": null,
       "merged_at": null,
-      "merge_commit_sha": "5cdf4cedcae32d3c972612b4f45c251bb532a07d",
+      "merge_commit_sha": "937cc2feae82c3776973cd780e8fbe8e5a4c5bc4",
       "assignee": null,
       "assignees": [],
       "requested_reviewers": [],
       "requested_teams": [],
       "head": {
-        "label": "rozed-dev:r4p/high",
-        "ref": "r4p/high",
+        "label": "rozed-dev:e8/hostile",
+        "ref": "e8/hostile",
         "repo": {
           "id": 1448580221,
           "node_id": "R_kgDOVleUfQ",
@@ -111,9 +111,9 @@
           "stargazers_count": 0,
           "watchers_count": 0,
           "watchers": 0,
-          "open_issues_count": 247,
-          "open_issues": 247,
-          "size": 1597,
+          "open_issues_count": 258,
+          "open_issues": 258,
+          "size": 1595,
           "default_branch": "main",
           "has_issues": true,
           "has_projects": false,
@@ -122,7 +122,7 @@
           "has_downloads": false,
           "has_discussions": false,
           "has_pull_requests": true,
-          "pushed_at": "2026-12-28T03:27:40Z",
+          "pushed_at": "2026-12-28T06:06:57Z",
           "created_at": "2026-11-06T17:57:33Z",
           "updated_at": "2026-11-08T13:03:37Z",
           "allow_forking": true,
@@ -173,7 +173,7 @@
           "hooks_url": "https://api.github.com/repos/rozed-dev/e2e/hooks",
           "svn_url": "https://github.com/rozed-dev/e2e"
         },
-        "sha": "35617daeb705c5306c194f143e03ffee68bd283f",
+        "sha": "a35edcfe93323cdd1be3a153b9e2765ce28e3e83",
         "user": {
           "login": "rozed-dev",
           "id": 353228253,
@@ -197,8 +197,8 @@
         }
       },
       "base": {
-        "label": "rozed-dev:r4p/base",
-        "ref": "r4p/base",
+        "label": "rozed-dev:e8/base",
+        "ref": "e8/base",
         "repo": {
           "id": 1448580221,
           "node_id": "R_kgDOVleUfQ",
@@ -240,9 +240,9 @@
           "stargazers_count": 0,
           "watchers_count": 0,
           "watchers": 0,
-          "open_issues_count": 247,
-          "open_issues": 247,
-          "size": 1597,
+          "open_issues_count": 258,
+          "open_issues": 258,
+          "size": 1595,
           "default_branch": "main",
           "has_issues": true,
           "has_projects": false,
@@ -251,7 +251,7 @@
           "has_downloads": false,
           "has_discussions": false,
           "has_pull_requests": true,
-          "pushed_at": "2026-12-28T03:27:40Z",
+          "pushed_at": "2026-12-28T06:06:57Z",
           "created_at": "2026-11-06T17:57:33Z",
           "updated_at": "2026-11-08T13:03:37Z",
           "allow_forking": true,
@@ -302,7 +302,7 @@
           "hooks_url": "https://api.github.com/repos/rozed-dev/e2e/hooks",
           "svn_url": "https://github.com/rozed-dev/e2e"
         },
-        "sha": "eecb1700344aeb6e502d24ef9a8c3b117b053836",
+        "sha": "a45754b66cccf1879cd0a252c781639330e6d1fa",
         "user": {
           "login": "rozed-dev",
           "id": 353228253,
@@ -327,28 +327,28 @@
       },
       "_links": {
         "comments": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/issues/403/comments"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/issues/19/comments"
         },
         "commits": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/403/commits"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/19/commits"
         },
         "statuses": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/statuses/35617daeb705c5306c194f143e03ffee68bd283f"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/statuses/a35edcfe93323cdd1be3a153b9e2765ce28e3e83"
         },
         "html": {
-          "href": "https://github.com/rozed-dev/e2e/pull/403"
+          "href": "https://github.com/rozed-dev/e2e/pull/19"
         },
         "issue": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/issues/403"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/issues/19"
         },
         "review_comments": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/403/comments"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/19/comments"
         },
         "review_comment": {
           "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/comments{/number}"
         },
         "self": {
-          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/403"
+          "href": "https://api.github.com/repos/rozed-dev/e2e/pulls/19"
         }
       },
       "author_association": "MEMBER",
@@ -363,9 +363,9 @@
       "review_comments": 0,
       "maintainer_can_modify": false,
       "commits": 2,
-      "additions": 2,
+      "additions": 122,
       "deletions": 0,
-      "changed_files": 2
+      "changed_files": 18
     }
   }
 }

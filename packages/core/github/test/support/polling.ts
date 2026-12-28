@@ -199,29 +199,34 @@ export interface PollingOptions {
   config?: Partial<PollConfig> | undefined;
   /** Decides whether each write and upload may go. */
   guard?: WriteGuard | undefined;
+  /** Reads what's around the watched pull requests, in place of {@link readSeeds}. */
+  readNeighbours?: ReadNeighbours | undefined;
 }
 
 /**
  * The watched pull requests themselves, in a step, and the rulesets: `@lo/stacks` reads what's around
  * them.
  */
-const readSeeds: ReadNeighbours = async (client, repo, { seeds, rules, readRules }) => {
+export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
+  const { seeds, rules, readRules, spend } = ask;
   const ids = seeds.map(({ id }) => id);
   const [step, read] = await Promise.all([
     stackNeighbours(client, repo, ids, []),
     readRules ? readTrunkRules(client, repo, rules) : undefined,
   ]);
+  spend(step.cost);
   const list = {
     around: seeds.map(({ number }) => number),
     pullRequests: step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
     truncated: false,
     leftOut: [],
+    commits: { reading: [], unread: [] },
     defaultBranch: step.defaultBranch,
     merged: [],
     lookups: [],
     mergedTruncated: false,
   };
-  return { list, rules: read };
+  return { list, rules: read, kept: undefined };
 };
 
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */
@@ -297,7 +302,7 @@ export class Polling {
       // the governor's tests hold Lo's own intervals.
       config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
       log: (message) => this.logs.push(message),
-      readNeighbours: readSeeds,
+      readNeighbours: this.#options.readNeighbours ?? readSeeds,
       guard: this.#options.guard,
       seen: (_login, pull, heads, when) => {
         const seen = this.heads.get(pull.key) ?? [];

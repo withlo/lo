@@ -2,15 +2,13 @@
 # (`docs/design.md`, "Finding stacks"), a step at a time out from the ones Lo shows, so it never
 # reads a repository's whole list, which in a large one takes GitHub ten seconds and more.
 #
-# $ids are pull requests found already. Each comes as it is now, with what it leads to by its commits
-# and its GitHub stack: the pull requests that hold one of its commits too, such as the layer below
-# or above, or a lower layer squash-merged since; those merged into its own branch, which others may
-# still sit on; and the stack's other layers. GitHub names a commit's first five; the rest are found
-# from each other.
+# $ids are pull requests found already. Each comes as it is now, with the other layers of its GitHub
+# stack. Who else holds its commits is asked apart (`CommitHolders`), since that alone may take
+# GitHub seconds.
 #
 # Each of the ten branches is asked for the pull requests onto it ($base) or from it ($head), newest
-# first. $ask leaves out those not needed, which then cost nothing. For a pull request in no stack it
-# costs 1 point, for a stack of five 2, and takes GitHub half a second to a second.
+# first. $ask leaves out those not needed, which then cost nothing. It costs 1 point, or 10 for ten
+# branches' next pages of a hundred, and takes GitHub about half a second.
 query StackNeighbours(
   $owner: String!
   $name: String!
@@ -178,34 +176,6 @@ query StackNeighbours(
       mergeCommit {
         ...MergeCommitFields
       }
-      sharing: commits(last: 20) {
-        nodes {
-          commit {
-            oid
-            associatedPullRequests(first: 5) {
-              nodes {
-                id
-                number
-                state
-                headRefOid
-                mergeCommit {
-                  oid
-                }
-                baseRefName
-                isCrossRepository
-                # Null once the branch is deleted.
-                headRef {
-                  id
-                }
-                # A fork's pull requests hold its commits too.
-                repository {
-                  id
-                }
-              }
-            }
-          }
-        }
-      }
       inStack: stackEntry {
         stack {
           entries(first: 50) {
@@ -242,16 +212,13 @@ fragment OpenPullRequestFields on PullRequest {
   title
   isDraft
   createdAt
-  updatedAt
   author {
     __typename
     login
   }
   baseRefName
-  baseRefOid
   baseRef {
-    # The base branch's tip now, which baseRefOid, set when the head last moved, isn't. Null once the
-    # branch is deleted.
+    # The base branch's tip now. Null once the branch is deleted.
     target {
       __typename
       oid
@@ -270,14 +237,12 @@ fragment OpenPullRequestFields on PullRequest {
     }
   }
   isCrossRepository
-  headRepositoryOwner {
-    __typename
-    login
-  }
   # Oldest first, so the last is the head.
   commits(last: 20) {
+    totalCount
     nodes {
       commit {
+        id
         oid
       }
     }

@@ -1396,7 +1396,8 @@ export function readGithubStack(json: unknown): GithubStack {
   };
 }
 
-function readStacks(json: unknown): GithubStack[] {
+/** GitHub's answer for a repository's stacks. */
+export function readStacks(json: unknown): GithubStack[] {
   if (!Array.isArray(json))
     throw new GithubError({ kind: 'decode', message: "the stacks aren't a list" });
   return json.map(readGithubStack);

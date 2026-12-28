@@ -1,27 +1,38 @@
 /**
- * Reading pull requests and what each leads to (`StackNeighbours`): how much one request asks, what
- * counts as next to a pull request, and what's no answer to go on from. `@lo/stacks` has the walk.
+ * Reading pull requests and what's around them (`StackNeighbours`, `CommitHolders`, `PullCommits`):
+ * how much one request asks, who counts as holding a commit, and what's no answer to go on from.
+ * `@lo/stacks` has the walk.
  */
 
 import { expect, test } from 'vitest';
 
 import { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
-import { isAround, stackNeighbours, type OpenPullRequestList } from '../src/neighbours.ts';
+import {
+  commitHolders,
+  isAround,
+  pullCommits,
+  stackNeighbours,
+  type OpenPullRequestList,
+} from '../src/neighbours.ts';
 import { RepoRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
 
 const REPO = new RepoRef('o', 'r');
 
-/** A `StackNeighbours` request's variables, of which only these are read here. */
+/** A request's variables, of which only these are read here. */
 interface Asked {
   ids: string[];
   first: number;
+  after?: string | null;
   [name: string]: unknown;
 }
 
-/** A client whose requests `answer` answers, given each one's variables, which `asked` holds. */
-function asking(answer: (variables: Asked) => object) {
+/**
+ * A client whose requests `answer` answers, given each one's variables, which `asked` holds. One it
+ * gives nothing for gets an error page.
+ */
+function asking(answer: (variables: Asked) => object | undefined) {
   const asked: Asked[] = [];
   const client = new GithubClient({
     token: new Token('gho_FAKE'),
@@ -29,7 +40,8 @@ function asking(answer: (variables: Asked) => object) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the client sends.
       const { variables } = (await new Request(url, init).json()) as { variables: Asked };
       asked.push(variables);
-      return Response.json(answer(variables));
+      const given = answer(variables);
+      return given ? Response.json(given) : new Response('<html>', { status: 502 });
     },
   });
   return { client, asked };
@@ -53,20 +65,8 @@ function answered(variables: Asked, pulls: unknown[] = [], branch: unknown = pag
   return { data: { rateLimit: null, repository, nodes: pulls } };
 }
 
-/** Pull request 1, `head` → `main`, whose one commit `c1` is in the pull requests `shared` too. */
-function pull(shared: object[], more: object = {}) {
-  const others = shared.map((other, index) => ({
-    id: `other ${index}`,
-    number: 100 + index,
-    state: 'OPEN',
-    headRefOid: `head ${index}`,
-    mergeCommit: null,
-    baseRefName: 'main',
-    isCrossRepository: false,
-    headRef: { id: `ref ${index}` },
-    repository: { id: 'R' },
-    ...other,
-  }));
+/** Pull request 1, `head` → `main`, but for `more`. */
+function pull(more: object = {}) {
   return {
     __typename: 'PullRequest',
     id: 'P1',
@@ -77,19 +77,39 @@ function pull(shared: object[], more: object = {}) {
     headRefOid: 'c1',
     isCrossRepository: false,
     mergeCommit: null,
-    commits: { nodes: [{ commit: { oid: 'c1' } }] },
+    commits: { totalCount: 1, nodes: [{ commit: { id: 'C1', oid: 'c1' } }] },
     stackEntry: null,
-    sharing: { nodes: [{ commit: { oid: 'c1', associatedPullRequests: { nodes: others } } }] },
     inStack: null,
     ...more,
   };
 }
 
-/** The numbers of the pull requests pull request 1 leads to, sharing its commit with `shared`. */
-async function leadsTo(shared: object[], more: object = {}): Promise<number[] | undefined> {
-  const { client } = asking((variables) => answered(variables, [pull(shared, more)]));
-  const { pulls } = await stackNeighbours(client, REPO, ['P1'], []);
-  return pulls[0]?.leadsTo.map(({ number }) => number);
+/** Commit `id`, which the pull requests `holders` hold, with more after `endCursor`, if anything. */
+function commit(id: string, holders: (object | null)[] | null, endCursor: string | null = null) {
+  const nodes = holders?.map((holder, index) =>
+    holder === null
+      ? null
+      : {
+          id: `P${index}`,
+          number: index,
+          state: 'OPEN',
+          headRefOid: `head ${index}`,
+          mergeCommit: null,
+          baseRefName: 'main',
+          isCrossRepository: false,
+          headRef: { name: `branch ${index}` },
+          repository: { id: 'R' },
+          ...holder,
+        },
+  );
+  const pageInfo = { hasNextPage: endCursor !== null, endCursor };
+  const associatedPullRequests = nodes ? { pageInfo, nodes } : null;
+  return { __typename: 'Commit', id, oid: id.toLowerCase(), associatedPullRequests };
+}
+
+/** An answer with `nodes`, in the repository `R`. */
+function held(nodes: (object | null)[]) {
+  return { data: { rateLimit: { cost: 1 }, repository: { id: 'R' }, nodes } };
 }
 
 test('a step asks about 20 pull requests and 10 branches a request, and later pages apart', async () => {
@@ -117,36 +137,132 @@ test('a step asks about 20 pull requests and 10 branches a request, and later pa
   expect(step.defaultBranch).toBe('main');
 });
 
-test('what a pull request leads to is what may be a layer beside it', async () => {
-  const merged = { state: 'MERGED', mergeCommit: { oid: 'm' } };
-  // Open, or merged so its commits didn't land as they are, and none closed or of a fork's own.
-  expect(await leadsTo([{}, merged, { state: 'CLOSED' }, { repository: { id: 'fork' } }])).toEqual([
-    100, 101,
-  ]);
-  // One that only brought the commit in, and one fast-forwarded, are history.
-  const broughtIn = { state: 'MERGED', mergeCommit: { oid: 'c1' } };
-  const forwarded = { state: 'MERGED', mergeCommit: { oid: 'h' }, headRefOid: 'h' };
-  expect(await leadsTo([broughtIn, forwarded])).toEqual([]);
-  // The open layers of its GitHub stack.
+test('a pull request read by its ID gives the open layers of its GitHub stack, and no more than a branch’s page', async () => {
   const layers = ['OPEN', 'MERGED', 'OPEN'].map((state, index) => ({
     pullRequest: { id: `P${index + 1}`, number: index + 1, state },
   }));
-  const entries = { nodes: [...layers, null] };
-  expect(await leadsTo([], { inStack: { stack: { entries } } })).toEqual([3]);
+  const inStack = { stack: { entries: { nodes: [...layers, null] } } };
+  const { client } = asking((variables) => answered(variables, [pull({ inStack })]));
+  const [read] = (await stackNeighbours(client, REPO, ['P1'], [])).pulls;
+  expect(read?.inStack).toEqual([{ id: 'P3', number: 3 }]);
+  // So one read both ways isn't taken to have changed.
+  const {
+    __typename: _name,
+    state: _state,
+    mergeCommit: _merge,
+    inStack: _stack,
+    ...listed
+  } = pull();
+  expect(read?.pull).toEqual({ kind: 'open', pr: listed });
 });
 
-test('those merged into its branch lead on while their branches are there, unless many were', async () => {
-  const into = { state: 'MERGED', mergeCommit: { oid: 'c1' }, baseRefName: 'head' };
-  expect(await leadsTo([into, { ...into, headRef: null }])).toEqual([100]);
-  // As into `develop`, which hundreds merged into.
-  expect(await leadsTo(Array.from({ length: 6 }, () => into))).toEqual([]);
-  // A branch of the same name in a fork is another.
-  expect(await leadsTo([into], { isCrossRepository: true })).toEqual([]);
+test('who holds a commit is every pull request of the repository that does, but the closed ones', async () => {
+  const { client, asked } = asking(({ ids }) =>
+    held(
+      ids.map((id) =>
+        commit(
+          id,
+          [
+            {},
+            { state: 'MERGED', mergeCommit: { oid: 'm' }, headRef: null },
+            { state: 'CLOSED' },
+            { repository: { id: 'fork' } },
+            // A branch of a fork may be named as one of the repository's.
+            { isCrossRepository: true },
+          ],
+          'next',
+        ),
+      ),
+    ),
+  );
+  const ids = Array.from({ length: 25 }, (_, index) => `C${index}`);
+  const { pages, cost } = await commitHolders(client, REPO, ids, 'before');
+  expect(asked.map((each) => [each.ids.length, each.after])).toEqual([
+    [20, 'before'],
+    [5, 'before'],
+  ]);
+  expect(cost).toBe(2);
+  expect(pages.size).toBe(25);
+  expect(pages.get('C24')).toMatchObject({
+    holders: [
+      { number: 0, state: 'open', branch: 'branch 0', fromFork: false },
+      { number: 1, state: 'merged', mergedAs: 'm', branch: undefined },
+      { number: 4, state: 'open', branch: undefined, fromFork: true },
+    ],
+    next: 'next',
+    unread: false,
+  });
+});
+
+test('commits GitHub gives no full answer of are asked for again in fives, and then unread', async () => {
+  const ids = Array.from({ length: 12 }, (_, index) => `C${index}`);
+  // It finds the holders of twelve commits too much to ask, and never those of `C3` or all of `C7`'s.
+  const { client, asked } = asking((variables) =>
+    variables.ids.length > 5
+      ? undefined
+      : held(
+          variables.ids.flatMap((id) =>
+            id === 'C3' ? [null] : [commit(id, id === 'C7' ? [{}, null] : [{}])],
+          ),
+        ),
+  );
+  const { pages } = await commitHolders(client, REPO, ids);
+  expect(asked.map((each) => each.ids.length)).toEqual([12, 5, 5, 2]);
+  expect(ids.filter((id) => pages.get(id)?.unread !== false)).toEqual(['C3', 'C7']);
+  // What it did give of them is kept.
+  expect(pages.get('C7')?.holders).toHaveLength(1);
+
+  // A list with more to it, and no way to that, isn't whole either.
+  const cut = commit('C1', [{}]);
+  const more = asking(() =>
+    held([
+      {
+        ...cut,
+        associatedPullRequests: {
+          ...cut.associatedPullRequests,
+          pageInfo: page(null, true).pageInfo,
+        },
+      },
+    ]),
+  );
+  expect((await commitHolders(more.client, REPO, ['C1'])).pages.get('C1')?.unread).toBe(true);
+});
+
+test('a pull request’s commits are its first and its last hundred, and whole when that’s all of them', async () => {
+  const nodes = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, index) => ({
+      commit: { id: `C${from + index}`, oid: `c${from + index}` },
+    }));
+  const { client, asked } = asking(({ ids }) =>
+    held(
+      ids.map((id) => {
+        if (id === 'gone') return null;
+        const total = id === 'long' ? 230 : 130;
+        return {
+          __typename: 'PullRequest',
+          id,
+          number: 1,
+          headRefOid: 'head',
+          oldest: { totalCount: total, nodes: nodes(0, 100) },
+          latest: { nodes: nodes(total - 100, total) },
+        };
+      }),
+    ),
+  );
+  const { pulls } = await pullCommits(client, ['some', 'long', 'gone']);
+  expect(asked).toHaveLength(1);
+  expect(pulls.get('some')?.commits.map(({ oid }) => oid)).toEqual(
+    Array.from({ length: 130 }, (_, index) => `c${index}`),
+  );
+  expect([...pulls].map(([id, { whole }]) => [id, whole])).toEqual([
+    ['some', true],
+    ['long', false],
+  ]);
 });
 
 test('a pull request github no longer has fails alone, and a branch it left out fails the step', async () => {
   const gone = asking((variables) => ({
-    ...answered(variables, [null, pull([])]),
+    ...answered(variables, [null, pull()]),
     errors: [{ type: 'NOT_FOUND', path: ['nodes', 0], message: 'Could not resolve to a node' }],
   }));
   const { pulls } = await stackNeighbours(gone.client, REPO, ['P0', 'P1'], []);

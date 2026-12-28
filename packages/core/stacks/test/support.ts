@@ -19,6 +19,7 @@ import {
   type Stacks,
   type State,
 } from '../src/stacks.ts';
+import { askAround } from './made.ts';
 
 /**
  * `repo`'s open pull requests in `recorded`, every one of them looked around, with the merged ones
@@ -35,8 +36,7 @@ export async function readAll(
   }: { rules: TrunkRuleList; known?: OpenPullRequestList; now?: number },
 ): Promise<OpenPullRequestList> {
   const seeds = everyOpen(recorded);
-  const ask = { seeds, known, carry: true, rules, readRules: false, now };
-  return (await readNeighbours(client, repo, ask)).list;
+  return (await readNeighbours(client, repo, askAround(seeds, { known, rules, now }))).list;
 }
 
 /** A pull request built for a test, with ways to change it. */

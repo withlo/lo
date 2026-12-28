@@ -405,6 +405,7 @@ describe('where a pull request sits is unknown', () => {
       around: [1, 2, 3, 4, 5],
       truncated: false,
       leftOut: [],
+      commits: { reading: [], unread: [] },
       defaultBranch: 'main',
       merged: [],
       lookups: [{ branch: 'a', tip: undefined, found: [], at: NOW }],

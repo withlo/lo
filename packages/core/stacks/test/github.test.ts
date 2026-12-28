@@ -45,6 +45,7 @@ import { layerOf, stackOf, type Parent, type Rule, type Stacks } from '../src/st
 import { isTrunk, queueBranches, trunksAmong } from '../src/trunks.ts';
 import {
   answer,
+  askAround,
   lookedUp,
   mergedPr,
   object,
@@ -760,14 +761,11 @@ test('branches are checked one by one when the rulesets cant be read', async () 
     rulesOf('a', ['copilot_code_review']),
     rulesOf('develop', ['deletion', 'pull_request', 'merge_queue']),
   ];
-  const { list, rules = noTrunkRules() } = await readNeighbours(client(replay(all)), REPO, {
-    seeds: everyOpen(all),
-    known: undefined,
-    carry: true,
-    rules: undefined,
-    readRules: true,
-    now: NOW,
-  });
+  const { list, rules = noTrunkRules() } = await readNeighbours(
+    client(replay(all)),
+    REPO,
+    askAround(everyOpen(all), { rules: undefined, readRules: true, now: NOW }),
+  );
   expect(branchesToCheck(list)).toEqual(['a', 'develop']);
   expect(rules.unavailable).toBeDefined();
   // develop's merge_queue rule gives it a queue.

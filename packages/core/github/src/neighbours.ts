@@ -1,12 +1,14 @@
 /**
  * A repository's open pull requests as far as finding stacks needs them: those around the ones Lo
- * shows, read a step at a time (`StackNeighbours`), and the list the poller keeps of them.
- * `@lo/stacks` says which step is next.
+ * shows, read a step at a time (`StackNeighbours`), with who else holds their commits
+ * (`CommitHolders`), and the list the poller keeps of them. `@lo/stacks` says what's next.
  */
 
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import {
+  CommitHoldersDocument,
+  PullCommitsDocument,
   StackNeighboursDocument,
   type OpenPullRequestFieldsFragment,
   type StackNeighboursQuery,
@@ -31,10 +33,13 @@ export interface OpenPullRequestList {
    */
   truncated: boolean;
   /**
-   * The numbers of the pull requests with others next to them that aren't here: those beside the
-   * stacks of the ones in `around`, on the same lower layers, are read only up to a point.
+   * The numbers of the pull requests that others may be next to that aren't here: those beside the
+   * stacks of the ones in `around`, on the same lower layers, are read only up to a point, and so is
+   * who else holds the commits of a large stack's layers.
    */
   leftOut: number[];
+  /** Whose commits, of those a merge may take, may be another open pull request's too. */
+  commits: UncheckedCommits;
   /** The repository's default branch, or nothing for an empty repository. */
   defaultBranch: string | undefined;
   /**
@@ -52,6 +57,18 @@ export interface OpenPullRequestList {
    * read or after a lookup failed. Layers above them sit on those branches as roots.
    */
   mergedTruncated: boolean;
+}
+
+/**
+ * The numbers of the pull requests whose commits other open ones may hold too, unknown to Lo: of
+ * those the list was read around and the ones below them, which are all that a merge takes. Nobody is
+ * taken to hold them for want of an answer.
+ */
+export interface UncheckedCommits {
+  /** Those GitHub is still being asked about. */
+  reading: number[];
+  /** Those GitHub gave no full answer about. */
+  unread: number[];
 }
 
 /** The most open pull requests Lo reads around those it shows. */
@@ -122,23 +139,46 @@ export function stackSeed(summary: PullSummary): StackSeed {
 /** What to read of a repository's stacks, and what's known of them. */
 export interface NeighboursAsk {
   readonly seeds: readonly StackSeed[];
+  /** The number of the seed on screen, which is read first. */
+  readonly front: number | undefined;
   /** The list read before, whose pull requests are read again along with the seeds. */
   readonly known: OpenPullRequestList | undefined;
   /** Whether `known` is recent enough for its lookups of merged pull requests to carry over. */
   readonly carry: boolean;
+  /**
+   * The last read's {@link Neighbours.kept}, if Lo has it still: only what changed on GitHub since is
+   * read again, and when nothing did, it costs nothing.
+   */
+  readonly kept: unknown;
+  /**
+   * Whether what was read before is read again though GitHub's list says nothing of it, as after a
+   * write of Lo's, or when someone asks for it.
+   */
+  readonly afresh: boolean;
+  /** How many of GitHub's points it may take. What doesn't fit is said to be unknown. */
+  readonly room: number;
+  /** Hears how many points each answer took. */
+  readonly spend: (points: number) => void;
   /** The rulesets read before. */
   readonly rules: TrunkRuleList | undefined;
   /** Whether to read the rulesets again. */
   readonly readRules: boolean;
   /** The time now, in milliseconds since the Unix epoch. */
   readonly now: number;
+  /**
+   * Hears what's known so far, as soon as the stack on screen is found and each time more of it is,
+   * while the rest is still being read.
+   */
+  readonly part?: ((list: OpenPullRequestList, rules: TrunkRuleList) => void) | undefined;
 }
 
 /** What was read of a repository's stacks. */
 export interface Neighbours {
   readonly list: OpenPullRequestList;
-  /** Its rulesets, when they were read again. */
+  /** Its rulesets, when they were read again, or a branch was checked for one. */
   readonly rules: TrunkRuleList | undefined;
+  /** What the next read goes on from: only what reads them knows what's in it. */
+  readonly kept: unknown;
 }
 
 /** Reads the open pull requests around some of a repository's, as `@lo/stacks`' `readNeighbours` does. */
@@ -156,8 +196,12 @@ const PULLS_A_STEP = 20;
 const PAGE = 10;
 /** How many each page after the first has. */
 const NEXT_PAGE = 100;
-/** The most pull requests merged into another's branch that are taken for its layers. */
-const MAX_MERGED_IN = 5;
+/** How many commits one request asks who holds. */
+const COMMITS_A_STEP = 20;
+/** How many it asks about again, those GitHub gave no answer of: it may have run out of time. */
+const COMMITS_A_RETRY = 5;
+/** How many pull requests' commits one request reads. */
+const PULL_COMMITS_A_STEP = 25;
 
 /** Whose pull requests to read: those onto `branch`, or from it, after the page `after` ends. */
 export interface BranchAsk {
@@ -175,18 +219,14 @@ export interface Neighbour {
 /** A pull request read by its ID. */
 export interface NeighbourPull {
   readonly id: string;
+  readonly number: number;
   /** It, open or merged. Closed without merging, it's in no stack. */
   readonly pull:
     | { readonly kind: 'open'; readonly pr: OpenPullRequest }
     | { readonly kind: 'merged'; readonly pr: MergedPullRequest }
     | { readonly kind: 'closed' };
-  /**
-   * The pull requests of the repository that hold one of its latest commits, open or merged, but not
-   * one whose merge only brought in the commit; the other open layers of its GitHub stack; and those
-   * merged into its branch whose own are still there, which others may sit on yet, unless many are, as
-   * into a long-lived one.
-   */
-  readonly leadsTo: readonly Neighbour[];
+  /** The other open layers of its GitHub stack. */
+  readonly inStack: readonly Neighbour[];
 }
 
 /** The open pull requests onto a branch, or from it, newest first. */
@@ -204,6 +244,46 @@ export interface NeighbourStep {
   /** The pull requests asked for by ID that GitHub has and the account can see. */
   readonly pulls: readonly NeighbourPull[];
   readonly branches: readonly BranchPage[];
+  /** How many of GitHub's points it took. */
+  readonly cost: number;
+}
+
+/** A commit of a pull request's: its node ID, which GitHub is asked about it by, and its SHA. */
+export interface PullCommit {
+  readonly id: string;
+  readonly oid: string;
+}
+
+/** A pull request that holds a commit, open or merged, as GitHub's list of them has it. */
+export interface CommitHolder {
+  readonly id: string;
+  readonly number: number;
+  readonly state: 'open' | 'merged';
+  readonly head: string;
+  /** The commit it merged as, once it's merged. */
+  readonly mergedAs: string | undefined;
+  readonly base: string;
+  /** Its own branch, unless it's a fork's, or was deleted. */
+  readonly branch: string | undefined;
+  readonly fromFork: boolean;
+}
+
+/** Some of the pull requests that hold a commit, oldest first. */
+export interface HoldersPage {
+  readonly holders: readonly CommitHolder[];
+  /** What the next page comes after, unless this is the last. */
+  readonly next: string | undefined;
+  /** Whether GitHub left out some, or all, asked twice: who holds it isn't known then. */
+  readonly unread: boolean;
+}
+
+/** Every commit of a pull request's, oldest first. */
+export interface PullCommitList {
+  /** The commit it's at, with these. */
+  readonly head: string;
+  readonly commits: readonly PullCommit[];
+  /** Whether GitHub gave them all: it has at most two hundred. */
+  readonly whole: boolean;
 }
 
 type Repository = NonNullable<StackNeighboursQuery['repository']>;
@@ -256,7 +336,13 @@ export async function stackNeighbours(
     defaultBranch: steps[0]?.defaultBranch,
     pulls: steps.flatMap(({ pulls }) => pulls),
     branches: steps.flatMap(({ branches }) => branches),
+    cost: steps.reduce((total, { cost }) => total + cost, 0),
   };
+}
+
+/** How many requests {@link stackNeighbours} sends for `ids` pull requests and `branches` branches. */
+export function stepRequests(ids: number, branches: number): number {
+  return Math.max(Math.ceil(ids / PULLS_A_STEP), Math.ceil(branches / BRANCHES_A_STEP));
 }
 
 async function step(
@@ -338,9 +424,10 @@ async function step(
   return {
     defaultBranch: found.defaultBranchRef?.name,
     pulls: (data.nodes ?? []).flatMap((node) =>
-      node && 'sharing' in node ? [pullFrom(node, found.id)] : [],
+      node && 'inStack' in node ? [pullFrom(node)] : [],
     ),
     branches: asks.map((asked, index) => pageOf(asked, pages[index])),
+    cost: data.rateLimit?.cost ?? 1,
   };
 }
 
@@ -362,41 +449,138 @@ function pageOf(ask: BranchAsk, page: Repository['branch0'] | null): BranchPage 
   };
 }
 
-/** A pull request read by its ID, of the repository whose ID is `repository`. */
-function pullFrom(node: PullNode, repository: string): NeighbourPull {
-  const { state, mergeCommit, sharing, inStack, ...pr } = node;
-  const leadsTo = new Map<string, Neighbour>();
-  const mergedIn = new Map<string, Neighbour>();
-  const add = ({ id, number }: Neighbour) => {
-    if (id !== node.id) leadsTo.set(id, { id, number });
-  };
-  for (const shared of sharing.nodes ?? []) {
-    if (shared === null) continue;
-    const { oid, associatedPullRequests } = shared.commit;
-    for (const other of associatedPullRequests?.nodes ?? []) {
-      if (other === null || other.repository.id !== repository) continue;
-      if (other.state === 'OPEN') add(other);
-      if (other.state !== 'MERGED') continue;
-      const inRepository = !pr.isCrossRepository && !other.isCrossRepository;
-      if (inRepository && other.baseRefName === pr.headRefName) {
-        if (other.headRef) mergedIn.set(other.id, other);
-      } else if (![oid, other.headRefOid].includes(other.mergeCommit?.oid ?? oid)) add(other);
-    }
-  }
-  for (const entry of inStack?.stack?.entries.nodes ?? []) {
-    if (entry?.pullRequest?.state === 'OPEN') add(entry.pullRequest);
-  }
-  if (mergedIn.size <= MAX_MERGED_IN) for (const other of mergedIn.values()) add(other);
+/** A pull request read by its ID. */
+function pullFrom(node: PullNode): NeighbourPull {
+  // What a branch's page gives of it too, and no more, so the same one reads the same either way.
+  const { __typename: _, state, mergeCommit, inStack, ...pr } = node;
   return {
     id: node.id,
+    number: node.number,
     pull:
       state === 'OPEN'
         ? { kind: 'open', pr }
         : state === 'MERGED'
           ? { kind: 'merged', pr: { ...mergedFields(pr), mergeCommit } }
           : { kind: 'closed' },
-    leadsTo: [...leadsTo.values()],
+    inStack: (inStack?.stack?.entries.nodes ?? []).flatMap((entry) => {
+      const other = entry?.pullRequest;
+      return other?.state === 'OPEN' && other.id !== node.id
+        ? [{ id: other.id, number: other.number }]
+        : [];
+    }),
   };
+}
+
+/**
+ * Who holds each of the commits whose node IDs are `ids`, by ID, after the page `after` ends,
+ * {@link COMMITS_A_STEP} a request, all at once. What GitHub gives no answer of, or only part, is
+ * asked for once more, fewer at a time, and is `unread` if that gives none either.
+ */
+export async function commitHolders(
+  client: GithubClient,
+  repo: RepoRef,
+  ids: readonly string[],
+  after?: string,
+): Promise<{ readonly pages: ReadonlyMap<string, HoldersPage>; readonly cost: number }> {
+  const pages = new Map<string, HoldersPage>();
+  let cost = 0;
+  const read = async (asked: readonly string[]) => {
+    const got = await holdersOf(client, repo, asked, after);
+    cost += got.cost;
+    for (const [id, page] of got.pages) pages.set(id, page);
+  };
+  await Promise.all(chunks(ids, COMMITS_A_STEP).map(read));
+  const left = ids.filter((id) => pages.get(id)?.unread !== false);
+  await Promise.all(chunks(left, COMMITS_A_RETRY).map(read));
+  for (const id of left) {
+    if (!pages.has(id)) pages.set(id, { holders: [], next: undefined, unread: true });
+  }
+  return { pages, cost };
+}
+
+/** One request of {@link commitHolders}: only what GitHub answered, and nothing when it gave an error. */
+async function holdersOf(
+  client: GithubClient,
+  repo: RepoRef,
+  ids: readonly string[],
+  after: string | undefined,
+): Promise<{ pages: Map<string, HoldersPage>; cost: number }> {
+  const pages = new Map<string, HoldersPage>();
+  let data;
+  try {
+    const variables = { owner: repo.owner, name: repo.name, ids: [...ids], after: after ?? null };
+    // One commit GitHub gives nothing of is unread alone.
+    ({ data } = await client.graphqlWithErrors(CommitHoldersDocument, variables, 1));
+  } catch (error) {
+    if (!(error instanceof GithubError) || (error.stopsTheRead() && !timedOut(error))) throw error;
+    return { pages, cost: 1 };
+  }
+  const repository = data.repository?.id;
+  if (repository === undefined) throw notFound(`repository ${repo.toString()}`);
+  for (const node of data.nodes ?? []) {
+    if (node === null || !('associatedPullRequests' in node)) continue;
+    const nodes = node.associatedPullRequests?.nodes;
+    const { hasNextPage, endCursor } = node.associatedPullRequests?.pageInfo ?? {
+      hasNextPage: false,
+      endCursor: null,
+    };
+    pages.set(node.id, {
+      holders: (nodes ?? []).flatMap((holder): CommitHolder[] => {
+        if (holder === null || holder.repository.id !== repository) return [];
+        if (holder.state === 'CLOSED') return [];
+        const { id, number, headRefOid, mergeCommit, baseRefName, headRef } = holder;
+        const fromFork = holder.isCrossRepository;
+        return [
+          {
+            id,
+            number,
+            state: holder.state === 'OPEN' ? 'open' : 'merged',
+            head: headRefOid,
+            mergedAs: mergeCommit?.oid,
+            base: baseRefName,
+            branch: fromFork ? undefined : headRef?.name,
+            fromFork,
+          },
+        ];
+      }),
+      next: hasNextPage ? (endCursor ?? undefined) : undefined,
+      // There are more, but no way to them.
+      unread: nodes == null || nodes.includes(null) || (hasNextPage && endCursor === null),
+    });
+  }
+  return { pages, cost: data.rateLimit?.cost ?? 1 };
+}
+
+/** Whether no answer came in time, as when GitHub is asked about many commits at once. */
+function timedOut({ detail }: GithubError): boolean {
+  return detail.kind === 'network' && detail.failure === 'lost';
+}
+
+/**
+ * Every commit of the pull requests whose node IDs are `ids`, by ID, {@link PULL_COMMITS_A_STEP} a
+ * request, all at once: without one GitHub gives nothing of.
+ */
+export async function pullCommits(
+  client: GithubClient,
+  ids: readonly string[],
+): Promise<{ readonly pulls: ReadonlyMap<string, PullCommitList>; readonly cost: number }> {
+  const pulls = new Map<string, PullCommitList>();
+  let cost = 0;
+  const read = async (asked: readonly string[]) => {
+    const { data } = await client.graphqlWithErrors(PullCommitsDocument, { ids: [...asked] }, 1);
+    cost += data.rateLimit?.cost ?? 1;
+    for (const node of data.nodes ?? []) {
+      if (node === null || !('oldest' in node)) continue;
+      const commits = new Map<string, PullCommit>();
+      for (const each of [...(node.oldest.nodes ?? []), ...(node.latest.nodes ?? [])]) {
+        if (each) commits.set(each.commit.oid, each.commit);
+      }
+      const whole = commits.size === node.oldest.totalCount;
+      pulls.set(node.id, { head: node.headRefOid, commits: [...commits.values()], whole });
+    }
+  };
+  await Promise.all(chunks(ids, PULL_COMMITS_A_STEP).map(read));
+  return { pulls, cost };
 }
 
 /** What's kept of a merged pull request read by its ID, as those looked up by branch have it. */

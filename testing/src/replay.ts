@@ -121,7 +121,11 @@ export class Replay {
     if (!queue) {
       const answer = this.#unrecorded(request);
       if (answer) return answer;
-      const listed = graphql && this.#lists.answer(graphql.operationName, graphql.variables);
+      const listed = graphql
+        ? this.#lists.answer(graphql.operationName, graphql.variables)
+        : request.method === 'GET'
+          ? this.#lists.changes(new URL(request.url), request.headers.get('if-none-match'))
+          : undefined;
       if (listed) return toResponse(listed);
       throw new ReplayError(this.#unknown(key, request));
     }

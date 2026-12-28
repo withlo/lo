@@ -51,26 +51,26 @@
       "after9": null,
       "ask9": false
     },
-    "query_sha256": "7eaa6f0d8935f74d289cd60cb6ad24e2eae3b1775811ad0f7e8f8dd12f349cc9"
+    "query_sha256": "f5c308e50e01ba31e2f87990beb38c92f4604972b6092d80ea909d6a3d1d4cc6"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "3880",
-      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-remaining": "3828",
+      "x-ratelimit-reset": "1798438928",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "1120"
+      "x-ratelimit-used": "1172"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 3880,
-          "used": 1120,
-          "resetAt": "2026-12-28T04:13:27Z"
+          "remaining": 3828,
+          "used": 1172,
+          "resetAt": "2026-12-28T06:22:08Z"
         },
         "repository": {
           "id": "R_kgDOVleUfQ",
@@ -89,13 +89,11 @@
                 "title": "E2: layer b",
                 "isDraft": false,
                 "createdAt": "2026-11-06T18:44:28Z",
-                "updatedAt": "2026-11-06T18:44:28Z",
                 "author": {
                   "__typename": "User",
                   "login": "rozed-bot"
                 },
                 "baseRefName": "e2/a",
-                "baseRefOid": "78af6b6c595b22b6a58b5d99b3bd8e2862459ced",
                 "baseRef": {
                   "target": {
                     "__typename": "Commit",
@@ -109,14 +107,12 @@
                   "refUpdateRule": null
                 },
                 "isCrossRepository": false,
-                "headRepositoryOwner": {
-                  "__typename": "Organization",
-                  "login": "rozed-dev"
-                },
                 "commits": {
+                  "totalCount": 1,
                   "nodes": [
                     {
                       "commit": {
+                        "id": "C_kwDOVleUfdoAKGZkM2Q5YTQxMDJjMTM3MWE0MjEwMDI5NzgyMjgyOGM4Y2QxMjI1NWM",
                         "oid": "fd3d9a4102c1371a42100297822828c8cd12255c"
                       }
                     }
@@ -142,13 +138,11 @@
             "title": "E2: layer c",
             "isDraft": false,
             "createdAt": "2026-11-06T18:44:32Z",
-            "updatedAt": "2026-11-06T18:44:32Z",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "baseRefName": "e2/b",
-            "baseRefOid": "fd3d9a4102c1371a42100297822828c8cd12255c",
             "baseRef": {
               "target": {
                 "__typename": "Commit",
@@ -162,14 +156,12 @@
               "refUpdateRule": null
             },
             "isCrossRepository": false,
-            "headRepositoryOwner": {
-              "__typename": "Organization",
-              "login": "rozed-dev"
-            },
             "commits": {
+              "totalCount": 1,
               "nodes": [
                 {
                   "commit": {
+                    "id": "C_kwDOVleUfdoAKDRiMThhMWE2MWYyOTg2OWUwNjY1MzE4ZTUxOGVkNzlhOTk1N2ZjYzg",
                     "oid": "4b18a1a61f29869e0665318e518ed79a9957fcc8"
                   }
                 }
@@ -178,49 +170,6 @@
             "stackEntry": null,
             "state": "OPEN",
             "mergeCommit": null,
-            "sharing": {
-              "nodes": [
-                {
-                  "commit": {
-                    "oid": "4b18a1a61f29869e0665318e518ed79a9957fcc8",
-                    "associatedPullRequests": {
-                      "nodes": [
-                        {
-                          "id": "PR_kwDOVleUfc8AAAABNYU7vQ",
-                          "number": 4,
-                          "state": "OPEN",
-                          "headRefOid": "4b18a1a61f29869e0665318e518ed79a9957fcc8",
-                          "mergeCommit": null,
-                          "baseRefName": "e2/b",
-                          "isCrossRepository": false,
-                          "headRef": {
-                            "id": "REF_kwDOVleUfa9yZWZzL2hlYWRzL2UyL2M"
-                          },
-                          "repository": {
-                            "id": "R_kgDOVleUfQ"
-                          }
-                        },
-                        {
-                          "id": "PR_kwDOVleUfc8AAAABNYVCQg",
-                          "number": 6,
-                          "state": "OPEN",
-                          "headRefOid": "8bb8daed45b4c4ceeaa9f90c55aeb26e512f8506",
-                          "mergeCommit": null,
-                          "baseRefName": "main",
-                          "isCrossRepository": false,
-                          "headRef": {
-                            "id": "REF_kwDOVleUfa9yZWZzL2hlYWRzL2UyL2Q"
-                          },
-                          "repository": {
-                            "id": "R_kgDOVleUfQ"
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              ]
-            },
             "inStack": null
           }
         ]

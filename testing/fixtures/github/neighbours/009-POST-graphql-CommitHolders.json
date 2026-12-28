@@ -1,0 +1,100 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "CommitHolders",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "ids": [
+        "C_kwDOVleUfdoAKDhiYjhkYWVkNDViNGM0Y2VlYWE5ZjkwYzU1YWViMjZlNTEyZjg1MDY",
+        "C_kwDOVleUfdoAKGIxYzI1MDU3YTZmOTRlOWZlMWMyZWRkYzY0NThlZDg0Yzg0NjI5ZDM"
+      ],
+      "after": null
+    },
+    "query_sha256": "17c504361e523ad5d55031cfc06b53186697e0fd3b90b8fc685271721a800561"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3822",
+      "x-ratelimit-reset": "1798438928",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1178"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3822,
+          "used": 1178,
+          "resetAt": "2026-12-28T06:22:08Z"
+        },
+        "repository": {
+          "id": "R_kgDOVleUfQ"
+        },
+        "nodes": [
+          {
+            "__typename": "Commit",
+            "id": "C_kwDOVleUfdoAKDhiYjhkYWVkNDViNGM0Y2VlYWE5ZjkwYzU1YWViMjZlNTEyZjg1MDY",
+            "oid": "8bb8daed45b4c4ceeaa9f90c55aeb26e512f8506",
+            "associatedPullRequests": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "MQ"
+              },
+              "nodes": [
+                {
+                  "id": "PR_kwDOVleUfc8AAAABNYVCQg",
+                  "number": 6,
+                  "state": "OPEN",
+                  "headRefOid": "8bb8daed45b4c4ceeaa9f90c55aeb26e512f8506",
+                  "mergeCommit": null,
+                  "baseRefName": "main",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "e2/d"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "Commit",
+            "id": "C_kwDOVleUfdoAKGIxYzI1MDU3YTZmOTRlOWZlMWMyZWRkYzY0NThlZDg0Yzg0NjI5ZDM",
+            "oid": "b1c25057a6f94e9fe1c2eddc6458ed84c84629d3",
+            "associatedPullRequests": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "MQ"
+              },
+              "nodes": [
+                {
+                  "id": "PR_kwDOVleUfc8AAAABNYU_Cg",
+                  "number": 5,
+                  "state": "OPEN",
+                  "headRefOid": "b1c25057a6f94e9fe1c2eddc6458ed84c84629d3",
+                  "mergeCommit": null,
+                  "baseRefName": "e2/b",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "e2/e"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

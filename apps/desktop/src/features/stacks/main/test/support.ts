@@ -53,8 +53,13 @@ export async function recorded(
   const seeds = everyOpen(cassetteNamed(cassette).interactions.map((each) => each.interaction));
   const { list } = await readNeighbours(github, repo, {
     seeds,
+    front: undefined,
     known: undefined,
     carry: false,
+    kept: undefined,
+    afresh: false,
+    room: Infinity,
+    spend: () => {},
     rules,
     readRules: false,
     now,
@@ -114,7 +119,6 @@ export function convertedAppStack(list: OpenPullRequestList): OpenPullRequestLis
   return changePull(stacked, 84, (pr) => ({
     ...pr,
     baseRefName: below.headRefName,
-    baseRefOid: below.headRefOid,
     baseRef: { target: { __typename: 'Commit', oid: below.headRefOid }, refUpdateRule: null },
   }));
 }

@@ -1,6 +1,13 @@
 /** Answers made up about `o/r`, whose default branch is `main`, for what GitHub can't be made to show on demand. */
 
-import { BRANCHES_A_REQUEST, MERGED_PER_BRANCH, RepoRef } from '@lo/github';
+import {
+  BRANCHES_A_REQUEST,
+  MERGED_PER_BRANCH,
+  noTrunkRules,
+  RepoRef,
+  type NeighboursAsk,
+  type StackSeed,
+} from '@lo/github';
 import {
   isObject,
   Replay,
@@ -22,6 +29,30 @@ export function object(value: Json | undefined): JsonObject {
 export const BRANCHES_LOOKED_UP = BRANCHES_A_REQUEST;
 
 export const REPO = new RepoRef('o', 'r');
+
+/**
+ * What a read of the open pull requests around `seeds` is asked, but for `more`: the first is on
+ * screen, nothing was read before, and it may take all the points an hour gives one.
+ */
+export function askAround(
+  seeds: readonly StackSeed[],
+  more: Partial<NeighboursAsk> = {},
+): NeighboursAsk {
+  return {
+    seeds,
+    front: seeds[0]?.number,
+    known: undefined,
+    carry: true,
+    kept: undefined,
+    afresh: false,
+    room: 500,
+    spend: () => {},
+    rules: noTrunkRules(),
+    readRules: false,
+    now: Date.now(),
+    ...more,
+  };
+}
 
 /** A GraphQL answer to `operation` asked with `variables`. */
 export function answer(operation: string, variables: Json, data: Json): Interaction {
@@ -63,13 +94,11 @@ export function openPr(
     updatedAt: '2026-11-06T09:00:00Z',
     author: null,
     baseRefName: base,
-    baseRefOid: oid(base),
     baseRef: { target: { __typename: 'Commit', oid: oid(base) }, refUpdateRule: null },
     headRefName: head,
     headRefOid: oid(names.at(-1) ?? ''),
     headRef: { refUpdateRule: null },
     isCrossRepository: false,
-    headRepositoryOwner: null,
     commits: commits(names),
     stackEntry: null,
   };
@@ -114,8 +143,8 @@ export function mergedPr(
   };
 }
 
-/** Every open pull request, `open`, with the merged ones `merged`. */
-export function openPage(open: Json[], merged: Json[] = []): Interaction {
+/** Every open pull request, `open`, with the merged ones `merged`, and those closed, `closed`. */
+export function openPage(open: Json[], merged: Json[] = [], closed: Json[] = []): Interaction {
   return answer(
     WHOLE_LIST,
     { owner: 'o', name: 'r', first: 100, after: null, merged: 20 },
@@ -129,6 +158,7 @@ export function openPage(open: Json[], merged: Json[] = []): Interaction {
           nodes: open,
         },
         mergedPullRequests: { nodes: merged },
+        closedPullRequests: { nodes: closed },
       },
     },
   );
