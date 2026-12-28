@@ -9,8 +9,7 @@ import { isMainThread } from 'node:worker_threads';
 
 import type { MessagePortMain } from 'electron';
 
-import { host, idOf, type Execute } from './host.ts';
-import { capped } from './memory.ts';
+import { atWork, host, idOf, type Execute } from './host.ts';
 import { mainWay, memoryCap, pool, poolSize } from './pool.ts';
 import { findJob, largestHeap, loadRunners, windowRunners, type Runner } from './runners.ts';
 import testing from './testing.ts';
@@ -25,10 +24,14 @@ const found = import.meta.glob<Runner>('../features/*/background/index.ts', {
 // in it only in a build run from source, and only when asked.
 const runners = [...loadRunners(found), ...(process.env.LO_TEST_JOBS === '1' ? [testing] : [])];
 
+/** Tells main as the process gets to work, and as it's done, so its memory is measured meanwhile. */
+const working = atWork((now) => process.parentPort.postMessage(now));
+
 /** Answers the jobs of `served` sent on `port`, running them through `execute`. */
 function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[]): void {
   const jobs = host(served, execute);
   port.on('message', ({ data }) => {
+    const answered = working();
     jobs
       .receive(data)
       .catch((error: unknown) => {
@@ -40,6 +43,7 @@ function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[
           : { id, ok: false, error: { code: 'failed', message: 'The job request failed.' } };
       })
       .then((reply) => reply && port.postMessage(reply))
+      .finally(answered)
       .catch((error: unknown) => console.error("The background process couldn't reply:", error));
   });
   port.start();
@@ -52,27 +56,16 @@ if (isMainThread) {
   // Jobs wait for a worker: one per core, as many as fit under the process's memory cap. Main sets
   // the cap in the process's environment, so without a valid one this throws, which reports it and
   // stops the process, and main starts it again.
-  const cap = memoryCap(process.env.LO_BACKGROUND_MEMORY_CAP_MB);
   const size = poolSize({
     cores: availableParallelism(),
-    memoryCap: cap,
+    memoryCap: memoryCap(process.env.LO_BACKGROUND_MEMORY_CAP_MB),
     jobHeap: largestHeap(runners) * 1024 ** 2,
   });
   // The jobs that ask for it run on a worker kept warm, which starts loading now.
   const execute = workers(new URL(import.meta.url), {
     warm: (job) => findJob(runners, job)?.warm === true,
   });
-  // Past the cap it stops, and main starts it again.
-  const within = capped(execute, {
-    cap,
-    used: () => process.memoryUsage.rss(),
-    past: (bytes) => {
-      const [used, most] = [bytes, cap].map((each) => Math.round(each / 1024 ** 2));
-      console.error(`The background process used ${used} MB, past its ${most} MB; stopping it.`);
-      process.exit(1);
-    },
-  });
-  const workerPool = pool(within, size);
+  const workerPool = pool(execute, size);
   // Main's jobs that answer the reader take a queue of their own, so none waits behind the index.
   const mainJobs = mainWay(workerPool, (job) => findJob(runners, job)?.asked === true);
   // Main sends a port for each connection to the window, and a new one whenever the window loads;

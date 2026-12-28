@@ -122,11 +122,11 @@ syntax-aware diff. A small bridge turns tree-sitter's output into CodeMirror hig
   the main process for data through a small, typed set of messages, and it never sees a token.
 - **Background process.** Parsing and highlighting, the syntax index, diffs and moved-code
   detection, and Markdown and artifact parsing run in one background process, each job with a time
-  limit. While it works it watches its memory, and past a cap it stops and the main process starts
-  it again, so a hostile file can't freeze Lo or exhaust its memory. It gets no tokens: the main
-  process reads git and hands it file contents, and the window gets its results directly. Main sends
-  it work of its own too, for the syntax index's parsing, in a queue behind the window's: those jobs
-  run one at a time, so the index never slows what you asked for.
+  limit. The main process measures its memory while it works, and restarts it when that passes a
+  cap, so a hostile file can't freeze Lo or exhaust its memory. It gets no tokens: the main process
+  reads git and hands it file contents, and the window gets its results directly. Main sends it work
+  of its own too, for the syntax index's parsing, in a queue behind the window's: those jobs run one
+  at a time, so the index never slows what you asked for.
 
 ### Untrusted content
 

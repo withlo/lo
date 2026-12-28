@@ -104,7 +104,7 @@ export function devTools(options: { packaged: boolean; env: Environment }): bool
 export interface BackgroundSettings {
   /** Whether it offers the smoke test's jobs. */
   testJobs: boolean;
-  /** The memory, in bytes, past which it stops, for main to start it again. */
+  /** The memory, in bytes, past which main restarts it. */
   memoryCap: number;
 }
 

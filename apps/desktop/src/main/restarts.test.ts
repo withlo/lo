@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nextAttempt, restartDelay } from './restarts.ts';
+import { nextAttempt, pastCap, restartDelay } from './restarts.ts';
 
 describe('restartDelay', () => {
   it('doubles from half a second, up to 30 seconds', () => {
@@ -17,5 +17,12 @@ describe('nextAttempt', () => {
 
   it('starts over after a minute of running', () => {
     expect(nextAttempt(5, 60_000)).toBe(0);
+  });
+});
+
+describe('pastCap', () => {
+  it('compares kilobytes with a cap in bytes', () => {
+    expect(pastCap(2 * 1024 * 1024, 2 * 1024 ** 3)).toBe(false);
+    expect(pastCap(2 * 1024 * 1024 + 1, 2 * 1024 ** 3)).toBe(true);
   });
 });
