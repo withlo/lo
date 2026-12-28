@@ -135,14 +135,17 @@ export type Row =
       readonly key: string;
       readonly line: ReviewLine | undefined;
     } & Gathered)
-  /** The rest of a review's threads: how many, how many unresolved once read, and if they show. */
-  | {
+  /**
+   * The rest of a review's threads: how many, how many unresolved once they're read, and whether they
+   * show, after it. Until they do, it stands for their lines.
+   */
+  | ({
       readonly kind: 'moreThreads';
       readonly key: string;
       readonly count: number;
       readonly unresolved: number | undefined;
       readonly open: boolean;
-    }
+    } & Gathered)
   | ({
       readonly kind: 'push';
       readonly key: string;

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
-import { type Front, SHOWN, withThreads } from './reviews.ts';
+import { type Front, lineKey, SHOWN, withThreads } from './reviews.ts';
 import { type Row, rowNamed } from './rows.ts';
 
 const NOTHING: ReadonlySet<string> = new Set();
@@ -108,6 +108,8 @@ describe('the lines under a review', () => {
       't8',
       '> 4 more, 1 unresolved',
     ]);
+    // Closed, it stands for those behind it, so a place at one of them is at it.
+    expect(rowNamed(closed, lineKey('c1', 't9'))).toBe(closed.at(-1));
     // Opened, those that showed stay where they were, and the rest come under the line pressed.
     const open = withThreads([review(10)], read(own), front, new Set([closed.at(-1)!.key]));
     expect(said(open)).toEqual([

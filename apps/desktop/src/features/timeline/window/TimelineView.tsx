@@ -145,8 +145,10 @@ import {
   shownTimelines,
   showTimeline,
   sidebars,
+  takeReviewThreads,
   timelines,
   unseen,
+  unseenReplies,
 } from './store.ts';
 import { when } from './words.ts';
 import { commentIn, isYours } from './yours.ts';
@@ -320,6 +322,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const threads = useReviewThreads(tab.id);
   const expanded = useTabState(expandedRows, tab.id);
   const front = useTabState(fronts, tab.id);
+  useEffect(() => takeReviewThreads(tab.id, threads), [tab.id, threads]);
   const lined = useMemo(
     () => withThreads(rows, threads, front, expanded),
     [rows, threads, front, expanded],
@@ -449,6 +452,7 @@ function useNews(tab: string, shown: boolean): NewsSpot & { readonly news: News 
   useTabState(timelines, tab);
   useTabState(shownTimelines, tab);
   useTabState(unseen, tab);
+  useTabState(unseenReplies, tab);
   const spot = useTabState(spots, tab);
   return { news: shown ? newsIn(tab) : undefined, ...spot };
 }

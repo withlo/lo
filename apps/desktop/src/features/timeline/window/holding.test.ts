@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
+import type { ReviewThreads } from '../../comments/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, holding, shows, stillToCome, type Claim } from './holding.ts';
 import type { Row } from './rows.ts';
@@ -16,6 +17,7 @@ import {
   type OnScreen,
   showHeld,
   shownTimelines,
+  takeReviewThreads,
   takeTimeline,
 } from './store.ts';
 import { changeTarget, commentIn, isYours } from './yours.ts';
@@ -181,6 +183,50 @@ describe('holding', () => {
     lookAgain(VIEW);
     expect(newsIn(VIEW)?.says).toBe('1 new comment');
     seen = true;
+    lookAgain(VIEW);
+    expect(newsIn(VIEW)).toBeUndefined();
+  });
+
+  test('a reply to a review’s thread is said until its line has been on screen', () => {
+    const review: Item = {
+      kind: 'review',
+      review: {
+        id: 'R1',
+        author: { login: 'ravi-k', type: 'User' },
+        body: '',
+        state: 'COMMENTED',
+        createdAt: AT,
+        submittedAt: AT,
+        url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+        hidden: false,
+        comments: 1,
+      },
+    };
+    /** Its thread, with `replies`. */
+    const read = (replies: number): ReviewThreads => {
+      const line = {
+        thread: 'T1',
+        path: 'src/a.ts',
+        where: 'line 5',
+        words: 'Nit.',
+        url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+        replies,
+        last: replies > 0 ? 'mona' : undefined,
+        pending: 0,
+        resolved: false,
+        outdated: false,
+      };
+      return { status: 'ready', lines: new Map([['R1', [line]]]) };
+    };
+    takeTimeline(view([review]));
+    let seen: string[] = [];
+    onTestFinished(look(VIEW, place({ seen: () => seen })));
+    takeReviewThreads(VIEW, { status: 'reading', lines: new Map() });
+    takeReviewThreads(VIEW, read(1));
+    expect(newsIn(VIEW)).toBeUndefined();
+    takeReviewThreads(VIEW, read(2));
+    expect(newsIn(VIEW)).toEqual({ says: '1 new reply', first: 'R1/T1' });
+    seen = ['R1/T1'];
     lookAgain(VIEW);
     expect(newsIn(VIEW)).toBeUndefined();
   });

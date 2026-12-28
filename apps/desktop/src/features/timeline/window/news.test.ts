@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { changesOf, newsOf, ownIn } from './news.ts';
+import type { ReviewLine } from '../../comments/window/shared.ts';
+import { changesOf, newsOf, ownIn, type Replies, repliesCame } from './news.ts';
 import type { Row } from './rows.ts';
 
 const AT = '2026-11-13T12:00:00Z';
@@ -127,6 +128,19 @@ describe('newsOf', () => {
     expect(ownIn([FIRST], undefined).size).toBe(0);
   });
 
+  it('counts the replies in threads under reviews with the rest, and by themselves', () => {
+    const replies: Replies = new Map([
+      ['r2/t2', { count: 1, review: 'r2' }],
+      ['r1/t1', { count: 2, review: 'r1' }],
+    ]);
+    const rows = [FIRST, review('r1'), review('r2')];
+    const said = (next: readonly Row[], some = replies) =>
+      newsOf(next, changesOf(rows, next, ME), new Set(), some);
+    expect(said(rows)).toEqual({ says: '3 new replies', first: 'r1/t1' });
+    expect(said(rows, new Map([...replies].slice(0, 1)))?.says).toBe('1 new reply');
+    expect(said([...rows, comment('c2')])).toEqual({ says: '4 new events', first: 'r1/t1' });
+  });
+
   it('takes one that others joined for the row that was drawn, whichever of them comes first', () => {
     const [e1, e2] = [labelled('e1', 'mona'), labelled('e2', 'mona')];
     const both = labelled('e1', 'mona', ['e2']);
@@ -167,5 +181,48 @@ describe('newsOf', () => {
     });
     // Whether GitHub lets the reader change a comment is drawn nowhere.
     expect(news([FIRST], [comment('c1', 'ravi-k', { canUpdate: true })])).toBeUndefined();
+  });
+});
+
+/** A thread's line, with its `replies` and who wrote the last. */
+function line(thread: string, replies: number, last?: string): ReviewLine {
+  return {
+    thread,
+    path: 'src/a.ts',
+    where: 'line 5',
+    words: 'Nit.',
+    url: `https://github.com/rozed-dev/e2e/pull/94#${thread}`,
+    replies,
+    last,
+    pending: 0,
+    resolved: false,
+    outdated: false,
+  };
+}
+
+describe('repliesCame', () => {
+  const rows = [review('r1'), review('r2')];
+  const none: Replies = new Map();
+
+  it('counts what came to each thread since it was last read, on its first review’s line', () => {
+    const before = new Map([['r1', [line('t1', 0), line('t2', 1, 'mona')]]]);
+    // A review came with a reply in one of them and a thread of its own.
+    const after = new Map([
+      ['r2', [line('t2', 3, 'mona'), line('t3', 1, 'mona')]],
+      ['r1', [line('t1', 0), line('t2', 3, 'mona')]],
+    ]);
+    const came = repliesCame(rows, before, after, none, ME);
+    expect([...came]).toEqual([['r1/t2', { count: 2, review: 'r1' }]]);
+    // Still unseen as one more comes, and gone with its thread.
+    const more = new Map([['r1', [line('t2', 4, 'mona')]]]);
+    expect(repliesCame(rows, after, more, came, ME).get('r1/t2')?.count).toBe(3);
+    expect(repliesCame(rows, after, new Map(), came, ME).size).toBe(0);
+  });
+
+  it('is none for a reply of the reader’s own, or what was there before it', () => {
+    const before = new Map([['r1', [line('t1', 1, 'mona')]]]);
+    const after = new Map([['r1', [line('t1', 3, 'Rozed-Bot')]]]);
+    const unseen: Replies = new Map([['r1/t1', { count: 1, review: 'r1' }]]);
+    expect(repliesCame(rows, before, after, unseen, ME).size).toBe(0);
   });
 });

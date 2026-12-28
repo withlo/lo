@@ -85,6 +85,17 @@ function boxOf(root: HTMLElement, key: string): DOMRect | undefined {
   return root.querySelector(`li[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
 }
 
+/** The foot of the row `key`, where `root` draws it, and of the threads under it, for a review. */
+function footOf(root: HTMLElement, key: string): number | undefined {
+  let last = root.querySelector(`li[data-key="${CSS.escape(key)}"]`);
+  let next = last?.nextElementSibling;
+  while (next instanceof HTMLElement && next.dataset['key']?.startsWith(`${key}/`)) {
+    last = next;
+    next = next.nextElementSibling;
+  }
+  return last?.getBoundingClientRect().bottom;
+}
+
 /**
  * Whether nothing on screen in `root` moves or changes by itself as `changes` come to the rows it
  * draws, with the reader's place kept: what comes, goes or changes is all above the screen or under
@@ -101,7 +112,7 @@ export function movesNothing(root: HTMLElement, { under, changed, gone }: Change
     );
   };
   for (const key of under) {
-    const foot = key === undefined ? undefined : boxOf(root, key)?.bottom;
+    const foot = key === undefined ? undefined : footOf(root, key);
     if (foot === undefined || (foot > frame.top && foot < frame.bottom)) return false;
   }
   return (

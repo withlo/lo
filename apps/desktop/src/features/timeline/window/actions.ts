@@ -156,8 +156,8 @@ export function move(by: 1 | -1): void {
   const at = indexOfFocused(timeline);
   const next = timeline.rows[Math.min(Math.max(at + by, 0), timeline.rows.length - 1)];
   const first = newsIn(timeline.tab.id)?.first;
-  const drawn = timeline.rows.findIndex((row) => row.key === first);
-  const held = first !== undefined && (drawn < 0 || drawn === at);
+  const drawn = rowNamed(timeline.rows, first);
+  const held = first !== undefined && (!drawn || drawn === timeline.rows[at]);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
   const list = timeline.list();
@@ -179,6 +179,9 @@ export function nextNew(): void {
   const first = newsIn(id)?.first;
   showHeld(id);
   if (first === undefined) return;
+  // A reply behind a review's first threads shows them all.
+  const fold = rowNamed(timeline.rows, first);
+  if (fold?.kind === 'moreThreads') toggleRow(timeline, fold);
   focusedRows.set(id, first);
   const writing = document.activeElement?.closest(BOX) != null;
   requestAnimationFrame(() => {

@@ -1295,7 +1295,8 @@ screen. Anything else, such as a comment above the comment box you're looking at
 button at the end of the events, or at the foot of the view while that end is further down, says so:
 "1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
 in the comment box, your focus and text stay as they are. An event that came out of sight is said
-the same way until it's been on screen. An edit or a deletion held is "1 changed event". What you
+the same way until it's been on screen, and so is a reply in a thread under a review, "1 new reply",
+whose line changes in place as it comes. An edit or a deletion held is "1 changed event". What you
 did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
 what you were reading stays where it is.
 

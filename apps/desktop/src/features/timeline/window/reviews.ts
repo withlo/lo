@@ -47,6 +47,9 @@ export function withThreads(
   });
 }
 
+/** The key of the line of thread `thread` under the review whose row's key is `review`. */
+export const lineKey = (review: string, thread: string) => `${review}/${thread}`;
+
 /** The key of the `at`th line under review `review` until its thread is known, which it stands for. */
 const placeKey = (review: string, at: number) => `${review}/${at}`;
 
@@ -62,11 +65,16 @@ function waiting(review: string, count: number): Row[] {
     line: undefined,
   }));
   if (count <= SHOWN) return held;
-  return [...held, restOf(review, count - SHOWN, undefined, false)];
-}
-
-function restOf(review: string, count: number, unresolved: number | undefined, open: boolean): Row {
-  return { kind: 'moreThreads', key: restKey(review), count, unresolved, open };
+  const [key, behind] = [restKey(review), count - SHOWN];
+  const rest: Row = {
+    kind: 'moreThreads',
+    key,
+    also: [],
+    count: behind,
+    unresolved: undefined,
+    open: false,
+  };
+  return [...held, rest];
 }
 
 /** The lines of `own`, the threads of the review `id`, whose row's key is `review`. */
@@ -79,7 +87,7 @@ function under(
 ): Row[] {
   const lineOf = (line: ReviewLine, at?: number): Row => ({
     kind: 'thread',
-    key: `${review}/${line.thread}`,
+    key: lineKey(review, line.thread),
     also: at === undefined ? [] : [placeKey(review, at)],
     line,
   });
@@ -88,11 +96,17 @@ function under(
   front.set(id, [...shown]);
   const first = own.filter((line) => shown.has(line.thread));
   const rest = own.filter((line) => !shown.has(line.thread));
-  const open = expanded.has(restKey(review));
-  const unresolved = rest.filter((line) => !line.resolved).length;
-  return [
-    ...first.map(lineOf),
-    ...(rest.length > 0 ? [restOf(review, rest.length, unresolved, open)] : []),
-    ...(open ? rest.map((line) => lineOf(line)) : []),
-  ];
+  if (rest.length === 0) return first.map(lineOf);
+  const key = restKey(review);
+  const open = expanded.has(key);
+  const behind = rest.map((line) => lineOf(line));
+  const fold: Row = {
+    kind: 'moreThreads',
+    key,
+    also: open ? [] : behind.map((row) => row.key),
+    count: rest.length,
+    unresolved: rest.filter((line) => !line.resolved).length,
+    open,
+  };
+  return [...first.map(lineOf), fold, ...(open ? behind : [])];
 }
