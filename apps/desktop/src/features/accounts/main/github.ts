@@ -280,6 +280,10 @@ export class Github implements GithubAccess {
     for (const poller of this.#pollers.values()) poller.setPresence(presence);
   }
 
+  finishing(): void {
+    for (const poller of this.#pollers.values()) poller.finishing();
+  }
+
   /**
    * Stops every poller, then saves each renewed grant the keychain refused, and waits for renewals
    * GitHub is answering, to save what they bring: for `within` milliseconds at most, so the

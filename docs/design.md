@@ -1130,10 +1130,10 @@ trust.
   one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
   why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
   header, or once its tab closes with GitHub's answer lost, a toast says how it went.
-- **Quitting.** What you pressed goes: the window closes at once, and Lo waits up to 5 seconds for
-  the comments and reviews under way. A review that still didn't go is said in its pull request's
-  header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and why. A
-  comment that didn't is there as its draft.
+- **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
+  to 5 seconds for the comments and reviews under way. A review that still didn't go is said in its
+  pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the dialog
+  and why. A comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.

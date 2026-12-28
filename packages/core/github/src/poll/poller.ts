@@ -877,6 +877,8 @@ export class Poller {
   readonly #refreshes = new Map<string, Refresh>();
   readonly #observers = new Set<() => void>();
   #stopped = false;
+  /** Whether it only finishes what was pressed ({@link Poller.finishing}). */
+  #finishing = false;
   #woken = false;
   #wakeUp: (() => void) | undefined;
   readonly #unsubscribe: () => void;
@@ -912,6 +914,17 @@ export class Poller {
       this.#looping = false;
       this.#settleRefreshes();
     });
+  }
+
+  /**
+   * Polls nothing more, and lets go of the polls under way, as Lo quits: the writes pressed before
+   * then, and what each reads first, have the account's queue to themselves until
+   * {@link Poller.stop}.
+   */
+  finishing(): void {
+    this.#finishing = true;
+    this.#letGo(() => true);
+    this.#wake();
   }
 
   /**
@@ -2503,7 +2516,8 @@ export class Poller {
   #due(now: number): Due[] {
     const config = this.#config;
     const rateLimit = this.#status.rateLimit;
-    if (this.#stopped || this.#signedOut || rateLimit.kind === 'paused') return [];
+    if (this.#stopped || this.#finishing || this.#signedOut) return [];
+    if (rateLimit.kind === 'paused') return [];
     const due: Due[] = [];
     /** Notes `each`. One that tries GitHub while it can't be reached goes when Lo said it would. */
     const add = (each: Due) => {
