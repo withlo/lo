@@ -2913,6 +2913,23 @@ describe('gaps', () => {
     expect(runs()).toEqual(['18 unchanged lines']);
   });
 
+  test('inline, a file that starts closed has only its header to land on until it opens', () => {
+    const shown = open(events(), {
+      files: [files[1]!, { ...gapped, collapsed: true }],
+      layout: 'inline',
+    });
+    const changes = vimIn('Changes');
+    changes.keys('G');
+    expect(shown.probe.cursor()?.at).toEqual(onHeader('e', 'new'));
+    // Nor once the whole file has taken the place of GitHub's diff of it.
+    shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    changes.keys('g', 'g', 'G');
+    expect(shown.probe.cursor()?.at).toEqual(onHeader('e', 'new'));
+    shown.setCollapsed('e', false);
+    changes.keys('G');
+    expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', eNew.length, 0));
+  });
+
   test("the whole file after a diff that stopped short of it adds the rest, the cursor's line kept", () => {
     // GitHub's diff of `e` with only line 3 changed: it stops after its context, at line 6.
     const tOld = numbered(30, 'e');
