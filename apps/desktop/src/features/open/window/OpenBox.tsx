@@ -64,9 +64,8 @@ function fromField(action: () => void): () => void {
 /** What the box says under the input, for what's in it, if anything. */
 function messageFor(state: BoxState, preview: Preview | undefined): ReactNode {
   const { text, opening, error } = state;
-  if (opening) {
-    return <Waiting>{preview?.kind === 'web' ? 'Opening link…' : 'Opening pull request…'}</Waiting>;
-  }
+  // A pull request's tab is there at once; the browser may take a moment.
+  if (opening && preview?.kind === 'web') return <Waiting>Opening link…</Waiting>;
   if (error !== undefined) {
     return (
       <div className="min-w-0 flex-1">

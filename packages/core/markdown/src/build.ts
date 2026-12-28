@@ -5,11 +5,11 @@
  */
 
 import { Anchors } from './anchors.ts';
-import { imageAddress, imageSize } from './images.ts';
+import { imageAddress, imageSize, videoAddress } from './images.ts';
 import { MAX_ADDRESS, MAX_DIAGNOSTICS, type Limits } from './limits.ts';
 import { fragmentName, webLink } from './links.ts';
 import { isLogin } from './references.ts';
-import type { Diagnostic, Extension, Image, Inline, Note, Plain, Target } from './tree.ts';
+import type { Diagnostic, Extension, Image, Inline, Note, Plain, Target, Video } from './tree.ts';
 
 /**
  * What an `<img>` says besides where it is and its alt text: its `width` and `height` as it
@@ -153,6 +153,25 @@ export class Builder<X extends Extension = Plain> {
       ];
     }
     return alt === '' ? [] : [{ kind: 'text', value: alt }];
+  }
+
+  /**
+   * The video at `src`, called `name` where the source says, or when Lo won't load it, a link to
+   * where it is by its name, or without one, by its address (unless `linked`, as for an image). It
+   * counts toward the limit on images.
+   */
+  video(src: string, name: string, linked: boolean): Inline<X>[] {
+    if (this.images < this.limits.images) {
+      const url = this.address(src, (address) => videoAddress(address, this.page));
+      if (url !== undefined) {
+        this.images += 1;
+        const video: Video = name === '' ? { kind: 'video', url } : { kind: 'video', url, name };
+        return [video];
+      }
+      this.diagnose('image');
+    }
+    const label: Inline<X>[] = [{ kind: 'text', value: name === '' ? src : name }];
+    return linked ? label : this.link(src, label);
   }
 
   /**

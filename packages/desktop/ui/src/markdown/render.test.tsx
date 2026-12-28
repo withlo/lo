@@ -52,6 +52,9 @@ function tree(blocks: Block[], notes: Tree['notes'] = []): Tree {
   return { blocks, notes, diagnostics: [] };
 }
 
+/** Where a video attached to a comment is. */
+const RECORDING = 'https://github.com/user-attachments/assets/10f5a79c-9ad3-477f-8012-74f2521d8193';
+
 const text = (value: string): Inline => ({ kind: 'text', value });
 const paragraph = (...children: Inline[]): Block => ({ kind: 'paragraph', children });
 
@@ -106,6 +109,7 @@ const INLINES: { [K in Inline['kind']]: Extract<Inline, { kind: K }> } = {
     children: [text('a link')],
   },
   image: { kind: 'image', url: 'https://camo.githubusercontent.com/a', alt: 'a picture' },
+  video: { kind: 'video', url: RECORDING, name: 'demo.mp4' },
   break: { kind: 'break' },
   sub: { kind: 'sub', children: [text('sub')] },
   sup: { kind: 'sup', children: [text('sup')] },
@@ -143,6 +147,7 @@ describe('Markdown', () => {
       inlineCode: 'p > code',
       link: 'a[role="link"]',
       image: 'a[role="link"]',
+      video: 'a[role="link"]',
       break: 'br',
       sub: 'sub',
       sup: 'sup',
@@ -156,6 +161,7 @@ describe('Markdown', () => {
       expect(words).toContain(word);
     }
     expect(words).toContain('a picture');
+    expect(words).toContain('demo.mp4');
     expect(words).toContain('@octocat');
     expect(page.querySelector('pre')?.textContent).toBe('const a = 1;\nconst b = 2;');
     expect(page.querySelector('p + pre ins > span:last-child')?.textContent).toBe('return 1;');
@@ -706,6 +712,125 @@ describe('images', () => {
     const classes = [...markup.matchAll(/class="([^"]*)"/g)].flatMap(([, value]) =>
       (value ?? '').split(/\s+/),
     );
+    const css = await buildCss(classes);
+    expect(classes.filter((name) => !hasRule(css, name))).toEqual([]);
+  });
+});
+
+/** Where main serves a video: its address, on the media scheme. */
+const playing = (url: string) => `lo-media://post/tab/${encodeURIComponent(url)}`;
+const recording = (name?: string): Inline =>
+  name === undefined ? { kind: 'video', url: RECORDING } : { kind: 'video', url: RECORDING, name };
+
+describe('videos', () => {
+  it('plays a video only from main, in Lo’s own player', () => {
+    const page = render(
+      <Markdown tree={tree([paragraph(recording('demo.mp4'))])} videos={playing} />,
+    );
+    const videos = [...page.querySelectorAll('.video-box video')];
+    expect(videos.map((video) => video.getAttribute('src'))).toEqual([playing(RECORDING)]);
+    expect(page.querySelector('a')).toBeNull();
+  });
+
+  it('shows one as a link by its name, or its address, where main serves none or nothing takes focus', () => {
+    const onFollow = vi.fn<(target: Followed, from: Element) => void>();
+    const block = paragraph(recording('de\u202Emo.mp4'), text(' '), recording());
+    const pages = [
+      render(<Markdown tree={tree([block])} onFollow={onFollow} />),
+      render(<Markdown tree={tree([block])} videos={() => undefined} />),
+      render(<Markdown tree={tree([block])} videos={(url) => url} />),
+      render(<Markdown tree={tree([block])} videos={served} />),
+      ...[{ interactive: false }, { interactive: true, focusable: false }].map((how) =>
+        render(
+          <MarkdownProvider
+            rendering={{
+              anchors: new Anchors('lo-md', [block]),
+              follow: () => undefined,
+              extension: {},
+              video: ({ url }) => playing(url),
+              ...how,
+            }}
+          >
+            <MarkdownBlocks blocks={[block]} />
+          </MarkdownProvider>,
+        ),
+      ),
+    ];
+    for (const page of pages) {
+      expect(page.querySelector('video, .video-box')).toBeNull();
+      expect(page.textContent).toBe(`demo.mp4 ${RECORDING}`);
+    }
+    click(pages[0]!.querySelector('a')!);
+    expect(onFollow.mock.calls[0]?.[0]).toEqual({ kind: 'web', url: RECORDING });
+  });
+
+  it('counts videos among the images a text shows', () => {
+    const images = Array.from({ length: MAX_IMAGES - 1 }, (_, at) =>
+      picture(`https://camo.githubusercontent.com/${at}`),
+    );
+    const page = render(
+      <Markdown
+        tree={tree([paragraph(...images), paragraph(recording('a.mp4'), recording('b.mp4'))])}
+        images={served}
+        videos={playing}
+      />,
+    );
+    expect(page.querySelectorAll('video')).toHaveLength(1);
+    expect(page.querySelector('a')?.textContent).toBe('b.mp4');
+  });
+
+  it('keeps one that plays in its place as its text changes around it, and as it learns its name', () => {
+    const page = render(
+      <Markdown tree={tree([paragraph(text('One')), paragraph(recording())])} videos={playing} />,
+    );
+    const video = page.querySelector('video');
+    rerender(
+      page,
+      <Markdown
+        tree={tree([
+          paragraph(text('New')),
+          paragraph(text('One')),
+          paragraph(recording('demo.mp4')),
+        ])}
+        videos={playing}
+      />,
+    );
+    expect(page.querySelector('video')).toBe(video);
+    expect(page.querySelector('.video-screen')?.getAttribute('aria-label')).toBe('Video, demo.mp4');
+  });
+
+  it('writes nothing else that loads, from hostile files, and only addresses from main', () => {
+    let shown = 0;
+    for (const name of readdirSync(HOSTILE).filter((file) => /\.(?:html|md)$/.test(file))) {
+      const source = readFileSync(new URL(name, HOSTILE), 'utf8');
+      const made = name.endsWith('.html')
+        ? githubTree({ html: source, markdown: 'fallback' }, OPTIONS)
+        : markdownTree(source, OPTIONS);
+      // One a text may hold, among whatever it does.
+      made.blocks.push(paragraph(recording('"><script src=x>')));
+      const page = render(<Markdown tree={made} videos={playing} />);
+      for (const box of page.querySelectorAll('.video-box')) {
+        shown += 1;
+        const [video, ...others] = box.querySelectorAll('video, img, source, iframe, script');
+        expect(others).toEqual([]);
+        expect(video?.getAttribute('src')).toMatch(
+          /^lo-media:\/\/post\/tab\/https%3A%2F%2F(?:github\.com|user-images\.githubusercontent\.com)%2F/,
+        );
+        expect(box.querySelector('[poster], [autoplay], [href], [srcset]')).toBeNull();
+        box.remove();
+      }
+      expect(disallowed(page, allowed)).toEqual([]);
+    }
+    expect(shown).toBeGreaterThan(0);
+  });
+
+  it('uses only utilities Lo’s stylesheet has', async () => {
+    const markup = renderToStaticMarkup(
+      <Markdown tree={tree([paragraph(recording('demo.mp4'))])} videos={playing} />,
+    );
+    const classes = [...markup.matchAll(/class="([^"]*)"/g)]
+      .flatMap(([, value]) => (value ?? '').split(/\s+/))
+      .filter((name) => name !== '');
     const css = await buildCss(classes);
     expect(classes.filter((name) => !hasRule(css, name))).toEqual([]);
   });

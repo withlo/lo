@@ -2,10 +2,12 @@ import {
   Accounts,
   approvalUrl,
   GithubClient,
+  PullRef,
   RepoRef,
   Token,
   type Account,
   type Grant,
+  type RecentPull,
 } from '@lo/github';
 import { MemoryAccountRows, MemorySecrets, replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
@@ -70,10 +72,7 @@ function tokenOf(login: string): string {
  * GitHub as the accounts feature provides it, signed in to `logins` through the accounts' own
  * code, so which account sees a repository is asked of GitHub as Lo asks it, through `fetch`.
  */
-async function signedIn(
-  logins: readonly string[],
-  fetch: typeof globalThis.fetch,
-): Promise<LinkGithub & { remembered(repo: RepoRef): Promise<{ owner?: string; repo?: string }> }> {
+async function signedIn(logins: readonly string[], fetch: typeof globalThis.fetch) {
   const accounts = await Accounts.load({
     rows: new MemoryAccountRows<Account>(),
     secrets: new MemorySecrets<Grant>(),
@@ -91,6 +90,8 @@ async function signedIn(
       'deviceFlow',
     );
   }
+  /** The pull requests opened lately. */
+  const opened: RecentPull[] = [];
   return {
     anonymous: new GithubClient({ fetch }),
     accounts: () =>
@@ -104,11 +105,13 @@ async function signedIn(
       ),
     client: (login) => accounts.client(login),
     accountForRepo: (repo: RepoRef) => accounts.accountForRepo(repo),
-    rememberedForRepo: async (repo) => (await accounts.remembered(repo)).repo,
+    recent: () => opened,
     rememberAccountForOwner: (owner, login) => accounts.rememberAccountForOwner(owner, login),
     rememberAccountForRepo: (repo, login) => accounts.rememberAccountForRepo(repo, login),
     remembered: (repo) => accounts.remembered(repo),
-  };
+    opened,
+    signOut: (login: string) => accounts.markSignedOut(login, 'refused'),
+  } satisfies LinkGithub & Record<string, unknown>;
 }
 
 /**
@@ -155,11 +158,6 @@ function options(github: LinkGithub, { httpsOnly = true }: { httpsOnly?: boolean
       log: (line: string) => logged.push(line),
     },
   };
-}
-
-/** GitHub's answer to a token it refuses. */
-function signedOut(): Promise<Response> {
-  return Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 }));
 }
 
 /** What looking at a link needs, with GitHub as given, and tabs of its repository that act as `theirs`. */
@@ -255,169 +253,57 @@ describe('the clipboard', () => {
 });
 
 describe('link', () => {
-  it('opens a pull request without asking GitHub anything when Lo has no account, as nobody', async () => {
+  it('opens a pull request in its tab, asking GitHub nothing, as the only account signed in, or as nobody without one', async () => {
     const made = options(await signedIn([], nothing));
-    expect(await link(E2E, made.options)).toEqual({ kind: 'tab', id: 't1', choice: 'none' });
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: undefined }]);
+    expect(await link(E2E, made.options)).toEqual({ kind: 'tab', id: 't1' });
+    const github = await signedIn(['rozed-bot', 'out-bot'], nothing);
+    github.signOut('out-bot');
+    const only = options(github);
+    await link('lo://github.com/rozed-dev/e2e/pull/80/files', only.options);
+    expect([...made.tabs.opened, ...only.tabs.opened]).toEqual([
+      { opening: e2e, as: undefined },
+      { opening: e2e, as: { login: 'rozed-bot' } },
+    ]);
   });
 
-  it('opens a private pull request with the account that can see it', async () => {
-    const made = options(await signedIn(['rozed-bot'], replayFetch('app_e2e')));
-    expect(await link('lo://github.com/rozed-dev/e2e/pull/80/files', made.options)).toEqual({
-      kind: 'tab',
-      id: 't1',
-      choice: 'account',
-    });
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: { login: 'rozed-bot' } }]);
-  });
-
-  it('opens a row with its account while it can see the repository, and with another once it can’t', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'rozed-bot', 'work-bot'],
-      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
+  it('opens as the account its repository’s open tabs act as, then the one remembered for it, the one that opened it last, and its owner’s', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot', 'old-bot', 'elle-kzn'], nothing);
+    const made = options(github);
     await github.rememberAccountForOwner('rozed-dev', 'rozed-bot');
-    const made = options(github);
-    await link(E2E, made.options, { login: 'work-bot' });
-    // The row's account lost access: Lo opens it with the one it would choose.
-    await link(E2E, made.options, { login: 'old-bot' });
-    expect(made.tabs.opened.map(({ as }) => as)).toEqual([
-      { login: 'work-bot' },
-      { login: 'rozed-bot' },
+    await link(E2E, made.options);
+    github.opened.push({
+      pull: new PullRef('Rozed-Dev', 'e2e', 80),
+      title: undefined,
+      login: 'Work-Bot',
+      openedAt: 1,
+    });
+    await link(E2E, made.options);
+    await github.rememberAccountForRepo(new RepoRef('rozed-dev', 'e2e'), 'old-bot');
+    await link(E2E, made.options);
+    // One of its tabs acts as an account that's gone.
+    made.tabs.theirs.push('gone-bot', 'elle-kzn');
+    await link(E2E, made.options);
+    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual([
+      'rozed-bot',
+      'work-bot',
+      'old-bot',
+      'elle-kzn',
     ]);
   });
 
-  it('opens a row as the account its repository was switched to, not the one it was opened as before', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'rozed-bot', 'work-bot'],
-      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
-    const repo = new RepoRef('rozed-dev', 'e2e');
-    await github.rememberAccountForRepo(repo, 'rozed-bot');
+  it('leaves the account to the tab, which asks GitHub, where nothing says which, or the one remembered is signed out', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], nothing);
     const made = options(github);
-    await link(E2E, made.options, { login: 'work-bot' });
-    // One that can't see it any more leaves it to the row's.
-    await github.rememberAccountForRepo(repo, 'old-bot');
-    await link(E2E, made.options, { login: 'work-bot' });
-    expect(made.tabs.opened.map(({ as }) => as)).toEqual([
-      { login: 'rozed-bot' },
-      { login: 'work-bot' },
-    ]);
-  });
-
-  it('opens a row as the account its repository was switched to while GitHub can’t be asked', async () => {
-    const github = await signedIn(['rozed-bot', 'work-bot'], offline);
-    await github.rememberAccountForRepo(new RepoRef('rozed-dev', 'e2e'), 'work-bot');
-    const made = options(github);
-    await link(E2E, made.options, { login: 'rozed-bot' });
-    expect(made.tabs.opened.map(({ as }) => as)).toEqual([{ login: 'work-bot' }]);
-  });
-
-  it('opens a pull request as the account its repository’s open tabs act as, over the row’s, the owner’s and a question', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['rozed-bot', 'work-bot'],
-      byToken({ 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
-    const made = options(github);
-    made.tabs.theirs.push('rozed-bot');
-    const opened = { kind: 'tab', id: 't1', choice: 'account' };
-    expect(await link(E2E, made.options)).toEqual(opened);
-    expect(await link(E2E, made.options, { login: 'work-bot' })).toEqual({ ...opened, id: 't2' });
+    await link(E2E, made.options);
+    // Never swapped for another, whoever else could.
     await github.rememberAccountForOwner('rozed-dev', 'work-bot');
-    expect(await link(E2E, made.options)).toEqual({ ...opened, id: 't3' });
-    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual([
-      'rozed-bot',
-      'rozed-bot',
-      'rozed-bot',
-    ]);
-  });
-
-  it('opens a pull request as the account that can see it while its repository’s open tabs act as one that can’t, or that’s signed out', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'out-bot', 'rozed-bot', 'work-bot'],
-      byToken(
-        { 'old-bot': notFound, 'out-bot': signedOut, 'rozed-bot': seeing, 'work-bot': seeing },
-        nothing,
-      ),
-    );
-    const made = options(github);
-    made.tabs.theirs.push('old-bot', 'out-bot');
-    await link(E2E, made.options, { login: 'work-bot' });
-    // The tab asks: it isn't theirs to answer.
-    expect(await link(E2E, made.options)).toMatchObject({ choice: 'ask' });
-    await github.rememberAccountForOwner('rozed-dev', 'rozed-bot');
+    github.signOut('work-bot');
     await link(E2E, made.options);
-    // Theirs that can.
-    made.tabs.theirs.push('work-bot');
-    await link(E2E, made.options);
-    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual([
-      'work-bot',
-      undefined,
-      'rozed-bot',
-      'work-bot',
-    ]);
-  });
-
-  it('opens a pull request as the account its tabs were switched to while it was being chosen', async () => {
-    const seeing = replayFetch('app_e2e');
-    // It can see the repository only since it was asked about.
-    const github = await signedIn(
-      ['new-bot', 'rozed-bot'],
-      byToken({ 'new-bot': notFound, 'rozed-bot': seeing }, nothing),
-    );
-    const made = options(github);
-    made.tabs.theirs.push('rozed-bot');
-    const { accountForRepo } = github;
-    github.accountForRepo = async (repo) => {
-      const found = await accountForRepo(repo);
-      made.tabs.theirs.splice(0, 1, 'new-bot');
-      return found;
-    };
-    expect(await link(E2E, made.options)).toMatchObject({ choice: 'account' });
-    // Switched as its choice is remembered, right before it opens.
-    made.tabs.theirs.splice(0);
-    github.accountForRepo = accountForRepo;
-    github.rememberAccountForOwner = () => {
-      made.tabs.theirs.push('new-bot');
-      return Promise.resolve();
-    };
-    await link(E2E, made.options, { login: 'rozed-bot', remember: 'owner' });
-    expect(made.tabs.opened.map(({ as }) => as)).toEqual([
-      { login: 'new-bot' },
-      { login: 'new-bot' },
-    ]);
-  });
-
-  it('opens a pull request by its repository’s old name as the account its open tabs, which know the new one, act as', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'rozed-bot', 'work-bot'],
-      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
-    const { accountForRepo } = github;
-    github.accountForRepo = async (repo) => ({
-      ...(await accountForRepo(repo)),
-      repo: new RepoRef('rozed-dev', 'renamed'),
-    });
-    const made = options(github);
-    made.tabs.names.clear();
-    made.tabs.names.add('renamed');
-    // Those of its tabs that can see it: the first can't.
-    made.tabs.theirs.push('old-bot', 'work-bot');
-    await link(E2E, made.options);
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: { login: 'work-bot' } }]);
+    expect(made.tabs.opened.map(({ as }) => as)).toEqual([undefined, undefined]);
   });
 
   it('opens as the account the reader chose, and remembers it for the owner, or for the repository alone', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'rozed-bot', 'work-bot'],
-      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
+    const github = await signedIn(['old-bot', 'rozed-bot', 'work-bot'], nothing);
     const repo = new RepoRef('rozed-dev', 'e2e');
     const made = options(github);
     await link(E2E, made.options, { login: 'Work-Bot', remember: 'owner' });
@@ -435,91 +321,43 @@ describe('link', () => {
     ]);
   });
 
-  it('remembers only an account it opens as', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['old-bot', 'rozed-bot', 'work-bot'],
-      byToken({ 'old-bot': notFound, 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
-    const repo = new RepoRef('rozed-dev', 'e2e');
+  it('remembers only an account it opens as, and opens as the one its tabs were switched to meanwhile', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], nothing);
     const made = options(github);
     // Its tabs act as another since the question was asked.
     made.tabs.theirs.push('rozed-bot');
     await link(E2E, made.options, { login: 'work-bot', remember: 'owner' });
-    // It can't see the repository.
+    expect(await github.remembered(new RepoRef('rozed-dev', 'e2e'))).toEqual({});
+    // Switched as the choice is remembered, right before it opens.
     made.tabs.theirs.splice(0);
-    await link(E2E, made.options, { login: 'old-bot', remember: 'owner' });
-    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual(['rozed-bot', undefined]);
-    expect(await github.remembered(repo)).toEqual({});
+    github.rememberAccountForOwner = () => {
+      made.tabs.theirs.push('work-bot');
+      return Promise.resolve();
+    };
+    await link(E2E, made.options, { login: 'rozed-bot', remember: 'owner' });
+    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual(['rozed-bot', 'work-bot']);
   });
 
-  it('opens as the account chosen even when it can’t be remembered', async () => {
-    const seeing = replayFetch('app_e2e');
-    const github = await signedIn(
-      ['rozed-bot', 'work-bot'],
-      byToken({ 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-    );
+  it('opens as the account chosen even when it can’t be remembered, and opens the tab when the accounts can’t be read', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], nothing);
     const made = options({
       ...github,
       rememberAccountForOwner: () => Promise.reject(new Error('The disk is full.')),
     });
     await link(E2E, made.options, { login: 'work-bot', remember: 'owner' });
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: { login: 'work-bot' } }]);
-    expect(made.logged).toEqual([expect.stringContaining('The disk is full.')]);
-  });
-
-  it('opens as the account its repository’s open tabs act as, signed in, or the one chosen, while GitHub can’t be asked', async () => {
-    const github = await signedIn(['rozed-bot', 'work-bot'], offline);
-    const made = options(github);
-    made.tabs.theirs.push('gone-bot', 'rozed-bot');
-    await link(E2E, made.options, { login: 'work-bot' });
-    made.tabs.theirs.splice(1);
-    await link(E2E, made.options, { login: 'work-bot' });
-    await github.rememberAccountForRepo(new RepoRef('rozed-dev', 'e2e'), 'rozed-bot');
-    await link(E2E, made.options, { login: 'work-bot', remember: 'owner' });
-    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual([
-      'rozed-bot',
-      'work-bot',
-      'work-bot',
+    const unread = options({
+      ...github,
+      accounts: () => Promise.reject(new Error('The disk can’t be read.')),
+    });
+    await link(E2E, unread.options);
+    expect([...made.tabs.opened, ...unread.tabs.opened]).toEqual([
+      { opening: e2e, as: { login: 'work-bot' } },
+      { opening: e2e, as: undefined },
     ]);
-  });
-
-  it('leaves the question to the tab when several accounts can see the repository', async () => {
-    const seeing = replayFetch('app_e2e');
-    const made = options(
-      await signedIn(
-        ['rozed-bot', 'work-bot'],
-        byToken({ 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
-      ),
-    );
-    expect(await link(E2E, made.options)).toMatchObject({ kind: 'tab', choice: 'ask' });
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: undefined }]);
-  });
-
-  it('opens the tab, which says why, when an organization restricts Lo', async () => {
-    const made = options(await signedIn(['rozed-bot'], replayFetch('rest_repo_oauth_restricted')));
-    const opened = await link('https://github.com/rozed-dev/restricted/pull/3', made.options);
-    expect(opened).toMatchObject({ kind: 'tab', choice: 'none' });
-    expect(made.tabs.opened).toEqual([
-      {
-        opening: { kind: 'pull', owner: 'rozed-dev', repo: 'restricted', number: 3 },
-        as: undefined,
-      },
+    expect([...made.logged, ...unread.logged]).toEqual([
+      expect.stringContaining('The disk is full.'),
+      expect.stringContaining('The disk can’t be read.'),
     ]);
-  });
-
-  it('opens the tab, which tries again, when GitHub can’t be asked', async () => {
-    const made = options(await signedIn(['rozed-bot'], offline));
-    expect(await link(E2E, made.options)).toMatchObject({ kind: 'tab', choice: 'unavailable' });
-    expect(made.tabs.opened).toEqual([{ opening: e2e, as: undefined }]);
-    expect(made.logged.join('\n')).toContain('choosing the account for rozed-dev/e2e#80');
-  });
-
-  it('opens a row with its own account while GitHub can’t be asked, if it’s signed in', async () => {
-    const made = options(await signedIn(['rozed-bot'], offline));
-    await link(E2E, made.options, { login: 'Rozed-Bot' });
-    await link(E2E, made.options, { login: 'gone-bot' });
-    expect(made.tabs.opened.map(({ as }) => as)).toEqual([{ login: 'rozed-bot' }, undefined]);
   });
 
   it('hands any other web link to the browser, and opens nothing for what isn’t a link', async () => {

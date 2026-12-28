@@ -31,7 +31,7 @@ import { imageHeader, imageType, LIMITS, type ImageType } from '@lo/artifact';
 import type { Token } from '@lo/github';
 import { imageAddress } from '@lo/markdown';
 
-import type { ImageAsked } from '../../../ipc/images.ts';
+import type { ImageAsked, PostAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { Signatures } from './signatures.ts';
 import { isSvg, redraw, type Pixels } from './svg/write.ts';
@@ -111,6 +111,14 @@ export class ImageError extends Error {
   }
 }
 
+/**
+ * Whether what `asked` asks for is still for account `as`, or for nobody: the one its view acts as
+ * now, since the window shows again, without asking, what it was given at the same address.
+ */
+export function isFor(asked: PostAsked, as: string | undefined): boolean {
+  return asked.as?.toLowerCase() === as?.toLowerCase();
+}
+
 export interface ImagesOptions {
   /** The `fetch` images come through: main's, which keeps no cookie and nothing on disk. */
   fetch: typeof globalThis.fetch;
@@ -183,6 +191,9 @@ export class Images {
   async load(asked: ImageAsked): Promise<LoadedImage> {
     // An avatar is fetched as nobody, whoever asks.
     const as = asked.kind === 'post' ? this.#acting(asked.view) : undefined;
+    if (asked.kind === 'post' && !isFor(asked, as)) {
+      throw new ImageError('refused', 'the tab it’s in acts as another account now');
+    }
     const key = keyOf(asked, as);
     const kept = this.#kept.get(key);
     if (kept) {

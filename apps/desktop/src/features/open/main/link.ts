@@ -25,7 +25,13 @@ import { parsePullLink, type PullLink } from '@lo/review';
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
 import type { PullState } from '../../tab/contract.ts';
-import { accountOfTabs, type TabService } from '../../tab/service.ts';
+import {
+  accountOfTabs,
+  accountToOpen,
+  keptAccounts,
+  type KeptAccounts,
+  type TabService,
+} from '../../tab/service.ts';
 import {
   TEXT_LIMIT,
   type Blocked,
@@ -43,7 +49,8 @@ export type LinkGithub = Pick<
   | 'accounts'
   | 'client'
   | 'accountForRepo'
-  | 'rememberedForRepo'
+  | 'remembered'
+  | 'recent'
   | 'rememberAccountForOwner'
   | 'rememberAccountForRepo'
 >;
@@ -55,13 +62,12 @@ export interface LookOptions {
 }
 
 /**
- * The account a pull request is asked to open as, as by a row of the Recent list; and, for one the
- * reader chose among those that can see it, whether it's remembered for the owner or for the
- * repository alone, once it opens as that one.
+ * The account the reader chose for a pull request among those that can see it, and whether it's
+ * remembered for the owner or for the repository alone.
  */
-export interface Wanted {
-  readonly login?: string | undefined;
-  readonly remember?: 'owner' | 'repo' | undefined;
+export interface Chosen {
+  readonly login: string;
+  readonly remember: 'owner' | 'repo';
 }
 
 /** What some text is, as a link. */
@@ -167,17 +173,12 @@ type Choice =
   | { kind: 'refuse'; refusal: AccountRefusal; found: RepoAccount };
 
 /**
- * Whom `pull` opens as: the account its repository's open tabs act as, when it can see it
- * ({@link accountOfTabs}); else the one `wanted` that the reader chose, if it can; else the one
- * remembered for its repository alone, as a switch remembers one; else the one `wanted`, if it can;
- * otherwise the one that can, the one remembered for its owner, nobody when none can, or a question.
- * Without an account, nobody, without asking GitHub. Throws when GitHub can't be asked.
+ * Whom GitHub says `pull` can open as, for the box to say before it opens: the account its
+ * repository's open tabs act as, when it can see it ({@link accountOfTabs}); otherwise the one that
+ * can, the one remembered for it, nobody when none can, or a question. Without an account, nobody,
+ * without asking GitHub. Throws when GitHub can't be asked.
  */
-async function choose(
-  pull: PullRef,
-  { github, tabs }: LookOptions,
-  { login: wanted, remember: kept }: Wanted = {},
-): Promise<Choice> {
+async function choose(pull: PullRef, { github, tabs }: LookOptions): Promise<Choice> {
   const before = tabs.acting(pull.repo);
   const accounts = await github.accounts();
   if (accounts.length === 0) {
@@ -187,18 +188,11 @@ async function choose(
   const theirs = accountOfTabs(tabs.acting, pull.repo, before, found);
   if (theirs !== undefined)
     return { kind: 'open', acting: { kind: 'account', login: theirs }, found };
-  const asked = wanted === undefined ? undefined : found.visible.find((l) => sameLogin(l, wanted));
-  if (asked !== undefined && (kept !== undefined || found.remembered.repo === undefined))
-    return { kind: 'open', acting: { kind: 'account', login: asked }, found };
   const decision = decideAccount(found);
   switch (decision.kind) {
     case 'open':
       return { kind: 'open', acting: decision.acting, found };
     case 'ask':
-      // The account remembered for it can't see it any more.
-      if (asked !== undefined) {
-        return { kind: 'open', acting: { kind: 'account', login: asked }, found };
-      }
       return { kind: 'ask', logins: decision.logins, found };
     case 'refuse':
       return { kind: 'refuse', refusal: decision.refusal, found };
@@ -225,17 +219,11 @@ export interface LinkOptions extends LookOptions {
 }
 
 /**
- * Opens `text`, wherever it came from: a pull request in its tab, as the account its repository's
- * open tabs act as, where that one can see it, or the one remembered for it; else as `wanted.login`
- * when that account can see its repository, and otherwise as the account Lo chooses, which the tab
- * says when it can't open it; any other web link in the browser. Anything else opens nothing, and
- * says why.
+ * Opens `text`, wherever it came from: a pull request in its tab, asking GitHub nothing first, as
+ * the account the reader `chose`, or the one Lo's own keeping says ({@link accountToOpen}), which the
+ * tab checks; any other web link in the browser. Anything else opens nothing, and says why.
  */
-export async function link(
-  text: string,
-  options: LinkOptions,
-  wanted: Wanted = {},
-): Promise<Opened> {
+export async function link(text: string, options: LinkOptions, chose?: Chosen): Promise<Opened> {
   const read = readLink(text);
   switch (read.kind) {
     case 'empty':
@@ -255,84 +243,42 @@ export async function link(
   }
   const { owner, repo, number } = read.pull;
   const pull = new PullRef(owner, repo, number);
-  const { github, tabs } = options;
-  const before = tabs.acting(pull.repo);
-  let choice: Choice | undefined;
-  let as: string | undefined;
-  /** The accounts that can open it, as far as Lo could tell, and its repository's name. */
-  let found: Pick<RepoAccount, 'repo' | 'visible'>;
+  const { github, tabs, log } = options;
+  let kept: KeptAccounts = { signedIn: [], remembered: {}, last: undefined };
   try {
-    choice = await choose(pull, options, wanted);
-    found = choice.found ?? { repo: pull.repo, visible: [] };
-    if (choice.kind === 'open' && choice.acting.kind === 'account') as = choice.acting.login;
+    kept = await keptAccounts(github, pull);
   } catch (error) {
-    // The tab asks again once it's shown, and says why it can't open, if it can't. The account its
-    // repository's tabs act as, else the one remembered for it, else a Recent row's own, still
-    // signed in, opens it meanwhile, with what Lo saved of it.
-    options.log(`choosing the account for ${pull.toString()}: ${describe(error)}`);
-    const remembered =
-      wanted.remember === undefined ? await github.rememberedForRepo(pull.repo) : undefined;
-    found = { repo: pull.repo, visible: await signedIn(github) };
-    as = found.visible.find((each) => sameLogin(each, remembered ?? wanted.login ?? ''));
+    // The tab works its account out, and says why it can't, if it can't.
+    log(`reading the accounts for ${pull.toString()}: ${describe(error)}`);
   }
-  const theirs = () => accountOfTabs(tabs.acting, pull.repo, before, found);
-  await remember(options, pull.repo, wanted, theirs() ?? as);
+  const login = () => accountToOpen(tabs.acting(pull.repo), kept, chose?.login);
+  if (chose !== undefined) await remember(options, pull.repo, chose, login());
   // Read again as it opens, with nothing between: its repository's account may have been switched.
-  const joined = theirs();
-  const login = joined ?? as;
+  const as = login();
   const id = tabs.open(
     { kind: 'pull', owner, repo, number },
-    login === undefined ? undefined : { login },
+    as === undefined ? undefined : { login: as },
   );
-  return {
-    kind: 'tab',
-    id,
-    choice: joined !== undefined && choice !== undefined ? 'account' : choiceOf(choice),
-  };
+  return { kind: 'tab', id };
 }
 
 /**
- * Remembers the account the reader chose for a pull request of `repo`, `wanted`, once it opens `as`
- * that one, and nothing of one it doesn't open as.
+ * Remembers the account the reader chose for a pull request of `repo`, once it opens `as` that one,
+ * and nothing of one it doesn't open as.
  */
 async function remember(
   { github, log }: LinkOptions,
   repo: RepoRef,
-  wanted: Wanted,
+  chose: Chosen,
   as: string | undefined,
 ): Promise<void> {
-  if (wanted.remember === undefined || wanted.login === undefined || as === undefined) return;
-  if (!sameLogin(wanted.login, as)) return;
+  if (as === undefined || !sameLogin(chose.login, as)) return;
   try {
-    if (wanted.remember === 'owner') await github.rememberAccountForOwner(repo.owner, as);
+    if (chose.remember === 'owner') await github.rememberAccountForOwner(repo.owner, as);
     else await github.rememberAccountForRepo(repo, as);
   } catch (error) {
     // Opening as the account chosen matters more than remembering it.
     log(`remembering ${as} for ${repo.toString()}: ${describe(error)}`);
-  }
-}
-
-/** Lo's accounts that are signed in. */
-async function signedIn(github: LinkGithub): Promise<string[]> {
-  return (await github.accounts()).flatMap(({ account, signedOut }) =>
-    signedOut === undefined ? [account.login] : [],
-  );
-}
-
-/** How the account was chosen, for what `link` answers. */
-function choiceOf(choice: Choice | undefined): Extract<Opened, { kind: 'tab' }>['choice'] {
-  switch (choice?.kind) {
-    case 'open':
-      return choice.acting.kind === 'account' ? 'account' : 'none';
-    case 'ask':
-      return 'ask';
-    case 'refuse':
-      return choice.found.choice.kind === 'unavailable' ? 'unavailable' : 'none';
-    case undefined:
-      return 'unavailable';
-    default:
-      choice satisfies never;
-      return 'unavailable';
   }
 }
 

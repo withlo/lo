@@ -6,6 +6,9 @@
 
 const SIGNED_HOST = 'private-user-images.githubusercontent.com';
 
+/** Where attachments were until May 2023, and still are. */
+export const OLD_HOST = 'user-images.githubusercontent.com';
+
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 /**
@@ -13,6 +16,9 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
  * in, as it was written there: `.png`, `.PNG`, or anything else.
  */
 const SIGNED_PATH = new RegExp(`^/\\d{1,19}/(\\d{1,19})-(${UUID})[^/]*$`, 'i');
+
+/** An attachment's path on github.com. */
+const PATH = new RegExp(`^/user-attachments/assets/${UUID}$`);
 
 /** The address an attachment had from May 2023, under the repo it was attached in. */
 const REPO_PATH = new RegExp(`^/[\\w.-]+/[\\w.-]+/assets/\\d{1,19}/(${UUID})$`, 'i');
@@ -29,6 +35,11 @@ export function isSignedAddress(url: URL): boolean {
   return url.hostname === SIGNED_HOST;
 }
 
+/** Whether `url` is where an attachment stays on github.com, which doesn't say what it is. */
+export function isAttachment(url: URL): boolean {
+  return url.hostname === 'github.com' && PATH.test(url.pathname);
+}
+
 /**
  * Where the attachment at `url` stays for good, when `url` is an address of one that doesn't, or
  * that GitHub has since moved. Undefined for any other address, and for a signed one that doesn't
@@ -39,7 +50,7 @@ export function lastingAddress(url: URL): string | undefined {
     const [, number, uuid] = SIGNED_PATH.exec(url.pathname) ?? [];
     if (uuid === undefined) return undefined;
     return Number(number) < FIRST_ON_GITHUB
-      ? `https://user-images.githubusercontent.com${url.pathname}`
+      ? `https://${OLD_HOST}${url.pathname}`
       : attachment(uuid);
   }
   const uuid = url.hostname === 'github.com' ? REPO_PATH.exec(url.pathname)?.[1] : undefined;

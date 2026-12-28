@@ -145,7 +145,13 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
   main: the window knows an attachment by its lasting address. An image fetched as one account is
-  shown only to tabs acting as that account.
+  shown only to tabs acting as that account: its address in the window names the account, since the
+  window shows again what it has loaded without asking main.
+- **Videos** attached to GitHub come the same way, under the same rules, on a scheme of their own:
+  what the window may load as an image it can't load as a video, nor the other way round. Main hands
+  over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
+  Nothing in the window can read an image, a video's file or a picture a video draws. Filling the
+  screen with a video is the one permission the window has, and only Lo's own page.
 - **Links** open only web addresses, in your default browser. The window can't navigate away or open
   new windows.
 
@@ -222,14 +228,17 @@ and the whole-file view.
   `.github/workflows` without it).
 - **Which account.** A PR opens with the account that can see its repo. If several can, Lo asks once
   per owner and remembers the answer. While tabs of the repo are open, its next PR opens with the
-  account they act as, as long as that one can see it. Where two tabs ask, and the second is
-  answered otherwise than the first, it asks again, of the first's account. "as rozed-bot", at the
-  end of a PR's header, or of a merge queue's or a glossary's title, changes it for the whole repo:
-  every open tab of it, its merge queue and its glossary. It's there on a page that can't be read
-  too. Lo remembers that for the repo, over its owner's answer. Drafts stay with the account that
-  wrote them, and nothing is sent as an account other than the one shown, but for one thing:
-  auto-merge that Approve and ship turned on is turned off again after a push as the account that
-  turned it on.
+  account they act as, as long as that one can see it. Opening never waits to find out: the tab
+  opens at once as the account Lo's own memory names (the open tabs' one, the one remembered for the
+  repo, the one that opened the PR last, the owner's, or the only one there is), and asks GitHub
+  which can see it only when that one can't, or when there's none to name. Where two tabs ask, and
+  the second is answered otherwise than the first, it asks again, of the first's account. "as
+  rozed-bot", at the end of a PR's header, or of a merge queue's or a glossary's title, changes it
+  for the whole repo: every open tab of it, its merge queue and its glossary. It's there on a page
+  that can't be read too. Lo remembers that for the repo, over its owner's answer. Drafts stay with
+  the account that wrote them, and nothing is sent as an account other than the one shown, but for
+  one thing: auto-merge that Approve and ship turned on is turned off again after a push as the
+  account that turned it on.
 - **Blocked by an org.** If an organization blocks third-party apps, Lo shows GitHub's link to
   request approval.
 
@@ -635,7 +644,9 @@ describes) and these blocks:
 - **Figures** are SVG, PNG, JPEG, GIF or WebP files in `figures/`. SVGs use Lo's named colors, so
   they follow light and dark.
 - **Illustrations.** A plain fenced code block is shown labeled as an illustration, not real code.
-- **Never shown:** raw HTML, and images from other servers, which would reveal the reader's address.
+- **Images and videos attached to GitHub** show in the text, as they do in a comment.
+- **Never shown:** raw HTML, and images or videos from other servers, which would reveal the
+  reader's address.
 - **Size.** Lo refuses an artifact over 50 MB in total.
 - **Versions.** If an artifact uses a newer format than Lo knows, Lo says it needs an update.
 
@@ -1066,18 +1077,19 @@ trust.
 - **Attachments.** Drag, paste or pick (`⌘⇧A`) files (PNG, JPEG, GIF, WebP, SVG, MP4, MOV or WebM),
   up to 10 on their way into a box at a time, into any comment box, including the review summary.
   Each goes in at the cursor as a placeholder, and Lo uploads it the way `gh --attach` does, one at
-  a time, with its progress and Cancel, then puts its Markdown in the placeholder's place. If you
-  took the placeholder out meanwhile, its row says so and offers Insert. Lo takes a photo's location
-  and other metadata out first, and says what it took; a GIF, SVG or WebM goes as it is, and Lo says
-  it couldn't remove its metadata. While files are in a box, it warns that uploads stay reachable by
-  link even if the comment is deleted, and the comment isn't sent until they're in. A placeholder
-  whose upload didn't finish, as when Lo quit, holds the comment too: the box names the file, and
-  you take the placeholder out. Images and GIFs can be up to 10 MB, and videos 10 MB on free plans
-  or 100 MB on paid ones. Uploading needs write access to the repo. Where you don't have it, Attach
-  is off, the box says so, and an image's web address pasted or dropped goes in as an image. If
-  GitHub won't take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from
-  gh each time and never kept, and without gh it takes web addresses only. An upload is never sent
-  again by itself. There's no built-in GIF search.
+  a time, with its progress and Cancel, then puts its Markdown in the placeholder's place. A video
+  gets a paragraph of its own, since GitHub plays one nowhere else. If you took the placeholder out
+  meanwhile, its row says so and offers Insert. Lo takes a photo's location and other metadata out
+  first, and says what it took; a GIF, SVG or WebM goes as it is, and Lo says it couldn't remove its
+  metadata. While files are in a box, it warns that uploads stay reachable by link even if the
+  comment is deleted, and the comment isn't sent until they're in. A placeholder whose upload didn't
+  finish, as when Lo quit, holds the comment too: the box names the file, and you take the
+  placeholder out. Images and GIFs can be up to 10 MB, and videos 10 MB on free plans or 100 MB on
+  paid ones. Uploading needs write access to the repo. Where you don't have it, Attach is off, the
+  box says so, and an image's web address pasted or dropped goes in as an image. If GitHub won't
+  take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from gh each time
+  and never kept, and without gh it takes web addresses only. An upload is never sent again by
+  itself. There's no built-in GIF search.
 
 ### Reviews
 
@@ -1150,9 +1162,10 @@ under its header included, and the thread landed on is ringed.
 The PR's full GitHub timeline: the description, comments, reviews, pushes and force-pushes, CI
 results, labels, assignments, review requests, cross-references, merges, queue events and
 deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
-it. Markdown is rendered, GIFs play, and images load through the main process as the tab's account,
-so attachments in private repos show. The PR's title, description, labels, reviewers and draft
-status are read-only in Lo.
+it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
+tab's account, so attachments in private repos show. A video plays in its place once you play it,
+and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1478,7 +1491,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 ### Opening links
 
 - **`⌘L`** (and `⌘O` on macOS) opens a box that's already filled in when the clipboard holds a PR
-  link.
+  link. `⏎` opens the PR's tab at once, however the link came: nothing is asked of GitHub first, and
+  the tab fills in as GitHub answers, or says why it can't be read.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.

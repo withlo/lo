@@ -486,6 +486,11 @@ security delete-generic-password -s 'Lo Dev Safe Storage'
 On Linux, the desktop's keyring, such as GNOME Keyring or KWallet, keeps the key instead. Remove it
 with the keyring's own tool.
 
+## Videos
+
+`fixtures/videos/plain.webm` is a short video of one plain color, which the app's tests serve as one
+attached to a post.
+
 ## The credential scan
 
 `test/fixtures.test.ts` checks every file under `fixtures/` the way the recorder checks a new one,

@@ -40,7 +40,7 @@ export interface BoxState {
   /** What main said of `lookedAt`. */
   readonly preview: Preview | undefined;
   readonly lookedAt: string | undefined;
-  /** Whether a link is opening. */
+  /** Whether main is opening a link, which another `⏎` doesn't open again. */
   readonly opening: boolean;
   /** Why the last try to open didn't, or to look the link up failed. */
   readonly error: BoxError | undefined;
@@ -159,16 +159,17 @@ export type OpenedHere =
   | { readonly kind: 'refused'; readonly why: Refusal; readonly message: string };
 
 /**
- * Opens `text`, as the account `chosen` if given, and closes the box once it has; or says why it
- * didn't. Main opens a pull request in its tab and hands any other web link to the browser.
+ * Opens `text`, as the account the reader `chose` if given, and closes the box once it has; or says
+ * why it didn't. Main opens a pull request in its tab at once, whatever GitHub does, and hands any
+ * other web link to the browser.
  */
 export async function openText(
   text: string,
-  chosen: { login?: string; remember?: 'owner' | 'repo' } = {},
+  chose?: { login: string; remember: 'owner' | 'repo' },
 ): Promise<OpenedHere | undefined> {
   boxStore.setState({ opening: true, error: undefined });
   try {
-    const done = await main().open({ text, ...chosen });
+    const done = await main().open({ text, ...(chose === undefined ? {} : { chose }) });
     if (done.kind === 'refused') {
       const reason = refusalReason(done.why);
       const title = isNotPull(done.why) ? 'Not a pull request link' : 'Couldn’t open the link';

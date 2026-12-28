@@ -12,6 +12,7 @@ import type { Token } from 'markdown-it';
 import { append, assemble, plainBlocks, type FootnotePart, type Part } from './assemble.ts';
 import { Builder, mayHoldHtml } from './build.ts';
 import { htmlWords, withoutComments } from './html.ts';
+import { videoAddress } from './images.ts';
 import { cut, resolveLimits, type Limits } from './limits.ts';
 import { environment, parser, type Plugin } from './parser.ts';
 import { isLogin, isRepoName, type Repo } from './references.ts';
@@ -338,7 +339,9 @@ class Mapper<X extends Extension> {
     const close = this.close[i]!;
     switch (token.type) {
       case 'paragraph_open':
-        return [{ kind: 'paragraph', children: this.inlineIn(i + 1, close) }];
+        return [
+          { kind: 'paragraph', children: this.video(i + 1, close) ?? this.inlineIn(i + 1, close) },
+        ];
       case 'heading_open':
         return [
           {
@@ -376,6 +379,20 @@ class Mapper<X extends Extension> {
         return children ?? plainBlocks(token.content);
       }
     }
+  }
+
+  /**
+   * The video whose address is all there is in the block whose tokens are `[start, end)`, as GitHub
+   * shows one: written bare, with nothing beside it.
+   */
+  private video(start: number, end: number): Inline<X>[] | undefined {
+    const [inline, ...more] = this.tokens.slice(start, end);
+    const [link, text, , ...others] = inline?.type === 'inline' ? (inline.children ?? []) : [];
+    if (more.length > 0 || others.length > 0 || link?.markup !== 'linkify') return undefined;
+    const address = link.attrGet('href');
+    if (typeof address !== 'string' || text?.content !== address) return undefined;
+    if (videoAddress(address) === undefined) return undefined;
+    return this.builder.video(address, '', false);
   }
 
   /** The inline content of the block whose tokens are `[start, end)`. */
@@ -457,7 +474,7 @@ class Mapper<X extends Extension> {
         case 'th_open':
         case 'td_open': {
           const cellClose = this.close[j]!;
-          const cell = this.inlineIn(j + 1, cellClose);
+          const cell = this.video(j + 1, cellClose) ?? this.inlineIn(j + 1, cellClose);
           if (inHead) {
             head.push(cell);
             align.push(alignment(token.attrGet('style')));

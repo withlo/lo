@@ -29,6 +29,7 @@ import {
   type PullRef,
   type ReadFiles,
   type RecentPull,
+  type Remembered,
   type RepoAccount,
   type RepoRef,
   type Secrets,
@@ -177,8 +178,8 @@ export class Github implements GithubAccess {
     return this.#ghToken?.(login);
   }
 
-  async rememberedForRepo(repo: RepoRef): Promise<string | undefined> {
-    return (await (await this.#loaded).remembered(repo)).repo;
+  async remembered(repo: RepoRef): Promise<Remembered> {
+    return (await this.#loaded).remembered(repo);
   }
 
   async rememberAccountForOwner(owner: string, login: string): Promise<void> {

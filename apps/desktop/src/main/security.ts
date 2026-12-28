@@ -1,12 +1,14 @@
 import { protocol, type Session, type WebContents } from 'electron';
 
 import { imageScheme } from '../ipc/images.ts';
+import { mediaScheme } from '../ipc/media.ts';
 import { serveFile } from './files.ts';
 import {
   appScheme,
   contentSecurityPolicy,
   deadProxy,
   isAllowedNavigation,
+  isAllowedPermission,
   isAllowedRequest,
   newNonce,
 } from './policy.ts';
@@ -32,9 +34,10 @@ export function pageNonce(): string {
 
 /**
  * Registers Lo's scheme as a standard, secure origin, so the window's page gets the web platform's
- * same-origin rules, `fetch` and a code cache, as it would over https; and the image scheme as a
- * standard, secure origin of its own, which the page's `fetch` can't reach, so an image from it is
- * only ever drawn, never read. Must run before `ready`.
+ * same-origin rules, `fetch` and a code cache, as it would over https; and the image and media
+ * schemes each as a standard, secure origin of its own, which the page's `fetch` can't reach. So an
+ * image and a video are only ever drawn, never read. A video's answers come as they arrive, which
+ * only a scheme registered to stream can give a `<video>`. Must run before `ready`.
  */
 export function registerScheme(): void {
   protocol.registerSchemesAsPrivileged([
@@ -43,6 +46,7 @@ export function registerScheme(): void {
       privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },
     },
     { scheme: imageScheme, privileges: { standard: true, secure: true } },
+    { scheme: mediaScheme, privileges: { standard: true, secure: true, stream: true } },
   ]);
 }
 
@@ -53,10 +57,10 @@ export interface ServedImage {
 }
 
 /**
- * What every answer on the image scheme says: never to read it as anything but the type it's
- * served as, never to keep it, and, were it ever shown as a page, to run and load nothing.
+ * What every answer on the image and media schemes says: never to read it as anything but the type
+ * it's served as, never to keep it, and, were it ever shown as a page, to run and load nothing.
  */
-const IMAGE_HEADERS = {
+const SERVED_HEADERS = {
   'x-content-type-options': 'nosniff',
   'cache-control': 'no-store',
   'content-security-policy': "default-src 'none'",
@@ -74,20 +78,65 @@ export function serveImages(
 ): () => void {
   session.protocol.handle(imageScheme, async (request) => {
     const served = request.method === 'GET' ? await image(request.url) : undefined;
-    if (!served) return new Response(null, { status: 404, headers: IMAGE_HEADERS });
+    if (!served) return new Response(null, { status: 404, headers: SERVED_HEADERS });
     return new Response(served.bytes, {
-      headers: { ...IMAGE_HEADERS, 'content-type': served.contentType },
+      headers: { ...SERVED_HEADERS, 'content-type': served.contentType },
     });
   });
   return () => session.protocol.unhandle(imageScheme);
+}
+
+/** A video main serves the window, or part of it: its bytes as they come, and what they're of. */
+export interface ServedVideo {
+  readonly contentType: string;
+  /** The first and last byte of the part asked for, or nothing for the whole of it. */
+  readonly range?: readonly [first: number, last: number] | undefined;
+  /** How long the whole video is, in bytes. */
+  readonly size: number;
+  readonly body: ReadableStream<Uint8Array<ArrayBuffer>>;
+}
+
+/**
+ * Serves the media scheme in the window's session, as `serveImages` serves the image scheme: each
+ * address the window plays from, and the part of it the player asks for (its `Range`), goes to
+ * `video`, which answers with that part, or nothing for one it won't or can't serve. The request
+ * filter has already let through only addresses the scheme serves, and only as media. The player
+ * cancels the body once it wants no more of it.
+ */
+export function serveVideos(
+  session: Session,
+  video: (address: string, range: string | undefined) => Promise<ServedVideo | undefined>,
+): () => void {
+  session.protocol.handle(mediaScheme, async (request) => {
+    const served =
+      request.method === 'GET'
+        ? await video(request.url, request.headers.get('range') ?? undefined)
+        : undefined;
+    // Chromium keeps any other answer to an address that failed, and wouldn't ask for it again.
+    if (!served) return Response.error();
+    const { contentType, range, size, body } = served;
+    const [first, last] = range ?? [0, size - 1];
+    return new Response(body, {
+      status: range === undefined ? 200 : 206,
+      headers: {
+        ...SERVED_HEADERS,
+        'content-type': contentType,
+        'accept-ranges': 'bytes',
+        'content-length': String(last - first + 1),
+        ...(range === undefined ? {} : { 'content-range': `bytes ${first}-${last}/${size}` }),
+      },
+    });
+  });
+  return () => session.protocol.unhandle(mediaScheme);
 }
 
 /**
  * Locks down the session the window runs in. Its files come from `root` over Lo's scheme, with the
  * content security policy as a header, which carries the page's nonce. Every request outside them
  * is cancelled, and whatever could still reach the network without a request, such as WebRTC,
- * goes through a proxy that leads nowhere. Every permission and every download is refused, and
- * spellcheck is off, so Linux never downloads dictionaries.
+ * goes through a proxy that leads nowhere. Every permission is refused but Lo's own page's to fill
+ * the screen (`isAllowedPermission`), and every download, and spellcheck is off, so Linux never
+ * downloads dictionaries.
  */
 export async function secureSession(session: Session, root: string, dev?: URL): Promise<void> {
   session.protocol.handle(appScheme, (request) =>
@@ -110,7 +159,9 @@ export async function secureSession(session: Session, root: string, dev?: URL): 
   }
   await session.setProxy({ mode: 'fixed_servers', ...deadProxy(dev) });
 
-  session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(isAllowedPermission(permission, details.requestingUrl, details.isMainFrame, dev)),
+  );
   session.setPermissionCheckHandler(() => false);
   session.setDevicePermissionHandler(() => false);
   session.on('will-download', (event) => event.preventDefault());

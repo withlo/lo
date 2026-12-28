@@ -41,8 +41,10 @@ import {
   generationOf,
   reveal,
   scopePrefix,
+  useServed,
   type Followed,
   type MarkdownExtension,
+  type MarkdownProps,
   type Rendering,
 } from '../markdown/index.ts';
 import { blockHints, isStop, type BlockHint } from './blocks.ts';
@@ -131,6 +133,9 @@ export interface OverviewDocumentProps {
   /** What sits under the outline's sections: the buttons that move between blocks. */
   outlineFoot?: ReactNode;
   views?: OverviewViews | undefined;
+  /** Where its images and videos load from, as `Markdown` takes them: without these, each is a link. */
+  images?: MarkdownProps['images'];
+  videos?: MarkdownProps['videos'];
   /**
    * A link was followed, from `from`. A section or a term has already been brought into view,
    * and a web target is always an `https://` page, for main to open.
@@ -189,6 +194,8 @@ export function OverviewDocument({
   outline = true,
   outlineFoot,
   views,
+  images,
+  videos,
   onFollow,
   hints = blockHints,
   container,
@@ -292,9 +299,10 @@ export function OverviewDocument({
     [...(mentions.keys.get(index) ?? [])].some((key) => shownTerms?.of(key)?.ignored !== true);
 
   const extension = useMemo(() => overviewExtension(views), [views]);
+  const served = useServed(tree.blocks, images, videos);
   const rendering = useMemo<Rendering<Overview>>(
-    () => ({ anchors, follow, extension, interactive: true }),
-    [anchors, follow, extension],
+    () => ({ anchors, follow, extension, interactive: true, ...served }),
+    [anchors, follow, extension, served],
   );
   const terms = useMemo<GlossaryState>(
     () => ({ glossary, container: cards, terms: shownTerms }),

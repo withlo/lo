@@ -24,8 +24,8 @@ export interface BlockHint {
 /**
  * Whether the block keys stop at `block`: it holds something to act on. Code, figures,
  * walkthroughs, tabs and folds always do, and so does a glossary with a term, whose rows are stops
- * for `Tab`; prose does when it holds a link: to code, a term, a section, a note or a web page Lo
- * opens.
+ * for `Tab`; prose does when it holds a video or a link: to code, a term, a section, a note or a web
+ * page Lo opens.
  */
 export function isStop(block: OverviewBlock): boolean {
   switch (block.kind) {
@@ -41,9 +41,9 @@ export function isStop(block: OverviewBlock): boolean {
     case 'quote':
     case 'alert':
     case 'footnotes':
-      return holdsLink(block);
+      return holds(block, isLink) || holds(block, isVideo);
     case 'glossary':
-      return block.terms.length > 0 || holdsLink(block);
+      return block.terms.length > 0 || holds(block, isLink) || holds(block, isVideo);
     case 'heading':
     case 'code':
     case 'rule':
@@ -80,7 +80,8 @@ export function blockHints(block: OverviewBlock): readonly BlockHint[] {
     case 'alert':
     case 'footnotes':
     case 'glossary':
-      return [LINK, FOLLOW];
+      // A video has its own keys, and nothing to open.
+      return holds(block, isVideo) && !holds(block, isLink) ? [LINK] : [LINK, FOLLOW];
     case 'code':
     case 'rule':
     case 'suggestion':
@@ -96,10 +97,10 @@ const STEP: BlockHint = { command: 'overview.nextStep' };
 const LINK: BlockHint = { command: 'overview.nextLink' };
 
 /**
- * Whether `block` holds a link, however deep: one the overview draws as a link, so a web page only
- * when it's `https://`. It walks with an explicit stack, so no tree can overflow it.
+ * Whether `block` holds a node that `is` finds, however deep. It walks with an explicit stack, so
+ * no tree can overflow it.
  */
-function holdsLink(block: OverviewBlock): boolean {
+function holds(block: OverviewBlock, is: (node: Record<string, unknown>) => boolean): boolean {
   const stack: unknown[] = [block];
   while (stack.length > 0) {
     const value = stack.pop();
@@ -108,17 +109,25 @@ function holdsLink(block: OverviewBlock): boolean {
       continue;
     }
     if (!isRecord(value)) continue;
-    if (isLink(value)) return true;
+    if (is(value)) return true;
     for (const field of Object.values(value)) if (typeof field === 'object') stack.push(field);
   }
   return false;
 }
 
-/** Whether `node`, in a block, is drawn as a link: a link, an image, a mention or a note's mark. */
+/** Whether `node`, in a block, is a video, whose controls `Tab` goes to. */
+function isVideo(node: Record<string, unknown>): boolean {
+  return node['kind'] === 'video';
+}
+
+/**
+ * Whether `node`, in a block, is drawn as a link: a link, a mention or a note's mark, and a web
+ * page only when it's `https://`. An image is only looked at.
+ */
 function isLink(node: Record<string, unknown>): boolean {
   const { kind, target, url } = node;
   if (kind === 'footnoteReference') return true;
-  if ((kind === 'image' || kind === 'mention') && typeof url === 'string') {
+  if (kind === 'mention' && typeof url === 'string') {
     return secureLink(url) !== undefined;
   }
   if (kind !== 'link' || !isRecord(target)) return false;

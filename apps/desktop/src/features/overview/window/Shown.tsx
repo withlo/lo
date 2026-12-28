@@ -39,10 +39,12 @@ import {
   type Ref,
 } from 'react';
 
+import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { afterHold } from '../../revisions/window/shared.ts';
 import {
   MiddlePlaceholder,
+  useLogin,
   usePull,
   useTabState,
   waitShown,
@@ -437,6 +439,7 @@ export function Shown({
   // on screen, leaves its block in the tab's history for `⌃o`; and a web page opens through main,
   // in a tab when it's a pull request, only when it's `https://`.
   const tabId = tab.id;
+  const media = useServedMedia(tabId, useLogin(tabId));
   const follow = useCallback(
     (target: OverviewTarget, from: Element) => {
       if (target.kind === 'web') {
@@ -522,6 +525,7 @@ export function Shown({
             head !== undefined && <OutOfDateBanner tab={tab} commit={header.commit} head={head} />
           }
           views={views}
+          {...media}
           drawing={drawing}
           seen={seen}
           focused={focused}
