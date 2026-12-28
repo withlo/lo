@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from './Button.tsx';
 import { Key } from './Key.tsx';
@@ -162,11 +162,11 @@ export function Loading({
 export function useWaited(since?: number | null): boolean {
   const [drawn] = useState(Date.now);
   const began = since === undefined ? drawn : since;
-  /** When the wait that has run long enough began. */
-  const [long, setLong] = useState(() =>
-    began !== null && Date.now() - began >= LOADING_DELAY_MS ? began : undefined,
-  );
-  const waited = long === began;
+  // One that had run long enough as it's first heard of shows it in that frame.
+  const already = useMemo(() => began !== null && Date.now() - began >= LOADING_DELAY_MS, [began]);
+  /** When the last wait that ran long enough here began. */
+  const [long, setLong] = useState<number>();
+  const waited = already || long === began;
   useEffect(() => {
     if (waited || began === null) return undefined;
     const timer = setTimeout(

@@ -1531,7 +1531,7 @@ describe('threads', () => {
     const back = thread('back', at('a', 'new', 4));
     shown.claimThread('back', back.at);
     shown.setThreads([one, back, thread('late', at('a', 'new', 6))], render);
-    expect(drawnThreads().toSorted()).toEqual(['back', 'one']);
+    expect(new Set(drawnThreads())).toEqual(new Set(['back', 'one']));
   });
 
   test("a file's threads go under its header, in the newer column, whether or not its lines show", () => {

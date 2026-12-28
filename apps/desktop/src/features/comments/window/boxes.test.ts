@@ -5778,6 +5778,8 @@ describe('acting on a thread', () => {
     await vi.waitFor(() => expect(acts.atWork(VIEW, 'T2')).toBeUndefined());
     expect(asked('comments.resolve')).toEqual([{ id: VIEW, thread: 'T2', resolved: true }]);
     expect(shownRows()[0]?.resolved).toBe(true);
+    const taken = { resolved: true, viewerCanResolve: false, viewerCanUnresolve: true };
+    threadsCome(threadRow('T2', 2, taken));
     answers['comments.resolve'] = (): ActOutcome => ({
       kind: 'refused',
       refusal: { kind: 'paused', until: new Date(2026, 10, 13, 14, 5).getTime() },

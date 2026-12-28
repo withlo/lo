@@ -627,13 +627,13 @@ function deleting(stands: ActRow['stands']): ActRow {
   return { thread: null, comment: 'IC_1', change: 'delete', stands };
 }
 
-/** Deletes your comment `comment` in thread `thread`, as the question's Delete does. */
-function deleteIn(thread: string | null, comment: string): Promise<void> {
+/** Deletes your comment `id` in thread `thread`, as the question's Delete does. */
+function deleteIn(thread: string | null, id: string): Promise<void> {
   setAsking({
     tab: TAB,
     as: 'rozed-bot',
     thread,
-    comment,
+    comment: id,
     body: 'Ship it.',
     pending: false,
     onlyComment: thread !== null,

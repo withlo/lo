@@ -17,6 +17,7 @@ import type {
   OnFile,
   Place,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
 import type { ReactNode } from 'react';
 

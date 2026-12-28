@@ -30,10 +30,19 @@ export interface Act extends ActRow {
  */
 export const acting = tabState<ReadonlyMap<string, Act>>(() => new Map());
 
-const UNDER_WAY: ReadonlySet<ActRow['stands']> = new Set(['waiting', 'sending', 'checking']);
+/** How a change stands while it shows as done. */
+type UnderWay = Extract<ActRow['stands'], 'waiting' | 'sending' | 'checking'>;
+
+const UNDER_WAY: ReadonlySet<ActRow['stands']> = new Set<UnderWay>([
+  'waiting',
+  'sending',
+  'checking',
+]);
 
 /** Whether a change asked for shows as done: it's on its way, Lo is looking for it, or it went. */
-export function underWay<Asked extends ActRow>(act: Asked | undefined): act is Asked {
+export function underWay<Asked extends ActRow>(
+  act: Asked | undefined,
+): act is Asked & { readonly stands: UnderWay } {
   return act !== undefined && UNDER_WAY.has(act.stands);
 }
 
