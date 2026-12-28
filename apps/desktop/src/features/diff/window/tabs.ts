@@ -117,6 +117,8 @@ export interface Drawn {
   viewedHere(id: string, viewed: boolean, next: string | undefined): void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
+  /** Whether it's seen: not while it's drawn unseen, until it's laid out, over what it replaces. */
+  seen(): boolean;
 }
 
 const drawn = new Map<string, Drawn>();

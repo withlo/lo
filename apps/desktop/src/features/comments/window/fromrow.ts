@@ -110,6 +110,8 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   let ready = writing.start === undefined;
   /** There's a box for the diff to have. */
   let begun = false;
+  /** The frame it's looked at again in, while the diff is drawn unseen. */
+  let unseen = 0;
 
   const asked: AskedThere = {
     shown() {
@@ -141,6 +143,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   /** Nothing waits any more. */
   const end = () => {
     over = true;
+    cancelAnimationFrame(unseen);
     for (const stop of stops) stop();
     dropAsked(view, asked);
   };
@@ -177,9 +180,16 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   const put = (): boolean => {
     const at = shownAt(view, thread);
     if (over || given || !shown || !ready || composing || at === undefined) return false;
-    if (!diffOnScreen(view) || writingDiff(view)?.awaits(at.file) !== false) return false;
+    const diff = writingDiff(view);
+    if (!diffOnScreen(view) || diff?.awaits(at.file) !== false) return false;
     // What's open over it gives focus back to it first.
     if (aheadBoxes.get(view)?.box === box && !inBox(document.activeElement)) return false;
+    // It goes there in the frame the diff is first seen in: in no frame are there none, or two.
+    if (!diff.seen()) {
+      cancelAnimationFrame(unseen);
+      unseen = requestAnimationFrame(() => void put());
+      return false;
+    }
     // A draft with words in it from before stays on the lines it's of.
     if (putInDiff(box, was === '' ? writing.place() : undefined)) {
       end();

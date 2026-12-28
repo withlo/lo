@@ -1401,10 +1401,10 @@ What's written, a reply, an edit or another comment on the thread's line, is wri
 which goes to the thread first, as `⏎` does, and compares its revision first where the diff on
 screen doesn't show it. The box is open from the press, so no word is lost on the way. If the diff
 isn't there within 300 ms, the box shows at the foot of the middle view, its head saying where it's
-going: "Going to retry.ts · line 41 · r1…". Nothing is sent from there. Once the thread is on screen
-the box goes under it as it is, with its cursor and focus, but never in the middle of a word from an
-input method. Where the diff draws none of the file's lines, as in one too large to load, it goes
-under the file's header.
+going: "Going to retry.ts · line 41 · r1…". Nothing is sent from there. In the frame the thread is
+on screen the box goes under it as it is, with its cursor and focus and no fade, but never in the
+middle of a word from an input method. Where the diff draws none of the file's lines, as in one too
+large to load, it goes under the file's header.
 
 If Lo knows at the press that the diff can't show the thread, as while the local copy is still being
 fetched, it says so and opens nothing. If that turns out later, or the diff takes 8 seconds, the box

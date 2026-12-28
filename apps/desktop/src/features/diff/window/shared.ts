@@ -324,6 +324,11 @@ export interface WritingDiff {
   claimThread(id: string, at?: ThreadView['at']): () => void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
+  /**
+   * Whether it's seen: not while it's drawn unseen, until it's laid out, over the diff or the view it
+   * takes the place of.
+   */
+  seen(): boolean;
 }
 
 /** Pull request's tab `tab`'s diff while it's drawn, where comments are written. */
@@ -363,6 +368,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     threadsDrawn: (at) => view.threadsDrawn(at),
     claimThread: (id, at) => view.claimThread(id, at),
     hasFocus: () => drawn.hasFocus(),
+    seen: () => drawn.seen(),
   };
 }
 

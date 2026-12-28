@@ -268,6 +268,13 @@ async function r1Comes(): Promise<void> {
   await settled();
 }
 
+/** Main says the settings are `values`, and the rest as Lo starts. */
+function settingsAre(values: Record<string, unknown>): void {
+  act(() =>
+    bridge.push('settings.state', { file: '~/.config/lo/settings.json', values, problems: [] }),
+  );
+}
+
 /** Lets what's under way end: React's effects, promises and frames. */
 async function settled(): Promise<void> {
   await act(async () => {
@@ -454,6 +461,37 @@ test('`r` is written in from the press, read out with where it’s going, and go
   type('!');
   expect(boxes(host)).toMatchObject([{ text: 'Yes, doublin!g' }]);
   expect(keptAway.get(TAB.id)).toEqual([]);
+});
+
+test('it goes in the diff in the frame that’s first seen in, which comes with no fade', async () => {
+  // As the browser says it, which jsdom doesn't: the next diff is laid out unseen first.
+  Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
+    configurable: true,
+    value(this: HTMLElement) {
+      return this.closest('.opacity-0') === null;
+    },
+  });
+  onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility'));
+  const host = await opened();
+  press('r');
+  type('Yes.');
+  const seen: string[] = [];
+  const looks = new MutationObserver(() => {
+    const now = [...host.querySelectorAll('[data-lo-scope="box"]')].map((box) =>
+      box.closest('[data-lo-ahead]')
+        ? 'ahead'
+        : box.closest('.opacity-0, .move-swap')
+          ? 'unseen, or fading in'
+          : 'in the diff',
+    );
+    if (seen.at(-1) !== now.join(', ')) seen.push(now.join(', '));
+  });
+  looks.observe(host, { childList: true, subtree: true, attributes: true });
+  onTestFinished(() => looks.disconnect());
+  await r1Comes();
+  // Never none, nor two.
+  expect(seen).toEqual(['ahead', 'in the diff']);
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
 });
 
 test('what’s typed ahead of the diff is undone in it', async () => {
@@ -658,9 +696,17 @@ test('a thread on screen is written in there at once, with no wait', async () =>
   ]);
 });
 
-test.each([['r'], ['c'], ['i']])(
-  '`%s` goes under the file’s header where the diff draws none of its lines, closing the box open beside a line',
-  async (key) => {
+test.each([
+  ['r', 'split'],
+  ['c', 'split'],
+  ['i', 'split'],
+  ['r', 'inline'],
+  ['c', 'inline'],
+])(
+  '`%s` goes under the file’s header where the diff, %s, draws none of its lines, closing the box open beside a line',
+  async (key, laidOut) => {
+    settingsAre({ 'diff.layout': laidOut });
+    onTestFinished(() => settingsAre({}));
     const host = await opened();
     act(() => threadsAre([{ ...onScreen('T2'), path: 'src/large.ts' }]));
     await act(() => comment(TAB, { kind: 'line', at: lineOn(3) }, 'review'));

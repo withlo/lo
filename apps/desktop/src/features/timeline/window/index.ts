@@ -46,7 +46,7 @@ import {
   READING,
   revealHidden,
   resolveLine,
-  resolveName,
+  resolvedAt,
   ringOpened,
   stillHidden,
   stopWithFocus,
@@ -195,9 +195,9 @@ export default {
     resolveThread: {
       ...resolveLine,
       // While it can't be asked for, as while it's at work, its menu says why.
-      listed: (target: RowTarget) => resolveName(target) !== undefined,
-      named: resolveName,
-      labelled: resolveName,
+      listed: (target: RowTarget) => resolvedAt(target) !== undefined,
+      named: (target: RowTarget) => (resolvedAt(target) ? 'Unresolve' : undefined),
+      labelled: (target: RowTarget) => (resolvedAt(target) ? 'Unresolve thread' : undefined),
     },
     expand: {
       ...onRow(whyNotExpand, (row, timeline) => {

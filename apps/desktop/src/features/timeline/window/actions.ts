@@ -379,11 +379,10 @@ export const resolveLine = onLine(
   ({ thread, resolved }, tab) => resolveThread(tab, thread, !resolved),
 );
 
-/** What {@link resolveLine} would do to the row `target` names: "Unresolve thread". */
-export function resolveName(target: RowTarget): string | undefined {
+/** Whether the thread the row `target` names is resolved: nothing where it isn't one, or not yet. */
+export function resolvedAt(target: RowTarget): boolean | undefined {
   const at = rowAt(target);
-  if (typeof at === 'string' || at.row.kind !== 'thread' || !at.row.line) return undefined;
-  return at.row.line.resolved ? 'Unresolve thread' : 'Resolve thread';
+  return typeof at === 'string' || at.row.kind !== 'thread' ? undefined : at.row.line?.resolved;
 }
 
 /** Whether `target`, what a click landed on, is in a link or button of a row, or in an edit box. */

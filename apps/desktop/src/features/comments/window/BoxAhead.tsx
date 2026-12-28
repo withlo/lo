@@ -4,7 +4,7 @@
 // from the press, so it's read out and typed in at once, but shows only once the wait has, so a
 // diff that's there in a moment never shows it. A switch to another view closes it.
 
-import { useSlow } from '@lo/ui';
+import { toastsOver, useSlow } from '@lo/ui';
 import { createComposer } from '@lo/ui/code';
 import {
   useEffect,
@@ -75,6 +75,8 @@ function Floating({ tab, ahead }: { tab: PullTab; ahead: Ahead }): ReactNode {
       ahead.left();
     };
   }, [ahead, box, nonce]);
+  // Once it shows, a toast that would cover its buttons, as in a narrow window, goes over it.
+  useLayoutEffect(() => (slow && host.current ? toastsOver(host.current) : undefined), [slow]);
   // The diff comes on screen as the box opens, if it wasn't there: gone again, the reader left it.
   useMiddle(tab.id);
   const there = diffOnScreen(tab.id);

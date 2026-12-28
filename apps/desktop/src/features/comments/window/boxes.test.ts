@@ -441,6 +441,7 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
     },
     threadsDrawn: (at) => onScreen.get(where(at)) ?? [],
     hasFocus: () => false,
+    seen: () => true,
   };
   diff.current = writing;
   return { drawn, writing, vim, claimed, toggled, onScreen, shown, drafts, pinned };

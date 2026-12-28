@@ -95,7 +95,7 @@ export default defineCommands(
       keys: ['i'],
       targets: ['row'],
       when: timeline,
-      menu: { on: 'row', order: 2 },
+      menu: { on: 'row', order: 13 },
     },
     /** Deletes your comment, or the one a thread's line under a review shows, once you say so. */
     deleteComment: {
@@ -104,7 +104,7 @@ export default defineCommands(
       keys: ['d d'],
       targets: ['row'],
       when: timeline,
-      menu: { on: 'row', order: 4 },
+      menu: { on: 'row', order: 14 },
     },
     /** Shows the hidden comment or review, as its "Show comment" does. */
     showComment: {
@@ -146,7 +146,8 @@ export default defineCommands(
       keys: ['x'],
       targets: ['row'],
       when: timeline,
-      menu: { on: 'row', order: 12 },
+      // As a thread's own menu calls it: "Unresolve" on one that's resolved.
+      menu: { on: 'row', order: 12, label: 'Resolve' },
     },
     /**
      * Lists each of the force-pushes an event stands for under it, or shows the rest of a review's

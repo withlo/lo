@@ -87,6 +87,7 @@ import {
 import { threadsOnBlock } from './blocks.ts';
 import { BoxAhead } from './BoxAhead.tsx';
 import {
+  aheadBoxes,
   canWrite,
   catchUpDrafts,
   changingLines,
@@ -603,6 +604,7 @@ export default {
       keeps: keepsDiff,
       seeks: seekForNext,
       crosses: crossBoxes,
+      enters: (view) => aheadBoxes.get(view) !== undefined,
       render(tab, toggle) {
         knowPull(tab);
         const draw = renderThreads(tab, toggle);

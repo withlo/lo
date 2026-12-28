@@ -1020,6 +1020,10 @@ export function draw(options: DrawOptions): Drawing {
           view.scrollTo({ at: header, offset: box.top - place });
         },
         hasFocus: () => parent.contains(document.activeElement),
+        seen: () =>
+          // Unseen by its opacity: its own layer's, or its middle view's.
+          typeof parent.checkVisibility !== 'function' ||
+          parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       }),
       setMiddle({
         focus: () => view.focus(),

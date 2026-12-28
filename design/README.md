@@ -763,7 +763,8 @@ that floats.
   from the menu, a toast that has gone, or a key pressed with no control for it on screen, such as
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
-  starts over.
+  starts over. What else floats at the window's foot, with buttons a toast would cover, calls
+  `toastsOver` while it shows: toasts go over it.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
