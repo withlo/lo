@@ -1134,14 +1134,15 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
-  while Lo looks for it. If Lo can't tell, its box opens again, saying "Comment not confirmed", and
-  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
-  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
-  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
-  "Try again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked,
-  its control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the
-  thread itself shows it, so a card never flips back between GitHub's answer and the next read of
-  its threads. If they don't show it in ten seconds the control is its own again, and the card still
+  while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
+  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
+  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
+  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
+  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
+  again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked, its
+  control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the thread
+  itself shows it, so a card never flips back between GitHub's answer and the next read of its
+  threads. If they don't show it in ten seconds the control is its own again, and the card still
   shows what was asked until they're read again. One change to a thread at a time: while one is at
   work, resolving it or deleting from it is dimmed, with what's at work as the reason
   ("Resolving…").

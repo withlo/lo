@@ -187,6 +187,22 @@ describe('Thread', () => {
     expect(besideTime(host)).toBe(besideTime(render(withMine({ id: 'sent:1' }))));
   });
 
+  it('says no state of a thread whose only comment is being looked for, unless it’s pending', () => {
+    const only = (going: ThreadComment['going'], pending = false) => (
+      <Thread {...PROPS} comments={[{ ...MINE, going, pending }]} />
+    );
+    const looked = { since: 0, checking: true };
+    const host = render(only(looked));
+    expect(host.textContent).not.toContain('Unresolved');
+    expect(host.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      `Thread by ${MINE.author}`,
+    );
+    rerender(host, only(looked, true));
+    expect(host.textContent).toContain('Pending');
+    rerender(host, only(undefined));
+    expect(host.textContent).toContain('Unresolved');
+  });
+
   it('keeps a comment’s elements as GitHub names it, and shows its time', () => {
     const host = render(withMine({ id: 'sent:1', was: 'sent:1', going: { since: 0 } }));
     const drawn = host.querySelector('[data-comment="sent:1"]');

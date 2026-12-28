@@ -59,7 +59,7 @@ export interface ThreadReadsOptions {
     /** `threads`, each comment sent from Lo naming its send. */
     readonly named: (login: string, pull: PullRef, threads: readonly ThreadRow[]) => ThreadRow[];
     /** The sends taken by now, which your pending review counts. */
-    readonly taken: (login: string, pull: PullRef) => string[];
+    readonly taken: () => string[];
   };
   readonly log: (line: string) => void;
 }
@@ -91,6 +91,15 @@ function describe(error: unknown): string {
 /** Whether two logins name one account: GitHub's ignore case. */
 function sameLogin(a: string | undefined, b: string | undefined): boolean {
   return a?.toLowerCase() === b?.toLowerCase();
+}
+
+/** Which sends made which of the comments in `threads`. */
+function namesIn(threads: readonly ThreadRow[]): string {
+  return threads
+    .flatMap(({ comments }) =>
+      comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
+    )
+    .join('\n');
 }
 
 /** Whether two comparisons are the same, or both none. */
@@ -282,16 +291,24 @@ export class ThreadReads {
   }
 
   /**
-   * A comment on `pull` sent as `login` was found to be one the threads may hold already: they're
-   * sent again, naming its send.
+   * More is known of the comments sent to `pull` as `login`: where that names the send of another of
+   * the comments read already, the threads are sent again, and where your pending review counts
+   * others of them, it is.
    */
   renamed(login: string, pull: PullRef): void {
     for (const followed of this.#views.values()) {
       if (!sameLogin(followed.login, login) || followed.pull.key !== pull.key) continue;
-      const { threadsRead: list } = followed;
-      if (!list) continue;
-      followed.threads = { ...followed.threads, threads: this.#rows(followed, list) };
-      this.#sendThreads(followed);
+      const { threadsRead: list, reviewRead: read } = followed;
+      const rows = list && this.#rows(followed, list);
+      if (rows && namesIn(rows) !== namesIn(followed.threads.threads)) {
+        followed.threads = { ...followed.threads, threads: rows };
+        this.#sendThreads(followed);
+      }
+      const review = read && this.#reviewOf(followed, read);
+      if (review && review.sent?.join() !== followed.review.sent?.join()) {
+        followed.review = review;
+        this.#sendReview(followed);
+      }
     }
   }
 
@@ -463,10 +480,14 @@ export class ThreadReads {
   #takeReview(followed: Followed, read: PendingReviewRead): void {
     if (followed.reviewRead === read) return;
     followed.reviewRead = read;
-    const { id, login, pull } = followed;
-    const sent = login === undefined ? undefined : this.#options.sends?.taken(login, pull);
-    followed.review = { id, review: reviewRow(read), ...(sent?.length ? { sent } : {}) };
+    followed.review = this.#reviewOf(followed, read);
     this.#sendReview(followed);
+  }
+
+  /** Your pending review as `followed`'s view takes it, with the sends it counts. */
+  #reviewOf({ id }: Followed, read: PendingReviewRead): ReviewView {
+    const sent = this.#options.sends?.taken();
+    return { id, review: reviewRow(read), ...(sent?.length ? { sent } : {}) };
   }
 
   #fail(followed: Followed, problem: string): void {

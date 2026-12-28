@@ -230,7 +230,7 @@ export default defineFeature(contract, {
       publishReview: (view) => publish('review', view),
       sends: {
         named: (login, pull, rows) => writing.named(login, pull, rows),
-        taken: (login, pull) => writing.taken(login, pull),
+        taken: () => writing.taken(),
       },
       log: (line) => log(`threads: ${line}`),
     });

@@ -97,8 +97,14 @@ const test = base.extend<{
   cut: string | undefined;
   /** The GraphQL operation GitHub takes a second to answer, if any. */
   slow: string | undefined;
-  /** The GraphQL operation GitHub hasn't answered until the test resolves {@link gate}, if any. */
+  /** The GraphQL operation GitHub hasn't got until the test resolves {@link gate}, if any. */
   held: string | undefined;
+  /** The one it has done, and hasn't answered until then, if any. */
+  unanswered: string | undefined;
+  /** When it is by GitHub's clock as the test starts, where that matters. */
+  clock: string | undefined;
+  /** How often Lo reads GitHub, in milliseconds, where that's not as it does. */
+  readEvery: number | undefined;
   gate: PromiseWithResolvers<void>;
   github: ReplayServer;
   front: BodiesServer;
@@ -109,6 +115,9 @@ const test = base.extend<{
   cut: [undefined, { option: true }],
   slow: [undefined, { option: true }],
   held: [undefined, { option: true }],
+  unanswered: [undefined, { option: true }],
+  clock: [undefined, { option: true }],
+  readEvery: [undefined, { option: true }],
   // oxlint-disable-next-line no-empty-pattern
   gate: async ({}, use) => {
     const gate = Promise.withResolvers<void>();
@@ -120,10 +129,17 @@ const test = base.extend<{
     await use(server);
     await server.close();
   },
-  front: async ({ cassette, cut, slow, held: operation, gate, github }, use) => {
+  front: async ({ cassette, cut, slow, held, unanswered, clock, gate, github }, use) => {
     const behind = new URL(github.urls.api).origin;
-    const held = operation === undefined ? undefined : { operation, until: gate.promise };
-    const front = await serveBodies(cassette, behind, undefined, { cut, slow, held });
+    const waiting = (operation: string | undefined) =>
+      operation === undefined ? undefined : { operation, until: gate.promise };
+    const front = await serveBodies(cassette, behind, undefined, {
+      cut,
+      slow,
+      held: waiting(held),
+      unanswered: waiting(unanswered),
+      clock,
+    });
     await use(front);
     await front.close();
   },
@@ -134,8 +150,10 @@ const test = base.extend<{
   remote: async ({}, use) => {
     await use(writeCommentsRemote(test.info().outputPath('remote')));
   },
-  launch: async ({ githubOrigin, remote }, use) => {
-    await use({ args: [appFolder, ...KEYCHAIN], env: launchEnvironment(githubOrigin, remote) });
+  launch: async ({ githubOrigin, remote, readEvery }, use) => {
+    const env = launchEnvironment(githubOrigin, remote);
+    if (readEvery !== undefined) env['LO_POLL_MS'] = String(readEvery);
+    await use({ args: [appFolder, ...KEYCHAIN], env });
   },
 });
 
@@ -422,6 +440,42 @@ test.describe('two comments sent one after the other, GitHub yet to answer the f
     expect(await namedUnder(page, 'src/backoff.ts', 2)).toBe(2);
     expect(await threadsUnder(page, 'src/backoff.ts', 3)).toBe(1);
     await expect(count('2 pending comments')).toBeVisible();
+  });
+});
+
+test.describe('a comment GitHub has made, its answer yet to come', () => {
+  test.use({
+    cassette: 'app_comments_write',
+    unanswered: 'AddPullRequestReview',
+    // A while before it was made, as recorded, so Lo sees it was made since it was sent.
+    clock: '2026-12-28T03:14:00Z',
+    readEvery: 1_000,
+  });
+
+  test('is one comment, counted once, as Lo reads it before the answer, and once that comes', async ({
+    page,
+    gate,
+  }) => {
+    const counted = page.getByRole('button', { name: '1 pending comment', exact: true });
+    const tab = await open(page);
+    const drafts = async () =>
+      JSON.stringify(
+        await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+      );
+    await onLineTwo(page);
+    await page.keyboard.press('c');
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect(counted).toBeVisible();
+    // GitHub's own takes its place as Lo reads it, before the answer.
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    expect(await drafts()).toContain('"sending":"sending"');
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    await expect(counted).toBeVisible();
+    gate.resolve();
+    await expect.poll(drafts, { timeout: 20_000 }).not.toContain('"sending":"sending"');
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    await expect(counted).toBeVisible();
   });
 });
 

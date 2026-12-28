@@ -344,7 +344,7 @@ function writer(
   const forgotten = new Set<string>();
   /** The comments said to have joined your pending review, with how many drafts were left then. */
   const joined: { view: JoinedView; drafts: number }[] = [];
-  /** The accounts and pull requests a comment with a lost answer was found on. */
+  /** The accounts and pull requests more was told of the comments sent to, as it was. */
   const found: string[] = [];
   const drafts = new DraftStore(database);
   const made = new Writer({
@@ -1783,9 +1783,9 @@ describe('the send that made a comment', () => {
     const sent = made.send('t1', onLine(), 'Same.', 'review', { send: FIRST });
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
     expect(last()).toMatchObject([{ sending: 'sending', send: FIRST }]);
-    // One alike on the line, with nothing yet to say which send made it.
+    // GitHub's clock isn't known, so one alike on the line may be from before it.
     expect(sendsOf(made, startedBy('C_1', 'Same.'))).toEqual([['C_1', undefined]]);
-    expect(made.taken('rozed-bot', PULL)).toEqual([]);
+    expect(made.taken()).toEqual([]);
     answer.resolve({ review: 'PRR_1', comment: 'C_1' });
     await sent;
     const both = [startedBy('C_0', 'Same.'), startedBy('C_1', 'Same.')];
@@ -1793,9 +1793,74 @@ describe('the send that made a comment', () => {
       ['C_0', undefined],
       ['C_1', FIRST],
     ]);
-    expect(made.taken('rozed-bot', PULL)).toEqual([FIRST]);
-    expect(made.taken('elle-kzn', PULL)).toEqual([]);
+    expect(made.taken()).toEqual([FIRST]);
     expect(last()).toEqual([]);
+  });
+
+  test('is named by the threads that hold its comment before GitHub’s answer comes, which has the last word', async () => {
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise]);
+    fake.threads.ahead = 0;
+    const { made, found } = writer(fake);
+    const sent = made.send('t1', onLine(), 'Same.', 'review', { send: FIRST });
+    // What was read already may hold it, now its time can be told.
+    await vi.waitFor(() => expect(found).toHaveLength(1));
+    const one = startedBy('C_1', 'Same.');
+    expect(sendsOf(made, startedBy('C_9', 'Another.'), one)).toEqual([
+      ['C_9', undefined],
+      ['C_1', FIRST],
+    ]);
+    // GitHub hasn't said, so nothing says your pending review counts it.
+    expect(made.taken()).toEqual([]);
+    answer.resolve({ review: 'PRR_1', comment: 'C_2' });
+    await sent;
+    expect(sendsOf(made, one, startedBy('C_2', 'Same.'))).toEqual([
+      ['C_1', undefined],
+      ['C_2', FIRST],
+    ]);
+    expect(made.taken()).toEqual([FIRST]);
+    // Whoever read them before is told to look again.
+    expect(found).toHaveLength(2);
+  });
+
+  test('of two alike on one line is on neither, whichever is read, until an answer tells them apart', async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([lost(), answer.promise]);
+    fake.threads.ahead = 0;
+    const { made, last } = writer(fake);
+    await made.send('t1', onLine(), 'Same.', 'review', { send: FIRST });
+    const second = { ...onLine(), nth: 1 };
+    const sent = made.send('t1', second, 'Same.', 'review', { send: SECOND });
+    await vi.advanceTimersByTimeAsync(0);
+    const [one, two] = [startedBy('C_1', 'Same.'), startedBy('C_2', 'Same.')];
+    expect(sendsOf(made, one)).toEqual([['C_1', undefined]]);
+    expect(sendsOf(made, one, two)).toEqual([
+      ['C_1', undefined],
+      ['C_2', undefined],
+    ]);
+    // Nor does Lo's own look settle the one whose answer was lost by what may be the other's.
+    fake.threads.now = { nodes: [one], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    const stands = new Map(last().map(({ send, sending }) => [send, sending]));
+    expect([stands.get(FIRST), stands.get(SECOND)]).toEqual(['checking', 'sending']);
+    answer.resolve({ comment: 'C_1' });
+    await sent;
+    expect(sendsOf(made, one, two)).toEqual([
+      ['C_1', SECOND],
+      ['C_2', FIRST],
+    ]);
+  });
+
+  test('stays its comment’s though the repository is renamed while it’s on its way', async () => {
+    const answer = Promise.withResolvers<Sent>();
+    const { made } = writer(poller([answer.promise]));
+    const sent = made.send('t1', onLine(), 'Same.', 'review', { send: FIRST });
+    answer.resolve({ review: 'PRR_1', comment: 'C_1' });
+    await sent;
+    const rows = threadRowsOf({ nodes: [startedBy('C_1', 'Same.')], missing: 0 });
+    const [row] = made.named('rozed-bot', new PullRef('rozed-dev', 'renamed', 94), rows);
+    expect(row?.comments[0]?.sent).toBe(FIRST);
   });
 
   test('tells two alike, sent one after the other from one line, apart', async () => {
@@ -1811,7 +1876,7 @@ describe('the send that made a comment', () => {
       ['C_2', SECOND],
       ['C_1', FIRST],
     ]);
-    expect(made.taken('rozed-bot', PULL)).toEqual([FIRST, SECOND]);
+    expect(made.taken()).toEqual([FIRST, SECOND]);
   });
 
   test('is named on none once it’s refused, nor on its draft', async () => {
@@ -1820,7 +1885,7 @@ describe('the send that made a comment', () => {
     expect(last()).toHaveLength(1);
     expect(last()[0]).not.toHaveProperty('send');
     expect(sendsOf(made, startedBy('C_1', 'Same.'))).toEqual([['C_1', undefined]]);
-    expect(made.taken('rozed-bot', PULL)).toEqual([]);
+    expect(made.taken()).toEqual([]);
   });
 
   test('is named, its answer lost, by the first threads that hold what it made', async () => {
@@ -1834,12 +1899,15 @@ describe('the send that made a comment', () => {
     expect(sendsOf(made, startedBy('C_9', 'Another.'))).toEqual([['C_9', undefined]]);
     const mine = startedBy('C_1', 'Lost?');
     expect(sendsOf(made, mine)).toEqual([['C_1', FIRST]]);
-    expect(made.taken('rozed-bot', PULL)).toEqual([FIRST]);
-    // Lo's own look then settles its draft, with nothing new to say of the threads.
+    // Lo's own look then settles its draft: your pending review counts it from there, as whoever
+    // read that is told.
+    expect(made.taken()).toEqual([]);
+    found.length = 0;
     fake.threads.now = { nodes: [mine], missing: 0 };
     await vi.advanceTimersByTimeAsync(10_000);
     expect(last()).toEqual([]);
-    expect(found).toEqual([]);
+    expect(made.taken()).toEqual([FIRST]);
+    expect(found).toEqual([`rozed-bot ${PULL.key}`]);
     expect(sendsOf(made, mine)).toEqual([['C_1', FIRST]]);
     expect(fake.sent).toHaveLength(1);
   });
