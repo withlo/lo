@@ -11,12 +11,20 @@ export interface Going extends Pick<Drawn, 'enter'> {
   readonly view: Pick<DiffView, 'otherEnd' | 'keyState' | 'setCollapsed' | 'reveal' | 'focus'>;
 }
 
+/** The diff `gm` goes in, which may have found moved code it doesn't show yet. */
+export type Moving = Going & Pick<Drawn, 'movesOn' | 'showMovesOn'>;
+
 /** What `gm` says on a line that isn't moved code. */
 export const NOT_MOVED = 'No moved code on this line';
 
+/** What it says there while the line may be: moved code is still looked for. */
+export const LOOKING = 'Still looking for moved code';
+
 /** Whether line `at` is in moved code, so `gm` can go from it, or why not. */
-export function movedNow(view: Pick<DiffView, 'otherEnd'>, at: Place): true | string {
-  return view.otherEnd(at) !== undefined || NOT_MOVED;
+export function movedNow(diff: Pick<Moving, 'view' | 'movesOn'>, at: Place): true | string {
+  if (diff.view.otherEnd(at)) return true;
+  const known = diff.movesOn(at);
+  return known === 'found' || (known === 'looking' ? LOOKING : NOT_MOVED);
 }
 
 /**
@@ -25,7 +33,9 @@ export function movedNow(view: Pick<DiffView, 'otherEnd'>, at: Place): true | st
  * that has none, as one kept out, is gone to at the block's first line. Says whether `at` is in
  * moved code.
  */
-export function fromMoved(diff: Going, at: Place): boolean {
+export function fromMoved(diff: Moving, at: Place): boolean {
+  // Its labels wait for the reader to move, as this does.
+  if (!diff.view.otherEnd(at) && diff.movesOn(at) === 'found') diff.showMovesOn(at);
   const end = diff.view.otherEnd(at);
   if (!end) return false;
   diff.enter(end.file);

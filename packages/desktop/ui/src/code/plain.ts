@@ -5,9 +5,10 @@
 // jumps among them. Here are the few keys Lo documents as the code view's own, which Vim runs
 // while it's on: `j` and `k` move by a line, `g g` and `G` go to the top and the end, `/` and `⌘F`
 // search the code, and `n` and `N` go between the matches. Those four are jumps, as Vim's are, so
-// `⌃o` comes back from them. A page goes by the box that scrolls
-// (`screen.ts`), as Vim's does, since an editor here is as tall as its document. `Esc` ends a
-// selection.
+// `⌃o` comes back from them. A search that finds nothing says so at the end of its field, or how
+// many of a diff's files are still to come, which it waits for (`search.ts`). A page goes by the
+// box that scrolls (`screen.ts`), as Vim's does, since an editor here is as tall as its document.
+// `Esc` ends a selection.
 
 import { cursorDocEnd, cursorDocStart, standardKeymap } from '@codemirror/commands';
 import {
@@ -21,12 +22,27 @@ import {
   searchPanelOpen,
   setSearchQuery,
 } from '@codemirror/search';
-import type { Extension } from '@codemirror/state';
+import { type Extension, StateEffect, StateField } from '@codemirror/state';
 import { type EditorView, keymap, type Panel } from '@codemirror/view';
 
 import { plainKeys } from './api.ts';
 import { noteJump } from './jumps.ts';
 import { pageBy } from './screen.ts';
+import { stillToCome, waitsForFiles } from './search.ts';
+
+/** What the search says of a match it hasn't found, until it's for something else. */
+const setNoMatch = StateEffect.define<string>();
+const noMatch = StateField.define<string>({
+  create: () => '',
+  update(words, transaction) {
+    let next = words;
+    for (const effect of transaction.effects) {
+      if (effect.is(setSearchQuery)) next = '';
+      else if (effect.is(setNoMatch)) next = effect.value;
+    }
+    return next;
+  },
+});
 
 /** The search's field, at the foot of the code it searches. */
 function searchPanel(view: EditorView): Panel {
@@ -59,7 +75,11 @@ function searchPanel(view: EditorView): Panel {
       view.focus();
     }
   });
-  dom.append(field);
+  const words = document.createElement('span');
+  words.className = 'lo-codesearch__nomatch';
+  words.setAttribute('role', 'status');
+  words.textContent = view.state.field(noMatch);
+  dom.append(field, words);
   return {
     dom,
     mount() {
@@ -67,6 +87,7 @@ function searchPanel(view: EditorView): Panel {
     },
     // What the search is for can change under the field, as when it opens on the selection.
     update(update) {
+      words.textContent = update.state.field(noMatch);
       for (const transaction of update.transactions) {
         for (const effect of transaction.effects) {
           if (effect.is(setSearchQuery) && effect.value.search !== field.value) {
@@ -92,8 +113,48 @@ function jump(move: (view: EditorView) => boolean): (view: EditorView) => boolea
   };
 }
 
-const nextMatch = jump(findNext);
-const previousMatch = jump(findPrevious);
+/**
+ * Says `words` of the search in `view`, or nothing, at the end of its field: closed, it opens to say
+ * them, focus staying where it is.
+ */
+function sayNoMatch(view: EditorView, words: string): void {
+  const said = view.state.field(noMatch, false);
+  if (said === undefined || said === words) return;
+  const query = getSearchQuery(view.state);
+  const focused = view.hasFocus;
+  const opens = words !== '' && !searchPanelOpen(view.state);
+  if (opens) openSearchPanel(view);
+  // Opening it takes what's selected for the search.
+  const effects = [...(opens ? [setSearchQuery.of(query)] : []), setNoMatch.of(words)];
+  view.dispatch({ effects });
+  if (opens && focused) view.focus();
+}
+
+/** `text` as a search compares it, whatever its case. */
+const folded = (text: string): string => text.normalize('NFKD').toLowerCase();
+
+/**
+ * Goes to the next match, or, `back`, to the one before. Where there's none, it waits for the files
+ * still to come, or says so.
+ */
+function toMatch(view: EditorView, back: boolean): boolean {
+  if (jump(back ? findPrevious : findNext)(view)) {
+    sayNoMatch(view, '');
+    return true;
+  }
+  const sought = folded(getSearchQuery(view.state).search);
+  const waits = waitsForFiles(view, {
+    matches: (line) => folded(line).includes(sought),
+    still: (coming) => sayNoMatch(view, stillToCome(coming)),
+    again: () => void toMatch(view, back),
+    drop: () => sayNoMatch(view, ''),
+  });
+  if (!waits) sayNoMatch(view, 'No matches');
+  return true;
+}
+
+const nextMatch = (view: EditorView): boolean => toMatch(view, false);
+const previousMatch = (view: EditorView): boolean => toMatch(view, true);
 
 /** Opens the search, or puts focus back in its field. */
 export function openSearch(view: EditorView): boolean {
@@ -169,6 +230,7 @@ function top(view: EditorView): boolean {
 /** What one of a code view's own editors has while Vim keys are off. */
 export function plainCode(): Extension {
   return [
+    noMatch,
     search({ createPanel: searchPanel }),
     keymap.of([
       { key: plainKeys.down, run: (view) => lineBy(view, true) },
