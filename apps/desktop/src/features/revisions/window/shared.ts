@@ -310,18 +310,20 @@ function pushedSince(tab: string, head: string): boolean {
  * the tab's own banner does, so it's the revision on screen for everything the reader does next, though
  * the tab hasn't heard of it yet. What was compared up to the one before goes on up to it; any other
  * comparison gives way to it, whole. With `from`, it's compared with that revision, to show what the
- * push changed. One pushed again since gives way to the newest.
+ * push changed. One pushed again since gives way to the newest. Says which it shows.
  */
-export async function showRevision(tab: string, head: string, from?: string): Promise<void> {
+export async function showRevision(tab: string, head: string, from?: string): Promise<string> {
   const pull = pullOf(tab);
   const asks = head.toLowerCase();
   const to = (comparisonComing(tab) ?? comparedIn(views.get(tab)))?.to;
-  const loads = pushedSince(tab, asks);
-  const newest = (loads ? pull?.newer : undefined) ?? asks;
-  if (loads) {
-    await client(tabContract).reload({ id: tab, head: newest });
-    const follows = to === undefined || to === pull?.shown || to === newest;
-    if (from === undefined && follows) return;
+  let shows = asks;
+  if (pushedSince(tab, asks)) {
+    const newest = pull?.newer ?? asks;
+    // Main may have heard of yet another push by then.
+    shows = (await client(tabContract).reload({ id: tab, head: newest })) ?? newest;
+    const follows = to === undefined || to === pull?.shown || to === shows;
+    if (from === undefined && follows) return shows;
   }
-  await main().compare({ id: tab, from: from ?? null, to: newest });
+  await main().compare({ id: tab, from: from ?? null, to: shows });
+  return shows;
 }

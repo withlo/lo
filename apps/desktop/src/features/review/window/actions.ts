@@ -921,13 +921,14 @@ export function heard(submission: Submission): void {
 }
 
 /**
- * Shows revision `head` of view `view`'s pull request, as "Show r3" does. The dialog stays
- * until it's shown, and says so if it can't be.
+ * Shows revision `head` of view `view`'s pull request, as "Show r3" does, or the newest where there's
+ * been another push since. The dialog stays on its own until one is shown, then names that, and says
+ * so if it can't be.
  */
 export function showRevision(view: string, head: string): void {
   changeDialog(view, { unshown: undefined });
   shows(view, head).then(
-    () => changeDialog(view, { on: head.toLowerCase() }),
+    (on) => changeDialog(view, { on }),
     (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
   );
 }

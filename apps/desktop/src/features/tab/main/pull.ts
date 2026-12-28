@@ -429,8 +429,9 @@ export class PullTab {
   /**
    * Puts GitHub's newest head on screen, and the local copy at it. `head` is a push the reader was
    * told of, which another read may have found first: where the tab hasn't heard of any, it's read.
+   * Answers the head on screen after it, or nothing once the tab has closed.
    */
-  async reload(head?: string): Promise<void> {
+  async reload(head?: string): Promise<string | undefined> {
     const unheard = () =>
       head !== undefined && head !== this.#shown && this.#latest === this.#shown;
     if (unheard()) {
@@ -443,8 +444,9 @@ export class PullTab {
         throw new IpcError('unavailable', 'GitHub hasn’t given that revision yet.');
       }
     }
+    if (this.#closed) return undefined;
     const latest = this.#latest;
-    if (this.#closed || latest === undefined || latest === this.#shown) return;
+    if (latest === undefined || latest === this.#shown) return this.#shown;
     this.#shown = latest;
     this.#shownBase = this.#base;
     this.#answer = undefined;
@@ -452,6 +454,7 @@ export class PullTab {
     this.#dropBefore();
     this.#showLocal();
     this.#publish();
+    return latest;
   }
 
   /** The diff is drawn at `head`, which stays on screen if it's there now. */
