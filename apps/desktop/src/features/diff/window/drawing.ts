@@ -32,6 +32,7 @@ import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
+import { findKey } from '../../find/window/shared.ts';
 import {
   comparisonHere,
   type ShownMarks,
@@ -52,7 +53,7 @@ import { type Nearby, nearby } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
 import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
-import type { Entry, Loader, Moved, Shown } from './loader.ts';
+import type { Entry, Loader, Moved, Ready, Shown } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
@@ -701,6 +702,7 @@ export function draw(options: DrawOptions): Drawing {
       menu: (target, x, y) => {
         openMenu(target, { x, y });
       },
+      find: findKey,
       // The edge between the sides, let go somewhere new or put back: for every side-by-side diff.
       sides: keepSides,
       // Too narrow for side by side, or wide enough again: the menu's Side by side says so.
@@ -765,20 +767,31 @@ export function draw(options: DrawOptions): Drawing {
   };
   const drawnAs = loader.snapshot().ready;
   let startsAt = drawnAs?.start ?? null;
-  /**
-   * The commit its older side's lines are of, once that's known: the local copy's files say, as they
-   * take the place of GitHub's. What the loader has ready next isn't this diff's, nor where it starts.
-   */
-  const startNow = (): string | null => {
+  /** The files the loader has ready, while they're this diff's: what it has ready next isn't. */
+  const readyNow = (): Ready | undefined => {
     const { ready } = loader.snapshot();
     const same =
       ready?.at === at &&
       ready.comparison === comparison &&
       ready.compareFrom === compareFrom &&
       ready.first === drawnAs?.first;
-    if (same) startsAt = ready.start;
+    return same ? ready : undefined;
+  };
+  /**
+   * The commit its older side's lines are of, once that's known: the local copy's files say, as they
+   * take the place of GitHub's.
+   */
+  const startNow = (): string | null => {
+    const ready = readyNow();
+    if (ready) startsAt = ready.start;
     return startsAt;
   };
+  /** GitHub lists only so many files of a diff: the rest come with the local copy's. */
+  const showPartial = () => {
+    const ready = readyNow();
+    if (ready) view.setPartial(ready.partial);
+  };
+  showPartial();
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
   const threaded = (): DrawnDiff => {
@@ -896,6 +909,7 @@ export function draw(options: DrawOptions): Drawing {
       clearTimeout(still);
     },
     loader.subscribe(startNow),
+    loader.subscribe(showPartial),
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),
     onThreads(tab.id, () => showThreads()),

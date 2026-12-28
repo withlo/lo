@@ -18,6 +18,7 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
 import {
+  approvable,
   checkAgain,
   closeDialog,
   handingFrom,
@@ -109,6 +110,7 @@ const NOTHING: KeptReview = {
   submitting: null,
   review: null,
   refusal: null,
+  untold: false,
   pausedUntil: null,
 };
 
@@ -146,7 +148,7 @@ const answered = () => vi.advanceTimersByTimeAsync(0);
 /** What main says of submitting from view `v0`: `state`, with nothing submitted. */
 function standing(state: Submission['state']): Submission {
   const pull = { id: 'v0', repo: 'rozed-dev/e2e', number: 94 };
-  return { ...pull, state, review: null, refusal: null, submitted: null };
+  return { ...pull, state, review: null, refusal: null, untold: false, submitted: null };
 }
 
 /** What main says as it answers a review submitted with `event`: on its way, then done. */
@@ -548,6 +550,38 @@ describe('a review pressed in a window that has closed', () => {
     there?.onClick();
     const url = 'https://github.com/rozed-dev/e2e/pull/7';
     expect(bridge.calls).toContainEqual(['tab.openExternal', { url }]);
+  });
+
+  test('is said not to be confirmed where Lo can’t tell whether it went', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 7 };
+    const left = [{ pull, as: 'elle-kzn', review, refusal: null }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    sayUnsaid();
+    await answered();
+    expect(notices()).toMatchObject([
+      {
+        title: 'Approval of rozed-dev/e2e#7 not confirmed',
+        body: 'GitHub didn’t respond.',
+        tone: 'warning',
+        action: { label: 'Open review' },
+      },
+    ]);
+  });
+
+  test('is said once not to be confirmed, though its tab is open behind another, or closes while Lo looks', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
+    const left = [{ pull, as: 'rozed-bot', review, refusal: null }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    tabs.active = { id: 'v7', kind: 'recent' };
+    heard({ ...standing('checking'), review, untold: true });
+    heard({ ...standing('unknown'), review, untold: true });
+    // Main tells the window to ask as it says so.
+    sayUnsaid();
+    await answered();
+    expect(toasts()).toEqual(['Approval of rozed-dev/e2e#94 not confirmed']);
+    heard({ ...standing('checking'), review, untold: true });
+    leaveSummary('v0');
+    expect(toasts()).toHaveLength(1);
   });
 
   test('has a toast of its own, beside two others at most, and the next waits until one goes', async () => {
@@ -1005,6 +1039,16 @@ test('a lost answer heard away from its header is said in a toast as its tab clo
   tabs.open = [];
   leaveSummary('v0');
   expect(toasts()).toEqual(['Approved #94']);
+});
+
+test('whether it can be approved goes by GitHub, never by the state its tab was opened with', () => {
+  const tab: PullTab = { ...TAB, title: 'Limit each query', state: 'merged' };
+  tabs.active = tab;
+  view.now = { header: null };
+  expect(approvable()).toBe(tab);
+  view.now = { header: { state: 'merged', author: 'mira-chen' } };
+  tabs.active = { ...tab, state: 'open' };
+  expect(approvable()).toBe('Already merged');
 });
 
 test('a lost answer that turns out not to have gone is said where the reader is', async () => {

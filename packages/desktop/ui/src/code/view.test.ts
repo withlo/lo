@@ -3,7 +3,16 @@ import { StateEffect } from '@codemirror/state';
 import { BlockInfo, EditorView } from '@codemirror/view';
 import { diffPullRequest, diffText } from '@lo/diff';
 import { getCM, Vim } from '@replit/codemirror-vim';
-import { afterEach, beforeAll, describe, expect, type Mock, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  type Mock,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
 
 import { testCommands, type Ran } from '../../test/commands.ts';
 import { drawnLane } from '../../test/lanes.ts';
@@ -16,6 +25,7 @@ import {
   KEY_EVENT,
   Registry,
 } from '../commands/index.ts';
+import { Finder, type Found } from '../find.ts';
 import { iconElement } from '../iconElement.ts';
 import { menuOpener } from '../opener.ts';
 import type {
@@ -1966,6 +1976,18 @@ describe('threads', () => {
     expect(card.classList).toContain('is-held');
     // A thread the view doesn't have claims nothing.
     expect(() => shown.claimThread('none')()).not.toThrow();
+  });
+
+  test('a thread claimed where it was, as a deleted one GitHub kept, comes back at once, and no other', () => {
+    const shown = open();
+    const { render } = plain();
+    const one = thread('one', at('a', 'new', 22));
+    shown.setThreads([one], render);
+    onScreen(['line 4', 'line 6', 'added two'], ['one']);
+    const back = thread('back', at('a', 'new', 4));
+    shown.claimThread('back', back.at);
+    shown.setThreads([one, back, thread('late', at('a', 'new', 6))], render);
+    expect(new Set(drawnThreads())).toEqual(new Set(['back', 'one']));
   });
 
   test("a file's threads go under its header, in the newer column, whether or not its lines show", () => {
@@ -5432,6 +5454,144 @@ function poppedNotes(): string[] {
   const heads = layer().querySelectorAll('.test-note__head');
   return [...heads].map((head) => head.textContent ?? '');
 }
+
+/** What the search for `text` in `shown` says it found, once it has gone to the first. */
+function foundFor(shown: DiffView, text: string) {
+  shown.finder.find(text);
+  return shown.finder.found;
+}
+
+/** What a search says of the files above, whose fourth is too large to be drawn unasked. */
+function counts(count: number, on: number, more = 0): Found {
+  return { count, at: on, more, looking: false, missed: [{ what: 'large', count: 1 }] };
+}
+
+/** The matches drawn on the side labelled `label`, the one the reader is at in brackets. */
+function matched(label: string): string[] {
+  return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] .lo-match`)].map(
+    (each) =>
+      each.classList.contains('is-current')
+        ? `[${each.textContent ?? ''}]`
+        : (each.textContent ?? ''),
+  );
+}
+
+describe('finding text', () => {
+  test('both sides are searched, an unchanged line once, and collapsed lines are counted apart', () => {
+    const shown = open();
+    expect(foundFor(shown, 'LINE 5')).toEqual(counts(2, 1));
+    // The change's old line first, then the new one.
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+    expect([matched('Before'), matched('After')]).toEqual([['[line 5]'], ['line 5']]);
+    shown.finder.step(1);
+    expect(shown.finder.found?.at).toBe(2);
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
+    expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
+    // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
+    expect(foundFor(shown, 'line 1')).toEqual(counts(3, 2, 8));
+  });
+
+  test('collapsed lines with a match in them show, with a few around each', () => {
+    const shown = open();
+    foundFor(shown, 'line 13');
+    expect(shown.finder.found).toEqual(counts(0, 0, 1));
+    shown.finder.showMore();
+    expect(shown.finder.found).toEqual(counts(1, 1));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: { line: 13 } });
+  });
+
+  test('it finds the same in either layout, the reader staying on their match', async () => {
+    const shown = open();
+    foundFor(shown, 'line 5');
+    shown.finder.step(1);
+    shown.setLayout('inline');
+    await vi.waitFor(() => expect(matched('Changes')).toEqual(['line 5', '[line 5]']));
+    expect(shown.finder.found).toEqual(counts(2, 2));
+  });
+
+  test('a closed file’s matches count as collapsed, and showing them opens it', async () => {
+    const shown = open(events(), { layout: 'inline' });
+    expect(foundFor(shown, 'b 7')).toEqual(counts(1, 1));
+    shown.setCollapsed('b', true);
+    await vi.waitFor(() => expect(shown.finder.found).toEqual(counts(0, 0, 1)));
+    shown.finder.showMore();
+    expect(shown.finder.found).toEqual(counts(1, 1));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 7) });
+    expect(matched('Changes')).toEqual(['[b 7]']);
+  });
+
+  test('it says what it couldn’t look in, and goes to a match as the file it’s in comes', async () => {
+    const gaps = (['old', 'new'] as const).map((side) => ({ side, from: 12, to: 14 }));
+    const logo: DiffFile = { ...files[3]!, id: 'e', path: 'logo.png', skip: 'binary' };
+    const shown = open(events(), { files: [{ ...files[0]!, gaps }, files[1]!, files[3]!, logo] });
+    const lines = { old: [], new: numbered(12, 'b') };
+    // Its diff is of fewer lines, so it waits for the new one.
+    shown.setLines([{ id: 'b', lines }]);
+    expect(foundFor(shown, 'b 12')).toEqual({
+      ...counts(0, 0),
+      missed: [
+        { what: 'reading', count: 1 },
+        { what: 'large', count: 1 },
+        { what: 'unchanged', count: 1 },
+      ],
+    });
+    shown.setDiff('b', diffOf(lines));
+    await vi.waitFor(() => expect(shown.finder.found).toMatchObject({ count: 1, at: 1 }));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 12) });
+  });
+
+  test('files on their way are searched together as they come, and the first match in them is gone to', async () => {
+    const [a, b, c] = [files[0]!, files[1]!, files[2]!];
+    const shown = open(events(), { files: [b, onItsWay(a), { ...onItsWay(c), collapsed: true }] });
+    // One that starts closed is still to come, too.
+    expect(foundFor(shown, 'added two')).toEqual({
+      ...counts(0, 0),
+      missed: [{ what: 'reading', count: 2 }],
+    });
+    const again = vi.spyOn(Finder.prototype, 'changed');
+    onTestFinished(() => again.mockRestore());
+    shown.setLines([brought(a), brought(c)]);
+    await Promise.resolve();
+    expect(again).toHaveBeenCalledOnce();
+    expect(shown.finder.found).toEqual({ ...counts(1, 1), missed: [] });
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 22) });
+  });
+
+  test('with only some of its files listed, it says more are to come until they all are', async () => {
+    const shown = open();
+    shown.setPartial(true);
+    const [large] = counts(0, 0).missed;
+    expect(foundFor(shown, 'nowhere')).toEqual({
+      ...counts(0, 0),
+      missed: [{ what: 'leftOut', count: 1 }, large],
+    });
+    shown.setPartial(false);
+    await Promise.resolve();
+    expect(shown.finder.found).toEqual(counts(0, 0));
+  });
+
+  test('one that comes above the reader’s match leaves them on it, its number going up', async () => {
+    const above = { ...files[1]!, id: 'd', lines: { old: [], new: numbered(10) } };
+    const shown = open(events(), { files: [onItsWay(above), files[0]!] });
+    shown.reveal(onLine('a', 'new', 1));
+    foundFor(shown, 'line 5');
+    shown.finder.step(1);
+    expect(shown.finder.found).toMatchObject({ count: 2, at: 2 });
+    shown.setLines([brought(above)]);
+    await Promise.resolve();
+    expect(shown.finder.found).toMatchObject({ count: 3, at: 3 });
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
+  });
+
+  test('it ends with nothing marked, and the reader where it took them', () => {
+    const shown = open();
+    foundFor(shown, 'line 5');
+    shown.finder.end();
+    expect(matched('Before')).toEqual([]);
+    expect(shown.finder.found).toBeUndefined();
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+  });
+});
 
 describe('overview notes beside lines', () => {
   test('the notes that end on a line open together in the popover, and nothing moves', () => {

@@ -331,8 +331,8 @@ export type Refusal =
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
 
-/** What a write's control says while it's at work, which a refusal while one is says too. */
-const AT_WORK: Readonly<Record<Doing, string>> = {
+/** What refuses another change while one is on its way, saying what that is. */
+export const AT_WORK: Readonly<Record<Doing, string>> = {
   comment: 'Sending…',
   edit: 'Saving…',
   resolve: 'Resolving…',
@@ -394,6 +394,16 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       refusal satisfies never;
       return 'GitHub returned an error';
   }
+}
+
+/**
+ * The same, as the line under what wasn't done, on a card or in a toast: a sentence, with its full
+ * stop.
+ */
+export function actReason(refusal: ActRefusal, doing: Doing, login?: string): string {
+  if (refusal.kind === 'busy') return 'Another change to it is on its way.';
+  const why = actText(refusal, doing, login);
+  return /[.…!?]$/u.test(why) ? why : `${why}.`;
 }
 
 /**

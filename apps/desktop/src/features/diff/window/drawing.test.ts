@@ -30,6 +30,8 @@ const counted: string[] = [];
 let madeComing: string[] = [];
 /** How many moves the stand-in view was given each time. */
 const movesTold: number[] = [];
+/** Whether the stand-in view was told that more files are to come than it has, last. */
+let partial: boolean | undefined;
 /** What's at the top of the stand-in's screen. */
 const HEADER_ON_TOP: Viewport = { at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 };
 let onTop = HEADER_ON_TOP;
@@ -101,6 +103,7 @@ vi.mock('@lo/ui/code', () => ({
       },
       setThreadsMode: () => undefined,
       setMoves: (moves) => void movesTold.push(moves.length),
+      setPartial: (now) => void (partial = now),
       loadFailed: (id) => void told.push(`failed ${id}`),
       focus: () => void focused.push(moved.at(-1) ?? ''),
       openThread: () => true,
@@ -323,6 +326,7 @@ beforeEach(() => {
   headers.length = 0;
   tagged.length = 0;
   movesTold.length = 0;
+  partial = undefined;
   tops.clear();
   tookLines = undefined;
   keeps = false;
@@ -548,6 +552,18 @@ describe('a file that comes to show from where the reader left off', () => {
     expect(tagged).toEqual(['d1 since r1']);
     expect(placedSince()).toEqual([false, true]);
   });
+});
+
+it('has the view say more files are to come where GitHub listed some, until the local copy’s take their place', async () => {
+  const loader = new Loader(work);
+  loader.setWhitespace(true);
+  loader.take({ ...state('shown', 'github'), partial: true });
+  await frames();
+  drawing = drawReady(loader);
+  expect(partial).toBe(true);
+  loader.take(state('shown', 'local'));
+  await frames();
+  expect(partial).toBe(false);
 });
 
 describe('moved code found once the view is drawn', () => {
@@ -1073,6 +1089,27 @@ describe('review threads', () => {
       // Asked again with nothing new, the view is told nothing.
       threadsChanged(TAB.id);
       expect(threadsTold).toHaveLength(1);
+    } finally {
+      stop();
+      threadsTold.length = 0;
+      counted.length = 0;
+    }
+  });
+
+  it('that come once it’s drawn wait there for their lines, as the view decides', async () => {
+    let placed: ThreadView[] = [];
+    const stop = setThreader({
+      threadsIn: () => ({ threads: placed, counts: new Map() }),
+      render: () => () => ({ update: () => undefined, destroy: () => undefined }),
+      settled: () => placed.length > 0,
+    });
+    try {
+      await drawnGithub(work, ['src/a.ts']);
+      expect(threadsTold).toEqual([' now']);
+      placed = [{ id: 'T1', at: { file: 'd0', side: 'new', line: 2 }, open: true, version: 1 }];
+      threadsChanged(TAB.id);
+      // Not `now`, which moves the lines on screen.
+      expect(threadsTold.slice(1)).toEqual(['T1 d0 new 2']);
     } finally {
       stop();
       threadsTold.length = 0;

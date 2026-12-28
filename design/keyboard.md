@@ -14,8 +14,9 @@ every code view and comment box follows at once.
   it, Shift with either to select, `⌘C` to copy, and `/` or `⌘F` to search. A comment box is typed
   in from the moment it has focus, and one `Esc` closes it and keeps the draft. No mode shows
   anywhere.
-- **On,** code views and comment boxes run CodeMirror's Vim package: modes, counts, operators and
-  visual mode. A box opens in insert mode; `Esc` leaves it, and `Esc` again closes the box.
+- **On,** code views and comment boxes run CodeMirror's Vim package: modes, counts, operators, its
+  own `/` search and visual mode. A box opens in insert mode; `Esc` leaves it, and `Esc` again
+  closes the box.
 - **Lo's own keys are the same either way:** `j` `k`, `g d`, `] c`, `c`, `e` and the rest. A key
   that acts on the lines `v` selected acts on the lines a selection covers with Vim keys off.
 - **A new command must run with Vim keys off.** A test runs every command's keys that way and fails
@@ -169,7 +170,7 @@ from what that rule would give, on both systems, and two on Linux alone:
 - **`⌥⏎` is a palette's second way:** the command palette shows an action's key, and the file finder
   opens the file whole. `⌃⏎` would be the same as `⌘⏎`, which only sends.
 - **Find… is Ctrl+Shift+F,** as in a terminal, whose program keeps Ctrl+F. Ctrl+F is Vim's `⌃f`, a
-  page down. With Vim keys off, a code view's own Ctrl+F opens its search, as `/` does.
+  page down. With Vim keys off, a code view's own Ctrl+F opens the find bar, as `/` does.
 - **Refresh is `F5`,** as in browsers on Linux. `⌘R` would become Ctrl+R, which is `⌃r` (redo), so
   it stays a macOS alias only, beside `F5`.
 

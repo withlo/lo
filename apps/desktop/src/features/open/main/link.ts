@@ -25,7 +25,7 @@ import { parsePullLink, type PullLink } from '@lo/review';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
-import type { PullState } from '../../tab/contract.ts';
+import type { Heading, PullState } from '../../tab/contract.ts';
 import {
   accountOfTabs,
   accountToOpen,
@@ -229,9 +229,16 @@ export interface LinkOptions extends LookOptions {
 /**
  * Opens `text`, wherever it came from: a pull request in its tab, asking GitHub nothing first, as
  * the account the reader `chose`, or the one Lo's own keeping says ({@link accountToOpen}), which the
- * tab checks; any other web link in the browser. Anything else opens nothing, and says why.
+ * tab checks; any other web link in the browser. Anything else opens nothing, and says why. The tab
+ * shows `heading`, what the row the reader chose said of the pull request, until GitHub says how it
+ * is.
  */
-export async function link(text: string, options: LinkOptions, chose?: Chosen): Promise<Opened> {
+export async function link(
+  text: string,
+  options: LinkOptions,
+  chose?: Chosen,
+  heading?: Heading,
+): Promise<Opened> {
   const read = readLink(text);
   switch (read.kind) {
     case 'empty':
@@ -266,6 +273,7 @@ export async function link(text: string, options: LinkOptions, chose?: Chosen): 
   const id = tabs.open(
     { kind: 'pull', owner, repo, number },
     as === undefined ? undefined : { login: as },
+    heading,
   );
   return { kind: 'tab', id };
 }

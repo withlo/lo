@@ -74,10 +74,12 @@ import {
   type ReviewLine,
   settleSent,
   useBoxAhead,
+  useDeletedOnPull,
   useEditsOnPull,
   useReviewThreads,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
+import { FindInPage } from '../../find/window/shared.ts';
 import { followLink } from '../../open/window/shared.ts';
 import {
   besideNow,
@@ -423,7 +425,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   );
 }
 
-/** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request add. */
+/** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request change. */
 interface WithSent {
   readonly rows: readonly Row[];
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
@@ -436,7 +438,7 @@ const NONE_LANDED: WithSent['landed'] = new Map();
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
  * from the box at its end that it doesn't show yet as its last rows, and their comments there with
  * the text of edits it doesn't show yet: each until it shows GitHub's copy, which takes its place
- * with nothing moving. `author` opened the pull request.
+ * with nothing moving. Those they deleted are gone. `author` opened the pull request.
  */
 function useSent(
   tab: string,
@@ -456,19 +458,24 @@ function useSent(
   useLayoutEffect(() => {
     if (added) settleSent(tab, added.shown);
   }, [tab, added]);
+  const deleted = useDeletedOnPull(tab);
   return useMemo(() => {
-    if (!added) return { rows: made, landed: NONE_LANDED };
+    const left =
+      deleted.size === 0
+        ? made
+        : made.filter((row) => row.kind !== 'comment' || !deleted.has(row.id));
+    if (!added) return { rows: left, landed: NONE_LANDED };
     const { edits } = added;
     const rows =
       edits.size === 0
-        ? made
-        : made.map((row) => {
+        ? left
+        : left.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
             if (edited === undefined) return row;
             return { ...row, body: edited.text, going: edited.going, ahead: true };
           });
     return { rows: [...rows, ...added.rows], landed: added.landed };
-  }, [made, added]);
+  }, [made, added, deleted]);
 }
 
 /** Where the button that says what's new is, and what it shows. */
@@ -800,7 +807,7 @@ function Rows({
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => keyTarget(drawn, own) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(drawn) }) : undefined;
   }, [drawn]);
   const leave = useCallback(() => list.current?.focus({ preventScroll: true }), []);
   // The same for as long as it's drawn, so a row is drawn again only as it changes.
@@ -837,50 +844,66 @@ function Rows({
     return { kind: 'row', row: key };
   });
   return (
-    <div
-      ref={root}
-      // A skeleton is cut off at the pane's foot: a wait never scrolls.
-      className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
-      data-lo-scope="timeline"
-      {...menu}
-    >
-      <Timeline
-        listRef={list}
-        tabIndex={0}
-        focused={focused}
-        links={links}
-        aria-label="Timeline"
-        aria-busy={waiting || undefined}
-        lead={lead}
-        news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
-        end={
-          login !== undefined &&
-          ends && (
-            <div ref={end}>
-              <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
-            </div>
-          )
-        }
+    <>
+      <div
+        ref={root}
+        // A skeleton is cut off at the pane's foot: a wait never scrolls.
+        className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
+        data-lo-scope="timeline"
+        {...menu}
       >
-        {rows.map((row, index) => (
-          <RowOf
-            key={row.key}
-            tab={tab}
-            pull={pull}
-            row={row}
-            last={isUnder(row) && !isUnder(rows[index + 1])}
-            rail={index < lastEvent}
-            now={asOf(row)}
-            login={login}
-            hidden={stillHidden(tab.id, row)}
-            open={isExpanded(tab.id, row)}
-            trying={trying && isUnread(row)}
-            editing={row.kind === 'comment' && edits.has(row.id)}
-            acts={acts}
-          />
-        ))}
-      </Timeline>
-    </div>
+        <Timeline
+          listRef={list}
+          tabIndex={0}
+          focused={focused}
+          links={links}
+          aria-label="Timeline"
+          aria-busy={waiting || undefined}
+          lead={lead}
+          news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
+          end={
+            login !== undefined &&
+            ends && (
+              <div ref={end}>
+                <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
+              </div>
+            )
+          }
+        >
+          {rows.map((row, index) => (
+            <RowOf
+              key={row.key}
+              tab={tab}
+              pull={pull}
+              row={row}
+              last={isUnder(row) && !isUnder(rows[index + 1])}
+              rail={index < lastEvent}
+              now={asOf(row)}
+              login={login}
+              hidden={stillHidden(tab.id, row)}
+              open={isExpanded(tab.id, row)}
+              trying={trying && isUnread(row)}
+              editing={row.kind === 'comment' && edits.has(row.id)}
+              acts={acts}
+            />
+          ))}
+        </Timeline>
+      </div>
+      <FindInPage
+        tab={tab.id}
+        view={TIMELINE_VIEW}
+        shown={shown}
+        of={waiting ? undefined : 'rows'}
+        root={() => list.current}
+        scroller={() => root.current}
+        focus={(match) => {
+          // The keyboard's on the row it's in.
+          const row = match?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
+          if (row !== undefined) focusedRows.set(tab.id, row);
+          list.current?.focus({ preventScroll: true });
+        }}
+      />
+    </>
   );
 }
 
