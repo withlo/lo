@@ -40,6 +40,7 @@ import { carryOver } from './carry.ts';
 import { folderToShow } from './local.ts';
 import { Refreshes } from './refreshes.ts';
 import { TabSends, type TabSubject } from './sends.ts';
+import { Starts } from './starts.ts';
 import { Switcher } from './switch.ts';
 import { createTabs, type TabList } from './tabs.ts';
 import { Watcher } from './watcher.ts';
@@ -199,11 +200,12 @@ export default defineFeature(contract, {
         };
       },
       // Checked too: the commit comes from GitHub.
-      compareFrom: (id, commit) =>
-        watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit)),
+      compareFrom: (id, commit, below) =>
+        watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit), below),
       clone: (id) => watcher?.clone(id),
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
+      takeStart: (id) => watcher?.takeStart(id),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
@@ -225,6 +227,9 @@ export default defineFeature(contract, {
         : tabsOf(context).step(input.id, input.step, input.within),
     state: ({ id }) => watching().snapshot(id),
     reload: ({ id, head }) => pullTab(id).reload(id, head),
+    takeStart({ id }) {
+      pullTab(id).takeStart(id);
+    },
     retry({ id }) {
       pullTab(id).retry(id);
     },
@@ -298,6 +303,7 @@ export default defineFeature(contract, {
           }
         },
       },
+      starts: new Starts(context.database),
       log,
     });
     watcher.onChange((id) => {

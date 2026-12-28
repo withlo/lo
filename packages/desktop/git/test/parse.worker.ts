@@ -3,7 +3,7 @@
 
 import { parentPort, workerData } from 'node:worker_threads';
 
-import { parseChanges, rawDiffBlobs } from '../src/diff.ts';
+import { parseChangedEntries, parseChanges } from '../src/diff.ts';
 import { GitError } from '../src/errors.ts';
 
 const files = Number(workerData);
@@ -28,4 +28,7 @@ const outcome = (read: () => unknown) => {
     return error instanceof GitError ? error.detail : String(error);
   }
 };
-parentPort?.postMessage([outcome(() => rawDiffBlobs(raw)), outcome(() => parseChanges(both))], []);
+parentPort?.postMessage(
+  [outcome(() => parseChangedEntries(raw)), outcome(() => parseChanges(both))],
+  [],
+);

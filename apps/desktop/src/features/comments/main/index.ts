@@ -122,14 +122,15 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, as, place, text, home }) {
-      started(writer).save(id, as, place, text, home);
+    draft({ id, as, place, text, home, start }) {
+      started(writer).save(id, as, place, text, home, start);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
+    numbered: ({ id, place, start }) => started(writer).numbered(id, place, start),
     send: ({ id, as, place, text, how }, { use }) =>
       started(writer).keeping(id, as, place, text, () =>
         use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
@@ -185,6 +186,7 @@ export default defineFeature(contract, {
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
       landing,
+      takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });

@@ -263,6 +263,8 @@ export const draftHome = z.strictObject({
   path,
   block: z.strictObject({ start: lineNumber, end: lineNumber }),
   at: z.strictObject({ side: z.enum(['old', 'new']), from: lineNumber, to: lineNumber }),
+  /** For lines on the older side, the commit they're of, where the block's changes started then. */
+  start: oid.optional(),
   why: blockWhy.nullable(),
   head: oid,
 });
@@ -311,8 +313,8 @@ export type DraftRow = z.output<typeof draftRow>;
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` where their lines are now that the diff starts elsewhere: a box
- * open on one goes with it.
+ * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
+ * or after the draft another name of the repository has at `from`. A box open on one goes with it.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -639,9 +641,11 @@ export const contract = defineContract('comments', {
      * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for the
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
-     * the one it has. A view whose tab has closed keeps it too: what was typed last can come as the
-     * tab goes, unless another view has written it since. Fails as `missing` for no such view, and as
-     * `refused` for that, or for an account it never acted as.
+     * the one it has. `start` is the commit its lines on the older side are of, as the reader had
+     * them on screen: the diff may have come to start elsewhere since. A view whose tab has closed
+     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
+     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
+     * never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -650,6 +654,7 @@ export const contract = defineContract('comments', {
         place: draftPlace,
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
+        start: oid.optional(),
       }),
       reply: reply<void>(),
     },
@@ -676,6 +681,16 @@ export const contract = defineContract('comments', {
     commentable: {
       input: z.strictObject({ id: tabId, on: numbering, path, previous: path.nullable() }),
       reply: reply<Commentable>(),
+    },
+    /**
+     * Where the lines of `place`, a comment's on the diff's old side as numbered from commit `start`,
+     * are now that view `id`'s diff starts elsewhere: `null` where they're no longer there, and
+     * `place` itself where Lo can't tell. A draft goes there by itself (`moved`): this is for a box
+     * with nothing in it yet.
+     */
+    numbered: {
+      input: z.strictObject({ id: tabId, place: threadPlace, start: oid }),
+      reply: reply<ThreadPlaceRow | null>(),
     },
     /**
      * Sends `text` as the comment at `place` on view `id`'s pull request, as its account, `as`:

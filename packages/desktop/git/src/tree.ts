@@ -21,11 +21,6 @@ export interface TreeEntry {
    */
   readonly oid: Oid;
   readonly mode: FileMode;
-  /**
-   * The blob's size in bytes once the clone has it. Until then it's unknown, never small or empty;
-   * a submodule has none.
-   */
-  readonly size?: number | undefined;
 }
 
 /**
@@ -70,20 +65,18 @@ export function parseMode(mode: string): FileMode | undefined {
   }
 }
 
-/** One record of `git ls-tree -z`, with `-l` or without. */
+/** One record of `git ls-tree -z`. */
 export interface Listed {
   readonly mode: string;
   /** `blob`, `tree` or `commit` (a submodule). */
   readonly kind: string;
   readonly oid: Oid;
-  /** What `-l` printed: none without `-l`, for a submodule, or for a blob the clone lacks. */
-  readonly size: number | undefined;
   readonly path: Buffer;
 }
 
 /**
- * Reads a record of `git ls-tree -z`: `<mode> <kind> <oid>`, with `-l` the size padded with
- * spaces, then a tab and the path, which may hold anything but a NUL.
+ * Reads a record of `git ls-tree -z`: `<mode> <kind> <oid>`, then a tab and the path, which may hold
+ * anything but a NUL.
  */
 export function parseListed(record: Buffer): Listed {
   const tab = record.indexOf(0x09);
@@ -94,8 +87,7 @@ export function parseListed(record: Buffer): Listed {
       message: `printed an unexpected entry ${JSON.stringify(record.toString('utf8'))}`,
     });
   if (tab === -1) throw unexpected();
-  const fields = record.subarray(0, tab).toString('latin1').split(/ +/);
-  const [mode, kind, oid, size, ...rest] = fields;
+  const [mode, kind, oid, ...rest] = record.subarray(0, tab).toString('latin1').split(' ');
   if (mode === undefined || kind === undefined || oid === undefined || rest.length > 0) {
     throw unexpected();
   }
@@ -109,13 +101,11 @@ export function parseListed(record: Buffer): Listed {
     mode,
     kind,
     oid: parsed,
-    // `-` for a submodule, and `BAD` for a blob the clone lacks.
-    size: size !== undefined && /^\d+$/.test(size) ? Number(size) : undefined,
     path: record.subarray(tab + 1),
   };
 }
 
-/** The {@link TreeEntry} for one of `git ls-tree -r -l -z`'s records. */
+/** The {@link TreeEntry} for one of `git ls-tree -r -z`'s records. */
 export function treeEntry(listed: Listed): TreeEntry {
   const mode = parseMode(listed.mode);
   // `-r` lists files and submodules, never folders.
@@ -130,12 +120,7 @@ export function treeEntry(listed: Listed): TreeEntry {
       message: `printed an unexpected entry for ${JSON.stringify(displayPath(listed.path))}`,
     });
   }
-  return {
-    path: listed.path,
-    oid: listed.oid,
-    mode,
-    size: mode === 'submodule' ? undefined : listed.size,
-  };
+  return { path: listed.path, oid: listed.oid, mode };
 }
 
 /** An entry of a tree object: a file, symlink or submodule, or a folder. */
