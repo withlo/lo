@@ -117,6 +117,8 @@ export type Row = z.output<typeof row>;
  * - `github`: which layers are a GitHub stack, in a stack that isn't one GitHub stack;
  * - `busy`: the stack, or what sits on the same layers, has more pull requests than Lo reads;
  * - `merged`: some merged pull requests are still being looked up;
+ * - `checking`: it was last read too long ago for a merge to go by, as in a tab nobody looked at for
+ *   an hour, and is being read again;
  * - `mergedFailed`: looking up merged pull requests failed;
  * - `cycle`: pull requests are based on each other, and Lo put one on its own base;
  * - `start`: the layer on screen couldn't be compared with the layer below it.
@@ -128,7 +130,15 @@ export type Row = z.output<typeof row>;
  * - `lost`: the layer on screen's overview names a stack, and no other layer of it can be found.
  *   `merged` is whether the layer on screen merged.
  */
-export const noteKind = z.enum(['github', 'busy', 'merged', 'mergedFailed', 'cycle', 'start']);
+export const noteKind = z.enum([
+  'github',
+  'busy',
+  'merged',
+  'checking',
+  'mergedFailed',
+  'cycle',
+  'start',
+]);
 
 export const note = z.discriminatedUnion('kind', [
   z.strictObject({ kind: noteKind, text: z.string() }),

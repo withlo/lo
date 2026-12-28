@@ -1,20 +1,27 @@
 // Files shown whole, in a pull request's tab's whole-file view: which file each tab has open, in
 // which version, and what main read of it from the local copy, highlighted in the background as
-// the diff's files are. A file is known by the tree's key and, in the views, by the tab's id for
-// it, the diff's own, so a place in the tab's history names the same file in the diff and here; a
-// path is never a key, since one can be long enough to slow any map keyed by it.
+// the diff's files are; and where the reader is in it. The file and the place are kept across
+// restarts, while the tab's open. A file is known by the tree's key and, in the views, by the tab's
+// id for it, the diff's own, so a place in the tab's history names the same file in the diff and
+// here; a path is never a key, since one can be long enough to slow any map keyed by it.
 
-import { MAX_LINE_BYTES, MAX_SHOWN_BYTES, type TooLarge } from '@lo/review';
 import { splitLines } from '@lo/diff';
-import { bytes } from '@lo/ui';
 import type { Target } from '@lo/ui/commands';
-import type { FileView } from '@lo/ui/code';
+import type { FileView, FileViewport } from '@lo/ui/code';
+import { z } from 'zod';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
-import { fileKey, type TreePath } from '../../tree/contract.ts';
-import type { DiffState, FileVersions, Version, WholeText } from '../contract.ts';
+import { fileKey, treePath, type TreePath } from '../../tree/contract.ts';
+import {
+  version as anyVersion,
+  type DiffState,
+  type FileVersions,
+  type Version,
+  type WholeText,
+} from '../contract.ts';
 import { diffJobs, main } from './main.ts';
+import { loaderOf } from './tabs.ts';
 
 /** The whole-file view's id among a pull request's tab's middle views. */
 export const WHOLE_VIEW = 'diff.whole';
@@ -47,8 +54,50 @@ export interface Opened {
   readonly ask: Ask;
 }
 
+const keptFile = z.object({
+  key: z.string(),
+  path: treePath,
+  version: anyVersion,
+  marked: z.object({ from: z.number(), to: z.number() }).optional(),
+});
+
+/** What opening a file asks as it's back after a restart: nothing, so its view asks its place. */
+const BACK: Ask = { at: undefined, focus: false, count: 0 };
+
 /** The file each tab has open whole, if any. */
-export const opened = tabState<Opened | undefined>(() => undefined);
+export const opened = tabState<Opened | undefined, z.output<typeof keptFile>>(() => undefined, {
+  part: 'whole',
+  schema: keptFile,
+  write: (open) =>
+    open && { key: open.key, path: open.path, version: open.version, marked: open.marked },
+  read: (kept, tab) => ({ ...kept, id: loaderOf(tab).ids.of(kept.key), ask: BACK }),
+});
+
+const keptLine = z.object({
+  key: z.string(),
+  version: anyVersion,
+  cursor: z.number().int().positive(),
+  top: z.object({ line: z.number().int().positive(), offset: z.number() }),
+});
+
+/** Where the reader was in a file shown whole. */
+export interface WholePlace {
+  /** The file, by its key, and its version. */
+  readonly key: string;
+  readonly version: Version;
+  /** The line the cursor was on. */
+  readonly cursor: number;
+  /** What was at the top of the screen. */
+  readonly top: FileViewport;
+}
+
+/** Where the reader was in each tab's whole file, to come back to. */
+export const wholePlaces = tabState<WholePlace | undefined, WholePlace>(() => undefined, {
+  part: 'wholeLine',
+  schema: keptLine,
+  write: (place) => place,
+  read: (place) => place,
+});
 
 /** The paths of the files each tab has opened whole, by key, to open them again by key alone. */
 export const known = tabState<ReadonlyMap<string, TreePath>>(() => new Map());
@@ -263,19 +312,4 @@ export function wholeWork(tab: string): WholeWork {
     },
     log: (message, error) => console.error(message, error),
   };
-}
-
-/** Why a file is too large to show, as a sentence: which limit it's over. */
-export function tooLargeReason(why: TooLarge): string {
-  const limit = bytes(MAX_SHOWN_BYTES);
-  switch (why.kind) {
-    case 'size':
-      return why.size === null
-        ? `It’s over the ${limit} limit.`
-        : `It’s ${bytes(why.size, 'up')}, over the ${limit} limit.`;
-    case 'longLine':
-      return `It has a line over ${bytes(MAX_LINE_BYTES)} long.`;
-    default:
-      throw new Error(`A limit Lo doesn’t know: ${JSON.stringify(why satisfies never)}`);
-  }
 }

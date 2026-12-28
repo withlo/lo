@@ -2477,7 +2477,7 @@ test('says when the overview couldn’t be fetched, and reads it again on Try no
     await expect(middleView(page, 'timeline.view')).toBeVisible();
     await overviewTab(page).click();
     const failed = overview(page, 'failed');
-    await expect(failed.getByRole('alert')).toContainText('Can’t show the overview');
+    await expect(failed.getByRole('alert')).toContainText('Couldn’t check for an overview');
     // The count is for the eye; a screen reader hears it once, as it stood, spelled out.
     await expect(failed).toContainText(/GitHub returned an error\. Retrying in \d+ (s|min)/);
 
