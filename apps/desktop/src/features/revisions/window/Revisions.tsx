@@ -86,7 +86,7 @@ export function Revisions({ tab }: { tab: PullTab }) {
           </span>
           {/* The header gives it up where it's narrow, and never the revisions. */}
           {reason && (
-            <span data-gives="detail" data-heard className="text-fg-muted text-small">
+            <span data-gives="reason" data-heard className="text-fg-muted text-small">
               {reason}
             </span>
           )}

@@ -137,7 +137,7 @@ function Scene() {
         >
           <span id="chip" className="inline-flex flex-none gap-6 whitespace-nowrap">
             <span>base → r2</span>
-            <span data-gives="detail" data-heard>
+            <span data-gives="reason" data-heard>
               nothing new since your review
             </span>
           </span>

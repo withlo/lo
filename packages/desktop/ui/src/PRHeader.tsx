@@ -199,11 +199,11 @@ const TOP_STEPS = ['keys', 'detail', 'as', 'cut', 'title', 'account'] as const;
 /**
  * What the header's second row gives up where its branches can't show a few letters each: "wants
  * to merge" and both branches, whole, so a branch is never cut to a letter; then what a feature's
- * control there says besides its own words, as why a comparison starts where it does (`detail`);
+ * control there says besides its own words, as why a comparison starts where it does (`reason`);
  * then its author's end, which is cut down to `min-w-cut` (`cut`), so what comes after is never
  * drawn over it.
  */
-const SECOND_STEPS = ['branches', 'detail', 'cut'] as const;
+const SECOND_STEPS = ['branches', 'reason', 'cut'] as const;
 
 /** A branch in the header: cut short no further than a few letters, and given up whole after. */
 function BranchAtLeast({ name, base = false }: { name: string; base?: boolean }) {

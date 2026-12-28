@@ -83,7 +83,7 @@ test('narrowed, the header’s second row gives up its branches, then what the c
     return found;
   }, widths);
   const gave = seen.map((each) => each.gave).filter((each, nth, all) => each !== all[nth - 1]);
-  expect(gave).toEqual(['', 'branches', 'branches detail', 'branches detail cut']);
+  expect(gave).toEqual(['', 'branches', 'branches reason', 'branches reason cut']);
   for (const { width, gave: steps, cut, apart, revisions, heard } of seen) {
     expect([cut, apart, revisions, heard], `${width} px`).toEqual([
       steps.endsWith('cut'),
