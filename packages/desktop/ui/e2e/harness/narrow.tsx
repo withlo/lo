@@ -69,6 +69,7 @@ function Scene() {
               id: 'c1',
               author: 'tess-okafor',
               when: 'just now',
+              at: AT,
               going: { since: 0 },
               mine: true,
               body: <p>{SAID}</p>,
