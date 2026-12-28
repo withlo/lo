@@ -2841,9 +2841,9 @@ describe('approve and ship', () => {
     const never = { state: { why: 'It wasn’t sent before Lo quit.' } };
     expect(await next.ended('notSent')).toMatchObject({ ...never, approval: 'waits' });
     // Its answer lost by then, only the review feature says whether GitHub took the approval.
-    const lost = setup({ facts: reviewing(), kept, unsure: true });
-    lost.merging.resume();
-    const said = await lost.ended('notSent');
+    const unsure = setup({ facts: reviewing(), kept, unsure: true });
+    unsure.merging.resume();
+    const said = await unsure.ended('notSent');
     expect(said).toMatchObject(never);
     expect(said.approval).toBeUndefined();
     // Taken as Lo quit, with nothing sent after it any more, that's said too.

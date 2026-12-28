@@ -161,7 +161,7 @@ test('approving and merging goes when your approval lets the merge follow, now o
 
 /** Where a pull request sits, whose merge is decided by what decides it as it stands. */
 function at(where: Place['where'], taking: Place['taking']): Place {
-  return { where, taking, onto: (facts) => facts };
+  return { where, taking, onto: (facts) => facts, commits: 'read' };
 }
 
 /** An open layer below in a GitHub stack. */
