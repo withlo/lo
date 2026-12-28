@@ -943,14 +943,16 @@ describe('sending', () => {
       const heard = published.at(-1)!.moves;
       drawn.from = fake.shown.base = STARTS[1];
       await made.headShown('t1');
-      const sent = await made.send('t1', removed, 'Why?', 'review', heard, on);
+      const sent = await made.send('t1', removed, 'Why?', 'review', { heard, on });
       expect(sent).toMatchObject({ kind: 'sent' });
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       expect(last()).toEqual([]);
       // Once the window has heard, line 5 is another line, and another comment's.
       const now = published.at(-1)!.moves;
       const next = { ...on, start: STARTS[1] };
-      expect(await made.send('t1', removed, 'And this?', 'review', now, next)).toMatchObject({
+      expect(
+        await made.send('t1', removed, 'And this?', 'review', { heard: now, on: next }),
+      ).toMatchObject({
         kind: 'sent',
       });
       expect(fake.sent).toHaveLength(2);
@@ -968,7 +970,7 @@ describe('sending', () => {
       const { made, last } = based(fake, database);
       await made.headShown('t1');
       expect(last()).toMatchObject([{ place: removed, text: 'Why?', old: unsure }]);
-      expect(await made.send('t1', removed, 'Why?', 'review', 0, unsure)).toEqual(refused);
+      expect(await made.send('t1', removed, 'Why?', 'review', { on: unsure })).toEqual(refused);
       expect(fake.sent).toEqual([]);
       expect(last()).toMatchObject([{ place: removed, text: 'Why?', old: unsure }]);
     });
@@ -1008,9 +1010,9 @@ describe('sending', () => {
       Object.assign(drawn, { from: STARTS[1], down: undefined });
       const gone = { kind: 'refused', refusal: { kind: 'baseChanged', gone: true } };
       const { old } = made.draftsOf('t1').drafts[0]!;
-      expect(await made.send('t1', removed, 'Why?', 'review', 0, old)).toEqual(gone);
+      expect(await made.send('t1', removed, 'Why?', 'review', { on: old })).toEqual(gone);
       await made.headShown('t1');
-      expect(await made.send('t1', removed, 'Why?', 'review', 0, old)).toEqual(gone);
+      expect(await made.send('t1', removed, 'Why?', 'review', { on: old })).toEqual(gone);
       expect(last()).toMatchObject([{ place: removed, text: 'Why?' }]);
       // Back two lines further down by when it's looked for again, it goes from there.
       const again = based(fake, database);
@@ -1042,7 +1044,7 @@ describe('sending', () => {
           [at(5), 'And this?'],
           [at(7), 'Why?'],
         ]);
-        const sent = await made.send('t1', at(7), 'Why?', 'review', 1, now);
+        const sent = await made.send('t1', at(7), 'Why?', 'review', { heard: 1, on: now });
         expect(sent).toMatchObject({ kind: 'sent' });
         expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       });
@@ -1072,7 +1074,7 @@ describe('sending', () => {
         const { drawn, made, last, published } = based(fake);
         drawn.from = fake.shown.base = STARTS[1];
         await made.headShown('t1');
-        expect(await made.send('t1', removed, 'Why?', 'review', 0, on)).toMatchObject({
+        expect(await made.send('t1', removed, 'Why?', 'review', { on })).toMatchObject({
           kind: 'sent',
         });
         expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
@@ -1084,7 +1086,7 @@ describe('sending', () => {
         const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
         const { drawn, made } = based(fake);
         drawn.from = STARTS[1];
-        const sent = await made.send('t1', removed, 'Why?', 'review', 0, on);
+        const sent = await made.send('t1', removed, 'Why?', 'review', { on });
         expect(sent).toMatchObject({ kind: 'sent' });
         expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 5, side: 'LEFT' }] } }]);
       });
@@ -1108,7 +1110,7 @@ describe('sending', () => {
       drawn.from = STARTS[1];
       Object.defineProperty(drawn, 'down', {
         get() {
-          void made.send('t1', removed, 'Why?', 'now', 0, on);
+          void made.send('t1', removed, 'Why?', 'now', { on });
           return 2;
         },
       });
@@ -1122,7 +1124,7 @@ describe('sending', () => {
       const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
       fake.shown.base = STARTS[1];
       const { made, last, published, taken } = based(fake, fresh(), { starts: STARTS[1] });
-      const sent = await made.send('t1', removed, 'Why?', 'review', 0, on);
+      const sent = await made.send('t1', removed, 'Why?', 'review', { on });
       expect(sent).toMatchObject({ kind: 'sent' });
       expect(taken()).toBe(1);
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
@@ -1139,7 +1141,7 @@ describe('sending', () => {
       made.save('t1', 'rozed-bot', removed, 'Why?', null, on);
       await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), text: 'Why?' }]));
       made.save('t1', 'rozed-bot', removed, 'And why?', null, on);
-      const sent = await made.send('t1', removed, 'And why?', 'review', 0, on);
+      const sent = await made.send('t1', removed, 'And why?', 'review', { on });
       expect(sent).toMatchObject({ kind: 'sent' });
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
     });

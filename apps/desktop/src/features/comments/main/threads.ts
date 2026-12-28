@@ -54,6 +54,13 @@ export interface ThreadReadsOptions {
   readonly compared: (id: string) => Compared | null;
   readonly publishThreads: (view: ThreadsView) => void;
   readonly publishReview: (view: ReviewView) => void;
+  /** Which sends from Lo made what's read of a pull request, as an account. */
+  readonly sends?: {
+    /** `threads`, each comment sent from Lo naming its send. */
+    readonly named: (login: string, pull: PullRef, threads: readonly ThreadRow[]) => ThreadRow[];
+    /** The sends taken by now, which your pending review counts. */
+    readonly taken: (login: string, pull: PullRef) => string[];
+  };
   readonly log: (line: string) => void;
 }
 
@@ -274,6 +281,20 @@ export class ThreadReads {
     this.follow(id);
   }
 
+  /**
+   * A comment on `pull` sent as `login` was found to be one the threads may hold already: they're
+   * sent again, naming its send.
+   */
+  renamed(login: string, pull: PullRef): void {
+    for (const followed of this.#views.values()) {
+      if (!sameLogin(followed.login, login) || followed.pull.key !== pull.key) continue;
+      const { threadsRead: list } = followed;
+      if (!list) continue;
+      followed.threads = { ...followed.threads, threads: this.#rows(followed, list) };
+      this.#sendThreads(followed);
+    }
+  }
+
   /** What's held of view `id`'s threads and pending review now. */
   current(id: string): { threads: ThreadsView | undefined; review: ReviewView | undefined } {
     const followed = this.#views.get(id);
@@ -424,7 +445,7 @@ export class ThreadReads {
     followed.threads = {
       ...followed.threads,
       status: 'ready',
-      threads: threadRows(list),
+      threads: this.#rows(followed, list),
       missing: list.missing,
       problem: null,
       stall: undefined,
@@ -432,10 +453,19 @@ export class ThreadReads {
     this.#sendThreads(followed);
   }
 
+  /** The threads in `list` as `followed`'s view takes them. */
+  #rows({ login, pull }: Followed, list: ReviewThreadList): ThreadRow[] {
+    const rows = threadRows(list);
+    const { sends } = this.#options;
+    return sends && login !== undefined ? sends.named(login, pull, rows) : rows;
+  }
+
   #takeReview(followed: Followed, read: PendingReviewRead): void {
     if (followed.reviewRead === read) return;
     followed.reviewRead = read;
-    followed.review = { id: followed.id, review: reviewRow(read) };
+    const { id, login, pull } = followed;
+    const sent = login === undefined ? undefined : this.#options.sends?.taken(login, pull);
+    followed.review = { id, review: reviewRow(read), ...(sent?.length ? { sent } : {}) };
     this.#sendReview(followed);
   }
 

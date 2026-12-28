@@ -152,11 +152,15 @@ function heldComment(
  * It's never sent again by itself. When it fails in a way that may have posted it anyway
  * ({@link GithubError.mayHavePosted}), the UI compares the draft with your newest comments, as the
  * read-back brings them, before offering to send it again.
+ *
+ * `made` hears what GitHub made, unless it's to be taken back, just before the reads hold it: so
+ * whoever draws them can tell which of them this write made.
  */
 export async function sendReview(
   writer: ReviewWriter,
   pull: PullRef,
   write: ReviewWrite,
+  made?: (sent: Sent) => void,
 ): Promise<Sent | ReviewWriteRefusal> {
   // A reply posted at once moves only its thread's count of comments.
   const unchecked =
@@ -179,7 +183,11 @@ export async function sendReview(
       whilePaused: paused,
       content: true,
       // One GitHub put on another head is about to be taken back.
-      took: (answer) => ('refusal' in answer || offHead(write, answer) ? [] : left(answer)),
+      took(answer) {
+        if ('refusal' in answer || offHead(write, answer)) return [];
+        made?.(answer);
+        return left(answer);
+      },
       again: (result) => {
         const again = unchecked ? [THREADS] : [];
         let changedElsewhere: boolean;
