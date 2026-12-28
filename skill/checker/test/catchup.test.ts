@@ -240,12 +240,13 @@ describe('what was updated since the last run', () => {
     const first = `updated us/repo ${new Date(at(-24 * FIRST)).toISOString()}`;
     const { base, run, left } = setUp();
     expect((await run([])).asked).toContain(first);
-    for (const files of [
+    const unread: Record<string, string>[] = [
       { 'left.json': '{' },
       { 'left.json': JSON.stringify({ format: 2, since: at(-1), left: [] }) },
       { 'left.json': JSON.stringify({ format: 1, since: at(-1), left: [{ pr: 'x' }] }) },
       { 'README.md': 'Mine.\n' },
-    ]) {
+    ];
+    for (const files of unread) {
       repos.push(base, repos.commit(files), LEFT_REF);
       const { asked, failed, lines } = await run([]);
       expect(asked).toContain(first);

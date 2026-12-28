@@ -132,12 +132,7 @@ export class Workspace {
   readonly git: Git;
   readonly #env: NodeJS.ProcessEnv;
 
-  private constructor(
-    dir: string,
-    program: string,
-    env: NodeJS.ProcessEnv,
-    signal?: AbortSignal | undefined,
-  ) {
+  private constructor(dir: string, program: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
     this.dir = dir;
     this.#env = env;
     this.git = { program, cwd: dir, env: gitEnvironment(environment(env, dir, CONFIG)), signal };

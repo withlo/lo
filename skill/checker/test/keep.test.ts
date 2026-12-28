@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { git, testGitEnvironment } from '@lo/testing/git';
 
@@ -182,46 +182,35 @@ describe('copying a fork’s overview', () => {
   });
 });
 
-/** Runs `keep` for a fork whose time is up once `step` of the workspace's is, and what it said. */
+/** Runs `keep` for a fork whose time is up once `step` of its workspace's is, and what it said. */
 async function late(step: 'fetchIfThere' | 'walk') {
   const { base, fork, run } = setUp();
   repos.push(fork, repos.chain(3, PR), `refs/lo/pr/${PR}`);
   const time = new AbortController();
-  const folders = new Set<string>();
-  const ended = (name: typeof step, { dir }: Workspace) => {
-    folders.add(dir);
-    if (name === step) time.abort();
+  const theirs = await Workspace.open(testGitEnvironment(), root.dir, time.signal);
+  const fetchIfThere = theirs.fetchIfThere.bind(theirs);
+  const walk = theirs.walk.bind(theirs);
+  theirs.fetchIfThere = async (...args) => {
+    const got = await fetchIfThere(...args);
+    if (step === 'fetchIfThere') time.abort();
+    return got;
   };
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
-    ms === 7_000 ? time.signal : timeout(ms),
-  );
-  const { fetchIfThere, walk } = Workspace.prototype;
-  vi.spyOn(Workspace.prototype, 'fetchIfThere').mockImplementation(async function (
-    this: Workspace,
-    ...args
-  ) {
-    const got = await fetchIfThere.apply(this, args);
-    ended('fetchIfThere', this);
+  theirs.walk = async (...args) => {
+    const got = await walk(...args);
+    if (step === 'walk') time.abort();
     return got;
-  });
-  vi.spyOn(Workspace.prototype, 'walk').mockImplementation(async function (
-    this: Workspace,
-    ...args
-  ) {
-    const got = await walk.apply(this, args);
-    ended('walk', this);
-    return got;
-  });
+  };
+  const workspace = await openWorkspace();
+  workspace.another = async () => theirs;
   let lines: string[];
   try {
-    lines = await run([fromFork(PR)], { forkLimit: 7_000 });
+    lines = await run([fromFork(PR)], { workspace, forkLimit: 7_000 });
   } finally {
-    vi.restoreAllMocks();
+    workspace.close();
   }
   expect(repos.ref(base, KEPT)).toBeUndefined();
-  // A folder of its own, removed with what was fetched.
-  expect([...folders].map((dir) => existsSync(dir))).toEqual([false]);
+  // Its folder is removed, with what was fetched.
+  expect(existsSync(theirs.dir)).toBe(false);
   return lines.at(-1);
 }
 

@@ -134,7 +134,7 @@ describe('catch-up on the command line', () => {
       `#!/bin/sh
 if [ "$1" = fetch ]; then
   { echo "FETCH $*"; env; } >> "$FETCHES"
-  echo "fatal: couldn't find remote ref" >&2
+  echo "fatal: couldn't find remote ref refs/lo/x" >&2
   exit 128
 fi
 exec "$REAL" "$@"
@@ -478,11 +478,12 @@ describe('what GitHub says', () => {
 
   test('tells GitHub’s rate limit, its own or the one on bursts, from any other refusal', async () => {
     const body = { message: 'API rate limit exceeded' };
-    for (const answer of [
+    const limits: Answer[] = [
       { status: 403, body, headers: { 'x-ratelimit-remaining': '0' } },
       { status: 403, body, headers: { 'retry-after': '60' } },
       { status: 429, body },
-    ]) {
+    ];
+    for (const answer of limits) {
       expect(await refusalOf(answer)).toBeInstanceOf(RateLimitError);
     }
     const other = await refusalOf({ status: 403, body, headers: { 'x-ratelimit-remaining': '9' } });
