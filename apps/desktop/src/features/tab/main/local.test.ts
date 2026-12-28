@@ -47,6 +47,7 @@ function copyIn<R extends Clone>(
   localGit: CopyGit<R>,
   token?: () => Promise<string | undefined>,
   number: number = APP_PULL.number,
+  held?: () => boolean,
 ) {
   const states: LocalState[] = [];
   const lines: string[] = [];
@@ -55,6 +56,7 @@ function copyIn<R extends Clone>(
     repository: { owner: 'rozed-dev', name: 'e2e' },
     number,
     token,
+    held,
     changed: (state) => states.push(state),
     log: (line) => lines.push(line),
   });
@@ -682,6 +684,43 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     local.show(STACK_PULLS.b.head);
     local.show(STACK_PULLS.c.head);
     await expect.poll(last).toMatchObject({ kind: 'ready', mergeBase: STACK_PULLS.a.head });
+    local.close();
+  });
+
+  it('saved, starts where GitHub first has it start, once it isn’t held or that’s taken, and stays there', async () => {
+    const onA = { ...C, baseBranch: 'stack/a', base: parseOid(STACK_PULLS.a.head) };
+    const localGit = await testGit(writeStackRemote(folder()));
+    const first = copyIn(localGit, undefined, C.number);
+    first.local.want(C);
+    first.local.show(STACK_PULLS.c.head);
+    await expect.poll(first.last, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    first.local.close();
+
+    /** The copy as it was saved, on screen, which GitHub then says is on #A. */
+    const reopened = async (held: () => boolean) => {
+      const made = copyIn(localGit, undefined, C.number, held);
+      made.local.want(C, { saved: true });
+      made.local.show(STACK_PULLS.c.head);
+      await expect.poll(made.last).toMatchObject({ kind: 'ready', mergeBase: STACK_PULLS.root });
+      made.local.want(onA);
+      return made;
+    };
+    const free = await reopened(() => false);
+    await expect.poll(free.last).toMatchObject({ mergeBase: STACK_PULLS.a.head });
+    expect(free.local.moved).toBe(false);
+    free.local.close();
+
+    const { local, last } = await reopened(() => true);
+    await expect.poll(() => local.moved).toBe(true);
+    expect(last()).toMatchObject({ base: STACK_PULLS.root, mergeBase: STACK_PULLS.root });
+    local.take();
+    expect(local.moved).toBe(false);
+    expect(last()).toMatchObject({ base: STACK_PULLS.a.head, mergeBase: STACK_PULLS.a.head });
+    // GitHub has said now: another base branch changes nothing of where it starts.
+    local.want(C);
+    await expect.poll(last).toMatchObject({ base: STACK_PULLS.root });
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.a.head });
+    expect(local.moved).toBe(false);
     local.close();
   });
 

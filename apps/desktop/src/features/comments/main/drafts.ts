@@ -355,6 +355,39 @@ export class DraftStore {
   }
 
   /**
+   * GitHub names the repository of pull request `from` anew, `to` its pull request by that: every
+   * account's drafts on it, the summary's too, are kept by the new name, but those `stays` says are
+   * on their way, and any where the new name has one at the same place, which goes beside it where a
+   * place takes several. View `view`, which showed them, writes them from here on.
+   */
+  renamed(
+    from: PullRef,
+    to: PullRef,
+    view: string,
+    stays: (account: string, kept: Kept<StoredPlace>) => boolean,
+  ): void {
+    for (const { account, pull } of this.#named.values()) {
+      if (pull.key !== from.key) continue;
+      for (const kept of this.#kept.get(keyOf(account, from))?.values() ?? []) {
+        if (stays(account, kept)) continue;
+        const taken = (place: StoredPlace) => this.get(account, to, place);
+        let { place } = kept;
+        // The same text there is this draft, kept by both names.
+        if (taken(place)?.text !== kept.text) {
+          const { kind } = place;
+          if (kind === 'thread' || kind === 'reply' || kind === 'conversation') {
+            for (let nth = 1; taken(place); nth++) place = { ...place, nth };
+          }
+          if (taken(place)) continue;
+          this.#put(account, to, placeJson(place), { ...kept, place });
+          this.writes(account, to, place, view);
+        }
+        this.take(account, from, kept.place);
+      }
+    }
+  }
+
+  /**
    * Starts the draft of an edit at `place`, its text `base`, the comment's on GitHub now, which it
    * keeps as what the edit started from. A draft there already stays as it is. Says whether it
    * started one.

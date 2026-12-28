@@ -191,6 +191,7 @@ export default defineFeature(contract, {
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
       landing,
+      takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });

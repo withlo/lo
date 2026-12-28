@@ -20,6 +20,7 @@ export interface Asked {
 type Heard = 'asked' | 'onWay' | 'past';
 
 interface Ask extends Asked {
+  key: string;
   heard: Heard;
   /** Main's answer came before what main said with it: what comes till then changes nothing. */
   held: boolean;
@@ -58,6 +59,15 @@ export class Answers {
     }
     drop(this.#asks, asks, ask);
     return false;
+  }
+
+  /** The topic names what it named `from` by `to` from here on, with what was asked of it. */
+  moved(from: string, to: string): void {
+    const asks = this.#asks.get(from);
+    if (!asks) return;
+    this.#asks.delete(from);
+    for (const ask of asks) ask.key = to;
+    this.#asks.set(to, [...(this.#asks.get(to) ?? []), ...asks]);
   }
 
   /**

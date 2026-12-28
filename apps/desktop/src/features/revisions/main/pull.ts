@@ -1252,22 +1252,33 @@ export class RevisionsTab {
   }
 
   /**
-   * The base branch's tip for `head`'s revision, pushed since the push history was read: where the
-   * branch is now, as the local copy last fetched it, which meets the head where the tip then did
-   * unless the branch was force-pushed since.
+   * The base branch's tip for `head`'s revision, pushed since the push history was read: the commit
+   * GitHub has the newest on. For one before it, or where the clone can't get that, where the branch
+   * is now, as the local copy last fetched it, which meets the head where the tip then did unless
+   * the branch was force-pushed since.
    */
   async #assumeTip(repo: Repo, head: string): Promise<BaseTip | undefined> {
     const history = this.#history;
     const pull = this.#pull;
     if (!history || !pull || !this.#sinceRead(head)) return undefined;
-    const local = this.#info?.local;
+    const { local, latest, base } = this.#info ?? {};
     const commit =
       local?.kind === 'ready' && local.head === head
         ? local.base
-        : await repo.branchBase(pull.number, history.baseBranch);
+        : head === latest && base !== undefined && (await this.#get(repo, parseOid(base)))
+          ? base
+          : await repo.branchBase(pull.number, history.baseBranch);
     if (commit === undefined) return undefined;
     this.#assumed.set(head, commit);
     return { commit, source: 'now' };
+  }
+
+  /** Whether `repo` has commit `oid`, fetched by its ID if it lacked it. */
+  async #get(repo: Repo, oid: Oid): Promise<boolean> {
+    if (await repo.hasCommit(oid)) return true;
+    if (repo.offline) return false;
+    await repo.fetchCommit(oid).catch(() => undefined);
+    return repo.hasCommit(oid);
   }
 
   /**

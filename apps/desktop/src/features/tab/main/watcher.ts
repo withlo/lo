@@ -232,6 +232,11 @@ export class Watcher {
     this.#tabs.get(id)?.reload();
   }
 
+  /** A view's diff starts where GitHub has it start: {@link PullTab.takeStart}. */
+  takeStart(id: string): void {
+    this.#tabs.get(id)?.takeStart();
+  }
+
   retry(id: string): void {
     this.#tabs.get(id)?.retry();
   }

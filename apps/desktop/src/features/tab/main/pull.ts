@@ -135,6 +135,12 @@ export interface PullTabOptions {
  */
 export const OFFLINE_AFTER = 25_000;
 
+/**
+ * How long a local copy by a name the repository no longer has stays open once another takes its
+ * place, in milliseconds: well past what's being read from it.
+ */
+const LEAVING = 30_000;
+
 /** What a pull request's tab sends the window when it asks. */
 export interface Snapshot {
   pull: PullView;
@@ -240,6 +246,14 @@ export class PullTab {
   #local: LocalCopy | undefined;
   /** The repository its local copy is of, by the name the tab knew it by then. */
   #localOf: RepoRef | undefined;
+  /**
+   * The local copy by the name the repository had, once GitHub has named it anew: the one read,
+   * until the one by its name now can take its place with nothing on screen changing, or the window
+   * {@link PullTab.takeStart takes} what does.
+   */
+  #before: LocalCopy | undefined;
+  /** What closes each local copy by a name the repository no longer has, until it's closed. */
+  readonly #leaving = new Set<() => void>();
   #files: Files | undefined;
   /** Whether it has been shown, which starts reading it and its local copy. */
   #started = false;
@@ -313,6 +327,8 @@ export class PullTab {
   /** Another tab is on screen. */
   hide(): void {
     this.#active = false;
+    // Nobody's looking: what waited for the window needn't any more.
+    this.takeStart();
     const poller = this.#poller;
     if (poller?.open?.equals(this.pull)) {
       poller.setOpen(undefined).catch((error: unknown) => this.#options.log(describe(error)));
@@ -382,6 +398,7 @@ export class PullTab {
     if (this.#closed || latest === undefined || latest === this.#shown) return;
     this.#shown = latest;
     this.#provisional = false;
+    this.#dropBefore();
     this.#local?.show(latest);
     this.#publish();
   }
@@ -405,6 +422,52 @@ export class PullTab {
     this.#publish();
   }
 
+  /** The diff starts where GitHub has it start, where it was held where Lo saved it did. */
+  takeStart(): void {
+    if (this.#closed || !this.#moved()) return;
+    if (this.#local?.state.kind === 'ready') this.#dropBefore();
+    this.#local?.take();
+    this.#publish();
+  }
+
+  /** The local copy by the name the repository had goes, and the one by its name now is read. */
+  #dropBefore(): void {
+    if (this.#before) this.#leave(this.#before);
+    this.#before = undefined;
+  }
+
+  /**
+   * Closes `was`, a local copy by a name the repository no longer has, once what's being read from
+   * it has had time to end.
+   */
+  #leave(was: LocalCopy): void {
+    const close = () => {
+      clearTimeout(timer);
+      this.#leaving.delete(close);
+      was.close();
+    };
+    const timer = setTimeout(close, LEAVING);
+    timer.unref();
+    this.#leaving.add(close);
+  }
+
+  /** Lets go of every local copy, now. */
+  #closeLocal(): void {
+    this.#dropBefore();
+    for (const close of this.#leaving) close();
+    this.#local?.close();
+  }
+
+  /** A local copy changed: the one by the repository's name now takes over once nothing moves. */
+  #localChanged(): void {
+    const was = this.#before?.state;
+    const now = this.#local?.state;
+    if (was?.kind === 'ready' && now?.kind === 'ready') {
+      if (now.mergeBase === was.mergeBase || !this.#active) this.#dropBefore();
+    }
+    this.#publish();
+  }
+
   /**
    * Compares the pull request with `commit`, where a stack's layer's own changes start, or, for
    * nothing, with its base branch, as GitHub does: the local copy's merge base is then where the
@@ -414,6 +477,7 @@ export class PullTab {
     if (this.#closed || commit === this.#compareFrom) return;
     this.#compareFrom = commit;
     this.#drawnAt = undefined;
+    this.#dropBefore();
     this.#local?.compareFrom(commit);
     this.#tellInfo();
   }
@@ -594,7 +658,7 @@ export class PullTab {
     if (this.#acting?.kind === 'account') this.#keepActed(this.#acting.login);
     this.#acting = undefined;
     this.#options.keep({ login: null });
-    this.#local?.close();
+    this.#closeLocal();
     this.#local = undefined;
   }
 
@@ -611,7 +675,7 @@ export class PullTab {
     clearTimeout(this.#readTimer);
     clearTimeout(this.#offlineTimer);
     this.#detach();
-    this.#local?.close();
+    this.#closeLocal();
   }
 
   /** Whether the tab watches `pull` with `poller`, until it closes. */
@@ -677,12 +741,12 @@ export class PullTab {
 
   /** The local copy's clone, once it's opened, to read from. It closes with the tab. */
   clone(): Promise<Repo> | undefined {
-    return this.#local?.clone;
+    return (this.#before ?? this.#local)?.clone;
   }
 
   /** Where the local copy's clone is, whole, once the head on screen is ready. */
   localFolder(): string | undefined {
-    return this.#local?.folder;
+    return (this.#before ?? this.#local)?.folder;
   }
 
   snapshot(): Snapshot {
@@ -1260,7 +1324,10 @@ export class PullTab {
     }
     // Git follows no redirect from a name the repository had before: a clone by it fetches nothing.
     if (this.#localOf?.key !== repository.key) {
-      this.#local?.close();
+      // What it already has is read meanwhile.
+      if (this.#before === undefined && this.#local?.state.kind === 'ready') {
+        this.#before = this.#local;
+      } else if (this.#local) this.#leave(this.#local);
       this.#local = undefined;
     }
     if (!this.#local) {
@@ -1279,7 +1346,8 @@ export class PullTab {
           if (now?.kind !== 'account') return undefined;
           return (await github.client(now.login)).token?.expose();
         },
-        changed: () => this.#publishLocal(),
+        held: () => this.#active,
+        changed: () => this.#localChanged(),
         log,
       });
     }
@@ -1288,6 +1356,11 @@ export class PullTab {
   }
 
   #localState(): LocalState {
+    const was = this.#before?.state;
+    if (was?.kind === 'ready') {
+      const { kind } = this.#local?.state ?? { kind: 'waiting' };
+      return { ...was, offline: was.offline || kind === 'retrying' || kind === 'failed' };
+    }
     if (this.#local) return this.#local.state;
     const { status } = this.#options.git;
     if (status !== undefined && status.status !== 'found') {
@@ -1347,6 +1420,12 @@ export class PullTab {
     return false;
   }
 
+  /** Whether GitHub has the diff start elsewhere than it does, until the window takes that. */
+  #moved(): boolean {
+    if (this.#before && this.#local?.state.kind === 'ready') return true;
+    return this.#local?.moved === true;
+  }
+
   #view(): PullView {
     const latest = this.#latest;
     const shown = this.#shown;
@@ -1368,6 +1447,7 @@ export class PullTab {
       problem,
       shown: shown ?? null,
       newer: latest !== undefined && shown !== undefined && latest !== shown ? latest : null,
+      ...(this.#moved() ? { moved: true as const } : {}),
       ...((stale || problem?.kind === 'failed') && checked !== undefined
         ? { checked: Math.round(checked) }
         : {}),

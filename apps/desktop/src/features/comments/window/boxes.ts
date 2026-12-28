@@ -1305,6 +1305,11 @@ export function boxOpen(view: string): boolean {
   );
 }
 
+/** Whether focus is in a comment box of view `view`, wherever it's drawn. */
+export function boxFocused(view: string): boolean {
+  return [...(views.get(view)?.values() ?? [])].some((box) => box.state.focused);
+}
+
 /** A box the diff took down open as it was drawn again: what opens it as it was there anew. */
 interface Kept {
   /** The box as it was. */
@@ -1786,6 +1791,8 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   if (!box) return false;
   const { composer } = box;
   const again = box.unsaved;
+  // On its way, it goes from there: main says how that stands by its new place.
+  answers.get(view)?.moved(old, key);
   const text = composer?.text ?? box.state.text;
   const home = homeRow(box.home);
   box.dropSave();
