@@ -117,9 +117,9 @@ function RevisionMark({ tag }: { tag: RevisionTag }) {
 
 /**
  * The revision picker: every revision, newest first, with what its commit says, when and by whom it
- * was pushed, forced pushes marked, the markers of where the reader left off, and the base. Two ends choose what to
- * compare; shortcuts compare since a marker, or the whole pull request. It opens under the header's
- * revision button, and its list takes focus, so its keys apply.
+ * was pushed, forced pushes marked, the markers of where the reader left off, and the base. Two ends
+ * choose what to compare; shortcuts compare since a marker, or the whole pull request. It opens
+ * under the header's revision button, and its list takes focus, so its keys apply.
  */
 export function RevisionPicker({
   open,
