@@ -1390,7 +1390,12 @@ switch's thumb spans both views on screen; `` ` `` steps the reading view, and `
 view. A link to code shows it in the diff on the right, its line Landing, and gives the code focus;
 `⌃o` goes back to where the link was. Focus moving from block to block in the overview, or from
 review to review and thread to thread on the timeline, takes the diff along, leaving focus where it
-is. Under 480 px, the timeline's markers are smaller, so its cards keep the room.
+is. Under 480 px, the timeline's markers are smaller, so its cards keep the room. However narrow it
+is, it never scrolls sideways: a row's words wrap beside its date, which stays on their first line,
+or goes under them where they'd have less room than a name takes. A thread's line under a review
+stays one line. Its words go first, then who wrote the last reply, then "replies", "Out of date" and
+"Resolved" for their marks, then its lines, and the file's name last, cut at its start so its end
+shows. What a line leaves out is in a tooltip, and a screen reader still hears it.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in

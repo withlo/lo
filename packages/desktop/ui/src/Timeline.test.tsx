@@ -289,7 +289,7 @@ describe('Timeline', () => {
     expect(changes.textContent).toContain('tess-okafor requested changes · r2');
     expect(changes.textContent).toContain('Close. Two things before I');
     expect(approved.textContent).toContain('jun-park approved these changes');
-    expect(dismissed.textContent).toContain('mira-chen approved these changesDismissed');
+    expect(dismissed.textContent).toContain('mira-chen approved these changes Dismissed');
     expect(approved.textContent).not.toContain('Dismissed');
   });
 
