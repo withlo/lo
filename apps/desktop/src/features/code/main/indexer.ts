@@ -93,9 +93,25 @@ interface TreeBuild {
   controller: AbortController;
 }
 
+/** A view whose local copy is ready. */
+type ReadyInput = ViewInput & { readonly kind: 'ready' };
+
+/** How many of what a view showed before are answered about still. */
+const FORMER = 10;
+
 interface Followed {
   input: ViewInput;
+  /**
+   * What it showed before, the last first: the window goes on with one until it has drawn what's
+   * shown now, which can wait for a comment being written while more is pushed.
+   */
+  former: readonly ReadyInput[];
   sent: string;
+}
+
+/** Whether a view's sides are others than `these`. */
+function others(these: ReadyInput): (each: ReadyInput) => boolean {
+  return (each) => each.new !== these.new || each.old !== these.old;
 }
 
 function describe(error: unknown): string {
@@ -149,8 +165,12 @@ export class CodeIndex {
     const had = commits(was);
     const has = commits(input);
     if (!input) this.#views.delete(id);
-    else if (before) before.input = input;
-    else this.#views.set(id, { input, sent: '' });
+    else if (before) {
+      before.input = input;
+      if (was?.kind === 'ready') before.former = [was, ...before.former.filter(others(was))];
+      if (input.kind === 'ready') before.former = before.former.filter(others(input));
+      before.former = before.former.slice(0, FORMER);
+    } else this.#views.set(id, { input, former: [], sent: '' });
     for (const commit of had) if (!has.includes(commit)) this.#release(commit, id);
     for (const commit of has) this.#hold(commit, id);
     // Back online: what was left for want of the network is built again.
@@ -170,10 +190,18 @@ export class CodeIndex {
     return view && this.#stateOf(view.input);
   }
 
-  /** View `id`'s sides, once its local copy is ready. */
-  sides(id: string): ViewSides | undefined {
-    const input = this.#views.get(id)?.input;
-    if (input?.kind !== 'ready') return undefined;
+  /**
+   * The sides view `id` shows, once its local copy is ready, or those it showed before, where
+   * `commit` is one of theirs and not of those it shows now.
+   */
+  sides(id: string, commit: string): ViewSides | undefined {
+    const view = this.#views.get(id);
+    const now = view?.input.kind === 'ready' ? view.input : undefined;
+    const input =
+      [...(now ? [now] : []), ...(view?.former ?? [])].find(
+        (each) => each.new === commit || each.old === commit,
+      ) ?? now;
+    if (!input) return undefined;
     const side = (commit: Oid): Side => ({ commit, tree: this.#builds.get(commit)?.tree });
     return {
       clone: input.clone,
@@ -292,7 +320,7 @@ export class CodeIndex {
   }
 
   /** The view and the other side a tree is built for: its first view's. */
-  #shownBy(build: TreeBuild): (ViewInput & { kind: 'ready' }) | undefined {
+  #shownBy(build: TreeBuild): ReadyInput | undefined {
     for (const id of build.views) {
       const input = this.#views.get(id)?.input;
       if (input?.kind === 'ready') return input;

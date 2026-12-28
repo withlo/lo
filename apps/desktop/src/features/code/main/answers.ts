@@ -150,7 +150,7 @@ async function blob(repo: CodeRepo, commit: Oid, path: Buffer, oid: Oid): Promis
 
 /**
  * The file a question is about, read from the side whose tree `asked.key` names: refused for a
- * tree the view doesn't show, missing when there's no file there.
+ * tree the view doesn't show, nor showed before, missing when there's no file there.
  */
 export async function readAsked(sides: ViewSides, asked: Asked): Promise<AskedFile> {
   const side =
