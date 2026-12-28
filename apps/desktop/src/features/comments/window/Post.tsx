@@ -24,7 +24,15 @@ import type { PostRef } from './bodies.ts';
 import { commentsJobs } from './main.ts';
 import { watchNear } from './near.ts';
 import { isGoing } from './outbox.ts';
-import { bodies, type Drawn, drawnOf, keepDrawn, writtenDrawn, wroteHere } from './store.ts';
+import {
+  bodies,
+  type Drawn,
+  drawnOf,
+  keepDrawn,
+  treeOf,
+  writtenDrawn,
+  wroteHere,
+} from './store.ts';
 
 /** A pull request on github.com. */
 export interface PostPull {
@@ -166,11 +174,15 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     const stop = new AbortController();
     let again: ReturnType<typeof setTimeout> | undefined;
     const page = `https://github.com/${owner}/${repo}/pull/${number}`;
-    commentsJobs()
-      .render(
-        { html: from, markdown: text, repo: { owner, name: repo }, page },
-        { signal: stop.signal },
-      )
+    // One the window just sent may have its tree on the way already.
+    const making =
+      from === null && wroteHere(view, text)
+        ? treeOf(text, { owner, repo, number })
+        : commentsJobs().render(
+            { html: from, markdown: text, repo: { owner, name: repo }, page },
+            { signal: stop.signal },
+          );
+    making
       .then((rendered: Rendered) => {
         if (stop.signal.aborted) return;
         const next = { html: from, markdown: text, rendered };

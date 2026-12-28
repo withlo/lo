@@ -73,7 +73,7 @@ vi.mock('@lo/ui/code', () => ({
 vi.mock('./main.ts', async (original) => ({
   ...(await original<typeof Main>()),
   commentsJobs: () => ({
-    render: (): Promise<Rendered> =>
+    written: (): Promise<Rendered> =>
       Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
   }),
 }));

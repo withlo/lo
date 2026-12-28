@@ -144,7 +144,7 @@ import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
 import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
 import { type Going, sentId } from './outbox.ts';
-import { drawWritten, wroteText } from './store.ts';
+import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import { held, layComment, liftComment, liftComments, shownAt } from './threads.ts';
 import {
   attachFiles,
@@ -569,6 +569,8 @@ export class Box {
   send: string | undefined;
   /** When its comment was last sent, by this computer's clock. */
   wentAt = 0;
+  /** What makes the tree of its text ahead of its send. */
+  readonly tree = new TreeAhead();
   /** Whether its comment goes in the reader's pending review: as it was sent, or as GitHub said. */
   joins = false;
   /**
@@ -1295,6 +1297,17 @@ function joinsPending(view: string): boolean {
   return held.get(view).review?.review.kind === 'pending';
 }
 
+/**
+ * Has the tree of `box`'s text made ahead of its send, as the box opens or, `typed`, once typing
+ * pauses: what's sent is then drawn formatted from the press.
+ */
+function treeAhead(box: Box, typed: boolean): void {
+  const pull = pullIn(box.view);
+  if (!pull) return;
+  if (typed) box.tree.typed(box.state.text, pull);
+  else box.tree.opened(box.state.text, pull);
+}
+
 /** The events of a box the diff draws. */
 function eventsOf(box: Box): ComposerEvents {
   return {
@@ -1305,6 +1318,7 @@ function eventsOf(box: Box): ComposerEvents {
       }
       box.set({ text, restored: undefined });
       box.saveSoon();
+      treeAhead(box, true);
     },
     submit(key) {
       void send(box, sends(box, key));
@@ -1477,6 +1491,7 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
   if (composer.text !== text) composer.replace(0, composer.text.length, text);
   composer.hold(sendingNow(box.state));
   box.set({ mode: composer.mode, previewing: composer.previewing });
+  treeAhead(box, false);
   box.focusOnOpen = false;
   box.retries = 0;
   box.kept = undefined;
@@ -3231,14 +3246,17 @@ function saysOf(box: Box): string | undefined {
   return JSON.stringify([at.side, at.from, at.to, box.state.where?.why === undefined ? null : why]);
 }
 
-/** How long a box's comment waits for its tree as it's sent, at most, before it goes as it is. */
-const TREE_WAIT = 150;
+/**
+ * How long a box's comment waits for its tree as it's sent, at most, before it goes and is drawn
+ * without it: only where its typing didn't pause for long enough to have it made ahead.
+ */
+const TREE_WAIT = 50;
 
 /** Each box whose comment is sent, until main has it: once Lo knows where it goes, and has its tree. */
 const handing = new Map<Box, Promise<void>>();
 
 /** How long a tab's closing waits for what's sent from it to reach main, at most. */
-const LEAVE_WAIT = 2 * TREE_WAIT;
+const LEAVE_WAIT = 300;
 
 /** What view `view`'s closing waits for, so a comment sent just before still goes: main has it. */
 export function leavingFrom(view: string): Promise<void> | undefined {
@@ -3364,8 +3382,9 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
       return;
     }
   }
-  // Its tree is made first, for a moment at most, so what's sent draws formatted from its first
-  // frame, as its card from GitHub then does: the box shows it as it is meanwhile.
+  box.tree.take(view, box.state.text);
+  // Its tree is there or, for a moment at most, is made first, so what's sent draws formatted from
+  // its first frame, as its card from GitHub then does. Past that, the formatting comes in after.
   const pull = pullIn(view);
   if (pull) {
     // Saved as it is, in case it doesn't go.
@@ -4556,6 +4575,7 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
       }
       box.set({ text, restored: undefined });
       box.saveSoon();
+      treeAhead(box, true);
     },
     submit(key) {
       void send(box, sends(box, key));
@@ -4616,6 +4636,7 @@ export function drawnInTimeline(box: Box, composer: Composer, left: () => void):
   box.left = left;
   composer.hold(sendingNow(box.state));
   box.set({ mode: composer.mode });
+  treeAhead(box, false);
 }
 
 /**

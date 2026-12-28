@@ -161,7 +161,7 @@ vi.mock('./main.ts', async (original) => ({
   commentsJobs: () => ({
     // What's sent is drawn from a tree made of its text first, which comes here at once, or, as
     // one that takes too long, never.
-    render: (): Promise<Rendered> =>
+    written: (): Promise<Rendered> =>
       trees.slow
         ? new Promise<Rendered>(() => {})
         : Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
@@ -3485,11 +3485,25 @@ describe('sending', () => {
     expect(drawn[0]!.composer.closed).toBeUndefined();
     expect(asked('comments.discard')).toEqual([]);
     expect(lastDiscarded()).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(50);
     await going;
     expect(asked('comments.send')).toEqual([
       { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review' },
     ]);
+  });
+
+  test('one whose typing paused has its tree by then, and goes at the press', async () => {
+    vi.useFakeTimers();
+    const { drawn, box } = await opened();
+    answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+    drawn[0]!.on.change('Ship it.');
+    await vi.advanceTimersByTimeAsync(100);
+    // One asked for from here on never comes.
+    trees.slow = true;
+    void send(box, 'review');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(box.laid).toBe(true);
+    expect(asked('comments.send')).toMatchObject([{ text: 'Ship it.' }]);
   });
 
   test('a box whose tab closes as its comment’s tree is made sends nothing, its typing saved', async () => {
@@ -3499,7 +3513,7 @@ describe('sending', () => {
     drawn[0]!.on.change('Ship it.');
     const going = send(box, 'review');
     keepBoxesOf(new Set());
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(50);
     await going;
     expect(asked('comments.send')).toEqual([]);
     expect(asked('comments.draft')).toEqual([
@@ -3585,7 +3599,7 @@ describe('sending', () => {
         error: 'down',
       },
     });
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(50);
     await sent;
     expect(asked('comments.send')).toEqual([]);
     expect(notice()).toMatchObject({ title: 'Couldn’t send the comment', body: 'Offline.' });
