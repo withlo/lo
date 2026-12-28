@@ -1,7 +1,7 @@
 import { NO_TARGET } from '@lo/ui/commands';
 import { describe, expect, it } from 'vitest';
 
-import type { Tab } from '../contract.ts';
+import { chosenTab, type Tab } from '../contract.ts';
 import { movable, saidOf, showable } from './order.ts';
 
 const fd: Tab = { id: 'fd', kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 2212 };
@@ -21,8 +21,8 @@ describe('moving a tab a place', () => {
   });
 
   it('goes no further than the tabs the strip shows', () => {
-    expect(movable(state, NO_TARGET, 1, 2)).toBe('Already last');
-    expect(movable(state, NO_TARGET, -1, 2)).toBe(true);
+    expect(movable(state, NO_TARGET, 1, ['fd', 'bat'])).toBe('Already last');
+    expect(movable(state, NO_TARGET, -1, ['fd', 'bat'])).toBe(true);
   });
 
   it('leaves Recent pull requests where it is', () => {
@@ -61,9 +61,11 @@ describe('showing a tab', () => {
 
   it('steps round the ends of the tabs the strip shows, with another to step to', () => {
     expect(showable(state, { step: 1 })).toBe(true);
-    expect(showable(state, { step: -1, within: 2 })).toBe(true);
-    // The tab on screen folded into "N more": a step goes to the strip's end.
-    expect(showable({ ...state, active: 'settings' }, { step: 1, within: 2 })).toBe(true);
+    expect(showable(state, { step: -1, strip: ['fd', 'bat'] })).toBe(true);
+    // One from further along is the strip's last: a step goes round to its first.
+    expect(chosenTab([fd, bat, settings], 'settings', { step: 1, strip: ['fd', 'settings'] })).toBe(
+      fd,
+    );
     // One tab: nowhere to step to.
     expect(showable({ tabs: [fd], active: 'fd' }, { step: 1 })).toBe('');
   });

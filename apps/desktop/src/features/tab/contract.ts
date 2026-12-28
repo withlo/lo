@@ -340,10 +340,10 @@ export const glossaryOpening = z
 export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**
- * How many tabs the strip shows, the first in the order, while others are folded into its "N
- * more" menu: a step goes no further.
+ * The tabs the strip shows, in its order, while others are folded into its "N more" menu: the first
+ * of the order, but the last, which may be one from further along. A step stays among them.
  */
-const within = z.number().int().min(1).max(1_000_000).optional();
+const strip = z.array(tabId).min(1).max(10_000).optional();
 
 /**
  * Which tab to show: one by its id, by its place in the strip (from 1), the last, or the one
@@ -353,7 +353,7 @@ export const choice = z.union([
   z.strictObject({ id: tabId }),
   z.strictObject({ position: z.number().int().min(1).max(1_000_000) }),
   z.strictObject({ last: z.literal(true) }),
-  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Choice = z.output<typeof choice>;
 
@@ -371,25 +371,25 @@ export function chosenTab(
 ): Tab | undefined {
   if ('position' in chosen) return listed[chosen.position - 1];
   if ('last' in chosen) return listed.at(-1);
-  const strip = listed.slice(0, chosen.within ?? listed.length);
-  const at = strip.findIndex((each) => each.id === active);
+  const shown =
+    chosen.strip?.flatMap((id) => listed.find((each) => each.id === id) ?? []) ?? listed;
+  const at = shown.findIndex((each) => each.id === active);
   return at < 0
-    ? strip.at(chosen.step > 0 ? 0 : -1)
-    : strip[(at + chosen.step + strip.length) % strip.length];
+    ? shown.at(chosen.step > 0 ? 0 : -1)
+    : shown[(at + chosen.step + shown.length) % shown.length];
 }
 
 /**
- * Where to move a tab: to a place in the strip, from 0, counted without it, `brought` when it's
- * the tab on screen, brought into the strip's last place from past it; or one place along the tabs
- * the strip shows, but not past their ends. Without an id, a step moves the tab on screen.
+ * Where to move a tab among those the strip shows: to a place, from 0, counted without it; or one
+ * place along, but not past their ends. Without an id, a step moves the tab on screen.
  */
 export const move = z.union([
   z.strictObject({
     id: tabId,
     to: z.number().int().min(0).max(1_000_000),
-    brought: z.literal(true).optional(),
+    strip,
   }),
-  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Move = z.output<typeof move>;
 

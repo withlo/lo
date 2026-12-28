@@ -3,12 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import {
-  bringIn,
   dragOffset,
   dragPlace,
   foldTabs,
   labelOf,
-  noteOpened,
   slideOf,
   TabBar,
   tabsThatFit,
@@ -171,11 +169,11 @@ describe('TabBar', () => {
         tabs={[{ kind: 'pull', id: 'a', repo: 'r'.repeat(100), number: 123456, title: 'T' }]}
       />,
     );
-    const repository = /<span class="([^"]*)">r{100} <\/span>/.exec(markup)?.[1] ?? '';
+    const repository = /class="([^"]*)">r{100} <\/span>/.exec(markup)?.[1] ?? '';
     expect(repository.split(' ')).toEqual(
-      expect.arrayContaining(['min-w-16', 'max-w-1/2', 'truncate', 'shrink']),
+      expect.arrayContaining(['min-w-cut', 'max-w-1/2', 'truncate', 'shrink']),
     );
-    expect(markup).toMatch(/<span class="[^"]*flex-none[^"]*">#123456<\/span>/);
+    expect(markup).toMatch(/class="[^"]*flex-none[^"]*">#123456<\/span>/);
   });
 
   it("lays its close button over the tab's end, fading the title under it, and shows another tab's only under the pointer", () => {
@@ -185,29 +183,18 @@ describe('TabBar', () => {
     expect(other).toMatch(
       /class="absolute [^"]* hidden group-hover:flex"><button[^>]*aria-label="Close tab"/,
     );
-    // Only the title fades, and it keeps the button's room at the tab's end, so the number never
-    // sits under the button.
+    // Only the title fades, and it keeps room for a few words at the tab's end, so nothing before
+    // it ever sits under the button.
     expect(selected).not.toMatch(/tab-fade[^"]*" data-tab-label/);
     expect(selected).toMatch(
-      /class="flex-1 min-w-control-h-sm tab-fade truncate font-medium">Rate limit GraphQL/,
+      /class="flex-1 tab-fade min-w-64 truncate font-medium"[^>]*>Rate limit GraphQL/,
     );
-    expect(other).toMatch(/class="flex-1 min-w-control-h-sm group-hover:tab-fade truncate ">/);
+    expect(other).toMatch(
+      /class="flex-1 group-hover:tab-fade min-w-64 truncate "[^>]*>Move billing/,
+    );
   });
 
-  it('gives its stack count up before its number as it narrows, and joins the page only on screen', () => {
-    const [selected, other] = tabsIn(renderToStaticMarkup(<TabBar tabs={tabs} selected="a" />));
-    // The count comes before the title, so the title is what goes first, and the tab is the
-    // container its count goes at.
-    expect(selected).toMatch(/aria-label="Stack · 4 layers" class="[^"]*\btab-stack\b/);
-    expect(selected).toMatch(/#4821<\/span><span role="img" aria-label="Stack · 4 layers"/);
-    expect(selected).toMatch(/class="group @container /);
-    // Hovered, a tab not on screen takes the hover tint, not the current tab's ground.
-    expect(selected).toContain('tab-flares bg-bg-chrome');
-    expect(other).toContain('tab-hover');
-    expect(other).not.toContain('bg-bg-chrome');
-  });
-
-  it('gives its title’s words up where its number wouldn’t fit beside its mark, which takes their room', () => {
+  it('has its mark first, then what it gives up for its title’s sake as it narrows', () => {
     const [stated] = tabsIn(renderToStaticMarkup(<TabBar tabs={tabs} selected="a" />));
     const [opening] = tabsIn(
       renderToStaticMarkup(
@@ -216,10 +203,28 @@ describe('TabBar', () => {
     );
     // The row measures what fits and names what it gave up, which its stylesheet hides.
     expect(stated).toMatch(/class="give-up [^"]*" data-tab-label/);
-    expect(stated).toMatch(/<span class="[^"]*\btab-mark\b[^"]*"><span [^>]*aria-label="Open"/);
-    expect(stated).toMatch(/<span data-gives="title" class="[^"]*\btruncate\b/);
-    expect(opening).toMatch(/<span class="[^"]*\btab-mark\b[^"]*"><span class="[^"]*spinner/);
-    expect(opening).toMatch(/<span data-gives="title" class="[^"]*"><span class="[^"]*skeleton/);
+    const parts = /aria-label="Open"|data-gives="\w+"|Rate limit/g;
+    expect(stated?.match(parts)).toEqual([
+      'aria-label="Open"',
+      'data-gives="repo"',
+      'data-gives="number"',
+      'data-gives="stack"',
+      'Rate limit',
+    ]);
+    // With no title to name it by, it keeps its number.
+    expect(opening?.match(/\bspinner\b|data-gives="\w+"|\bskeleton\b/g)).toEqual([
+      'spinner',
+      'data-gives="repo"',
+      'skeleton',
+    ]);
+  });
+
+  it('joins the page below it only on screen', () => {
+    const [selected, other] = tabsIn(renderToStaticMarkup(<TabBar tabs={tabs} selected="a" />));
+    // Hovered, a tab not on screen takes the hover tint, not the current tab's ground.
+    expect(selected).toContain('tab-flares bg-bg-chrome');
+    expect(other).toContain('tab-hover');
+    expect(other).not.toContain('bg-bg-chrome');
   });
 
   it('names Recent pull requests and Settings, and gives Recent no close button', () => {
@@ -264,11 +269,6 @@ function ids(list: readonly { id: string }[]): string[] {
   return list.map(({ id }) => id);
 }
 
-/** What the strip shows of `order`, four fitting, with F on screen. */
-function strip(order: readonly { id: string }[]): string[] {
-  return ids(foldTabs(bringIn(order, 'F', 4).tabs, 4).shown);
-}
-
 /** Ten tabs, `t1` to `t10`. */
 function tenTabs(): { id: string }[] {
   return Array.from({ length: 10 }, (_, index) => ({ id: `t${index + 1}` }));
@@ -285,73 +285,23 @@ describe('tabs that don’t fit', () => {
     expect(ids(foldTabs(ten, 0).shown)).toEqual(['t1']);
   });
 
-  it('never fold the tab on screen, which moves into the last place that fits', () => {
-    const { tabs: order, moved } = bringIn(ten, 't9', 4);
-    expect(moved).toEqual({ id: 't9', to: 3 });
-    const { shown, folded } = foldTabs(order, 4);
+  it('has one from further along in the last place that fits, the others in order', () => {
+    const { shown, folded } = foldTabs(ten, 4, 't9');
     expect(ids(shown)).toEqual(['t1', 't2', 't3', 't9']);
     expect(ids(folded)).toEqual(['t4', 't5', 't6', 't7', 't8', 't10']);
-    // One that opened after some of those folded goes back among them by when it opened.
-    const back = bringIn(
-      ten,
-      't9',
-      4,
-      new Map(ten.map(({ id }, place) => [id, id === 't4' ? 8.5 : place])),
-    );
-    expect(back.moved).toEqual({ id: 't9', to: 3 });
-    expect(ids(foldTabs(back.tabs, 4).folded)).toEqual(['t5', 't6', 't7', 't8', 't4', 't10']);
     // With room for one, it's the one.
-    expect(ids(foldTabs(bringIn(ten, 't7', 1).tabs, 1).shown)).toEqual(['t7']);
-    expect(ids(foldTabs(bringIn(ten, 't7', 0).tabs, 0).shown)).toEqual(['t7']);
-    // One that fits stays where it is.
-    expect(bringIn(ten, 't4', 4)).toEqual({ tabs: ten });
-  });
-
-  it('fold in the order they opened, as each opens on screen, and keep it as one comes back', () => {
-    let order: readonly { id: string }[] = ten.slice(0, 4);
-    const opened = new Map<string, number>();
-    const choose = (id: string) => {
-      order = bringIn(order, id, 4, noteOpened(opened, order)).tabs;
-    };
-    for (const tab of ten.slice(4)) {
-      order = [...order, tab];
-      choose(tab.id);
-    }
-    const { shown, folded } = foldTabs(order, 4);
-    expect(ids(shown)).toEqual(['t1', 't2', 't3', 't10']);
-    expect(ids(folded)).toEqual(['t4', 't5', 't6', 't7', 't8', 't9']);
-    // Chosen from "N more", one after another, each folds back where it was.
-    choose('t6');
-    expect(ids(foldTabs(order, 4).folded)).toEqual(['t4', 't5', 't7', 't8', 't9', 't10']);
-    choose('t7');
-    expect(ids(foldTabs(order, 4).folded)).toEqual(['t4', 't5', 't6', 't8', 't9', 't10']);
-    choose('t4');
-    expect(ids(foldTabs(order, 4).folded)).toEqual(['t5', 't6', 't7', 't8', 't9', 't10']);
-    choose('t5');
-    expect(ids(foldTabs(order, 4).folded)).toEqual(['t4', 't6', 't7', 't8', 't9', 't10']);
-  });
-
-  it('fold in the order they opened when several open before the strip brings one in', () => {
-    const opened = new Map<string, number>();
-    const first = bringIn(ten.slice(0, 8), 't8', 4, noteOpened(opened, ten.slice(0, 8)));
-    const then = [...first.tabs, ...ten.slice(8)];
-    const { tabs: order } = bringIn(then, 't10', 4, noteOpened(opened, then));
-    expect(ids(foldTabs(order, 4).folded)).toEqual(['t4', 't5', 't6', 't7', 't8', 't9']);
-    // A tab closed is forgotten, and opened again, it's the newest.
-    expect(
-      noteOpened(
-        opened,
-        then.filter(({ id }) => id !== 't2'),
-      ).has('t2'),
-    ).toBe(false);
-    expect(noteOpened(opened, then).get('t2')).toBe(10);
+    expect(ids(foldTabs(ten, 1, 't7').shown)).toEqual(['t7']);
+    expect(ids(foldTabs(ten, 0, 't7').shown)).toEqual(['t7']);
+    // One that fits by its place is shown there, and one that closed takes nobody's.
+    expect(ids(foldTabs(ten, 4, 't4').shown)).toEqual(['t1', 't2', 't3', 't4']);
+    expect(ids(foldTabs(ten, 4, 'gone').shown)).toEqual(['t1', 't2', 't3', 't4']);
   });
 
   it('don’t exist while every tab fits, or while the room isn’t known', () => {
-    expect(foldTabs(ten, 10).folded).toEqual([]);
-    expect(foldTabs(ten, undefined).folded).toEqual([]);
-    expect(bringIn(ten, 't9', 10)).toEqual({ tabs: ten });
-    expect(bringIn(ten, 't9', undefined)).toEqual({ tabs: ten });
+    for (const room of [10, undefined]) {
+      expect(ids(foldTabs(ten, room, 't9').shown)).toEqual(ids(ten));
+      expect(foldTabs(ten, room, 't9').folded).toEqual([]);
+    }
   });
 
   it('are counted against the strip’s room: all beside +, or as many as fit beside "N more" too', () => {
@@ -397,19 +347,6 @@ describe('dragging a tab', () => {
     expect([0, 1, 2, 4].map((index) => slideOf(index, 3, 0, 102))).toEqual([102, 102, 102, 0]);
     // Back where it was, nothing moves.
     expect([0, 1, 3, 4].map((index) => slideOf(index, 2, 2, 102))).toEqual([0, 0, 0, 0]);
-  });
-
-  it('lands where the strip showed it, with a tab brought in from "N more"', () => {
-    // A to G, four fitting, and F chosen from "N more": the strip shows A B C F.
-    const seven = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((id) => ({ id }));
-    const { tabs: order } = bringIn(seven, 'F', 4);
-    expect(strip(order)).toEqual(['A', 'B', 'C', 'F']);
-    // B let go after the three others shown lands fourth of all: last in the strip, still shown.
-    const dropped = order.filter(({ id }) => id !== 'B').toSpliced(3, 0, { id: 'B' });
-    expect(strip(dropped)).toEqual(['A', 'C', 'F', 'B']);
-    // F a place left, as ⌃⇧PgUp moves it, is a place left in the strip.
-    const stepped = order.filter(({ id }) => id !== 'F').toSpliced(2, 0, { id: 'F' });
-    expect(strip(stepped)).toEqual(['A', 'B', 'F', 'C']);
   });
 });
 

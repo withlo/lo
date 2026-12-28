@@ -149,7 +149,8 @@ export function PRHeader({
                 // Its room, held until GitHub names the author, who is never assumed deleted.
                 <Skeleton className="w-48 flex-none" />
               ) : (
-                <strong className="font-semibold text-fg">
+                // Whole until the branches have gone (`cut`).
+                <strong data-cuts className="min-w-cut truncate font-semibold text-fg">
                   {author ?? 'Deleted account'}
                   {/* Merged, its branch is the subject: who merged it isn't always its author. */}
                   {state === 'merged' && <span data-gives="branches">’s</span>}
@@ -197,9 +198,10 @@ const TOP_STEPS = ['keys', 'detail', 'as', 'cut', 'title', 'account'] as const;
 
 /**
  * What the header's second row gives up where its branches can't show a few letters each: "wants
- * to merge" and both branches, whole, so a branch is never cut to a letter. Its author stays.
+ * to merge" and both branches, whole, so a branch is never cut to a letter; then its author's end,
+ * which is cut down to `min-w-cut` (`cut`), so what comes after is never drawn over it.
  */
-const BRANCH_STEPS = ['branches'] as const;
+const BRANCH_STEPS = ['branches', 'cut'] as const;
 
 /** A branch in the header: cut short no further than a few letters, and given up whole after. */
 function BranchAtLeast({ name, base = false }: { name: string; base?: boolean }) {

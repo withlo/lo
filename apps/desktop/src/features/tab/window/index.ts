@@ -12,7 +12,14 @@ import { contract as app } from '../../app/contract.ts';
 import { overviews } from '../../overview/window/shared.ts';
 import { settingRow } from '../../settings/window/shared.ts';
 import { overviewRows } from '../../welcome/window/shared.ts';
-import { layerOf, viewIds, type Choice, type PlaceChoice, type Tab } from '../contract.ts';
+import {
+  layerOf,
+  onScreen,
+  viewIds,
+  type Choice,
+  type PlaceChoice,
+  type Tab,
+} from '../contract.ts';
 import keys from '../keys.ts';
 import { open as openOn } from '../settings.ts';
 import { follow } from './follow.ts';
@@ -23,7 +30,7 @@ import { switchesStore, takeAccounts } from './accounts.ts';
 import { choosable, chooseAccount } from './Notes.tsx';
 import { OpenOnChoice, OpenOnRow, useOpenOnLine } from './OpenOn.tsx';
 import { blocked } from './banners.ts';
-import { closeTab } from './closing.ts';
+import { closeMerged, closeOthers, closeTab, mergedTabs, tabsBeside } from './closing.ts';
 import {
   besideDescription,
   besideDrawable,
@@ -195,36 +202,75 @@ function catchUp(): void {
   }
 }
 
-/** The link to the pull request on screen, in a stack's tab the layer it shows, or `''` with none. */
-function linkOnScreen(): string {
-  const tab = pullOnScreen();
+/** The tab a command acts on: `target`'s, by its id, or the one on screen where it names none. */
+function idOf(target: TabTarget | NoTarget): string | undefined {
+  return target.kind === 'tab' ? target.tab : undefined;
+}
+
+/**
+ * The pull request's tab `target` names, or the one on screen, as its view there, or why there's
+ * none.
+ */
+function pullOf(target: TabTarget | NoTarget): Extract<Tab, { kind: 'pull' }> | string {
+  const id = idOf(target);
+  if (id === undefined) return pullOnScreen();
+  const found = tabsStore.getState().tabs.find((tab) => tab.id === id);
+  const tab = found && onScreen(found);
+  return tab?.kind === 'pull' ? tab : 'Tab isn’t a pull request';
+}
+
+/** The link to `target`'s pull request, in a stack's tab the layer it shows, or `''` with none. */
+function linkOf(target: TabTarget | NoTarget): string {
+  const tab = pullOf(target);
   if (typeof tab === 'string') return '';
   return `https://github.com/${tab.owner}/${tab.repo}/pull/${layerOf(tab)}`;
 }
 
-/** Why there's no pull request on screen to link to, or `true` when there is. */
-function linkable(): true | string {
-  const tab = pullOnScreen();
+/** Why `target` has no pull request to link to, or `true` when it has. */
+function linkable(target: TabTarget | NoTarget): true | string {
+  const tab = pullOf(target);
   return typeof tab === 'string' ? tab : true;
 }
 
-/** Copies the link to the pull request on screen, and says so, or what failed. */
-async function copyLink(): Promise<void> {
-  const text = linkOnScreen();
-  if (text === '') return;
+/** Whether a right-click menu on `target` lists what's done with a pull request: on one's tab. */
+function onPull(target: TabTarget | NoTarget): boolean {
+  return linkable(target) === true;
+}
+
+/** The branch `target`'s pull request merges from, once Lo has read it. */
+function branchOf(target: TabTarget | NoTarget): string | undefined {
+  const tab = pullOf(target);
+  if (typeof tab === 'string') return undefined;
+  return pullsStore.getState().views.get(tab.id)?.header?.head.branch;
+}
+
+/** Copies `text`, `what` of a pull request, and says so, or what failed. */
+async function copy(text: string, what: 'link' | 'branch name'): Promise<void> {
   try {
     await main().copy({ text });
   } catch (error) {
-    console.error("Lo couldn't copy the link:", error);
-    fail('Couldn’t copy the link', saidBy(error));
+    console.error(`Lo couldn't copy the ${what}:`, error);
+    fail(`Couldn’t copy the ${what}`, saidBy(error));
     return;
   }
-  announce('Copied link');
+  announce(`Copied ${what}`);
 }
 
-/** Opens the pull request on screen on GitHub, and says so if that failed. */
-async function openOnGithub(): Promise<void> {
-  const url = linkOnScreen();
+/** Copies the link to `target`'s pull request. */
+async function copyLink(target: TabTarget | NoTarget): Promise<void> {
+  const link = linkOf(target);
+  if (link !== '') await copy(link, 'link');
+}
+
+/** Copies the name of the branch `target`'s pull request merges from. */
+async function copyBranch(target: TabTarget | NoTarget): Promise<void> {
+  const branch = branchOf(target);
+  if (branch !== undefined) await copy(branch, 'branch name');
+}
+
+/** Opens `target`'s pull request on GitHub, and says so if that failed. */
+async function openOnGithub(target: TabTarget | NoTarget): Promise<void> {
+  const url = linkOf(target);
   if (url === '') return;
   try {
     await main().openExternal({ url });
@@ -280,15 +326,16 @@ function rowShown(): string {
 /** Why `target`, a tab or the one on screen, can't be closed, or `true` when it can. */
 function closable(target: TabTarget | NoTarget): true | string {
   const { tabs, active } = tabsStore.getState();
-  const id = target.kind === 'tab' ? target.tab : active;
+  const id = idOf(target) ?? active;
   return tabs.find((tab) => tab.id === id)?.kind === 'recent'
     ? 'Recent pull requests can’t be closed'
     : true;
 }
 
 /**
- * Whether a tab's right-click menu lists moving and closing it: not on Recent pull requests, which
- * never moves or closes, so its tab opens no menu with nothing to run.
+ * Whether a tab's right-click menu lists moving it, and closing it or others: not on Recent pull
+ * requests, which never moves or closes and is there alone, so its tab opens no menu with nothing
+ * to run.
  */
 function notRecent(target: TabTarget | NoTarget): boolean {
   if (target.kind !== 'tab') return true;
@@ -306,8 +353,8 @@ export default {
     show7: showing(() => ({ position: 7 })),
     show8: showing(() => ({ position: 8 })),
     showLast: showing(() => ({ last: true })),
-    next: showing(() => ({ step: 1, within: inStrip() })),
-    previous: showing(() => ({ step: -1, within: inStrip() })),
+    next: showing(() => ({ step: 1, strip: inStrip() })),
+    previous: showing(() => ({ step: -1, strip: inStrip() })),
     moveLeft: {
       run: (target) => stepTab(target, -1),
       enabled: (target) => movable(tabsStore.getState(), target, -1, inStrip()),
@@ -352,8 +399,17 @@ export default {
     },
     nextView: { run: () => stepMiddle(1), enabled: middleSteps },
     previousView: { run: () => stepMiddle(-1), enabled: middleSteps },
-    openOnGithub: { run: openOnGithub, enabled: linkable },
-    copyLink: { run: copyLink, enabled: linkable },
+    openOnGithub: { run: openOnGithub, enabled: linkable, listed: onPull },
+    copyLink: { run: copyLink, enabled: linkable, listed: onPull },
+    copyBranch: {
+      run: copyBranch,
+      enabled: (target) => {
+        const on = linkable(target);
+        if (on !== true) return on;
+        return branchOf(target) !== undefined || 'Branch isn’t known yet';
+      },
+      listed: onPull,
+    },
     refresh: { run: refresh, enabled: refreshable },
     showLocalCopy: { run: showLocalCopy, enabled: localShowable },
     copyLocalPath: { run: copyLocalPath, enabled: localShowable },
@@ -377,13 +433,25 @@ export default {
     },
     // Main closes the tab on screen as it has it, so two quick presses close two tabs.
     close: {
-      run: (target) => closeTab(target.kind === 'tab' ? target.tab : undefined),
+      run: (target) => closeTab(idOf(target)),
       enabled: closable,
+      listed: notRecent,
+    },
+    closeOthers: {
+      run: (target) => closeOthers(idOf(target)),
+      enabled: (target) => tabsBeside(idOf(target)).length > 0 || 'No other tabs',
+      listed: notRecent,
+    },
+    closeMerged: {
+      run: closeMerged,
+      enabled: () => mergedTabs().length > 0 || 'No merged tabs',
       listed: notRecent,
     },
     reopen: {
       run: () => main().reopen(),
       enabled: () => tabsStore.getState().closed ?? 'No closed tabs',
+      // On Recent pull requests, its only row, while there's one to open.
+      listed: (target) => notRecent(target) || tabsStore.getState().closed === true,
     },
   }),
   views: [

@@ -58,6 +58,23 @@ test('a row that gave something up has it back as the room beside it grows, thou
   expect(await at(page, 1440)).toEqual(['', '']);
 });
 
+test('the header’s second row cuts its author’s name once its branches have gone and it still doesn’t fit, so nothing after is drawn over it', async () => {
+  const page = await open();
+  expect((await at(page, 160))[0]).toBe('branches');
+  // What the spacer beside it has to spare, past its least.
+  const spare = await page.evaluate(() => {
+    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
+    return row.nextElementSibling!.getBoundingClientRect().width - 8;
+  });
+  expect((await at(page, 160 - Math.floor(spare) - 4))[0]).toBe('branches cut');
+  const [author, after] = await page.evaluate(() => {
+    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
+    const name = row.querySelector('strong')!.getBoundingClientRect();
+    return [name.right, row.nextElementSibling!.getBoundingClientRect().left];
+  });
+  expect(author).toBeLessThanOrEqual(after!);
+});
+
 /** The first row of the header in its own frame, which holds the merge status. */
 const TOP = '#header .give-up:has(h1)';
 
