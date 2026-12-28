@@ -20,6 +20,7 @@ import {
   announce,
   notify,
   refuse,
+  roomForNote,
   saidBy,
   withdraw,
   type NoteMore,
@@ -570,8 +571,7 @@ interface Sends {
   readonly as: string;
   readonly on: string;
   readonly event: ReviewEventRow;
-  /** Your pending review, by its ID, and its comments, as the dialog counts and lists them. */
-  readonly pending: string | undefined;
+  /** Your pending comments, as the dialog counts and lists them. */
   readonly shown: ShownComments;
   /** Whether the summary main keeps is in it. */
   readonly known: boolean;
@@ -603,9 +603,8 @@ export function stepNow(now = Date.now()): Primary | undefined {
     now,
   );
   if (as === undefined || !subject) return { ...step, sends: undefined };
-  const { on, pending: review } = subject;
-  const pending = review.kind === 'pending' ? review.id : undefined;
-  return { ...step, sends: { view, as, on, event, pending, shown: shownIn(view, as), known } };
+  const sends = { view, as, on: subject.on, event, shown: shownIn(view, as), known };
+  return { ...step, sends };
 }
 
 /** How the revisions of view `view`'s pull request are named, by their heads. */
@@ -689,7 +688,7 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
   const sends = drawn?.sends;
   const tab = tabHolding(view);
   if (sends?.view !== view || tab?.kind !== 'pull') return;
-  const { as, on, event, pending, shown, known } = sends;
+  const { as, on, event, shown, known } = sends;
   const box = summaryBox(view);
   // All that was typed was typed before the press, drawn by then or not. The summary main keeps, in
   // it since, wasn't on screen.
@@ -699,6 +698,9 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
     clearTimeout(saving.timer);
     saving = undefined;
   }
+  // Your pending review by the ID it has now, which GitHub may have given it since it was drawn.
+  const now = pendings.get(view);
+  const pending = now?.kind === 'pending' ? now.id : undefined;
   const wrote = wroteOf(view, as, event, text, shown.count);
   const had = yourVerdict(view)?.yours;
   const sent: Sent = { event, on, pending, stage: 'going', had, wrote };
@@ -832,28 +834,37 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
     if (unread(refusal) && here) openDialog(tab, sent.event, sent.on);
     return;
   }
-  tellRefused(leftIn(pressed), sent.event, pull, refusal, label);
+  const { why, more } = toastOn(refusal, label, pull);
+  tell(leftIn(pressed), sent.event, couldntSubmit(sent.event, `#${pull.number}`), why, more);
 }
+
+/** Settles once every review that didn't go, as last asked, is said. */
+let saying = Promise.resolve();
 
 /**
  * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
  * main says one didn't once the window that pressed it had closed.
  */
 export function sayUnsaid(): void {
-  main()
-    .unsaid()
-    .then((reviews) => {
-      for (const { pull, as, review, refusal } of reviews) {
-        const open = () => main().openAgain({ pull, as });
-        const at = { repo: `${pull.owner}/${pull.repo}`, number: pull.number };
-        tellRefused({ as, open }, review.event, at, refusal, (head) =>
-          revisionLabel(undefined, head),
-        );
-      }
-    })
-    .catch((error: unknown) => {
-      console.error("Lo couldn't ask which reviews didn't go:", error);
-    });
+  saying = saying.then(sayNext).catch((error: unknown) => {
+    console.error("Lo couldn't ask which reviews didn't go:", error);
+  });
+}
+
+/** Says the next of them once its toast sends no other away, then those after it. */
+async function sayNext(): Promise<void> {
+  await roomForNote();
+  const next = await main().unsaid();
+  if (next === null) return;
+  const { pull, as, review, refusal } = next;
+  const { number } = pull;
+  const repo = `${pull.owner}/${pull.repo}`;
+  const at = { repo, number };
+  const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
+  const open = () => main().openAgain({ pull, as });
+  // Its tab may never have been open here, so its repo is said too.
+  tell({ as, open }, review.event, couldntSubmit(review.event, `${repo}#${number}`), why, more);
+  await sayNext();
 }
 
 /**
@@ -880,7 +891,7 @@ function toldAway(
   if (state === 'unknown') {
     tell(away, event, notConfirmedOn(event, number), NO_ANSWER, { tone: 'warning' });
   } else {
-    tell(away, event, couldntSubmit(event, number), NO_ANSWER);
+    tell(away, event, couldntSubmit(event, `#${number}`), NO_ANSWER);
   }
 }
 
@@ -898,24 +909,18 @@ function leftIn({ view, as }: Pick<Pressed, 'view' | 'as'>): Away {
 }
 
 /**
- * Says in a toast that a review of pull request `pull` didn't go, for `refusal`, its revisions as
- * `label` says them: where only github.com can submit it, the button opens it there.
+ * Why a review of `pull` didn't go, for `refusal`, as a toast says it, its revisions as `label` says
+ * them, and what else is on the toast: where only github.com can submit it, a button opens it there.
  */
-function tellRefused(
-  away: Away,
-  event: ReviewEventRow,
-  pull: Pressed['pull'],
+function toastOn(
   refusal: SubmitRefusal,
   label: (head: string) => string,
-): void {
+  { repo, number }: Pressed['pull'],
+): { readonly why: string; readonly more: NoteMore } {
   const { reason, details, onGithub } = whyOf(refusal, label);
-  tell(away, event, couldntSubmit(event, pull.number), reason ?? '', {
-    details,
-    action: onGithub && {
-      label: SUBMIT_THERE,
-      onClick: () => openPullOnGithub(pull.repo, pull.number),
-    },
-  });
+  const onClick = () => openPullOnGithub(repo, number);
+  const action = onGithub && { label: SUBMIT_THERE, onClick };
+  return { why: reason ?? '', more: { details, action } };
 }
 
 /**

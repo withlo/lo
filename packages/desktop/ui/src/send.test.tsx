@@ -30,9 +30,10 @@ const merge = (
   action: Partial<DialogAction> = {},
   state: DialogState = 'ask',
   children?: ReactNode,
+  open = true,
 ) => (
   <Dialog
-    open
+    open={open}
     onOpenChange={leave}
     title="Merge #264?"
     state={state}
@@ -253,6 +254,25 @@ it('hears a press as what was on screen as it was made, however often that has c
   });
   send();
   expect(ran.mock.calls).toEqual([['none'], ['2 comments']]);
+});
+
+it('takes a press made while the dialog was closed for nothing it showed before', async () => {
+  const host = render(merge({ keeps: true }));
+  await settle();
+  rerender(host, merge({ keeps: true }, 'ask', undefined, false));
+  await settle();
+  await later();
+  const event = sending();
+  await later();
+  rerender(host, merge({ keeps: true }));
+  await settle();
+  pressedElsewhere();
+  act(() => {
+    popup().dispatchEvent(event);
+  });
+  expect(run).not.toHaveBeenCalled();
+  send();
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it('says `Close` beside an action that only looks, and which way it was left', async () => {

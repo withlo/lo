@@ -193,7 +193,8 @@ export function takeStanding(
   const sent = sents.get(view);
   if (sent && sent.followed !== true) return;
   if (state === null) {
-    if (sent && sent.stage !== 'done') setSent(view, undefined);
+    // One that didn't go is said until something else is, as one pressed here.
+    if (sent?.stage === 'going' || sent?.stage === 'lost') setSent(view, undefined);
     return;
   }
   if (!review) return;
