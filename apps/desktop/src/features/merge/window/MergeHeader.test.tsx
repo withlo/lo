@@ -39,6 +39,8 @@ const on = vi.hoisted(() => {
   const tabs = {
     tab: undefined as unknown,
     reading: undefined as true | undefined,
+    /** What the header says its state is, before a test says. */
+    state: undefined as string | undefined,
     /** Hears each view whose repo is switched to another account. */
     left: undefined as ((view: string) => void) | undefined,
   };
@@ -46,6 +48,7 @@ const on = vi.hoisted(() => {
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
     reading: tabs.reading,
+    header: tabs.state === undefined ? null : { state: tabs.state },
     shown: 'a'.repeat(40),
     newer: null,
   });
@@ -465,6 +468,29 @@ it('says it merged as soon as the merge Lo sent merged, before its status is rea
   expect(page.querySelector('button')).toBeNull();
   expect(page.textContent).toContain('Merged');
   await until(() => panel() === null);
+});
+
+/** Main says tab `id`'s pull request is in merge state `state`. */
+const say = (id: string, state: MergeState) =>
+  act(() => bridge.push('merge.status', { id, view: { kind: 'known', state } }));
+
+it('has no status for a pull request already merged or closed, and keeps one that merges here', () => {
+  onTestFinished(() => {
+    on.state = undefined;
+  });
+  for (const [index, verdict] of (['merged', 'closed'] as const).entries()) {
+    on.state = verdict;
+    const page = draw(<MergeHeader tab={tabOf(`t20${index}`, 152 + index)} />);
+    say(`t20${index}`, stateOf({ verdict }));
+    expect(page.textContent).toBe('');
+  }
+  on.state = 'open';
+  const page = draw(<MergeHeader tab={tabOf('t203', 155)} />);
+  say('t203', stateOf());
+  expect(page.textContent).toContain('Ready to merge');
+  on.state = 'merged';
+  say('t203', stateOf({ verdict: 'merged' }));
+  expect(page.textContent).toContain('Merged');
 });
 
 it('reads GitHub’s squash text as the panel opens, without what turns text around, and keeps what the reader typed', async () => {

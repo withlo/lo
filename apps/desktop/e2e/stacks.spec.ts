@@ -483,11 +483,9 @@ test.describe('a run of layers', () => {
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(
         "Stack C: count a query's nodes",
       );
-      // The diff's note names the run's ends, and the tab's name agrees with the heading on its top
-      // layer, #C.
-      await expect(page.getByRole('note', { name: 'Comparison' })).toHaveText(
-        new RegExp(`^#${STACK.b} → #${STACK.c}\\b.*\\bevery change\\b`),
-      );
+      // The tab's name agrees with the heading on its top layer, #C, and no note says what the bar
+      // over the run does.
+      await expect(page.getByRole('note', { name: 'Comparison' })).toHaveCount(0);
       await expect(page.locator('[data-tab]').first()).toContainText(`#${STACK.c}`);
       await expect(page.locator('[data-tab]').first()).not.toContainText(`#${STACK.b}`);
       // It opens on its diff, which marks no file viewed, and `e` says why; it compares no

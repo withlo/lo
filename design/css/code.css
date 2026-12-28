@@ -419,10 +419,14 @@
 .lo-diffhead__letter[data-change="typeChanged"] { color: var(--lo-change-modified); }
 .lo-diffhead__letter[data-change="renamed"] { color: var(--lo-change-renamed); }
 /*
- * The ⋯ last: the header's menu, under it. Every file has one, so it's shy, as a repeated row's is:
- * it keeps its room, and shows on the header under the pointer, either half of it (`is-hover`), the
- * one the keyboard is on, and while its menu is open, coming and going in a Tint.
+ * The arrows to the previous change and the next, then the ⋯ last: the header's menu, under it. Every
+ * file has them, so they're shy, as a repeated row's are: they keep their room, and show on the header
+ * under the pointer, either half of it (`is-hover`), and the one the keyboard is on, coming and going
+ * in a Tint; the ⋯ while its menu is open too. The arrows of the file being read, in the header pinned
+ * over it, always show.
  */
+.lo-diffhead__jumps { display: flex; gap: 2px; }
+.lo-diffhead__jump,
 .lo-diffhead__more {
   display: grid; place-items: center;
   width: 20px; height: 20px; padding: 0; border: 0;
@@ -432,9 +436,10 @@
   opacity: 0;
   transition: opacity var(--lo-dur-fast) var(--lo-ease-out);
 }
-.lo-diffhead:is(:hover, .is-hover, .is-keyed) .lo-diffhead__more,
+.lo-diffhead:is(:hover, .is-hover, .is-keyed) :is(.lo-diffhead__jump, .lo-diffhead__more),
+.lo-diffpin .lo-diffhead__jump,
 .lo-diffhead__more[aria-expanded="true"] { opacity: 1; }
-.lo-diffhead__more:hover { background: var(--lo-hover); color: var(--lo-fg); }
+:is(.lo-diffhead__jump, .lo-diffhead__more):hover { background: var(--lo-hover); color: var(--lo-fg); }
 /*
  * The cursor on a header: a Powder ball at the band's left end, over the gutter, as the tree marks
  * the file on screen.
@@ -497,7 +502,7 @@
 .lo-fileproblem > * { flex: 1; min-width: 0; max-width: 760px; }
 
 /*
- * The header of the file at the top of a diff's scroll, pinned under the diff bar while that
+ * The header of the file at the top of a diff's scroll, pinned at the top of its box while that
  * file's own header is above the top edge. Where it sits, taking no room, is the view's
  * (`code/view.css`). Its band is its own, so it stays opaque while its content swaps.
  */

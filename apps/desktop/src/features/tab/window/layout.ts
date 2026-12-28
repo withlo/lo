@@ -8,8 +8,9 @@
 // the row has no room for at its minimum is put away, the threads panel first, then the left panel,
 // then the view without focus, but never what was asked for last before the others, and comes back
 // as soon as there's room. The layout keeps the old side's share of a side-by-side diff's width too,
-// for every one: the diff draws its own sides, and a view with an edge inside it, as that diff has
-// between its sides, has the keys that size what has focus move it (`sizeInView`).
+// for every one, and whether a diff is side by side where two sides are tight: the diff draws its own
+// sides, and a view with an edge inside it, as that diff has between its sides, has the keys that
+// size what has focus move it (`sizeInView`).
 
 import {
   fit,
@@ -312,6 +313,14 @@ export function setSides(share: number | undefined): void {
   setShare('sides', share);
 }
 
+/** Has every diff be side by side where two sides are tight too, or inline there, as at first. */
+export function setTight(sides: boolean): void {
+  const next: WindowLayout = { ...layout.getState() };
+  if (sides) next.tight = true;
+  else delete next.tight;
+  layout.setState(next, true);
+}
+
 /**
  * An edge inside a middle view, as the one a side-by-side diff has between its sides: where focus
  * is in that view, and nothing round the view has an edge to move, the keys that size what has
@@ -487,7 +496,8 @@ export function firstLayout(): boolean {
     now.threads.width === undefined &&
     now.beside === FIRST_LAYOUT.beside &&
     now.reading === undefined &&
-    now.sides === undefined
+    now.sides === undefined &&
+    now.tight === undefined
   );
 }
 
