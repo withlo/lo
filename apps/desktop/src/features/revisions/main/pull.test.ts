@@ -275,6 +275,25 @@ function revisionsTab(options: {
   };
 }
 
+/**
+ * Starts Lo on a pull request seen to its head, with `kept` kept of what its tab compared, Git
+ * failing to compare it or not, and with a local copy or not.
+ */
+async function startOn(kept: unknown, { info = e2eInfo(), fails = true, local = true } = {}) {
+  const repo = await e2eClone();
+  if (fails) vi.spyOn(repo, 'compareRevisions').mockRejectedValue(new Error('git stopped'));
+  const made = revisionsTab({
+    repo: local ? repo : undefined,
+    history: await e2eHistory(),
+    kept: JSON.stringify(kept),
+    holdLimit: 30_000,
+  });
+  made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+  made.tab.update(info);
+  const view = await made.settled((sent) => (fails ? sent.problem !== null : sent.replay !== null));
+  return { tab: made.tab, view, kept: () => made.kept };
+}
+
 /** The files shown from where they left off in `screen`, by group, with their paths. */
 function sinceOf(screen: OnScreen) {
   if (screen.kind === 'waiting') return undefined;
@@ -444,21 +463,42 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(made.kept).toBeUndefined();
   });
 
-  it('keeps a comparison Git fails to make this once', async () => {
+  describe('with a comparison Git fails to make', () => {
     const compared = { from: APP_PULL.firstHead, to: APP_PULL.head };
-    const repo = await e2eClone();
-    vi.spyOn(repo, 'compareRevisions').mockRejectedValueOnce(new Error('git stopped'));
-    const made = revisionsTab({
-      repo,
-      history: await e2eHistory(),
-      kept: JSON.stringify(compared),
-      holdLimit: 30_000,
+    const failed = { ...compared, failed: true };
+
+    it('keeps it once, and forgets it when it fails at the next start too', async () => {
+      const first = await startOn(compared);
+      expect(first.view.problem).toMatchObject({
+        kind: 'compare',
+        ...compared,
+        why: { kind: 'unknown' },
+      });
+      expect(first.kept()).toEqual(failed);
+      expect((await startOn(failed)).kept()).toBeUndefined();
     });
-    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
-    made.tab.update(e2eInfo());
-    const view = await made.settled((sent) => sent.problem !== null);
-    expect(view.problem).toMatchObject({ kind: 'compare', ...compared, why: { kind: 'unknown' } });
-    expect(made.kept).toEqual(compared);
+
+    it('counts no start without a local copy, or before GitHub answers', async () => {
+      expect((await startOn(compared, { local: false })).kept()).toEqual(compared);
+      expect((await startOn(failed, { local: false })).kept()).toEqual(failed);
+      const saved = { ...e2eInfo(), provisional: true, saved: true };
+      expect((await startOn(compared, { info: saved })).kept()).toEqual(compared);
+      const made = await startOn(failed, { info: saved });
+      expect(made.kept()).toEqual(failed);
+      made.tab.update(e2eInfo());
+      expect(made.kept()).toBeUndefined();
+    });
+
+    it('starts the count again once it’s made', async () => {
+      expect((await startOn(failed, { fails: false })).kept()).toEqual(compared);
+    });
+
+    it('forgets it as a newer push is loaded', async () => {
+      const made = await startOn(compared);
+      const newer = 'c'.repeat(40);
+      made.tab.update({ ...e2eInfo(), shown: newer, latest: newer });
+      expect(made.kept()).toBeUndefined();
+    });
   });
 
   it('opens on a push the reader hasn’t seen, from what they saw last, whatever it compared as Lo quit', async () => {

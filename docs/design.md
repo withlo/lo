@@ -645,9 +645,9 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
   (the commit your latest review was made on) and "last seen here" (the newest revision on screen
   when you last left the PR, saved on this computer only).
 - **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
-  haven't seen. Otherwise Lo compares the more recent of those two markers with the latest revision.
-  With neither marker, it shows the full diff. If nothing changed since the marker, it shows the
-  full diff with a note: "Nothing new since r4."
+  haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
+  recent of those two markers with the latest revision. With neither marker, it shows the full diff.
+  If nothing changed since the marker, it shows the full diff with a note: "Nothing new since r4."
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.

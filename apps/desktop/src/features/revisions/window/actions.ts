@@ -94,7 +94,10 @@ async function compare(id: string, compared: Compared): Promise<void> {
   pickers.set(id, { open: false });
   const view = views.get(id);
   const now = view?.pending ?? view?.comparison;
-  if (now && now.from === compared.from && now.to === compared.to) return;
+  // What's on screen may be there in place of another, one offered or one that failed, which main
+  // keeps for the next start until it hears the reader picked this one.
+  const inPlace = view?.offered != null || view?.problem?.kind === 'compare';
+  if (!inPlace && now && now.from === compared.from && now.to === compared.to) return;
   try {
     await main().compare({ id, ...compared });
   } catch (error) {
