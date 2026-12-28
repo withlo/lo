@@ -197,9 +197,9 @@ export interface Turn extends Target {
 }
 
 /** Where a draft on its way is sent from, which its line may leave meanwhile, and its sending's key. */
-interface Going {
+interface Going<P extends DraftPlaceRow = DraftPlaceRow> {
   key: string;
-  place: DraftPlaceRow;
+  place: P;
 }
 
 /** What an account's writes to a pull request are known by. */
@@ -687,23 +687,28 @@ export class Writer {
 
   /**
    * The draft `going` from view `id` goes to its line as the view numbers it now, where that's
-   * otherwise than as it was written, as {@link Writer.headShown} has the others do. Says whether it
-   * did.
+   * otherwise than as it was written, as {@link Writer.headShown} has the others do: where it goes
+   * from then on, if it did.
    */
-  async #toItsLine(id: string, target: Target, going: Going): Promise<boolean> {
+  async #toItsLine(
+    id: string,
+    target: Target,
+    going: Going,
+  ): Promise<Going<ThreadPlaceRow> | undefined> {
     const { login, pull } = target;
     const { place } = going;
     const now = this.#oldSide(id, place);
     const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
-    if (place.kind !== 'thread' || !now || now.unsure || sameOldSide(old, now)) return false;
+    if (place.kind !== 'thread' || !now || now.unsure || sameOldSide(old, now)) return undefined;
     const to = await this.#numbered(id, place, old, now);
-    if (typeof to !== 'object') return false;
+    if (typeof to !== 'object') return undefined;
     const [moved] = this.#options.drafts.renumber(login, pull, [{ from: place, to }], now, id);
-    if (!moved) return false;
+    if (!moved) return undefined;
     this.#goWith(target, [moved]);
-    Object.assign(going, { key: this.#key(target, moved.to), place: moved.to });
+    const there = { key: this.#key(target, moved.to), place: moved.to };
+    Object.assign(going, there);
     this.#changed(target, [moved]);
-    return true;
+    return there;
   }
 
   /** What `target`'s account last read of its pull request, while a tab shows it. */
@@ -1158,8 +1163,9 @@ export class Writer {
       return { on: await this.#goesOn(id, place, old, { head, base }), old };
     };
     let { on, old } = await goes();
-    if (on === undefined && (await this.#toItsLine(id, target, going))) {
-      ({ key, place } = going);
+    const there = on === undefined ? await this.#toItsLine(id, target, going) : undefined;
+    if (there) {
+      ({ key, place } = there);
       ({ on, old } = await goes());
     }
     if (on === undefined) {
