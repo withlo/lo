@@ -3456,8 +3456,9 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
         closeOnceLanded(box);
         if (place.kind === 'conversation') wrotePull(view, { kind: 'posted', text });
         if (outcome.landedOn && outcome.thread !== null) {
-          const thread = outcome.thread;
-          landed.update(view, (was) => new Set([...was, thread]));
+          const { thread, landedOn } = outcome;
+          const what = 'base' in landedOn ? 'base' : 'head';
+          landed.update(view, (was) => new Map(was).set(thread, what));
         }
         // "Send now" that went into the pending review says so, to a screen reader too: its card's
         // "Pending" tag shows the rest.

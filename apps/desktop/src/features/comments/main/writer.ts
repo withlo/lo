@@ -109,6 +109,7 @@ import { threadRows } from './threads.ts';
 export type WriterPoller = Pick<
   Poller,
   | 'sendReview'
+  | 'takeBack'
   | 'addConversationComment'
   | 'timeline'
   | 'resolveThread'
@@ -419,6 +420,18 @@ function sentOnPull(kept: Kept): boolean {
 /** Whether a write starts or adds to your pending review, rather than posting at once. */
 function intoReview(write: ReviewWrite): boolean {
   return write.kind === 'startReview' || write.kind === 'addThread' || write.kind === 'addReply';
+}
+
+/**
+ * Where a new comment's lines are as GitHub numbered them on taking it: on what it was written on
+ * (`there`), on something else (`moved`), nowhere any more (`gone`), or nobody can tell (`unknown`).
+ */
+type Landed = 'there' | 'moved' | 'gone' | 'unknown';
+
+/** What `sent`, taken by GitHub and left there, may be on that it wasn't written on, if anything. */
+function landedOn(sent: Sent, landed: Landed): Extract<SendOutcome, { kind: 'sent' }>['landedOn'] {
+  if (sent.landedOn) return { head: sent.landedOn.head ?? null };
+  return landed === 'there' || sent.base === undefined ? null : { base: sent.base };
 }
 
 export class Writer {
@@ -1306,6 +1319,15 @@ export class Writer {
         continue;
       }
       this.#knowMade(key, sent.comment);
+      const landed = await this.#landed(id, place, on, base, sent);
+      if (landed === 'moved' || landed === 'gone') {
+        // Without it, your pending review may be gone too.
+        this.#unsure.add(keyOf(target));
+        if (await poller.takeBack(pull, sent)) {
+          this.#unsent(target, key, place);
+          return { kind: 'refused', refusal: { kind: 'baseChanged', gone: landed === 'gone' } };
+        }
+      }
       this.#posted(target, key, place, text);
       // A reply sent to be posted at once joins a pending review Lo hadn't read, quietly: GitHub's
       // answer says so, and the box does too.
@@ -1314,12 +1336,34 @@ export class Writer {
         kind: 'sent',
         pending: intoReview(write) || quietly,
         joined: joined || quietly,
-        thread: sent.thread ?? null,
-        landedOn: sent.landedOn ? { head: sent.landedOn.head ?? null } : null,
+        // The answer to a review started with it names its thread only with what it holds.
+        thread: sent.thread ?? sent.now?.thread?.id ?? null,
+        landedOn: landedOn(sent, landed),
       };
     }
     this.#unsent(target, key, place);
     return { kind: 'refused', refusal: planRefusal(write) };
+  }
+
+  /**
+   * Where the comment `sent` made is, sent from `place` onto revision `on`, whose old side's lines
+   * Lo took to be numbered from the base branch's commit `base`: GitHub numbers them from another
+   * where the base branch changed and Lo has yet to hear.
+   */
+  async #landed(
+    id: string,
+    place: DraftPlaceRow,
+    on: string,
+    base: string,
+    sent: Sent,
+  ): Promise<Landed> {
+    const now = sent.base;
+    if (sent.landedOn || now === undefined || now === base || !onOldSide(place)) return 'there';
+    const asked = { ...place, commit: on };
+    const to = await this.#numbered(id, asked, { at: null, base }, { at: null, base: now });
+    if (to === 'gone') return 'gone';
+    if (to === undefined) return 'unknown';
+    return placeJson(to) === placeJson(asked) ? 'there' : 'moved';
   }
 
   /**

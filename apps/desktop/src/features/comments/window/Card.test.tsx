@@ -148,7 +148,7 @@ test('a collapsed thread whose opening isn’t read yet shows its author alone',
   expect(line?.textContent).not.toContain('Fixture C');
 });
 
-test('a thread GitHub put on a later revision says which', () => {
+test('a thread GitHub put on a later revision than it was written on says which', () => {
   const element = document.createElement('div');
   document.body.append(element);
   const root = createRoot(element);
@@ -160,7 +160,7 @@ test('a thread GitHub put on a later revision says which', () => {
         onToggle={() => undefined}
         author="rozed-bot"
         body={(each) => <p>{each.body}</p>}
-        landed="r5"
+        landed="On r5"
         now={NOW}
       />,
     ),

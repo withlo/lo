@@ -160,6 +160,9 @@ function poller(
 ) {
   const listeners = new Set<(event: PollEvent) => void>();
   const sent: ReviewWrite[] = [];
+  /** The comments Lo took back, in order, and whether one goes that it does. */
+  const takenBack: (string | undefined)[] = [];
+  const goes = { back: true };
   /** What was posted on the pull request itself, in order. */
   const posted: string[] = [];
   /** What each read holds against the last mark, by its name. */
@@ -260,6 +263,10 @@ function poller(
       }
       return answer;
     },
+    takeBack(_pull: PullRef, made: Sent) {
+      takenBack.push(made.comment);
+      return Promise.resolve(goes.back);
+    },
     addConversationComment(_pull: PullRef, pullRequestId: string, body: string) {
       posted.push(`${pullRequestId}: ${body}`);
       const answer = answers.shift();
@@ -295,6 +302,8 @@ function poller(
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
     poller: fake as unknown as WriterPoller,
     sent,
+    takenBack,
+    goes,
     posted,
     afresh,
     threads,
@@ -431,8 +440,9 @@ function based(
     same: (_id, _place, old, to) => drawn.look(old?.at ? even || old.at === to.base : undefined),
     renumbered(_id, place, old, to) {
       const { lines } = place;
-      if (old.at === null) return Promise.resolve(undefined);
-      if (!lines || old.at === (to.at ?? to.base)) return Promise.resolve(place);
+      const from = old.at ?? old.base;
+      if (from === null) return Promise.resolve(undefined);
+      if (!lines || from === (to.at ?? to.base)) return Promise.resolve(place);
       if (drawn.down === undefined) return Promise.resolve('gone');
       const end = { ...lines.end, number: lines.end.number + drawn.down };
       return drawn.look({ ...place, lines: { ...lines, end } });
@@ -1357,6 +1367,76 @@ describe('sending', () => {
       review.resolve(undefined);
       expect(await sent).toEqual(refused);
       expect(fake.sent).toHaveLength(1);
+    });
+
+    describe('GitHub had it on another base branch’s commit, which Lo had yet to hear of', () => {
+      /** GitHub's answer to starting a review with it: numbered from {@link STARTS}' second. */
+      const elsewhere: Sent = {
+        review: 'PRR_1',
+        comment: 'C_1',
+        base: STARTS[1],
+        now: {
+          pending: { review: STARTED },
+          thread: { ...node('src/backoff.ts', 'Why?'), id: 'T_1' },
+        },
+      };
+      const sentThere = { kind: 'sent', thread: 'T_1', landedOn: { base: STARTS[1] } };
+
+      test('where its line is the same there, it stays', async () => {
+        const fake = poller([elsewhere]);
+        const { drawn, made, last } = based(fake);
+        drawn.down = 0;
+        const sent = await made.send('t1', removed, 'Why?', 'review');
+        expect(sent).toMatchObject({ kind: 'sent', landedOn: null });
+        expect(fake.takenBack).toEqual([]);
+        expect(last()).toEqual([]);
+      });
+
+      test.each([
+        ['another', 2, false],
+        ['gone', undefined, true],
+      ])(
+        'where its line is %s there, it’s taken back, and the draft is kept',
+        async (_, down, gone) => {
+          const fake = poller([elsewhere, { review: 'PRR_2', comment: 'C_2', base: STARTS[1] }]);
+          const { drawn, made, last } = based(fake);
+          drawn.down = down;
+          const refusal = { kind: 'baseChanged', gone };
+          expect(await made.send('t1', removed, 'Why?', 'review')).toEqual({
+            kind: 'refused',
+            refusal,
+          });
+          expect(fake.takenBack).toEqual(['C_1']);
+          expect(last()).toMatchObject([
+            { place: removed, text: 'Why?', sending: null, sent: null },
+          ]);
+          // Your pending review may have gone with it, so it's read before the next comment.
+          expect(await made.send('t1', onLine(), 'Next.', 'review')).toMatchObject({
+            kind: 'sent',
+            landedOn: null,
+          });
+          expect(fake.review.reads).toBe(1);
+          expect(fake.sent.map(({ kind }) => kind)).toEqual(['startReview', 'startReview']);
+        },
+      );
+
+      test('one Lo can’t tell of stays, and says so', async () => {
+        const fake = poller([elsewhere]);
+        const { drawn, made, last } = based(fake);
+        drawn.look = () => Promise.reject(new Error('no such commit'));
+        expect(await made.send('t1', removed, 'Why?', 'now')).toMatchObject(sentThere);
+        expect(fake.takenBack).toEqual([]);
+        expect(last()).toEqual([]);
+      });
+
+      test('nor is one said to be gone that Lo couldn’t take back', async () => {
+        const fake = poller([elsewhere]);
+        fake.goes.back = false;
+        const { made, last } = based(fake);
+        expect(await made.send('t1', removed, 'Why?', 'now')).toMatchObject(sentThere);
+        expect(fake.takenBack).toEqual(['C_1']);
+        expect(last()).toEqual([]);
+      });
     });
 
     test('moved to a newer push, it’s numbered as that shows it', async () => {

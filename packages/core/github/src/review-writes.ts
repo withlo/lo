@@ -341,6 +341,12 @@ export interface Sent {
    */
   commit?: string | undefined;
   /**
+   * For a thread it started, the commit GitHub had the pull request's base branch on, when its answer
+   * says: what it numbers the lines of the diff's old side from, which may be another than the one
+   * the thread was planned on.
+   */
+  base?: string | undefined;
+  /**
    * For a line thread GitHub put on another head than the one planned, or on one it didn't name,
    * that Lo couldn't take back out: `head` is the one it's on, when GitHub named it. It's in your
    * pending review there, where its lines may hold other code, so the UI flags it.
@@ -449,6 +455,7 @@ async function addReview(
   return {
     review: review.id,
     comment,
+    base: thread ? now?.pullRequest.baseRefOid : undefined,
     now: now
       ? {
           pending: pendingAfter(now),
@@ -489,8 +496,9 @@ async function addThread(
   let made: Now | undefined;
   if (now && first) {
     const { review: into, ...held } = first;
+    const { pullRequest: _, ...fields } = now;
     made = {
-      thread: { ...now, comments: { ...now.comments, nodes: [held] } },
+      thread: { ...fields, comments: { ...now.comments, nodes: [held] } },
       pending: into ? pendingAfter(into) : undefined,
     };
   }
@@ -499,6 +507,7 @@ async function addThread(
     thread: thread.id,
     comment: comment?.id,
     commit: comment?.commit?.oid,
+    base: now?.pullRequest.baseRefOid,
     now: made,
   };
 }

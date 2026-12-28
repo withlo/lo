@@ -87,6 +87,23 @@ function added(line: number | 'file', head: string | null, comments = true): Int
   });
 }
 
+/** {@link added} on the head it was written on, saying GitHub had the pull request on `base`. */
+function addedOn(line: number, base: string): Interaction {
+  const comment = {
+    id: `PRRC_${line}`,
+    commit: { oid: PLANNED },
+    pullRequestReview: { id: 'PRR_1' },
+  };
+  return graphql('AddPullRequestReviewThread', variables(line), {
+    data: {
+      addPullRequestReviewThread: {
+        thread: { id: `PRRT_${line}`, comments: { nodes: [comment] } },
+        now: { pullRequest: { baseRefOid: base }, comments: { nodes: [] } },
+      },
+    },
+  });
+}
+
 /** GitHub's answer to deleting the comment `PRRC_<line>`: deleted, a `null` payload, or an error. */
 function deleted(line: number, answered: 'deleted' | 'null' | 'lost' | 'limited'): Interaction {
   const asked = { id: `PRRC_${line}` };
@@ -309,4 +326,27 @@ test('a file thread goes on the latest head whatever it is', async () => {
     commit: PUSHED,
   });
   expect(t.requests().map(([, what]) => what)).toEqual(['AddPullRequestReviewThread']);
+});
+
+test('a thread says which base github numbered it from, and whether it went as its taken back', async () => {
+  const { t, send } = await sending('heads_base', [
+    addedOn(3, PUSHED),
+    deleted(3, 'deleted'),
+    addedOn(4, PUSHED),
+    deleted(4, 'lost'),
+    read(4, 'gone'),
+    addedOn(5, PUSHED),
+    deleted(5, 'null'),
+    read(5, 'there'),
+    addedOn(6, PUSHED),
+    deleted(6, 'limited'),
+  ]);
+  const gone: boolean[] = [];
+  for (const line of [3, 4, 5, 6]) {
+    const sent = await send(addThread(line));
+    expect(sent).toEqual({ ...made(line, PLANNED), base: PUSHED });
+    if ('refusal' in sent) continue;
+    gone.push(await t.finish(t.poller.takeBack(pr(1), sent)));
+  }
+  expect(gone).toEqual([true, true, false, false]);
 });

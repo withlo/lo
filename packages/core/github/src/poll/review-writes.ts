@@ -222,38 +222,57 @@ export async function sendReview(
  * Settles the taking back of the line thread `sent`, which GitHub put on another head than the one
  * planned, or on one it didn't name. `deleting` is the delete of its comment, which takes the
  * thread with it, sent the spacing after the add in the add's own turn, or nothing when it wasn't
- * sent: GitHub asked Lo to hold off by then, or there's no comment to delete. Once GitHub says the
- * comment is deleted, or gone, the write is refused as `headMoved`. When GitHub's answer doesn't
- * say so, or is lost, Lo reads whether the comment is still there. When it is, when that can't be
- * read, or when the delete wasn't sent or was refused, the thread comes back flagged with the head
- * it landed on.
+ * sent: GitHub asked Lo to hold off by then, or there's no comment to delete. Once it's gone
+ * ({@link wentWith}), the write is refused as `headMoved`; otherwise the thread comes back flagged
+ * with the head it landed on.
  */
 async function takeBack(
   writer: ReviewWriter,
   sent: Sent,
   deleting: Promise<Done> | undefined,
 ): Promise<Sent | ReviewWriteRefusal> {
-  const moved: ReviewWriteRefusal = { refusal: 'headMoved', head: sent.commit };
+  if (deleting && (await wentWith(writer, sent, deleting.then(settled)))) {
+    return { refusal: 'headMoved', head: sent.commit };
+  }
   // The reads don't hold what it left, as it was to be taken back: they're made again.
-  const flagged: Sent = { ...sent, landedOn: { head: sent.commit }, now: undefined };
-  const { comment, thread } = sent;
-  if (comment === undefined || deleting === undefined) return flagged;
-  let deleted: Result<undefined | ReviewWriteRefusal>;
+  return { ...sent, landedOn: { head: sent.commit }, now: undefined };
+}
+
+/**
+ * Takes back the comment `sent` started a thread with on `pull`, and the thread with it, and says
+ * whether it's gone ({@link wentWith}). Never sent again by itself.
+ */
+export async function takeBackOn(
+  writer: ReviewWriter,
+  pull: PullRef,
+  sent: Sent,
+): Promise<boolean> {
+  const { comment } = sent;
+  if (comment === undefined) return false;
+  return wentWith(writer, sent, deleteCommentOn(writer, pull, { kind: 'thread', id: comment }));
+}
+
+/**
+ * Whether the comment of `sent`'s thread is gone with `deleting`, its delete: GitHub says it deleted
+ * it, or that it's gone. When its answer doesn't say so, or is lost, Lo reads whether the comment is
+ * still there. It isn't gone when it is, when that can't be read, or when the delete wasn't sent or
+ * was refused.
+ */
+async function wentWith(
+  writer: ReviewWriter,
+  { comment, thread, now }: Sent,
+  deleting: Promise<undefined | ReviewWriteRefusal>,
+): Promise<boolean> {
   try {
-    deleted = { ok: true, value: settled(await deleting) };
-  } catch (error) {
-    deleted = { ok: false, error };
-  }
-  if (deleted.ok) {
-    // Deleted, by GitHub's answer, or gone already.
-    if (deleted.value === undefined || deleted.value.refusal === 'gone') return moved;
+    const refused = await deleting;
+    if (refused === undefined || refused.refusal === 'gone') return true;
     // Answered with nothing that says it was deleted: it may have been.
-    if (deleted.value.refusal !== 'unexplained') return flagged;
-  } else if (!(deleted.error instanceof GithubError) || !deleted.error.mayHavePosted()) {
+    if (refused.refusal !== 'unexplained') return false;
+  } catch (error) {
     // Not done: never sent, or refused, as for the rate limit.
-    return flagged;
+    if (!(error instanceof GithubError) || !error.mayHavePosted()) return false;
   }
-  return (await confirmedGone(writer, comment, thread)) ? moved : flagged;
+  return confirmedGone(writer, comment, thread ?? now?.thread?.id);
 }
 
 /**
@@ -262,10 +281,10 @@ async function takeBack(
  */
 async function confirmedGone(
   writer: ReviewWriter,
-  comment: string,
+  comment: string | undefined,
   thread: string | undefined,
 ): Promise<boolean> {
-  if (thread === undefined) return false;
+  if (comment === undefined || thread === undefined) return false;
   try {
     const read = await writer.readOnce((client) => reviewComment(client, comment, thread));
     if (!read.comment) return true;

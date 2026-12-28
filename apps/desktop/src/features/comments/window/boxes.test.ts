@@ -3793,7 +3793,7 @@ describe('sending', () => {
       landedOn: { head: null },
     });
     await done;
-    expect(landed.get(VIEW).has('T_1')).toBe(true);
+    expect(landed.get(VIEW).get('T_1')).toBe('head');
     // A screen reader hears it go, and that it went.
     expect(heard).toEqual(['Sending…', 'Added comment to review']);
     // Main's threads may come from before it went.
@@ -3802,6 +3802,36 @@ describe('sending', () => {
     threadsCome(other, madeOf(box, 'T_1'));
     expect(shownIds()).toEqual(['T_other', 'T_1']);
     expect([drawn.length, draftsIn(VIEW)]).toEqual([1, 0]);
+  });
+
+  test('one Lo takes back once GitHub’s own took its place is its box again, and no thread', async () => {
+    const { drawn, box } = await opened();
+    box.set({ focused: true });
+    const { answer, done } = await sendLater(box);
+    box.set({ focused: false });
+    threadsCome(madeOf(box, 'T_1'));
+    expect(shownIds()).toEqual(['T_1']);
+    threadsCome();
+    const refusal = { kind: 'baseChanged', gone: false } as const;
+    answer({ kind: 'refused', refusal });
+    await done;
+    expect(shownIds()).toEqual([]);
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false, focused: 1 });
+    expect(boxIn(drawn[1]!).state).toMatchObject({ text: 'Ship it?', refusal });
+  });
+
+  test('one GitHub numbered from another base says so on its card', async () => {
+    const { box } = await opened();
+    const { answer, done } = await sendLater(box);
+    answer({
+      kind: 'sent',
+      pending: true,
+      joined: false,
+      thread: 'T_1',
+      landedOn: { base: 'b'.repeat(40) },
+    });
+    await done;
+    expect(landed.get(VIEW).get('T_1')).toBe('base');
   });
 
   test('a reply is its thread’s last comment from the press, until the thread has GitHub’s', async () => {

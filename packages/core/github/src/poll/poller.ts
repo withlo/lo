@@ -118,6 +118,7 @@ import {
   editCommentOn,
   resolveThreadOn,
   sendReview,
+  takeBackOn,
 } from './review-writes.ts';
 import {
   MERGE_FACTS,
@@ -2340,6 +2341,11 @@ export class Poller {
     made?: (sent: Sent) => void,
   ): Promise<Sent | ReviewWriteRefusal> {
     return sendReview(this, pull, write, made);
+  }
+
+  /** Takes back the comment `sent` started a thread with on `pull`: whether it's gone ({@link takeBackOn}). */
+  takeBack(pull: PullRef, sent: Sent): Promise<boolean> {
+    return takeBackOn(this, pull, sent);
   }
 
   /** Resolves or unresolves a review thread on `pull` ({@link resolveThreadOn}). */

@@ -44,6 +44,9 @@ import { held } from './threads.ts';
 /** The tag on a thread holding a draft in a box that's closed, in a popover's head. */
 const DRAFT = 'Draft';
 
+/** What a tag says of one on a removed line that the base branch, changed as it was sent, may move. */
+const BASE_CHANGED = 'Base branch changed';
+
 /** Whether two logins name one account: GitHub's ignore case. */
 function same(a: string | null | undefined, b: string | null | undefined): boolean {
   return a !== null && a !== undefined && a.toLowerCase() === b?.toLowerCase();
@@ -96,7 +99,7 @@ export function Card({
   const shown = usePull(view);
   const author = shown?.header?.author;
   const login = shown?.acting?.kind === 'account' ? shown.acting.login : undefined;
-  const newer = useTabState(landed, view, (ids) => ids.has(id));
+  const moved = useTabState(landed, view, (all) => all.get(id));
   const revisions = useRevisions(view);
   const replied = useTabState(replying, view, (ids) => ids.has(id));
   const edited = useTabState(editing, view);
@@ -131,6 +134,7 @@ export function Card({
       replaced={replaced}
     />
   );
+  const on = row.currentOn === null ? undefined : revisionLabel(revisions, row.currentOn);
   const thread = { kind: 'thread' as const, thread: id };
   const note = actNote(asked, row, isClosed);
   // In a popover, a note under the card stands inside its edges.
@@ -151,12 +155,7 @@ export function Card({
         author={author}
         body={body}
         excerpt={opening}
-        landed={
-          newer
-            ? ((row.currentOn === null ? undefined : revisionLabel(revisions, row.currentOn)) ??
-              'a later revision')
-            : undefined
-        }
+        landed={moved && (moved === 'base' ? BASE_CHANGED : `On ${on ?? 'a later revision'}`)}
         login={login}
         going={going}
         // In a popover, only the box it holds takes the place of the row that offers a reply, or of
@@ -314,7 +313,7 @@ export function ThreadCard({
   author,
   body,
   excerpt,
-  landed: newer,
+  landed: moved,
   login,
   going = NONE_GOING,
   replying: replied = false,
@@ -351,8 +350,8 @@ export function ThreadCard({
   /** The first comment's opening as one line of plain text, which the collapsed line shows. */
   excerpt?: string | undefined;
   /**
-   * You wrote it on a revision, and GitHub put it on a later one, where its lines may hold other
-   * code: that revision, as "r5".
+   * You wrote it, and GitHub may have put it on other code: why, as "On r5", for a later revision
+   * than the one you wrote it on.
    */
   landed?: string | undefined;
   /** The account the view writes as, whose comments are yours: nobody's while it writes as none. */
@@ -411,7 +410,7 @@ export function ThreadCard({
       focused={focused}
       outdated={row.outdated}
       tags={[
-        ...(newer === undefined ? [] : [{ label: `On ${newer}`, tone: 'warning' as const }]),
+        ...(moved === undefined ? [] : [{ label: moved, tone: 'warning' as const }]),
         ...(hasDraft ? [{ label: DRAFT }] : []),
       ]}
       excerpt={excerpt === '' ? undefined : excerpt}

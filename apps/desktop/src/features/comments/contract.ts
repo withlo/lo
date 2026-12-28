@@ -424,7 +424,8 @@ export type Commentable =
  *   the latest head, `head`, while an older revision is on screen;
  * - `headMoved`: someone pushed since, and GitHub put it on the newer push, so Lo took it back;
  * - `baseChanged`: the pull request has another base since it was written, and GitHub numbers its
- *   lines on the old side otherwise, or Lo can't tell; `gone`, where they aren't there any more;
+ *   lines on the old side otherwise, or Lo can't tell, so Lo didn't send it, or took it back where it
+ *   heard only with GitHub's answer; `gone`, where they aren't there any more;
  * - `notInDiff`: GitHub takes no comment on those lines;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review;
@@ -451,10 +452,12 @@ export type SendRefusal =
  * What came of sending a draft: `sent`, with whether it went into your pending review, whether it
  * did so though it was asked to post at once (`joined`: Lo planned it so, or, for a reply, GitHub
  * said so of a pending review Lo hadn't read), the thread it added when GitHub named it,
- * and, for a line thread GitHub put on a newer push that couldn't be taken back from it
- * (`landedOn`), that push's head when GitHub named it, and, for a comment on the pull request
- * itself, the comment GitHub made, by its node ID (`comment`); `refused`, the draft kept; or
- * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says.
+ * and, for a line thread that may be on other lines than it was written on (`landedOn`), the newer
+ * push GitHub put it on, by its head when GitHub named it, or the base branch's commit GitHub had
+ * by then, which numbers a removed line otherwise, or in a way Lo can't tell; and, for a comment on
+ * the pull request itself, the comment GitHub made, by its node ID (`comment`); `refused`, the
+ * draft kept, Lo having taken back what GitHub put on other lines; or `lost`, when GitHub's answer
+ * was lost, and Lo checks whether it posted, as its draft says.
  */
 export type SendOutcome =
   | {
@@ -462,7 +465,7 @@ export type SendOutcome =
       pending: boolean;
       joined: boolean;
       thread: string | null;
-      landedOn: { head: string | null } | null;
+      landedOn: { head: string | null } | { base: string } | null;
       comment?: string | undefined;
     }
   | { kind: 'refused'; refusal: SendRefusal }
