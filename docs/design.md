@@ -1340,11 +1340,11 @@ get to some, it says how many: "3 more unresolved threads in the panel".
 
 The PR's full GitHub timeline: the description, comments, reviews, pushes and force-pushes, CI
 results, labels, assignments, review requests, cross-references, merges, queue events and
-deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
-it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
-tab's account, so attachments in private repos show. A video plays in its place once you play it,
-and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
-read-only in Lo.
+deployments. A merge shows once, as GitHub's page shows it: without the close, or the pull request
+leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs play, and images
+and videos load through the main process as the tab's account, so attachments in private repos show.
+A video plays in its place once you play it, and `⏎` shows it large. The PR's title, description,
+labels, reviewers and draft status are read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1363,6 +1363,15 @@ the same way until it's been on screen. An edit or a deletion held is "1 changed
 did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
 what you were reading stays where it is.
 
+- **What someone does at once.** The labels one person adds and removes within ten minutes, with
+  nothing between, are one event that says them all, and so are the people they assign and those
+  they ask for a review. Teams your account can't see are counted. Their force-pushes with nothing
+  between are one event too, which compares the revision before the first with the last's, and `za`
+  or its chevron lists each with its own comparison. The commits a force-push brought are in its
+  event.
+- **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
+  brings the branch up to date, and Lo still says the revision there was when it was given. One
+  dismissed since says what it said, and that it was dismissed.
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
   in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
@@ -1675,7 +1684,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                 |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `za` expand force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                     |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                      |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
