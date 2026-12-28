@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Has a row on one line give up what it draws, a step at a time in `steps`' order, until it fits:
@@ -69,6 +69,173 @@ export function giveUp(row: HTMLElement, steps: readonly string[]): number {
     row.setAttribute('data-gave-up', steps.slice(0, count).join(' '));
   }
   return count;
+}
+
+/** A row that a list has many of, as it's fitted. */
+interface Listed {
+  readonly steps: readonly string[];
+  /** Hears how many steps it has given up. */
+  readonly say: (given: number) => void;
+  /** How many it has given up. */
+  given: number;
+  /** How wide what it draws is with each number of steps given up that it didn't fit with. */
+  needs: number[];
+}
+
+/** How many of the rows still to fit are fitted at once, as there's time. */
+const FITTED_LATER = 8;
+
+/**
+ * The rows of `useGiveUpInList` on the page. They're fitted together, a step of all that don't fit
+ * yet at a time, so the page is laid out once a step, not once a step for each row. How wide each
+ * was before it gave a step up is kept, so as a list is dragged wider or narrower, only a row whose
+ * steps change is drawn again. Those within a window's height of the window are fitted before it's
+ * painted, and the rest as there's time.
+ */
+class ListedRows {
+  readonly #rows = new Map<Element, Listed>();
+  /** Those that say something else since they were fitted. */
+  readonly #changed = new Set<Element>();
+  /** Those further off the window, still to fit. */
+  readonly #later = new Set<Element>();
+  #idle = 0;
+  #sized: ResizeObserver | undefined;
+
+  /** Fits `row` as it's first laid out, before it's painted, and as its width changes. */
+  add(row: HTMLElement, steps: Listed['steps'], say: Listed['say']): () => void {
+    if (this.#rows.size === 0) this.#start();
+    this.#rows.set(row, { steps, say, given: 0, needs: [] });
+    this.#sized?.observe(row);
+    return () => {
+      this.#rows.delete(row);
+      this.#later.delete(row);
+      this.#sized?.unobserve(row);
+      if (this.#rows.size === 0) this.#stop();
+    };
+  }
+
+  /** Fits `row` again, before it's painted, as it says something else. */
+  changed(row: HTMLElement): void {
+    if (this.#changed.size === 0) {
+      queueMicrotask(() => {
+        const rows = [...this.#changed];
+        this.#changed.clear();
+        this.#fitAnew(rows);
+      });
+    }
+    this.#changed.add(row);
+  }
+
+  /** Fits `rows` from the start: how wide what they draw is has changed. */
+  #fitAnew(rows: Iterable<Element>): void {
+    const those = [...rows];
+    for (const row of those) {
+      const listed = this.#rows.get(row);
+      if (!listed) continue;
+      listed.needs = [];
+      this.#give(row, listed, 0);
+    }
+    this.#fit(those);
+  }
+
+  /** Fits `rows`, those far off the window later, unless `all` are to be now. */
+  #fit(rows: readonly Element[], all = false): void {
+    const fitted = rows.flatMap((row) => {
+      const listed = this.#rows.get(row);
+      if (!listed) return [];
+      this.#later.delete(row);
+      return [{ row, listed, room: row.clientWidth }];
+    });
+    for (const { row, listed, room } of fitted) {
+      const enough = listed.needs.findIndex((need) => need <= room);
+      if (enough !== -1) this.#give(row, listed, enough);
+    }
+    let left = fitted;
+    while (left.length > 0) {
+      left = left.filter(({ row, listed, room }) => {
+        if (listed.given === listed.steps.length) return false;
+        const need = row.scrollWidth;
+        if (need <= room) return false;
+        if (!all && !nearWindow(row)) {
+          this.#fitLater(row);
+          return false;
+        }
+        listed.needs[listed.given] = need;
+        return true;
+      });
+      for (const { row, listed } of left) this.#give(row, listed, listed.given + 1);
+    }
+    for (const { listed } of fitted) listed.say(listed.given);
+  }
+
+  #fitLater(row: Element): void {
+    this.#later.add(row);
+    if (this.#idle !== 0) return;
+    this.#idle = requestIdleCallback((deadline) => {
+      this.#idle = 0;
+      do this.#fit([...this.#later].slice(0, FITTED_LATER), true);
+      while (this.#later.size > 0 && deadline.timeRemaining() > 0);
+      const [next] = this.#later;
+      if (next) this.#fitLater(next);
+    });
+  }
+
+  /** Has `row` draw itself with its first `given` steps given up. */
+  #give(row: Element, listed: Listed, given: number): void {
+    if (listed.given === given) return;
+    listed.given = given;
+    listed.needs.length = Math.min(listed.needs.length, given);
+    if (given === 0) row.removeAttribute('data-gave-up');
+    else row.setAttribute('data-gave-up', listed.steps.slice(0, given).join(' '));
+  }
+
+  readonly #facesLoaded = (): void => this.#fitAnew(this.#rows.keys());
+
+  #start(): void {
+    if (typeof ResizeObserver !== 'undefined') {
+      this.#sized = new ResizeObserver((entries) => this.#fit(entries.map((each) => each.target)));
+    }
+    // A test's page has no `document.fonts`.
+    document.fonts?.addEventListener('loadingdone', this.#facesLoaded);
+  }
+
+  #stop(): void {
+    this.#sized?.disconnect();
+    this.#sized = undefined;
+    document.fonts?.removeEventListener('loadingdone', this.#facesLoaded);
+  }
+}
+
+/** Whether `row` is on screen, or within a window's height of it. */
+function nearWindow(row: Element): boolean {
+  const { top, bottom } = row.getBoundingClientRect();
+  return bottom > -window.innerHeight && top < 2 * window.innerHeight;
+}
+
+const listedRows = new ListedRows();
+
+/**
+ * `useGiveUp` for a row that a list can have hundreds of: they're all fitted in one go. It's for a
+ * row whose width is its list's to set, whatever it draws, which holds nothing marked `data-fit`,
+ * and whose text says all it draws.
+ */
+export function useGiveUpInList(
+  row: RefObject<HTMLElement | null>,
+  steps: readonly string[],
+): number {
+  const [given, setGiven] = useState(0);
+  useLayoutEffect(
+    () => (row.current ? listedRows.add(row.current, steps, setGiven) : undefined),
+    [row, steps],
+  );
+  const said = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!row.current) return;
+    const says = row.current.textContent;
+    if (said.current !== undefined && said.current !== says) listedRows.changed(row.current);
+    said.current = says;
+  });
+  return given;
 }
 
 /** How far out {@link roomOf} looks for a box as wide as its container lets it be. */

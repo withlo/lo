@@ -75,6 +75,12 @@ const SKIPPED = new Set('INPUT TEXTAREA SELECT SCRIPT STYLE VIDEO AUDIO IFRAME'.
 const SHOWS: Around = { collapsed: [], panels: [] };
 const COLLAPSED: Part['collapsed'] = [{ from: 0, to: Infinity }];
 
+/** Whether a row has given `element` up for want of room, though a screen reader hears it still. */
+function isGivenUp(element: HTMLElement): boolean {
+  const { heard, gives } = element.dataset;
+  return heard !== undefined && element.closest(`[data-gave-up~='${gives}']`) !== null;
+}
+
 /**
  * Whether `element` has none of the text that's read on the page: it plays, or is typed in, as a
  * comment box is, or only a screen reader has it, or a drag over it selects none of it, as a code
@@ -86,6 +92,7 @@ function isSkipped(element: HTMLElement): boolean {
     SKIPPED.has(element.tagName) ||
     element.getAttribute(SCOPE_ATTRIBUTE) === 'box' ||
     classList.contains('sr-only') ||
+    isGivenUp(element) ||
     classList.contains('select-none')
   );
 }
@@ -290,11 +297,12 @@ export function pageFinder(host: PageHost): PageFind {
           finder.changed();
         });
       });
-      // A fold opened or closed by the reader changes what counts as collapsed, and so on.
+      // A fold opened or closed by the reader changes what counts as collapsed, a row that has more
+      // room or less what it draws, and so on.
       const what = {
         childList: true,
         characterData: true,
-        attributeFilter: ['open', 'hidden', UNSEARCHED_ATTRIBUTE],
+        attributeFilter: ['open', 'hidden', 'data-gave-up', UNSEARCHED_ATTRIBUTE],
       };
       watching.observe(root, { ...what, subtree: true });
     }

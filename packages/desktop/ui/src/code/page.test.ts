@@ -125,6 +125,15 @@ test('what’s typed, and what only a screen reader has, isn’t the page’s te
   expect(count('retry')).toEqual([1, 0]);
 });
 
+test('what a row gave up for want of room isn’t the page’s text until it’s back', async () => {
+  page.innerHTML =
+    '<p data-gave-up="last replies">2<span data-gives="replies" data-heard> replies</span>' +
+    '<span data-gives="tags" data-heard>No replies</span></p>';
+  expect(count('replies')).toEqual([1, 0]);
+  page.querySelector('p')!.dataset['gaveUp'] = 'last';
+  await vi.waitFor(() => expect(find.finder.found?.count).toBe(2));
+});
+
 test('a closed fold’s text is counted apart, and opens as it’s shown', () => {
   page.innerHTML =
     '<p>retry</p><details><summary>Logs</summary><p>retry</p>' +
