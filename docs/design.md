@@ -1988,14 +1988,16 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
   can't be read. Until then it shows the title and state its row had, here and in the list of recent
   PRs. They may be old, so GitHub's take their place, and only GitHub's say what you can do with it.
-- **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
-  text is the same, a row never goes, moves or opens something else, and what comes later goes under
-  those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more
-  than a frame. A PR that can't be opened keeps its row, which says why, and `⏎` on it only says so
-  again: what helps, such as "Add account…" or "Open on GitHub", has rows of its own under it. One
-  that two accounts can see opens as the one its repo's open tabs act as, or else the one that
-  opened it last, with a row for the other account under it, whose choice Lo remembers. With more
-  than one account signed in, each row names the one it opens as, where Lo can tell.
+- **What the box lists stays.** The clipboard's PR is first from the box's first frame, or isn't
+  there: the box has focus from the press, and shows once the clipboard has been read, 100 ms later
+  at most. So `⏎` opens what was highlighted as the box came, even pressed before it did. For as
+  long as the text is the same, a row never goes, moves or opens something else, and what comes
+  later goes under those there: what GitHub finds, or the rest of the stack. A PR that can't be
+  opened keeps its row, which says why, and `⏎` on it only says so again: what helps, such as "Add
+  account…" or "Open on GitHub", has rows of its own under it. One that two accounts can see opens
+  as the one its repo's open tabs act as, or else the one that opened it last, with a row for the
+  other account under it, whose choice Lo remembers. With more than one account signed in, each row
+  names the one it opens as, where Lo can tell.
 - **What GitHub hears.** Words you type go to its search as you pause, as each account you're signed
   in to. Words you paste don't: they filter what Lo knows, and a last row, "Search GitHub for
   “retry”", sends them. A PR you type or paste by its link or its repo's name is looked up as you
