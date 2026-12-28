@@ -13,9 +13,9 @@
 // GitHub refuses says Lo can't tell, and then only the reader's "Check again" looks again. Until Lo
 // knows it wasn't submitted, nothing more is sent. Nothing is ever sent again by itself.
 // As Lo quits, what was pressed still goes, for as long as the comments feature waits for the writes
-// under way. Each review pressed is kept until it settles (`./pressed.ts`), so a Lo started again
-// says one that never went, or that GitHub refused once the window had gone. Nothing here calls
-// Electron.
+// under way. Each review pressed is kept until it settles (`./pressed.ts`), and one that didn't go
+// until a window has been told, so the next window, or a Lo started again, says one that never went,
+// or that was refused once the window had gone. Nothing here calls Electron.
 
 import {
   GithubError,
@@ -47,6 +47,7 @@ import {
   IN_A_LAYER,
   QUIT,
   SIGN_IN,
+  SUMMARY_UNSEEN,
   type KeptReview,
   type ShownComments,
   type Submission,
@@ -102,6 +103,8 @@ export interface SubmitterOptions {
   /** `login`'s latest reviews on `pull`, read afresh from GitHub. */
   readonly readReviews: (login: string, pull: PullRef) => Promise<ReviewsRead>;
   readonly publish: (submission: Submission) => void;
+  /** Whether a window is open, which hears what's published. */
+  readonly listening: () => boolean;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   /** How long after sending a review whose answer was lost Lo waits before it looks for it. */
@@ -201,6 +204,8 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
       return NO_ANSWER;
     case 'pendingUnseen':
       return `${holdsNow(refusal.review.comments)}.`;
+    case 'summaryUnseen':
+      return `${SUMMARY_UNSEEN}.`;
     case 'ownPullRequest':
       return 'Authors can’t approve their own pull request.';
     case 'paused':
@@ -298,7 +303,7 @@ export class Submitter {
   readonly #submitting = new Map<string, Submitting>();
   /** What each review pressed is, by account and pull request, while submitting it stands. */
   readonly #pressed = new Map<string, PressedReview>();
-  /** Why one pressed before Lo last quit didn't go, by account and pull request, while it stands. */
+  /** Why one that no window was told of didn't go, by account and pull request, while it stands. */
   readonly #refusals = new Map<string, SubmitRefusal>();
   /** The waits before looking for reviews whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
@@ -363,6 +368,9 @@ export class Submitter {
     // As it's asked, before anything the window types next is kept.
     const kept = this.#options.drafts.summary(login, pull);
     const submitting = this.#standing(keyOf(target), kept?.sent ?? null) ?? null;
+    const pressed = this.#ofPressed(keyOf(target), submitting);
+    // The window that asks says it.
+    if (pressed.refusal) this.#options.pressed.drop(login, pull);
     const poller = await this.#options.poller(login);
     if (opens) {
       poller.pendingReview(pull, 'foreground').catch((error: unknown) => {
@@ -373,7 +381,7 @@ export class Submitter {
       login,
       summary: kept ? { text: kept.text, savedAt: kept.savedAt, restored: kept.restored } : null,
       submitting,
-      ...this.#ofPressed(keyOf(target), submitting),
+      ...pressed,
       pausedUntil: poller.writesHeldUntil() ?? null,
     };
   }
@@ -422,7 +430,7 @@ export class Submitter {
    * Submits your review of view `id`'s pull request at `on`, the revision that was on screen, with
    * `event` and the summary `body`, in its turn among the writes to it, though the view's tab closes
    * before then. Refused where it would submit pending comments the dialog hadn't `shown`, unless you
-   * wrote them here since. Never while one is sent, while Lo looks whether one whose answer was lost
+   * wrote them here since, or replace a summary kept that it hadn't got yet (`known`). Never while one is sent, while Lo looks whether one whose answer was lost
    * was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go.
    */
   async submit(
@@ -431,6 +439,7 @@ export class Submitter {
     event: ReviewEvent,
     body: string,
     shown: ShownComments,
+    known: boolean,
   ): Promise<SubmitOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -439,9 +448,13 @@ export class Submitter {
     if (!target) return { kind: 'refused', refusal: { kind: 'signIn' } };
     const { login, pull } = target;
     const key = keyOf(target);
-    const stands = this.#standing(key, this.#options.drafts.summary(login, pull)?.sent ?? null);
+    const kept = this.#options.drafts.summary(login, pull);
+    const stands = this.#standing(key, kept?.sent ?? null);
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
+    }
+    if (!known && (kept?.text ?? '').trim() !== '') {
+      return { kind: 'refused', refusal: { kind: 'summaryUnseen' } };
     }
     this.#options.drafts.writesSummary(login, pull, id);
     this.#options.drafts.saveSummary(login, pull, body);
@@ -559,7 +572,7 @@ export class Submitter {
       const sent = await this.#options.reviews.inTurn(id, async (turn): Promise<Approved> => {
         const poller = await this.#options.poller(login);
         const details = poller.pullRequest(pull)?.details;
-        const not = (approved: Approved, refusal: SubmitRefusal = QUITTING): Approved => {
+        const not = (approved: Approved, refusal?: SubmitRefusal): Approved => {
           this.#refused(target, refusal);
           return approved;
         };
@@ -702,12 +715,20 @@ export class Submitter {
   }
 
   /**
-   * The review pressed on `target` didn't go, for `refusal`, which who pressed it hears from its
-   * answer, or, with the window gone as Lo quits, from a Lo started again.
+   * The review pressed on `target` didn't go, for `refusal`, if whoever asked for it hasn't said why
+   * themselves, which the window hears from its answer. With none open, the next one says it, or,
+   * as Lo quits, a Lo started again.
    */
-  #refused(target: Target, refusal: SubmitRefusal): void {
-    if (this.#stopped) this.#options.pressed.refused(target.login, target.pull, refusal);
-    else this.#settled(target, null, null);
+  #refused(target: Target, refusal: SubmitRefusal | undefined): void {
+    const why = this.#stopped ? (refusal ?? QUITTING) : refusal;
+    if (why === undefined || (!this.#stopped && this.#options.listening())) {
+      this.#settled(target, null, null);
+      return;
+    }
+    this.#options.pressed.refused(target.login, target.pull, why);
+    if (this.#stopped) return;
+    this.#refusals.set(keyOf(target), why);
+    this.#settled(target, 'notSubmitted', null);
   }
 
   /** Keeps `review`, as it was pressed on `target`, until it settles. */
@@ -798,7 +819,7 @@ export class Submitter {
     const key = keyOf(target);
     if (now === null) this.#submitting.delete(key);
     else this.#submitting.set(key, now);
-    // Settled, it's nothing for a Lo started again. One from before Lo last quit is once it's told.
+    // Settled, it's nothing for a Lo started again. One no window was told of is once it's told.
     if (now === null || (now === 'notSubmitted' && !this.#refusals.has(key))) {
       this.#options.pressed.drop(target.login, target.pull);
     }
@@ -846,7 +867,9 @@ export class Submitter {
     const pressed = this.#ofPressed(keyOf(target), state);
     try {
       this.#options.publish({ id, repo, number, state, ...pressed, submitted });
-      if (pressed.refusal) this.#options.pressed.drop(target.login, target.pull);
+      if (pressed.refusal && this.#options.listening()) {
+        this.#options.pressed.drop(target.login, target.pull);
+      }
     } catch (error) {
       this.#options.log(`telling how a review stands: ${describe(error)}`);
     }
