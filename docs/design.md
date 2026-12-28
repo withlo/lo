@@ -1940,7 +1940,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   were asked to review or took part in one. `80` or `#80` is a PR of the repo on screen, and
   `e2e#80`, `owner/repo#80` and a link name any. `⏎` opens the PR's tab at once, however it was
   found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
-  can't be read.
+  can't be read. Until then it shows the title and state its row had, here and in the list of recent
+  PRs. They may be old, so GitHub's take their place, and only GitHub's say what you can do with it.
 - **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
   text is the same, a row never goes, moves or opens something else, and what comes later goes under
   those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more

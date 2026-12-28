@@ -40,7 +40,9 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
 describe('the watcher', { timeout: 60_000 }, () => {
   it('opens the pull request on screen, and only that one, and says nothing of other kinds of tab', async () => {
     const { watching, sent } = await watcher();
-    const tabs: Tabs = { tabs: [e2e, missing, settings], active: 'p1' };
+    // What the list it was opened from said of the other is only for its tab to show.
+    const listed = { ...missing, title: 'Honor jemalloc', state: 'merged' } as const;
+    const tabs: Tabs = { tabs: [e2e, listed, settings], active: 'p1' };
     watching.follow(tabs);
 
     expect(watching.has('p1')).toBe(true);
@@ -53,6 +55,7 @@ describe('the watcher', { timeout: 60_000 }, () => {
     // The other hasn't been shown, so nothing was read for it.
     expect(sent.pulls.some(({ id }) => id === 'p2')).toBe(false);
     expect(watching.snapshot('p2')?.pull).toMatchObject({ loading: false, header: null });
+    expect(watching.info('p2')?.state).toBe(undefined);
 
     watching.follow({ ...tabs, active: 'p2' });
     await expect.poll(() => watching.snapshot('p2')?.pull.problem?.kind).toBe('notFound');

@@ -395,6 +395,15 @@ it('asks main for a tab drawn before main said anything', async () => {
   expect(page.querySelector('button')?.textContent).toContain('Queued, 2nd');
 });
 
+it('says how it stands as main and GitHub do, never by the state its tab was opened with', () => {
+  const tab: PullTab = { ...tabOf('t50'), state: 'merged' };
+  onScreen(tab);
+  const page = draw(<MergeHeader tab={tab} />);
+  act(() => bridge.push('merge.status', { id: 't50', view: { kind: 'known', state: BLOCKED } }));
+  expect(page.querySelector('button')?.textContent).toContain('Can’t merge');
+  expect(page.textContent).not.toContain('Merged');
+});
+
 it('says it’s checking until the first read, and its panel opens saying the same', async () => {
   const page = draw(<MergeHeader tab={tabOf('t7')} />);
   await until(() => page.querySelector('button')?.textContent?.includes('Checking…') === true);

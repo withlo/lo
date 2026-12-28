@@ -12,13 +12,13 @@ import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
 import { layersIn, onLayers } from '../../stacks/window/shared.ts';
-import { contract as tabs } from '../../tab/contract.ts';
+import { contract as tabs, type Heading } from '../../tab/contract.ts';
 import { activeTab, type Tab } from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts';
 import { openedLinks, refreshRecent } from './actions.ts';
 import { grown, groupsOf, knownPull, type Groups, type Listing, type Row } from './listing.ts';
 import { main } from './main.ts';
-import { issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
+import { headingOf, issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
 import { recentStore } from './rows.ts';
 import { readTyped, type RepoName, type Typed } from './typed.ts';
 import {
@@ -444,16 +444,22 @@ export type OpenedHere =
 
 /**
  * Opens `text`, as the account the reader `chose` if given, and closes the box once it has; or says
- * why it didn't. Main opens a pull request in its tab at once, whatever GitHub does, and hands any
- * other web link to the browser.
+ * why it didn't. Main opens a pull request in its tab at once, whatever GitHub does, showing
+ * `heading`, what its row said of it, until GitHub answers, and hands any other web link to the
+ * browser.
  */
 export async function openText(
   text: string,
   chose?: { login: string; remember?: 'owner' | 'repo' },
+  heading?: Heading,
 ): Promise<OpenedHere | undefined> {
   boxStore.setState({ opening: true, error: undefined });
   try {
-    const done = await main().open({ text, ...(chose === undefined ? {} : { chose }) });
+    const done = await main().open({
+      text,
+      ...(chose === undefined ? {} : { chose }),
+      ...(heading === undefined ? {} : { heading }),
+    });
     if (done.kind === 'refused') {
       const reason = refusalReason(done.why);
       const title = isNotPull(done.why) ? 'Not a pull request link' : 'Couldn’t open the link';
@@ -486,16 +492,19 @@ export function openListed(row: Row): void {
     case 'search':
       searchAgain(row.words);
       return;
-    case 'as':
-      void openText(rowLink(row.pull), { login: row.login, remember: row.remember });
+    case 'as': {
+      const { pull, login, remember } = row;
+      void openText(rowLink(pull), { login, remember }, headingOf(pull));
       return;
+    }
     case 'way':
       takeWay(row.way);
       return;
     case 'pull': {
       const { pull, blocked } = row;
       if (blocked === undefined) {
-        void openText(rowLink(pull), pull.login ? { login: pull.login } : undefined);
+        const chose = pull.login ? { login: pull.login } : undefined;
+        void openText(rowLink(pull), chose, headingOf(pull));
         return;
       }
       if (blocked.why.kind === 'issue') {

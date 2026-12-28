@@ -687,7 +687,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   it('draws what it saved while GitHub says nothing, and fetches nothing', async () => {
     const { cache, git } = await saved(false);
     const silent = replayGithub('app_e2e', { cache, fetch: gated('app_e2e').fetch });
-    const { tab, sent } = tabFor({
+    const { tab, sent, kept } = tabFor({
       github: silent.github,
       git,
       login: 'rozed-bot',
@@ -698,6 +698,9 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     await expect
       .poll(() => sent.local, { timeout: 40_000 })
       .toMatchObject({ kind: 'ready', head: APP_PULL.head, offline: false });
+    // The tab keeps its title as only what Lo saved, so it takes no newer one's place.
+    expect(kept).toContainEqual({ title: TITLE, state: 'open', saved: true });
+    expect(kept.filter((each) => each.title !== undefined && each.saved !== true)).toEqual([]);
     expect(sent.locals.filter(({ state }) => state.kind === 'fetching')).toEqual([]);
     expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null, problem: null });
     expect(sent.pull?.header?.title).toBe(TITLE);

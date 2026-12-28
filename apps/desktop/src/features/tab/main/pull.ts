@@ -84,6 +84,8 @@ export type TabGithub = Pick<
 export interface Kept {
   readonly title?: string | undefined;
   readonly state?: PullState | undefined;
+  /** Whether that title and state are only as Lo saved them, with GitHub yet to say. */
+  readonly saved?: true | undefined;
   /** The account it acts as, or `null` once it should be worked out again. */
   readonly login?: string | null | undefined;
   /** The repository by the name GitHub gives it now: `owner/name`. */
@@ -1129,7 +1131,7 @@ export class PullTab {
     const summary = poller.summary(this.pull);
     if (summary && this.#header === undefined) {
       this.#header = withSummary(undefined, summary);
-      this.#keepHeader();
+      this.#keepHeader({ saved: true });
     }
     if (summary) {
       this.#mergedAt = summaryMergedAt(summary);
@@ -1440,7 +1442,7 @@ export class PullTab {
     this.#header = headerFromDetails(details);
     this.#learnFork(this.#header, details.isCrossRepository);
     this.#savedAt = fetchedAt;
-    this.#keepHeader();
+    this.#keepHeader({ saved: !live });
     const said = {
       head: details.headRefOid,
       base: { branch: details.baseRefName, sha: details.baseRefOid },
@@ -1535,9 +1537,12 @@ export class PullTab {
     if (!this.#answer) this.#shownBase = said;
   }
 
-  #keepHeader(): void {
+  /** Keeps the header's title and state with the tab: as GitHub said them, or only as `saved`. */
+  #keepHeader({ saved = false } = {}): void {
     const header = this.#header;
-    if (header) this.#options.keep({ title: header.title, state: header.state });
+    if (!header) return;
+    const { title, state } = header;
+    this.#options.keep({ title, state, ...(saved ? { saved } : {}) });
   }
 
   /**
