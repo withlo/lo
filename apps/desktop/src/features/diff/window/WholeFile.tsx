@@ -139,12 +139,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const from = wholeFrom(state, open?.version);
   const copyReady = local?.kind === 'ready' && local.head === head;
   // Main reads the base's version of a file once it knows where the diff starts, or that it can't.
-  const settled =
-    open?.version !== 'old' ||
-    state?.start != null ||
-    state?.comparison != null ||
-    state?.problem != null;
-  const readable = copyReady && settled;
+  const startKnown = state?.start != null || state?.comparison != null || state?.problem != null;
+  const readable = copyReady && (open?.version !== 'old' || startKnown);
   const change = open && changedIn(state?.files, open.key);
   const path = open && pathIn(change, open.version, () => open.path);
   const hints = useTabState(hintsShown, tab.id, (each) => each.file);
