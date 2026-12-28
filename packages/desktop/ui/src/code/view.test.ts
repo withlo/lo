@@ -2855,7 +2855,7 @@ describe('headers and notes', () => {
     }
   });
 
-  test('a header reads once across both sides: its path and counts left, the rest right', () => {
+  test('a header reads once across both sides: the right column draws all of it', () => {
     const on = events();
     const shown = open(on);
     // The first file's, which both columns draw.
@@ -2866,11 +2866,10 @@ describe('headers and notes', () => {
       tags: ['generated', 'lockfile'],
       viewed: 'unviewed',
     });
-    expect(leftHeader().querySelector('.lo-path')?.textContent).toBe('src/a.ts');
-    expect(leftHeader().querySelector('.lo-stat')?.textContent).toBe('+5,001−0');
-    expect(leftHeader().querySelector('.lo-filehead__end')).toBeNull();
+    expect(leftHeader().childElementCount).toBe(0);
     const right = headerOf('h:0');
-    expect(right.querySelector('.lo-path, .lo-stat')).toBeNull();
+    expect(right.querySelector('.lo-path')?.textContent).toBe('src/a.ts');
+    expect(right.querySelector('.lo-stat')?.textContent).toBe('+5,001−0');
     expect(right.querySelector('.lo-diffhead__tags')?.textContent).toBe('generated · lockfile');
     expect(right.querySelector('.lo-diffhead__letter')?.getAttribute('aria-label')).toBe(
       'Modified',
@@ -2893,16 +2892,14 @@ describe('headers and notes', () => {
     expect(menuOpener()).toBeUndefined();
     // A file with no text changes draws no counts.
     shown.setHeader('a', { additions: 0, deletions: 0, counted: false, tags: ['binary'] });
-    expect(leftHeader().querySelector('.lo-stat')).toBeNull();
+    expect(headerOf('h:0').querySelector('.lo-stat')).toBeNull();
   });
 
   test('the pointer on either half of a header is on the whole band, which shows its `⋯`', () => {
     open();
     expect(halves()).toHaveLength(0);
-    // On the path, in the left column: the right column's half, with the `⋯`, takes it too.
-    leftHeader()
-      .querySelector('.lo-path')!
-      .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    // Over the left column's gutter: the right column's half, with the `⋯`, takes it too.
+    leftHeader().dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     expect(halves()).toHaveLength(2);
     expect(headerOf('h:0').classList.contains('is-hover')).toBe(true);
     // Off the header, neither.
@@ -5675,6 +5672,16 @@ describe('finding text', () => {
     expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
     // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
     expect(foundFor(shown, 'line 1')).toEqual(counts(3, 2, 8));
+  });
+
+  test('with no match, the cursor is back where it was, in the pane it was in', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 3));
+    foundFor(shown, 'line 5');
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+    expect(foundFor(shown, 'line 5x')).toEqual(counts(0, 0));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 3) });
+    expect(foundFor(shown, 'line 5')).toEqual(counts(2, 1));
   });
 
   test('collapsed lines with a match in them show, with a few around each', () => {

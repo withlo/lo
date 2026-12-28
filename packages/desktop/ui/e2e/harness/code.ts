@@ -843,9 +843,15 @@ const harness = {
     const at = view().keyState().target;
     view().fold(at, how);
   },
+  /** Searches for `text`, as the find bar does as it's typed, and says how many there are. */
+  find(text: string): number | undefined {
+    const { finder } = shown ?? file();
+    finder.find(text);
+    return finder.found?.count;
+  },
   /** The new side's line the cursor is on. */
   cursorLine(): number | undefined {
-    const { target } = view().keyState();
+    const { target } = (shown ?? file()).keyState();
     if (target.kind !== 'line') return undefined;
     return 'line' in target.at ? target.at.line : target.at.to;
   },

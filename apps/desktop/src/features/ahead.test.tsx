@@ -29,6 +29,7 @@ import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
 import type * as DiffMain from './diff/window/main.ts';
 import { drawnFor } from './diff/window/tabs.ts';
+import { wantedIn } from './diff/window/wanted.ts';
 import { DIFF_VIEW } from './diff/window/whole.ts';
 import revisions from './revisions/window/index.ts';
 import { FIRST_LAYOUT } from './tab/contract.ts';
@@ -302,8 +303,11 @@ beforeAll(() => {
       }
     },
   });
-  startCommands();
+  const stop = startCommands();
   for (const feature of [comments, diff, revisions, tree]) feature.start?.();
+  // Once the last test's diff is gone: what follows focus as it goes would look in a window that's
+  // gone too.
+  return stop;
 });
 
 beforeEach(() => {
@@ -903,4 +907,34 @@ test('a box put in the diff on screen while the next is on its way holds that ba
   expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes, ', focused: true }]);
   type('doubling');
   expect(boxes(host)).toMatchObject([{ text: 'Yes, doubling' }]);
+});
+
+test('told of its thread by the diff on screen and by the next, the box goes in once', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const host = await r1Waits([outdated('T1')], promise);
+  press('r');
+  type('Yes.');
+  const wanted = wantedIn(TAB.id);
+  const waits = wanted?.kind === 'thread' ? wanted.asked : undefined;
+  const told = vi.spyOn(waits!, 'shown');
+  // It can't go in yet, halfway through a word.
+  const content = document.activeElement!;
+  const composes = (what: string) =>
+    act(() => void content.dispatchEvent(new CompositionEvent(what, { bubbles: true })));
+  composes('compositionstart');
+  act(() => threadsAre([onBoth('T1')], true));
+  await settled();
+  expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([true, 1]);
+  resolve();
+  await settled();
+  expect([drawnFor(TAB.id)?.held, told.mock.calls.length]).toEqual([false, 2]);
+  expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes.', focused: true }]);
+  composes('compositionend');
+  await settled();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: true }]);
+  // Told once more, it takes no focus back.
+  list(host).focus();
+  act(() => waits!.shown());
+  await settled();
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes.', focused: false }]);
 });

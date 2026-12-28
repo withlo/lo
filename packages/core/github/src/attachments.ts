@@ -413,7 +413,7 @@ export function explainUploadError(error: GithubError, repo: string): string {
     return `GitHub said it's too large: ${detail.message}`;
   }
   if (detail.kind === 'api' && detail.status === 422) return `GitHub refused it: ${detail.message}`;
-  if (detail.kind === 'network') {
+  if (detail.kind === 'network' && error.mayHavePosted()) {
     return `${error.message}. It may have reached GitHub anyway; nothing went into the comment, so attach it again to try once more`;
   }
   return error.message;

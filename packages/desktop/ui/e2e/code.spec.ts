@@ -141,8 +141,14 @@ function frames(page: Page): Promise<void> {
   );
 }
 
+/** An unchanged line, and where it starts, down from the top of the screen. */
+interface Shown {
+  line: number;
+  top: number;
+}
+
 /** The unchanged lines all on screen, top to bottom. */
-function onScreen(page: Page): Promise<{ line: number; top: number }[]> {
+function onScreen(page: Page): Promise<Shown[]> {
   return page.evaluate(() => window.harness.onScreen());
 }
 
@@ -158,14 +164,43 @@ async function drawn(page: Page, ids: string[]): Promise<void> {
   await expect.poll(shown, { timeout: 20_000 }).toEqual({ ids, held: 0 });
 }
 
-/** The same lines are all on screen as `before` were, each within a pixel of where it was. */
-async function still(page: Page, before: { line: number; top: number }[]): Promise<void> {
-  const after = await onScreen(page);
+/** The lines of `after` are those of `before`, each within a pixel of where it was. */
+function same(after: Shown[], before: Shown[]): void {
   expect(after.map((each) => each.line)).toEqual(before.map((each) => each.line));
   near(
     after.map((each) => each.top),
     before.map((each) => each.top),
   );
+}
+
+/** The same lines are all on screen as `before` were, each within a pixel of where it was. */
+async function still(page: Page, before: Shown[]): Promise<void> {
+  same(await onScreen(page), before);
+}
+
+/**
+ * A search goes to a line far down, and a letter more finds nothing: the next frame painted shows the
+ * screen as it was, and the cursor is on `line`.
+ */
+async function comesBack(page: Page, line: number): Promise<void> {
+  const before = await onScreen(page);
+  expect(await page.evaluate(() => window.harness.find('line 256'))).toBe(1);
+  await frames(page);
+  expect(await lineTop(page, 256)).toBeGreaterThan(0);
+  const next = await page.evaluate(async () => {
+    const count = window.harness.find('line 256x');
+    await window.waits.frames('the frame after the letter');
+    // Once it's painted: until then, more of it can still be laid out.
+    await new Promise((painted) => {
+      setTimeout(painted);
+    });
+    return { count, shown: window.harness.onScreen() };
+  });
+  expect(next.count).toBe(0);
+  same(next.shown, before);
+  await frames(page);
+  await still(page, before);
+  expect(await page.evaluate(() => window.harness.cursorLine())).toBe(line);
 }
 
 /** Each of `after` is within a pixel of the same of `before`. */
@@ -268,6 +303,17 @@ for (const layout of ['split', 'inline'] as const) {
         await still(page, before);
       });
     }
+
+    test('a search that finds nothing has the screen as it was before it, whose first letters were far down', async () => {
+      const page = await open(layout);
+      // Partway down a line, the cursor scrolled off the top.
+      await page.evaluate(() => {
+        window.harness.cursor(20);
+        window.harness.scrollTo(60, -8);
+      });
+      await frames(page);
+      await comesBack(page, 20);
+    });
 
     // Line 20, 18 px tall, partly above the top, 10 px or 2 px of it on screen, or at the top
     // where a jump left it, the cursor on it: the peek under it ends on screen.
@@ -809,6 +855,16 @@ test('the whole file drawn again is back where it was, partway down a line, thou
   await page.evaluate(() => window.harness.fileAgain(2));
   await frames(page);
   await still(page, before);
+});
+
+test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => {
+    window.harness.fileCursor(2);
+    window.harness.fileScrollTo(20, -8);
+  });
+  await frames(page);
+  await comesBack(page, 2);
 });
 
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {

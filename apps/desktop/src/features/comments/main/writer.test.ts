@@ -365,6 +365,7 @@ function writer(
   const joined: { view: JoinedView; drafts: number }[] = [];
   /** The accounts and pull requests more was told of the comments sent to, as it was. */
   const found: string[] = [];
+  const logs: string[] = [];
   const drafts = new DraftStore(database);
   const made = new Writer({
     poller: () => Promise.resolve(fake.poller),
@@ -383,7 +384,7 @@ function writer(
     publishJoined: (each) =>
       joined.push({ view: each, drafts: published.at(-1)?.drafts.length ?? 0 }),
     found: (login, pull) => found.push(`${login} ${pull.key}`),
-    log: () => {},
+    log: (line) => logs.push(line),
     settleAfter: 10_000,
     readWait: 60_000,
     ahead: () => Promise.resolve(fake.threads.ahead),
@@ -408,7 +409,7 @@ function writer(
       made.follow(id);
     }
   };
-  return { made, drafts, published, last, database, joined, found, close, forgotten };
+  return { made, drafts, published, last, database, joined, found, logs, close, forgotten };
 }
 
 /** Has a look end at once, with what it `found`. */
@@ -1312,7 +1313,7 @@ describe('sending', () => {
       drawn.from = fake.shown.base = STARTS[1];
       await made.headShown('t1');
       expect(last()).toMatchObject([{ place: removed, sending: 'checking' }]);
-      await vi.advanceTimersByTimeAsync(11_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: 'notPosted' }]);
     });
 
@@ -2063,7 +2064,7 @@ async function maybeGone(now: unknown, refused?: GithubError) {
   expect(await made.inTurn('t1', ({ added }) => Promise.resolve([...added]))).toEqual([]);
   // The threads as they were before the delete took it settle nothing.
   fake.threadsRead({ nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 });
-  await vi.advanceTimersByTimeAsync(9_000);
+  await vi.advanceTimersByTimeAsync(29_000);
   expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?', text: 'Kept?' }]);
   Object.assign(fake.one, { now });
   fake.asked.refused = refused;
@@ -2138,6 +2139,170 @@ describe('a comment on a removed line, sent as the base branch changes', () => {
   });
 });
 
+/** What the database throws on a full disk. */
+function full(): never {
+  throw new Error('database or disk is full');
+}
+
+/** Has `database` save nothing, as on a full disk, until what this returns is called. */
+function filled(database: ReturnType<typeof fresh>): () => void {
+  const spies = [
+    vi.spyOn(database, 'transaction').mockImplementation(full),
+    vi.spyOn(database, 'prepare').mockImplementation(full),
+  ];
+  return () => {
+    for (const spy of spies) spy.mockRestore();
+  };
+}
+
+describe('GitHub’s answer, as nothing can be saved here any more', () => {
+  const onPull: DraftPlaceRow = { kind: 'conversation' };
+
+  test.each([
+    ['on lines', onLine(), { comment: 'C_1' }],
+    ['on the pull request', onPull, 'IC_1'],
+  ] as const)('that it took a comment %s has it sent', async (_, place, answer) => {
+    vi.useFakeTimers();
+    const answered = Promise.withResolvers<Sent>();
+    const fake = poller([answered.promise]);
+    const { made, last, logs, database } = writer(fake);
+    const sending = made.send('t1', place, 'Posted.', 'now');
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...fake.sent, ...fake.posted]).toHaveLength(1);
+    const freed = filled(database);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the poller answers either.
+    answered.resolve(answer as Sent);
+
+    expect(await sending).toMatchObject({ kind: 'sent' });
+    // Its draft isn't offered again, as if it hadn't gone.
+    expect(last()).toEqual([]);
+    expect(logs).toEqual(['keeping how a comment went: database or disk is full']);
+    freed();
+    made.stop();
+    // A Lo started again has it marked sent, so it can't be sent again before Lo has looked.
+    const again = writer(poller([]), info(), database);
+    expect(again.last()).toMatchObject([{ sending: 'checking', sent: 'Posted.' }]);
+    again.made.stop();
+  });
+
+  test('that it refused one has it back in its box', async () => {
+    const answered = Promise.withResolvers<ReviewWriteRefusal>();
+    const fake = poller([answered.promise]);
+    const { made, last, database } = writer(fake);
+    const sending = made.send('t1', onLine(), 'Refused.', 'review');
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    filled(database);
+    answered.resolve({ refusal: 'notInDiff' });
+
+    expect(await sending).toMatchObject({ kind: 'refused' });
+    expect(last()).toMatchObject([{ text: 'Refused.', sending: null, sent: null }]);
+  });
+});
+
+/** Sends a comment whose answer is lost only 12 s later, as on a network that stalls. */
+async function lostLate() {
+  vi.useFakeTimers();
+  const answer = Promise.withResolvers<Sent>();
+  const fake = poller([answer.promise, lost()]);
+  const wrote = writer(fake);
+  const sending = wrote.made.send('t1', onLine(), 'Lost?', 'review');
+  await vi.advanceTimersByTimeAsync(12_000);
+  answer.reject(lost());
+  expect(await sending).toEqual({ kind: 'lost' });
+  // It's looked for at once, though GitHub may have had it only just now, and not show it yet.
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fake.readAt).toHaveLength(1);
+  expect(wrote.last()).toMatchObject([{ sending: 'checking', sent: 'Lost?' }]);
+  return { fake, ...wrote };
+}
+
+describe('an answer lost long after its comment was sent', () => {
+  test('has the comment posted once a later read has it, though the first didn’t', async () => {
+    const { fake, last } = await lostLate();
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(last()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test('has it said not to have posted only by a read 30 s after that', async () => {
+    const { made, last, logs } = await lostLate();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'busy' },
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
+    // What was said of it, which no window says.
+    expect(logs).toEqual([expect.stringMatching(/^sending a comment, which may have gone: ./)]);
+    // Sent again, and lost again, it waits as long again.
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({ kind: 'lost' });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'notPosted' }]);
+  });
+});
+
+test.each([
+  ['forward', 3_600_000],
+  ['back', -3_600_000],
+])(
+  'a clock set %s while Lo looks makes it neither believe a read too soon nor wait for longer',
+  async (_, by) => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise]);
+    const { made, last } = writer(fake);
+    const sending = made.send('t1', onLine(), 'Lost?', 'review');
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.setSystemTime(Date.now() + by);
+    answer.reject(lost());
+    expect(await sending).toEqual({ kind: 'lost' });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fake.readAt.length).toBeGreaterThan(0);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'notPosted' }]);
+  },
+);
+
+describe('an account removed, and signed in again', () => {
+  test('writes where a comment was looked for as it went', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost(), { review: 'PRR_1', comment: 'C_1' }]);
+    const { made, last } = writer(fake);
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({ kind: 'lost' });
+    made.forget('Rozed-Bot');
+    made.save('t1', 'rozed-bot', onLine(), 'Again.');
+    expect(last()).toMatchObject([{ text: 'Again.', sending: null }]);
+    expect(await made.send('t1', onLine(), 'Again.', 'review')).toMatchObject({ kind: 'sent' });
+  });
+
+  test('writes where a comment was still on its way once its answer is lost, and not before', async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise, { review: 'PRR_1', comment: 'C_1' }]);
+    const { made } = writer(fake);
+    const sending = made.send('t1', onLine(), 'Lost?', 'review');
+    await vi.advanceTimersByTimeAsync(0);
+    made.forget('Rozed-Bot');
+    const again = () => made.send('t1', onLine(), 'Again.', 'review');
+    expect(await again()).toEqual({ kind: 'refused', refusal: { kind: 'busy' } });
+    answer.reject(lost());
+    expect(await sending).toEqual({ kind: 'lost' });
+    expect(await again()).toMatchObject({ kind: 'sent' });
+  });
+});
+
+test('a comment a read shows didn’t post is back in its box though nothing can be saved here', async () => {
+  const { last, database } = await lostLate();
+  filled(database);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
+});
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();
@@ -2204,7 +2369,7 @@ describe('a lost answer', () => {
     const notThere = writer(missing);
     await notThere.made.send('t1', onLine(), 'Lost?', 'review');
     missing.threads.now = { nodes: [node('src/backoff.ts', 'Something else')], missing: 0 };
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(notThere.last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
     // Offline, the read can't be made: it's still being checked, and Lo looks again in a while.
     const away = poller([lost()]);
@@ -2254,6 +2419,10 @@ describe('a lost answer', () => {
     expect(there.fake.sent).toHaveLength(1);
     // It isn't: now it's known, and sending it again posts it once.
     const absent = await lostOnce({ nodes: [node('src/backoff.ts', 'Other')], missing: 0 });
+    // The wait still counts from when its answer was lost.
+    await vi.advanceTimersByTimeAsync(18_000);
+    expect(absent.last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(absent.last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
     expect(absent.fake.sent).toHaveLength(1);
     // A look for a draft that isn't in doubt does nothing.
@@ -2296,6 +2465,8 @@ describe('a lost answer', () => {
       made.named('rozed-bot', PULL, threadRowsOf(kept));
       gate.resolve(isThere ? kept : { nodes: [], missing: 0 });
       await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toHaveLength(isThere ? 0 : 1);
+      await vi.advanceTimersByTimeAsync(25_000);
       expect(last()).toMatchObject(isThere ? [] : [{ sending: 'notPosted', text: 'Kept?' }]);
       expect(last()).toHaveLength(isThere ? 0 : 1);
     }
@@ -2312,7 +2483,7 @@ describe('a lost answer', () => {
       expect(await made.send('t1', onLine(), 'Kept?', 'review')).toEqual({ kind: 'lost' });
       expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?' }]);
       fake.threads.now = { nodes: [node('src/backoff.ts', body)], missing: 0 };
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(last()).toMatchObject(left);
       expect(last()).toHaveLength(left.length);
     }
@@ -2367,7 +2538,8 @@ describe('a lost answer', () => {
       const none = writer(missing);
       await none.made.send('t1', REPLY, 'Lost?', 'now');
       missing.threads.now = { nodes: [node('src/backoff.ts', 'Something else')], missing: 0 };
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(none.last()).toMatchObject([{ sending: 'notPosted' }]);
       expect(none.joined).toEqual([]);
       const database = fresh();
       await writer(replying([lost()]), info(), database).made.send('t1', REPLY, 'Lost?', 'now');
@@ -2417,6 +2589,11 @@ describe('a lost answer', () => {
     expect(fake.readAt).toEqual([]);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fake.readAt).toEqual([sentAt + 10_000]);
+    // It may have been on its way until that Lo quit, just before this one started.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fake.readAt.at(-1)).toBe(sentAt + 31_000);
     expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({ text: 'Lost?', sent: null });
     expect(last()).toMatchObject([{ sending: 'notPosted' }]);
   });
@@ -2442,11 +2619,14 @@ describe('a lost answer', () => {
     const notPosted = writer(missing);
     await notPosted.made.send('t1', onPull, 'Lost?', 'now');
     missing.timeline.items = [pullComment('rozed-bot', 'Something else', aMomentOn())];
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(missing.afresh).toContain('Timeline');
-    expect(notPosted.last()).toMatchObject([{ sending: 'checking' }]);
-    missing.timelineRead();
-    await vi.advanceTimersByTimeAsync(0);
+    for (let looks = 0; looks < 3; looks += 1) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(missing.afresh.filter((name) => name === 'Timeline')).toHaveLength(looks + 1);
+      // Each may be from before GitHub had it, but the last.
+      expect(notPosted.last()).toMatchObject([{ sending: 'checking' }]);
+      missing.timelineRead();
+      await vi.advanceTimersByTimeAsync(0);
+    }
     expect(missing.timeline.reads).toBe(0);
     expect(notPosted.last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
     expect([...found.posted, ...missing.posted]).toHaveLength(2);
@@ -2477,8 +2657,10 @@ describe('a lost answer', () => {
       expect(last()).toMatchObject([{ restored: true, sending: 'checking', home: BLOCK }]);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(last()).toMatchObject([{ sending: 'checking' }]);
-      fake.timelineRead();
-      await vi.advanceTimersByTimeAsync(0);
+      for (let looks = 0; looks < 3; looks += 1) {
+        fake.timelineRead();
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
       expect(last()).toEqual(after);
     },
   );

@@ -300,7 +300,11 @@ where the action's target is.
   a popover: as soon as its tags, lines and count don't fit, lines or none, the card's gives up its
   count, then Resolve's words for its icon, and the popover's Resolve's words, then its count,
   before either cuts its lines. With nothing left to give up, it cuts its words at their end: never
-  under its buttons.
+  under its buttons. A row that a list can have hundreds of, as a thread's line under a review in
+  the timeline, takes `useGiveUpInList`, which measures them all together. That line gives up who
+  wrote the last reply, then "replies", then its tags, each for its mark, then its lines, and cuts
+  its file's name last, at its start (`cut-start`), since a name's end tells it from the others. Its
+  words take the room it has to spare, and none under 48 px (`cut-or-none`).
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -1096,14 +1100,14 @@ by its address: the empty disc, then the Swap, once.
   them. The way is a button under the file's header that says what a click shows, "Expand file" or
   "Show 18,000 lines", and runs what `za` runs there. Its tooltip gives the key.
 - Code is set as written: no ligatures. Every rule that sets the mono face turns them off with it.
-- A file's header reads once across both sides. Its arrows go to the change before and the next,
-  from the cursor, or from what's on screen of a file the cursor hasn't come to. They're shy, as its
-  `⋯` is, but in the pinned header, where they always show. The file you're in stays pinned at the
-  top of the diff, on an opaque band: the next file's header pushes it up as it comes under it, in
-  step with the scroll, and the row is that file's once its header reaches the top. A jump to
-  another file swaps the row's content in one Swap. What belongs to the file and not to a line (the
-  button that shows its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its
-  header, never a toast.
+- A file's header reads once across both sides, so its path has the room of both, not of a side. Its
+  arrows go to the change before and the next, from the cursor, or from what's on screen of a file
+  the cursor hasn't come to. They're shy, as its `⋯` is, but in the pinned header, where they always
+  show. The file you're in stays pinned at the top of the diff, on an opaque band: the next file's
+  header pushes it up as it comes under it, in step with the scroll, and the row is that file's once
+  its header reaches the top. A jump to another file swaps the row's content in one Swap. What
+  belongs to the file and not to a line (the button that shows its lines, a wait, a `Problem` such
+  as a refused "Mark viewed") is under its header, never a toast.
 - **The viewed ball is a checkbox drawn as the ball.** It has a checkbox's semantics
   (`role="checkbox"`, `aria-checked`, named "Viewed") and is never drawn as a box. A click marks or
   unmarks the file, as `e` does. Its tooltip is what a click does, with the key: "Mark viewed" or

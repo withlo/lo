@@ -318,10 +318,12 @@ and the whole-file view.
   or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the details are
   read again as Lo comes back in front after a minute or more away, and every 5 minutes: each shows
   then. Nor does GitHub say when it has gone over your marks for a push, so they're read once more
-  about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A repo's stacks
-  are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
-  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen.
+  about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge GitHub is
+  running for you is asked about after half a second, then each time a quarter as long again has
+  gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are checked every
+  2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
+  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
+  behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -1430,7 +1432,12 @@ switch's thumb spans both views on screen; `` ` `` steps the reading view, and `
 view. A link to code shows it in the diff on the right, its line Landing, and gives the code focus;
 `⌃o` goes back to where the link was. Focus moving from block to block in the overview, or from
 review to review and thread to thread on the timeline, takes the diff along, leaving focus where it
-is. Under 480 px, the timeline's markers are smaller, so its cards keep the room.
+is. Under 480 px, the timeline's markers are smaller, so its cards keep the room. However narrow it
+is, it never scrolls sideways: a row's words wrap beside its date, which stays on their first line,
+or goes under them where they'd have less room than a name takes. A thread's line under a review
+stays one line. Its words go first, then who wrote the last reply, then "replies", "Out of date" and
+"Resolved" for their marks, then its lines, and the file's name last, cut at its start so its end
+shows. What a line leaves out is in a tooltip, and a screen reader still hears it.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
@@ -1946,9 +1953,12 @@ of it.
 - **Where it starts.** On the text selected in the view, if it's within a line, or on what you
   searched for last in the tab. The first match is the first from where you are, and where you were
   goes in the tab's history, so `⌃o` comes back from a search.
+- **With no match** for what you've typed, or nothing typed, the view goes back to where the search
+  began: the cursor, the scroll, and a tab a match had shown. Take back the wrong letter, and you're
+  at the match again.
 - **Closing it.** `Esc` closes it from the bar or from the view, with the cursor, or the keyboard's
-  row or block, at the match you were at. Closed before it went to one, focus goes back where it
-  was, a comment box or the file tree. Left open, it's there again as its view comes back.
+  row or block, at the match you were at. Closed with none, focus goes back where it was, a comment
+  box or the file tree. Left open, it's there again as its view comes back.
 - **In code,** `/`, `n` and `N` are the bar's too with Vim keys off. With them on they're Vim's own,
   and `⌘F` opens the bar all the same.
 
@@ -2075,7 +2085,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **A write that gets no answer.** Lo says it didn't go only where its connection never opened, or
   Lo held it back. Once it has started on an open connection, GitHub may have done it, whatever
   broke then, as when the network changes under it. So Lo looks before it says how it went, as it
-  does when GitHub answers with an error that doesn't refuse it.
+  does when GitHub answers with an error that doesn't refuse it. A comment, review, edit, resolve or
+  delete that Lo finds there went. One it doesn't find counts as never having gone only 30 seconds
+  after the answer was lost, or after a restart, since what GitHub shows can lag behind what it
+  took. Once GitHub says it has a write, Lo says it went, though saving that on this computer fails.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't

@@ -79,7 +79,7 @@ export interface Found {
 export interface ViewFinder {
   /** What's found now, the same object until it changes: nothing until something's searched for. */
   readonly found: Found | undefined;
-  /** Whether the search has taken the reader to a match since it began. */
+  /** Whether the search has taken the reader to a match, and not back since. */
   readonly went: boolean;
   /** What of the view is searched, where that isn't all the reader reads in it: `code` in a diff. */
   readonly within?: 'code' | undefined;
@@ -88,7 +88,8 @@ export interface ViewFinder {
   /**
    * Finds `text`, whatever its case, and goes to the first match at or after where the reader was as
    * they started typing: as soon as it's found, or as it comes, while some of the view is on its way.
-   * With `stay`, it only marks them, the reader staying where they are.
+   * With none, or no text, it takes them back to where the search began, as it was on screen. With
+   * `stay`, it only marks them, the reader staying where they are.
    */
   find(text: string, options?: { readonly stay?: boolean }): void;
   /**
@@ -147,6 +148,11 @@ export interface FindSource {
   missed(): Missed;
   /** Where the reader is: at the match they were last taken to, until they go anywhere else. */
   here(): FindPlace;
+  /**
+   * Keeps where the reader is, and what's on screen, for a search that finds nothing to take them
+   * back to. What it returns does.
+   */
+  keep(): () => void;
   /** Highlights the matches of a search, or none once it's over. */
   draw(marks: Marks | undefined): void;
   /** Takes the reader to the match at `place`, and brings it on screen. */
@@ -217,8 +223,11 @@ export class Finder implements ViewFinder {
   #current: FindPlace | undefined;
   /** Where the reader was as they started typing, which each letter searches from again. */
   #from: FindPlace | undefined;
-  /** The match the search took them to last. */
-  #went: FindPlace | undefined;
+  /** Where they were before the search took them anywhere, and what takes them back there. */
+  #began: { readonly at: FindPlace; readonly back: () => void } | undefined;
+  /** Where the search took them last: to a match, or back to where it began. */
+  #put: FindPlace | undefined;
+  #went = false;
   /** What they've asked for that's still to do, first to last. */
   #asked: readonly Ask[] = [];
   /** Where the first of those goes on from, where that isn't where they are. */
@@ -234,7 +243,7 @@ export class Finder implements ViewFinder {
   }
 
   get went(): boolean {
-    return this.#went !== undefined;
+    return this.#went;
   }
 
   subscribe(listener: () => void): () => void {
@@ -244,6 +253,8 @@ export class Finder implements ViewFinder {
 
   find(text: string, { stay = false }: { readonly stay?: boolean } = {}): void {
     if (text === '') {
+      this.#goBack();
+      this.#from = undefined;
       this.#stop();
       return;
     }
@@ -255,7 +266,11 @@ export class Finder implements ViewFinder {
     }
     const here = this.#source.here();
     // Gone anywhere since but where the search took them, they start again from there.
-    const taken = this.#went !== undefined && isSame(this.#went, here);
+    const taken = this.#put !== undefined && isSame(this.#put, here);
+    if (!taken) {
+      this.#began = { at: here, back: this.#source.keep() };
+      this.#went = false;
+    }
     if (this.#from === undefined || !taken) this.#from = here;
     this.#sought = sought;
     this.#hits = [];
@@ -291,7 +306,9 @@ export class Finder implements ViewFinder {
 
   end(): void {
     this.#from = undefined;
-    this.#went = undefined;
+    this.#began = undefined;
+    this.#put = undefined;
+    this.#went = false;
     this.#stop();
   }
 
@@ -398,8 +415,9 @@ export class Finder implements ViewFinder {
       } else if (ask !== 0 && this.#more() > 0) {
         this.#open(rest);
         return;
-      } else if (ask !== 'more' && isComing(this.#source.missed())) {
-        break;
+      } else {
+        if (ask === 0) this.#goBack();
+        if (ask !== 'more' && isComing(this.#source.missed())) break;
       }
       this.#asked = rest;
       this.#origin = undefined;
@@ -451,9 +469,21 @@ export class Finder implements ViewFinder {
   /** Makes the match at `place` the one the reader is at, and takes them there. */
   #take(place: FindPlace): void {
     this.#source.go(place);
-    this.#went = place;
+    this.#put = place;
+    this.#went = true;
     this.#current = place;
     this.#draw();
+  }
+
+  /**
+   * Takes the reader back to where the search began, if it took them away. The next letter still
+   * searches from where the last did, so taking back a wrong one finds the same match again.
+   */
+  #goBack(): void {
+    if (!this.#went || this.#began === undefined) return;
+    this.#began.back();
+    this.#put = this.#began.at;
+    this.#went = false;
   }
 
   #draw(): void {

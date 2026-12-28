@@ -163,6 +163,34 @@ describe('closing a tab', () => {
     tabs.close('gone');
     expect(heard).toEqual([]);
   });
+
+  it('closes several in one change, to be reopened one by one, each where it was', () => {
+    const { tabs, heard } = three();
+    tabs.open({ kind: 'settings' });
+    tabs.select({ id: 't2' });
+    heard.length = 0;
+    // One that isn't open is passed over.
+    tabs.close('t4', 'gone', 't1', 't2');
+    expect(heard.map(names)).toEqual([['*lo#1']]);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*bat#7', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd#2212', 'bat#7', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#2212', 'bat#7', 'lo#1', '*settings']);
+  });
+
+  it('closes several and shows the one shown last of those left, or Recent with none', () => {
+    const { tabs, heard } = three();
+    tabs.open({ kind: 'settings' });
+    tabs.select({ id: 't2' });
+    tabs.select({ id: 't4' });
+    heard.length = 0;
+    tabs.close('t4', 't2');
+    expect(heard.map(names)).toEqual([['fd#2212', '*lo#1']]);
+    tabs.close('t1', 't3');
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
+  });
 });
 
 describe('reopening a closed tab', () => {

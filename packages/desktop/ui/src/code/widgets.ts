@@ -64,27 +64,37 @@ export interface HeaderInfo {
 }
 
 /**
- * Which of a header's two groups a column draws. A file's header is one band across both sides:
- * the left column draws its start, the path and the counts, and the right column its end, from the
- * tags to the `⋯`. One column, inline, draws both.
+ * Which end of a header's band a column draws. A file's header is one band across both sides, and
+ * the right column, over the left, draws all it says, from where the left one's code starts: the
+ * path has the room the whole band leaves it. The left column draws its `start`, the ground alone,
+ * and the bubble of the file's own threads in its lane. One column, inline, draws `both`.
  */
 export type HeaderPart = 'start' | 'end' | 'both';
 
-/**
- * The file whose header the cursor is on, shared by every column's headers and kept by the view:
- * that header's band is marked, whichever column the cursor is in, and `ringed` too while the keys
- * are the code's and one of them brought it there. None while the cursor is on a line.
- */
-export interface HeaderCursor {
+/** What every column's headers share, kept by the view, which each reads as it's drawn. */
+export interface HeadersShared {
+  /**
+   * The file whose header the cursor is on: that header's band is marked, whichever column the
+   * cursor is in. None while the cursor is on a line.
+   */
   file: number | undefined;
+  /** Whether that band is ringed too, while the keys are the code's and one of them brought it there. */
   ringed: boolean;
+  /** How far over the left column the right one's headers reach, in pixels. */
+  reach: number;
 }
 
-/** Marks a file's header `head` as `cursor` is on it, or not. */
-export function markHeader(head: Element, file: number, cursor: HeaderCursor): void {
-  const on = cursor.file === file;
+/** Marks a file's header `head` as the cursor is on it, or not. */
+export function markHeader(head: Element, file: number, headers: HeadersShared): void {
+  const on = headers.file === file;
   head.classList.toggle('is-keyed', on);
-  head.classList.toggle('is-ringed', on && cursor.ringed);
+  head.classList.toggle('is-ringed', on && headers.ringed);
+}
+
+/** Has what the right column's header `head` says start `reach` pixels back, over the left one. */
+export function reachHeader(head: Element, reach: number): void {
+  const start = head.querySelector<HTMLElement>(':scope > .lo-diffhead__start');
+  if (start) start.style.marginInlineStart = `${-reach}px`;
 }
 
 /** The row's key a file's header carries, which the cursor's mark and the pinned row find it by. */
@@ -108,7 +118,7 @@ export function moreLabel(path: string): string {
 
 /**
  * A header's start: the path, the folder in `lo-fg-muted` and the name whole, then its note: a
- * rename's old path and the counts. Narrow, it gives up its note, then its folder (`headerSteps`).
+ * rename's old path and the counts. Narrow, it gives up its note, then its folder (`HEADER_STEPS`).
  */
 function headerStart(info: HeaderInfo): HTMLElement[] {
   const { header } = info;
@@ -217,22 +227,14 @@ function jumpButton(command: string, icon: IconName, label: string): HTMLElement
  */
 const HEADER_STEPS = ['note', 'folders'] as const;
 
-/**
- * Fits a header to its band, as each is drawn and as its room changes: side by side, the pinned
- * copy's two halves each in its column, as each column's own header is, and otherwise the whole
- * band at once, so an inline header gives up its tags with its counts.
- */
+/** Fits a header to its band, as it's drawn and as its room changes. */
 export function fitHeader(head: HTMLElement): void {
-  if (!head.isConnected) return;
-  const parts = [...head.querySelectorAll<HTMLElement>(':scope > [data-fit]')];
-  const halves = head.parentElement?.classList.contains('is-split') === true;
-  for (const each of halves ? [head] : parts) each.removeAttribute('data-gave-up');
-  for (const each of halves ? parts : [head]) giveUp(each, HEADER_STEPS);
+  if (head.isConnected) giveUp(head, HEADER_STEPS);
 }
 
 /**
- * Every header drawn, fitted again as its band, or a half of it, changes width: one observer for
- * all of them, which a header leaves as it's taken down (`unwatchHeader`).
+ * Every header drawn, fitted again as its band, or the room of a group in it, changes width: one
+ * observer for all of them, which a header leaves as it's taken down (`unwatchHeader`).
  */
 const resized =
   typeof ResizeObserver === 'undefined'
@@ -250,7 +252,7 @@ const resized =
 function watchHeader(head: HTMLElement): void {
   if (!resized) return;
   resized.observe(head);
-  // The pinned copy's halves change width with the sides, inside a band that doesn't.
+  // Side by side, how far the start reaches back can change while its column keeps its width.
   for (const part of head.querySelectorAll(':scope > [data-fit]')) resized.observe(part);
 }
 
@@ -262,7 +264,7 @@ export function unwatchHeader(head: HTMLElement): void {
 }
 
 /**
- * A file's header band, or the part of it one column draws. `pinned` for the copy the view pins
+ * A file's header band, or the end of it one column draws. `pinned` for the copy the view pins
  * under its bar, which takes no row's key, so nothing lines it up or marks it. It fits itself to its
  * band from the frame it's first laid out in (`fitHeader`), until `unwatchHeader`.
  */
@@ -278,20 +280,15 @@ export function drawHeader(
   if (header.change === 'deleted') head.classList.add('is-deleted');
   if (!pinned) head.dataset.row = headerRow(file);
   head.dataset.file = String(file);
-  // Each half names its file, though only the left draws the path.
+  // Each half names its file, though only the right draws the path.
   head.dataset.path = info.path;
+  if (part === 'start') return head;
   // Each group draws what it holds whole, or what it gives up gives way: never cut past its end.
-  if (part !== 'end') {
-    const start = element('span', 'lo-diffhead__start');
-    start.dataset.fit = '';
-    start.append(...headerStart(info));
-    head.append(start);
-  }
-  if (part !== 'start') {
-    const end = headerEnd(info);
-    end.dataset.fit = '';
-    head.append(end);
-  }
+  const start = element('span', 'lo-diffhead__start');
+  start.append(...headerStart(info));
+  const end = headerEnd(info);
+  for (const group of [start, end]) group.dataset.fit = '';
+  head.append(start, end);
   watchHeader(head);
   return head;
 }
@@ -383,14 +380,14 @@ export interface FileBubble {
 }
 
 /**
- * A file's header, or the part of it its column draws, with the row under it where the file has
+ * A file's header, or the end of it its column draws, with the row under it where the file has
  * no lines on this side to put it in place of, and under that the threads and comment boxes on the
  * file, on the side they're on. A `Problem` with the file comes first under the header, in the
  * element the caller drew it in, which moves into whichever block draws it last. Each is part of
  * the header's block, not a block after it: CodeMirror's decoration cursor can lose a block that
  * sits after another at the same place when a chunk of decorations ends between them, and then
- * draws it where it shouldn't, above the lines it draws. The column that draws the path draws the
- * bubble of the file's threads, in the lane its band covers.
+ * draws it where it shouldn't, above the lines it draws. The left column draws the bubble of the
+ * file's threads, in the lane its band covers.
  */
 export class HeaderWidget extends WidgetType {
   readonly file: number;
@@ -398,7 +395,7 @@ export class HeaderWidget extends WidgetType {
   readonly part: HeaderPart;
   readonly row: FileRow | undefined;
   readonly under: UnderHeader | undefined;
-  readonly cursor: HeaderCursor;
+  readonly headers: HeadersShared;
   readonly problem: HeaderProblem | undefined;
   readonly bubble: FileBubble | undefined;
   /** Whether its bubble tints from the colour it had, which it does the first time it's drawn. */
@@ -408,7 +405,7 @@ export class HeaderWidget extends WidgetType {
     file: number,
     info: HeaderInfo,
     part: HeaderPart,
-    cursor: HeaderCursor,
+    headers: HeadersShared,
     row?: FileRow,
     under?: UnderHeader,
     problem?: HeaderProblem,
@@ -418,7 +415,7 @@ export class HeaderWidget extends WidgetType {
     this.file = file;
     this.info = info;
     this.part = part;
-    this.cursor = cursor;
+    this.headers = headers;
     this.row = row;
     this.under = under;
     this.problem = problem;
@@ -430,7 +427,7 @@ export class HeaderWidget extends WidgetType {
       other.file === this.file &&
       other.part === this.part &&
       other.info === this.info &&
-      other.cursor === this.cursor &&
+      other.headers === this.headers &&
       other.problem?.dom === this.problem?.dom &&
       other.problem?.drawing === this.problem?.drawing &&
       sameRow(other.row, this.row) &&
@@ -443,7 +440,8 @@ export class HeaderWidget extends WidgetType {
 
   toDOM(): HTMLElement {
     const head = drawHeader(this.file, this.info, this.part);
-    markHeader(head, this.file, this.cursor);
+    markHeader(head, this.file, this.headers);
+    if (this.part === 'end') reachHeader(head, this.headers.reach);
     const { bubble } = this;
     if (bubble) {
       const control = bubbleElement(bubble.bubble, {

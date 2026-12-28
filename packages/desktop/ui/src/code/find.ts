@@ -281,6 +281,8 @@ export interface DiffHost {
   missed(): Missed;
   /** Where the reader is: line 0 for a file's header, and column -1 for before all of a line. */
   reader(): DiffPlace;
+  /** Keeps where the reader is, and what's on screen: what it returns goes back to it. */
+  keep(): () => void;
   /** Puts the cursor there, and brings the line on screen. */
   go(at: DiffPlace): void;
   /** Highlights the matches of `sought`, if any, `at` as the one the reader is at. */
@@ -309,6 +311,7 @@ export function diffFinder(host: DiffHost): Finder {
         const at = place.line === 0 ? -1 : (partOf(file)?.at(place) ?? -1);
         return { part: file, at };
       },
+      keep: () => host.keep(),
       draw(marks) {
         const on = marks?.current;
         const place = on && partOf(on.part)?.placeAt(on.at);
@@ -337,12 +340,20 @@ function piecesOf(doc: Text): Pick<Part, 'pieces' | 'text'> {
 }
 
 /**
- * Finds text in `view`, whose one document is all there is: the reader is at `here`, and `go` takes
- * them to a match.
+ * Finds text in `view`, whose one document is all there is: the reader is at `here`, `go` takes them
+ * to a match, and `keep` keeps where they are, for what it returns to go back to.
  */
 export function docFinder(
   view: EditorView,
-  { here, go }: { readonly here: () => number; readonly go: (pos: number) => void },
+  {
+    here,
+    go,
+    keep,
+  }: {
+    readonly here: () => number;
+    readonly go: (pos: number) => void;
+    readonly keep: () => () => void;
+  },
 ): Finder {
   let made: { readonly of: Text; readonly part: Part } | undefined;
   return new Finder({
@@ -354,6 +365,7 @@ export function docFinder(
     },
     missed: () => [],
     here: () => ({ part: 0, at: here() }),
+    keep,
     draw: (marks) => highlightMatches(view, marks?.sought, marks?.current?.at),
     go: ({ at }) => go(at),
     open: () => {},
