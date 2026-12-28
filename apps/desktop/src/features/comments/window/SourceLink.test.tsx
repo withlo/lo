@@ -73,16 +73,15 @@ describe('linesIn', () => {
 
   it('finds none at another commit, in another file, with no lines, or before there’s a diff', () => {
     const shown = at('a.ts');
-    for (const url of [
+    const elsewhere = [
       `${PAGE}/${'b'.repeat(40)}/a.ts#L7`,
       `${PAGE}/main/a.ts#L7`,
       `${PAGE}/${HEAD}/b.ts#L7`,
       `${PAGE}/${HEAD}/a.ts`,
       `${PAGE}/${HEAD}/%zz#L7`,
       `https://github.example/rozed-dev/e2e/blob/${HEAD}/a.ts#L7`,
-    ]) {
-      expect(linesIn(shown, url), url).toBeUndefined();
-    }
+    ];
+    expect(elsewhere.filter((url) => linesIn(shown, url) !== undefined)).toEqual([]);
     expect(linesIn(undefined, `${PAGE}/${HEAD}/a.ts#L7`)).toBeUndefined();
     expect(linesIn({ ...shown, files: null }, `${PAGE}/${HEAD}/a.ts#L7`)).toBeUndefined();
   });

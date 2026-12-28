@@ -54,10 +54,10 @@ export function sharesOf(blocks: readonly unknown[], replaced = ''): ReadonlyMap
     left -= Math.min(left, pieces);
   };
   for (const node of nodesIn(blocks)) {
-    if (isKind<Code>(node, 'code')) {
+    if (isWritten<Code>(node, 'code')) {
       const lines = isDiff(node) ? linesOf(node.text).length : 0;
       grant(node, lines + marksIn(node.text), (node.tokens?.length ?? 0) / 3);
-    } else if (isKind<Suggestion>(node, 'suggestion')) {
+    } else if (isWritten<Suggestion>(node, 'suggestion')) {
       grant(node, marksIn(node.text) + marksIn(node.removed ?? replaced));
     }
   }
@@ -78,8 +78,12 @@ export function useShare(
 
 const NONE: Share = { most: 0, atOnce: false };
 
-function isKind<Node extends { kind: string }>(node: object, kind: Node['kind']): node is Node {
-  return 'kind' in node && node.kind === kind;
+/**
+ * Whether `node` is a block of `kind`, by the text it holds too: a link's target can be of the same
+ * kind, as one to code in an overview is.
+ */
+function isWritten<Node extends Code | Suggestion>(node: object, kind: Node['kind']): node is Node {
+  return 'kind' in node && node.kind === kind && 'text' in node && typeof node.text === 'string';
 }
 
 /**

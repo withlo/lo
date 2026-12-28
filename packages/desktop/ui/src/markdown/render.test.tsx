@@ -11,13 +11,13 @@ import {
   markdownTree,
   type Block,
   type Code,
-  type CodeSource,
   type Image,
   type Inline,
+  type Plain,
   type Tree,
 } from '@lo/markdown';
 
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 
 import { buildCss, hasRule } from '../../scripts/stylesheet.ts';
 import { cleanUp, click, disallowed, ids, press, render, rerender } from '../../test/dom.ts';
@@ -34,6 +34,7 @@ import {
   MarkdownProvider,
   MAX_IMAGES,
   type Followed,
+  type MarkdownExtension,
   type Rendering,
 } from './index.ts';
 import { MOST_PIECES } from './shares.ts';
@@ -284,13 +285,13 @@ describe('Markdown', () => {
   });
 
   it('draws the first lines of a post’s diffs as lines, and the rest of them as text', () => {
-    const lines = MOST_PIECES / 2;
-    const diff: Code = { kind: 'code', language: 'diff', text: '+a\n'.repeat(lines) };
+    const half = MOST_PIECES / 2;
+    const diff: Code = { kind: 'code', language: 'diff', text: '+a\n'.repeat(half) };
     const page = render(<Markdown tree={tree([diff, { ...diff }, { ...diff }])} />);
     const blocks = [...page.querySelectorAll('pre > code')];
     expect(blocks.map((each) => each.querySelectorAll('ins > span').length)).toEqual([
-      lines,
-      lines,
+      half,
+      half,
       0,
     ]);
     expect(blocks[2]?.textContent).toBe(diff.text.trimEnd());
@@ -347,12 +348,7 @@ describe('Markdown', () => {
     expect(numbers.classList).toContain('select-none');
     expect(page.querySelector('code')?.textContent).toBe(code.text);
     // Whoever shows the document can put its own name there, in place of the link or around it.
-    const source = (from: CodeSource, own: ReactNode) => (
-      <b>
-        {from.line} {own}
-      </b>
-    );
-    const named = render(<Markdown tree={tree([code])} extension={{ source }} />);
+    const named = render(<Markdown tree={tree([code])} extension={NAMED} />);
     expect(named.querySelector('b [role="link"]')?.textContent).toBe('r/a.ts');
     const one: Code = { ...code, text: 'x', from: { ...code.from!, commit: '0123abc' } };
     expect(render(<Markdown tree={tree([one])} />).textContent).toContain('line 7 · 0123abc');
@@ -500,7 +496,15 @@ describe('Markdown', () => {
   });
 });
 
-/** `blocks` drawn as markup, under a rendering with `rendering`'s settings. */
+/** Puts a name of its own over code shown in place of a link to it, around the link. */
+const NAMED: MarkdownExtension<Plain> = {
+  source: (from, link) => (
+    <b>
+      {from.line} {link}
+    </b>
+  ),
+};
+
 /** A suggested change's lines, in `group`, its `del` or `ins`, each as its sign and its text. */
 function lines(group: Element | null | undefined): string[][] {
   const [signs = [], code = []] = [...(group?.children ?? [])].map((each) =>
@@ -509,6 +513,7 @@ function lines(group: Element | null | undefined): string[][] {
   return signs.map((sign, at) => [sign, code[at] ?? '']);
 }
 
+/** `blocks` drawn as markup, under a rendering with `rendering`'s settings. */
 function drawn(blocks: Block[], rendering: Partial<Rendering>): string {
   return renderToStaticMarkup(
     <MarkdownProvider
