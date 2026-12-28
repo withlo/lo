@@ -10,6 +10,7 @@ import {
   causeOf,
   decideAccount,
   GithubError,
+  isIssue,
   PENDING_REVIEW,
   PULL_REQUEST_SIDEBAR,
   PUSH_HISTORY,
@@ -21,6 +22,7 @@ import {
   RepoRef,
   TIMELINE,
   type AccountDecision,
+  type GithubClient,
   type Poller,
   type PollEvent,
   type PullRequest,
@@ -1249,9 +1251,15 @@ export class PullTab {
           void this.#open();
           return undefined;
         }
+        const issue =
+          problem.kind === 'notFound' &&
+          acting.kind === 'account' &&
+          (await this.#isIssue(acting.login));
+        if (this.#stale(turn)) return undefined;
         const again = problem.kind === 'failed' ? this.#scheduleRead() : undefined;
-        this.#problem =
-          problem.kind === 'failed' ? { ...problem, retryAt: again ?? null } : problem;
+        if (problem.kind === 'failed') this.#problem = { ...problem, retryAt: again ?? null };
+        else if (problem.kind === 'notFound' && issue) this.#problem = { ...problem, issue };
+        else this.#problem = problem;
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
         return undefined;
       }
@@ -1267,6 +1275,18 @@ export class PullTab {
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
       }
       return undefined;
+    }
+  }
+
+  /** Whether the tab's number is an issue's, as account `login` sees it. */
+  async #isIssue(login: string): Promise<boolean> {
+    const asked = (client: GithubClient) => isIssue(client, this.pull);
+    try {
+      if (!this.#poller) return await asked(await this.#options.github.client(login));
+      const waited = (): ReadPriority => (this.#active ? 'foreground' : 'background');
+      return await this.#poller.readOnce(asked, this.#reads.signal, waited);
+    } catch {
+      return false;
     }
   }
 

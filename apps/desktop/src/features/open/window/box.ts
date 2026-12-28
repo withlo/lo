@@ -18,10 +18,17 @@ import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts'
 import { openedLinks, refreshRecent } from './actions.ts';
 import { grown, groupsOf, knownPull, type Groups, type Listing, type Row } from './listing.ts';
 import { main } from './main.ts';
-import { layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
+import { issueLink, layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
 import { recentStore } from './rows.ts';
 import { readTyped, type RepoName, type Typed } from './typed.ts';
-import { blockedWords, isNotPull, refusalReason, wayLabel, type BlockedWay } from './words.ts';
+import {
+  blockedWords,
+  isNotPull,
+  ON_GITHUB,
+  refusalReason,
+  wayLabel,
+  type BlockedWay,
+} from './words.ts';
 
 /**
  * Something the box was asked to do that failed, said under its field as an error: what failed, why
@@ -470,8 +477,8 @@ export async function openText(
 /**
  * Does what `⏎` does on `row`. Its pull request opens as the account the row names, or the one main
  * chooses where it names none. A row for another account has main remember it for the pull request's
- * owner, or for its repository alone when the owner's repositories open with another. On one that
- * can't be opened, it only says why again: what helps has rows of its own.
+ * owner, or for its repository alone when the owner's repositories open with another. An issue opens
+ * on GitHub. On one that can't be opened, it only says why again: what helps has rows of its own.
  */
 export function openListed(row: Row): void {
   if (boxStore.getState().opening || waits(row)) return;
@@ -489,6 +496,10 @@ export function openListed(row: Row): void {
       const { pull, blocked } = row;
       if (blocked === undefined) {
         void openText(rowLink(pull), pull.login ? { login: pull.login } : undefined);
+        return;
+      }
+      if (blocked.why.kind === 'issue') {
+        void openText(issueLink(pull));
         return;
       }
       const { title, reason } = blockedWords(blocked.why, blocked);
@@ -510,6 +521,7 @@ export function rowAction(row: Row): string | undefined {
     case 'way':
       return wayLabel(row.way);
     case 'pull':
+      if (row.blocked?.why.kind === 'issue') return ON_GITHUB;
       // Its number, not a second "Open" beside the state's name.
       return row.blocked === undefined ? `Open #${row.pull.number}` : undefined;
     default:

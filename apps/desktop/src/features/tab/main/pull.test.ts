@@ -410,6 +410,23 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('says a number is an issue’s', async () => {
+    const replayed = replayFetch('app_e2e');
+    const { github } = replayGithub('app_e2e', {
+      fetch: (input, init) =>
+        new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(
+          '/issues/9999',
+        )
+          ? Promise.resolve(Response.json({ number: 9999, title: 'It hangs' }))
+          : replayed(input, init),
+    });
+    const git = await testGit();
+    const { tab, sent } = tabFor({ github, git, link: { ...E2E, number: 9999 } });
+    tab.show();
+    await expect.poll(() => sent.pull?.problem).toMatchObject({ kind: 'notFound', issue: true });
+    tab.close();
+  });
+
   it('reads a repository no account can see without signing in, and says when GitHub has no such pull request', async () => {
     const { github } = replayGithub('app_e2e');
     const git = await testGit();
