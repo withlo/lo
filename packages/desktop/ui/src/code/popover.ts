@@ -582,10 +582,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
 
   still(): void {
     if (this.#state === 'closed') return;
-    // The style it's in now is the one it stays in: with its Pop back, for as it closes, none runs.
-    this.dom.classList.remove(POP);
-    void getComputedStyle(this.dom).opacity;
-    this.dom.classList.add(POP);
+    // Asked for, its style is worked out first, so a Pop that's to start with the next frame is here.
+    for (const pop of this.dom.getAnimations?.() ?? []) pop.finish();
   }
 
   /**

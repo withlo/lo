@@ -115,6 +115,19 @@ export const BODY_LIMIT = 262_144;
  */
 const sendId = z.uuid();
 
+/** What starts the ID a comment is drawn under until GitHub's is known: none of GitHub's has a `:`. */
+const SENT = 'sent:';
+
+/** The ID the comment of send `send`, and the thread it starts, are drawn under until GitHub's. */
+export function sentId(send: string): string {
+  return `${SENT}${send}`;
+}
+
+/** Whether `id`, a thread's, a comment's or a pending review's, is one GitHub hasn't given yet. */
+export function isGoing(id: string): boolean {
+  return id.startsWith(SENT);
+}
+
 /**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
@@ -600,6 +613,11 @@ export type UploadProgressRow = z.output<typeof uploadProgress>;
  * - `cantResolve`: GitHub doesn't let you resolve the thread, or unresolve it (`resolved` false);
  * - `changed`: the comment was edited on GitHub since the edit started, or since the delete was
  *   asked;
+ * - `posted`: the comment was in your pending review as its delete was asked, and has been posted with
+ *   it since;
+ * - `replied`: it has a reply its delete's question didn't know of, which said the thread goes with it;
+ * - `alone`: it's its thread's only comment by now, so that would go with it, which the question didn't
+ *   say;
  * - `gone`: the thread or the comment is gone from GitHub;
  * - `busy`: it's being sent, or Lo is still looking whether it went;
  * - `noBase`: the edit's draft lost the text it started from, so it can only be discarded;
@@ -612,6 +630,9 @@ const actRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('notAllowed'), reasons: z.array(z.string()) }),
   z.strictObject({ kind: z.literal('cantResolve'), resolved: z.boolean() }),
   z.strictObject({ kind: z.literal('changed') }),
+  z.strictObject({ kind: z.literal('posted') }),
+  z.strictObject({ kind: z.literal('replied') }),
+  z.strictObject({ kind: z.literal('alone') }),
   z.strictObject({ kind: z.literal('gone') }),
   z.strictObject({ kind: z.literal('busy') }),
   z.strictObject({ kind: z.literal('noBase') }),
@@ -651,6 +672,9 @@ export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
     case 'notAllowed':
     case 'cantResolve':
     case 'changed':
+    case 'posted':
+    case 'replied':
+    case 'alone':
     case 'gone':
     case 'quit':
     case 'github':
@@ -683,7 +707,9 @@ export type Change = z.output<typeof change>;
  * couldn't read whether it did. One refused, whoever asked hears of from the answer, and it goes;
  * where they had gone by then, as Lo quit or its window closed, it's `notDone` too, with why
  * (`refusal`). One sent before Lo last quit, which ended the wait for its answer (`earlier`), may
- * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`.
+ * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`. A
+ * comment to delete that GitHub still had as Lo looked, or couldn't say it hadn't, is `back` on its
+ * card while it's `checking`.
  */
 export const actRow = z.strictObject({
   thread: nodeId.nullable(),
@@ -692,6 +718,7 @@ export const actRow = z.strictObject({
   stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'notShown', 'unknown']),
   refusal: actRefusal.optional(),
   earlier: z.boolean().optional(),
+  back: z.boolean().optional(),
 });
 export type ActRow = z.output<typeof actRow>;
 

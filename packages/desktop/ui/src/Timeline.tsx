@@ -1107,9 +1107,11 @@ function Under({
       className={`tl-row flex tl-marked tl-under ${on ? 'tl-current' : ''} ${last ? 'pb-8' : ''} ${className}`}
     >
       <span className="tl-marker flex-none" aria-hidden="true" />
-      {/* Over the card's own edge, which is a ring outside its box. */}
+      {/* Over the card's own edge, which is a ring outside its box. A line far off screen is wider
+          than it until it's fitted (`useGiveUpInList`), which mustn't let the timeline scroll
+          sideways. */}
       <div
-        className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : ''}`}
+        className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : 'overflow-x-clip'}`}
       >
         <div
           className={`flex min-h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${ringed ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}

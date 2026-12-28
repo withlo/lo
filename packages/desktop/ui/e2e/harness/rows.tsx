@@ -269,6 +269,19 @@ const rows = {
     await window.waits.frames(`the line laid out ${width} px wide`, 2);
     return lineOf(allLines()[0]!);
   },
+  /**
+   * How much wider than the pane, once it's `width` wide, what's in it is in any frame until the
+   * last line is fitted.
+   */
+  async spare(width: number): Promise<number> {
+    pane().style.width = `${width}px`;
+    let spare = 0;
+    while (rows.last() === '') {
+      await window.waits.frames(`the last line fitted ${width} px wide`);
+      spare = Math.max(spare, pane().scrollWidth - pane().clientWidth);
+    }
+    return spare;
+  },
   /** What the last line has given up. */
   last: (): string => lineOf(allLines().at(-1)!).gaveUp,
   /** The first line says only its file's name and its line, drawn again: what it gave up then. */

@@ -688,12 +688,16 @@ test('a thread on screen is written in there at once, with no wait', async () =>
     expect(boxes(host).filter(({ focused }) => focused)).toHaveLength(1);
     type(` ${key}`);
   }
-  // Beside its lines, each open box closed as the next opened, its words kept.
+  // Beside its lines, each open box closed as the next opened, its words kept. The last one, still
+  // open, saves its own once typing stops: maybe by now.
   await settled();
-  expect(asked('comments.draft')).toMatchObject([
-    { place: { kind: 'reply', thread: 'T2' }, text: ' r' },
-    { place: { kind: 'edit', thread: 'T2' }, text: 'Why? i' },
-  ]);
+  for (const [kind, text] of [
+    ['reply', ' r'],
+    ['edit', 'Why? i'],
+  ]) {
+    const place: unknown = expect.objectContaining({ kind, thread: 'T2' });
+    expect(asked('comments.draft')).toContainEqual(expect.objectContaining({ place, text }));
+  }
 });
 
 test.each([

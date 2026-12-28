@@ -60,8 +60,11 @@ export interface WriteTurn {
   readonly pull: PullRef;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
-  /** The comments Lo has added to your pending review since it started, by node ID. */
-  readonly added: ReadonlySet<string>;
+  /**
+   * The comments Lo has added to your pending review since it started, by node ID: the ID each was
+   * shown by until GitHub named it.
+   */
+  readonly made: ReadonlyMap<string, string>;
   /**
    * Sends `write` through the account's poller (`sendReview`), so the next write plans from your
    * pending review as read after its answer. `going` is called right before it goes, and nothing's
@@ -70,17 +73,50 @@ export interface WriteTurn {
   send(write: ReviewWrite, going?: () => void): Promise<Sent | ReviewWriteRefusal>;
 }
 
+/** How what a review pressed goes with stands, of what GitHub hadn't answered for by then. */
+export interface GoesWith {
+  /** How many comments, edits and deletes it still hasn't. */
+  readonly left: number;
+  /** How many of those had their answer lost, and are looked for on GitHub. */
+  readonly checking: number;
+  /** What keeps it from going as it was pressed: the comments that's so of, by the IDs it shows. */
+  readonly not: Readonly<Record<NotWith, readonly string[]>>;
+}
+
+/**
+ * Why a review can't go as it was pressed: a comment it shows wasn't sent, or an edit of one wasn't
+ * saved (`unsaved`), or nobody can say it went (`unconfirmed`); the delete of another didn't go
+ * (`undeleted`); or, since it was pressed, you `deleted` one it shows, or `changed` it.
+ */
+export type NotWith = 'unsent' | 'unsaved' | 'undeleted' | 'unconfirmed' | 'deleted' | 'changed';
+
 /** Each view's threads and your pending review, and the writes to its pull request. */
 export interface ReviewsService {
   /** View `id`'s threads and your pending review as main last read them: nothing for one it doesn't follow. */
   current(id: string): { threads: ThreadsView | undefined; review: ReviewView | undefined };
   /**
    * Runs `write` as the next write to view `id`'s pull request, as its account, once the last one
-   * has its answer: one write to a pull request goes at a time, comments and reviews alike. Throws
-   * an `IpcError`: `missing` for no such view, `refused` for one that acts as nobody or shows a run
-   * of a stack's layers.
+   * has its answer, and `until` has settled, which it fails with: one write to a pull request goes
+   * at a time, comments and reviews alike. Throws an `IpcError`: `missing` for no such view,
+   * `refused` for one that acts as nobody or shows a run of a stack's layers.
    */
-  inTurn<T>(id: string, write: (turn: WriteTurn) => Promise<T>): Promise<T>;
+  inTurn<T>(
+    id: string,
+    write: (turn: WriteTurn) => Promise<T>,
+    until?: Promise<unknown>,
+  ): Promise<T>;
+  /**
+   * Follows what a review of `pull` that `login` presses now goes with, of what GitHub hasn't answered
+   * for yet: the pending comments it shows by `ids` that are on their way, the edits of any, and the
+   * deletes of others. `heard` hears each time that changes, or `login` deletes or edits one it shows,
+   * until `stop`, and `now` is how it stands.
+   */
+  goesWith(
+    login: string,
+    pull: PullRef,
+    ids: readonly string[],
+    heard: (now: GoesWith) => void,
+  ): { readonly now: GoesWith; readonly stop: () => void };
   /**
    * Whether a comment `login` pressed to go in their pending review of `pull` waits for a file in it
    * to upload: that review, on screen with it, isn't submitted without it.

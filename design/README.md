@@ -764,7 +764,8 @@ that floats.
   `ya` from the diff. Keep each toast the same object while it shows. To show one again, as a second
   "Copied path", put a new object with the same `id` in `toasts`: it stays in its place and its time
   starts over. What else floats at the window's foot, with buttons a toast would cover, calls
-  `toastsOver` while it shows: toasts go over it.
+  `toastsOver` while it shows: toasts go over it, and back down after, once the pointer and focus
+  are off them.
 - **`Problem`** is something that went wrong, in one shape: what failed, why, the one thing to do,
   and the raw text behind Details with Copy. The action's label starts with a verb, and is a node,
   so a name that's code stays code in it: "Open `settings.json`". `layout="view"` takes a failed
@@ -1095,8 +1096,9 @@ by its address: the empty disc, then the Swap, once.
   with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked
   out. A short fold opens whole and offers none, and one at the top or the foot of a file opens from
   the end its changes are at.
-- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`). No line
-  breaks between its indent and a word too long for the row, which would leave its first row empty:
+- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`), and at
+  most a third of the way across the view, so a line indented far in changes no other line. No line
+  breaks between its indent and a word too long for any row, which would leave its first row empty:
   the word breaks inside.
 - Whitespace changes show by default; a re-indented line highlights only its new leading spaces.
 - Generated files, lockfiles and very large files start collapsed with a reason and a way to open
@@ -1222,11 +1224,11 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
-  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
-  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
-  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
-  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
-  again" only once Lo has read that the thread isn't resolved.
+  that's known. If three looks can't tell, its box opens again, saying "Comment not confirmed", and
+  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
+  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
+  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
+  "Try again" only once Lo has read that the thread isn't resolved.
 - **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place

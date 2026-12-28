@@ -68,6 +68,7 @@ export default defineFeature(contract, {
           started().submit(id, on, event, body, { ...pressed, page }),
         ),
       ),
+    takeBack: ({ id }) => started().takeBack(id),
     check: ({ id }) => started().check(id),
     unsaid: () => started().unsaid(),
     openAgain: ({ pull: { owner, repo, number }, as }, { use }) =>

@@ -105,6 +105,7 @@ function useStanding(view: string): Standing | undefined {
 function markOf({ kind, event }: Standing): { icon: IconName; tone: string } {
   if (kind === 'failed') return { icon: 'triangle-exclamation-point', tone: 'text-danger' };
   if (kind === 'unknown') return { icon: 'triangle-exclamation-point', tone: 'text-warning' };
+  if (kind === 'waiting') return { icon: 'clock', tone: '' };
   switch (event) {
     case 'APPROVE':
       return { icon: 'circle-check', tone: 'text-success' };
@@ -168,7 +169,7 @@ export function ReviewButtons({ tab }: { tab: PullTab }) {
           standing={standing}
           onOpen={() => {
             const at = pullOnScreen();
-            // One that didn't go, or may not have, opens as it was sent.
+            // One that didn't go, may not have, or waits to, opens as it was sent.
             if (standing && standing.kind !== 'yours' && typeof at !== 'string') {
               openDialog(at, standing.event ?? 'COMMENT');
             } else if (typeof approvable() !== 'string') {

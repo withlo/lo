@@ -51,7 +51,8 @@ export interface Wrote {
  * pending review that went with it, by the ID it was counted under. The header says it from the
  * press, and so does the timeline, what it `wrote`, until that shows GitHub's. `going` until
  * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
- * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
+ * when it didn't go; and `lost` once GitHub's answer was. How submitting stands says the rest of one
+ * that's `lost`, and whether one that's `going` still waits for a comment in it (`waiting`).
  * `had` is your verdict as GitHub had it at the press, and `id` the review's, once GitHub took it.
  * One that's `followed` wasn't pressed on the view in this window, but in another tab of its pull
  * request, in a window that has closed, before Lo last quit, or to be merged once approved, and goes
@@ -75,10 +76,12 @@ export const sents = tabState<Sent | undefined>(() => undefined);
 
 /**
  * Whether the review `sent` went, as far as the window shows, while submitting stands as `state`:
- * it's on its way, GitHub took it, or its answer was lost and Lo looks for it.
+ * it's on its way, unless it waits for a comment first, GitHub took it, or its answer was lost and Lo
+ * looks for it.
  */
 export function goesOn({ stage }: Sent, state: Submitting | null): boolean {
-  return stage === 'going' || stage === 'done' || (stage === 'lost' && state === 'checking');
+  if (stage === 'going') return state !== 'waiting';
+  return stage === 'done' || (stage === 'lost' && state === 'checking');
 }
 
 /** Has view `view`'s pending comments, and what counts them, follow the review that took them. */
@@ -90,9 +93,11 @@ function follow(view: string): void {
     return;
   }
   const { stage, id } = sent;
+  const goes = goesOn(sent, submitting.get(view));
   // One nobody knows about may still be found, with the comments it had.
-  const lost = goesOn(sent, submitting.get(view)) ? 'checking' : 'unknown';
-  const stands = stage === 'done' ? 'taken' : stage === 'going' ? 'going' : lost;
+  const lost = goes ? 'checking' : 'unknown';
+  const going = goes ? 'going' : 'waiting';
+  const stands = stage === 'done' ? 'taken' : stage === 'going' ? going : lost;
   submitPending(view, { id: pending, stands, made: id });
 }
 
@@ -199,6 +204,7 @@ export function takeRevisions(view: ComparisonView): void {
 
 /** Where a review this window follows has got to, by how submitting it stands. */
 const FOLLOWED = {
+  waiting: 'going',
   sending: 'going',
   checking: 'lost',
   unknown: 'lost',
@@ -208,16 +214,20 @@ const FOLLOWED = {
 /**
  * Takes how submitting from view `view` stands, and the review that's of, where this window pressed
  * none on it, or the last it did is over as main sends another, as approve and ship does: one it
- * follows ({@link Sent}), which is over once main says nothing more of it.
+ * follows ({@link Sent}), which is over once main says nothing more of it. One pressed here that no
+ * longer waits is on its way, or over, as its answer, right behind, says.
  */
 export function takeStanding(
   view: string,
   { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
 ): void {
-  setSubmitting(view, state);
   const sent = sents.get(view);
+  const here = sent !== undefined && sent.followed !== true;
+  if (here && sent.stage === 'going' && submitting.get(view) === 'waiting' && state === null)
+    return;
+  setSubmitting(view, state);
   const over = sent?.stage === 'done' || sent?.stage === 'failed';
-  if (sent && sent.followed !== true && !(over && state === 'sending')) return;
+  if (here && !(over && state === 'sending')) return;
   if (state === null) {
     // One that didn't go is said until something else is, as one pressed here.
     if (sent?.stage === 'going' || sent?.stage === 'lost') setSent(view, undefined);

@@ -402,6 +402,12 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       return `${login} can’t ${refusal.resolved ? 'resolve' : 'unresolve'} this thread`;
     case 'changed':
       return 'This comment was edited elsewhere';
+    case 'posted':
+      return 'It was posted with your review';
+    case 'replied':
+      return 'It has a reply now';
+    case 'alone':
+      return 'The rest of its thread was deleted';
     case 'gone':
       return doing === 'resolve' || doing === 'unresolve'
         ? 'That thread was deleted elsewhere'
@@ -504,6 +510,9 @@ export function refusalNote(
     case 'theirs':
     case 'notAllowed':
     case 'cantResolve':
+    case 'posted':
+    case 'replied':
+    case 'alone':
     case 'busy':
     case 'quit':
       return note(actText(refusal, doing, login));

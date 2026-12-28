@@ -194,6 +194,22 @@ test('refused, they’re pending again, with a comment sent since, which alone w
   expect(pending()).toEqual({ threads: ['T1', sentId('two')], counted: 2 });
 });
 
+test('while it waits for one of them, they’re pending with those sent since, and it takes only its own', async () => {
+  mainHas(commented('T1', 'PRR_1'));
+  mainCounts('PRR_1', 1);
+  press();
+  says('sending');
+  says('waiting');
+  expect(pending()).toEqual({ threads: ['T1'], counted: 1 });
+  adds('two');
+  expect(pending()).toEqual({ threads: ['T1', sentId('two')], counted: 2 });
+  says('sending');
+  expect(pending()).toEqual({ threads: [sentId('two')], counted: 1 });
+  says('waiting');
+  await answers({ kind: 'refused', refusal: { kind: 'comments', why: 'unsent', count: 1 } });
+  expect(pending()).toEqual({ threads: ['T1', sentId('two')], counted: 2 });
+});
+
 test('looked for again once nobody knew whether it went, it has the comments it had, and none sent since', async () => {
   mainHas(commented('T1', 'PRR_1'));
   mainCounts('PRR_1', 1);
