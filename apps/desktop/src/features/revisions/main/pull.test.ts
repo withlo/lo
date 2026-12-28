@@ -409,7 +409,7 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       made.tab.update({ ...e2eInfo(), provisional: true, saved: true });
       const screen = await made.onScreen((shown) => shown.kind === 'revisions');
       if (screen.kind !== 'revisions') throw new Error('not comparing');
-      expect(screen.comparing.new.head, start).toBe(APP_PULL.firstHead);
+      expect([start, screen.comparing.new.head]).toEqual([start, APP_PULL.firstHead]);
       made.tab.drawn(APP_PULL.firstHead);
       // The head on screen stays, so GitHub's answer is a newer push to load.
       made.tab.update({ ...e2eInfo(), latest: newer });
@@ -417,7 +417,7 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
       const still = made.tab.onScreen();
       expect(still.kind === 'revisions' && still.comparing).toBe(screen.comparing);
       made.tab.left();
-      expect(marks.lastSeen(LOGIN, PULL), start).toBe(APP_PULL.head);
+      expect([start, marks.lastSeen(LOGIN, PULL)]).toEqual([start, APP_PULL.head]);
       expect(made.kept).toEqual(compared);
       made.tab.close();
     }
