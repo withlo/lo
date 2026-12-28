@@ -1198,16 +1198,19 @@ trust.
   nothing to send, or a summary you hadn't seen, the dialog comes back and says so. Submitting your
   pending review publishes every comment in it, so right before, Lo reads which it holds: with one
   the dialog hadn't shown, as one you wrote on github.com, nothing goes, and the dialog comes back
-  with your summary and the new count. Ones you wrote in Lo since go. A pull request's tabs share
-  one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
-  why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
-  header, or once its tab closes or its repo's account is switched with GitHub's answer lost, a
-  toast says how it went. Refused once Lo's window has closed, it's said in the header when you open
-  the window again.
+  with your summary and the new count. Ones you wrote in Lo since go. A review that hasn't left
+  within 30 seconds of the press, sleep included, never goes: one that landed hours later would be a
+  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
+  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
+  give it on github.com. Away from that header, or once its tab closes or its repo's account is
+  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
+  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
+  where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
-  in its pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the
-  dialog and why. A comment that didn't is there as its draft.
+  when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
+  dialog and why, and in a toast where that isn't on screen. A comment that didn't is there as its
+  draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.

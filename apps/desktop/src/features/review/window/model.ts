@@ -11,8 +11,10 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  CATCHES_UP,
   holdsNow,
   IN_A_LAYER,
+  LATE,
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
@@ -332,6 +334,9 @@ export function reasonOf(
       return SUMMARY_UNSEEN;
     case 'quit':
       return QUIT;
+    case 'late':
+      return LATE;
+    case 'unanswered':
     case 'pendingUnknown':
     case 'busy':
     case 'github':
@@ -360,7 +365,9 @@ export function whyOf(
   label: (head: string) => string,
   now = Date.now(),
 ): Why {
-  if (refusal.kind === 'pendingUnknown') return { reason: NO_ANSWER };
+  if (refusal.kind === 'pendingUnknown' || refusal.kind === 'unanswered') {
+    return { reason: NO_ANSWER };
+  }
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
   return { reason: reason && `${reason}.` };
@@ -534,12 +541,6 @@ const DIDNT: Readonly<Record<ReviewEventRow, string>> = {
 
 /** How long the header says a comment without a verdict went, in milliseconds. */
 export const SAYS_COMMENTED = 4_000;
-
-/**
- * How long after a verdict went the merge status may still be as it was before: from then on, what
- * GitHub says of it is so.
- */
-const CATCHES_UP = 15_000;
 
 /**
  * The review last `sent`, and how submitting stands, `state`, while they still say something: one

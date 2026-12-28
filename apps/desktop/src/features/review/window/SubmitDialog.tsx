@@ -141,6 +141,8 @@ export function SubmitDialog() {
           onRefused: tried,
           // A press while Lo reads what goes with the review goes too, and main says what stops it.
           keeps: true,
+          // What goes with it, drawn anew as Lo reads more.
+          asks: JSON.stringify(step.sends),
           again: step.label,
           // Its answer was lost, so Lo can't tell whether the review was submitted.
           unconfirmed: step.does === 'check',
