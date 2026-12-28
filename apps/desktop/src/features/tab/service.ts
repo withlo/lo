@@ -80,6 +80,17 @@ export interface PullTabInfo {
    */
   readonly compareFrom: string | undefined;
   /**
+   * While its diff starts where Lo saved it did, or had it from a poll before the tab was shown, how
+   * that stands. `saved`: GitHub has yet to answer, or gave a newer head, and it goes on starting
+   * there. `again`: GitHub has said at `at`, in milliseconds since the Unix epoch, that the head on
+   * screen is on `base`, a branch, and the diff starts anew once, for that and for where its stack
+   * has it start together: once {@link TabService.compareFrom} has said that.
+   */
+  readonly start?:
+    | { readonly kind: 'saved' }
+    | { readonly kind: 'again'; readonly base: string; readonly at: number }
+    | undefined;
+  /**
    * Whether its diff has been drawn at the head on screen since it was last told where to start:
    * from then on, a new start would move what the reader is reading.
    */

@@ -343,7 +343,8 @@ and the whole-file view.
   it shows what changed since you last looked, as opening there does. Where the PR's base has moved,
   the files and their diff change together, once you've done nothing for a second: never while you
   type, select, or have a dialog or a menu open. A comment sent before then goes on its line as
-  GitHub has it now.
+  GitHub has it now. The base GitHub names is the newest push's: an older one on screen goes on
+  starting where it did until the newer one is loaded.
 - **Before the copy is ready.** Lo shows GitHub's own diff, builds the file tree from GitHub's API
   and shows the overview. A stack's layer shows GitHub's comparison with the layer below instead,
   which lists 300 files at most. When GitHub can't compare them, the layer shows its own pull
@@ -432,6 +433,10 @@ has its row, the one layer, and why there are no others.
 - **After a merge.** When a lower layer is squash-merged, the layer above is compared against the
   merged layer's last commit. Changes that already landed stay hidden, and the layer is marked
   "needs rebase." A layer that needs a rebase shows its stack even when it's the only layer left.
+- **A layer read before** starts where it did when you last had it on screen. Once GitHub has said
+  which base it's on, where the layer starts is worked out again with that, as if nothing were
+  drawn, and the diff changes once, for both. Until Lo knows the stack as GitHub has it now, reading
+  the repo's open PRs again if it must, the diff stays as it is.
 - **Found late.** When Lo knows the stack before the diff is drawn, the diff starts at the right
   place. When it learns where a layer starts only after the diff is on screen, the diff stays as it
   is, and a banner offers the change: "#4821's diff includes #4819's changes" with "Show only

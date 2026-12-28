@@ -13,9 +13,13 @@ import { changePull, E2E, recorded } from './test/support.ts';
 /** #86's head: #87's base branch, stack/m, sits there. */
 const M = 'a5f519461fbac8b315f978b48deb5cf66ca22a22';
 
-/** The forest of `list`, as the finder keeps it. */
-function forestOf(list: OpenPullRequestList, rules: Parameters<typeof stacksOf>[1]): StartForest {
-  return { stacks: stacksOf(list, rules), prs: stackPullRequests(list), list };
+/** The forest of `list`, confirmed at `listedAt`, as the finder keeps it. */
+function forestOf(
+  list: OpenPullRequestList,
+  rules: Parameters<typeof stacksOf>[1],
+  listedAt = 0,
+): StartForest {
+  return { stacks: stacksOf(list, rules), prs: stackPullRequests(list), list, listedAt };
 }
 
 /** The head `list` gives pull request `number`. */
@@ -35,6 +39,18 @@ function view(list: OpenPullRequestList, number: number, more: Partial<StartView
     missing: false,
     ...more,
   };
+}
+
+/** `list` once stack/m, #87's base branch, moved past #86's head, which #87 lists. */
+function pastTheMerged(list: OpenPullRequestList): OpenPullRequestList {
+  return changePull(list, 87, (pr) => ({
+    ...pr,
+    baseRef: pr.baseRef && {
+      ...pr.baseRef,
+      target: { __typename: 'Commit', oid: 'f'.repeat(40) },
+    },
+    commits: { ...pr.commits, nodes: [{ commit: { oid: M } }, ...(pr.commits.nodes ?? [])] },
+  }));
 }
 
 describe('where a layer’s diff starts', () => {
@@ -80,15 +96,7 @@ describe('where a layer’s diff starts', () => {
 
   it('is offered at the merged layer’s last commit for a layer whose base branch moved on', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
-    // stack/m moved past #86's head, which #87 lists.
-    const moved = changePull(list, 87, (pr) => ({
-      ...pr,
-      baseRef: pr.baseRef && {
-        ...pr.baseRef,
-        target: { __typename: 'Commit', oid: 'f'.repeat(40) },
-      },
-      commits: { ...pr.commits, nodes: [{ commit: { oid: M } }, ...(pr.commits.nodes ?? [])] },
-    }));
+    const moved = pastTheMerged(list);
     const forest = forestOf(moved, rules);
     expect(planStart(view(moved, 87), forest, undefined)).toMatchObject({
       start: { kind: 'needsRebase', merged: 86 },
@@ -172,5 +180,88 @@ describe('where a layer’s diff starts', () => {
       kind: 'start',
       text: 'This diff includes #83’s changes.',
     });
+  });
+});
+
+describe('where a layer’s diff drawn from what Lo saved starts', () => {
+  const saved = { kind: 'saved' } as const;
+  /** As GitHub says, at 10, that its head is on `base`. */
+  const again = (base: string) => ({ kind: 'again', base, at: 10 }) as const;
+
+  it('stays where it was until GitHub answers, but for a start known before it’s drawn', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const forest = forestOf(list, rules);
+    const left = { set: undefined, offer: undefined };
+    expect(
+      planStart(view(list, 84, { start: saved, drawn: true }), forest, undefined),
+    ).toMatchObject(left);
+    expect(planStart(view(list, 84, { start: saved }), forest, undefined)).toMatchObject({
+      set: headOf(list, 83),
+    });
+    // One it was saved with isn't taken back, nor changed for one the list says.
+    const kept = view(list, 84, { start: saved, compareFrom: 'e'.repeat(40) });
+    expect(planStart(kept, forest, undefined)).toMatchObject(left);
+    expect(planStart({ ...kept, head: 'd'.repeat(40) }, forest, undefined)).toMatchObject(left);
+    expect(planStart(kept, undefined, undefined)).toMatchObject(left);
+  });
+
+  it('is set again with GitHub’s base, drawn or not, on a layer below that’s open or was squash-merged', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const merged = pastTheMerged(list);
+    for (const drawn of [false, true]) {
+      const open = view(list, 84, { start: again('stack/root'), drawn });
+      expect(planStart(open, forestOf(list, rules), undefined)).toMatchObject({
+        start: { kind: 'sharedCommits', below: 83 },
+        set: headOf(list, 83),
+        offer: undefined,
+      });
+      const landed = view(merged, 87, { start: again('stack/m'), drawn });
+      expect(planStart(landed, forestOf(merged, rules), undefined)).toMatchObject({
+        start: { kind: 'needsRebase', merged: 86 },
+        set: M,
+        offer: undefined,
+      });
+      // One that starts at its base branch goes there, from wherever it was.
+      const onItsBase = view(list, 89, {
+        start: again('stack/g1'),
+        compareFrom: 'e'.repeat(40),
+        drawn,
+      });
+      expect(planStart(onItsBase, forestOf(list, rules), undefined)).toMatchObject({ set: null });
+    }
+  });
+
+  it('waits while its stack isn’t known with it there, and asks for a list older than GitHub’s answer', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const layer = view(list, 84, { start: again('stack/b'), drawn: true });
+    const waits = { set: undefined, offer: undefined };
+    expect(planStart(layer, undefined, undefined)).toMatchObject(waits);
+    // The list has it on another base branch, or at another head.
+    for (const other of [layer, { ...layer, start: again('stack/root'), head: 'd'.repeat(40) }]) {
+      const older = planStart(other, forestOf(list, rules, 9), undefined);
+      expect(older).toMatchObject({ ...waits, stale: true });
+      const newer = planStart(other, forestOf(list, rules, 10), undefined);
+      expect(newer).toMatchObject(waits);
+      expect(newer.stale).toBeUndefined();
+    }
+  });
+
+  it('is left as it was, on GitHub’s base, for one no list has', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const from = headOf(list, 83);
+    const layer = view(list, 84, { start: again('stack/root'), compareFrom: from, drawn: true });
+    const without = {
+      ...list,
+      pullRequests: list.pullRequests.filter(({ number }) => number !== 84),
+    };
+    expect(planStart(layer, forestOf(without, rules, 9), undefined)).toMatchObject({
+      set: undefined,
+      stale: true,
+    });
+    expect(planStart(layer, forestOf(without, rules, 10), undefined)).toMatchObject({ set: from });
+    // One that merged or closed waits for no list.
+    for (const state of ['merged', 'closed'] as const) {
+      expect(planStart({ ...layer, state }, undefined, undefined)).toMatchObject({ set: from });
+    }
   });
 });

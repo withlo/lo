@@ -226,7 +226,7 @@ export class DiffTab {
    * of revisions, or another commit a stack's layer is compared with, starts the diff again. The
    * whole pull request at the head on screen is read from the local copy once it's ready at that
    * head, compared with that commit, and from GitHub's API until then, once GitHub has said the
-   * head is its own. Two revisions are compared in the local copy; until the revisions feature has
+   * head is its own and where it starts is known. Two revisions are compared in the local copy; until the revisions feature has
    * both, if it says to wait, nothing is drawn.
    */
   update(info: PullTabInfo, screen: OnScreen = { kind: 'head' }): void {
@@ -297,7 +297,12 @@ export class DiffTab {
           void this.#fromLocal(moved, mergeBase);
         }
       }
-    } else if (info.acting !== undefined && !info.provisional && !at.started.has('github')) {
+    } else if (
+      info.acting !== undefined &&
+      !info.provisional &&
+      info.start?.kind !== 'again' &&
+      !at.started.has('github')
+    ) {
       at.started.add('github');
       void this.#fromGithub(at, info.acting);
     }

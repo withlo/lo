@@ -145,6 +145,8 @@ describe('TreeTab', () => {
     const github = githubFrom('rest_tree_e2e');
     const { tree, settled } = treeTab({ github: github.github });
     tree.update({ ...e2eInfo(), provisional: true });
+    // Nor while where its changes start is yet to be chosen for what GitHub said.
+    tree.update({ ...e2eInfo(), start: { kind: 'again', base: 'app/base', at: 1 } });
     expect(github.requests).toBe(0);
     tree.update(e2eInfo());
     await settled((state) => state.changes !== null);

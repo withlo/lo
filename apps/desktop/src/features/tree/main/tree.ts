@@ -501,12 +501,13 @@ export class TreeTab {
 
   /**
    * Reads from GitHub what's still wanted of `at`, unless it's under way: once the tab knows who
-   * it acts as, and only of the head GitHub gave, never one Lo saved, which it may replace.
+   * it acts as, and only of the head GitHub gave, never one Lo saved, which it may replace, nor
+   * while where its changes start is yet to be chosen anew.
    */
   #fromGithubIfWanted(at: At): void {
     const info = this.#info;
     if (!info || !at.wantsGithub || at.started.has('github')) return;
-    if (info.acting === undefined || info.provisional) return;
+    if (info.acting === undefined || info.provisional || info.start?.kind === 'again') return;
     at.started.add('github');
     void this.#fromGithub(at, info.acting);
   }

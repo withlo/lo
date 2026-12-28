@@ -84,6 +84,8 @@ class FakePoller implements FinderPoller {
   readonly forgotten: string[] = [];
   /** Each other read no longer to be made: the pull request it was for, and its kind. */
   readonly forgottenReads: [string, string][] = [];
+  /** The repositories whose open pull requests were to be listed again at once. */
+  readonly relisted: string[] = [];
   /** How often the poller lists repositories now. */
   schedule: ListSchedule = { every: 120_000, listing: true };
   readonly #listeners = new Set<() => void>();
@@ -182,6 +184,10 @@ class FakePoller implements FinderPoller {
 
   listSchedule(): ListSchedule {
     return this.schedule;
+  }
+
+  listAgain(repo: RepoRef): void {
+    this.relisted.push(repo.key);
   }
 
   onChange(listener: () => void): () => void {
@@ -693,6 +699,38 @@ describe('where the layer on screen starts', () => {
         offer: null,
       });
     }
+  });
+
+  it('is set again, drawn or not, once the stack is known since GitHub gave a saved one another base', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const b = headIn(list, 83);
+    // As listed while #84 was on #83's branch, before GitHub said it's on the stack's root.
+    const before = changePull(list, 84, (pr) => ({
+      ...pr,
+      baseRefName: 'stack/b',
+      baseRef: pr.baseRef && { ...pr.baseRef, target: { __typename: 'Commit', oid: b } },
+    }));
+    const poller = new FakePoller();
+    poller.set(E2E, { list: before, rules });
+    const { finder, starts } = started(poller);
+    const layer = tab(84, {
+      onScreen: true,
+      head: headIn(list, 84),
+      drawn: true,
+      start: { kind: 'again', base: 'stack/root', at: 10 },
+    });
+    finder.follow([layer]);
+    await settle();
+    finder.follow([layer]);
+    // Nothing is set by that list, nor offered: it's read again, once.
+    expect(starts).toEqual([]);
+    expect(finder.state('t84')?.offer).toBeNull();
+    expect(poller.relisted).toEqual([E2E.key]);
+    poller.set(E2E, { list });
+    await settle();
+    expect(starts).toEqual([['t84', b]]);
+    expect(finder.state('t84')?.offer).toBeNull();
+    expect(poller.relisted).toHaveLength(1);
   });
 
   it("says when the local copy couldn't get the commit, under the stack's notes", async () => {

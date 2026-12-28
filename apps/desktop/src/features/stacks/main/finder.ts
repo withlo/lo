@@ -45,12 +45,13 @@ import {
 } from '@lo/stacks';
 
 import type { PullState } from '../../tab/contract.ts';
+import type { PullTabInfo } from '../../tab/service.ts';
 import type { Offer, StackState, StackView } from '../contract.ts';
 import type { Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
-import { planStart, type StartForest } from './starts.ts';
+import { planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
 import { calloutText, reasonsText, type CalloutKind } from './words.ts';
 
@@ -77,6 +78,8 @@ export interface FinderTab {
   readonly drawn: boolean;
   /** Whether its local copy couldn't get `compareFrom`, so its diff starts at its base branch. */
   readonly missing: boolean;
+  /** How its diff's start stands while it's where Lo saved it was. */
+  readonly start?: PullTabInfo['start'];
   /**
    * Whether it's a run of layers shown as one diff, of its top layer: it starts where the run was
    * made to, so nothing sets or offers it a start.
@@ -100,6 +103,7 @@ export type FinderPoller = Pick<
   | 'forgetStackLayers'
   | 'forgetRead'
   | 'listSchedule'
+  | 'listAgain'
   | 'onChange'
 >;
 
@@ -163,6 +167,8 @@ interface Followed {
   seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
+  /** When GitHub said what it last had the open pull requests listed again for. */
+  listedFor: number | undefined;
   /** The start its banner offers, if any, and the start the stack says it is. */
   offered: { readonly offer: Offer; readonly start: LayerStart | undefined } | undefined;
   /** Which offer its stack's tree makes, or will once its layers are read, dismissed or not. */
@@ -287,6 +293,7 @@ export class StackFinder {
           recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
+          listedFor: undefined,
           offered: undefined,
           callout: undefined,
           carried: undefined,
@@ -623,7 +630,15 @@ export class StackFinder {
       // offered.
       const plan = tab.run
         ? undefined
-        : planStart({ ...tab, number: tab.pull.number }, forest, followed.start);
+        : planStart(
+            { ...tab, number: tab.pull.number },
+            forest && listed && { ...forest, listedAt: listed.fetchedAt },
+            followed.start,
+          );
+      if (plan?.stale && tab.start?.kind === 'again' && followed.listedFor !== tab.start.at) {
+        followed.listedFor = tab.start.at;
+        poller?.listAgain(repo);
+      }
       if (plan?.set !== undefined) {
         followed.start = plan.set === null ? undefined : plan.start;
         starts.push([tab.id, plan.set ?? undefined]);
@@ -1009,7 +1024,7 @@ export class StackFinder {
    * GitHub moved that its tabs' reads of their layers found: worked out again only when any of them
    * changes, and nothing until its rulesets have been read once.
    */
-  #forest(poller: FinderPoller, repo: RepoRef): (StartForest & Forest) | undefined {
+  #forest(poller: FinderPoller, repo: RepoRef): Forest | undefined {
     const list = poller.openPullRequests(repo)?.value;
     const rules = poller.trunkRules(repo)?.value;
     if (!list || !rules) return undefined;

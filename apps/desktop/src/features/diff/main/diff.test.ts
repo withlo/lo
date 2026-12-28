@@ -336,6 +336,8 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
       },
     });
     diff.update({ ...e2eInfo(), provisional: true });
+    // Nor while where it starts is yet to be chosen for what GitHub said.
+    diff.update({ ...e2eInfo(), start: { kind: 'again', base: 'app/base', at: 1 } });
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(asked).toBe(0);

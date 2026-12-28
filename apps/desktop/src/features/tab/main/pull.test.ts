@@ -17,7 +17,8 @@ import { APP_PULL, writeAppRemote } from '@lo/testing/git';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { LocalGit, MainGit } from '../../../main/git.ts';
-import { PullTab, type Kept, type TabGithub } from './pull.ts';
+import { PullTab, type Kept, type PullTabOptions, type TabGithub } from './pull.ts';
+import type { Start } from './starts.ts';
 import { folder, published, replayGithub, testGit, TOKEN } from './test/support.ts';
 
 const E2E = { owner: 'rozed-dev', repo: 'e2e', number: APP_PULL.number };
@@ -41,6 +42,7 @@ function tabFor(options: {
   repository?: string;
   offlineAfter?: number;
   acting?: () => string[];
+  starts?: PullTabOptions['starts'];
 }) {
   const sent = published();
   const kept: Kept[] = [];
@@ -55,6 +57,7 @@ function tabFor(options: {
     publish: sent.publish,
     keep: (change) => kept.push(change),
     acting: options.acting ?? (() => []),
+    starts: options.starts,
     log: (line) => lines.push(line),
     offlineAfter: options.offlineAfter,
   });
@@ -121,12 +124,27 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   return opened;
 }
 
+/** Where the diff on screen starts, kept in memory, as last kept or `kept` before. */
+function startsKept(kept?: Start) {
+  let last = kept;
+  return {
+    get: () => last,
+    keep: (_login: string, _pull: unknown, start: Start) => {
+      last = start;
+    },
+    last: () => last,
+  };
+}
+
 /**
  * A tab restored on the pull request as Lo saved it while its base branch was where it was at the
- * first push, ready from there. GitHub says nothing until `answer`, or can't be reached at first,
- * when `offline`.
+ * first push, ready from there, or from where `starts` has it. GitHub says nothing until `answer`,
+ * or can't be reached at first, when `offline`.
  */
-async function savedOnItsFirstBase({ offline = false } = {}) {
+async function savedOnItsFirstBase({
+  offline = false,
+  starts,
+}: { offline?: boolean; starts?: ReturnType<typeof startsKept> } = {}) {
   const { cache, git } = await saved(false);
   keptAs(cache, APP_PULL.head);
   const gate = gated('app_e2e');
@@ -136,13 +154,13 @@ async function savedOnItsFirstBase({ offline = false } = {}) {
     return offline && reads === 1 ? Promise.reject(unanswered()) : Promise.resolve();
   };
   const { github } = replayGithub('app_e2e', { cache, fetch: gate.fetch, beforeRead });
-  const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
+  const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts });
   opened.tab.show();
   await expect
     .poll(() => opened.sent.local, { timeout: 40_000 })
-    .toMatchObject({ kind: 'ready', mergeBase: APP_PULL.firstBase });
+    .toMatchObject({ kind: 'ready', mergeBase: starts?.last()?.from ?? APP_PULL.firstBase });
   await expect.poll(() => reads).toBe(1);
-  return { ...opened, answer: gate.open };
+  return { ...opened, answer: () => gate.open() };
 }
 
 /** Takes where `tab`'s diff starts anew each time it says so, as the window does. */
@@ -711,29 +729,23 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   it.each(['takeStart', 'hide'] as const)(
     'goes on starting where Lo saved it did, and where GitHub has it start from %s on',
     async (how) => {
-      const { cache, git } = await saved(false);
-      // As saved while its base branch was where it was at the first push.
-      keptAs(cache, APP_PULL.head);
-      const gate = gated('app_e2e');
-      const { github } = replayGithub('app_e2e', { cache, fetch: gate.fetch });
-      const { tab, sent } = tabFor({
-        github,
-        git,
-        login: 'rozed-bot',
-        repository: 'rozed-dev/e2e',
+      const { tab, sent, answer } = await savedOnItsFirstBase();
+      expect(tab.info()).toMatchObject({ base: undefined, start: { kind: 'saved' } });
+      answer();
+      await expect.poll(() => tab.info().base, { timeout: 40_000 }).toBe(APP_PULL.base);
+      // Where its stack has it start is asked with that: here, at its base branch.
+      expect(tab.info().start).toEqual({
+        kind: 'again',
+        base: 'app/base',
+        at: expect.any(Number),
       });
-      tab.show();
-      await expect
-        .poll(() => sent.local, { timeout: 40_000 })
-        .toMatchObject({ kind: 'ready', mergeBase: APP_PULL.firstBase });
-      expect(tab.info().base).toBeUndefined();
-      gate.open();
+      tab.compareFrom(undefined);
       await expect.poll(() => sent.pull?.moved, { timeout: 40_000 }).toBe(true);
       expect(sent.local).toMatchObject({ mergeBase: APP_PULL.firstBase });
-      expect(tab.info()).toMatchObject({ base: APP_PULL.base });
       tab[how]();
       expect(sent.local).toMatchObject({ kind: 'ready', mergeBase: APP_PULL.base });
       expect(sent.pull?.moved).toBeUndefined();
+      expect(tab.info().start).toBeUndefined();
       tab.close();
     },
   );
@@ -775,6 +787,43 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       .poll(() => startsIn(sent), { timeout: 20_000 })
       .toEqual([APP_PULL.firstBase, APP_PULL.base]);
     expect(tab.info().saved).toBeUndefined();
+    tab.close();
+  });
+
+  it('starts where it did as its account last had that head on screen, and keeps where it goes on to', async () => {
+    // As a layer, at its own first change.
+    const starts = startsKept({
+      head: APP_PULL.head,
+      base: { branch: 'app/base', sha: APP_PULL.firstBase },
+      from: APP_PULL.firstHead,
+    });
+    const { tab, sent, answer } = await savedOnItsFirstBase({ starts });
+    takesStarts(tab, sent);
+    tab.drawn(APP_PULL.head);
+    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead });
+    answer();
+    await expect.poll(() => tab.info().base, { timeout: 40_000 }).toBe(APP_PULL.base);
+    // Its stack has it start there still, on GitHub's base too: what's drawn stays as it is.
+    tab.compareFrom(APP_PULL.firstHead);
+    await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
+    expect(startsIn(sent)).toEqual([APP_PULL.firstHead]);
+    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead, drawn: true });
+    expect(starts.last()).toMatchObject({
+      head: APP_PULL.head,
+      base: { branch: 'app/base', sha: APP_PULL.base },
+      from: APP_PULL.firstHead,
+    });
+    tab.close();
+  });
+
+  it('starts at its saved base where its account last had another head on screen', async () => {
+    const starts = startsKept({
+      head: APP_PULL.firstHead,
+      base: { branch: 'app/other', sha: APP_PULL.base },
+      from: undefined,
+    });
+    const { tab } = await savedOnItsFirstBase({ starts });
+    expect(tab.info()).toMatchObject({ compareFrom: undefined, start: { kind: 'saved' } });
     tab.close();
   });
 
@@ -989,6 +1038,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
       expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
       expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
+      // The base GitHub gave is the newer push's: this one goes on starting where it did.
+      expect(tab.info().start).toEqual({ kind: 'saved' });
       tab.close();
     },
   );

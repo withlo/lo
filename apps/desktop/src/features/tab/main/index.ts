@@ -40,6 +40,7 @@ import { carryOver } from './carry.ts';
 import { folderToShow } from './local.ts';
 import { Refreshes } from './refreshes.ts';
 import { TabSends, type TabSubject } from './sends.ts';
+import { Starts } from './starts.ts';
 import { Switcher } from './switch.ts';
 import { createTabs, type TabList } from './tabs.ts';
 import { Watcher } from './watcher.ts';
@@ -304,6 +305,7 @@ export default defineFeature(contract, {
           }
         },
       },
+      starts: new Starts(context.database),
       log,
     });
     watcher.onChange((id) => {

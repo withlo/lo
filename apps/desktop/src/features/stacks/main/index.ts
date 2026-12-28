@@ -60,6 +60,7 @@ function tabsOf(service: TabService): FinderTab[] {
           local.kind === 'ready' &&
           local.from?.commit === compareFrom &&
           local.from?.missing === true,
+        start: info.start,
         run: info.run !== undefined,
       },
     ];
