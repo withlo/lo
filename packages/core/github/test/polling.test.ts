@@ -29,6 +29,8 @@ import {
   type Logged,
   type PullThere,
 } from './support/polling.ts';
+import { MERGE_FACTS } from '../src/poll/reads.ts';
+import { took } from '../src/poll/took.ts';
 import { pullMerged, readPullSummary, type PullSummary } from '../src/pulls.ts';
 import { unresolvedThreads } from '../src/queries.ts';
 
@@ -773,6 +775,27 @@ test.for(FOR_GOOD)('details asked for before $what don’t undo it', async ({ do
   t.poller.setPresence('front');
   expect(await comes).toEqual([says]);
   expect(t.poller.pullRequest(pr(1))?.details.title).toBe('Another');
+});
+
+test('a check asked for before Lo’s own merge ended is asked for again at once', async () => {
+  const pull = { head: 'one', title: 'Title', merged: false };
+  const t = await Polling.start('own_merge_over_check', recorded(), {
+    delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  // GitHub says how the merge Lo sent ended while the check from before it is under way.
+  pull.merged = true;
+  t.poller.took(pr(1), [{ ...took(MERGE_FACTS, (facts) => facts), merged: true }]);
+  t.requests();
+  const heads = await headsUntil(t, 14);
+  expect(heads).toEqual(['one, merged']);
+  expect(t.requests().filter(([, what]) => what === 'PullRequestCheck')).toEqual([
+    [8, 'PullRequestCheck'],
+  ]);
 });
 
 /** #1 as a tab's own read of it finds it while GitHub has it as `pull`. */

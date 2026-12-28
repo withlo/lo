@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/pulls/26",
+    "if_none_match": "\"ea853acda218918eb6fb82c55f6864a9598bd2a5b438e7a3f5682ab6e54b0f2e\""
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "etag": "\"ea853acda218918eb6fb82c55f6864a9598bd2a5b438e7a3f5682ab6e54b0f2e\"",
+      "last-modified": "Sun, 08 Nov 2026 08:40:13 GMT",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4921",
+      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "79"
+    }
+  }
+}

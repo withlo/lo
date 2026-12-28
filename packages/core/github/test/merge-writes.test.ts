@@ -25,6 +25,7 @@ import {
   createStack,
   dequeueNamed,
   describeMergeRefusal,
+  directMerge,
   enableAutoMerge,
   enqueue,
   isRefusal,
@@ -39,11 +40,14 @@ import {
   withLayersBelow,
   type AsyncMerge,
   type AutoMergeRequest,
+  type Bypass,
   type MergeRefusal,
   type MergeRequest,
   type Submitted,
   type Via,
 } from '../src/merge-writes.ts';
+import type { MergeFacts } from '../src/merge.ts';
+import { mergeAsyncOn, type MergeWriter } from '../src/poll/merge-writes.ts';
 import { pullMerged } from '../src/pulls.ts';
 import { PullRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
@@ -52,9 +56,12 @@ import {
   autoMerge,
   BASE,
   direct,
+  GATED,
+  into,
   layerMoved,
   lookups,
   merged,
+  MISSING,
   moved,
   pullOf,
   queue,
@@ -70,12 +77,19 @@ import {
   type Setup,
 } from './scenarios/merge-writes.ts';
 
-/** Replays the scenario's `cassette`, with Lo's stack lookups before merges recorded since. */
-function replay(name: string): { client: GithubClient; fetch: ReplayFetch; setup: Setup } {
+/**
+ * Replays the scenario's `cassette`, with what Lo reads before merges, recorded since, and `made`,
+ * which GitHub didn't answer while recording.
+ */
+function replay(
+  name: string,
+  made: readonly Interaction[] = [],
+): { client: GithubClient; fetch: ReplayFetch; setup: Setup } {
   const recorded = cassette(name);
   const interactions = [
     ...recorded.interactions.map(({ interaction }) => interaction),
     ...lookups(),
+    ...made,
   ];
   const fetch = replayFetch(new Replay(name, interactions));
   const client = new GithubClient({ fetch, token: new Token('gho_FAKE') });
@@ -191,15 +205,16 @@ test('a merge github takes is followed until it merges', async () => {
   const uuid = taken(seen.merged);
   const poll = `GET /pulls/${number}/merge-async/${uuid}`;
   const put = `PUT /pulls/${number}/merge-async`;
-  // Each merge first looks for a stack holding it, which would merge with it: none.
-  const lookup = `GET /stacks?pull_request=${number}`;
+  // Each merge first looks for a stack holding it, which would merge with it, and reads the branch
+  // it would go into.
+  const before = checkedFirst(number);
   expect(requests(fetch)).toEqual([
-    lookup,
+    ...before,
     put,
     poll,
     poll,
     poll,
-    lookup,
+    ...before,
     put,
     poll,
     `GET /pulls/${number}`,
@@ -258,19 +273,25 @@ test('a head that moved is refused and a merge already running is followed', asy
   expect(last.status).toBe('merged');
   expect(pullMerged(got(seen.after))).toBe(true);
   const put = `PUT /pulls/${number}/merge-async`;
-  const lookup = `GET /stacks?pull_request=${number}`;
-  expect(requests(fetch).slice(0, 6)).toEqual([lookup, put, lookup, put, lookup, put]);
+  const before = checkedFirst(number);
+  expect(requests(fetch).slice(0, 9)).toEqual([...before, put, ...before, put, ...before, put]);
 });
 
 test('github refuses some merges at once and others as they run', async () => {
-  const { client, fetch, setup } = replay('merge_writes_e2e_refused');
+  const { client, fetch, setup } = replay('merge_writes_e2e_refused', [
+    rest('GET', `/pulls/${MISSING}`, undefined, 404, { message: 'Not Found' }),
+  ]);
   const seen = await refused(client, setup, noPause);
 
   // GitHub's state checks refuse at once, with a 400 that says why.
   expect(refusal(seen.draft.submitted)).toEqual({ refusal: 'draft' });
   expect(refusal(seen.closed.submitted)).toEqual({ refusal: 'closed' });
-  // A pull request that doesn't exist, and a UUID GitHub never gave, are "not found".
-  expect(failure(seen.missing.submitted).detail.kind).toBe('notFound');
+  // A pull request that doesn't exist can't be checked, so it's never sent, and a UUID GitHub never
+  // gave is "not found".
+  expect(refusal(seen.missing.submitted)).toMatchObject({
+    refusal: 'unchecked',
+    read: { kind: 'notFound' },
+  });
   expect(failure(seen.unknownUuid).detail.kind).toBe('notFound');
 
   // The rest are taken, and fail as they run: a conflict, and the base branch's rules.
@@ -319,16 +340,16 @@ test('auto merge is refused while the repository doesnt allow it', async () => {
   expect(off.number).toBe(setup.passing.number);
   expect(off.autoMerge).toBeUndefined();
   expect(off.inQueue).toBe(false);
-  // Turning it on first looks for a stack holding the pull request: the layers below would merge
-  // with it. Turning it off can't merge anything.
+  // Turning it on first looks for a stack holding the pull request, whose layers below would merge
+  // with it, and reads the branch it would go into. Turning it off can't merge anything.
   const [passing, open] = [setup.passing.number, setup.open.number];
   expect(requests(fetch)).toEqual([
-    `GET /stacks?pull_request=${passing}`,
+    ...checkedFirst(passing),
     'EnablePullRequestAutoMerge',
-    `GET /stacks?pull_request=${open}`,
+    ...checkedFirst(open),
     'EnablePullRequestAutoMerge',
     'DisablePullRequestAutoMerge',
-    `GET /stacks?pull_request=${passing}`,
+    ...checkedFirst(passing),
     'EnablePullRequestAutoMerge',
   ]);
   // The method is always sent, and the head on screen expected.
@@ -388,7 +409,7 @@ test('the merge queue takes pull requests in and lets them go', async () => {
   expect(requests(fetch)).toEqual([
     lookupRequest(fail.number),
     'EnqueuePullRequest',
-    lookupRequest(slowPr.number),
+    ...checkedFirst(slowPr.number),
     'EnablePullRequestAutoMerge',
     'DisablePullRequestAutoMerge',
     lookupRequest(slowPr.number),
@@ -397,10 +418,10 @@ test('the merge queue takes pull requests in and lets them go', async () => {
     'EnqueuePullRequest',
     'DequeuePullRequest',
     'DequeuePullRequest',
-    `GET /stacks?pull_request=${pass}`,
+    ...checkedFirst(pass),
     `PUT /pulls/${pass}/merge-async`,
     `GET /pulls/${pass}/merge-async/${uuid}`,
-    `GET /stacks?pull_request=${pass}`,
+    ...checkedFirst(pass),
     `PUT /pulls/${pass}/merge-async`,
     lookupRequest(open.number),
     'EnqueuePullRequest',
@@ -505,8 +526,8 @@ test('merging a stacks top layer reads the stack then merges every layer', async
   const after = defined(got(seen.stack), 'stack list');
   expect(after.stacks).toEqual([]);
   expect(after.cutShort).toBe(false);
-  expect(requests(fetch).slice(0, 3)).toEqual([
-    `GET /stacks?pull_request=${top}`,
+  expect(requests(fetch).slice(0, 4)).toEqual([
+    ...checkedFirst(top),
     `PUT /pulls/${top}/merge-async`,
     `GET /pulls/${top}/merge-async/${uuid}`,
   ]);
@@ -529,12 +550,12 @@ test('a stack whose lower layer moved isnt merged', async () => {
     below: [bottom.number],
     via: 'merge',
   });
-  const lookup = `GET /stacks?pull_request=${top.number}`;
+  const before = checkedFirst(top.number);
   const sent = requests(fetch);
-  expect(sent.slice(0, 2)).toEqual([lookup, lookup]);
+  expect(sent.slice(0, 4)).toEqual([...before, ...before]);
   // The PUT that follows is that merge sent past Lo, naming only the top's head, which GitHub
   // takes, then fails because the top isn't based on the bottom's new head. Neither layer merged.
-  expect(sent[2]).toBe(`PUT /pulls/${top.number}/merge-async`);
+  expect(sent[4]).toBe(`PUT /pulls/${top.number}/merge-async`);
   expect(bodies(fetch, 'PUT')).toEqual([
     { sha: top.head, merge_method: 'squash', merge_action: 'direct_merge' },
   ]);
@@ -644,6 +665,19 @@ function lookupRequest(number: number): string {
   return `GET /stacks?pull_request=${number}`;
 }
 
+/** What a merge into a trunk asks before it's sent: the stack holding it, and its base branch. */
+function checkedFirst(number: number): string[] {
+  return [lookupRequest(number), `GET /pulls/${number}`];
+}
+
+/** GitHub's answer to reading pull request `number`, which merges into `base`. */
+function pullRead(number: number, base = BASE): Interaction {
+  const recorded = lookups().find(({ request }) => request.url.endsWith('/pulls/44'));
+  const body = asRecord(defined(recorded, 'pull request').response.body);
+  const now = { ...body, number, base: { ...asRecord(body['base']), ref: base } };
+  return rest('GET', `/pulls/${number}`, undefined, 200, now);
+}
+
 /** The numbers of `prs`. */
 function numbersOf(prs: readonly Pr[]): number[] {
   return prs.map((pr) => pr.number);
@@ -735,6 +769,13 @@ function takenMerge(pr: number): Interaction {
   );
 }
 
+/** The `merge-async` GitHub takes for a squash of `pr` at `sha`, past its base branch's rules. */
+function takenBypass(pr: number, sha: string): Interaction {
+  const { request, response } = takenMerge(pr);
+  const body = `{"sha":"${sha}","merge_method":"squash","merge_action":"direct_merge","bypass_rules":true}`;
+  return { request: { ...request, body }, response };
+}
+
 test('a stack that changed or cant be read isnt merged', async () => {
   const request = withLayers(direct(head(47), 'SQUASH'), [
     { pr: 45, head: head(45) },
@@ -752,11 +793,11 @@ test('a stack that changed or cant be read isnt merged', async () => {
   // The top isn't in a stack any more.
   const unstacked = stackLookup(47, []);
   for (const answer of [mergedBelow, unstacked]) {
-    const { client, fetch } = replaying([answer]);
+    const { client, fetch } = replaying([answer, pullRead(47)]);
     const stopped = await attempt(mergeAsync(client, pull, request));
     expect(refusal(stopped)).toEqual({ refusal: 'stackChanged' });
-    // Nothing was sent after the lookup.
-    expect(fetch.seen).toHaveLength(1);
+    // Nothing was sent after what's read first.
+    expect(requests(fetch)).toEqual(checkedFirst(47));
   }
   // As shown: the top's own head moved.
   const movedTop = stack(48, true, [
@@ -765,14 +806,14 @@ test('a stack that changed or cant be read isnt merged', async () => {
     [47, false],
   ]);
   defined(movedTop.pull_requests[2], 'top layer').head.sha = head(99);
-  const movedStack = replaying([stackLookup(47, [movedTop])]);
+  const movedStack = replaying([stackLookup(47, [movedTop]), pullRead(47)]);
   const movedRefusal = await attempt(mergeAsync(movedStack.client, pull, request));
   expect(refusal(movedRefusal)).toEqual({ refusal: 'headMoved' });
   // The stack can't be read: nothing sent, and nothing that may have been.
-  const unread = replaying([stackLookup(47, SERVER_ERROR, 502)]);
+  const unread = replaying([stackLookup(47, SERVER_ERROR, 502), pullRead(47)]);
   const unreadRefusal = await attempt(mergeAsync(unread.client, pull, request));
   expect(refusal(unreadRefusal).refusal).toBe('unchecked');
-  expect(unread.fetch.seen).toHaveLength(1);
+  expect(requests(unread.fetch)).toEqual(checkedFirst(47));
 });
 
 test('a merge that would take layers below with it must name them', async () => {
@@ -784,19 +825,20 @@ test('a merge that would take layers below with it must name them', async () => 
     ]),
   ];
   const top = new PullRef('rozed-dev', 'e2e', 47);
-  // GitHub would merge #45 and #46 with #47: a merge, a queue's or an admin's, that doesn't name
-  // them is refused before it's sent, so no confirmation can leave them out.
-  const unnamed: [MergeRequest, 'merge' | 'queue' | 'adminOverride'][] = [
+  // GitHub would merge #45 and #46 with #47: a merge, or a queue's, that doesn't name them is
+  // refused before it's sent, so no confirmation can leave them out.
+  const unnamed: [MergeRequest, 'merge' | 'queue'][] = [
     [direct(head(47), 'SQUASH'), 'merge'],
-    [requested(queueMerge(head(47))), 'queue'],
-    [requested(adminOverride(head(47), 'SQUASH')), 'adminOverride'],
+    [requested(queueMerge(head(47), into(BASE))), 'queue'],
   ];
   for (const [request, via] of unnamed) {
-    const { client, fetch } = replaying([stackLookup(47, three)]);
-    const stopped = await attempt(mergeAsync(client, top, request));
+    const { client, fetch } = replaying([stackLookup(47, three), pullRead(47, 'e9b/46')]);
+    let went = false;
+    const stopped = await attempt(mergeAsync(client, top, request, { going: () => (went = true) }));
     expect(refusal(stopped)).toEqual({ refusal: 'unnamedLayers', below: [45, 46], via });
-    // Nothing was sent after the lookup.
-    expect(requests(fetch)).toEqual(['GET /stacks?pull_request=47']);
+    expect(went).toBe(false);
+    // Nothing was sent after what's read first.
+    expect(requests(fetch)).toEqual(checkedFirst(47));
   }
   // Each says what would happen to them.
   expect(unnamedSentence('merge')).toBe(
@@ -817,16 +859,125 @@ test('a merge that would take layers below with it must name them', async () => 
     { pr: 45, head: head(45) },
     { pr: 46, head: head(46) },
   ]);
-  const { client, fetch } = replaying([stackLookup(47, three), takenMerge(47)]);
-  const sent = await attempt(mergeAsync(client, top, named));
+  // What it goes into is the stack's base, not its own, the branch of the layer below.
+  const { client, fetch } = replaying([
+    stackLookup(47, three),
+    pullRead(47, 'e9b/46'),
+    takenMerge(47),
+  ]);
+  // It's said to go once what's read first is in, right before it does.
+  let before: string[] = [];
+  const going = () => (before = requests(fetch));
+  const sent = await attempt(mergeAsync(client, top, named, { going }));
   expect(submittedOf(sent).kind).toBe('accepted');
-  expect(requests(fetch)).toEqual(['GET /stacks?pull_request=47', 'PUT /pulls/47/merge-async']);
+  expect(before).toEqual(checkedFirst(47));
+  expect(requests(fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
   // The bottom layer has nothing below it to name.
   const bottom = new PullRef('rozed-dev', 'e2e', 45);
-  const sentBottom = replaying([stackLookup(45, three), takenMerge(45)]);
+  const sentBottom = replaying([stackLookup(45, three), pullRead(45), takenMerge(45)]);
   const request = direct(head(45), 'SQUASH');
   const bottomSent = await attempt(mergeAsync(sentBottom.client, bottom, request));
   expect(submittedOf(bottomSent).kind).toBe('accepted');
+});
+
+/** What a merge past the rules was confirmed for, which its rules now are, or aren't. */
+function bypassing(names: boolean): Bypass {
+  return { login: 'rozed-bot', known: undefined, names: () => names };
+}
+
+test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
+  const pull = new PullRef('rozed-dev', 'e2e', 25);
+  // What decides #25's merge, which waits on an approval, and its base branch's rules.
+  const [snapshot, rules] = cassette('merge_e4_gated').interactions.map(
+    ({ interaction }) => interaction,
+  );
+  if (!snapshot || !rules) throw new Error('the cassette lost its first two answers');
+  const data = asRecord(asRecord(asRecord(snapshot.response.body)['data'])['repository']);
+  const sha = asRecord(data['pullRequest'])['headRefOid'];
+  if (typeof sha !== 'string') throw new Error('the cassette lost its head');
+  const request = requested(adminOverride(sha, into(GATED), 'SQUASH'));
+  const takes = takenBypass(25, sha);
+  const reads = [noStack(25), pullRead(25, GATED), snapshot, rules];
+  const RULES = 'GET /rules/branches/e4/gated?per_page=100';
+  const asked = [...checkedFirst(25), RULES, 'MergeSnapshot'];
+
+  const sent = replaying([...reads, takes]);
+  let named: MergeFacts | undefined;
+  let before: string[] = [];
+  const answer = await attempt(
+    mergeAsync(sent.client, pull, request, {
+      going: () => (before = requests(sent.fetch)),
+      bypass: {
+        login: 'rozed-bot',
+        known: undefined,
+        names: (now) => {
+          named = now;
+          return true;
+        },
+      },
+    }),
+  );
+  expect(submittedOf(answer).kind).toBe('accepted');
+  // What it would bypass is as GitHub has it right before it goes: a review, and the rules asking for it.
+  expect(named?.pullRequest.reviewDecision).toBe('REVIEW_REQUIRED');
+  expect(named?.rules.branch).toBe(GATED);
+  expect(before.toSorted()).toEqual(asked.toSorted());
+  expect(requests(sent.fetch).at(-1)).toBe('PUT /pulls/25/merge-async');
+
+  // It would bypass something else now, someone pushed, or GitHub left part of it out: nothing goes.
+  const cut = structuredClone(snapshot);
+  cut.response.body = {
+    ...asRecord(cut.response.body),
+    errors: [{ path: ['repository', 'pullRequest', 'reviews'], message: 'left out' }],
+  };
+  const pushed = requested(adminOverride(head(25), into(GATED), 'SQUASH'));
+  const stops = [
+    { read: reads, asks: request, with: bypassing(false), refusal: 'bypassChanged' },
+    { read: reads, asks: pushed, with: bypassing(true), refusal: 'headMoved' },
+    {
+      read: [noStack(25), pullRead(25, GATED), cut, rules],
+      asks: request,
+      with: bypassing(true),
+      refusal: 'unchecked',
+    },
+    { read: [], asks: request, with: undefined, refusal: 'bypassChanged' },
+  ];
+  for (const { read, asks, with: checked, refusal: why } of stops) {
+    const { client, fetch } = replaying([...read, takes]);
+    const stopped = await attempt(mergeAsync(client, pull, asks, { bypass: checked }));
+    expect(refusal(stopped).refusal).toBe(why);
+    expect(requests(fetch).toSorted()).toEqual(read.length === 0 ? [] : asked.toSorted());
+  }
+  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from.
+  for (const same of [false, true]) {
+    const { client } = replaying([...reads, takes]);
+    const kept: unknown[] = [];
+    const writer: MergeWriter = {
+      writeChanging: (_targets, write) => write(client),
+      readOnce: (read) => read(client),
+      writeSpacing: 0,
+      took: (_pull, changes) => kept.push(...changes.map(({ change }) => change(undefined))),
+    };
+    await attempt(mergeAsyncOn(writer, pull, request, { bypass: bypassing(same) }));
+    expect(kept).toEqual(same ? [] : [named]);
+  }
+  // Nor does one go over a layer it doesn't name, which it can't.
+  const over = stack(48, true, [
+    [24, false],
+    [25, false],
+  ]);
+  defined(over.pull_requests[1], 'top layer').head.sha = sha;
+  const above = replaying([stackLookup(25, [over]), ...reads.slice(1), takes]);
+  expect(
+    refusal(await attempt(mergeAsync(above.client, pull, request, { bypass: bypassing(true) }))),
+  ).toEqual({ refusal: 'unnamedLayers', below: [24], via: 'adminOverride' });
+  expect(requests(above.fetch).toSorted()).toEqual(asked.toSorted());
+  // One that keeps to the rules leaves them to GitHub, and reads none.
+  const { client, fetch } = replaying([noStack(47), pullRead(47), takenMerge(47)]);
+  await attempt(
+    mergeAsync(client, new PullRef('rozed-dev', 'e2e', 47), direct(head(47), 'SQUASH')),
+  );
+  expect(requests(fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
 });
 
 test('an enqueue or auto merge that would take layers below is refused', async () => {
@@ -838,19 +989,23 @@ test('an enqueue or auto merge that would take layers below is refused', async (
       [47, false],
     ]),
   ];
-  const autoMergeRequest: AutoMergeRequest = { expectedHead: head(47), method: 'SQUASH' };
+  const autoMergeRequest: AutoMergeRequest = {
+    expectedHead: head(47),
+    into: into(BASE),
+    method: 'SQUASH',
+  };
   // Neither write can name the layers below, which GitHub would take with it: refused, with
-  // nothing sent but the lookup.
+  // nothing sent but what's read first.
   const first = replaying([stackLookup(47, three)]);
   const enqueued = await attempt(enqueue(first.client, top, 'PR_47', head(47), false));
   expect(refusal(enqueued)).toEqual({ refusal: 'unnamedLayers', below: [45, 46], via: 'queue' });
   expect(requests(first.fetch)).toEqual(['GET /stacks?pull_request=47']);
-  const second = replaying([stackLookup(47, three)]);
+  const second = replaying([stackLookup(47, three), pullRead(47, 'e9b/46')]);
   const auto = await attempt(enableAutoMerge(second.client, top, 'PR_47', autoMergeRequest));
   expect(refusal(auto)).toEqual({ refusal: 'unnamedLayers', below: [45, 46], via: 'autoMerge' });
-  expect(requests(second.fetch)).toEqual(['GET /stacks?pull_request=47']);
+  expect(requests(second.fetch)).toEqual(checkedFirst(47));
 
-  // In no stack, each is sent after the lookup.
+  // In no stack, each is sent after that.
   const enqueueAnswer = documentedGraphql(
     'EnqueuePullRequest',
     { pullRequestId: 'PR_47', expectedHeadOid: head(47), jump: false },
@@ -895,13 +1050,79 @@ test('an enqueue or auto merge that would take layers below is refused', async (
       },
     },
   );
-  const fourth = replaying([stackLookup(47, []), on]);
+  const fourth = replaying([stackLookup(47, []), pullRead(47), on]);
   const state = got(await attempt(enableAutoMerge(fourth.client, top, 'PR_47', autoMergeRequest)));
   expect(state.autoMerge).toBeDefined();
-  expect(requests(fourth.fetch)).toEqual([
-    'GET /stacks?pull_request=47',
-    'EnablePullRequestAutoMerge',
-  ]);
+  expect(requests(fourth.fetch)).toEqual([...checkedFirst(47), 'EnablePullRequestAutoMerge']);
+});
+
+test('a merge or auto merge goes only into the branch it was confirmed for', async () => {
+  // GitHub merges into whatever the base branch is as the merge goes, and says nothing of it (seen
+  // on e2e), so Lo reads it in the same turn.
+  const pull = new PullRef('rozed-dev', 'e2e', 47);
+  const request = direct(head(47), 'SQUASH');
+  const auto: AutoMergeRequest = {
+    expectedHead: head(47),
+    into: into(BASE),
+    method: 'SQUASH',
+  };
+  const elsewhere = [stackLookup(47, []), pullRead(47, 'release')];
+  const merging = replaying(elsewhere);
+  const stopped = refusal(await attempt(mergeAsync(merging.client, pull, request)));
+  expect(stopped).toEqual({ refusal: 'baseChanged', now: 'release' });
+  expect(requests(merging.fetch)).toEqual(checkedFirst(47));
+  const turningOn = replaying(elsewhere);
+  const off = await attempt(enableAutoMerge(turningOn.client, pull, 'PR_47', auto));
+  expect(refusal(off)).toEqual({ refusal: 'baseChanged', now: 'release' });
+  expect(requests(turningOn.fetch)).toEqual(checkedFirst(47));
+
+  // A GitHub stack's bottom layer goes into the stack's base.
+  const rebased = stack(48, true, [[47, false]]);
+  rebased.base.ref = 'release';
+  const layer = replaying([stackLookup(47, [rebased]), pullRead(47, 'release')]);
+  expect(refusal(await attempt(mergeAsync(layer.client, pull, request)))).toEqual({
+    refusal: 'baseChanged',
+    now: 'release',
+  });
+
+  // It can't be read: nothing sent, and nothing that may have been.
+  const failed = rest('GET', '/pulls/47', undefined, 502, SERVER_ERROR);
+  const unread = replaying([stackLookup(47, []), failed]);
+  const unchecked = refusal(await attempt(mergeAsync(unread.client, pull, request)));
+  expect(unchecked.refusal).toBe('unchecked');
+  expect(requests(unread.fetch)).toEqual(checkedFirst(47));
+
+  // It changed once GitHub had taken the merge, which GitHub then fails.
+  expect(
+    mergeRefusalFrom(
+      'The target branch of this pull request changed during merge. Please retry the merge.',
+    ),
+  ).toEqual({ refusal: 'baseChangedMidway' });
+});
+
+/** The open pull requests from `feat/base`, as a merge into it asks for them. */
+function fromBase(pulls: Json): Interaction {
+  const path = '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100';
+  return rest('GET', path, undefined, 200, pulls);
+}
+
+test('a merge off a trunk isnt sent into a branch another pull request is open from', async () => {
+  const pull = new PullRef('rozed-dev', 'e2e', 47);
+  const base = 'feat/base';
+  const request = requested(directMerge(head(47), { branch: base, trunk: false }, 'SQUASH'));
+  const before = [stackLookup(47, []), pullRead(47, base)];
+  const below = asRecord(pullRead(46).response.body);
+  const opened = { ...below, state: 'open', head: { ...asRecord(below['head']), ref: base } };
+  const { client, fetch } = replaying([...before, fromBase([opened])]);
+  expect(refusal(await attempt(mergeAsync(client, pull, request)))).toEqual({
+    refusal: 'onAnother',
+    pr: 46,
+  });
+  expect(requests(fetch).filter((sent) => sent.startsWith('PUT'))).toEqual([]);
+  // None is: it goes.
+  const free = replaying([...before, fromBase([]), takenMerge(47)]);
+  const sent = await attempt(mergeAsync(free.client, pull, request));
+  expect(submittedOf(sent).kind).toBe('accepted');
 });
 
 /**
@@ -1097,19 +1318,16 @@ test('without the stacks api a merge goes ahead unless it names layers', async (
   const pull = new PullRef('rozed-dev', 'e2e', 47);
   const notFound = stackLookup(47, { message: 'Not Found' }, 404);
   const plain = direct(head(47), 'SQUASH');
-  const free = replaying([notFound, takenMerge(47)]);
+  const free = replaying([notFound, pullRead(47), takenMerge(47)]);
   const sent = await attempt(mergeAsync(free.client, pull, plain));
   expect(submittedOf(sent).kind).toBe('accepted');
-  expect(requests(free.fetch)).toEqual([
-    'GET /stacks?pull_request=47',
-    'PUT /pulls/47/merge-async',
-  ]);
+  expect(requests(free.fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
   // One that names layers can't be checked against a stack that isn't there.
-  const bare = replaying([notFound]);
+  const bare = replaying([notFound, pullRead(47)]);
   const named = withLayers(plain, [{ pr: 46, head: head(46) }]);
   const stopped = await attempt(mergeAsync(bare.client, pull, named));
   expect(refusal(stopped)).toEqual({ refusal: 'stackChanged' });
-  expect(bare.fetch.seen).toHaveLength(1);
+  expect(requests(bare.fetch)).toEqual(checkedFirst(47));
 });
 
 test('a stack read that fails keeps what kind of failure it was', async () => {
@@ -1117,10 +1335,10 @@ test('a stack read that fails keeps what kind of failure it was', async () => {
   const request = direct(sha, 'SQUASH');
   const pull = new PullRef('rozed-dev', 'e2e', 42);
   const failed = async (answer: Interaction) => {
-    const { client, fetch } = replaying([answer]);
+    const { client, fetch } = replaying([answer, pullRead(42)]);
     const stopped = await attempt(mergeAsync(client, pull, request));
-    // Nothing was sent after the lookup.
-    expect(fetch.seen).toHaveLength(1);
+    // Nothing was sent after what's read first.
+    expect(requests(fetch)).toEqual(checkedFirst(42));
     const unchecked = refusal(stopped);
     if (unchecked.refusal !== 'unchecked') throw new Error(JSON.stringify(unchecked));
     return new GithubError(unchecked.read);
@@ -1176,10 +1394,12 @@ test('turning auto merge on answers how it is now', async () => {
   };
   const { client } = replaying([
     noStack(passing.number),
+    pullRead(passing.number, GATED),
     documentedGraphql('EnablePullRequestAutoMerge', variables, on),
   ]);
   const request: AutoMergeRequest = {
     expectedHead: passing.head,
+    into: into(GATED),
     method: 'SQUASH',
     commitHeadline: 'Squash it',
   };
@@ -1321,8 +1541,13 @@ test('an error below the mutation leaves its change made', async () => {
     },
   });
   answer.response.body = { ...asRecord(answer.response.body), errors: withheld };
-  const request: AutoMergeRequest = { expectedHead: passing.head, method: 'SQUASH' };
-  const kept = replaying([noStack(passing.number), answer]);
+  const request: AutoMergeRequest = {
+    expectedHead: passing.head,
+    into: into(GATED),
+    method: 'SQUASH',
+  };
+  const before = [noStack(passing.number), pullRead(passing.number, GATED)];
+  const kept = replaying([...before, answer]);
   const state = got(
     await attempt(enableAutoMerge(kept.client, pullOf(passing), passing.nodeId, request)),
   );
@@ -1333,7 +1558,7 @@ test('an error below the mutation leaves its change made', async () => {
   // An answer with an error below the mutation and no data may have made the change.
   const lost = documentedGraphql('EnablePullRequestAutoMerge', variables, null);
   lost.response.body = { data: null, errors: withheld };
-  const unknown = replaying([noStack(passing.number), lost]);
+  const unknown = replaying([...before, lost]);
   const result = await attempt(
     enableAutoMerge(unknown.client, pullOf(passing), passing.nodeId, request),
   );
@@ -1427,7 +1652,7 @@ test('a 409 lo cant read isnt a busy stack', async () => {
     { message: 'Something else' },
   );
   const none = rest('GET', '/stacks?pull_request=42', undefined, 200, []);
-  const { client } = replaying([none, put]);
+  const { client } = replaying([none, pullRead(42), put]);
   const request = direct(sha, 'SQUASH');
   const pull = new PullRef('rozed-dev', 'e2e', 42);
   const stopped = await attempt(mergeAsync(client, pull, request));

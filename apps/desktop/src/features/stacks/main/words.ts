@@ -209,6 +209,8 @@ export function refusalCause(refusal: MergeRefusal, login: string): Cause {
       return { reason: 'GitHub returned an error.', details };
     // Refusals of a merge, never of a conversion's change: GitHub's words say them.
     case 'autoMergeNotAllowed':
+    case 'baseChangedMidway':
+    case 'bypassChanged':
     case 'canMergeNow':
     case 'closed':
     case 'conflict':
@@ -218,6 +220,7 @@ export function refusalCause(refusal: MergeRefusal, login: string): Cause {
     case 'merged':
     case 'noMergeQueue':
     case 'notACommit':
+    case 'onAnother':
     case 'queueUnchecked':
     case 'rules':
     case 'stackNeedsRebase':

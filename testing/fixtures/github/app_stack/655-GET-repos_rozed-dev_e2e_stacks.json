@@ -1,0 +1,54 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/stacks?pull_request=89"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c317794b17dd29c5664cf7b2174cfd68bb6f5e563f29d8a807d17ce59f49859c\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4651",
+      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "349"
+    },
+    "body": [
+      {
+        "id": 3480848,
+        "number": 90,
+        "node_id": "PRS_kwDOVleUfc4ANR0Q",
+        "url": "https://api.github.com/repos/rozed-dev/e2e/stacks/90",
+        "base": {
+          "ref": "stack/root"
+        },
+        "open": true,
+        "created_at": "2026-11-13T01:17:47Z",
+        "pull_requests": [
+          {
+            "number": 88,
+            "state": "open",
+            "draft": false,
+            "merged_at": null,
+            "head": {
+              "ref": "stack/g1",
+              "sha": "1727dc85d2e6e6f24d49b47b1397b69aa16ef1af"
+            }
+          },
+          {
+            "number": 89,
+            "state": "open",
+            "draft": false,
+            "merged_at": null,
+            "head": {
+              "ref": "stack/g2",
+              "sha": "973eab4d84b2a6f6f8660d10ebdcc4c852810627"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

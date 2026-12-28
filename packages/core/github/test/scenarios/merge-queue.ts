@@ -302,6 +302,7 @@ export const scenarios: Scenario[] = [
       if ((await ciOn(github, slow.head)) !== undefined) await rerunCi(github, slow.head);
       const enabled = await enableAutoMerge(github, pullOf(slow), slow.id, {
         expectedHead: slow.head,
+        into: { branch: BRANCH, trunk: true },
         method: 'SQUASH',
       });
       if (isRefusal(enabled) || enabled.autoMerge === undefined || enabled.inQueue) {
@@ -342,7 +343,7 @@ export const scenarios: Scenario[] = [
       const client = new GithubClient({ fetch, token: new Token(token) });
       for (const name of NAMES) {
         const pr = setup.pulls[name];
-        const request = queueMerge(pr.head);
+        const request = queueMerge(pr.head, { branch: BRANCH, trunk: true });
         if (isRefusal(request)) throw new Error(`${name}'s head isn't a commit`);
         const submitted = await mergeAsync(client, pullOf(pr), request);
         if (isRefusal(submitted) || submitted.kind !== 'accepted') {

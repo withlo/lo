@@ -61,18 +61,6 @@ export type Squash =
     }
   | { readonly kind: 'failed'; readonly at: string; readonly why: string };
 
-/**
- * Where the pull request sits, as main said when the panel asked, for what it was asked at (the
- * status, the panel's round of asking and the stack's layers): being asked, with what main said
- * the time before, if anything, which stands until it answers; what main said; or that it couldn't
- * say.
- */
-export type Place =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'reading'; readonly at: string; readonly last: Placement | undefined }
-  | { readonly kind: 'read'; readonly at: string; readonly placement: Placement }
-  | { readonly kind: 'failed'; readonly at: string };
-
 /** A view's merge panel. */
 export interface Panel {
   readonly open: boolean;
@@ -84,13 +72,6 @@ export interface Panel {
   readonly title: string;
   readonly message: string;
   readonly squash: Squash;
-  /** Where it sits: a stack's layer, a chain's, or alone. */
-  readonly place: Place;
-  /**
-   * How many times the panel has asked where it sits afresh, whatever it was asked at: as it
-   * opens, while Lo lists the open pull requests again, and as `⌘⏎` asks again.
-   */
-  readonly round: number;
   /**
    * What went wrong with what the panel did at once, as turning off auto-merge, shown above its
    * foot until it's asked again or the panel closes.
@@ -112,37 +93,22 @@ export const panels = tabState<Panel>(() => ({
   title: '',
   message: '',
   squash: { kind: 'none' },
-  place: { kind: 'none' },
-  round: 0,
   trouble: undefined,
 }));
 
-/**
- * Where view `id`'s pull request sits, as main last said, if it has: while it's asked again, what
- * it said the time before.
- */
-export function placementOf(id: string): Placement | undefined {
-  const { place } = panels.get(id);
-  switch (place.kind) {
-    case 'read':
-      return place.placement;
-    case 'reading':
-      return place.last;
-    case 'none':
-    case 'failed':
-      return undefined;
-    default:
-      place satisfies never;
-      throw new Error(`A place Lo doesn’t know: ${JSON.stringify(place)}`);
-  }
+/** Where the pull request of `view` sits, as its status says: nothing until Lo has worked it out. */
+export function placementIn(view: MergeView | undefined): Placement | undefined {
+  return view?.kind === 'known' ? (view.state.place ?? undefined) : undefined;
 }
 
-/**
- * Whether a panel at `place` is still waiting to hear where its pull request sits for the first
- * time, so it can't yet say what its main button merges.
- */
-export function placeUnknown(place: Place): boolean {
-  return place.kind === 'none' || (place.kind === 'reading' && place.last === undefined);
+/** Where view `id`'s pull request sits, as text, which changes only as its status says so anew. */
+export function placeIn(id: string, { views }: StatusState): string {
+  return JSON.stringify(placementIn(views.get(id)) ?? null);
+}
+
+/** Whether Lo is still working out where a pull request sits, so what merges with it isn't known. */
+export function placing(placement: Placement | undefined): boolean {
+  return placement === undefined || (placement.kind === 'refused' && placement.again);
 }
 
 /**

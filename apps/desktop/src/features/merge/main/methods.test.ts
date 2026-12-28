@@ -3,26 +3,8 @@
 import { RepoRef } from '@lo/github';
 import { expect, it } from 'vitest';
 
-import { openDatabase, type Database } from '../../../main/database.ts';
-import { migrate } from '../../../main/migrations.ts';
 import { MethodStore } from './methods.ts';
-
-// The feature's migrations, named by their paths in the app, as main finds them.
-const migrations = Object.fromEntries(
-  Object.entries(
-    import.meta.glob<string>('../migrations/*.sql', {
-      eager: true,
-      query: '?raw',
-      import: 'default',
-    }),
-  ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/merge/'), sql]),
-);
-
-function database(): Database {
-  const opened = openDatabase(':memory:');
-  migrate(opened, migrations);
-  return opened;
-}
+import { database } from './test/database.ts';
 
 it('keeps the method last used in each repository, in any case, for a Lo started again', () => {
   const opened = database();

@@ -9,10 +9,9 @@
 // diff is drawn offers that in a banner.
 
 import { STACK_PULLS, writeStackRemote } from '@lo/testing/git';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import type { DiffState } from '../src/features/diff/contract.ts';
-import type { Placement } from '../src/features/merge/contract.ts';
 import type { StackState } from '../src/features/stacks/contract.ts';
 import { browsed, DIFF_FIRST, expect, onStacks as test, STACK, tabBanners } from './app.ts';
 
@@ -130,18 +129,6 @@ async function inDiff(page: Page): Promise<void> {
 /** What the offer of a GitHub stack over #C's tree, and in its merge panel, says. */
 const ONE_AT_A_TIME = 'This branch stack merges one layer at a time.';
 
-/**
- * Has main say #C could merge once its chain is a GitHub stack, as it would from the reads that
- * say where a layer sits in its merge panel, which the cassette doesn't have.
- */
-async function convertible(app: ElectronApplication): Promise<void> {
-  const place = { kind: 'convert', offer: ONE_AT_A_TIME } satisfies Placement;
-  await app.evaluate(({ ipcMain }, value) => {
-    ipcMain.removeHandler('merge.place');
-    ipcMain.handle('merge.place', () => ({ ok: true, value }));
-  }, place);
-}
-
 /** The header's merge status, which opens the merge panel. */
 const mergeStatus = (page: Page) =>
   page.locator('header.pr-header:visible button[aria-haspopup="dialog"]');
@@ -226,11 +213,9 @@ test('draws the stack above the files, with each layer’s marks, the offer and 
 });
 
 test('the merge panel offers the GitHub stack the tree offers, and a dismissal in either place takes both', async ({
-  app,
   page,
 }) => {
   test.setTimeout(90_000);
-  await convertible(app);
   await open(page, STACK.c);
   const tree = page.getByRole('region', { name: 'Stack' });
   const status = mergeStatus(page);
@@ -306,11 +291,9 @@ test.describe('with moves on', () => {
   test.use({ motion: 'on' });
 
   test('the tree and the merge panel keep the keys once their offer of a GitHub stack, dismissed there, has gone', async ({
-    app,
     page,
   }) => {
     test.setTimeout(90_000);
-    await convertible(app);
     await open(page, STACK.c);
     const tree = page.getByRole('region', { name: 'Stack' });
     const panel = mergePanel(page);

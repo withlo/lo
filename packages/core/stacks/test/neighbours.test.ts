@@ -224,6 +224,37 @@ test('a branch hundreds sit on is read around the one shown, and says what it le
   expect(all.list.leftOut).toEqual([]);
 });
 
+test('one GitHub gives nothing of when asked about it is said to be left out', async () => {
+  // Only the commit they share says that #2 is there.
+  const all = answers({
+    open: [openPr(1, 'main', 'a', ['k1']), openPr(2, 'main', 'b', ['k1', 'k2'])],
+  });
+  const replayed = replay(all);
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const body: Json = JSON.parse(await (await replayed(input, init)).text());
+    const data = object(object(body)['data']);
+    const { nodes } = data;
+    if (Array.isArray(nodes)) {
+      data['nodes'] = nodes.map((node) => (isObject(node) && node['id'] === 'PR_2' ? null : node));
+    }
+    return Response.json(body);
+  };
+  const { list } = await readNeighbours(
+    new GithubClient({ fetch, token: new Token('gho_FAKE') }),
+    REPO,
+    {
+      seeds: everyOpen(all).filter(({ number }) => number === 1),
+      known: undefined,
+      carry: true,
+      rules: noTrunkRules(),
+      readRules: false,
+      now: NOW,
+    },
+  );
+  expect(list.pullRequests.map(({ number }) => number)).toEqual([1]);
+  expect(list.leftOut).toEqual([1]);
+});
+
 test('a trunk leads nowhere, whether a ruleset or a protection rule names it', async () => {
   const release = openPr(1, 'main', 'develop', ['d1']);
   const open = [release, ...onto('develop', 2, 40)];

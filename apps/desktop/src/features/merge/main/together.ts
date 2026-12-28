@@ -149,7 +149,8 @@ export function takingOf(view: TakingView): Taking {
       return { kind: 'refused', why: `Merge #${where.bottom} first` };
     }
     case 'unknown':
-      return { kind: 'refused', why: where.text, again: where.listAgain };
+      // With nothing to say yet, Lo is still finding out.
+      return { kind: 'refused', why: where.text, again: where.listAgain || where.text === '' };
     default:
       where satisfies never;
       throw new Error(`a place Lo doesn’t know: ${JSON.stringify(where)}`);
@@ -247,7 +248,7 @@ export function togetherOf(taking: Taking): Together | null {
   }
 }
 
-/** Where the pull request sits, as the merge panel says it. */
+/** Where the pull request sits, as its merge status says it. */
 export function placementOf(taking: Taking): Placement {
   switch (taking.kind) {
     case 'alone':

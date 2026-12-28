@@ -1,21 +1,21 @@
-// What merging does in the window: `⌘⏎` in the merge panel, once Lo knows where the pull request
-// sits, asking again where what the panel heard keeps it from merging, asks main for a plan and
-// shows it in the dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to
-// the panel. "Merge…" from the app menu opens the panel first. Main says how each merge goes on
-// `jobs`: done, the dialog says so while it's open, else a toast does; refused, or ended without Lo
-// knowing how, the dialog says so while it's open, else a banner on the pull request's tab does. A
-// chain's run, which goes on after its merge, says how it ended the same way. The window never
-// sends a merge itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only
-// with the pull request's number typed, the same way; with auto-merge on, `a` asks main to turn it
-// off at once. When GitHub won't turn auto-merge on because nothing blocks the merge now, the
-// dialog shows the merge main planned in its place.
+// What merging does in the window: `⌘⏎` in the merge panel asks main for a plan and shows it in the
+// dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to the panel.
+// "Merge…" from the app menu opens the panel first. Main says how each merge goes on `jobs`: done,
+// the dialog says so while it's open, else a toast does; refused, or ended without Lo knowing how,
+// the dialog says so while it's open, else a banner on the pull request's tab does. A chain's run,
+// which goes on after its merge, says how it ended the same way. The window never sends a merge
+// itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only with the pull
+// request's number typed, the same way; with auto-merge on, `a` asks main to turn it off at once.
+// When GitHub won't turn auto-merge on because nothing blocks the merge now, the dialog shows the
+// merge main planned in its place. How a merge confirmed before Lo last quit ended is said as Lo
+// starts: a toast says one that's done, and one that needs the reader where its tab isn't on screen.
 
-import { announce, refuse } from '../../../window/commands/notices.tsx';
+import { announce, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, onActiveTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
 import type {
   Asked,
   JobView,
@@ -35,11 +35,11 @@ import {
   whoOf,
 } from './actions.ts';
 import { main } from './main.ts';
-import { placeNow } from './placing.ts';
 import {
   merging,
   panels,
-  placementOf,
+  placementIn,
+  placing,
   pullKey,
   shipSent,
   statuses,
@@ -54,6 +54,7 @@ import {
   doneLine,
   mergeLabel,
   mergeTitle,
+  outcomeDetail,
   outcomeTitle,
   placedLabel,
   placedWhy,
@@ -83,14 +84,18 @@ function canAsk(cant: typeof cantMerge): true | string {
 
 /**
  * Whether "Merge…" can run: with the panel closed, it opens it, where it can open; in the panel,
- * `⌘⏎` asks for a merge, unless the status says why not. Where the pull request sits is asked as
- * it's pressed, since what the panel last heard may be out of date. While the dialog shows a merge,
- * there's nothing more to ask, and it does nothing.
+ * `⌘⏎` asks for a merge, unless the status says why not, or where the pull request sits does. While
+ * the dialog shows a merge, there's nothing more to ask, and it does nothing.
  */
 export function canMerge(): true | string {
   if (merging.getState().dialog !== undefined) return true;
-  if (!opened()) return canOpen();
-  return canAsk(cantMerge);
+  const open = opened();
+  if (!open) return canOpen();
+  const can = canAsk(cantMerge);
+  if (can !== true) return can;
+  const placement = placementIn(statuses.getState().views.get(open.id));
+  const why = placing(placement) ? undefined : placedWhy(placement);
+  return why === undefined ? true : withoutBidi(why);
 }
 
 /**
@@ -162,37 +167,15 @@ function offUnread(id: string, job: JobView): boolean {
   return view === then.get(id) && view?.kind === 'known' && view.state.autoMerge !== null;
 }
 
-/** The views whose `⌘⏎` waits to hear where their pull request sits. */
-const pressed = new Set<string>();
-
 /**
  * "Merge…": with the panel closed, opens it, at its reasons. In the panel, asks main for the merge
  * it offers, with the method shown and the squash text typed, and shows it in the dialog, in the
- * panel's place, to confirm, once Lo knows where the pull request sits: as the panel heard it,
- * unless that keeps the merge from going, which main is asked again, so it never refuses for where
- * the pull request sat. Where it sits says why it doesn't, and the panel stays.
+ * panel's place, to confirm.
  */
 export function mergeFromPanel(): void {
   if (merging.getState().dialog !== undefined) return;
-  const open = opened();
-  if (!open) {
-    openPanel();
-    return;
-  }
-  const { id, state } = open;
-  // The main button reads "Checking…" meanwhile.
-  if (pressed.has(id)) return;
-  pressed.add(id);
-  placeNow(id, state)
-    .then((placement) => {
-      // The panel closed, or another tab came on screen, while it was asked.
-      if (opened()?.id !== id || merging.getState().dialog !== undefined) return;
-      const why = placedWhy(placement);
-      if (why === undefined) planFromPanel('merge');
-      else refuse(withoutBidi(why));
-    })
-    .catch((error: unknown) => console.error('Lo couldn’t ask where the pull request sits:', error))
-    .finally(() => pressed.delete(id));
+  if (opened()) planFromPanel('merge');
+  else openPanel();
 }
 
 /**
@@ -354,7 +337,7 @@ function planFromPanel(asked: Asked): void {
   const { action } = open.state;
   const method = shownMethod(open.state, panel.method);
   const kind = kindAsked(asked, open.state);
-  const placement = placementOf(open.id);
+  const placement = placementIn(statuses.getState().views.get(open.id));
   // Auto-merge and a merge past the rules take nothing with them.
   const layers = asked === 'merge' && placement?.kind === 'stack' ? placement.below.length + 1 : 1;
   const pull = pullOf(open.id);
@@ -657,6 +640,29 @@ export function askAgain(key: string): Promise<void> {
     });
 }
 
+/**
+ * "Move #4822": moves the layers `job` left where they were onto its base branch, as the account view
+ * `id` acts as, which must be the one that merged it. How it goes shows as the merge's does; why it
+ * can't is said at once.
+ */
+export function moveLayers(id: string, job: JobView): void {
+  const acting = pullOf(id)?.acting;
+  if (acting?.kind !== 'account') {
+    refuse('Sign in to merge');
+    return;
+  }
+  // How this ends is said too.
+  toasted.delete(job.key);
+  main()
+    .moveLayers({ key: job.key, as: acting.login })
+    .then((answer) => {
+      if (answer.kind !== 'refused') return;
+      const why = withoutBidi(refusalText(answer.refusal));
+      refuse(why === '' ? `Couldn’t move the layers above #${job.number}` : why);
+    })
+    .catch((error: unknown) => console.error('Lo couldn’t move the layers:', error));
+}
+
 /** How long "Check again" waits to hear how the last merge ended before its button is its own. */
 const LOOK_FOR = 30_000;
 
@@ -808,6 +814,7 @@ function settled(job: JobView | undefined): void {
     return;
   }
   const line = doneLine(job);
+  if (line === undefined && job.earlier === true) sayEarlier(job);
   if (line === undefined || toasted.has(job.key)) return;
   toasted.add(job.key);
   // What was typed went with it.
@@ -817,6 +824,45 @@ function settled(job: JobView | undefined): void {
   // approve and ship's dialog or toast what it did.
   if (shows(job.key) || job.watch === true || shipSent(job.key)) return;
   announce(withoutBidi(line));
+  // Said now: nothing more is kept of it.
+  if (job.earlier === true) seen(job.key);
+}
+
+/** The keys of merges from before Lo last quit that were said to need the reader. */
+const needing = new Set<string>();
+
+/**
+ * Says that `job`, confirmed before Lo last quit, needs the reader, once: its tab's banner does where
+ * that's on screen, and else a toast, with the button that opens it. Main says which tab is first.
+ */
+function sayEarlier(job: JobView): void {
+  const title = outcomeTitle(job);
+  if (title === undefined || needing.has(job.key)) return;
+  const tab = activeTab();
+  if (!tab) {
+    const stop = onActiveTab(() => {
+      stop();
+      settled(jobsByKey(job.key));
+    });
+    return;
+  }
+  needing.add(job.key);
+  const pull = pullKey(job.owner, job.repo, job.number);
+  if (tab.kind === 'pull' && pullKey(tab.owner, tab.repo, tab.number) === pull) return;
+  const said = withoutBidi(title);
+  const why = withoutBidi(outcomeDetail(job));
+  const { state } = job;
+  notify(said, why, {
+    tone: state.kind === 'refused' ? 'danger' : 'warning',
+    details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
+    action: {
+      label: `Open #${job.number}`,
+      onClick: () => {
+        withdraw(said, why);
+        openPull(job, job.number);
+      },
+    },
+  });
 }
 
 /** Forgets the squash text typed for `sent`'s view, which went with the merge. */
@@ -824,14 +870,17 @@ function forgetTyped(sent: MergePlan): void {
   panels.update(sent.id, (panel) => ({ ...panel, title: '', message: '' }));
 }
 
-/** Catches up on the merges main follows, as after the window loads again: no toasts. */
+/**
+ * Catches up on the merges main follows, as after the window loads again: no toasts but for those
+ * confirmed before Lo last quit.
+ */
 export function catchUpJobs(): void {
   main()
     .sent({})
     .then((jobs) => {
       for (const job of jobs) {
         if (!merging.getState().jobs.has(pullKey(job.owner, job.repo, job.number))) {
-          heardJob(job, true);
+          heardJob(job, job.earlier !== true);
         }
       }
     })

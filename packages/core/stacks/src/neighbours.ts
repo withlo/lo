@@ -65,6 +65,8 @@ interface Found {
   readonly landed: readonly Branches[];
   /** The pull requests found but not read yet, each with those that led to it. */
   readonly unread: ReadonlyMap<string, { readonly pull: Neighbour; readonly from: Set<number> }>;
+  /** Those that led to one GitHub gave nothing of when asked about it. */
+  readonly missing: ReadonlySet<number>;
   /** The open ones linked straight to a seed that isn't open. */
   readonly onSeeds: ReadonlySet<number>;
 }
@@ -184,8 +186,9 @@ class Walk {
 
   /** What's around the seeds as far as it's read, and what to ask next: nothing once it's whole. */
   next(rules: TrunkRuleList): { readonly list: OpenPullRequestList; readonly asks: Asks } {
-    const { list, trunk, landed, unread, onSeeds } = this.#found(rules);
+    const { list, trunk, landed, unread, missing, onSeeds } = this.#found(rules);
     const asks = nothingAsked();
+    for (const number of missing) asks.leftOut.add(number);
     if (list.pullRequests.length > MAX_OPEN_PULL_REQUESTS) {
       const isSeed = (pr: OpenPullRequest) => list.around.includes(pr.number);
       const others = list.pullRequests.filter((pr) => !isSeed(pr));
@@ -294,6 +297,7 @@ class Walk {
     const merged = new Map<number, MergedPullRequest>();
     const landed: Branches[] = [];
     const unread = new Map<string, { pull: Neighbour; from: Set<number> }>();
+    const missing = new Set<number>();
     const onSeeds = new Set<number>();
     /** What's left to follow links from: a pull request's branches, and what it leads to. */
     const pending: (Branches & { id: string | undefined; seed: boolean })[] = [];
@@ -339,7 +343,8 @@ class Walk {
         if (known?.kind === 'open') near.push(known.pr);
         else if (known?.kind === 'merged') {
           if (isBeside(known.pr, pull)) visitMerged(known.pr, other.id);
-        } else if (!this.#asked.has(other.id)) {
+        } else if (known === undefined && this.#asked.has(other.id)) missing.add(number);
+        else if (known === undefined) {
           const found = unread.get(other.id) ?? { pull: other, from: new Set() };
           found.from.add(number);
           unread.set(other.id, found);
@@ -365,6 +370,7 @@ class Walk {
       trunk,
       landed,
       unread,
+      missing,
       onSeeds,
     };
   }

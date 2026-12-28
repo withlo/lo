@@ -20,11 +20,15 @@ import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
 import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
+import { Staged, type Asked } from './staged.ts';
 
 const { pulls } = MERGE_PULLS[7];
 
 /** How long GitHub's recorded answers keep a merge pending, as Lo asks after 1 s, 2 s and 4 s. */
 const MERGING = 20_000;
+
+/** Whether `asked` merges a pull request. */
+const merges = ({ method, url }: Asked) => method === 'PUT' && url.endsWith('/merge-async');
 
 /**
  * `test`, with Lo signed in as rozed-bot on a replay server that answers from `cassette`, fetching
@@ -32,14 +36,19 @@ const MERGING = 20_000;
  */
 const test = base.extend<{
   cassette: string;
+  /** Whether each read is answered as GitHub had it before the merge, until Lo sends that. */
+  staged: boolean;
   generation: MergeGenerationNumber;
   github: ReplayServer;
   remote: string;
 }>({
   cassette: ['app_merge_auto', { option: true }],
+  staged: [false, { option: true }],
   generation: [7, { option: true }],
-  github: async ({ cassette }, use) => {
-    const server = await serveReplay(cassette);
+  github: async ({ cassette, staged }, use) => {
+    const server = await serveReplay(
+      staged ? new Staged(cassette, merges, { sooner: true }) : cassette,
+    );
     await use(server);
     await server.close();
   },
@@ -171,7 +180,8 @@ test.describe('with auto-merge on', () => {
 });
 
 test.describe('past the rules', () => {
-  test.use({ cassette: 'app_merge_override' });
+  // The rules are read once more in the merge's own turn, right before it goes.
+  test.use({ cassette: 'app_merge_override', staged: true });
 
   test('`⌥⏎` lists what it skips, and merges only once the number is typed', async ({
     page,
@@ -194,11 +204,10 @@ test.describe('past the rules', () => {
     await page.keyboard.press('ControlOrMeta+Enter');
     await page.keyboard.type(String(number).slice(0, 2));
     await page.keyboard.press('ControlOrMeta+Enter');
-    const merges = () =>
-      github.replay.seen.filter(
-        ({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`),
-      ).length;
-    expect(merges()).toBe(0);
+    const sent = () =>
+      github.replay.seen.filter(({ method, url }) => merges({ method, url, operation: undefined }))
+        .length;
+    expect(sent()).toBe(0);
 
     await page.keyboard.type(String(number).slice(2));
     await expect(button).not.toHaveAttribute('aria-disabled', 'true');
@@ -208,7 +217,7 @@ test.describe('past the rules', () => {
         .getByRole('status')
         .filter({ hasText: `Merged #${number}` }),
     ).toBeVisible({ timeout: MERGING });
-    expect(merges()).toBe(1);
+    expect(sent()).toBe(1);
   });
 });
 

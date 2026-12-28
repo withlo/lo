@@ -3,12 +3,11 @@
 // repository allows, the squash commit's text, and what merging would do: with the layers below it
 // in a GitHub stack, or, for a chain that isn't one, after converting it to one, which `gS` does
 // from here as from anywhere in the tab, offered here while the stacks offer it, or a layer at a
-// time from its bottom one. Where it sits is asked each time the panel opens and as its stack's
-// layers move, and until main first says, the main button is busy, "Checking…". It reads the same
-// whatever is in the way, dimmed, with why as its tooltip. Before the first read the status says
-// "Checking…", and once a read failed the panel says why. For a pull request in a merge queue, or
-// ready to join one, its place there or what's ahead, and why it left. Each of the panel's keys has
-// its control there.
+// time from its bottom one. Its status says where it sits, and until Lo has worked that out, the
+// main button is busy, "Checking…". It reads the same whatever is in the way, dimmed, with why as
+// its tooltip. Before the first read the status says "Checking…", and once a read failed the panel
+// says why. For a pull request in a merge queue, or ready to join one, its place there or what's
+// ahead, and why it left. Each of the panel's keys has its control there.
 
 import {
   Branch,
@@ -68,13 +67,11 @@ import { main } from './main.ts';
 import { turningOff } from './merging.ts';
 import { panelRows, queueHead } from './places.ts';
 import { aheads, catchUpQueue, forgetAhead, queues, readAhead } from './queued.ts';
-import { placeKey, readPlace, shapes } from './placing.ts';
 import {
   jobOf,
   merging,
   panels,
-  placementOf,
-  placeUnknown,
+  placing,
   shipping,
   statuses,
   takeStatus,
@@ -166,17 +163,6 @@ function readSquash(id: string, at: string): void {
       settle({ kind: 'failed', at, why: error instanceof Error ? error.message : String(error) }),
     );
 }
-
-/**
- * How long the panel waits to ask again where a pull request sits, while listing may settle it: 3 s
- * the first few times, then 10 s, as when merged pull requests are looked up over several lists.
- */
-function placeAgain(tries: number): number {
-  return tries < 5 ? 3_000 : 10_000;
-}
-
-/** How many times the panel asks again, while it's open: for 8 minutes or so. */
-const PLACE_TRIES = 50;
 
 /** Closes the panel and asks to convert the chain on screen to a GitHub stack, as `gS` does. */
 function convert(id: string): void {
@@ -353,7 +339,7 @@ function bodyOf(
   const method = shownMethod(state, panel.method);
   const { action } = state;
   const parts: ReactNode[] = [];
-  const place = placeOf(tab, state, placementOf(tab.id));
+  const place = placeOf(tab, state, state.place ?? undefined);
   if (place !== undefined && (action.kind === 'merge' || action.kind === 'enqueue')) {
     parts.push(place);
   }
@@ -513,7 +499,7 @@ function footOf(
   const blocked = action.kind === 'notPossible' && action.reason === 'blocked';
   const why = cantMerge(state, tab.number, who) ?? off ?? placedWhy(placement);
   // Until Lo knows where it sits, it can't say what merges with it: a GitHub stack's layers below.
-  const busy = placeUnknown(panel.place) || (placement?.kind === 'refused' && placement.again);
+  const busy = placing(placement);
   const auto = autoOf(tab, state);
   const queued =
     action.kind === 'enqueue' || (action.kind === 'notPossible' && state.queue.required);
@@ -605,33 +591,6 @@ export function MergeHeader({ tab }: { tab: PullTab }) {
   useEffect(() => {
     if (squashing && at !== undefined) readSquash(tab.id, at);
   }, [squashing, at, tab.id]);
-  // Where it sits, asked each time the panel opens on one that can merge, and again when it moves
-  // or its stack's layers do.
-  const placing =
-    panel.open && known !== undefined && known.verdict !== 'merged' && known.verdict !== 'closed';
-  const shape = useTabState(shapes, tab.id);
-  const asked = known && placeKey(known, panel.round, shape);
-  // Asked again a while later, while Lo lists the open pull requests again, which may settle it.
-  const [tries, setTries] = useState(0);
-  const unsettled =
-    panel.place.kind === 'read' &&
-    panel.place.placement.kind === 'refused' &&
-    panel.place.placement.again;
-  useEffect(() => {
-    if (!placing) {
-      setTries(0);
-      return undefined;
-    }
-    if (!unsettled || tries >= PLACE_TRIES) return undefined;
-    const timer = setTimeout(() => {
-      setTries((count) => count + 1);
-      panels.update(tab.id, (current) => ({ ...current, round: current.round + 1 }));
-    }, placeAgain(tries));
-    return () => clearTimeout(timer);
-  }, [placing, unsettled, tries, tab.id]);
-  useEffect(() => {
-    if (placing && asked !== undefined) void readPlace(tab.id, asked);
-  }, [placing, asked, tab.id]);
   const state = pull?.header?.state;
   const ended =
     state === 'merged' || jobOf(tab)?.state.kind === 'merged'
@@ -769,7 +728,7 @@ function PanelUnder({
       }
       closeKeys={keyOf('merge.close')}
       focusRef={rows.length > 0 ? listRef : undefined}
-      foot={footOf(tab, state, panel, placementOf(tab.id), who, off)}
+      foot={footOf(tab, state, panel, state.place ?? undefined, who, off)}
     >
       {bodyOf(tab, state, panel, rows, { id: list, ref: listRef }, reasonMenu)}
     </MergePanel>

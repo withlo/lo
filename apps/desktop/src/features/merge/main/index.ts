@@ -1,23 +1,26 @@
 // The merge feature in main: each view's merge status, read for the view on screen through its
 // account's poller and sent to the window as it changes (`./reads.ts`), mapped with the method
-// remembered for the repository (`./methods.ts`); what the merge panel reads as it opens, the
-// squash commit's text GitHub would start with; the pages its reasons link, opened in the
-// system's browser; merging (`./merging.ts`), through the app's one `MergeJobs`, in each pull
-// request's turn among merge writes (`./turns.ts`), which other features take through
-// `merge.writes`: a pull request alone, a GitHub stack's layer with the layers below it, or a
-// chain's bottom layer, whose layers above Lo then moves onto the root (`./chains.ts`); for a pull
-// request in a merge queue, its place there and why it left (`./queued.ts`); approve and ship
-// (`./ship.ts`), which approves through the review feature and merges through the same jobs; and
-// the watch over auto-merge it turned on after your approval (`./watch.ts`), kept in
-// `merge_shipped` for a Lo started again.
+// remembered for the repository (`./methods.ts`) and where the pull request sits (`./placing.ts`);
+// what the merge panel reads as it opens, the squash commit's text GitHub would start with; the
+// pages its reasons link, opened in the system's browser; merging (`./merging.ts`), through the
+// app's one `MergeJobs`, in each pull request's turn among merge writes (`./turns.ts`), which other
+// features take through `merge.writes`: a pull request alone, a GitHub stack's layer with the
+// layers below it, or a chain's bottom layer, whose layers above Lo then moves onto the root
+// (`./chains.ts`); for a pull request in a merge queue, its place there and why it left
+// (`./queued.ts`); approve and ship (`./ship.ts`), which approves through the review feature and
+// merges through the same jobs; and the watch over auto-merge it turned on after your approval
+// (`./watch.ts`), kept in `merge_shipped` for a Lo started again. A merge whose end the window hasn't
+// heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
+// started again says how it ended, and what it left.
 
 import { MergeJobs, PullRef, squashText } from '@lo/github';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
 import { pollEvery } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
+import { quitLeft } from '../../../main/quitting.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { submissions } from '../../review/service.ts';
@@ -30,6 +33,8 @@ import { explained } from './causes.ts';
 import { holdsIn } from './holds.ts';
 import { Merging } from './merging.ts';
 import { MethodStore } from './methods.ts';
+import { Placing } from './placing.ts';
+import { PressedStore } from './pressed.ts';
 import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
 import { Shipping } from './ship.ts';
@@ -41,6 +46,7 @@ const log = (line: string) => console.error(`merge: ${line}`);
 let reads: MergeReads | undefined;
 let queues: QueueReads | undefined;
 let merging: Merging | undefined;
+let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
 let shipping: Shipping | undefined;
 let watch: ShipWatch | undefined;
@@ -118,13 +124,13 @@ export default defineFeature(contract, {
     },
     sent: () => merging?.list() ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
+    moveLayers: ({ key, as }) => merges().moveLayers(key, as),
     dismiss({ key }) {
       merging?.dismiss(key);
     },
     dismissWatched({ key }) {
       watch?.dismiss(key);
     },
-    place: ({ id }) => merges().place(id),
     ship: ({ id, afresh }) => ships().plan(id, afresh === true),
     shipConfirm: ({ key }) => ships().confirm(key),
   },
@@ -145,6 +151,13 @@ export default defineFeature(contract, {
       every: pollEvery({ packaged: app.isPackaged, env: process.env }),
     });
     queues = inQueue;
+    const stacks = use(forest);
+    const places = new Placing({
+      forest: (repo, login) => stacks.forest(repo, login),
+      changed: (pull, login) => reads?.placed(pull, login),
+      log,
+    });
+    placing = places;
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -155,6 +168,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
+      placing: places,
       publish(status) {
         publish('status', status);
         inQueue.heard(status);
@@ -164,25 +178,30 @@ export default defineFeature(contract, {
     reads = followed;
     const following = new MergeJobs();
     jobs = following;
-    const stacks = use(forest);
+    const pressed = new PressedStore(database);
     const made = new Merging({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
       headOnScreen,
-      headContainsBase: (id) => followed.headContainsBase(id),
+      headContainsBase: (id, facts) => followed.headContainsBase(id, facts),
       method: (repo) => methods.get(repo),
       remember: (repo, method) => methods.set(repo, method, Date.now()),
       forest: (repo, login) => stacks.forest(repo, login),
+      placing: places,
       converting: (repo) => stacks.converting(repo),
       turns,
       begin: (login, repo) => use(github).sends.begin(login, repo),
       // Off again as the account that turned it on, whoever the tabs act as since.
       undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
       jobs: following,
+      pressed,
       publish: (job) => publish('jobs', job),
+      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     merging = made;
+    // What was confirmed before Lo last quit, and nobody heard the end of.
+    made.resume();
     const watching = new ShipWatch({
       store: new ShippedStore(database),
       poller: (login) => use(github).poller(login),
@@ -199,7 +218,7 @@ export default defineFeature(contract, {
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
       headOnScreen,
-      headContainsBase: (id) => followed.headContainsBase(id),
+      headContainsBase: (id, facts) => followed.headContainsBase(id, facts),
       method: (repo) => methods.get(repo),
       converting: (repo) => stacks.converting(repo),
       turns,
@@ -215,6 +234,9 @@ export default defineFeature(contract, {
     // Auto-merge turned on after your approval before Lo last quit is watched again.
     watching.start();
     stops.push(
+      use(github).onEvent((event) => {
+        if (event.kind === 'removed') pressed.forget(event.login);
+      }),
       // A conversion to a GitHub stack doesn't change the base branches of what Lo is merging.
       stacks.holdConversions((repo, prs) => turns.busy(repo, prs)),
       service.onPull((id) => {
@@ -239,10 +261,13 @@ export default defineFeature(contract, {
       if (tab.kind === 'pull') followed.follow(tab.id);
     }
   },
-  stop() {
-    for (const stop of stops.splice(0)) stop();
+  async stop({ use }) {
     shipping?.stop();
     shipping = undefined;
+    // What was confirmed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
+    await merging?.finish(quitLeft());
+    for (const stop of stops.splice(0)) stop();
     watch?.stop();
     watch = undefined;
     merging?.stop();
@@ -251,6 +276,8 @@ export default defineFeature(contract, {
     jobs = undefined;
     reads?.stop();
     reads = undefined;
+    placing?.stop();
+    placing = undefined;
     queues?.stop();
     queues = undefined;
   },

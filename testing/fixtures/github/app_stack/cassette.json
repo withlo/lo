@@ -20,6 +20,9 @@
     "TermsAccess": "2026-11-30T11:41:24Z",
     "StackRecord": "2026-11-30T10:21:34Z",
     "StackRecordBelow": "2026-11-30T10:21:37Z",
-    "StackRecordAbove": "2026-11-30T10:21:37Z"
+    "StackRecordAbove": "2026-11-30T10:21:37Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/stacks?pull_request=82": "2026-12-27T23:37:48Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/stacks?pull_request=87": "2026-12-27T23:37:58Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/stacks?pull_request=89": "2026-12-27T23:37:59Z"
   }
 }
