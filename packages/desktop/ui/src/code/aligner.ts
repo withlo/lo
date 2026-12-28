@@ -1,13 +1,14 @@
-// The spacer pass: it keeps the two sides' rows level. It works only on the rows both editors
-// draw, the rows in view plus the editors' own margin, so its cost doesn't grow with the pull
-// request. Rows above keep the spacers they were given while they were drawn, and the first row
-// drawn carries any difference left above it, so what's on screen lines up even where rows above
-// were never measured. Rows on screen that one editor draws and the other doesn't yet, after a
-// jump, start the region earlier; rows on one side at its end are caught up with above the next
-// row with lines on both. When no row is drawn on both, the anchored editor's rows are lined up
-// from the other's estimates, which brings the other's on screen. The shorter document gets space
-// after its end, so its editor always reaches the screen. Spacers far from what's drawn are let go,
-// and the heights measured far from it forgotten, so a long session costs no more than a short one.
+// The spacer pass: it keeps the two sides' rows level. It works only on the rows both editors draw,
+// the rows in view plus the editors' own margin, so its cost doesn't grow with the pull request,
+// nor with a file added or deleted whole, whose lines are one row. Rows above keep the spacers they
+// were given while they were drawn, and the first row drawn carries any difference left above it,
+// so what's on screen lines up even where rows above were never measured. Rows on screen that one
+// editor draws and the other doesn't yet, after a jump, start the region earlier; rows on one side
+// at its end are caught up with above the next row with lines on both. When no row is drawn on
+// both, the anchored editor's rows are lined up from the other's estimates, which brings the
+// other's on screen. The shorter document gets space after its end, so its editor always reaches
+// the screen. Spacers far from what's drawn are let go, and the heights measured far from it
+// forgotten, so a long session costs no more than a short one.
 //
 // It runs after CodeMirror has measured, and before the page is painted: an editor's measure
 // schedules it, and it first has both editors finish any measuring they have waiting, so it works
@@ -220,6 +221,13 @@ const forgetWait = 250;
 interface RowRef {
   file: number;
   row: number;
+}
+
+/** A row's lines on one side, and the block the first is in. */
+interface MeasuredRow {
+  readonly first: number;
+  readonly last: number;
+  readonly block: BlockInfo;
 }
 
 /** A line the scroll keeps in place: how far below the top of the scroller it starts. */
@@ -1065,9 +1073,11 @@ export class Aligner {
    * draw has only an estimated height, which CodeMirror estimates again whenever a decoration next
    * to it changes, so measuring it or putting a spacer by it would leave the pass chasing its own
    * changes. Only when no row with lines on both sides is drawn on both, as while a jump has the
-   * sides far apart, does the pass work from the rows the anchored editor draws alone.
+   * sides far apart, does the pass work from the rows the anchored editor draws alone. `last` is
+   * whether the rows run to the end of the last file, which a run that goes on past what's drawn
+   * doesn't yet.
    */
-  #region(): { refs: RowRef[]; end?: RowRef | undefined } {
+  #region(): { refs: RowRef[]; end?: RowRef | undefined; last: boolean } {
     const lines = (side: Side): { first: number; last: number } => {
       const { state, viewport } = this.#views[side];
       return {
@@ -1088,16 +1098,31 @@ export class Aligner {
       Math.min(layout.fileAt('old', old.last), layout.fileAt('new', added.last)),
     );
     const drawn = both.first <= both.last ? this.#drawn(both, old, added) : undefined;
+    const runsOut = (ref: RowRef | undefined): boolean =>
+      ref !== undefined && this.#step(ref, 1) === undefined;
     if (drawn) {
-      return { refs: [...this.#leading(drawn[0]!, old, added), ...drawn], end: this.#endOf(drawn) };
+      const ref = drawn.at(-1)!;
+      const rows = this.#rows(ref.file);
+      const whole =
+        within(rows.oldFirst[ref.row]!, rows.oldLast[ref.row]!, old) &&
+        within(rows.newFirst[ref.row]!, rows.newLast[ref.row]!, added);
+      return {
+        refs: [...this.#leading(drawn[0]!, old, added), ...drawn],
+        end: this.#endOf(drawn),
+        last: whole && runsOut(ref),
+      };
     }
     const side = this.#anchor?.side ?? this.#anchorSide();
     const range = side === 'old' ? old : added;
     const files = fileRange(layout.fileAt(side, range.first), layout.fileAt(side, range.last));
-    return { refs: this.#either(side, files, range) };
+    const refs = this.#either(side, files, range);
+    return { refs, last: runsOut(refs.at(-1)) };
   }
 
-  /** The rows both editors draw, from the first with lines on both sides, if there's one. */
+  /**
+   * The rows both editors draw, from the first with lines on both sides, if there's one. A run on
+   * one side alone is one of them from its first line, though it goes on past what's drawn.
+   */
   #drawn(
     files: { first: number; last: number },
     old: { first: number; last: number },
@@ -1107,14 +1132,16 @@ export class Aligner {
     for (let file = files.first; file <= files.last; file++) {
       const rows = this.#rows(file);
       for (let row = 0; row < rows.oldFirst.length; row++) {
+        const paired = rows.oldFirst[row] !== -1 && rows.newFirst[row] !== -1;
+        const last = paired ? rows.oldLast[row]! : rows.oldFirst[row]!;
+        const addedLast = paired ? rows.newLast[row]! : rows.newFirst[row]!;
         const drawn =
-          within(rows.oldFirst[row]!, rows.oldLast[row]!, old) &&
-          within(rows.newFirst[row]!, rows.newLast[row]!, added);
+          within(rows.oldFirst[row]!, last, old) && within(rows.newFirst[row]!, addedLast, added);
         if (!drawn) {
           if (refs.length > 0) return refs;
           continue;
         }
-        if (refs.length === 0 && !this.#paired({ file, row })) continue;
+        if (refs.length === 0 && !paired) continue;
         refs.push({ file, row });
       }
     }
@@ -1146,7 +1173,7 @@ export class Aligner {
     };
     const rows: RowRef[] = [];
     let shown = false;
-    for (let ref = this.#step(first, -1), count = 0; ref && count < 2000; count++) {
+    for (let ref = this.#step(first, -1); ref; ref = this.#step(ref, -1)) {
       const fileRows = this.#rows(ref.file);
       const here =
         onScreen('old', fileRows.oldLast[ref.row]!, old) ||
@@ -1154,7 +1181,6 @@ export class Aligner {
       rows.unshift(ref);
       if (here) shown = true;
       else if (this.#paired(ref)) return shown ? rows : [];
-      ref = this.#step(ref, -1);
     }
     return [];
   }
@@ -1215,9 +1241,8 @@ export class Aligner {
   #endOf(refs: readonly RowRef[]): RowRef | undefined {
     const last = refs.at(-1)!;
     if (this.#paired(last)) return undefined;
-    for (let ref = this.#step(last, 1), count = 0; ref && count < 5000; count++) {
+    for (let ref = this.#step(last, 1); ref; ref = this.#step(ref, 1)) {
       if (this.#paired(ref)) return ref;
-      ref = this.#step(ref, 1);
     }
     return undefined;
   }
@@ -1269,7 +1294,6 @@ export class Aligner {
     const measured: RowHeights[] = [];
     const tops = { old: 0, new: 0 };
     // The block each row with lines on a side starts with there: a row ends where the next starts.
-    // Each is looked up once, since a long added file is a row for each line, all lined up at once.
     const blocks = { old: [] as (BlockInfo | undefined)[], new: [] as (BlockInfo | undefined)[] };
     for (const side of ['old', 'new'] as const) {
       const view = this.#views[side];
@@ -1287,7 +1311,11 @@ export class Aligner {
         const { first, last } = lines(ref, side);
         const block = blocks[side][index];
         if (!block) continue;
-        const { top, ...rest } = this.#heights(side, { first, last, block }, ends[side][index]);
+        const row = { first, last, block };
+        const next = ends[side][index];
+        const { top, ...rest } = this.#paired(ref)
+          ? this.#heights(side, row, next)
+          : this.#runHeights(side, row, next);
         heights[side] = rest;
         // Where it's drawn, which is what has to line up.
         if (index === 0)
@@ -1338,8 +1366,7 @@ export class Aligner {
         const to = state.doc.line(last).to;
         return to < viewport.from || to > viewport.to;
       },
-      // The region runs to the end of the last file.
-      !end && this.#step(refs.at(-1)!, 1) === undefined,
+      region.last,
     );
 
     let changed = false;
@@ -1413,11 +1440,7 @@ export class Aligner {
    * CodeMirror gives lines it hasn't drawn, one by one, add up to a little more than the space it
    * gives them all, so the rows' heights are taken from where they start, not from their lines'.
    */
-  #heights(
-    side: Side,
-    row: { readonly first: number; readonly last: number; readonly block: BlockInfo },
-    end: number | undefined,
-  ): SideHeights & { top: number } {
+  #heights(side: Side, row: MeasuredRow, end: number | undefined): SideHeights & { top: number } {
     const view = this.#views[side];
     const doc = view.state.doc;
     const { top } = row.block;
@@ -1438,6 +1461,25 @@ export class Aligner {
       block = view.lineBlockAt(doc.line(line).from);
     }
     return { top, above, body: (end ?? block.bottom) - top - above - spacers };
+  }
+
+  /**
+   * The same of a run on this side alone. Nothing in it lines up with the other side, so its lines
+   * aren't gone through, of which an added file may have thousands: where it starts and ends is
+   * enough, less any spacers left in it.
+   */
+  #runHeights(
+    side: Side,
+    { first, last, block }: MeasuredRow,
+    end: number | undefined,
+  ): SideHeights & { top: number } {
+    const view = this.#views[side];
+    const [from, to] = [view.state.doc.line(first).from, view.state.doc.line(last)];
+    // With no row after it, it runs to the document's end, whose block holds the space after that.
+    const bottom = end ?? view.lineBlockAt(to.from).bottom - endHeight(view);
+    let height = bottom - block.top;
+    for (const spacer of this.#current(side, { from, to: to.to }).values()) height -= spacer;
+    return { top: block.top, above: 0, body: height };
   }
 
   /** How many spacers each editor holds, drawn or not, for the measurements. */

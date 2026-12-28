@@ -4207,6 +4207,22 @@ describe('gaps', () => {
     expect(shown.keepsShape('e', longer, diffOf(longer))).toBe(false);
   });
 
+  test('lines more or fewer that one side alone has aren’t the rows it drew', () => {
+    const old = ['a', 'b'];
+    const lines = { old, new: ['a', 'x', 'y', 'b'] };
+    const { header } = gapped;
+    const files = [{ id: 'e', path: 'src/e.ts', change: 'modified' as const, lines, header }];
+    const shown = open(events(), { files });
+    shown.setDiff('e', diffOf(lines));
+    expect(shown.keepsShape('e', lines, diffOf(lines))).toBe(true);
+    for (const now of [
+      ['a', 'x', 'y', 'z', 'b'],
+      ['a', 'x', 'b'],
+    ]) {
+      expect(shown.keepsShape('e', { old, new: now }, diffOf({ old, new: now }))).toBe(false);
+    }
+  });
+
   test('a shown file keeps its diff only while its lines outside the gaps stay', () => {
     const shown = gappedView();
     // The gaps filled, and nothing else changed: the diff still fits.
