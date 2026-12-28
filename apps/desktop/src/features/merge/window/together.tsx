@@ -1,14 +1,24 @@
 // What a merge takes with it, as the merge panel lists it, and how far it has got once it's sent: a
 // GitHub stack's layers, bottom first, each with its title, its review and its checks; or a chain's
-// base branch moves, in order.
+// base branch moves, in order; and your approval before it, where that goes first.
 
-import { LayerList, Steps, type LayerRow, type StepItem, type StepState } from '@lo/ui';
+import { Callout, LayerList, Steps, type LayerRow, type StepItem, type StepState } from '@lo/ui';
 import type { ReactNode } from 'react';
 
 import { withoutBidi } from '../../tab/window/shared.ts';
 import type { JobView, MoveStatus, Offer, Progress, Together } from '../contract.ts';
 import { withBranch } from './chips.tsx';
-import { chainSteps, layerLine, numbers } from './words.ts';
+import {
+  approveTitle,
+  chainSteps,
+  followStep,
+  layerLine,
+  numbers,
+  queueLine,
+  shipSteps,
+  shipWarning,
+  type MergeStep,
+} from './words.ts';
 
 /**
  * What a stack's merge says of the layers above it: "#4824 stays open and moves onto main.", and
@@ -25,6 +35,56 @@ function aboveLine(above: readonly number[], base: string, moved: boolean): stri
 /** A line under the list. */
 function Note({ text, base }: { text: string; base: string }) {
   return <p className="m-0 text-fg-muted text-small">{withBranch(text, base)}</p>;
+}
+
+/** What a merge that takes more than one step will do, none done yet. */
+function Planned({ steps }: { steps: readonly MergeStep[] }) {
+  return (
+    <Steps
+      label="Steps"
+      steps={steps.map((step) => ({
+        key: step.key,
+        state: 'todo' as const,
+        title: withBranch(step.title, step.branch),
+        detail: step.detail,
+      }))}
+    />
+  );
+}
+
+/** What follows a chain's merge does once it has merged, and only then. */
+const AFTER_MERGE = 'The layers above move once it has merged, while Lo is open.';
+
+/**
+ * What `offer`, which approves `revision` of pull request `number` first, does, a step each, and what a
+ * commit pushed before it merges would do.
+ */
+export function Shipping({
+  offer,
+  number,
+  revision,
+}: {
+  offer: Offer;
+  number: number;
+  revision: string;
+}): ReactNode {
+  const { kind, method, together, approval } = offer;
+  const queues = (kind === 'enqueue' || kind === 'whenReady') && approval?.alone === false;
+  const warning = shipWarning(offer);
+  return (
+    <>
+      <Planned steps={shipSteps(offer, number, revision)} />
+      {together?.kind === 'chain' && together.after.length > 0 && (
+        <Note text={AFTER_MERGE} base="" />
+      )}
+      {queues && <Note text={queueLine(method)} base="" />}
+      {warning !== undefined && (
+        <Callout tone="warning" role="status">
+          {warning}
+        </Callout>
+      )}
+    </>
+  );
 }
 
 /** What the merge `offer` of pull request `number`, titled `title`, takes with it, if anything. */
@@ -62,18 +122,8 @@ export function Taking({
     case 'chain':
       return (
         <>
-          <Steps
-            label="Steps"
-            steps={chainSteps({ number, base, method }, together).map((step) => ({
-              key: step.key,
-              state: 'todo' as const,
-              title: withBranch(step.title, step.branch),
-              detail: step.detail,
-            }))}
-          />
-          {together.after.length > 0 && (
-            <Note text="The layers above move once it has merged, while Lo is open." base="" />
-          )}
+          <Planned steps={chainSteps({ number, base, method }, together)} />
+          {together.after.length > 0 && <Note text={AFTER_MERGE} base="" />}
         </>
       );
     default:
@@ -184,9 +234,25 @@ function stackProgress(job: JobView, progress: Extract<Progress, { kind: 'stack'
   });
 }
 
-/** How what the merge `job` takes with it goes, if it takes anything. */
-export function Going({ job }: { job: JobView }): ReactNode {
+/** How `job`, which approves `revision` first, goes: that, then what follows it, as each stands. */
+function shipProgress(job: JobView, revision: string): StepItem[] {
+  const { kind, number, base, approval, together, state } = job;
+  const approve: StepItem = {
+    key: 'approve',
+    state: approval === 'now' ? 'now' : approval === 'done' ? 'done' : 'stopped',
+    title: approveTitle(revision),
+  };
+  if (together?.kind === 'chain') return [approve, ...chainProgress(job, together)];
+  if (kind === 'autoMergeOff') return [approve];
+  const { key, title, branch } = followStep(kind, number, base);
+  const waits = approval === 'now' || state.kind === 'refused' || state.kind === 'unknown';
+  return [approve, { key, title: withBranch(title, branch), state: waits ? 'todo' : 'now' }];
+}
+
+/** How what the merge `job` of `revision` takes with it goes, if it takes anything. */
+export function Going({ job, revision }: { job: JobView; revision: string }): ReactNode {
   const { together: progress } = job;
+  if (job.approval) return <Steps label="Steps" steps={shipProgress(job, revision)} />;
   switch (progress?.kind) {
     case undefined:
       return null;

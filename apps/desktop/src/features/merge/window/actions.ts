@@ -2,6 +2,7 @@
 // open a reason's page, step through the methods, go to the squash commit's text, and close it,
 // going on to the next unresolved thread when asked. And what stands over from its commit's fields,
 // or from the one a merge past the rules has its number typed in: `Esc` leaves them for the panel.
+// `⌘⇧⏎` opens it on approving first, or turns the open one to that.
 
 import { runControl, type Target } from '@lo/ui/commands';
 
@@ -10,7 +11,7 @@ import { focusMiddle, registry } from '../../../window/commands/registry.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
-import { panelRows } from './places.ts';
+import { panelRows, shownRows } from './places.ts';
 import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
@@ -92,9 +93,9 @@ function onScreen(): { id: string; state: MergeState | undefined } | string {
   return statusOf(tab.id, tab.number);
 }
 
-/** The merge panel's reasons for view `id`'s status `state`, its merge queue's first. */
+/** The merge panel's reasons for view `id`'s status `state`, as the panel shows them. */
 function reasonsOf(id: string, state: MergeState): Row[] {
-  return panelRows(state, queueOf(id));
+  return shownRows(panelRows(state, queueOf(id)), state, askedOf(state, panels.get(id)));
 }
 
 /** The view whose panel is open, with its status, once Lo has read one. */
@@ -146,6 +147,7 @@ export function closePanel(id: string): void {
     ...panel,
     open: false,
     bypass: undefined,
+    ship: false,
     note: undefined,
     trouble: undefined,
   }));
@@ -154,7 +156,30 @@ export function closePanel(id: string): void {
 
 /** "Bypass rules…" in view `id`'s merge panel: its field, for the number, comes up in its place. */
 export function startBypass(id: string): void {
-  panels.update(id, (panel) => ({ ...panel, bypass: '', note: undefined, trouble: undefined }));
+  panels.update(id, (panel) => ({
+    ...panel,
+    bypass: '',
+    ship: false,
+    note: undefined,
+    trouble: undefined,
+  }));
+}
+
+/**
+ * View `id`'s merge panel approves the revision on screen first, and then merges: opened on it for pull
+ * request `number`, or turned to it where it's open.
+ */
+export function startShip(id: string, number: number): void {
+  if (!panels.get(id).open) openPanel(id, number);
+  if (!panels.get(id).open) return;
+  panels.update(id, (panel) => ({
+    ...panel,
+    focused: undefined,
+    bypass: undefined,
+    ship: true,
+    note: undefined,
+    trouble: undefined,
+  }));
 }
 
 /** Moves the keyboard `step` reasons on in the open panel, stopping at either end. */
@@ -228,9 +253,9 @@ export function canStep(): true | string {
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
-  const { method: chosen, bypass } = panels.get(open.id);
-  const method = steppedMethod(open.state, chosen, askedOf(open.state, bypass), step);
-  if (method !== undefined) panels.update(open.id, (panel) => ({ ...panel, method }));
+  const panel = panels.get(open.id);
+  const method = steppedMethod(open.state, panel.method, askedOf(open.state, panel), step);
+  if (method !== undefined) panels.update(open.id, (now) => ({ ...now, method }));
 }
 
 /** The squash commit's fields, while the panel shows them. */

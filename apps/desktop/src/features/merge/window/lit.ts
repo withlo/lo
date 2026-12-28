@@ -1,20 +1,25 @@
 // What the merge panel's main button does now, by what's on screen: merge, straight in or into the
-// merge queue; turn on auto-merge, while waits are all that's in the way; merge past the rules, once
-// the reader asked to; or check how a merge went that Lo can't tell of. It's the one thing `⌘⏎` does.
+// merge queue; turn on auto-merge, while waits are all that's in the way; approve first and then do
+// what GitHub allows, or merge past the rules, once the reader asked to; or check how one went that Lo
+// can't tell of. It's the one thing `⌘⏎` does.
 // Dimmed, it says why, and while Lo is still finding out what a press would send, it's busy, and a
 // press made then goes if that's what it finds. Nothing here draws or reads a store.
 
 import type { Asked, MergeState, PlanKind } from '../contract.ts';
-import { merges, type Sent } from './standing.ts';
+import { approving, merges, type Sent } from './standing.ts';
 import { placing, type Panel } from './store.ts';
 import {
+  APPROVING,
   cantAutoMerge,
   cantMerge,
   cantOverride,
+  cantShip,
   confirmLabel,
   confirmWorking,
+  nothingToApprove,
   panelLabel,
   placedWhy,
+  shipLabel,
   shownMethod,
   type Who,
 } from './words.ts';
@@ -41,7 +46,7 @@ export interface PanelNow {
   readonly state: MergeState;
   readonly number: number;
   readonly who: Who;
-  readonly panel: Pick<Panel, 'method' | 'bypass' | 'sending'>;
+  readonly panel: Pick<Panel, 'method' | 'bypass' | 'ship' | 'sending'>;
   /** The last merge write Lo sent of it. */
   readonly sent: Sent | undefined;
   /** GitHub is being asked again how that one went. */
@@ -58,9 +63,16 @@ export const CHECKING = 'Checking…';
 /** What checks how a merge went that Lo can't tell of. */
 export const CHECK_AGAIN = 'Check again';
 
-/** What the panel asks of main now: past the rules once the reader asked to, and else what goes. */
-export function askedOf(state: MergeState, bypass: string | undefined): Asked {
+/**
+ * What the panel asks of main now: past the rules, or your approval first, once the reader asked to,
+ * and else what goes, as where there's nothing of yours to approve.
+ */
+export function askedOf(
+  state: MergeState,
+  { bypass, ship }: Pick<Panel, 'bypass' | 'ship'>,
+): Asked {
   if (bypass !== undefined && state.override.kind === 'override') return 'override';
+  if (ship && !nothingToApprove(state)) return 'ship';
   return state.auto.kind === 'on' ? 'autoMerge' : 'merge';
 }
 
@@ -69,6 +81,7 @@ function kindOf(state: MergeState, asked: Asked): PlanKind {
   const queued = state.queue.required;
   switch (asked) {
     case 'merge':
+    case 'ship':
       return queued ? 'enqueue' : 'merge';
     case 'autoMerge':
       return queued ? 'whenReady' : 'autoMerge';
@@ -82,7 +95,12 @@ function kindOf(state: MergeState, asked: Asked): PlanKind {
 
 /** Why what's `asked` can't go now, if it can't. */
 function whyNot({ state, number, who, off, old, panel }: PanelNow, asked: Asked) {
-  const cant = { merge: cantMerge, autoMerge: cantAutoMerge, override: cantOverride }[asked];
+  const cant = {
+    merge: cantMerge,
+    autoMerge: cantAutoMerge,
+    override: cantOverride,
+    ship: cantShip,
+  }[asked];
   const why = cant(state, number, who) ?? off ?? old;
   if (why !== undefined) return why;
   if (asked === 'merge')
@@ -101,9 +119,10 @@ export function litOf(now: PanelNow): Lit | undefined {
     const look = { does: 'check', label: CHECK_AGAIN, off: undefined, asks: undefined } as const;
     return { ...look, busy: checking, working: CHECKING, pressed: CHECKING };
   }
-  if (sent?.going && merges(sent.job)) {
-    const working = confirmWorking({ kind: 'merge' });
-    const label = panelLabel(state.place ?? undefined, false, number);
+  if (sent?.going && (merges(sent.job) || approving(sent.job))) {
+    const now = approving(sent.job);
+    const working = now ? APPROVING : confirmWorking({ kind: 'merge' });
+    const label = now ? shipLabel(undefined) : panelLabel(state.place ?? undefined, false, number);
     return {
       does: 'merge',
       label,
@@ -114,17 +133,19 @@ export function litOf(now: PanelNow): Lit | undefined {
       pressed: working,
     };
   }
-  const asked = askedOf(state, panel.bypass);
+  const asked = askedOf(state, panel);
   if (asked === 'merge' && state.verdict !== 'ready') {
     if (state.verdict === 'queued' || state.autoMerge !== null) return undefined;
   }
   const offer = state.offers[asked];
   const kind = offer?.kind ?? kindOf(state, asked);
-  const pressed = confirmWorking({ kind });
+  const pressed = asked === 'ship' ? APPROVING : confirmWorking({ kind });
   const label =
-    offer || asked !== 'merge'
-      ? confirmLabel({ kind, number, together: offer?.together ?? null })
-      : panelLabel(state.place ?? undefined, kind === 'enqueue', number);
+    asked === 'ship'
+      ? shipLabel(offer?.approval)
+      : offer || asked !== 'merge'
+        ? confirmLabel({ kind, number, together: offer?.together ?? null })
+        : panelLabel(state.place ?? undefined, kind === 'enqueue', number);
   const off = whyNot(now, asked);
   const busy = panel.sending || (off === undefined && !offer);
   return {
@@ -145,6 +166,7 @@ export function litOf(now: PanelNow): Lit | undefined {
           offer?.head ?? state.head,
           offer?.together ?? null,
           offer?.named ?? null,
+          offer?.approval ?? null,
         ]),
   };
 }

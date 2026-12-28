@@ -16,7 +16,7 @@ import { MergePanel } from './MergePanel.tsx';
 import { catchUpQueue, queues } from './queued.ts';
 import { sentOf } from './sent.ts';
 import { standingLine } from './standing.ts';
-import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
+import { merging, panels, statuses, takeStatus } from './store.ts';
 
 /** The first key of command `id`, as this system shows it. */
 function keyOf(id: string): string[] | undefined {
@@ -34,16 +34,13 @@ function catchUp(id: string): void {
     .catch((error: unknown) => console.error('Lo couldn’t ask whether it can merge:', error));
 }
 
-/**
- * Whether the pull request the header stands for has just merged, from a status drawn before, with
- * approve and ship's dialog not open to end on the mark's kiss: then the header's dot fills instead.
- */
+/** Whether the pull request the header stands for has just merged, from a status drawn before. */
 function useLanded(kind: string | undefined): boolean {
   const [seen, setSeen] = useState(kind);
   const [landed, setLanded] = useState(false);
   if (seen !== kind) {
     setSeen(kind);
-    setLanded(kind === 'merged' && seen !== undefined && shipping.getState().dialog === undefined);
+    setLanded(kind === 'merged' && seen !== undefined);
   }
   return landed;
 }

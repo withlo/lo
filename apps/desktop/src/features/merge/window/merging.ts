@@ -2,7 +2,8 @@
 // to send what's on screen, by the key main offered it under, and the panel closes once it's on its
 // way; if something it named had changed, nothing went, and the panel says what, for the reader to
 // press again. `a` turns auto-merge on or off at once, and the panel stays, since it takes that back
-// too. Main says how each merge goes on `jobs`: the header says it on the pull request's own tab,
+// too. `⌘⇧⏎` turns the panel to approving first, whose rest goes the same way. Main says how each
+// merge goes on `jobs`: the header says it on the pull request's own tab,
 // and a toast where another is on screen. The window never sends a merge itself. How a merge pressed
 // before Lo last quit ended is said the same way as Lo starts.
 
@@ -20,12 +21,23 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import type { Asked, JobView, MergeState, Refusal } from '../contract.ts';
-import { closePanel, openPanel, opened, PANEL_FIRST, panelTrouble, whoOf } from './actions.ts';
+import {
+  canOpen,
+  closePanel,
+  openPanel,
+  opened,
+  PANEL_FIRST,
+  panelTrouble,
+  startShip,
+  whoOf,
+} from './actions.ts';
 import { litOf, type Lit } from './lit.ts';
 import { main } from './main.ts';
 import { noteEnd, seen, sentOf } from './sent.ts';
-import { jobOf, merging, panels, pullKey, shipSent, shipShows, statuses } from './store.ts';
+import { approving } from './standing.ts';
+import { jobOf, merging, panels, pullKey, statuses } from './store.ts';
 import {
+  APPROVING,
   cantAutoMerge,
   detailsOf,
   doneLine,
@@ -75,6 +87,7 @@ export function pressLit(tab: PullTab, lit: Lit): void {
 /** What failed, for a merge write main refused as it was pressed. */
 function failedTitle(asked: Asked, state: MergeState, number: number): string {
   if (asked === 'autoMerge') return 'Couldn’t turn on auto-merge';
+  if (asked === 'ship') return `Couldn’t approve #${number}`;
   return asked === 'merge' && state.action.kind === 'enqueue'
     ? `Couldn’t add #${number} to the merge queue`
     : `Couldn’t merge #${number}`;
@@ -100,7 +113,8 @@ function send(tab: PullTab, asked: Asked, closes: boolean): void {
     panelTrouble(id, number, { title, reason: reason || undefined, details });
   };
   const changed = (note: string) => {
-    if (!panels.get(id).open) openPanel(id, number);
+    if (asked === 'ship') startShip(id, number);
+    else if (!panels.get(id).open) openPanel(id, number);
     // Asked again, a merge past the rules has its number typed again.
     panels.update(id, (now) => ({
       ...now,
@@ -165,6 +179,7 @@ export function canAutoMerge(): true | string {
 
 /** What a merge Lo sent is doing while it's at work, as the reason the controls it holds are dimmed. */
 function workingOf(job: JobView): string {
+  if (approving(job)) return APPROVING;
   switch (job.kind) {
     case 'merge':
     case 'override':
@@ -199,6 +214,24 @@ export function autoMergeFromPanel(): void {
   if (!open || tab?.kind !== 'pull' || canAutoMerge() !== true) return;
   if (open.state.auto.kind === 'off') void turnOffAutoMerge(tab);
   else send(tab, 'autoMerge', false);
+}
+
+/**
+ * Whether `⌘⇧⏎` can open the merge panel on approving first, or why not: whether it can approve, the
+ * panel says.
+ */
+export function canShip(): true | string {
+  const can = canOpen();
+  const tab = activeTab();
+  if (can !== true || tab?.kind !== 'pull') return can;
+  const sent = sentOf(tab);
+  return sent?.going ? workingOf(sent.job) : true;
+}
+
+/** `⌘⇧⏎`: the merge panel of the pull request on screen, on approving first. */
+export function ship(): void {
+  const tab = activeTab();
+  if (tab?.kind === 'pull' && canShip() === true) startShip(tab.id, tab.number);
 }
 
 /**
@@ -435,11 +468,11 @@ export function heardJob(job: JobView, quiet = false): void {
 /**
  * Says how `job` ended, `line`: on its pull request's tab the header does; where another is on
  * screen, a toast does, with a button that opens it for one that needs the reader. The auto-merge
- * watch's banner says what it did, and approve and ship's dialog or toast what it did.
+ * watch's banner says what it did.
  */
 function say(job: JobView, line: string): void {
   const done = doneLine(job) !== undefined;
-  if (job.watch === true || shipShows() === job.key || (done && shipSent(job.key))) {
+  if (job.watch === true) {
     said.set(job.key, line);
     return;
   }

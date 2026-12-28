@@ -10,6 +10,7 @@ import { about, ago, type MergeKind } from '@lo/ui';
 import { explain, offlineLabel, type Cause } from '../../../window/explain.ts';
 import type {
   Action,
+  Approval,
   Asked,
   Blocker,
   Check,
@@ -116,7 +117,7 @@ export function counted(count: number, word: string): string {
 }
 
 /** `text` with its first letter capitalized. */
-export function capitalized(text: string): string {
+function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -816,12 +817,13 @@ export function methodNote(state: MergeState): string | undefined {
 
 /**
  * The methods to choose from for what's `asked` of the panel, in GitHub's order: none where a merge
- * queue's settings choose, or it can't go.
+ * queue's settings choose, or it can't go, or nothing follows its approval from Lo.
  */
 export function methodsOf(state: MergeState, asked: Asked): readonly Method[] {
-  const { action, methods } = state;
+  const { action, methods, offers } = state;
   if (asked === 'merge') return action.kind === 'merge' ? action.methods : [];
-  if (asked === 'autoMerge' && state.queue.required) return [];
+  if (asked !== 'override' && state.queue.required) return [];
+  if (asked === 'ship' && offers.ship?.approval?.alone !== false) return [];
   const allowed: [Method, boolean][] = [
     ['MERGE', methods.merge],
     ['SQUASH', methods.squash],
@@ -845,6 +847,18 @@ export function shownMethod(
   if (asked === 'merge' && action.kind !== 'notPossible') return action.method ?? undefined;
   if (asked !== 'override' && state.queue.required) return state.queue.method ?? undefined;
   return state.offers[asked]?.method ?? state.picked ?? undefined;
+}
+
+/**
+ * Whether a squash's title and message, as the reader types them, go with what's `asked` of the panel,
+ * with the method `chosen` there: only straight in. Auto-merge takes GitHub's own text, and a stack's
+ * layers each keep theirs.
+ */
+export function takesText(state: MergeState, chosen: Method | undefined, asked: Asked): boolean {
+  const offer = state.offers[asked];
+  if (asked === 'autoMerge' || (asked === 'ship' && offer?.kind !== 'merge')) return false;
+  if (offer?.together?.kind === 'stack' || methodsOf(state, asked).length === 0) return false;
+  return shownMethod(state, chosen, asked) === 'SQUASH';
 }
 
 /** The method `step` places on from the one shown, among those to choose from, round. */
@@ -942,28 +956,6 @@ export function cantMerge(
 }
 
 /**
- * What a merge does, as a title: "Merge #4821", "Add #4821 to merge queue", "Turn on auto-merge",
- * "Bypass rules and merge", and for a stack's `layers`, "Merge 3 layers".
- */
-export function mergeTitle(kind: PlanKind, number: number, layers: number): string {
-  const what = layers > 1 ? `${layers} layers` : `#${number}`;
-  switch (kind) {
-    case 'merge':
-      return `Merge ${what}`;
-    case 'enqueue':
-      return `Add ${what} to merge queue`;
-    case 'autoMerge':
-    case 'whenReady':
-      return 'Turn on auto-merge';
-    case 'override':
-      return 'Bypass rules and merge';
-    default:
-      kind satisfies never;
-      return `Merge ${what}`;
-  }
-}
-
-/**
  * What the button that sends a merge says, the same whatever the method: "Merge #264", or "Merge 3
  * layers" for a stack, which join a merge queue together too.
  */
@@ -1019,11 +1011,16 @@ export function saidOf(offer: Pick<Offer, 'named' | 'base'>): Said | undefined {
 
 /**
  * What auto-merge waits on, from `state`'s reasons: "it’s approved and e2e (chromium) and
- * typecheck pass". A block not all of whose rules are shown waits on the base branch's rules.
+ * typecheck pass". A block not all of whose rules are shown waits on the base branch's rules. With
+ * your approval counted (`yours`), it's others' it waits on: "it has 1 more approval".
  */
-export function waitsFor(state: Said): string {
+function waitsFor(state: Said, yours = false): string {
   const parts: string[] = [];
-  if (state.blockers.some((blocker) => blocker.kind === 'approvals')) parts.push('it’s approved');
+  for (const blocker of state.blockers) {
+    if (blocker.kind !== 'approvals') continue;
+    const more = Math.max(blocker.more, 1);
+    parts.push(yours ? `it has ${counted(more, 'more approval')}` : 'it’s approved');
+  }
   const checks = [
     ...new Set(
       state.blockers.flatMap((blocker) =>
@@ -1219,6 +1216,78 @@ export function cantOverride(
 }
 
 /**
+ * Whether there's nothing of yours to approve in `state`: it's your own pull request, or you've
+ * approved the revision on screen. Merging it is all that's left.
+ */
+export function nothingToApprove({ ship }: MergeState): boolean {
+  return ship.kind === 'notPossible' && (ship.reason === 'own' || ship.reason === 'approved');
+}
+
+/** Whether your approval is what `state` is missing, and approving would let a merge follow. */
+export function wantsYours({ ship, blockers }: MergeState): boolean {
+  return (
+    ship.kind === 'ship' &&
+    blockers.some(({ kind }) => kind === 'approvals' || kind === 'changesRequested')
+  );
+}
+
+/** Why the panel can't approve and merge now, or nothing when it can, or Lo is still finding out. */
+export function cantShip(
+  state: MergeState,
+  number: number,
+  who: Who = SOMEONE,
+): string | undefined {
+  const { ship } = state;
+  if (ship.kind === 'where') return ship.why;
+  if (ship.kind === 'notPossible') {
+    switch (ship.reason) {
+      case 'merged':
+        return `#${number} is already merged`;
+      case 'closed':
+        return `#${number} is closed`;
+      case 'draft':
+        return 'Draft pull requests can’t merge';
+      case 'own':
+        return 'Authors can’t approve their own pull request';
+      case 'approved':
+        return `${who.login} already approved #${number}`;
+      case 'cantApprove':
+        return `${who.login} can’t approve #${number}`;
+      case 'elsewhere':
+        return 'Your pending review is on another revision';
+      case 'unread':
+        // It's read again, unless reading again can't help.
+        if (state.incomplete === 'checksCutShort') return `#${number} has over 1,000 checks`;
+        break;
+      case 'blocked':
+        // What neither your approval nor waiting clears.
+        return (
+          titlesOf(rowsOf(state, undefined, who), (row) => row.kind === 'fail') ||
+          'Blocked by GitHub'
+        );
+      case 'noAutoMerge':
+        return `${who.repo} doesn’t allow auto-merge, or ${who.login} can’t merge`;
+      case 'noPermission':
+        return `${who.login} can’t merge into ${state.base}`;
+      case 'noMethod':
+        return `${who.repo} allows no merge method`;
+      default:
+        ship.reason satisfies never;
+        return 'Blocked by GitHub';
+    }
+  }
+  return state.off === null ? undefined : offWords(state.off, who);
+}
+
+/** What the panel and the header say while GitHub takes your approval. */
+export const APPROVING = 'Approving…';
+
+/** What the button that approves first says: "Approve and merge", or only "Approve" where that's all it does. */
+export function shipLabel(approval: Approval | undefined): string {
+  return approval?.alone === true ? 'Approve' : 'Approve and merge';
+}
+
+/**
  * What the merge panel's main button says of a pull request that sits as `placement` says, while it
  * can't merge or Lo is still finding out what would merge with it, as {@link confirmLabel} says it.
  */
@@ -1250,8 +1319,8 @@ export function placedWhy(placement: Placement | undefined): string | undefined 
   }
 }
 
-/** A step of a chain's merge, in words. */
-export interface ChainStep {
+/** A step of a merge that takes more than one, in words. */
+export interface MergeStep {
   readonly key: string;
   readonly title: string;
   /** The branch the title names, which it draws as a branch. */
@@ -1269,8 +1338,8 @@ export interface ChainStep {
 export function chainSteps(
   plan: Pick<MergePlan, 'number' | 'base' | 'method'>,
   together: Extract<Together, { kind: 'chain' }>,
-): ChainStep[] {
-  const steps: ChainStep[] = [];
+): MergeStep[] {
+  const steps: MergeStep[] = [];
   const known = plan.method !== null;
   const needsRebase = plan.method === 'MERGE' ? [] : together.needsRebase;
   if (together.before) {
@@ -1306,6 +1375,91 @@ export function chainSteps(
     });
   }
   return steps;
+}
+
+/** What goes with your approval: "Your summary and 2 pending comments go with it." */
+function withApproval({ comments, summary }: Approval): string | undefined {
+  const pending = comments === null || comments === 0 ? 0 : comments;
+  if (pending === 0) return summary ? 'Your summary goes with it.' : undefined;
+  const said = counted(pending, 'pending comment');
+  if (summary) return `Your summary and ${said} go with it.`;
+  return `${said} ${pending === 1 ? 'goes' : 'go'} with it.`;
+}
+
+/** What approves first, as a step: "Approve r5." */
+export function approveTitle(revision: string, again = false): string {
+  return `Approve ${revision}${again ? ' again' : ''}.`;
+}
+
+/** What follows an approval, as a step, but what it waits for: "Merge #4821 into main". */
+function followTitle(kind: PlanKind, number: number, base: string): string {
+  return kind === 'enqueue' || kind === 'whenReady'
+    ? `Add #${number} to the merge queue for ${base}`
+    : `Merge #${number} into ${base}`;
+}
+
+/** What follows an approval, as a step: "Merge #4821 into main." */
+export function followStep(kind: PlanKind, number: number, base: string): MergeStep {
+  return {
+    key: 'merge',
+    title: `${followTitle(kind, number, base)}.`,
+    branch: base,
+    detail: undefined,
+  };
+}
+
+/**
+ * What `offer`, which approves first, does with pull request `number`, a step each: "Approve r5.",
+ * with what goes with that, then what follows, "Merge #4821 into main once ci passes.", or a chain's
+ * moves around its merge. Where nothing follows from Lo, the next step is GitHub's, and says why.
+ */
+export function shipSteps(
+  offer: Pick<Offer, 'kind' | 'method' | 'base' | 'named' | 'together' | 'approval'>,
+  number: number,
+  revision: string,
+): MergeStep[] {
+  const { kind, method, base, together, approval } = offer;
+  const steps: MergeStep[] = [];
+  if (approval) {
+    steps.push({
+      key: 'approve',
+      title: approveTitle(revision, approval.again),
+      branch: '',
+      detail: withApproval(approval),
+    });
+  }
+  if (together?.kind === 'chain')
+    return [...steps, ...chainSteps({ number, base, method }, together)];
+  const said = saidOf(offer);
+  const once = said === undefined ? undefined : waitsFor(said, true);
+  const follows = followStep(kind, number, base);
+  if (approval?.alone) {
+    const waits = said !== undefined && said.blockers.length > 0;
+    return [
+      ...steps,
+      {
+        ...follows,
+        ...(waits && { title: `${followTitle(kind, number, base)} once ${once}.` }),
+        // In the queue already, it's merged from there.
+        ...(kind === 'enqueue' && { title: followStep('merge', number, base).title }),
+        detail: kind === 'enqueue' ? 'It’s in the merge queue.' : 'Auto-merge is on.',
+      },
+    ];
+  }
+  if (once === undefined) return [...steps, follows];
+  return [...steps, { ...follows, title: `${followTitle(kind, number, base)} once ${once}.` }];
+}
+
+/**
+ * What approving and merging `offer` warns of a commit pushed before it merges, if anything: and that
+ * auto-merge turns off when one comes, while Lo is open.
+ */
+export function shipWarning(offer: Offer): string | undefined {
+  const said = saidOf(offer);
+  if (!said || offer.approval?.alone !== false) return undefined;
+  const warning = pushWarning(said);
+  if (warning === undefined) return undefined;
+  return `${warning} While Lo is open, auto-merge turns off if a commit is pushed after your approval.`;
 }
 
 /**
@@ -1358,22 +1512,27 @@ export function queueLine(method: Method | null): string {
 
 /**
  * What a merge's result says once it's done, in a toast: "Merged #4821", "Merged 3 layers", "Added
- * #4821 to merge queue". For a chain, once it has moved the layers on it, and where they moved for
- * those the reader had moved after: "Moved #4822 onto main". Nothing before then.
+ * #4821 to merge queue", or with your approval first, "Approved and merged #4821". For a chain, once
+ * it has moved the layers on it, and where they moved for those the reader had moved after: "Moved
+ * #4822 onto main". Nothing before then.
  */
 export function doneLine(job: JobView): string | undefined {
-  const { together } = job;
+  const { together, number, already } = job;
+  const approved = job.approval === 'done';
+  const merged = approved ? 'Approved and merged' : 'Merged';
   if (together?.kind === 'chain') {
-    return together.phase === 'done' ? (together.text ?? `Merged #${job.number}`) : undefined;
+    return together.phase === 'done' ? (together.text ?? `${merged} #${number}`) : undefined;
   }
-  const what = together?.kind === 'stack' ? `${together.layers.length} layers` : `#${job.number}`;
+  const what = together?.kind === 'stack' ? `${together.layers.length} layers` : `#${number}`;
   switch (job.state.kind) {
     case 'merged':
-      return `Merged ${what}`;
+      return `${merged} ${what}`;
     case 'enqueued':
+      if (approved) return `Approved #${number}${already ? '' : ' and added it to merge queue'}`;
       return `Added ${what} to merge queue`;
     case 'autoMergeOn':
-      return `Turned on auto-merge for #${job.number}`;
+      if (approved) return `Approved #${number}${already ? '' : ' and turned on auto-merge'}`;
+      return `Turned on auto-merge for #${number}`;
     case 'autoMergeOff':
       return `Turned off auto-merge for #${job.number}`;
     case 'sending':
@@ -1409,7 +1568,9 @@ export function moveLabel(job: JobView): string {
  * end isn't confirmed. Nothing for one that doesn't.
  */
 export function outcomeTitle(job: JobView): string | undefined {
-  const { together } = job;
+  const { together, number } = job;
+  if (job.approval === 'failed') return `Couldn’t approve #${number}`;
+  if (job.approval === 'unknown') return 'Approval not confirmed';
   if (together?.kind === 'chain' && together.phase === 'stopped') {
     if (job.state.kind === 'merged' || job.state.kind === 'enqueued') {
       const left = leftLayers(job);
@@ -1430,6 +1591,14 @@ export function outcomeTitle(job: JobView): string | undefined {
   const auto = job.kind === 'autoMerge' || job.kind === 'whenReady';
   switch (job.state.kind) {
     case 'refused':
+      if (job.approval === 'done') {
+        const rest = auto
+          ? 'turn on auto-merge'
+          : job.kind === 'enqueue'
+            ? 'add it to the merge queue'
+            : 'merge it';
+        return `Approved #${number}, but couldn’t ${rest}`;
+      }
       if (auto) return 'Couldn’t turn on auto-merge';
       if (job.kind === 'autoMergeOff') return 'Couldn’t turn off auto-merge';
       return job.kind === 'enqueue'
@@ -1479,15 +1648,4 @@ export function detailsOf(refusal: Refusal): string | undefined {
 /** The reason a merge still at work says when Lo's last question about it got no answer. */
 export function troubleLine(): string {
   return 'GitHub didn’t respond.';
-}
-
-/**
- * What's in the way among `blockers`, as the header names it after the verdict, but starting in
- * lowercase, to follow other words: "review required · 2 checks running".
- */
-export function inTheWayOf(blockers: readonly Blocker[]): string {
-  const said = inTheWay(blockers);
-  // A rule's own words keep their case.
-  if (blockers[0]?.kind === 'rule') return said;
-  return said.charAt(0).toLowerCase() + said.slice(1);
 }

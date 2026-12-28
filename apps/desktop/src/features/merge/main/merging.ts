@@ -2098,7 +2098,7 @@ export class Merging {
       }
     }
     return {
-      ...jobOf(plan, job?.running !== undefined),
+      ...jobOf(plan, job?.running !== undefined || plan.approval?.alone === true),
       state,
       together: job
         ? this.#progressOf(sent, job)

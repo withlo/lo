@@ -5,7 +5,9 @@
 // every layer that merges with it or moves after it, and what auto-merge waits for. What comes in as
 // it's open only grows it downward. While a merge is on its way it says how far that has got. For a
 // pull request in a merge queue, or ready to join one, its place there or what's ahead, and why it
-// left. "Bypass rules…", for an account that may, gives way to the field that takes the number.
+// left. "Bypass rules…", for an account that may, gives way to the field that takes the number. And
+// "Approve and merge…", where your approval is what's missing, turns the panel to that: what it
+// approves, then what follows, a step each, and the main button does both.
 
 import {
   Branch,
@@ -84,13 +86,14 @@ import {
   seeNewer,
   type Newer,
 } from './merging.ts';
-import { joinLine, panelRows, queueHead } from './places.ts';
+import { joinLine, panelRows, queueHead, shownRows } from './places.ts';
 import { aheads, forgetAhead, readAhead } from './queued.ts';
 import { seen, sentOf } from './sent.ts';
-import { merges, shownState, type Sent } from './standing.ts';
+import { approving, merges, shownState, type Sent } from './standing.ts';
 import { merging, panels, type Panel } from './store.ts';
-import { Going, Taking } from './together.tsx';
+import { Going, Shipping, Taking } from './together.tsx';
 import {
+  APPROVING,
   CANT_CHECK,
   cantOverride,
   detailsOf,
@@ -114,7 +117,9 @@ import {
   saidOf,
   shownMethod,
   skipsOf,
+  takesText,
   troubleLine,
+  wantsYours,
   type HeaderLine,
   type PanelHead,
   type Row,
@@ -420,8 +425,7 @@ function How({
   if (methods.length === 0) return null;
   const method = shownMethod(state, panel.method, asked);
   const stack = state.offers[asked]?.together?.kind === 'stack';
-  // Auto-merge takes GitHub's own text, and a stack's layers each keep theirs.
-  const typed = method === 'SQUASH' && asked !== 'autoMerge' && !stack;
+  const typed = takesText(state, panel.method, asked);
   const notes = [
     stack && method === 'SQUASH' ? '1 commit per layer.' : undefined,
     methodNote(state),
@@ -544,7 +548,10 @@ function turnsAuto({ auto, autoMerge }: MergeState, asked: Asked): boolean {
   return auto.kind === 'where' || (auto.kind === 'notPossible' && auto.reason === 'blocked');
 }
 
-/** What else the panel does, as quiet buttons: auto-merge, the queue, and a merge past the rules. */
+/**
+ * What else the panel does, as quiet buttons: your approval first, auto-merge, the queue, and a merge
+ * past the rules.
+ */
 function Others({
   tab,
   state,
@@ -557,6 +564,7 @@ function Others({
   asked: Asked;
 }) {
   const auto = turnsAuto(state, asked);
+  const ship = asked !== 'ship' && wantsYours(state);
   const queue = state.verdict === 'queued' || state.action.kind === 'enqueue';
   const { override } = state;
   const bypass =
@@ -564,10 +572,11 @@ function Others({
     (override.kind === 'override' ||
       override.kind === 'where' ||
       (override.kind === 'notPossible' && override.reason === 'stackLayer'));
-  if (!auto && !queue && !bypass) return null;
+  if (!ship && !auto && !queue && !bypass) return null;
   const cant = override.kind === 'override' ? null : cantOverride(state, tab.number, whoOf(tab));
   return (
     <div className="flex flex-wrap items-center gap-8">
+      {ship && <HintButton command="merge.ship">Approve and merge…</HintButton>}
       {auto && (
         <HintButton command="merge.autoMerge">
           {state.autoMerge === null ? 'Turn on auto-merge' : 'Turn off auto-merge'}
@@ -633,6 +642,7 @@ function Body({
   panel,
   sent,
   rows,
+  revision,
   why,
   list,
 }: {
@@ -641,15 +651,20 @@ function Body({
   panel: Panel;
   sent: Sent | undefined;
   rows: readonly Row[];
-  /** Why the main button did nothing as it was pressed, where nothing else in the panel says so. */
+  /** The revision on screen, as the panel names it: "r5". */
+  revision: string;
+  /** Why the main button can't go, where nothing else in the panel says so. */
   why: string | undefined;
   list: RefObject<HTMLUListElement | null>;
 }) {
   const ahead = useTabState(aheads, tab.id);
-  const asked = askedOf(state, panel.bypass);
+  const asked = askedOf(state, panel);
   const offer = state.offers[asked];
   const passed = passedLine(state);
+  // Approving first, the method Lo goes by is what follows takes.
+  const goesBy = offer && { ...offer, method: shownMethod(state, panel.method, asked) ?? null };
   const goes = state.verdict === 'ready' || asked !== 'merge';
+  const placed = asked === 'merge' || (asked === 'ship' && state.ship.kind === 'where');
   return (
     <>
       <Troubles tab={tab} state={state} panel={panel} sent={sent} />
@@ -663,19 +678,16 @@ function Body({
         <p className="m-0 text-fg-muted text-small">{withoutBidi(passed)}</p>
       )}
       {asked === 'override' && <Bypass tab={tab} state={state} panel={panel} />}
+      {asked === 'ship' && goesBy && (
+        <Shipping offer={goesBy} number={tab.number} revision={revision} />
+      )}
       {goes && state.action.kind === 'enqueue' && (
         <p className="m-0 text-fg-muted text-small">{joinLine(state.action.method, ahead)}</p>
       )}
       {goes && <How tab={tab} state={state} panel={panel} asked={asked} />}
-      {goes && asked === 'merge' && (
-        <Placed tab={tab} state={state} placement={state.place ?? undefined} />
-      )}
-      {goes && offer && (
-        <Taking
-          offer={{ ...offer, method: shownMethod(state, panel.method, asked) ?? null }}
-          number={tab.number}
-          title={pullOf(tab.id)?.header?.title ?? ''}
-        />
+      {goes && placed && <Placed tab={tab} state={state} placement={state.place ?? undefined} />}
+      {goes && asked !== 'ship' && goesBy && (
+        <Taking offer={goesBy} number={tab.number} title={pullOf(tab.id)?.header?.title ?? ''} />
       )}
       {asked === 'autoMerge' && offer && <Waits offer={offer} number={tab.number} />}
       {state.verdict === 'queued' && state.queue.method !== null && (
@@ -720,6 +732,15 @@ function widestOf(words: readonly (string | undefined)[]): string {
   );
 }
 
+/** Whether what the panel shows of `state`, `rows` among it, says why what's `asked` of it can't go. */
+function saysWhy({ ship, place }: MergeState, asked: Asked, rows: readonly Row[]): boolean {
+  if (asked === 'override') return true;
+  const refused = place?.kind === 'refused';
+  if (asked !== 'ship') return refused || rows.some((row) => row.inTheWay);
+  if (ship.kind === 'where') return refused;
+  return ship.kind === 'notPossible' && (ship.reason === 'blocked' || ship.reason === 'draft');
+}
+
 /** The merge panel of `tab`'s pull request, over the header's status, `over`, which reads `line`. */
 export function MergePanel({
   tab,
@@ -747,12 +768,16 @@ export function MergePanel({
 
   const sent = sentOf(tab);
   const merged = line.kind === 'merged';
-  const going = sent?.going === true && merges(sent.job) ? sent.job : undefined;
+  const going =
+    sent?.going === true && (merges(sent.job) || approving(sent.job)) ? sent.job : undefined;
   const state = view?.kind === 'known' ? shownState(view.state, sent) : undefined;
-  const asked = state && askedOf(state, panel.bypass);
+  const asked = state && askedOf(state, panel);
   const lit = state && !merged ? litIn(tab, state) : undefined;
   const who = whoOf(tab);
-  const rows = state && !merged && !going ? panelRows(state, queue, now, who) : [];
+  const rows =
+    state && asked && !merged && !going
+      ? shownRows(panelRows(state, queue, now, who), state, asked)
+      : [];
 
   const typed =
     open &&
@@ -760,9 +785,7 @@ export function MergePanel({
     !going &&
     state !== undefined &&
     asked !== undefined &&
-    asked !== 'autoMerge' &&
-    methodsOf(state, asked).length > 0 &&
-    shownMethod(state, panel.method, asked) === 'SQUASH';
+    takesText(state, panel.method, asked);
   const at = typed ? squashAt(state, pull?.header?.title) : undefined;
   // Read as the panel opens on a squash, and again when the head or the title moves.
   useEffect(() => {
@@ -784,11 +807,13 @@ export function MergePanel({
   const label = (head: string) => revisionLabel(revisionsOf(id), head) ?? head.slice(0, 7);
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   const shown = pull?.shown;
-  const as = goesAs(login, shown ? label(shown) : undefined);
+  const revision = shown ? label(shown) : undefined;
+  const as = goesAs(login, revision);
   const head = ((): PanelHead => {
     if (going) {
       const after = goesAs(going.login, label(going.head));
-      return { kind: 'ready', verdict: 'Merging…', before: 'into', branch: going.base, after };
+      const verdict = approving(going) ? APPROVING : 'Merging…';
+      return { kind: 'ready', verdict, before: 'into', branch: going.base, after };
     }
     if (state && !merged) return queueHead(panelHead(state, as), state, queue);
     const branch = state?.base ?? sent?.job.base ?? pull?.header?.base.branch;
@@ -799,10 +824,9 @@ export function MergePanel({
   })();
   // Its reasons say why it's blocked, and its other rows the rest.
   const listed =
-    rows.some((row) => row.inTheWay) ||
-    asked === 'override' ||
-    state?.place?.kind === 'refused' ||
-    (state !== undefined && newerThan(id, state) !== undefined);
+    state !== undefined &&
+    asked !== undefined &&
+    (saysWhy(state, asked, rows) || newerThan(id, state) !== undefined);
   const plain = mergeLabel(number);
   const widest = widestOf([
     plain,
@@ -849,7 +873,7 @@ export function MergePanel({
     >
       {going ? (
         <>
-          <Going job={going} />
+          <Going job={going} revision={label(going.head)} />
           {going.state.kind === 'pending' && going.state.trouble !== null && (
             <p role="status" className="m-0 text-fg-muted text-small">
               {troubleLine()}
@@ -860,7 +884,7 @@ export function MergePanel({
         sent && (
           <>
             {sent.needs && <Ended tab={tab} job={sent.job} />}
-            <Going job={sent.job} />
+            <Going job={sent.job} revision={label(sent.job.head)} />
           </>
         )
       ) : state ? (
@@ -870,7 +894,12 @@ export function MergePanel({
           panel={panel}
           sent={sent}
           rows={rows}
-          why={tried && !listed && lit?.off !== undefined ? withoutBidi(lit.off) : undefined}
+          revision={revision ?? `#${number}`}
+          why={
+            (tried || asked === 'ship') && !listed && lit?.off !== undefined
+              ? withoutBidi(lit.off)
+              : undefined
+          }
           list={list}
         />
       ) : (

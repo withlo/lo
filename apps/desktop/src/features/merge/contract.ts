@@ -774,7 +774,8 @@ export type Progress = z.output<typeof progress>;
  * A merge Lo sent, from the plan named `key`, as it goes: or another merge write, as auto-merge
  * turned off, under a key of its own. `already`: GitHub was already merging the pull request when
  * Lo asked, from Lo or from elsewhere, so Lo followed that merge, which may be of another head or
- * method, rather than starting one. `together`: how what it takes with it goes, for a stack's merge
+ * method, rather than starting one; or, once approved, it was in the merge queue or auto-merge was on
+ * before, so nothing followed from Lo. `together`: how what it takes with it goes, for a stack's merge
  * or a chain's.
  */
 export const job = z.strictObject({
