@@ -64,6 +64,7 @@ import {
   lastTree,
   limitedText,
   look,
+  mayHaveMore,
   OVERVIEW_ROW,
   OVERVIEW_TARGET,
   rowsOf,
@@ -385,7 +386,8 @@ function useNow(ticking: boolean): number {
 /**
  * What the left panel shows of `view`, a pull request's stack: its tree; its place, with how many
  * layers it has, while GitHub has named it and they're read, or once they couldn't be; the one layer
- * there is when no other can be found, for one whose overview names a stack (`named`); or nothing.
+ * there is when no other can be found, for one whose overview names a stack (`named`) or that may be
+ * in one Lo couldn't read all of; or nothing.
  */
 export function sectionOf(
   view: StackView | undefined,
@@ -409,7 +411,7 @@ export function sectionOf(
       if (lone.layers !== null && failed && 'text' in failed) {
         return { kind: 'held', layers: lone.layers, failed: failed.text };
       }
-      if (!named) return undefined;
+      if (!named && !mayHaveMore(lone)) return undefined;
       return { kind: 'lone', rows: rowsOf(view), root: lone.root ?? '', notes: lone.notes };
     }
     case 'stack':

@@ -192,8 +192,11 @@ export interface Turn extends Target {
   readonly review: PendingReviewRead | undefined;
   /** The comments Lo has added to it since Lo started, by node ID. */
   readonly added: ReadonlySet<string>;
-  /** Sends `write` with the poller, so the next write in turn plans from what its answer left. */
-  send(write: ReviewWrite): Promise<Sent | ReviewWriteRefusal>;
+  /**
+   * Sends `write` with the poller, so the next write in turn plans from what its answer left. `going`
+   * is called right before it goes, and nothing's sent where it throws.
+   */
+  send(write: ReviewWrite, going?: () => void): Promise<Sent | ReviewWriteRefusal>;
 }
 
 /** Where a draft on its way is sent from, which its line may leave meanwhile, and its sending's key. */
@@ -927,7 +930,7 @@ export class Writer {
         poller,
         review,
         added: this.#added,
-        send: (each) => this.#sendReview(poller, target, each),
+        send: (each, going) => this.#sendReview(poller, target, each, going),
       });
     });
     // The next write waits for this one's answer, whatever it is.
@@ -1271,18 +1274,20 @@ export class Writer {
   }
 
   /**
-   * Sends `write` to `target`'s pull request, and notes whether the answer says what your pending
-   * review is now: where it does, the poller has it by then, unless it let go of the pull request.
+   * Sends `write` to `target`'s pull request, unless `going` throws right before it goes, and notes
+   * whether the answer says what your pending review is now: where it does, the poller has it by then,
+   * unless it let go of the pull request.
    */
   async #sendReview(
     poller: WriterPoller,
     target: Target,
     write: ReviewWrite,
+    going?: () => void,
   ): Promise<Sent | ReviewWriteRefusal> {
     const key = keyOf(target);
     const before = this.#unsure.has(key);
     this.#unsure.add(key);
-    const sent = await poller.sendReview(target.pull, write);
+    const sent = await poller.sendReview(target.pull, write, going);
     // Not sent at all while GitHub asked Lo to hold off: nothing changed.
     const says =
       'refusal' in sent ? sent.refusal === 'paused' && !before : sent.now?.pending !== undefined;

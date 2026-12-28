@@ -44,16 +44,6 @@ export class RepoRef {
     return 0;
   }
 
-  /**
-   * The REST path of a page (from 1) of the repository's open pull requests, 100 a page in
-   * GitHub's default order, newest first. Keeping the order and parameters fixed keeps each
-   * page's ETag stable.
-   */
-  openPullsPath(page = 1): string {
-    const path = `/repos/${this.owner}/${this.name}/pulls?state=open&per_page=100`;
-    return page > 1 ? `${path}&page=${page}` : path;
-  }
-
   toString(): string {
     return `${this.owner}/${this.name}`;
   }

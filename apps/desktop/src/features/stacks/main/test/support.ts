@@ -18,13 +18,13 @@ import {
 } from '@lo/github';
 import {
   NO_TRUNKS,
-  readOpenPullRequests,
+  readNeighbours,
   readStackRecord,
   stacksOf,
   type StackRecord,
   type Stacks,
 } from '@lo/stacks';
-import { replayFetch } from '@lo/testing';
+import { cassette as cassetteNamed, everyOpen, replayFetch } from '@lo/testing';
 
 /** rozed-dev/e2e, where the recorded stacks are. */
 export const E2E = new RepoRef('rozed-dev', 'e2e');
@@ -38,8 +38,9 @@ export interface Recorded {
 }
 
 /**
- * What `cassette` recorded of `repo`: its rulesets, its open pull requests with the merged ones
- * looked up, and, given `layers`, the state of those pull requests, asked for in that order.
+ * What `cassette` recorded of `repo`: its rulesets, its open pull requests, each of them looked
+ * around, with the merged ones their stacks link through, and, given `layers`, the state of those
+ * pull requests, asked for in that order.
  */
 export async function recorded(
   cassette: string,
@@ -48,8 +49,22 @@ export async function recorded(
 ): Promise<Recorded> {
   const github = new GithubClient({ fetch: replayFetch(cassette), token: new Token('gho_FAKE') });
   const now = Date.now();
-  const rules = await readTrunkRules(github, repo, undefined, []);
-  const list = await readOpenPullRequests(github, repo, rules, now);
+  const rules = await readTrunkRules(github, repo, undefined);
+  const seeds = everyOpen(cassetteNamed(cassette).interactions.map((each) => each.interaction));
+  const { list } = await readNeighbours(github, repo, {
+    seeds,
+    front: undefined,
+    known: undefined,
+    carry: false,
+    kept: undefined,
+    afresh: false,
+    room: () => Infinity,
+    pay: () => () => {},
+    seen: false,
+    rules,
+    readRules: false,
+    now,
+  });
   const read = layers && (await readStackLayers(github, repo, idsOf(list, layers), undefined, now));
   return { list, rules, layers: read };
 }
@@ -105,7 +120,6 @@ export function convertedAppStack(list: OpenPullRequestList): OpenPullRequestLis
   return changePull(stacked, 84, (pr) => ({
     ...pr,
     baseRefName: below.headRefName,
-    baseRefOid: below.headRefOid,
     baseRef: { target: { __typename: 'Commit', oid: below.headRefOid }, refUpdateRule: null },
   }));
 }

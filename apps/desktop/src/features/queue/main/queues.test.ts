@@ -121,8 +121,11 @@ function harness(pulls: Readonly<Record<string, Acting | undefined>> = {}) {
         asked.push(`${tab.id} waiting ${branch}`);
         return { branch, pullRequests: [], total: 0, leftOut: [] };
       },
+      async around() {
+        return { stacks: new Map(), bases: [], defaultBranch: 'main' };
+      },
       removal: () => Promise.reject(new Error('Nothing left the queue here.')),
-      repository: () => ({ list: undefined, rules: undefined, coming: false }),
+      repository: () => ({ rules: undefined, coming: false }),
       follow: () => () => {},
       forget: () => asked.push(`${tab.id} forgets its poller`),
     }),

@@ -81,10 +81,10 @@ function reasonText(reason: Reason, context: ReasonContext): string[] {
 }
 
 /** Why what Lo read leaves it unsure of the stack. */
-function gapText(gap: Gap, { repository }: ReasonContext): string {
+function gapText(gap: Gap, { number, repository }: ReasonContext): string {
   switch (gap.kind) {
     case 'openPullRequests':
-      return `${repository} has over ${counted(MAX_OPEN_PULL_REQUESTS)} open pull requests`;
+      return `#${number}’s stack has over ${counted(MAX_OPEN_PULL_REQUESTS)} pull requests`;
     case 'mergedPullRequests':
       return CHECKING_MERGED;
     case 'rulesets':
