@@ -106,11 +106,11 @@ describe("the tab feature's contract", () => {
     expect(refused.filter((input) => choice.safeParse(input).success)).toEqual([]);
   });
 
-  it('closes a tab by its id, or the one on screen', () => {
+  it('closes tabs by their ids, or the one on screen', () => {
     const { input } = contract.requests.close;
     expect(input.parse({})).toEqual({});
-    expect(input.parse({ id: 't1' })).toEqual({ id: 't1' });
-    expect(input.safeParse({ id: '' }).success).toBe(false);
+    expect(input.parse({ ids: ['t1', 't2'] })).toEqual({ ids: ['t1', 't2'] });
+    for (const ids of [[], ['']]) expect(input.safeParse({ ids }).success).toBe(false);
   });
 
   it('moves a tab to a place, or one place along: the one on screen without an id', () => {

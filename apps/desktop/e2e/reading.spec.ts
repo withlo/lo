@@ -757,7 +757,7 @@ test.describe('as a pull request opens', () => {
     // Read and checked once, so it's kept, and opened again from Recent with nothing left to fetch.
     const first = await open(page);
     await expect(overviewTab(page).getByRole('img')).toBeVisible({ timeout: 20_000 });
-    await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), first);
+    await page.evaluate((tab) => window.lo.invoke('tab.close', { ids: [tab] }), first);
     await expect(views(page)).toHaveCount(0);
 
     await openAsRecent(page);
@@ -2726,7 +2726,7 @@ async function openAgain(
   watch: () => Promise<void>,
 ): Promise<string> {
   if (id !== undefined) {
-    await page.evaluate((each) => window.lo.invoke('tab.close', { id: each }), id);
+    await page.evaluate((each) => window.lo.invoke('tab.close', { ids: [each] }), id);
     await expect(views(page)).toHaveCount(0);
   }
   await watch();
