@@ -260,8 +260,8 @@ async function takeBack(
     if (refused === undefined) return { refusal: 'headMoved', head: sent.commit };
     return flagged(refused.refusal === 'gone' || refused.refusal === 'unexplained');
   } catch (error) {
-    // Else it's not done: never sent, or refused, as for the rate limit.
-    return flagged(error instanceof GithubError && error.mayHavePosted());
+    // Only GitHub's refusal, as for the rate limit, or a connection never made says it wasn't done.
+    return flagged(!(error instanceof GithubError) || error.mayHavePosted());
   }
 }
 

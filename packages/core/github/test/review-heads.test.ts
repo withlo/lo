@@ -17,6 +17,8 @@ import {
   wall,
   withHeaders,
 } from './support/polling.ts';
+import type { GithubClient } from '../src/client.ts';
+import { sendReview, type ReviewWriter } from '../src/poll/review-writes.ts';
 import type { ReviewWrite } from '../src/review-writes.ts';
 
 beforeEach(useFakeClock);
@@ -188,6 +190,36 @@ test('a delete whose answer is lost, or doesnt say it deleted, leaves the thread
   expect(t.requests().map(([, what]) => what)).toEqual(
     answers.flatMap(() => ['AddPullRequestReviewThread', 'DeletePullRequestReviewComment']),
   );
+});
+
+test('a delete that fails in a way lo doesnt know leaves the thread flagged as one that may be gone', async () => {
+  const thread = {
+    id: 'PRRT_3',
+    comments: {
+      nodes: [{ id: 'PRRC_3', commit: { oid: PUSHED }, pullRequestReview: { id: 'PRR_1' } }],
+    },
+  };
+  const client = {
+    graphqlWithErrors: (_document: unknown, asked: object) =>
+      'id' in asked
+        ? Promise.reject(new TypeError('undefined is not an object'))
+        : Promise.resolve({ data: { addPullRequestReviewThread: { thread } }, errors: [] }),
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked.
+  const asked = client as unknown as GithubClient;
+  const writer: ReviewWriter = {
+    async writeChanging(_targets, request, { followUp }) {
+      const answer = await request(asked);
+      void followUp?.(answer)?.(asked).catch(() => undefined);
+      return answer;
+    },
+    readOnce: () => Promise.reject(new Error('Nothing is read.')),
+    cachedRead: () => undefined,
+  };
+  expect(await sendReview(writer, pr(1), addThread(3))).toEqual({
+    ...made(3, PUSHED),
+    landedOn: { head: PUSHED, unsure: true },
+  });
 });
 
 test('a delete github refuses for the rate limit leaves the thread flagged and holds writes', async () => {

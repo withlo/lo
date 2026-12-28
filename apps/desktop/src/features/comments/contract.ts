@@ -513,7 +513,7 @@ export type SendOutcome =
       comment?: string | undefined;
     }
   | { kind: 'refused'; refusal: SendRefusal }
-  | { kind: 'lost'; thread?: string };
+  | { kind: 'lost'; thread?: string | undefined };
 
 /**
  * The most bytes a file attached to a comment may hold: GitHub's limit for a video, the largest it

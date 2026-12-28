@@ -1482,14 +1482,17 @@ export class Writer {
         write = plan();
         continue;
       }
-      this.#knowMade(key, sent.comment);
-      // Its delete may have been done: until Lo knows, its draft may be all there is of it.
       const { thread, landedOn } = sent;
-      if (landedOn?.unsure && thread !== undefined && sent.comment !== undefined) {
-        this.#maybeGone.set(key, { thread, comment: sent.comment, at: this.#now() });
+      // Its delete may have been done: until Lo knows, its draft may be all there is of it. Nor is it
+      // one Lo added yet, so a review submitted meanwhile doesn't publish it unseen.
+      if (landedOn?.unsure) {
+        if (thread !== undefined && sent.comment !== undefined) {
+          this.#maybeGone.set(key, { thread, comment: sent.comment, at: this.#now() });
+        }
         this.#lost(target, key, place, text, sentAt, how);
         return { kind: 'lost', thread };
       }
+      this.#knowMade(key, sent.comment);
       this.#posted(target, key, place, text);
       // A reply sent to be posted at once joins a pending review Lo hadn't read, quietly: GitHub's
       // answer says so, and the box does too.
@@ -2255,6 +2258,10 @@ export class Writer {
       this.#lookAfter(target, at, still, { held, look }, unknown);
       return;
     }
+    // The threads may have named it already.
+    const { found: known } = this.#unanswered.get(key) ?? {};
+    const missing: Unanswered = { target, place, text, at, lost: true, found: known };
+    this.#awaits(key, missing);
     const left = this.#maybeGone.get(key);
     if (left) {
       const { thread, comment } = left;
@@ -2269,10 +2276,6 @@ export class Writer {
       this.#lookAfter(target, left.at, still, { look }, unknown);
       return;
     }
-    // The threads may have named it already.
-    const { found: known } = this.#unanswered.get(key) ?? {};
-    const missing: Unanswered = { target, place, text, at, lost: true, found: known };
-    this.#awaits(key, missing);
     const look = async (poller: WriterPoller) => {
       const read = await poller.readOnce(async (client) => ({
         list: await reviewThreads(client, pull),

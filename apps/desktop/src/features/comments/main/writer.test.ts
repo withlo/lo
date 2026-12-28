@@ -2023,6 +2023,8 @@ async function maybeGone(now: unknown, refused?: GithubError) {
   const outcome = await made.send('t1', onLine(), 'Kept?', 'review');
   // Its thread may be on the newer push, which its card would say.
   expect(outcome).toEqual({ kind: 'lost', thread: 'T_1' });
+  // A review submitted now is told of it, as of one it doesn't know.
+  expect(await made.inTurn('t1', ({ added }) => Promise.resolve([...added]))).toEqual([]);
   // The threads as they were before the delete took it settle nothing.
   fake.threadsRead({ nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 });
   await vi.advanceTimersByTimeAsync(9_000);
@@ -2179,6 +2181,23 @@ describe('a lost answer', () => {
     away.fake.one.now = NOT_FOUND;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(away.last()).toMatchObject([{ sending: 'notPosted', text: 'Kept?' }]);
+  });
+
+  test('to that delete, where GitHub didn’t say which comment it was, has it looked for by its text', async () => {
+    vi.useFakeTimers();
+    for (const [body, left] of [
+      ['Kept?', []],
+      ['Another', [{ sending: 'notPosted', sent: null, text: 'Kept?' }]],
+    ] as const) {
+      const fake = poller([{ review: 'PRR_1', landedOn: { head: OLDER, unsure: true } }]);
+      const { made, last } = writer(fake);
+      expect(await made.send('t1', onLine(), 'Kept?', 'review')).toEqual({ kind: 'lost' });
+      expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?' }]);
+      fake.threads.now = { nodes: [node('src/backoff.ts', body)], missing: 0 };
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(last()).toMatchObject(left);
+      expect(last()).toHaveLength(left.length);
+    }
   });
 
   test('to that delete, where the pull request can’t be seen either, isn’t taken for one that went', async () => {
