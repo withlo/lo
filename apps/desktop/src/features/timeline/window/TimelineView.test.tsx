@@ -24,6 +24,7 @@ import { READING } from './actions.ts';
 import feature from './index.ts';
 import { focusedRows, places, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
+import type * as Yours from './yours.ts';
 
 const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
@@ -44,6 +45,20 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
   ...(await original<typeof Diff>()),
   goToThread: followed,
 }));
+
+/** The comments drawn, by their rows' keys, each time one is. */
+const drawn = vi.hoisted(() => [] as string[]);
+// Each comment's row asks this as it's drawn, for its Edit and Delete.
+vi.mock('./yours.ts', async (original) => {
+  const own = await original<typeof Yours>();
+  return {
+    ...own,
+    commentIn(...asked: Parameters<typeof own.commentIn>) {
+      drawn.push(asked[0].key);
+      return own.commentIn(...asked);
+    },
+  };
+});
 
 /** What a click was refused with. */
 const refused = vi.hoisted(() => [] as string[]);
@@ -140,14 +155,14 @@ function tab(): PullTab {
 const AT = '2026-11-06T12:00:00Z';
 
 /** A comment ravi-k wrote on the pull request. */
-function comment(id: string): Item {
+function comment(id: string, createdAt = AT): Item {
   return {
     kind: 'comment',
     comment: {
       id,
       author: { login: 'ravi-k', type: 'User' },
       body: 'Please wait.',
-      createdAt: AT,
+      createdAt,
       lastEditedAt: undefined,
       url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
       hidden: undefined,
@@ -203,6 +218,8 @@ function command(id: string) {
 }
 
 let unmount = (): void => {};
+/** Shows the timeline drawn, or has another view over it. */
+let show = (_shown: boolean): void => {};
 
 /** The timeline, on screen as it's read. */
 async function drawTimeline(): Promise<HTMLElement> {
@@ -213,7 +230,11 @@ async function drawTimeline(): Promise<HTMLElement> {
     act(() => root.unmount());
     host.remove();
   };
-  act(() => root.render(<TimelineMiddle tab={tab()} shown />));
+  const own = tab();
+  show = (shown) => {
+    act(() => root.render(<TimelineMiddle tab={own} shown={shown} />));
+  };
+  show(true);
   await settle();
   return host;
 }
@@ -831,6 +852,34 @@ test('opening on the review the reader was last on leaves the diff beside where 
     await command('timeline.down').run(NO_TARGET);
   });
   expect(followed.mock.lastCall?.[1]).toBe('T1');
+});
+
+test('as time goes on, and as it comes back on screen, only the rows whose words for when they were change are drawn again', async () => {
+  const now = Date.parse(AT) + 3 * 24 * 60 * 60_000;
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now });
+  onTestFinished(() => void vi.useRealTimers());
+  const host = await drawTimeline();
+  const minutesAgo = new Date(now - 5 * 60_000).toISOString();
+  act(() =>
+    takeTimeline(
+      readWith([
+        { cursor: 'c1', item: comment('IC_1') },
+        { cursor: 'c2', item: comment('IC_2', minutesAgo) },
+      ]),
+    ),
+  );
+  await settle();
+  const words = () => host.querySelector('[data-key="IC_2"]')?.textContent;
+  expect(words()).toContain('5 min ago');
+  drawn.length = 0;
+  act(() => void vi.advanceTimersByTime(60_000));
+  expect(words()).toContain('6 min ago');
+  expect(drawn).toEqual(['IC_2']);
+  show(false);
+  act(() => void vi.advanceTimersByTime(1000));
+  show(true);
+  await settle();
+  expect(drawn).toEqual(['IC_2']);
 });
 
 test('a thread that goes leaves the keyboard to the next line, and the diff beside stays', async () => {

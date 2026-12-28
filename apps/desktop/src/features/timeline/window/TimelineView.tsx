@@ -205,6 +205,29 @@ function useNow(shown: boolean): number {
   return now;
 }
 
+/** When what `row` says happened did, each time it says: none, for a row that says no time. */
+function timesOf(row: Row): readonly string[] {
+  if (row.kind === 'forcePush') return [row.at, ...row.pushes.map(({ at }) => at)];
+  return 'at' in row && row.at !== undefined ? [row.at] : [];
+}
+
+/**
+ * Gives the time each row is drawn as of: `now`, or the time it was last drawn as of while its words
+ * for when it was are the same. So as time goes on, and each time the timeline comes back on screen,
+ * the rows whose words change are drawn again, and no others.
+ */
+function useAsOf(now: number): (row: Row) => number {
+  const drawn = useRef(new Map<string, number>());
+  return (row) => {
+    const was = drawn.current.get(row.key);
+    if (was !== undefined && timesOf(row).every((at) => when(at, was) === when(at, now))) {
+      return was;
+    }
+    drawn.current.set(row.key, now);
+    return now;
+  };
+}
+
 /** A pull request's tab's timeline, or why it has none. */
 export function TimelineMiddle({ tab, shown }: { tab: PullTab; shown: boolean }) {
   if (tab.run) {
@@ -719,7 +742,7 @@ function Rows({
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
   const focused = (rowFor(rows, on) ?? rows[0])?.key;
-  const now = useNow(shown);
+  const asOf = useAsOf(useNow(shown));
   useTabState(shownHidden, tab.id);
   useTabState(expandedRows, tab.id);
   const trying = useTabState(readingAgain, tab.id);
@@ -859,7 +882,7 @@ function Rows({
             row={row}
             last={isUnder(row) && !isUnder(rows[index + 1])}
             rail={index < lastEvent}
-            now={now}
+            now={asOf(row)}
             login={login}
             hidden={stillHidden(tab.id, row)}
             open={isExpanded(tab.id, row)}
@@ -1058,6 +1081,7 @@ const RowOf = memo(function RowOf({
   last: boolean;
   /** An event comes after it, which the rail runs on to. */
   rail: boolean;
+  /** The time it's drawn as of, for how long ago it says it was. */
   now: number;
   /** Who the tab acts as: their comments have Edit and Delete. */
   login: string | undefined;
