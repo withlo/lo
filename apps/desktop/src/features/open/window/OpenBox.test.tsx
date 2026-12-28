@@ -18,11 +18,19 @@ import {
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as AccountsShared from '../../accounts/window/shared.ts';
 import type { FoundPull, Preview, RecentPull } from '../contract.ts';
 import { boxClosed, closeBox, openBox } from './box.ts';
 import open from './index.ts';
 import { OpenBox } from './OpenBox.tsx';
 import { recentStore } from './rows.ts';
+
+/** The accounts signed in, as many as a test says. */
+const accounts = vi.hoisted(() => ({ list: [] as { login: string }[] }));
+vi.mock('../../accounts/window/shared.ts', async (original) => ({
+  ...(await original<typeof AccountsShared>()),
+  useAccounts: () => accounts.list,
+}));
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -33,14 +41,14 @@ const issue: Preview = { kind: 'web', url: ISSUE, github: true, page: 'issue', s
 
 /** Pull request `number` of rozed-dev/e2e, as GitHub's search finds it. */
 function found(number: number, title: string): FoundPull {
-  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'merged', author: 'octocat' };
+  const by = { author: 'octocat', login: 'rozed-bot' };
+  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'merged', ...by };
 }
 
 const lately: RecentPull = {
   ...found(80, 'Retry with backoff'),
   state: 'open',
   viewed: { viewed: 2, files: 7 },
-  login: 'rozed-bot',
   openedAt: 0,
 };
 
@@ -67,6 +75,7 @@ afterEach(() => {
   });
   frame?.mockRestore();
   for (const channel of Object.keys(answers)) Reflect.deleteProperty(answers, channel);
+  accounts.list = [];
   document.body.replaceChildren();
 });
 
@@ -90,6 +99,14 @@ async function render(text: string): Promise<HTMLInputElement> {
   const field = document.querySelector('[data-lo-scope="palette"] input');
   if (!(field instanceof HTMLInputElement)) throw new Error('No field in the box.');
   return field;
+}
+
+/** Pastes `text` over all of `field`, as an input has it: its own value first, and then its event. */
+function paste(field: HTMLInputElement, text: string): void {
+  act(() => {
+    Reflect.set(HTMLInputElement.prototype, 'value', text, field);
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+  });
 }
 
 /** Presses the button named `label` in the box, as a click that gives it focus first. */
@@ -176,6 +193,16 @@ describe('the open box’s rows', () => {
     ]);
   });
 
+  it('name the account each opens as with more than one signed in', async () => {
+    accounts.list = [{ login: 'rozed-bot' }, { login: 'ada' }];
+    answers['open.search'] = () => ({
+      pulls: [{ ...found(5, 'Retry on 502'), login: 'ada' }],
+      failed: null,
+    });
+    await render('retry');
+    expect(rows()).toEqual([`${LATELY}rozed-bot`, 'e2e #5Retry on 502octocatada']);
+  });
+
   it('draw no direction control a title or a login has', async () => {
     recentStore.setState({
       rows: [{ ...lately, title: 'Retry \u202Eko\u202C', author: 'a\u2066b' }],
@@ -192,14 +219,28 @@ describe('the open box’s rows', () => {
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('have what helps with one that can’t be opened under it, and why under them all', async () => {
+    const hidden = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
+    answers['open.look'] = (): Preview => ({ ...hidden, why: { kind: 'hidden', signedIn: true } });
+    await render('e2e#8');
+    expect(rows()).toEqual(['e2e #8Can’t open it', 'Add account…', 'Open on GitHub']);
+    const why = 'It doesn’t exist, or none of your accounts can see it.';
+    expect(said()).toContain(why);
+    act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
+    await settle();
+    expect(said()).toContain(why);
+    expect(rows()).toHaveLength(3);
+  });
+
+  it('say a number pasted opens, with no wait for what it is', async () => {
+    paste(await render(''), '482913');
+    expect(rows()).toEqual(['Open #482913e2e']);
+    expect(document.querySelector('[role="option"] .skeleton')).toBeNull();
+  });
+
   it('end with one that searches for what’s pasted, and say what that finds', async () => {
     answers['open.search'] = () => ({ pulls: [], failed: null });
-    const field = await render('');
-    act(() => {
-      // As a paste has it: the input's own value first, and then its event, which says how.
-      Reflect.set(HTMLInputElement.prototype, 'value', 'parser', field);
-      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-    });
+    paste(await render(''), 'parser');
     expect(rows()).toEqual(['Search GitHub for “parser”']);
     act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
     await settle();

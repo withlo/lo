@@ -101,7 +101,7 @@ export default defineFeature(contract, {
     recent: (_input, { use }) => recentPulls({ github: use(github), tabs: use(tabs) }),
     refreshRecent: (_input, { use }) => use(github).refreshRecent(),
     async search({ text }, { use }) {
-      return found.parse(await search(text, use(github), log));
+      return found.parse(await search(text, { github: use(github), tabs: use(tabs), log }));
     },
     async command() {
       return commandState.parse(await findCommand(folders(), commandScript(launch())));

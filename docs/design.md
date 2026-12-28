@@ -1631,14 +1631,18 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
   text is the same, a row never goes, moves or opens something else, and what comes later goes under
   those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more
-  than a frame. A PR that can't be opened keeps its row, which says so: "e2e has no #80". One that
-  two accounts can see opens as the one its repo's open tabs act as, or else the one that opened it
-  last, with a row for the other account under it, whose choice Lo remembers.
+  than a frame. A PR that can't be opened keeps its row, which says why, and `⏎` on it only says so
+  again: what helps, such as "Add account…" or "Open on GitHub", has rows of its own under it. One
+  that two accounts can see opens as the one its repo's open tabs act as, or else the one that
+  opened it last, with a row for the other account under it, whose choice Lo remembers. With more
+  than one account signed in, each row names the one it opens as, where Lo can tell.
 - **What GitHub hears.** Words you type go to its search as you pause, as each account you're signed
   in to. Words you paste don't: they filter what Lo knows, and a last row, "Search GitHub for
-  “retry”", sends them. A pasted link or number is looked up, as a typed one is. A text with an
-  address in it, with its scheme or without, is never searched for, and of the clipboard Lo reads
-  only the PR its link names.
+  “retry”", sends them. A PR you type or paste by its link or its repo's name is looked up as you
+  pause, and so is a number you type. A number you paste may be a code to sign in with, so it's
+  looked up only as `⏎` opens it, and so is the clipboard's link, whose row has the title only where
+  Lo knows it already. A text with an address in it, with its scheme or without, is never searched
+  for, and of the clipboard Lo reads only the PR its link names.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.

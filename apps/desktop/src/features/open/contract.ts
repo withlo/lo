@@ -180,7 +180,12 @@ export const recentPull = z.strictObject({
 export type RecentPull = z.output<typeof recentPull>;
 
 /** A pull request GitHub's search found. */
-export const foundPull = z.strictObject({ ...pullRequest, ...listed });
+export const foundPull = z.strictObject({
+  ...pullRequest,
+  ...listed,
+  /** The account it opens as: the one a link to it would, or where Lo can't tell, one that found it. */
+  login,
+});
 export type FoundPull = z.output<typeof foundPull>;
 
 /**

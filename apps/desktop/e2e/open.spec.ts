@@ -116,10 +116,16 @@ test('says what a link it doesn’t open is, and sends a web link to the browser
 
     await input(page).fill('https://github.com/rozed-dev/gone/pull/1');
     // Its row stays, with why it can't be opened under it.
-    await expect(box(page).getByRole('option')).toContainText('gone #1');
+    const listed = box(page).getByRole('option');
+    await expect(listed.first()).toContainText('gone #1');
     await expect(box(page)).toContainText('Can’t open rozed-dev/gone#1');
     await expect(box(page)).toContainText('It doesn’t exist, or none of your accounts can see it.');
-    await expect(box(page).getByRole('button', { name: 'Add account…' })).toBeVisible();
+    // What helps has rows of its own, and `⏎` on the pull request's does none of it.
+    await expect(listed).toHaveCount(3);
+    await expect(listed.nth(1)).toHaveText('Add account…');
+    await expect(listed.nth(2)).toHaveText('Open on GitHub');
+    await page.keyboard.press('Enter');
+    await expect(box(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(box(page)).toBeHidden();
     expect(browsed()).toHaveLength(1);
@@ -358,9 +364,8 @@ test('the box lists the pull request the clipboard links to, and never takes any
   );
   await page.keyboard.press(cmd('L'));
   const row = box(page).getByRole('option');
-  await expect(row).toContainText('e2e #80');
-  await expect(row).toContainText(TITLE);
-  await expect(row).toContainText('From clipboard');
+  // Its name alone: GitHub isn't asked about it before it opens.
+  await expect(row).toHaveText('e2e #80From clipboard');
   await expect(input(page)).toHaveValue('');
   await page.keyboard.press('Escape');
 

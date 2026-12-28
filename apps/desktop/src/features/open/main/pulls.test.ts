@@ -1,7 +1,15 @@
 // The pull requests opened lately, as the lists show them and hear of them, and what a search asks
 // GitHub, as each account, and lists.
 
-import { GithubClient, GithubError, Poller, PullRef, RepoRef, Token } from '@lo/github';
+import {
+  GithubClient,
+  GithubError,
+  Poller,
+  PullRef,
+  RepoRef,
+  Token,
+  type Remembered,
+} from '@lo/github';
 import { MemoryPollCache } from '@lo/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -14,7 +22,7 @@ import {
   recentPulls,
   search,
   type RecentOptions,
-  type SearchGithub,
+  type SearchOptions,
 } from './pulls.ts';
 
 const log = (): void => {};
@@ -146,11 +154,22 @@ function stateOf(login: string): AccountState {
   };
 }
 
+/** What Lo keeps for a search: what was opened lately, and the accounts its choices were for. */
+interface Kept {
+  readonly lately?: OpenedPull[];
+  readonly remembered?: Remembered;
+  /** Whom each repository's open tabs act as, by its name. */
+  readonly acting?: Readonly<Record<string, readonly string[]>>;
+}
+
 /**
- * GitHub with `accounts`, each with its poller, answering a search as its function does; what each
- * was asked; and the reads each poller was asked for, by who waits on them.
+ * What searching needs, with `accounts`, each with its poller, answering a search as its function
+ * does; what each was asked; and the reads each poller was asked for, by who waits on them.
  */
-function githubOf(accounts: Readonly<Record<string, () => Response>>, lately: OpenedPull[] = []) {
+function searching(
+  accounts: Readonly<Record<string, () => Response>>,
+  { lately = [], remembered = {}, acting = {} }: Kept = {},
+) {
   const queries: Record<string, unknown> = {};
   const queued: string[] = [];
   const pollers = new Map(
@@ -185,7 +204,7 @@ function githubOf(accounts: Readonly<Record<string, () => Response>>, lately: Op
       return [login, poller] as const;
     }),
   );
-  const github: SearchGithub = {
+  const github: SearchOptions['github'] = {
     accounts: () => Promise.resolve([...pollers.keys(), 'gone'].map(stateOf)),
     poller(login) {
       const poller = pollers.get(login);
@@ -194,8 +213,10 @@ function githubOf(accounts: Readonly<Record<string, () => Response>>, lately: Op
         : Promise.reject(new GithubError({ kind: 'unauthorized', message: `No ${login}` }));
     },
     recent: () => lately,
+    remembered: () => Promise.resolve(remembered),
   };
-  return { github, queries, queued };
+  const tabs: SearchOptions['tabs'] = { acting: ({ name }) => [...(acting[name] ?? [])] };
+  return { options: { github, tabs, log }, queries, queued };
 }
 
 /** What GitHub replies to a search that found rozed-dev/e2e's pull requests `numbers`. */
@@ -233,12 +254,10 @@ function query(repo: string): string {
 
 describe('searching for a pull request', () => {
   it('asks as each account signed in, where it opened one lately, and lists each it finds once', async () => {
-    const { github, queries, queued } = githubOf({ ada: finds(5, 6), bob: finds(6, 7) }, [
-      opened('e2e', 3),
-      opened('fd', 2, { login: 'Bob' }),
-      opened('e2e', 1),
-    ]);
-    const { pulls, failed } = await search('retry', github, log);
+    const lately = [opened('e2e', 3), opened('fd', 2, { login: 'Bob' }), opened('e2e', 1)];
+    const found = { ada: finds(5, 6), bob: finds(6, 7) };
+    const { options, queries, queued } = searching(found, { lately });
+    const { pulls, failed } = await search('retry', options);
     expect(pulls.map(({ number }) => number)).toEqual([5, 6, 7]);
     expect(pulls[0]).toEqual({
       owner: 'rozed-dev',
@@ -247,6 +266,7 @@ describe('searching for a pull request', () => {
       title: 'Change 5',
       state: 'merged',
       author: null,
+      login: 'ada',
     });
     expect(failed).toBeNull();
     expect(queries).toEqual({ ada: query('e2e'), bob: query('fd') });
@@ -254,33 +274,46 @@ describe('searching for a pull request', () => {
     expect(queued).toEqual(['ada foreground', 'bob foreground']);
   });
 
+  it('names the account each opens as: as its link would, or else the first that found it', async () => {
+    const found = { ada: finds(5, 6), bob: finds(6, 7) };
+    const logins = async (kept: Kept): Promise<string[]> => {
+      const { pulls } = await search('retry', searching(found, kept).options);
+      return pulls.map(({ login }) => login);
+    };
+    expect(await logins({})).toEqual(['ada', 'ada', 'bob']);
+    expect(await logins({ remembered: { owner: 'bob' } })).toEqual(['bob', 'bob', 'bob']);
+    const lately = [opened('e2e', 7)];
+    expect(await logins({ lately })).toEqual(['ada', 'ada', 'ada']);
+    expect(await logins({ lately, acting: { e2e: ['bob'] } })).toEqual(['bob', 'bob', 'bob']);
+  });
+
   it('lists what one account finds though another’s search fails, and says why', async () => {
-    const { github } = githubOf({ ada: refused, bob: finds(7) });
-    const { pulls, failed } = await search('retry', github, log);
+    const { options } = searching({ ada: refused, bob: finds(7) });
+    const { pulls, failed } = await search('retry', options);
     expect(pulls.map(({ number }) => number)).toEqual([7]);
     expect(failed?.cause).toEqual({ kind: 'signedOut', login: 'ada' });
   });
 
   it('asks nothing for a text with no word in it, or with an address in it', async () => {
-    const { github, queries } = githubOf({ ada: finds(5) });
+    const { options, queries } = searching({ ada: finds(5) });
     const addresses = ['see https://jira.example.com/browse/SEC-1', 'git@github.com:acme/x.git'];
     for (const text of ['" -', ...addresses]) {
-      expect(await search(text, github, log)).toEqual({ pulls: [], failed: null });
+      expect(await search(text, options)).toEqual({ pulls: [], failed: null });
     }
     expect(queries).toEqual({});
   });
 
   it('asks nothing more as an account GitHub’s rate limit holds, and says when it resets', async () => {
     let answers = 0;
-    const { github, queries } = githubOf({
+    const { options, queries } = searching({
       ada: () => {
         answers += 1;
         return limited();
       },
       bob: finds(7),
     });
-    const first = await search('retry', github, log);
-    const second = await search('retry backoff', github, log);
+    const first = await search('retry', options);
+    const second = await search('retry backoff', options);
     expect(answers).toBe(1);
     expect(queries['bob']).toContain('backoff');
     for (const { pulls, failed } of [first, second]) {
