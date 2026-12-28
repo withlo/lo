@@ -31,6 +31,7 @@ import {
   test as base,
 } from './app.ts';
 import { holdFiles } from './ports.ts';
+import { startTrace, styled } from './trace.ts';
 
 declare global {
   interface Window {
@@ -353,7 +354,7 @@ async function focusDiff(page: Page): Promise<void> {
   await expect.poll(async () => (await cursor(page))?.header).toBe(true);
 }
 
-test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused', async ({
+test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused, and focus moving has little drawn anew', async ({
   page,
 }) => {
   const refused: string[] = [];
@@ -399,6 +400,21 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   await view.getByRole('button', { name: 'Expand file' }).first().click();
   await expect(view.getByText('Expand file')).toHaveCount(0);
   expect(refused).toEqual([]);
+
+  // Focus going from the code to the window's middle and back has the browser work out the styles
+  // of what shows it. One rule that asks about whatever is in an element with focus, and it works
+  // out every element's, both times.
+  const elements = await page.evaluate(() => document.querySelectorAll('*').length);
+  const code = view.locator('.cm-editor:visible .cm-content').last();
+  await code.focus();
+  const count = await styled(page, () =>
+    code.evaluate((each: HTMLElement) => {
+      document.querySelector<HTMLElement>('main[data-lo-middle]')?.focus({ preventScroll: true });
+      each.focus({ preventScroll: true });
+    }),
+  );
+  expect(count).toBeGreaterThan(0);
+  expect(count).toBeLessThan(elements / 2);
 });
 
 test('answers its keys: files, changes, sides, layout, whitespace and folds, Esc on an overview’s note, and copying', async ({
@@ -1421,63 +1437,18 @@ interface Task {
   cpu: number;
 }
 
-/** A trace event, as Chromium writes it: times in microseconds. */
-interface TraceEvent {
-  name?: string;
-  ph?: string;
-  pid?: number;
-  tid?: number;
-  ts?: number;
-  dur?: number;
-  tdur?: number;
-}
-
 /**
- * Traces the page's main thread, from a trace of the page's timeline: the tasks it runs from now
- * until the returned function is called, which gives them in order. Each task's CPU time leaves
- * out time the machine gave other processes while it ran. A mark the page makes as the trace
- * starts sets the trace's clock against the page's, and names the page's main thread. A trace
- * that lost some of its events fails, since what it lost would read as no work.
+ * Traces the page's main thread: the tasks it runs from now until the returned function is called,
+ * which gives them in order. Each task's CPU time leaves out time the machine gave other processes
+ * while it ran.
  */
 async function traceMainThread(page: Page): Promise<() => Promise<Task[]>> {
-  const devtools = await page.context().newCDPSession(page);
-  await devtools.send('Tracing.start', {
-    transferMode: 'ReturnAsStream',
-    traceConfig: { includedCategories: ['toplevel', 'blink.user_timing'] },
-  });
-  const mark = await page.evaluate(() => performance.mark('lo-main-thread').startTime);
+  const stop = await startTrace(page, ['toplevel']);
   return async () => {
-    const complete = new Promise<{ stream?: string; dataLossOccurred: boolean }>((resolve) =>
-      devtools.once('Tracing.tracingComplete', resolve),
-    );
-    await devtools.send('Tracing.end');
-    const { stream, dataLossOccurred } = await complete;
-    if (dataLossOccurred) throw new Error('the trace lost some of its events');
-    if (!stream) throw new Error('the trace came without its stream');
-    let text = '';
-    for (;;) {
-      const chunk = await devtools.send('IO.read', { handle: stream });
-      text += chunk.base64Encoded ? Buffer.from(chunk.data, 'base64').toString() : chunk.data;
-      if (chunk.eof) break;
-    }
-    await devtools.send('IO.close', { handle: stream });
-    await devtools.detach();
-    const parsed: unknown = JSON.parse(text);
-    const listed: unknown = Array.isArray(parsed)
-      ? parsed
-      : Reflect.get(Object(parsed), 'traceEvents');
-    const events: TraceEvent[] = Array.isArray(listed) ? listed : [];
-    const marked = events.find((event) => event.name === 'lo-main-thread');
-    if (marked?.ts === undefined) throw new Error('the trace has no mark from the page');
-    // The trace's clock, in milliseconds, less the page's.
-    const offset = marked.ts / 1000 - mark;
+    const { events, offset } = await stop();
     const ran = events
       .flatMap((event) =>
-        event.pid === marked.pid &&
-        event.tid === marked.tid &&
-        event.ph === 'X' &&
-        event.name === 'ThreadControllerImpl::RunTask' &&
-        event.ts !== undefined
+        event.ph === 'X' && event.name === 'ThreadControllerImpl::RunTask' && event.ts !== undefined
           ? [{ ts: event.ts, dur: event.dur ?? 0, tdur: event.tdur }]
           : [],
       )
