@@ -1111,9 +1111,9 @@ trust.
   why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
   header, or once its tab closes with GitHub's answer lost, a toast says how it went.
 - **Quitting.** What you pressed goes: the window closes at once, and Lo waits up to 5 seconds for
-  the comments and reviews under way. A review that still didn't go is said in its pull request's
-  header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and why. A
-  comment that didn't is there as its draft.
+  the comments, reviews and merges under way. A review that still didn't go is said in its pull
+  request's header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and
+  why. A comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1278,6 +1278,12 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal
   shows in the dialog while it's open, and otherwise in a banner on the tab with "Merge panel" `m`.
+- **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
+  8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then it says
+  when it next starts, in a toast, or on the PR's tab if that's on screen: "Merged #4821", "Couldn't
+  merge #4821" with why, such as "It wasn't sent before Lo quit.", or "Merge not confirmed". It
+  looks at GitHub first, by the ID GitHub gave the merge, or by reading the PR, and never sends the
+  merge again. A chain's layers above don't move once Lo has quit.
 - **Branches.** Lo never deletes branches. The repo's own auto-delete setting applies.
 - **Out-of-date branches.** Lo shows that a branch is out of date but doesn't offer GitHub's "Update
   branch," because that adds a commit to the PR. The author or agent updates it.

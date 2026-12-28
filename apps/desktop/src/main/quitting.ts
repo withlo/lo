@@ -1,15 +1,18 @@
-// How long Lo goes on once it's asked to quit and its window has closed, for what was pressed just
-// before, such as a merge or a comment. The features that wait for a write each wait for what's left
-// of one wait, counted from the first that asks, so quitting takes no longer with more of them.
+// How long Lo goes on as it quits, its window closed, for what was pressed just before: the comments,
+// reviews and merges under way. The features that send those share one wait, from when the first of
+// them stops, so quitting takes no longer with more of them.
 
-/** The wait in all, in milliseconds: a little less than a feature is given to stop. */
+/**
+ * The wait in all, in milliseconds: a moment less than a feature may take to stop, so each stops as
+ * it should.
+ */
 const QUIT_WAIT = 4_500;
 
-/** When it ends, on a clock that only moves forward, once a feature asked. */
-let until: number | undefined;
+/** When it's over, by a clock that only moves forward, once it began. */
+let over: number | undefined;
 
-/** How much of the wait is left, in milliseconds. */
+/** How many milliseconds are left of it. */
 export function quitLeft(): number {
-  until ??= performance.now() + QUIT_WAIT;
-  return Math.max(0, until - performance.now());
+  over ??= performance.now() + QUIT_WAIT;
+  return Math.max(0, over - performance.now());
 }

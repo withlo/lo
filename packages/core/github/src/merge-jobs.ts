@@ -3,10 +3,10 @@
  * merge fails" under "Errors and edge cases").
  *
  * GitHub runs a merge it took in the background, and answers how it's going when asked about its
- * UUID. {@link MergeJobs} asks 1 s after GitHub took it, then doubles the wait after each answer that
- * it's still pending, up to every 10 s, and stops after 10 minutes, saying it doesn't know how the
- * merge ended. A rate limit makes it wait until GitHub says. A merge into a queue ends when it's in
- * the queue.
+ * UUID. {@link MergeJobs} asks 1 s after GitHub took it, or at once about one it took before, then
+ * doubles the wait after each answer that it's still pending, up to every 10 s, and stops after 10
+ * minutes, saying it doesn't know how the merge ended. A rate limit makes it wait until GitHub says.
+ * A merge into a queue ends when it's in the queue.
  *
  * It's one for the whole app, not part of a tab, so a merge goes on being followed when the tab that
  * started it closes, and a tab that opens the pull request again finds it. Each pull request has at
@@ -261,7 +261,8 @@ export class MergeJobs {
 
   /**
    * Follows a merge of `pull` GitHub took before Lo last quit, by the `uuid` it gave it, until it
-   * ends, as {@link MergeJobs.merge} would have: `request` is what Lo asked for. It only reads.
+   * ends, as {@link MergeJobs.merge} would have, but asking at once: `request` is what Lo asked for.
+   * It only reads.
    */
   resume(
     poller: MergePoller,
@@ -379,7 +380,7 @@ export class MergeJobs {
       const next = this.#sent(held, submitted);
       if (next.kind === 'end') ending = next.outcome;
     }
-    ending ??= await this.#followUntilDone(held);
+    ending ??= await this.#followUntilDone(held, sending !== undefined);
     if (ending === undefined) return;
     if (ending.kind === 'failed') {
       ending = await checkFailed(poller, pull, isStackMerge(held.job.request), ending, signal);
@@ -487,13 +488,14 @@ export class MergeJobs {
 
   /**
    * Asks about the merge `held` follows, after each wait, until it ends or
-   * {@link JobConfig.followFor} has passed. Nothing when the job is gone.
+   * {@link JobConfig.followFor} has passed: at once for one GitHub took a while ago, not just now
+   * (`fresh`). Nothing when the job is gone.
    */
-  async #followUntilDone(held: Held): Promise<Outcome | undefined> {
+  async #followUntilDone(held: Held, fresh: boolean): Promise<Outcome | undefined> {
     const { firstWait, maxWait, followFor, monotonic } = this.#config;
     const { signal } = this.#stopping;
     const started = monotonic();
-    let wait = firstWait;
+    let wait = fresh ? firstWait : 0;
     for (;;) {
       const uuid = held.job.uuid;
       if (!this.#current(held) || uuid === undefined) return undefined;
@@ -502,7 +504,7 @@ export class MergeJobs {
       }
       await delay(wait, signal);
       if (!this.#current(held)) return undefined;
-      wait = Math.min(wait * 2, maxWait);
+      wait = wait === 0 ? firstWait : Math.min(wait * 2, maxWait);
       let answer: { ok: true; value: AsyncMerge } | { ok: false; error: unknown };
       try {
         answer = {

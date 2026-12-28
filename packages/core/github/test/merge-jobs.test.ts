@@ -351,9 +351,9 @@ test('a merge still pending after ten minutes is left unknown', async () => {
   await harness.runUntil(11 * 60 + 30);
   const get = recorded.get();
   expect(harness.requests()).toEqual([
+    [660, get],
     [661, get],
     [663, get],
-    [667, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -511,8 +511,8 @@ test('a status lo doesnt know keeps the uuid to ask again', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],
+    [0, get],
     [1, get],
-    [3, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -793,8 +793,8 @@ test('a lo started again follows a merge github took, and sends nothing', async 
   await harness.runUntil(5);
   expect(outcome(harness.state(pull), 'merged').sha).toBe(recorded.sha());
   expect(harness.requests()).toEqual([
+    [0, recorded.get()],
     [1, recorded.get()],
-    [3, recorded.get()],
   ]);
   harness.jobs.stop();
   expect(resume()).toEqual({ refusal: 'stopped' });
