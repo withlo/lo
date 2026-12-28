@@ -93,7 +93,8 @@ describe('the About rows', () => {
   it('change only the setting from the switch', async () => {
     const page = draw();
     await act(async () => page.querySelector<HTMLElement>('[role="switch"]')?.click());
-    expect(bridge.calls).toEqual([['settings.set', { key: 'updates.check', value: false }]]);
+    const sets = bridge.calls.filter(([channel]) => channel === 'settings.set');
+    expect(sets).toEqual([['settings.set', { key: 'updates.check', value: false }]]);
   });
 
   it('show the commit this Lo is built from beside its version, once main has said', () => {

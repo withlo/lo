@@ -89,10 +89,10 @@ export interface Focus {
     readonly plain?: boolean | undefined;
   };
   /**
-   * Whether the key acts on a target of a kind, for a command's `when.on`. Without it, as where
-   * the checks ask of every scope, a command's `on` holds.
+   * Whether the key acts on a target of a kind, or a thread's card, for a command's `when.on`.
+   * Without it, as where the checks ask of every scope, a command's `on` holds.
    */
-  readonly on?: ((kind: TargetKind) => boolean) | undefined;
+  readonly on?: ((kind: TargetKind | 'card') => boolean) | undefined;
   /**
    * Focus is in an editable field (`isEditable`): an input or text area that isn't read-only, or
    * editable content, as a comment box's text is and a code view's read-only text isn't. The keys

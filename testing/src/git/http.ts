@@ -147,6 +147,9 @@ export class GitHttpServer {
     }
     const backend = spawn(program, ['http-backend'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
     const output = buffer(backend.stdout);
+    // Git can answer, and go, with some of the body unread, as where there's no such repository:
+    // its answer is the request's all the same.
+    backend.stdin.on('error', () => {});
     backend.stdin.end(body);
     const cgi = await output;
     await new Promise((resolve) => backend.once('close', resolve));
