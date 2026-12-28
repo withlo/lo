@@ -186,6 +186,7 @@ describe('the contract', () => {
 
   it('sends the settings with where the file is, every value, those it has and what is wrong', () => {
     const state = {
+      version: 1,
       file: '~/.config/lo/settings.json',
       values: { theme: 'dark', 'cache.cap': 10 },
       inFile: ['cache.cap'],
@@ -194,6 +195,7 @@ describe('the contract', () => {
     expect(settingsState.safeParse(state).success).toBe(true);
     expect(contract.topics.state.safeParse(state).success).toBe(true);
     for (const bad of [
+      { ...state, version: undefined },
       { ...state, file: undefined },
       { ...state, extra: 1 },
       { ...state, values: { Theme: 'dark' } },

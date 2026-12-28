@@ -243,8 +243,8 @@ export interface ShownAtOnce<T> {
 
 /** {@link ShownAtOnce} for `setting`, made once, where the feature keeps its window's state. */
 export function shownAtOnce<T>(setting: Setting<T>): ShownAtOnce<T> {
-  // How many of this window's changes are saving, and the last one asked for. Main says a value
-  // back before it answers the change, so once none is saving, main's is the latest.
+  // How many of this window's changes are saving, and the last one asked for. A change is done once
+  // the window has the settings as it left them, so once none is saving, main's is the latest.
   const saving = createStore<{ readonly count: number; readonly asked: T }>()(() => ({
     count: 0,
     asked: setting.fallback,
