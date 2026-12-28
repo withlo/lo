@@ -55,9 +55,11 @@ test('one too old to go by is read again soon after a read that failed, though G
   const down = cassette('poll_playground').interactions[5]?.interaction;
   if (!down) throw new Error('the recording has the open pull requests');
   const failed = { ...down, response: { status: 502, headers: {}, body: '<html>' } };
-  const trouble = () => Date.now() >= wall(3600) && Date.now() < wall(3650);
   const t = await Polling.start('stack_old', recorded(), {
-    there: (what) => (what === 'StackNeighbours' && trouble() ? failed : undefined),
+    there(what) {
+      const trouble = Date.now() >= wall(3600) && Date.now() < wall(3650);
+      return what === 'StackNeighbours' && trouble ? failed : undefined;
+    },
   });
   void t.poller.setOpen(pr(1));
   await t.runUntil(1);

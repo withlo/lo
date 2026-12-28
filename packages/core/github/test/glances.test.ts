@@ -196,12 +196,15 @@ test('one GitHub says changed every time is polled once for each glance, and gla
 const titles = (t: Polling): string[] =>
   t.events().filter((event) => event.startsWith('summary') || event.startsWith('failed'));
 
+/** Glances take 2.5 s, and everything else no time. */
+const slowGlances = (what: string): number | undefined =>
+  what === 'GET /pulls/1 (etag)' ? 2500 : undefined;
+
 test('a glance answered after a write ended, or after a poll sent later, shows nothing from before', async () => {
   /** How long a poll's check takes: no time at first. */
   let check: number | undefined;
   const { t, github, asked } = await opened({
-    // A glance takes 2.5 s.
-    delay: (what) => ({ 'GET /pulls/1 (etag)': 2500, PullRequestCheck: check })[what],
+    delay: (what) => (what === 'PullRequestCheck' ? check : slowGlances(what)),
   });
   // The glance at 3 s is answered at 5.5 s, with what it saw as it was sent, and the poll the write
   // asks for at 4 s only at 7 s.

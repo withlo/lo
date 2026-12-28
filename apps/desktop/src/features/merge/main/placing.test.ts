@@ -137,8 +137,8 @@ function setup(options: Setup) {
   };
   const poller: PlacingPoller = {
     login: 'rozed-bot',
-    listAgain: (_repo, { pressed = false } = {}) => {
-      asked.push(pressed ? 'list again, for a press' : 'list again');
+    listAgain: (_repo, how) => {
+      asked.push(how?.pressed === true ? 'list again, for a press' : 'list again');
     },
     openPullRequests: () => list && { value: list, fetchedAt: clock.now },
     readMergeFactsAgain: () => undefined,
