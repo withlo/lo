@@ -554,17 +554,19 @@ describe('CopyButton', () => {
   });
 });
 
+/** The box in `host` that says what went wrong. */
+const alertIn = (host: HTMLElement) => host.querySelector('[role="alert"]');
+
 describe('a problem', () => {
   it('says only why where what it’s in is titled what failed', () => {
-    const alert = (host: HTMLElement) => host.querySelector('[role="alert"]');
     const titled = render(<Problem layout="inline" title="Can’t merge #264" reason="Offline." />);
-    expect(alert(titled)?.textContent).toBe('Can’t merge #264 Offline.');
+    expect(alertIn(titled)?.textContent).toBe('Can’t merge #264 Offline.');
     cleanUp();
     const only = render(
       <Problem layout="inline" reason="Offline." others={[{ label: 'Open', onClick: () => {} }]} />,
     );
-    expect(alert(only)?.textContent).toBe('Offline.');
-    expect(alert(only)?.children).toHaveLength(1);
+    expect(alertIn(only)?.textContent).toBe('Offline.');
+    expect(alertIn(only)?.children).toHaveLength(1);
     expect(buttons(only)).toEqual(['Open']);
   });
 });
