@@ -151,6 +151,8 @@ interface Setup {
   approve?: () => Promise<Approved>;
   /** The summary that would go with an approval: none. */
   summary?: SummaryKept;
+  /** Why an approval can't go yet, where a file that goes with it is on its way in. */
+  uploading?: string;
   /** Whether the answer to the last review sent was lost, as before Lo last quit. */
   unsure?: boolean;
   /** Whether Lo has yet to read the pull request itself, which says what GitHub calls it. */
@@ -557,6 +559,7 @@ function setup(options: Setup = {}) {
     undo: begin('undo'),
     approvals: {
       summary: () => options.summary ?? 'none',
+      uploading: () => options.uploading,
       async approve(id, head, { shown, going }) {
         options.meanwhile?.();
         try {
@@ -2749,10 +2752,11 @@ describe('approve and ship', () => {
     for (const each of [run, started]) expect(each.approved).toEqual([]);
   });
 
-  it('doesn’t go while a file in your summary is on its way in, or another merge write runs', async () => {
-    const uploading = setup({ facts: reviewing(), summary: 'uploading' });
+  it('doesn’t go while a file that goes with it is on its way in, or another merge write runs', async () => {
+    const why = 'A file is still uploading.';
+    const uploading = setup({ facts: reviewing(), uploading: why });
     expect(uploading.confirm(await uploading.offer('ship'))).toMatchObject({
-      refusal: { kind: 'uploading' },
+      refusal: { kind: 'uploading', text: why },
     });
     const busy = setup({ facts: reviewing() });
     const offer = await busy.offer('ship');

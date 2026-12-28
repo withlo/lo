@@ -73,6 +73,7 @@ import {
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
+  type DraftWaits,
   type EditPlaceRow,
   type JoinedView,
   type Numbered,
@@ -558,8 +559,9 @@ export class Writer {
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
-   * starts elsewhere by now, it goes to its lines there. Refused where another view has written it
-   * since this one closed: what's there is newer.
+   * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
+   * one pressed to go that waits for a file in it to upload. Refused where another view has written
+   * it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -568,6 +570,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
+    waits?: DraftWaits,
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
@@ -582,7 +585,7 @@ export class Writer {
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
-    if (drafts.save(login, pull, at, text, block, kept)) this.#changed({ login, pull });
+    if (drafts.save(login, pull, at, text, block, kept, waits)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
   }
 
@@ -638,8 +641,8 @@ export class Writer {
 
   /**
    * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
-   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began, as once
-   * the view acts as another account.
+   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began: once the
+   * view acts as another account, or its tab has closed.
    */
   async keeping<T>(
     id: string,
@@ -652,7 +655,7 @@ export class Writer {
     try {
       return await send();
     } catch (error) {
-      if (error instanceof IpcError && error.code === 'account') {
+      if (error instanceof IpcError && (error.code === 'account' || error.code === 'missing')) {
         this.save(id, as, place, text, undefined, on);
       }
       throw error;

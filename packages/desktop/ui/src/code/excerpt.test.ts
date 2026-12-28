@@ -883,15 +883,13 @@ describe('threads and comment boxes', () => {
     await frame();
     const on = composerEvents();
     const sent = shown.compose(at(6), 'Sent', on);
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).toContain('is-sent');
     expect(on.close).not.toHaveBeenCalled();
     const next = shown.compose(at(6), 'Next', on);
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).not.toContain('is-sent');
-    next.hold(true);
+    next.freeze(true);
     next.close();
     expect(boxes()).toHaveLength(1);
     editor().contentDOM.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -904,7 +902,7 @@ describe('threads and comment boxes', () => {
     await frame();
     const { render } = plain();
     const sent = shown.compose(at(6), 'Sent', composerEvents());
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     shown.setThreads([thread('here', 6)], render);
     expect(drawnThreads()).toEqual(['here']);
@@ -1013,7 +1011,7 @@ describe('threads and comment boxes', () => {
     sizes.resize(content, 40);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     const reply = shown.compose({ thread: 'here' }, 'A reply', composerEvents());
-    reply.hold(true);
+    reply.freeze(true);
     shown.setThreads([{ ...thread('here', 6), version: 2 }], render);
     reply.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();

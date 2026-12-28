@@ -30,12 +30,13 @@ import { savesIn } from '../../../window/saving.ts';
 import {
   type Attachable,
   endUploads,
+  isUploading,
   leaveUploads,
   leavingFrom,
+  reviewUploading,
   type Saved,
   takeUploads,
   threadsOf,
-  uploadsHold,
   uploadsIn,
 } from '../../comments/window/shared.ts';
 import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
@@ -59,6 +60,7 @@ import {
   refusedAtOnce,
   SIGN_IN,
   SUBMIT_THERE,
+  UPLOADING,
   type KeptReview,
   type ReviewEventRow,
   type ShownComments,
@@ -104,9 +106,6 @@ import {
 
 /** What the dialog is titled: its command's name. */
 export const TITLE = 'Submit review';
-
-/** Why the dialog's main button is off while a file attached to the summary uploads. */
-export const UPLOADING = 'A file is still uploading';
 
 /** A pull request, as a tab names it. */
 type Named = NonNullable<ReturnType<typeof namedIn>>;
@@ -553,7 +552,8 @@ export function whyNot(now = Date.now()): string | undefined {
   if (can !== true) return can;
   const away = offline(dialog.view);
   if (away !== undefined) return away;
-  if (uploadsHold(summaryBox(dialog.view))) return UPLOADING;
+  // A comment that waits for one goes with the review.
+  if (isUploading(summaryBox(dialog.view)) || reviewUploading(dialog.view)) return UPLOADING;
   const until = pausedUntil(kepts.get(dialog.view)?.pausedUntil, now);
   return until === undefined ? undefined : pausedReason(until);
 }
