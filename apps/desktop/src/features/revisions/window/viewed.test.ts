@@ -246,18 +246,20 @@ async function refused(path: string): Promise<string> {
   return toggled.why;
 }
 
-describe('e once more after a run of them marked the last file', () => {
-  /** `e` marks `path`, the `last` or not, at `ms`. */
-  const pressed = (path: string, ms: number, last = false) => {
-    vi.spyOn(performance, 'now').mockReturnValue(ms);
-    if (mark(path) !== 'viewed') toggleViewed(TAB, file(path));
-    markedByKey(TAB, { text: path }, last);
-  };
-  const tooMany = (path: string, ms: number) => {
-    vi.spyOn(performance, 'now').mockReturnValue(ms);
-    return oneTooMany(TAB, file(path));
-  };
+/** `e` marks `path`, the `last` or not, at `ms`. */
+function pressed(path: string, ms: number, last = false): void {
+  vi.spyOn(performance, 'now').mockReturnValue(ms);
+  if (mark(path) !== 'viewed') toggleViewed(TAB, file(path));
+  markedByKey(TAB, { text: path }, last);
+}
 
+/** Whether `e` on `path` at `ms` is one too many. */
+function tooMany(path: string, ms: number): boolean {
+  vi.spyOn(performance, 'now').mockReturnValue(ms);
+  return oneTooMany(TAB, file(path));
+}
+
+describe('e once more after a run of them marked the last file', () => {
   it('is one too many for a second, on that file alone, while it shows as viewed', () => {
     onTestFinished(() => vi.restoreAllMocks());
     pressed('src/b.ts', 5000);

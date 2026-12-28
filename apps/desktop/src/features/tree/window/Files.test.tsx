@@ -148,6 +148,13 @@ function run(id: string, count?: number): void {
   });
 }
 
+/** `e` on the file `file`, by its key. */
+function pressE(file: string): void {
+  act(() => {
+    registry().run('tree.markViewed', { kind: 'file', file }, undefined, true);
+  });
+}
+
 /** The panel for #80's tab, showing `state`. */
 function render(state: TreeState = LOCAL) {
   act(() => showState(state));
@@ -373,13 +380,11 @@ describe('the tree’s keys', () => {
     onTestFinished(() => {
       screen.tab = undefined;
     });
-    const press = (file: string) =>
-      act(() => registry().run('tree.markViewed', { kind: 'file', file }, undefined, true));
-    press('src/format.ts');
-    press('src/format.ts');
+    pressE('src/format.ts');
+    pressE('src/format.ts');
     expect(marks.has('src/format.ts')).toBe(true);
     // On another file it clears its mark, as ever.
-    press('src/parser.ts');
+    pressE('src/parser.ts');
     expect(marks.has('src/parser.ts')).toBe(false);
   });
 
