@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 // The timeline's view while it's read: `c` opens the box at its end with no row there yet, and the
-// rows come above it with the box, what's typed in it and its focus as they were.
+// rows come above it with the box, what's typed in it and its focus as they were. And while it's on
+// screen: what would move something there is held, and a button says so until it's pressed.
 
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
-import { NO_TARGET } from '@lo/ui/commands';
+import { holdRegistry, NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
-import type { TimelineView } from '../contract.ts';
+import type { Item, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
 import { takeTimeline } from './store.ts';
@@ -83,19 +84,44 @@ function tab(): PullTab {
   return { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 };
 }
 
-/** The timeline, read: its description, with no text, and nothing after it. */
-function read(): TimelineView {
-  const at = '2026-11-06T12:00:00Z';
+const AT = '2026-11-06T12:00:00Z';
+
+/** A comment ravi-k wrote on the pull request. */
+function comment(id: string): Item {
+  return {
+    kind: 'comment',
+    comment: {
+      id,
+      author: { login: 'ravi-k', type: 'User' },
+      body: 'Please wait.',
+      createdAt: AT,
+      lastEditedAt: undefined,
+      url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
+      hidden: undefined,
+      viewerCanUpdate: false,
+      viewerCanDelete: false,
+    },
+  };
+}
+
+/** An event of one line. */
+const CLOSED: Item = {
+  kind: 'closed',
+  event: { actor: { login: 'mona', type: 'User' }, at: AT },
+};
+
+/** The timeline, read: its description, with no text, and the comments `ids` after it. */
+function read(...ids: string[]): TimelineView {
   return {
     id: VIEW,
     status: 'ready',
     timeline: {
-      description: { author: { login: 'mona', type: 'User' }, body: '', createdAt: at },
-      items: [],
+      description: { author: { login: 'mona', type: 'User' }, body: '', createdAt: AT },
+      items: ids.map((id) => ({ cursor: id, item: comment(id) })),
       leftOut: 0,
-      count: 0,
-      shownUpdatedAt: at,
-      readInFullAt: at,
+      count: ids.length,
+      shownUpdatedAt: AT,
+      readInFullAt: AT,
     },
     cause: null,
     details: null,
@@ -134,6 +160,46 @@ async function drawTimeline(): Promise<HTMLElement> {
   return host;
 }
 
+/**
+ * Lays the timeline out from its top, as jsdom doesn't: a pane 400 px tall, its rows 100 each, and
+ * the box under them. Returns how many rows it was asked the boxes of.
+ */
+function layOut(): { rows: number } {
+  const measured = { rows: 0 };
+  /** The rows drawn, by where each is, found again as some come or go. */
+  let rows = new Map<Element, number>();
+  const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element,
+  ) {
+    const count = document.querySelector('[role="listbox"]')?.childElementCount ?? 0;
+    if (rows.size !== count) {
+      rows = new Map([...document.querySelectorAll('li[data-key]')].map((each, at) => [each, at]));
+    }
+    const row = rows.get(this);
+    if (row !== undefined) {
+      measured.rows += 1;
+      return DOMRect.fromRect({ y: row * 100, width: 700, height: 100 });
+    }
+    return this.matches('[data-lo-timeline="box"]')
+      ? DOMRect.fromRect({ y: rows.size * 100, width: 700, height: 100 })
+      : DOMRect.fromRect({ width: 700, height: 400 });
+  });
+  onTestFinished(() => spy.mockRestore());
+  return measured;
+}
+
+/** Another view on screen, which nothing has read. */
+function nextView(): void {
+  VIEW = `t${Number(VIEW.slice(1)) + 1}`;
+  said.pull = pull();
+  said.tab = tab();
+}
+
+/** The button that says what's new, if there's one. */
+function newsButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll('button')].find((each) => / new /.test(each.textContent));
+}
+
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   // jsdom lays nothing out.
@@ -150,9 +216,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  VIEW = `t${Number(VIEW.slice(1)) + 1}`;
-  said.pull = pull();
-  said.tab = tab();
+  nextView();
   editors.drawn.length = 0;
 });
 
@@ -195,4 +259,103 @@ test('a timeline that can’t be read leaves the box it was asked for with, unde
   expect(host.textContent).toContain('Can’t show the timeline');
   expect(editors.drawn).toHaveLength(1);
   expect(document.activeElement).toBe(editors.drawn[0]);
+});
+
+test('a comment that comes while the reader types is said, and a press shows it with focus and what’s typed left in the box', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  expect(newsButton(host)).toBeUndefined();
+  await act(async () => {
+    await command('timeline.comment').run(NO_TARGET);
+  });
+  const field = editors.drawn[0]!;
+  field.value = 'Ship it';
+  field.dispatchEvent(new Event('input'));
+
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  // It would have moved the box, so it's held, and said.
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+  const button = newsButton(host)!;
+  expect(button.textContent).toBe('1 new comment');
+  expect(host.querySelector('ol ~ div [role="status"]')?.textContent).toBe('1 new comment');
+
+  act(() => button.click());
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(3);
+  expect(newsButton(host)).toBeUndefined();
+  expect(editors.drawn).toEqual([field]);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('Ship it');
+});
+
+test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const measured = layOut();
+  const compared = vi.spyOn(JSON, 'stringify');
+  onTestFinished(() => compared.mockRestore());
+  /** How many rows ten scrolls in a frame measure, with a comment held over `count` more rows. */
+  const scrolled = async (count: number): Promise<number> => {
+    const host = await drawTimeline();
+    const first = read('IC_1');
+    const { timeline } = first;
+    if (!timeline) throw new Error('No timeline.');
+    const lines = Array.from({ length: count }, (_, at) => ({ cursor: `L_${at}`, item: CLOSED }));
+    /** The timeline with `more` between its comment and the rest, a line each. */
+    const withFirst = (...more: Item[]): TimelineView => {
+      const came = more.map((item, at) => ({ cursor: `N_${at}`, item }));
+      return { ...first, timeline: { ...timeline, items: [...timeline.items, ...came, ...lines] } };
+    };
+    act(() => takeTimeline(withFirst()));
+    await settle();
+    // It comes under a row that's on screen.
+    act(() => takeTimeline(withFirst(comment('IC_2'))));
+    await settle();
+    expect(newsButton(host)?.textContent).toContain('1 new comment');
+
+    compared.mockClear();
+    measured.rows = 0;
+    const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+    for (let times = 0; times < 10; times++) pane.dispatchEvent(new Event('scroll'));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(compared).not.toHaveBeenCalled();
+    const { rows } = measured;
+    unmount();
+    nextView();
+    return rows;
+  };
+  const few = await scrolled(50);
+  expect(few).toBeGreaterThan(0);
+  expect(few).toBeLessThanOrEqual(3);
+  expect(await scrolled(100)).toBe(few);
+});
+
+test('its key shows what’s held, from the list, where the button shows the key', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  expect(command('timeline.nextNew').enabled?.(NO_TARGET)).toBe('No new events');
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  expect(newsButton(host)?.querySelector('kbd')).not.toBeNull();
+  expect(command('timeline.nextNew').enabled?.(NO_TARGET)).toBe(true);
+  // `j` goes on from the last row to it, too, and until then never shows it.
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(3);
+  expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-key')).toBe('IC_2');
+  expect(newsButton(host)).toBeUndefined();
 });
