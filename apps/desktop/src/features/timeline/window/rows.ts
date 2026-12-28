@@ -87,6 +87,8 @@ export type Row =
       /** Whether GitHub lets the account edit it, and delete it. */
       readonly canUpdate: boolean;
       readonly canDelete: boolean;
+      /** How an edit of it on its way stands, in its time's place, until GitHub has it. */
+      readonly going?: CommentGoing | undefined;
     }
   | {
       readonly kind: 'review';

@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
 import { missingRules } from '../test/classes.ts';
 import { LOADING_DELAY_MS } from './Loading.tsx';
-import { SentPost, Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
+import { Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
 import { ringComment, ThreadPopover } from './ThreadPopover.tsx';
 
 beforeAll(() => {
@@ -193,22 +193,6 @@ describe('Thread', () => {
     rerender(host, withMine({ was: 'sent:1' }));
     expect(host.querySelector('[data-comment="c3"]')).toBe(drawn);
     expect(drawn?.querySelector('[data-gives="time"]')?.textContent).toBe('just now');
-  });
-
-  it('draws an edit being saved as its comment will be, with that where its time will be', () => {
-    const host = render(<SentPost author="tess-okafor" body={<p>On its way</p>} />);
-    const sent = host.querySelector('[data-sent]');
-    expect(sent?.textContent).toContain('tess-okafor (you)');
-    expect(sent?.textContent).toContain('Saving…');
-    expect(sent?.textContent).toContain('On its way');
-    expect(render(<SentPost label="Checking…" body="x" />).textContent).toContain('Checking…');
-    expect(render(<SentPost byAuthor author="ravi-k" body="x" />).textContent).toContain('Author');
-  });
-
-  it('draws a sent edit as its text alone, for a card whose head says it’s being saved', () => {
-    const host = render(<SentPost bare author="tess-okafor" body={<p>New text</p>} />);
-    expect(host.querySelector('[data-sent]')?.textContent).toBe('New text');
-    expect(host.textContent).not.toContain('Saving…');
   });
 
   it('draws a thread in your pending review by its Pending tag alone', () => {

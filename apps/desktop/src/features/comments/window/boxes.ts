@@ -19,11 +19,10 @@
 // still uploading go into the draft, or the box that has it by then. What main refuses to save of a
 // box its tab or a switch of account closes stays here, as the account's that wrote it: main is asked
 // again, and its box has it as the pull request opens again, or the account is back. From the press
-// that sends it, a comment in a thread is drawn as the comment it is (`./outbox.ts`) and its box is
-// closed, open again with its text if it doesn't go, or if nobody can say whether it did. An edit, or
-// a comment in the timeline, has its text held as it is meanwhile, and its box goes once what it sent
-// is on GitHub. A draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box
-// there.
+// that sends it, a comment or an edit is drawn as the comment it is, in its thread (`./outbox.ts`) or
+// the timeline (`./onpull.ts`), and its box is closed, open again with its text if it doesn't go, or
+// if nobody can say whether it did. The box at the timeline's end is a new, empty one from then on. A
+// draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box there.
 // Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). It isn't sent while
 // one is on its way in, nor while its text holds a placeholder whose upload isn't, and its uploads
 // are given up as its draft goes.
@@ -143,9 +142,9 @@ import type { PostPull } from './Post.tsx';
 import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
 import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
-import { type Going, sentId } from './outbox.ts';
+import { asKept, type Going, sentId, textIn } from './outbox.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
-import { held, layComment, liftComment, liftComments, shownAt } from './threads.ts';
+import { held, layComment, liftComment, liftComments, rowsSaid, shownAt } from './threads.ts';
 import {
   attachFiles,
   clearStranded,
@@ -430,10 +429,7 @@ function whereOf(view: string, home: DraftHomeRow, place: DraftPlaceRow): BoxWhe
   });
 }
 
-/**
- * Whether a box's comment is being sent, may be on GitHub, or is, an edit's waiting for its card:
- * its text is held as it is.
- */
+/** Whether a box's comment is being sent, may be on GitHub, or is: its text is held as it is. */
 export function sendingNow(state: BoxState): boolean {
   const { busy, sending, landing } = state;
   return (
@@ -498,7 +494,7 @@ function told(box: Box, was: BoxState): void {
   if (heldNow) {
     if (now.landing) return;
     const label = sentLabel(now.sending, edit);
-    if (heldBefore && !was.landing && label === sentLabel(was.sending, edit)) return;
+    if (heldBefore && label === sentLabel(was.sending, edit)) return;
     tell(label);
     return;
   }
@@ -683,9 +679,8 @@ export class Box {
     const was = this.#state;
     this.#state = { ...was, ...change };
     follow(this);
-    // Frozen as it's sent, it's held once its comment is ready to draw: one drawn as the comment it
-    // is stays as it is until it's taken away.
-    if (!drawing.has(this) && !this.laid) this.composer?.hold(sendingNow(this.#state));
+    // Frozen as it's sent, it's written in again where it doesn't go.
+    if (!drawing.has(this) && !sendingNow(this.#state)) this.composer?.freeze(false);
     this.#notePull();
     for (const listener of this.#listeners) listener();
     told(this, was);
@@ -1498,7 +1493,7 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
   // draft comes back with a placeholder whose upload is gone: the editor takes the text as it is.
   const { text } = box.state;
   if (composer.text !== text) composer.replace(0, composer.text.length, text);
-  composer.hold(sendingNow(box.state));
+  if (sendingNow(box.state)) composer.freeze(true);
   box.set({ mode: composer.mode, previewing: composer.previewing });
   treeAhead(box, false);
   box.focusOnOpen = false;
@@ -2108,18 +2103,15 @@ export function takeDrafts(given: DraftsView): void {
     return row !== undefined && onItsWay(row);
   });
   const stale = new Set<string>();
-  for (const key of older ?? []) {
-    // The edit's box that sent it, still there as it waits for its card, takes them as it did.
-    if (!own.get(key)?.state.landing) stale.add(key);
-  }
+  for (const key of older ?? []) stale.add(key);
   for (const [key, box] of own) {
     if (rows.has(key) || stale.has(key)) continue;
     if (box.sentMark) {
       // What GitHub's lost answer was to posted, or what was sent and posted before its answer
       // came here: it's done, and its box goes as its card comes. The answer still to come says
       // so itself, with where the comment went.
-      if (!sentBoxes.has(box) && !landings.has(box)) {
-        closeOnceLanded(box);
+      if (!sentBoxes.has(box)) {
+        closeSent(box);
         if (!box.state.busy) tell(sentWords(box.state.place, box.lastHow));
       }
       continue;
@@ -3341,7 +3333,7 @@ export async function send(box: Box, how: Send): Promise<void> {
   if (!sendable(box) || drawing.has(box)) return;
   // Its text is what it was at the press, and the next key is for what's around it.
   const had = box.state.focused;
-  box.composer?.freeze();
+  box.composer?.freeze(true);
   box.handed = had ? { to: document.activeElement, inputs: inputsSoFar() } : undefined;
   let resolve!: () => void;
   const waits = new Promise<void>((done) => {
@@ -3456,7 +3448,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     switch (outcome.kind) {
       case 'done':
         box.editedAt = outcome.editedAt;
-        closeOnceLanded(box);
+        closeSent(box);
         tell(sentWords(place, how));
         if (place.kind === 'edit' && place.thread === null) {
           wrotePull(view, { kind: 'edited', comment: place.comment, text });
@@ -3465,7 +3457,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
       case 'sent': {
         box.copy = outcome.comment;
         box.joins = outcome.pending;
-        closeOnceLanded(box);
+        closeSent(box);
         if (place.kind === 'conversation') wrotePull(view, { kind: 'posted', text });
         if (outcome.landedOn && outcome.thread !== null) {
           const thread = outcome.thread;
@@ -3785,11 +3777,11 @@ function takeAway(box: Box, how: 'close' | 'landed' | 'dismiss'): void {
   if (focused) box.left?.();
 }
 
-/** Whether `box`'s comment is drawn elsewhere than in it once it's sent: not an edit's yet. */
+/** Whether `box`'s comment is drawn elsewhere than in it once it's sent, where its name is known. */
 function isDrawnSent(box: Box): boolean {
   const { kind } = box.state.place;
-  // One on the pull request is a row of the timeline by its box, not by its send.
-  return kind === 'conversation' || (kind !== 'edit' && box.send !== undefined);
+  // One on the pull request is a row of the timeline by its box, as an edit is by its comment.
+  return kind === 'conversation' || kind === 'edit' || box.send !== undefined;
 }
 
 /** The boxes {@link follow} is at work on, which what it changes of them says nothing new of. */
@@ -3827,10 +3819,13 @@ function lay(box: Box): void {
     unsay(box);
     // Its card starts from the tree made of it as it was sent.
     wroteText(view, text);
-    box.went = home.kind === 'block' ? wentFrom(view, home.block, place, box.joins) : undefined;
+    const edit = place.kind === 'edit';
+    box.went =
+      home.kind === 'block' && !edit ? wentFrom(view, home.block, place, box.joins) : undefined;
     // Its view keeps the box drawn until the comment is, in the same place: where it's drawn
-    // elsewhere, the box goes now.
-    if (box.drawnIn === 'timeline') followOnPull(box);
+    // elsewhere, the box goes now. An edit's comment is there already.
+    if (box.drawnIn === 'timeline' && !edit) followOnPull(box);
+    else if (edit) takeAway(box, 'landed');
     else takeAway(box, box.went || box.onHeader ? 'dismiss' : 'close');
     // Nothing else shows where it went.
     if (box.went) announce(box.went.title, box.went.body);
@@ -3857,12 +3852,19 @@ function followOnPull(box: Box): void {
 
 /** `box`'s comment, sent, as its threads draw it while it stands as `state` says: none in no thread. */
 function goingOf(box: Box, state: Going['state']): Going | undefined {
-  const { view, send: name, wentAt, joins, login } = box;
+  const { view, wentAt, joins, before, login } = box;
   const { place, text } = box.state;
-  if (place.kind !== 'thread' && place.kind !== 'reply') return undefined;
+  const name = nameOf(box);
+  if (place.kind === 'conversation' || inTimeline(place)) return undefined;
   if (name === undefined || login === undefined) return undefined;
   const on = place.kind === 'thread' ? place.commit : (pullOf(view)?.shown ?? null);
-  return { send: name, place, text, author: login, on, pending: joins, state, at: wentAt };
+  const sent = { send: name, place, text, author: login, on, state, at: wentAt };
+  return place.kind === 'edit' ? { ...sent, before, pending: false } : { ...sent, pending: joins };
+}
+
+/** What names `box`'s comment, sent, among those on their way: its send, or, an edit's, its box. */
+function nameOf({ id, send: name, state }: Box): string | undefined {
+  return state.place.kind === 'edit' ? id : name;
 }
 
 /** `box`'s comment is drawn no more: it didn't go, or nobody can say that it did. */
@@ -3871,7 +3873,8 @@ function lift(box: Box): void {
   box.laid = false;
   box.went = undefined;
   if (went) withdraw(went.title, went.body);
-  if (box.send !== undefined) liftComment(box.view, box.send);
+  const name = nameOf(box);
+  if (name !== undefined) liftComment(box.view, name);
 }
 
 /**
@@ -3879,13 +3882,20 @@ function lift(box: Box): void {
  * the comment away in the same drawing. Between lines it opens wherever its lines are drawn, as one
  * the diff took down does. Beside them it opens in its thread's popover, while that's still open with
  * nothing else being written, and is otherwise its draft's mark, as a toast says it ({@link told}).
+ * An edit of a comment in the timeline opens in its card.
  */
 function bringBack(box: Box): void {
   const { view, state } = box;
-  const thread = state.place.kind === 'reply' ? state.place.thread : sentId(box.send ?? '');
+  const thread = inThread(state.place) ?? sentId(box.send ?? '');
   const opens = opensAt(box);
   if (opens.kind === 'timeline') {
-    bringToEnd(box);
+    if (state.place.kind === 'conversation') bringToEnd(box);
+    else {
+      box.open = true;
+      box.focusOnOpen = stillThere(box);
+    }
+    lift(box);
+    replyingChanged(view);
     return;
   }
   const diff = opens.kind === 'diff' ? writingDiff(view) : undefined;
@@ -3927,24 +3937,17 @@ function bringToEnd(box: Box): void {
     now.open = false;
     boxesOf(view).delete(now.key);
   }
-  lift(box);
-  replyingChanged(view);
 }
 
 /**
- * Closes the box of a comment or an edit GitHub took: `drawn`, its card shows it already. An edit's
- * closed before its card came stays drawn as it is where the view keeps it (`Composer.close`),
- * which its state says for as long: it's still `landing`. A comment drawn already stays, until main's
- * threads have GitHub's. A box closes once: main says a comment was taken twice, in its drafts and
- * in its answer.
+ * GitHub took what `box` sent: it's done with. What's drawn of it stays, as taken, until main's
+ * threads, or the timeline, have GitHub's. A box is done with once: main says a comment was taken
+ * twice, in its drafts and in its answer.
  */
-function closeSent(box: Box, drawn = false): void {
+function closeSent(box: Box): void {
   if (sentBoxes.has(box)) return;
   sentBoxes.add(box);
   const { view } = box;
-  const waiting = landings.get(box);
-  if (waiting) clearTimeout(waiting.timer);
-  landings.delete(box);
   const own = boxesOf(view);
   // Unless main's drafts took it down first, and another box is there now, or its tab has closed.
   const here = own.get(box.key) === box;
@@ -3953,99 +3956,48 @@ function closeSent(box: Box, drawn = false): void {
   if (sent) layComment(view, sent);
   box.open = false;
   unsay(box);
-  if (!drawn) box.set({ landing: true });
-  takeAway(box, drawn ? 'landed' : 'close');
+  box.set({ landing: true });
+  takeAway(box, 'close');
   replyingChanged(view);
 }
 
-/** How long an edit's box waits for its comment's card to show it, once GitHub took it. */
-export const LAND_WAIT = 10_000;
+/** The boxes done with, as their comments were taken. */
+const sentBoxes = new WeakSet<Box>();
 
 /** View `view`'s threads, as they're drawn. */
 function rowsOf(view: string): readonly ThreadRow[] {
   return held.get(view).threads?.threads ?? [];
 }
 
-/** The text view `view`'s threads have of the comment an edit at `place` is of, if they have it. */
+/** The text view `view`'s threads show of the comment an edit at `place` is of, if they have it. */
 function editedIn(view: string, place: DraftPlaceRow): string | undefined {
-  if (place.kind !== 'edit') return undefined;
-  const row = rowsOf(view).find((each) => each.id === place.thread);
-  return row?.comments.find((each) => each.id === place.comment)?.body;
-}
-
-/** A comment's text as GitHub gives it back: its line ends as one, with nothing around it. */
-function asKept(text: string): string {
-  return text.replaceAll('\r\n', '\n').trim();
+  return place.kind === 'edit' ? textIn(rowsOf(view), place.comment) : undefined;
 }
 
 /**
- * Whether the threads show what the edit in `box` saved: its comment's new text, or another than it
- * had before. A comment they no longer hold shows nothing more to wait for.
+ * View `view`'s threads came: an edit on its way, or whose answer was lost, that they show GitHub
+ * has is done with. The answer still to come says how it went itself.
  */
-function landedIn({ view, state: { place, text }, before }: Box): boolean {
-  const body = editedIn(view, place);
-  if (body === undefined || asKept(body) === asKept(text)) return true;
-  return before !== undefined && body !== before;
-}
-
-/** The boxes whose edits GitHub took, waiting for their comments' cards to show them. */
-const landings = new Map<Box, { timer: ReturnType<typeof setTimeout> }>();
-
-/** The boxes closed as their comments were taken. */
-const sentBoxes = new WeakSet<Box>();
-
-/**
- * GitHub took what `box` sent. A comment is drawn as it is already, and its box is done with. An
- * edit's closes as its comment's card shows it, and shows it until then, so its text is on screen
- * in every frame from the press to the card, or once the card hasn't come in `LAND_WAIT`. Any other
- * closes now.
- */
-function closeOnceLanded(box: Box): void {
-  if (sentBoxes.has(box) || landings.has(box)) return;
-  const { place } = box.state;
-  // Drawn, or about to be again, as the diff is.
-  const drawn = box.composer ? box.drawnIn !== 'timeline' : box.kept !== undefined;
-  if (!drawn || place.kind !== 'edit' || place.thread === null) {
-    closeSent(box);
-    return;
-  }
-  if (landedIn(box)) {
-    closeSent(box, true);
-    return;
-  }
-  box.set({ landing: true });
-  landings.set(box, { timer: setTimeout(() => closeSent(box), LAND_WAIT) });
-}
-
-/**
- * View `view`'s threads came, and are drawn: the edits' boxes that waited for their comments' cards
- * close, each staying drawn until the view has measured its card (`Composer.close`). So does one
- * still held, its answer not here yet or lost, whose edit the threads now show: the card takes its
- * place, and never shows under it.
- */
-export function landBoxes(view: string): void {
-  // Closing one takes it out of the map this goes through, which a `Map` allows.
-  for (const box of landings.keys()) if (box.view === view && landedIn(box)) closeSent(box);
+export function landEdits(view: string): void {
+  // One done with is taken out of the map this goes through, which a `Map` allows.
   for (const box of views.get(view)?.values() ?? []) {
-    const { state } = box;
-    if (!box.composer || box.drawnIn === 'timeline') continue;
-    if (!sendingNow(state) || state.landing || !showsEdit(box)) continue;
+    if (!box.laid || !isOnGitHub(box)) continue;
+    const { busy, place } = box.state;
     closeSent(box);
     // Main's draft of it, until main says it's gone, brings no box back.
     holdDropped(box);
-    // The answer still to come says so itself.
-    if (!state.busy) tell(sentWords(state.place, box.lastHow));
+    if (!busy) tell(sentWords(place, box.lastHow));
   }
 }
 
 /**
- * Whether the threads show the edit `box` holds while it's sent or looked for, by more than
- * {@link landedIn} goes by once GitHub said it took it: its text, which wasn't there before. An
- * edit that changes nothing shows nothing new: its answer says how it went.
+ * Whether main's threads show the edit `box` saved: its text, which wasn't there before. An edit
+ * that changes nothing shows nothing new: its answer says how it went.
  */
-function showsEdit({ view, state: { place, text }, before }: Box): boolean {
-  const body = editedIn(view, place);
-  if (body === undefined || before === undefined) return false;
+function isOnGitHub({ view, state: { place, text }, before }: Box): boolean {
+  if (place.kind !== 'edit' || before === undefined) return false;
+  const body = textIn(rowsSaid(view), place.comment);
+  if (body === undefined) return false;
   return asKept(before) !== asKept(text) && asKept(body) === asKept(text);
 }
 
@@ -4328,9 +4280,7 @@ export function saveAll(): void {
 
 /** How many drafts view `view` holds, in boxes or not, but those GitHub took. */
 export function draftsIn(view: string): number {
-  return [...(views.get(view)?.values() ?? [])].filter(
-    ({ state }) => state.text.trim() !== '' && !state.landing,
-  ).length;
+  return [...(views.get(view)?.values() ?? [])].filter(hasWords).length;
 }
 
 /**
@@ -4346,9 +4296,6 @@ export function leaveBoxes(view: string): void {
     switchedAway.add(box);
     box.saveNow();
     leaveUploads(box);
-    const waiting = landings.get(box);
-    if (waiting) clearTimeout(waiting.timer);
-    landings.delete(box);
     box.open = false;
     unsay(box);
     takeAway(box, 'dismiss');
@@ -4395,7 +4342,7 @@ function withdrawSaved(key: string): void {
 function saySaved(pull: PostPull | undefined, boxes: readonly Box[]): void {
   if (!pull) return;
   for (const box of boxes) box.closedOn = pull;
-  const written = boxes.filter(({ state }) => state.text.trim() !== '' && !state.landing);
+  const written = boxes.filter(hasWords);
   const late = written.filter((box) => handing.has(box));
   for (const box of late) toastAway(box, { key: 'closed', tone: 'danger', text: CLOSED_FIRST });
   const drafts = written.filter((box) => !late.includes(box) && !box.state.busy);
@@ -4425,11 +4372,6 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
     saySaved(pulls.get(view), [...own.values()]);
     views.delete(view);
     sought.delete(view);
-    for (const [box, { timer }] of landings) {
-      if (box.view !== view) continue;
-      clearTimeout(timer);
-      landings.delete(box);
-    }
     pulls.delete(view);
     dropped.delete(view);
     answers.delete(view);
@@ -4685,7 +4627,7 @@ export function drawnInTimeline(box: Box, composer: Composer, left: () => void):
   box.drawnIn = 'timeline';
   box.open = true;
   box.left = left;
-  composer.hold(sendingNow(box.state));
+  if (sendingNow(box.state)) composer.freeze(true);
   box.set({ mode: composer.mode });
   treeAhead(box, false);
 }

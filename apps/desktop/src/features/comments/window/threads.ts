@@ -33,6 +33,11 @@ interface Threads {
 /** What main last sent of each view's threads and pending review. */
 const said = tabState<Threads>(() => ({}));
 
+/** View `view`'s threads as main last sent them, with nothing of the reader's laid over them. */
+export function rowsSaid(view: string): readonly ThreadRow[] {
+  return said.get(view).threads?.threads ?? [];
+}
+
 /**
  * Each view's threads and pending review as the window shows them: as main last sent them, with the
  * comments the reader sent that they don't hold yet.
@@ -166,11 +171,13 @@ export function drawThreadsWith(given: (view: string) => void): void {
 }
 
 /**
- * Draws `sent`, a comment sent from view `view`, as the comment it is, wherever its threads are drawn
- * and counted, until main's threads hold GitHub's; or, drawn already, as it stands now.
+ * Draws `sent`, a comment sent from view `view` or an edit saved there, as the comment it is,
+ * wherever its threads are drawn and counted, until main's threads hold GitHub's; or, drawn already,
+ * as it stands now.
  */
 export function layComment(view: string, sent: Omit<Going, 'shown' | 'counted'>): void {
   note(view, sent);
+  holdThreads(view, rowsSaid(view));
   if (layOver(view)) drawAgain(view);
 }
 

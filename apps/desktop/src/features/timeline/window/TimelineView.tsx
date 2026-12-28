@@ -12,7 +12,6 @@
 // comment.
 
 import {
-  type CommentGoing,
   Countdown,
   EmptyState,
   keepEnd,
@@ -292,7 +291,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const timeline = view?.timeline ?? undefined;
   const status = view?.status;
   const made = view?.timeline ? rowsIn(view) : undefined;
-  const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  const { rows, landed } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
   // The box at its end was asked for before the timeline was read.
   const ahead = useBoxAhead(tab.id);
   switch (status) {
@@ -335,14 +334,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
       <MiddlePlaceholder tab={tab} status={READING} skeleton={<TimelineSkeleton />} />
     );
   return (
-    <Rows
-      tab={tab}
-      shown={shown}
-      rows={rows}
-      lead={made ? undefined : lead}
-      landed={landed}
-      saving={saving}
-    />
+    <Rows tab={tab} shown={shown} rows={rows} lead={made ? undefined : lead} landed={landed} />
   );
 }
 
@@ -351,12 +343,9 @@ interface WithSent {
   readonly rows: readonly Row[];
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
-  /** How each comment's edit on its way stands, by the comment's node ID. */
-  readonly saving: ReadonlyMap<string, CommentGoing>;
 }
 
 const NONE_LANDED: WithSent['landed'] = new Map();
-const NONE_SAVING: WithSent['saving'] = new Map();
 
 /**
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
@@ -383,18 +372,16 @@ function useSent(
     if (added) settleSent(tab, added.shown);
   }, [tab, added]);
   return useMemo(() => {
-    if (!added) return { rows: made, landed: NONE_LANDED, saving: NONE_SAVING };
+    if (!added) return { rows: made, landed: NONE_LANDED };
     const { edits } = added;
-    const saving = new Map<string, CommentGoing>();
-    for (const [comment, { going }] of edits) if (going) saving.set(comment, going);
     const rows =
       edits.size === 0
         ? made
         : made.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
-            return edited === undefined ? row : { ...row, body: edited.text };
+            return edited === undefined ? row : { ...row, body: edited.text, going: edited.going };
           });
-    return { rows: [...rows, ...added.rows], landed: added.landed, saving };
+    return { rows: [...rows, ...added.rows], landed: added.landed };
   }, [made, added]);
 }
 
@@ -598,7 +585,6 @@ function Rows({
   rows,
   lead,
   landed,
-  saving,
 }: {
   tab: PullTab;
   shown: boolean;
@@ -607,8 +593,6 @@ function Rows({
   lead: ReactNode;
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
-  /** How each comment's edit on its way stands, by the comment's node ID. */
-  saving: ReadonlyMap<string, CommentGoing>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -723,7 +707,6 @@ function Rows({
             now={now}
             login={login}
             editing={row.kind === 'comment' && edits.has(row.id)}
-            saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
             leave={leave}
             onFocus={(event) => {
               // The keyboard moves to what was clicked, which stays where it is on screen.
@@ -823,7 +806,6 @@ function RowOf({
   now,
   login,
   editing,
-  saving,
   leave,
   onFocus,
   onReveal,
@@ -836,8 +818,6 @@ function RowOf({
   login: string | undefined;
   /** It's your comment, and its edit's box is open. */
   editing: boolean;
-  /** It's your comment, and its edit is on its way: how that stands. */
-  saving: CommentGoing | undefined;
   /** Gives focus back to the list, as an edit's box does as it goes. */
   leave: () => void;
   onFocus: (event: MouseEvent<HTMLElement>) => void;
@@ -906,7 +886,7 @@ function RowOf({
           hidden={hidden()}
           mine={yours?.mine}
           editing={yours?.editing}
-          going={saving}
+          going={row.going}
           menu
           body={
             <>

@@ -13,6 +13,7 @@ import {
   holdThreads,
   isGoing,
   isReviewNamed,
+  isSaving,
   note,
   outbox,
   reviewWith,
@@ -50,6 +51,16 @@ function going(send: string, over: Partial<Going> = {}): Going {
 /** Send `send`, a reply in thread `to`. */
 function reply(send: string, to: string, over: Partial<Going> = {}): Going {
   return going(send, { place: { kind: 'reply', thread: to }, ...over });
+}
+
+/** An edit to `text` of comment `comment`, which said "Mine", from box `box`. */
+function edit(box: string, comment: string, text: string, over: Partial<Going> = {}): Going {
+  return going(box, {
+    place: { kind: 'edit', thread: 'T1', comment },
+    text,
+    before: 'Mine',
+    ...over,
+  });
 }
 
 /** Thread `id` as main sends it, its comments as `[id, the send that made it]`. */
@@ -91,6 +102,12 @@ function thread(id: string, ...comments: [string, string?][]): ThreadRow {
 /** The reader's pending review as main sends it, of `comments`, those the sends `sent` made too. */
 function pending(comments: number, sent: string[] = []): ReviewView {
   return { id: 'view', review: { kind: 'pending', id: 'R1', commit: HEAD, comments }, sent };
+}
+
+/** Thread T1, its one comment, C1, saying `body`. */
+function saying(body: string): ThreadRow[] {
+  const row = thread('T1', ['C1']);
+  return [{ ...row, comments: [{ ...row.comments[0]!, body }] }];
 }
 
 /** The IDs of each thread's comments in `rows`, by thread. */
@@ -151,6 +168,17 @@ describe('threads with what’s on its way', () => {
 
   it('leave out a reply in a thread that’s gone', () => {
     expect(threadsWith([], [reply('late', 'T1')])).toEqual([]);
+  });
+
+  it('have an edit’s text in its comment, and nothing else of them changed', () => {
+    const rows = [thread('T1', ['C1'], ['C2']), thread('T2', ['C3'])];
+    const [edited, other] = threadsWith(rows, [edit('box', 'C2', 'Edited')]);
+    expect(edited?.comments).toEqual([
+      rows[0]!.comments[0],
+      { ...rows[0]!.comments[1]!, body: 'Edited' },
+    ]);
+    expect(other).toBe(rows[1]);
+    expect(threadsWith(rows, [edit('box', 'C2', 'Edited', { shown: true })])).toBe(rows);
   });
 });
 
@@ -246,6 +274,26 @@ describe('what’s kept of a comment on its way', () => {
     expect(kept()).toEqual(['two sent counted']);
     holdThreads(view, [thread('T1', ['C1', 'one'], ['C2', 'two'])]);
     expect(kept()).toEqual([]);
+  });
+
+  it('is an edit until main’s threads have its text, or, once GitHub took it, newer', () => {
+    note(view, edit('box', 'C1', 'Edited\r\nhere'));
+    expect(isSaving(view, 'C1')).toBe(true);
+    expect(isSaving(view, 'C2')).toBe(false);
+    // Another's, which GitHub goes on to refuse it for, takes no text from the reader meanwhile.
+    holdThreads(view, saying('Edited elsewhere'));
+    expect(kept()).toEqual(['box sending']);
+    note(view, edit('box', 'C1', 'Edited\r\nhere', { state: 'sent' }));
+    expect(isSaving(view, 'C1')).toBe(false);
+    holdThreads(view, saying('Mine'));
+    expect(kept()).toEqual(['box sent']);
+    holdThreads(view, saying('Edited\nhere'));
+    expect(kept()).toEqual([]);
+    for (const newer of [saying('Edited since'), []]) {
+      note(view, edit('next', 'C1', 'Edited', { state: 'sent' }));
+      holdThreads(view, newer);
+      expect(kept()).toEqual([]);
+    }
   });
 
   it('is where it goes now, and says nothing changed when told the same', () => {

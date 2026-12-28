@@ -1,9 +1,10 @@
-// The comments the reader sent on a view's review threads that what main last sent doesn't hold yet: a
-// new thread's first, or a reply. From the press each is the comment it is, wherever threads are
-// drawn or counted, laid over main's threads and pending review. GitHub's own takes its place once
-// main's say which send made it, so nothing goes by its text, and the two never show together. One
-// that didn't go is lifted, and its box is open again. In the window's memory only, until the view's
-// tab closes.
+// The comments the reader sent on a view's review threads that what main last sent doesn't hold yet, a
+// new thread's first or a reply, and their edits it doesn't show yet. From the press each is the
+// comment it is, wherever threads are drawn or counted, laid over main's threads and pending review.
+// GitHub's own takes its place once main's say which send made it, so nothing goes by its text, and
+// the two never show together. An edit is its comment's new text until main's threads have it, or
+// newer. One that didn't go is lifted, and its box is open again. In the window's memory only, until
+// the view's tab closes.
 
 import { tabState } from '../../tab/window/shared.ts';
 import type {
@@ -14,15 +15,20 @@ import type {
   ThreadRow,
 } from '../contract.ts';
 
-/** Where a comment in a thread is sent: on lines or a file, which starts one, or in one. */
-export type SentPlace = ThreadPlaceRow | Extract<DraftPlaceRow, { kind: 'reply' }>;
+/**
+ * Where a comment in a thread is sent, on lines or a file, which starts one, or in one; or which of
+ * a thread's comments an edit is of.
+ */
+export type SentPlace = ThreadPlaceRow | Extract<DraftPlaceRow, { kind: 'reply' | 'edit' }>;
 
-/** A comment on its way to a view's threads, or taken, that they don't hold yet. */
+/** A comment on its way to a view's threads, or taken, that they don't hold yet, or an edit of one. */
 export interface Going {
-  /** Which send it is, as main names the comment GitHub makes of it. */
+  /** Which send it is, as main names the comment GitHub makes of it, or, an edit's, its box. */
   readonly send: string;
   readonly place: SentPlace;
   readonly text: string;
+  /** What the comment an edit is of said as it was saved, where that's known. */
+  readonly before?: string | undefined;
   /** Who it's from: the account that sent it. */
   readonly author: string;
   /** The revision it was written on, by its head, where that's known. */
@@ -36,7 +42,7 @@ export interface Going {
   readonly state: 'sending' | 'checking' | 'sent';
   /** When it was sent, by this computer's clock. */
   readonly at: number;
-  /** Main's threads hold GitHub's own, which shows from then on, whatever becomes of it. */
+  /** Main's threads hold GitHub's own, or the edit, which shows from then on, whatever becomes of it. */
   readonly shown?: boolean;
   /** The pending review main last sent counts it, or never will. */
   readonly counted?: boolean;
@@ -132,23 +138,52 @@ function threadFrom(sent: Going, { path, lines, commit }: ThreadPlaceRow): Threa
 
 /**
  * `rows`, main's threads, with the comments of `going` they don't hold: each reply in its thread,
- * after its others, and each thread one starts after the rest, as GitHub orders them. `rows`
- * themselves where they hold them all.
+ * after its others, and each thread one starts after the rest, as GitHub orders them. And with the
+ * text of each edit of `going` they don't show, in its comment. `rows` themselves where they have
+ * them all.
  */
 export function threadsWith(rows: ThreadRow[], going: readonly Going[]): ThreadRow[] {
-  const held = going.some(({ shown }) => shown !== true) ? sendsIn(rows) : undefined;
-  const left = going.filter(({ shown, send }) => shown !== true && held?.has(send) === false);
-  if (left.length === 0) return rows;
-  const replies = Map.groupBy(left, ({ place }) =>
+  const waiting = going.filter(({ shown }) => shown !== true);
+  if (waiting.length === 0) return rows;
+  const held = sendsIn(rows);
+  const sent = waiting.filter(({ place, send }) => place.kind !== 'edit' && !held.has(send));
+  const texts = new Map(
+    waiting.flatMap(({ place, text }) =>
+      place.kind === 'edit' ? [[place.comment, text] as const] : [],
+    ),
+  );
+  if (sent.length === 0 && texts.size === 0) return rows;
+  const replies = Map.groupBy(sent, ({ place }) =>
     place.kind === 'reply' ? place.thread : undefined,
   );
   return [
     ...rows.map((row) => {
-      const own = replies.get(row.id);
-      return own ? { ...row, comments: [...row.comments, ...own.map(commentOf)] } : row;
+      const own = replies.get(row.id) ?? [];
+      const edited = row.comments.some(({ id }) => texts.has(id));
+      if (own.length === 0 && !edited) return row;
+      const comments = edited ? row.comments.map((each) => withText(each, texts)) : row.comments;
+      return { ...row, comments: [...comments, ...own.map(commentOf)] };
     }),
-    ...left.flatMap((each) => (each.place.kind === 'thread' ? threadFrom(each, each.place) : [])),
+    ...sent.flatMap((each) => (each.place.kind === 'thread' ? threadFrom(each, each.place) : [])),
   ];
+}
+
+/** `comment`, with its text of `texts`, by its ID, if there's one. */
+function withText(comment: ThreadCommentRow, texts: ReadonlyMap<string, string>): ThreadCommentRow {
+  const body = texts.get(comment.id);
+  return body === undefined ? comment : { ...comment, body };
+}
+
+/** Whether an edit of view `view`'s comment `comment` is on its way: GitHub hasn't answered for it. */
+export function isSaving(view: string, comment: string): boolean {
+  return savingOf(outbox.get(view), comment) !== undefined;
+}
+
+/** The edit of comment `comment` that's on its way, among `going`. */
+export function savingOf(going: readonly Going[], comment: string): Going | undefined {
+  return going.find(
+    ({ place, state }) => place.kind === 'edit' && place.comment === comment && state !== 'sent',
+  );
 }
 
 /**
@@ -236,11 +271,51 @@ export function forget(view: string, send: string): void {
   );
 }
 
-/** Main's threads for view `view` are `rows` now: they show GitHub's own of the comments they hold. */
+/**
+ * Main's threads for view `view` are `rows` now: they show GitHub's own of the comments they hold,
+ * and the edits they have.
+ */
 export function holdThreads(view: string, rows: readonly ThreadRow[]): void {
   if (outbox.get(view).length === 0) return;
   const held = sendsIn(rows);
-  mark(view, ({ send, shown }) => shown !== true && held.has(send), { shown: true });
+  mark(
+    view,
+    (each) =>
+      each.shown !== true &&
+      (each.place.kind === 'edit'
+        ? showsEdit(rows, each.place.comment, each)
+        : held.has(each.send)),
+    { shown: true },
+  );
+}
+
+/** The text of comment `comment` in `rows`, where they hold it. */
+export function textIn(rows: readonly ThreadRow[], comment: string): string | undefined {
+  for (const { comments } of rows) {
+    const found = comments.find(({ id }) => id === comment);
+    if (found) return found.body;
+  }
+  return undefined;
+}
+
+/** A comment's text to compare, as GitHub gives it back: its line ends as one, with nothing around it. */
+export function asKept(text: string): string {
+  return text.replaceAll('\r\n', '\n').trim();
+}
+
+/**
+ * Whether `rows` show edit `edit` of comment `comment`: its text; or, once GitHub took it, another
+ * than the comment had before, which is newer, or no comment, as it was deleted since.
+ */
+function showsEdit(
+  rows: readonly ThreadRow[],
+  comment: string,
+  { text, before, state }: Going,
+): boolean {
+  const body = textIn(rows, comment);
+  if (body !== undefined && asKept(body) === asKept(text)) return true;
+  if (state !== 'sent') return false;
+  return body === undefined || (before !== undefined && body !== before);
 }
 
 /** Main's pending review for view `view` was read after the sends `taken`: it counts theirs. */

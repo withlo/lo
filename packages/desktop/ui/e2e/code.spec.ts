@@ -2251,7 +2251,7 @@ for (const [layout, mode] of [
 }
 
 for (const mode of ['beside', 'between'] as const) {
-  test(`${mode} lines, a box held as its comment is sent, after its lines changed, gives focus to its new last line`, async () => {
+  test(`${mode} lines, a box whose comment is sent, after its lines changed, gives focus to its new last line`, async () => {
     const page = await openPicking('split');
     await page.evaluate((shown) => window.harness.composeLines(5, 7, shown, 'Kept text'), mode);
     await frames(page);
@@ -2259,7 +2259,7 @@ for (const mode of ['beside', 'between'] as const) {
     await frames(page);
     await page.locator('.lo-diffcomposer .cm-content').focus();
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
-    await page.evaluate(() => window.harness.holdLines(true));
+    await page.evaluate(() => window.harness.freezeLines());
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
     const line = await page.evaluate(() => {
       const node = document.getSelection()?.anchorNode;

@@ -84,7 +84,7 @@ import {
   keepBoxesOf,
   keptAway,
   knowPull,
-  landBoxes,
+  landEdits,
   leaveBoxes,
   leavingFrom,
   linesTaken,
@@ -490,8 +490,7 @@ export default {
       changed(view.id);
       // A reply's or an edit's mark is on its thread's, which may have come only now.
       marksSoon(view.id);
-      // Once they're drawn: an edit's box that showed its comment until its card did goes with it.
-      landBoxes(view.id);
+      landEdits(view.id);
     });
     // A comment sent from here is drawn with them from the press, until they have GitHub's.
     drawThreadsWith(changed);

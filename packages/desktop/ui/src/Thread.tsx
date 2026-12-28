@@ -197,68 +197,6 @@ const Iconic = createContext(false);
 /** The words of the control that closes a thread's popover, and its tooltip. */
 export const CLOSE_THREAD = 'Close thread';
 
-export interface SentPostProps {
-  /** Who it's from: the account that wrote it, where that's known. */
-  author?: string | undefined;
-  image?: string | undefined;
-  /** What's being done with it, where its time will be. */
-  label?: string | undefined;
-  /** Its author opened the pull request, which its card says. */
-  byAuthor?: boolean | undefined;
-  /**
-   * Its text alone, in a card whose own head says who wrote it and that it's being saved: no head,
-   * no avatar and no room of its own around it.
-   */
-  bare?: boolean | undefined;
-  /** The text as it will read, already drawn. */
-  body: ReactNode;
-}
-
-/**
- * An edit the reader has saved that GitHub hasn't answered for yet, drawn as its comment will be on
- * its card, with "Saving…" where its time will be. The comment box draws it in its own place from
- * the moment it's saved, so the text never leaves the screen; the card takes its place when it
- * arrives, with nothing moving. A comment that's sent is its thread's own from the start (`going`).
- */
-export function SentPost({
-  author,
-  image,
-  label = 'Saving…',
-  byAuthor = false,
-  bare = false,
-  body,
-}: SentPostProps) {
-  if (bare) {
-    return (
-      <div data-sent="" className="lo-selectable text-fg read-comment">
-        {body}
-      </div>
-    );
-  }
-  return (
-    // Whoever saves it says so to a screen reader: drawn with its words, this would say nothing.
-    <div data-sent="" className="flex gap-8 px-12 py-8">
-      {author !== undefined && <Avatar login={author} image={image} size="sm" />}
-      <div className="min-w-0 flex-1">
-        <div className="flex min-h-24 flex-wrap items-center gap-x-8 gap-y-2 text-fg-muted text-small">
-          {author !== undefined && (
-            <span className="font-semibold whitespace-nowrap text-fg">
-              {author}
-              <span className="font-normal text-fg-muted"> (you)</span>
-            </span>
-          )}
-          <span className="inline-flex items-center gap-6 whitespace-nowrap">
-            <Spinner />
-            {label}
-          </span>
-          {byAuthor && <Tag>Author</Tag>}
-        </div>
-        <div className="lo-selectable mt-2 text-fg read-comment">{body}</div>
-      </div>
-    </div>
-  );
-}
-
 interface ReplyRowProps {
   /** Its keys, as this system shows them: shown while it has focus. */
   keys?: readonly string[] | undefined;

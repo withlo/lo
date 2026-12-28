@@ -49,7 +49,7 @@ import {
   openInBlock,
 } from './boxes.ts';
 import { main } from './main.ts';
-import { commentNamed, isGoing, threadNamed } from './outbox.ts';
+import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
 import { showThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
@@ -62,6 +62,9 @@ const NOT_HERE = 'This thread isn’t in this diff';
 
 /** Why nothing can be done yet to a comment of yours, or the thread it starts, on its way to GitHub. */
 const ON_ITS_WAY = 'Sending…';
+
+/** Why a comment of yours can't be changed yet: an edit of it is on its way to GitHub. */
+const SAVING = 'Saving…';
 
 /**
  * How each view's changes to its threads stand, as main last sent them, by thread, or by comment
@@ -885,7 +888,10 @@ function chosenIn(
     if (!named) return actText({ kind: 'gone' }, change, login);
     chosen = changeRefusal(named, login, change) ?? named;
   }
-  if (!('refusal' in chosen)) return isGoing(chosen.id) ? ON_ITS_WAY : chosen;
+  if (!('refusal' in chosen)) {
+    if (isGoing(chosen.id)) return ON_ITS_WAY;
+    return isSaving(view, chosen.id) ? SAVING : chosen;
+  }
   switch (chosen.refusal) {
     case 'noneOfYours':
       return 'None of these comments are yours';

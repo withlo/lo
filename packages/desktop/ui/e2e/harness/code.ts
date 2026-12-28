@@ -477,9 +477,9 @@ const harness = {
     if (moved) view().setDrafts([composing!.mark(at)]);
     return { moved, same: was !== null && document.querySelector('.lo-diffcomposer') === was };
   },
-  /** Holds the box `composeLines` opened, as while its comment is sent, or lets it go. */
-  holdLines(on: boolean): void {
-    composing?.composer.hold(on);
+  /** Takes the text of the box `composeLines` opened, as its comment is sent. */
+  freezeLines(): void {
+    composing?.composer.freeze(true);
   },
   /** The lines each new comment's box asked to move to, in the scene that picks lines. */
   relined(): Span[] {

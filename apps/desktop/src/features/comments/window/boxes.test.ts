@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The comment boxes of a view's diff and its overview's code blocks: opened from `c`, `C` and `s`,
 // refused where GitHub takes no comment, restored from main's drafts where they were written, saved
-// as they're typed in, closed once what they sent is on GitHub, and held while a file attached to
-// them is on its way in.
+// as they're typed in, closed as what they send goes, open again where it doesn't, and held while a
+// file attached to them is on its way in.
 
 import type {
   BoxFrame,
@@ -79,8 +79,7 @@ import {
   keptCount,
   knowPull,
   keptOpen,
-  LAND_WAIT,
-  landBoxes,
+  landEdits,
   openDraftsBetween,
   discardable,
   discarding,
@@ -203,8 +202,7 @@ interface Drawn {
   options: ComposeOptions | undefined;
   composer: Composer & {
     text: string;
-    held: boolean;
-    /** Its text was taken to be sent, before it's held. */
+    /** Its text was taken, to be sent. */
     frozen: boolean;
     /** Whether the reader sees it. */
     onScreen: boolean;
@@ -316,14 +314,10 @@ function composerOf(draft: string, on: ComposerEvents): Drawn['composer'] {
     preview: vi.fn<(on: boolean) => void>(),
     onScreen: drawnInSight,
     frozen: false,
-    freeze() {
-      composer.frozen = true;
+    freeze(on: boolean) {
+      composer.frozen = on;
     },
-    held: false,
-    hold(sent: boolean) {
-      composer.held = sent;
-      composer.frozen = false;
-    },
+    hold() {},
     close(drawn?: boolean) {
       composer.closed = drawn ? 'landed' : 'close';
     },
@@ -2400,7 +2394,7 @@ describe('a box on a code block', () => {
         where: { head },
         refusal: { kind: 'elsewhere' },
       });
-      expect(drawn[0]!.composer).toMatchObject({ frozen: false, held: false });
+      expect(drawn[0]!.composer).toMatchObject({ frozen: false });
       // Pressed again, it goes where the box says.
       void send(box, 'review');
       await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
@@ -3726,7 +3720,7 @@ describe('sending', () => {
     box.set({ focused: false });
     answer(refused);
     await done;
-    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false, focused: 1 });
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', frozen: false, focused: 1 });
     // Sent again, with a key pressed since: focus stays where that key went.
     box.set({ focused: true });
     const again = await sendLater(box);
@@ -3900,7 +3894,7 @@ describe('sending', () => {
     answer({ kind: 'refused', refusal: { kind: 'paused', until: 1 } });
     await done;
     expect(shownIds()).toEqual([]);
-    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false });
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', frozen: false });
     takeDrafts({
       id: VIEW,
       login: 'rozed-bot',
@@ -3920,7 +3914,7 @@ describe('sending', () => {
       drafts: [row(onLines(null, 5), 'Ship it?', { ...lost, sending: 'unknown' })],
     });
     // The open box, with its text, and its note said.
-    expect(drawn[0]!.composer.held).toBe(false);
+    expect(drawn[0]!.composer.frozen).toBe(false);
     expect(offersOf(box.state)).toEqual(['checkAgain']);
     expect(heard.at(-1)).toBe('Comment not confirmed. GitHub didn’t respond.');
     await send(box, 'now');
@@ -3943,7 +3937,7 @@ describe('sending', () => {
       drafts: [row(onLines(null, 5), 'Ship it?', { sending: 'notPosted' })],
     });
     expect(shownIds()).toEqual([]);
-    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false });
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', frozen: false });
     expect(offersOf(box.state)).toEqual(['sendAgain']);
     act(box, 'sendAgain');
     await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
@@ -3955,7 +3949,7 @@ describe('sending', () => {
     answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'notInDiff' } });
     await send(box, 'now');
     expect(box.state.refusal).toEqual({ kind: 'notInDiff' });
-    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', held: false });
+    expect(drawn[1]!.composer).toMatchObject({ text: 'Ship it?', frozen: false });
     said.pull = pull({
       connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: '' },
     });
@@ -3978,7 +3972,7 @@ describe('sending', () => {
       heard.length = 0;
       answer(REFUSAL);
       await done;
-      expect(drawn[1]!.composer.held).toBe(false);
+      expect(drawn[1]!.composer.frozen).toBe(false);
       expect(heard).toHaveLength(1);
       for (const drafts of ON_ITS_WAY) {
         takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
@@ -4005,7 +3999,7 @@ describe('sending', () => {
       heard.length = 0;
       answer(REFUSAL);
       await done;
-      expect(drawn[1]!.composer.held).toBe(false);
+      expect(drawn[1]!.composer.frozen).toBe(false);
       expect(box.state.sending).toBeNull();
       expect(heard).toHaveLength(1);
       takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: ON_ITS_WAY[2]! });
@@ -4620,7 +4614,7 @@ describe('changing a new comment’s lines on a code block', () => {
       });
       held[0]!();
       await vi.waitFor(() => expect(box.state.busy).toBe(false));
-      expect(drawn.composer).toMatchObject({ frozen: false, held: false });
+      expect(drawn.composer).toMatchObject({ frozen: false });
       expect(asked('comments.send')).toEqual([]);
       expect(box.state.place).toEqual(onLines(5, 6));
       expect(notesOf(box.state)[0]).toMatchObject({ title: 'Couldn’t send the comment', text });
@@ -5541,10 +5535,20 @@ function madeOf(box: Box, id: string): ThreadRow {
   return threadRow(id, 5, { comments: [{ ...made, sent: box.send }] });
 }
 
-/** Main sends `rows` as the view's threads, and they're drawn: the boxes that waited for them go. */
+/** Main sends `rows` as the view's threads, and they're drawn: the edits they show are done with. */
 function threadsCome(...rows: ThreadRow[]): void {
   mainHas(...rows);
-  landBoxes(VIEW);
+  landEdits(VIEW);
+}
+
+/** Thread T2, its one comment, the reader's, saying `body`. */
+function mineSaying(body: string): ThreadRow {
+  return threadRow('T2', 2, { comments: [threadComment('C_mine', 'rozed-bot', body)] });
+}
+
+/** What the first comment of the first thread says as it's drawn. */
+function firstSays(): string | undefined {
+  return shownRows()[0]?.comments[0]?.body;
 }
 
 /** The diff, with `rows`, the threads main sent, placed in it and drawn. */
@@ -5734,21 +5738,10 @@ describe('acting on a thread', () => {
     await vi.waitFor(() =>
       expect(asked('comments.edit')).toEqual([{ id: VIEW, place, text: 'Mine, edited.' }]),
     );
-    // The box shows the new text until the comment's card does.
-    await vi.waitFor(() => expect(boxIn(drawn[0]!).state.landing).toBe(true));
-    expect(drawn[0]!.composer.closed).toBeUndefined();
-    expect([...editing.get(VIEW)]).toEqual(['C_mine']);
-    threadsCome(
-      threadRow('T2', 2, {
-        comments: [
-          threadComment('C_old', 'rozed-bot', 'Older.'),
-          { ...mine, body: 'Mine, edited.' },
-        ],
-      }),
-      threadRow('T5', 5, { comments: [threadComment('C_theirs', 'ravi-k', 'Theirs.')] }),
-    );
-    expect(drawn[0]!.composer.closed).toBe('close');
+    // Its card has the new text from the press, in the box's place.
+    expect(drawn[0]!.composer.closed).toBe('landed');
     expect(editing.get(VIEW).size).toBe(0);
+    expect(shownRows()[0]?.comments.map(({ body }) => body)).toEqual(['Older.', 'Mine, edited.']);
     // Someone else's is refused in Lo's words.
     await acts.edit(tab(), ON_FIVE);
     expect(notice()?.title).toBe('None of these comments are yours');
@@ -5756,18 +5749,72 @@ describe('acting on a thread', () => {
     expect(notice()?.title).toBe('This comment isn’t yours');
   });
 
-  test('an edit GitHub took closes anyway where its card is long to show it', async () => {
-    const { drawn } = withThreads(threadRow('T2', 2));
+  /** Edits thread T2's comment to "Mine, edited.", which main answers when the test says. */
+  async function editLater() {
+    const { drawn } = withThreads(mineSaying('Mine.'));
     answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
-    answers['comments.edit'] = (): ActOutcome => ({ kind: 'done' });
+    let answer!: (outcome: ActOutcome) => void;
+    answers['comments.edit'] = () =>
+      new Promise<ActOutcome>((resolve) => {
+        answer = resolve;
+      });
     await acts.edit(tab(), ON_TWO);
-    drawn[0]!.composer.replace(0, drawn[0]!.composer.text.length, 'Edited.');
-    vi.useFakeTimers();
-    await send(boxIn(drawn[0]!), 'now');
-    await vi.advanceTimersByTimeAsync(LAND_WAIT - 1);
-    expect(drawn[0]!.composer.closed).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(drawn[0]!.composer.closed).toBe('close');
+    drawn[0]!.composer.replace(0, 'Mine.'.length, 'Mine, edited.');
+    const box = boxIn(drawn[0]!);
+    const done = send(box, 'review');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    return { drawn, box, done, answer };
+  }
+
+  test('an edit is its comment’s text until the threads have it, or newer', async () => {
+    const { done, answer } = await editLater();
+    expect(firstSays()).toBe('Mine, edited.');
+    // Nothing else is asked of the comment meanwhile.
+    await acts.edit(tab(), ON_TWO);
+    expect(notice()?.title).toBe('Saving…');
+    acts.remove(tab(), ON_TWO);
+    expect(acts.deleteAsking()).toBeUndefined();
+    // Read before GitHub had it, the threads take nothing back, nor once it has.
+    threadsCome(mineSaying('Mine.'));
+    expect(firstSays()).toBe('Mine, edited.');
+    answer({ kind: 'done' });
+    await done;
+    expect(heard.at(-1)).toBe('Saved edit');
+    expect(draftsIn(VIEW)).toBe(0);
+    threadsCome(mineSaying('Mine.'));
+    expect(firstSays()).toBe('Mine, edited.');
+    // Edited elsewhere since, it's what it is there.
+    threadsCome(mineSaying('Mine, and edited elsewhere.'));
+    expect(firstSays()).toBe('Mine, and edited elsewhere.');
+    threadsCome(mineSaying('Mine.'));
+    expect(firstSays()).toBe('Mine.');
+  });
+
+  test('an edit that wasn’t saved is back in its box, its comment as it was', async () => {
+    const { drawn, box, done, answer } = await editLater();
+    answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
+    await done;
+    expect(firstSays()).toBe('Mine.');
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1]).toMatchObject({ at: { thread: 'T2' }, composer: { text: 'Mine, edited.' } });
+    expect(box.state.refusal).toMatchObject({ kind: 'github' });
+    expect([...editing.get(VIEW)]).toEqual(['C_mine']);
+  });
+
+  test('an edit whose answer was lost is GitHub’s as soon as the threads show it', async () => {
+    const { box, done, answer } = await editLater();
+    const place = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
+    answer({ kind: 'lost' });
+    await done;
+    const lost = row(place, 'Mine, edited.', { sending: 'checking', sent: 'Mine, edited.' });
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    expect(firstSays()).toBe('Mine, edited.');
+    threadsCome(mineSaying('Mine, edited.'));
+    expect(box.state.landing).toBe(true);
+    expect(heard.at(-1)).toBe('Saved edit');
+    // Main's draft of it, until main says it's gone, brings no box back.
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
+    expect(hasBox(VIEW, place)).toBe(false);
   });
 
   test('a reply and an edit the diff drawn again has nowhere to open are drafts kept, which say what they are and where their threads are', async () => {

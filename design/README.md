@@ -1125,9 +1125,8 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   gave (`was`). A comment on the pull request itself is the timeline's last row in the same way
   (`going` on `TimelineComment`), and a new, empty box is at the end in the same frame, whole on
   screen and with the focus the sent one had: the next key typed goes in it, and `Esc` goes to the
-  comment. An edit is its comment's card, saying "Saving…" (`SentPost`), until the card from GitHub
-  is drawn, which it gives way to in one frame with nothing moving: the text never leaves the
-  screen. A send that fails takes the comment away and opens its box again in its place, with the
+  comment. An edit is its comment's new text, in its card, from the press, with the ring where its
+  time is. A send that fails takes the comment away and opens its box again in its place, with the
   text as it was, under a note that says what wasn't sent and why, in the danger tone; out of sight,
   or with another box open beside the lines, its draft's mark stays and a toast says so. The box at
   the timeline's end has it back only while nothing else is written there; otherwise a toast says
@@ -1135,9 +1134,8 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   for what a button under it does. A screen reader hears each step from the comments' one live
   region (`tell`): that it's sending, that it was sent, or the note. A note takes focus back into
   its box only where the reader has done nothing since the send: one who went on keeps their place.
-- **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
-  comment's text shows once, in the box: the thread's card draws without that comment and offers no
-  reply meanwhile.
+- **An edit's box is the comment.** While it's open the comment's text shows once, in the box: the
+  thread's card draws without that comment and offers no reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it. If Lo can't tell, its box opens again, saying "Comment not confirmed", and

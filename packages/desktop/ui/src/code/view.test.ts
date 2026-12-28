@@ -965,7 +965,6 @@ describe('comment boxes', () => {
     expect(frame).toHaveBeenCalledWith(expect.anything(), box);
     const drawn = parent!.querySelector('.lo-diffcomposer')!;
     expect([...drawn.children].map((part) => part.className)).toEqual([
-      'lo-diffcomposer__sent',
       'lo-diffcomposer__head',
       'lo-diffcomposer__note',
       'lo-diffcomposer__body',
@@ -1696,13 +1695,10 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    // Held, it's as tall as the card it shows, with no room kept from the editor it was.
-    expect(drawn.style.minHeight).toBe('');
     box.close();
     expect(parent!.querySelector('.lo-diffcomposer')).toBe(drawn);
-    expect(drawn.classList).toContain('is-sent');
     // Its thread comes under its line at once, taking no room until it's measured and a frame on.
     shown.setThreads([thread('sent', at('a', 'new', 4))], render);
     expect(drawnThreads()).toEqual(['sent']);
@@ -1730,7 +1726,7 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     box.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
     press(scroller(), 'j');
@@ -1752,7 +1748,7 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     box.close(true);
     // A card that's still to be measured has a frame to take the box's place in.
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
@@ -1761,72 +1757,22 @@ describe('threads', () => {
     expect(parent!.querySelector('.lo-diffcomposer')).toBeNull();
   });
 
-  test('`Esc` in a box held, as while it’s sent, leaves the box and gives its line focus', () => {
-    const shown = open();
-    const on = composerEvents();
-    const box = shown.compose(at('a', 'new', 4), 'Sent', on);
-    box.focus();
-    box.hold(true);
-    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    press(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!, 'Escape');
-    expect(parent!.querySelector('.lo-diffcomposer')).toBe(drawn);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    expect(on.close).not.toHaveBeenCalled();
-  });
-
-  test('a box held, as while it’s sent, takes no change to its text until it’s let go', () => {
-    const shown = open();
-    const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
-    const comment = vimIn('Comment');
-    expect(comment.mode).toBe('insert');
-    box.hold(true);
-    expect(comment.mode).toBe('normal');
-    comment.keys('d', 'd', 'x', 'p');
-    box.replace(0, 4, '');
-    expect(box.text).toBe('Sent as it is');
-    box.hold(false);
-    comment.keys('0', 'x');
-    expect(box.text).toBe('ent as it is');
-  });
-
-  test('held, the box shows only its sent part, focus on its line, and is the open box again once let go', () => {
-    const shown = open();
-    const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
-    box.focus();
-    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    const sent = drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!;
-    expect(sent.hidden).toBe(true);
-    box.hold(true);
-    expect(sent.hidden).toBe(false);
-    expect(drawn.classList.contains('is-sent')).toBe(true);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
-    // A send that failed: the editor is back, with its text, and focus only once it's given.
-    box.hold(false);
-    expect(sent.hidden).toBe(true);
-    expect(drawn.classList.contains('is-sent')).toBe(false);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    box.focus();
-    expect(drawn.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).not.toBe(sent);
-    expect(box.text).toBe('Sent as it is');
-  });
-
   test('frozen, as its text is taken to be sent, the box draws as it was, takes no key, and focus is on its line', () => {
     const shown = open();
     const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
     const comment = vimIn('Comment');
     box.focus();
-    box.freeze();
+    expect(comment.mode).toBe('insert');
+    box.freeze(true);
+    expect(comment.mode).toBe('normal');
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    expect(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!.hidden).toBe(true);
     expect(drawn.contains(document.activeElement)).toBe(false);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
     comment.keys('d', 'd');
     box.replace(0, 4, '');
     expect(box.text).toBe('Sent as it is');
     // It couldn't go after all: it's written in again.
-    box.hold(false);
+    box.freeze(false);
     comment.keys('0', 'x');
     expect(box.text).toBe('ent as it is');
   });
@@ -2052,12 +1998,11 @@ describe('threads', () => {
     sizes.resize(content, 40);
     const box = shown.compose({ thread: 'one' }, 'A reply', composerEvents());
     shown.focus();
-    box.hold(true);
+    box.freeze(true);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     box.close();
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    expect(drawn.classList).toContain('is-sent');
     // The thread grows a frame after it's measured, and the box goes in the same step.
     sizes.resize(content, 90);
     expect(card.style.height).toBe('40px');
@@ -3921,7 +3866,7 @@ describe('writing beside lines', () => {
       popover: render,
     });
     const composer = shown.compose(at('a', 'new', 8), 'A comment', composerEvents());
-    composer.hold(true);
+    composer.freeze(true);
     expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
     shown.reveal(onLine('a', 'new', 3));
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
@@ -4070,7 +4015,7 @@ describe('writing beside lines', () => {
     const shown = open(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });
     const box = shown.compose(at('a', 'new', 7), 'Sent', composerEvents());
-    box.hold(true);
+    box.freeze(true);
     box.close();
     // Focus goes to its line; the popover stays pinned with what was sent in it.
     expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
@@ -4081,20 +4026,6 @@ describe('writing beside lines', () => {
     });
     expect(layer().querySelector('.lo-diffcomposer')).toBeNull();
     expect(layer().querySelector('[data-thread-id="made"]')).not.toBeNull();
-    expect(shown.pinned()).toEqual(['made']);
-  });
-
-  test('a sent box whose thread came while it was on its way goes as it closes', () => {
-    const shown = open(events(), { threads: 'beside' });
-    shown.setThreads([], plain().render, { popover: slotted().render });
-    const box = shown.compose(at('a', 'new', 7), 'Sent', composerEvents());
-    box.hold(true);
-    shown.setThreads([ranged('made', at('a', 'new', 7), undefined)], plain().render, {
-      popover: slotted().render,
-    });
-    expect(layer().querySelector('.lo-diffcomposer')).not.toBeNull();
-    box.close();
-    expect(layer().querySelector('.lo-diffcomposer')).toBeNull();
     expect(shown.pinned()).toEqual(['made']);
   });
 
@@ -4111,7 +4042,7 @@ describe('writing beside lines', () => {
       const added = vi.spyOn(document, 'addEventListener');
       const removed = vi.spyOn(document, 'removeEventListener');
       try {
-        box.hold(true);
+        box.freeze(true);
         box.close();
         const listening = added.mock.calls.filter(([, , capture]) => capture === true);
         expect(listening.map(([each]) => each)).toEqual([KEY_EVENT, 'pointerdown', 'wheel']);
@@ -4139,7 +4070,7 @@ describe('writing beside lines', () => {
     const removed = vi.spyOn(document, 'removeEventListener');
     const pinned = vi.spyOn(ThreadPop.prototype, 'pin');
     try {
-      box.hold(true);
+      box.freeze(true);
       box.close();
       const listening = added.mock.calls.filter(([, , capture]) => capture === true);
       expect(listening).toHaveLength(3);
