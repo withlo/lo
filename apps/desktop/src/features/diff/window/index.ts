@@ -392,6 +392,8 @@ export default {
       // Beside lines a thread opens in its popover, and doesn't collapse.
       enabled: () => (threader()?.mode?.() === 'beside' ? '' : drawnNow()),
       named: (target) => (target.collapsed ? 'Expand' : undefined),
+      // Its card's, not its row's in a list.
+      listed: (target) => target.row !== true,
     },
     wholeFile: {
       run: withDiff((drawn, target) => {

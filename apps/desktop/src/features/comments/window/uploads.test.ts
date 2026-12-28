@@ -116,6 +116,7 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
       current = current.slice(0, from) + put + current.slice(to);
     },
     focus() {},
+    reveal() {},
     preview() {},
     hold() {},
     close() {},

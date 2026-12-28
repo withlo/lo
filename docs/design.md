@@ -1255,16 +1255,14 @@ trust.
   the cursor's line, or under the file's header; where there's more than one, Lo says to pick one
   with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
-  resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. In
-  the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved,
-  so the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that
-  has nowhere to go, or as focus leaves the list. `i` opens a box with your newest comment's text,
-  and saving it replaces the comment on GitHub. `dd` asks first, showing the comment's first line,
-  whether it leaves your pending review and whether its thread goes with it: `⌘⏎` deletes it and
-  `Esc` leaves it. Lo changes only your own comments, even where GitHub would let you change someone
-  else's: theirs are for GitHub's page. Between lines, a reply box and a comment box on the same
-  line can both be open; beside lines the popover holds one box at a time, and the one open closes
-  as another opens, keeping its draft.
+  resolves the thread, or unresolves it, where GitHub lets you. `i` opens a box with your newest
+  comment's text, and saving it replaces the comment on GitHub. `dd` asks first, showing the
+  comment's first line that isn't a quote, whether it leaves your pending review and whether its
+  thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
+  where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
+  popover opens at the comment you're on. `c` there comments on the thread's line again. Between
+  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
+  holds one box at a time, and the one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1395,6 +1393,28 @@ focus in the view. Opening or closing it leaves the line at the top of the diff 
 toggle counts the unresolved threads. Its edge sizes it as the left panel's does, between 280 and
 560 px, 340 by default.
 
+A thread's keys work on its row there, and on its line in the timeline, as they do on the thread
+itself, and a right-click on the row has them in a menu. `x` and `dd` leave you where you are. In
+the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved, so
+the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that has
+nowhere to go, or as focus leaves the list, though not for a menu, the palette or `dd`'s question,
+which give it back. `dd` says which comment goes, as the row may show another's words.
+
+What's written, a reply, an edit or another comment on the thread's line, is written in the diff,
+which goes to the thread first, as `⏎` does, and compares its revision first where the diff on
+screen doesn't show it. The box is open from the press, so no word is lost on the way. If the diff
+isn't there within 300 ms, the box shows at the foot of the middle view, its head saying where it's
+going: "Going to retry.ts · line 41 · r1…". Nothing is sent from there. In the frame the thread is
+on screen the box goes under it as it is, with its cursor and focus and no fade, but never in the
+middle of a word from an input method. Where the diff draws none of the file's lines, as in one too
+large to load, it goes under the file's header.
+
+If Lo knows at the press that the diff can't show the thread, as while the local copy is still being
+fetched, it says so and opens nothing. If that turns out later, or the diff takes 8 seconds, the box
+says so and stays, what you typed saved as a draft, or closes if you typed nothing. So it does where
+an edit is refused as it starts, whose words are kept as a draft reply. `Esc`, a click elsewhere, or
+another view, tab or account closes it too, and what you typed is a kept draft.
+
 The window keeps its layout, each panel open or not and its width, from tab to tab and when Lo
 restarts, and opens where it was, as big, maximized or full screen if it was, or on the display that
 holds most of its top where part of it would be off every display, no bigger than that display; on a
@@ -1499,13 +1519,14 @@ be new, and shows as it comes. Whatever comes, what you were reading stays where
   tree's order: the file and line, the opening of what the review said there, how many replies came
   once someone answered and who wrote the last, and whether it's resolved. Each is a line high from
   the first frame, so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a
-  click shows it in the diff, with `⌃o` back, and `x` resolves or unresolves it, as the line says it
-  would. While they're read, or one is being resolved, a key on it says so. Past six, the first
-  unresolved ones show, then a line that says how many more there are and how many of those are
-  unresolved, which `⏎`, `za` or a click opens. Resolving one while you're there leaves it where it
-  is: the six are chosen again when you next come to the timeline. A review newer than the threads
-  Lo has read says how many comments it left, with Show in diff, until its lines come. If the
-  threads can't be read, the review says so once, with Try again, and if only some can, its last
+  click shows it in the diff, with `⌃o` back, `r` replies to it there, and `x` resolves or
+  unresolves it, as the line says it would. `i` and `dd` edit and delete the comment the line shows,
+  where that's yours. While they're read, or one is being resolved, a key on it says so. Past six,
+  the first unresolved ones show, then a line that says how many more there are and how many of
+  those are unresolved, which `⏎`, `za` or a click opens. Resolving one while you're there leaves it
+  where it is: the six are chosen again when you next come to the timeline. A review newer than the
+  threads Lo has read says how many comments it left, with Show in diff, until its lines come. If
+  the threads can't be read, the review says so once, with Try again, and if only some can, its last
   line says how many of its comments are missing: "Can’t show 2 more comments". Once those are read,
   the keyboard on that line goes to the first of them, and code beside stays where it is.
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
@@ -1838,7 +1859,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                                                   |
 | Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                                           |
 | Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                                                  |
-| Threads         | `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                                                                                                  |
+| Threads         | In the diff, a thread's popover, the threads panel and the timeline: `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                             |
 | Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                                    |
 | Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                            |
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                                                  |
@@ -1849,8 +1870,8 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                                                          |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                                                        |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                                                   |
-| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's thread in the diff, `x` resolve it, `za` expand a review of many threads, or force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment         |
-| Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff                                |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's thread in the diff, `r` reply, `x` resolve, `za` expand a review of many threads, or force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment |
+| Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, a thread's own keys, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff                                     |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                     |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                                   |
 | Merge panel     | `⌘⏎` merge, add to the merge queue or turn on auto-merge, `a` turn auto-merge on or off, `⇥`/`⇧⇥` next and previous method, `i` edit the commit's title and message, `j`/`k` move between reasons, `gx` open the reason's page, or the PR's, `dd` take a queued PR out of its queue, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields |

@@ -33,6 +33,7 @@ import { codeViewsOf, onCodeRest as onRest, type CodeViewKind, type CodeViews } 
 import { changed, explainWith, type Explainer } from './explained.ts';
 import { type HunkShown, hunksShown } from './hunks.ts';
 import { addCodeElsewhere, type CodeElsewhere } from './elsewhere.ts';
+import { problemSays } from './loader.ts';
 import { diffJobs } from './main.ts';
 import {
   goToThread as goToThreadAt,
@@ -52,9 +53,11 @@ import {
   threadWith,
   type Threader,
 } from './threads.ts';
+import { type AskedThere, dropAsked as dropAskedThere } from './wanted.ts';
 import { DIFF_VIEW } from './whole.ts';
 
 export type { ShowWhen } from './places.ts';
+export type { AskedThere } from './wanted.ts';
 
 export type { CodeFile, CodeViewKind, CodeViews } from './code.ts';
 
@@ -121,6 +124,12 @@ export function useDiffState(tab: string): DiffState | undefined {
 /** What main last said of pull request's tab `tab`'s diff, read once. */
 export function diffStateOf(tab: string): DiffState | undefined {
   return loaderOf(tab).snapshot().state;
+}
+
+/** Why pull request's tab `tab`'s diff has nothing to draw, where it couldn't be read. */
+export function diffFailure(tab: string): string | undefined {
+  const { problem, files } = diffStateOf(tab) ?? {};
+  return problem && !files ? problemSays(problem) : undefined;
 }
 
 /** Calls `listener` each time main says pull request's tab `tab`'s diff anew. Returns a function that stops it. */
@@ -315,6 +324,11 @@ export interface WritingDiff {
   claimThread(id: string, at?: ThreadView['at']): () => void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
+  /**
+   * Whether it's seen: not while it's drawn unseen, until it's laid out, over the diff or the view it
+   * takes the place of.
+   */
+  seen(): boolean;
 }
 
 /** Pull request's tab `tab`'s diff while it's drawn, where comments are written. */
@@ -354,6 +368,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     threadsDrawn: (at) => view.threadsDrawn(at),
     claimThread: (id, at) => view.claimThread(id, at),
     hasFocus: () => drawn.hasFocus(),
+    seen: () => drawn.seen(),
   };
 }
 
@@ -392,10 +407,21 @@ export function onDiffLines(listener: (tab: string) => void): () => void {
  * once the diff is drawn anew, as when another comparison that shows it is coming; or `both`, now
  * and again if the diff is drawn anew, as when a comparison that was coming is called off. A diff
  * not on screen comes on screen and shows it once it's drawn with it. What waits is dropped once
- * the reader does anything else.
+ * the reader does anything else. Something `asked` of the thread there, such as a reply, is told as
+ * it shows, and waits for it where the diff on screen has yet to place it.
  */
-export function showThread(tab: string, thread: string, when: ShowWhen = 'now'): boolean {
-  return showThreadAt(tab, thread, when);
+export function showThread(
+  tab: string,
+  thread: string,
+  when: ShowWhen = 'now',
+  asked?: AskedThere,
+): boolean {
+  return showThreadAt(tab, thread, when, asked);
+}
+
+/** What {@link showThread} was `asked` in tab `tab` is given up: the diff no longer waits for it. */
+export function dropAsked(tab: string, asked: AskedThere): void {
+  dropAskedThere(tab, asked);
 }
 
 /**

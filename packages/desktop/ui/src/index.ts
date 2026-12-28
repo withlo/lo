@@ -23,6 +23,7 @@ export { keyCap } from './keyCap.ts';
 export {
   Toast,
   ToastRegion,
+  toastsOver,
   ToastStack,
   TOAST_LONG_MS,
   TOAST_MAX,

@@ -163,9 +163,9 @@ test('a thread resolved with the keyboard put on it stays listed until the reade
   putKeyboard(TAB.id, 'T1');
   list(row(true, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
   // The next key acts on it too, before the panel is drawn again and after.
-  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1', row: true });
   expect(draw()).toBe('[T1] T2 T3');
-  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1', row: true });
   moveRow(1);
   expect(draw()).toBe('[T2] T3');
   list(row(true, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3));

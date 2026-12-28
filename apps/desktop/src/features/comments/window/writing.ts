@@ -5,7 +5,7 @@
 // an edit of your comment on it are; and what a box's frame says of where it is and how sending it
 // stands, and why a change to a thread, or to a comment, wasn't made.
 
-import { CommentableLines, Line, lineRefText, Lines, type Screen } from '@lo/review';
+import { CommentableLines, Line, type LineRef, lineRefText, Lines, type Screen } from '@lo/review';
 import { clock } from '@lo/ui';
 import type { HeaderTarget, LineTarget } from '@lo/ui/commands';
 import type { OnFile, Place, Span } from '@lo/ui/code';
@@ -23,6 +23,7 @@ import {
   type SendRefusal,
   type Sending,
   type ThreadPlaceRow,
+  type ThreadRow,
 } from '../contract.ts';
 
 /**
@@ -219,6 +220,32 @@ export function whereText(place: DraftPlaceRow): string {
   if (place.kind === 'reply') return 'Reply';
   if (place.kind === 'edit') return 'Edit';
   return lineRefText({ lines: place.lines });
+}
+
+/** The file's name in `path`, without its folders. */
+export function baseName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The lines thread `row` is on, as a line reference has them: `null` for one on a file. */
+export function threadLines(row: ThreadRow): LineRef['lines'] {
+  const end = row.line ?? row.originalLine;
+  if (row.subject === 'FILE') return null;
+  if (end === null) return undefined;
+  const start = row.line === null ? row.originalStartLine : row.startLine;
+  const side = row.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+  const startSide = row.startSide === 'LEFT' ? 'LEFT' : side;
+  return {
+    start: start === null ? null : { side: startSide, number: start },
+    end: { side, number: end },
+  };
+}
+
+/** Where thread `row` is, "retry.ts · line 41", with `revision` where that's to be said: "· r1". */
+export function threadWhere(row: ThreadRow, revision?: string): string {
+  const lines = threadLines(row);
+  const name = baseName(row.path);
+  return lines === undefined ? name : `${name} · ${lineRefText({ lines, revision }, true)}`;
 }
 
 /**
@@ -584,6 +611,12 @@ export const UNCHANGED_FILE = 'This revision doesn’t change this file';
 
 /** Why a line refuses a comment where Lo couldn't read its file's patch. */
 export const NO_LINES = 'Couldn’t check which lines take comments';
+
+/** Why a thread the diff on screen doesn't have can't be written in there. */
+export const NOT_HERE = 'This thread isn’t in this diff';
+
+/** Why nothing is sent from a box whose thread the diff has yet to show. */
+export const NOT_THERE_YET = 'The thread isn’t on screen yet';
 
 /** Why a view acting as nobody can't write. */
 export const SIGN_IN = 'Sign in to comment';

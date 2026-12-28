@@ -7,7 +7,7 @@
 
 import type * as Code from '@lo/ui/code';
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
-import { findScope, holdRegistry, NO_TARGET, scopeTarget } from '@lo/ui/commands';
+import { findScope, holdRegistry, menuSections, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -41,6 +41,13 @@ let VIEW = 't0';
 /** Shows a thread in the diff. */
 const toThread = vi.hoisted(() => vi.fn<typeof Comments.goToThread>());
 
+/** What's asked of a thread, but resolving it, which main is asked. */
+const inThread = vi.hoisted(() => ({
+  replyInThread: vi.fn<typeof Comments.replyInThread>(),
+  editInThread: vi.fn<typeof Comments.editInThread>(),
+  deleteInThread: vi.fn<typeof Comments.deleteInThread>(),
+}));
+
 /** What the comments feature says is on its way, where a test says it, and not the feature. */
 const going = vi.hoisted(() => ({
   sent: undefined as readonly Comments.OnPull[] | undefined,
@@ -53,6 +60,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => {
     // they are.
     readyPosts: () => Promise.resolve(),
     goToThread: toThread,
+    ...inThread,
     useSentOnPull(view: string) {
       const sent = real.useSentOnPull(view);
       return going.sent ?? sent;
@@ -1091,7 +1099,6 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   expect(resolve.enabled?.({ kind: 'row', row: 'R1' })).toBe('This event isn’t a thread');
   const target = { kind: 'row', row: lines()[0]!.dataset['key']! } as const;
   expect(resolve.enabled?.(target)).toBe(true);
-  expect(resolve.labelled?.(target)).toBe('Resolve thread');
   await act(async () => {
     await resolve.run(target);
   });
@@ -1106,6 +1113,63 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   expect(went()).toEqual([
     ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
   ]);
+});
+
+/** Runs command `id` on row `on`, as its key does there. */
+function pressOn(on: HTMLElement, id: string): Promise<void> {
+  return act(async () => {
+    await command(id).run({ kind: 'row', row: on.dataset['key']! });
+  });
+}
+
+test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours', async () => {
+  const mine = thread('T1', 41);
+  Object.assign(mine.comments[0]!, {
+    author: 'rozed-bot',
+    viewerCanUpdate: true,
+    viewerCanDelete: true,
+  });
+  threads = held('ready', [mine, thread('T2', 60)]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(2)])));
+  await settle();
+  const [card, own, theirs] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
+  await pressOn(theirs!, 'timeline.reply');
+  expect(inThread.replyInThread.mock.lastCall?.[1]).toBe('T2');
+  await pressOn(own!, 'timeline.editComment');
+  expect(inThread.editInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
+  await pressOn(own!, 'timeline.deleteComment');
+  expect(inThread.deleteInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
+  expect(why('timeline.reply', card!)).toBe('This event isn’t a thread');
+  expect(why('timeline.editComment', theirs!)).toMatch(/\byours\b/);
+  expect(why('timeline.deleteComment', theirs!)).toMatch(/\byours\b/);
+});
+
+test('a thread’s line has the menu its row in the threads panel has', async () => {
+  const mine = thread('T1', 41);
+  Object.assign(mine.comments[0]!, {
+    author: 'rozed-bot',
+    viewerCanUpdate: true,
+    viewerCanDelete: true,
+  });
+  threads = held('ready', [mine, { ...thread('T2', 60), resolved: true }]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(2)])));
+  await settle();
+  const registry = createRegistry(feature.commands, 'mac');
+  const menuOf = (row: HTMLElement) =>
+    menuSections(registry, { kind: 'row', row: row.dataset['key']! }).map((section) =>
+      section.map(({ label }) => label),
+    );
+  const [open, resolved] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
+  expect(menuOf(open!)).toEqual([
+    ['Show in diff', 'Reply', 'Resolve', 'Edit comment', 'Delete comment…'],
+    ['Open on GitHub'],
+  ]);
+  expect(menuOf(resolved!)[0]?.[2]).toBe('Unresolve');
+  // With no thread by it, as in the palette, it says what.
+  const target = { kind: 'row', row: resolved!.dataset['key']! } as const;
+  expect(registry.labelled('timeline.resolveThread', target)).toBe('Unresolve thread');
 });
 
 test('a drag over a thread’s line selects its words, and a click shows the thread in the diff', async () => {

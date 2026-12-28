@@ -540,6 +540,15 @@ describe('editing', () => {
     expect(last()).toEqual([]);
   });
 
+  test('what’s typed before it’s started is from the text it started from', async () => {
+    const fake = poller([undefined]);
+    const { made, last } = writer(fake);
+    const started = made.editing('t1', EDIT, 'Start higher?');
+    made.save('t1', 'rozed-bot', EDIT, 'Start at 2?');
+    expect(await started).toEqual({ kind: 'done' });
+    expect(last()).toMatchObject([{ place: EDIT, text: 'Start at 2?', base: 'Start higher?' }]);
+  });
+
   test('one that waited for its file waits for nothing from the moment it’s saved', async () => {
     const fake = poller([undefined]);
     const { made, drafts } = writer(fake);

@@ -47,6 +47,7 @@ import {
   BLANK,
   CHECK_FIRST,
   IN_A_LAYER,
+  NOT_THERE_YET,
   notesOf,
   NOTHING_TO_DISCARD,
   offerLabels,
@@ -66,14 +67,15 @@ function useBox(box: Box): BoxState {
 }
 
 /**
- * Why the box can't send now, if it can't: acting as nobody, a run of layers, offline, or not read
- * yet as its account.
+ * Why the box can't send now, if it can't: acting as nobody, a run of layers, its thread not on
+ * screen yet, offline, or not read yet as its account.
  */
-function useWhyNot(box: Box): string | undefined {
+function useWhyNot(box: Box, { ahead }: BoxState): string | undefined {
   const pull = usePull(box.view);
   const run = useRun(box.view);
   if (pull?.acting?.kind !== 'account') return SIGN_IN;
   if (run) return IN_A_LAYER;
+  if (ahead !== undefined) return NOT_THERE_YET;
   return sendsOff(pull);
 }
 
@@ -205,7 +207,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         },
         previewKeys: boxKeys('preview'),
         where: state.where?.head ?? whereText(place),
-        why: state.where?.why,
+        why: state.ahead ?? state.where?.why,
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.
@@ -236,7 +238,7 @@ function Foot({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
   const uploads = useUploads(box, boxKeys('attach'), state.text);
   const pending = usePending(box.view);
-  const why = useWhyNot(box);
+  const why = useWhyNot(box, state);
   const foot = { ...footOf(box, state, why, pending), attach: uploads.attach };
   return <CommentBoxFootBar id={box.id} foot={foot} focused={state.focused} />;
 }
@@ -324,7 +326,8 @@ export function frameOf(box: Box): BoxFrame {
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.
         takenDown(box, composer);
-        // Unless it's open in another already, drawn as this one went.
+        // Unless it's drawn elsewhere already, as one put in the diff is before it goes from here, or
+        // one open in the next diff, drawn as this one went.
         if (!box.composer) box.set({ focused: false, previewing: false });
         for (const root of made) root.remove();
       },

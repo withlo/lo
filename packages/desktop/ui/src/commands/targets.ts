@@ -129,6 +129,11 @@ export interface ThreadTarget {
   collapsed?: boolean;
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
+  /**
+   * It's the thread's row in a list, as the threads panel's, not its card: what's written in it, as a
+   * reply, is written in the diff, which shows the thread first.
+   */
+  row?: true;
   /** From a key in its popover, or on its row in the threads panel, it's out of sight. */
   away?: Away;
 }

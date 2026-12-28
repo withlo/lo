@@ -3,6 +3,7 @@
 // first, then by line, every row saying who started the thread, where it is, its replies, its state
 // and the opening of what was said, in plain words.
 
+import { sameLogin } from '@lo/github';
 import { lineRefText, panelShows, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup, ThreadListRow } from '@lo/ui';
 
@@ -72,6 +73,20 @@ export function rowOf(
     outdated: row.outdated,
     excerpt: first === undefined ? '' : excerpt(first.body),
   };
+}
+
+/**
+ * Which comment of thread `row` is `login`'s comment `id`, for the question before it's deleted from
+ * the thread's row, which shows only the opening of one comment, and it may be another's.
+ */
+export function whichComment(row: ThreadRow, id: string, login: string): string {
+  const [first] = row.comments;
+  const name = row.path.slice(row.path.lastIndexOf('/') + 1);
+  const { lines } = refOf(row, () => undefined);
+  const on = `on ${name}${lines ? `, ${lineRefText({ lines }, true)}` : ''}.`;
+  if (first?.id === id) return `It started the thread ${on}`;
+  const author = first?.author ?? 'ghost';
+  return `It’s your reply in ${sameLogin(author, login) ? 'your own' : `${author}’s`} thread ${on}`;
 }
 
 /** What the panel's list is made from. */

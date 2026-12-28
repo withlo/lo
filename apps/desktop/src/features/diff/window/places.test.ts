@@ -352,6 +352,30 @@ describe('with code beside', () => {
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T3', focus: false });
   });
 
+  it('tells what’s asked of a thread there as it shows, once, and has it wait until then', () => {
+    let told = 0;
+    const reply = { shown: () => void (told += 1), ours: () => false };
+    const waits = { kind: 'thread', thread: 'T1', focus: false, asked: reply };
+    // Not on screen.
+    showThread('t1', 'T1', 'now', reply);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(told).toBe(0);
+    const seenThere = drawnDiff();
+    showThread('t1', 'T1', 'now', reply);
+    expect(seenThere.slice(0, 2)).toEqual(['open T1', 'show T1']);
+    expect(told).toBe(1);
+    // Shown now, and again if the diff is drawn anew.
+    showThread('t1', 'T1', 'both', reply);
+    expect(told).toBe(2);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // On screen, yet to place it.
+    seen.drawn = { view: { openThread: () => false } };
+    expect(showThread('t1', 'T1', 'now', reply)).toBe(true);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(showThread('t1', 'T2', 'now')).toBe(false);
+    expect(told).toBe(2);
+  });
+
   it('shows a thread the diff on screen hasn’t got in the one that loads, and one no diff has nowhere', () => {
     seen.drawn = { held: true, view: { openThread: () => false } };
     expect(showThread('t1', 'T1', 'now')).toBe(true);

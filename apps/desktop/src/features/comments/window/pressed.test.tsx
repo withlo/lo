@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // Changes asked from what's drawn, each by its key or its button: `x` in the threads panel's list,
-// which acts on the thread the keyboard was put on however often it's pressed, and "Try again" on a
-// card whose change was refused, which asks for it once, and keeps saying so where it can't.
+// which acts on the thread the keyboard was put on however often it's pressed; a command from what
+// opens over the list, which acts on the thread it opened on; and "Try again" on a card whose change
+// was refused, which asks for it once, and keeps saying so where it can't.
 
-import { listen } from '@lo/ui/commands';
+import { listen, NO_TARGET, type Target } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -17,12 +18,14 @@ import {
   vi,
 } from 'vitest';
 
-import { createRegistry } from '../../../window/commands/registry.ts';
+import { closeMenu, openMenu } from '../../../window/commands/menus.tsx';
+import { closeOverlay, openPalette, overlay } from '../../../window/commands/overlays.tsx';
+import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { ActOutcome, ThreadRow } from '../contract.ts';
-import { leaveActs } from './acts.ts';
+import { cancelDelete, deleteAsking, leaveActs } from './acts.ts';
 import { Card } from './Card.tsx';
 import feature from './index.ts';
 import { focusedRows, leftRows } from './panel.ts';
@@ -210,6 +213,43 @@ test('the last thread resolved goes as focus leaves the list, and not as the win
   act(() => diff.focus());
   expect(listed(list)).toBe('');
   expect(list.textContent).toContain('1 thread resolved');
+});
+
+test('the thread stays under what opens over the list, whose command acts on it though it’s gone since', async () => {
+  mainHas(row('T1'), row('T2'));
+  const list = panel();
+  await pressX();
+  mainHas(row('T1', true), row('T2'));
+  const over = document.createElement('button');
+  document.body.append(over);
+  onTestFinished(() => over.remove());
+  /** Opens something over the list, which takes focus, then has `close` close it, giving it back. */
+  const opens = (open: () => void, close: () => void) => {
+    act(() => {
+      open();
+      over.focus();
+    });
+    expect(listed(list)).toBe('[T1] T2');
+    act(() => {
+      close();
+      list.focus();
+    });
+    expect(listed(list)).toBe('[T1] T2');
+  };
+  let target: Target = NO_TARGET;
+  opens(() => {
+    openPalette();
+    target = overlay()?.target ?? NO_TARGET;
+  }, closeOverlay);
+  opens(() => expect(openMenu(target, { x: 0, y: 0 })).toBe(true), closeMenu);
+  opens(() => {
+    registry().run('comments.remove', target);
+    expect(deleteAsking()?.which).toBe('It started the thread on retry.ts, line 4.');
+  }, cancelDelete);
+  act(() => over.focus());
+  expect(listed(list)).toBe('[T2]');
+  await pressed(() => registry().run('comments.resolve', target, undefined, true));
+  expect(asked()).toEqual(['T1', 'un T1']);
 });
 
 test('"Try again" on a card asks for the change once, and stays where it can’t be asked', async () => {

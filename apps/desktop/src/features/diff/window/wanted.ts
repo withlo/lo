@@ -2,10 +2,12 @@
 // thread another feature asked for, such as the threads panel, when the diff isn't drawn, or is
 // about to be drawn anew, as for another comparison; or a place in the tab's history in another
 // comparison, which going back or forward asked for, or in the push that's loading, as a link asks
-// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen;
-// the next diff drawn of another head or comparison than the one on screen as it was asked for
-// shows the place. The reader's next key, click or wheel drops what still waits: they've moved on,
-// and it would move what they're reading.
+// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen, and
+// tells who asked something of it there, such as a reply; the next diff drawn of another head or
+// comparison than the one on screen as it was asked for shows the place. The reader's next key,
+// click or wheel drops what still waits: they've moved on, and it would move what they're reading.
+// With something asked of the thread there, what they do where it's written meanwhile isn't that,
+// nor is the wheel, which a trackpad goes on turning after the press.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -20,7 +22,12 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  * of, which isn't the one to show it in, named as {@link drawnName} names it.
  */
 export type Wanted =
-  | { readonly kind: 'thread'; readonly thread: string; readonly focus: boolean }
+  | {
+      readonly kind: 'thread';
+      readonly thread: string;
+      readonly focus: boolean;
+      readonly asked?: AskedThere | undefined;
+    }
   | {
       readonly kind: 'place';
       readonly target: Target;
@@ -28,6 +35,14 @@ export type Wanted =
       /** Whether the code beside a reading view only follows there, and focus stays where it is. */
       readonly follows: boolean;
     };
+
+/** Something asked of a thread where the diff shows it, as a reply is, by who asked for it there. */
+export interface AskedThere {
+  /** Told once the diff shows the thread, though the lines of its file may still be on their way. */
+  readonly shown: () => void;
+  /** Whether a key or a click at `target` is for it, as in the box it's written in: not moving on. */
+  readonly ours: (target: EventTarget | null) => boolean;
+}
 
 /** What each tab's diff waits to show, and what stops it waiting. */
 const wanted = new Map<string, { readonly wanted: Wanted; readonly stop: () => void }>();
@@ -57,22 +72,26 @@ export function drawnName(
 /** Has tab `tab`'s diff show `what` once it can, in place of anything it waited for, until input. */
 function want(tab: string, what: Wanted): void {
   wanted.get(tab)?.stop();
+  const asked = what.kind === 'thread' ? what.asked : undefined;
+  const moved = ({ target, type }: Event) => {
+    if (asked === undefined || (type !== 'wheel' && !asked.ours(target))) stop();
+  };
   const stop = () => {
-    for (const type of INPUT) window.removeEventListener(type, stop, true);
+    for (const type of INPUT) window.removeEventListener(type, moved, true);
     if (wanted.get(tab)?.stop === stop) wanted.delete(tab);
   };
   wanted.set(tab, { wanted: what, stop });
   // Not the key or click that asked for it: the window has heard that already.
-  for (const type of INPUT) window.addEventListener(type, stop, true);
+  for (const type of INPUT) window.addEventListener(type, moved, true);
   for (const listener of listeners) listener(tab);
 }
 
 /**
  * Has tab `tab`'s diff show thread `thread` once it's drawn with it, and with `focus`, give the code
- * focus, as a link to it from a view does.
+ * focus, as a link to it from a view does. `asked`, what's asked of it there, is told then.
  */
-export function wantThread(tab: string, thread: string, focus = false): void {
-  want(tab, { kind: 'thread', thread, focus });
+export function wantThread(tab: string, thread: string, focus = false, asked?: AskedThere): void {
+  want(tab, { kind: 'thread', thread, focus, asked });
 }
 
 /**
@@ -92,6 +111,12 @@ export function wantedIn(tab: string): Wanted | undefined {
 /** Tab `tab`'s diff showed what it waited for, or no longer waits for it. */
 export function shown(tab: string): void {
   wanted.get(tab)?.stop();
+}
+
+/** Tab `tab`'s diff no longer waits to show a thread for `asked`, which has been given up. */
+export function dropAsked(tab: string, asked: AskedThere): void {
+  const waits = wanted.get(tab);
+  if (waits?.wanted.kind === 'thread' && waits.wanted.asked === asked) waits.stop();
 }
 
 /** Forgets what the tabs that closed waited for: those not in `open`. */
