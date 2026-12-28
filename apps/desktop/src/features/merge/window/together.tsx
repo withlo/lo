@@ -6,7 +6,7 @@ import { LayerList, Steps, type LayerRow, type StepItem, type StepState } from '
 import type { ReactNode } from 'react';
 
 import { withoutBidi } from '../../tab/window/shared.ts';
-import type { JobView, MoveStatus, Offer, Progress, Together } from '../contract.ts';
+import type { JobView, MoveStatus, Offer, Progress } from '../contract.ts';
 import { withBranch } from './chips.tsx';
 import { chainSteps, layerLine, numbers } from './words.ts';
 

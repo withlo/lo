@@ -100,10 +100,10 @@ const panel = (page: Page) => page.locator('[data-lo-scope="merge"]');
 /** The note Lo says at the bottom of the window. */
 const said = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
 
-/** Waits for pull request `number`'s header to say it merged into `base`, which no toast says too. */
-async function merged(page: Page, number: number, base: string): Promise<void> {
+/** Waits for pull request `number`'s header to say it merged into `branch`, which no toast says too. */
+async function merged(page: Page, number: number, branch: string): Promise<void> {
   await expect(panel(page)).toBeHidden();
-  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${base}`);
+  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${branch}`);
   await expect(
     header(page)
       .locator('[data-gives="title"]')

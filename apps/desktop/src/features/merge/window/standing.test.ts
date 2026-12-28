@@ -43,6 +43,11 @@ function line(state: MergeState, job: JobView, ended?: 'merged' | 'closed') {
   return standingLine({ kind: 'known', state }, undefined, sent, ended);
 }
 
+/** A chain's merge that landed, with the layer on it as `phase` says. */
+function landed(phase: 'moving' | 'done' | 'stopped'): JobView {
+  return jobOf({ kind: 'merged' }, { together: chain(phase) });
+}
+
 describe('the header’s line for a merge Lo sent', () => {
   it('is “Merging…” from the press, and merged once GitHub says so, whatever the last read said', () => {
     for (const state of [{ kind: 'sending' }, { kind: 'pending', trouble: null }] as const) {
@@ -124,19 +129,17 @@ describe('the header’s line for a merge Lo sent', () => {
   });
 
   it('says the layers a chain’s merge still moves, and opens on those it left', () => {
-    const merged = (phase: 'moving' | 'done' | 'stopped') =>
-      jobOf({ kind: 'merged' }, { together: chain(phase) });
-    expect(line(stateOf(), merged('moving'), 'merged')).toMatchObject({
+    expect(line(stateOf(), landed('moving'), 'merged')).toMatchObject({
       verdict: 'Merged',
       detail: 'moving #139 onto main',
       busy: true,
       opens: false,
     });
-    expect(line(stateOf(), merged('done'), 'merged')).toMatchObject({
+    expect(line(stateOf(), landed('done'), 'merged')).toMatchObject({
       detail: 'into main',
       opens: false,
     });
-    const stopped = { job: merged('stopped'), going: false, needs: true };
+    const stopped = { job: landed('stopped'), going: false, needs: true };
     expect(
       standingLine({ kind: 'known', state: stateOf() }, undefined, stopped, 'merged'),
     ).toMatchObject({ verdict: 'Merged', detail: '#139 wasn’t moved onto main', opens: true });
