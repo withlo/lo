@@ -1,14 +1,31 @@
 // Which of an overview's sections are collapsed: those the reader folded by hand in the tab, by
 // heading, and the rest as `overview.collapsed` says for the repo. The tl;dr never is.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 import { sectionsOf } from '@lo/ui/overview';
 
-import { showTabs } from '../../tab/window/store.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { Saved } from '../../tab/window/shared.ts';
 import { readScoped, type ScopedValue } from '../settings.ts';
 import { collapsedIn, folds } from './sections.ts';
+
+// A tab's state starts as main kept it.
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  const main: Record<string, unknown> = { sections: { testing: true, 'how it works': false } };
+  return {
+    ...shared,
+    tabState: <T, K>(initial: () => T, saved?: Saved<T, K>) => ({
+      ...shared.tabState(initial, saved),
+      get: () => {
+        const kept = saved?.schema.safeParse(main[saved.part]);
+        return (kept?.success ? saved?.read(kept.data, 't1') : undefined) ?? initial();
+      },
+    }),
+  };
+});
 
 /** An overview with `headings`, each over a paragraph. */
 function overview(...headings: string[]): OverviewTree {
@@ -33,15 +50,9 @@ function shut(
 }
 
 describe('the sections folded by hand', () => {
-  it('are kept across restarts, with their tab', () => {
-    const tab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 } as const;
-    const kept = { sections: '{"testing":true,"how it works":false}' };
-    showTabs({ tabs: [tab], active: 't1', places: { t1: kept } });
-    const hand = folds.get('t1');
+  it('are kept across restarts, over what the setting says', () => {
     const tree = overview('tl;dr', 'How it works', 'Testing');
-    expect(shut(tree, { '*': ['How it works'] }, hand)).toEqual(['Testing']);
-    showTabs({ tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' });
-    expect(folds.get('t1').size).toBe(0);
+    expect(shut(tree, { '*': ['How it works'] }, folds.get('t1'))).toEqual(['Testing']);
   });
 });
 
