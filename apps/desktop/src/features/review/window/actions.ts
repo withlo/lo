@@ -502,7 +502,11 @@ export function leave(): void {
   const { view } = dialog;
   setSent(view, undefined);
   setSubmitting(view, null);
-  if (handing.get(view)?.drop()) return;
+  const unhanded = handing.get(view);
+  if (unhanded) {
+    unhanded.drop();
+    return;
+  }
   main()
     .takeBack({ id: view })
     .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
@@ -703,8 +707,8 @@ interface Handing {
   readonly handed: Promise<unknown>;
   /** Hands it over now. */
   readonly go: () => void;
-  /** Has it never go, and says so: it's taken back. */
-  readonly drop: () => true;
+  /** Has it never go: it's taken back. */
+  readonly drop: () => void;
 }
 
 /** The view each is of, while it waits. */
@@ -772,10 +776,7 @@ export function submit(drawn: Primary | undefined = stepNow()): void {
     does();
   };
   const go = takes(() => void send(pressed));
-  const drop = (): true => {
-    takes(() => undefined)();
-    return true;
-  };
+  const drop = takes(() => undefined);
   handing.set(view, { handed: Promise.allSettled([before]).then(go), go, drop });
 }
 
@@ -888,9 +889,9 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   stands(view, { ...sent, stage: 'failed', refusal });
   const review = 'review' in refusal ? refusal.review : undefined;
   if (review && tabHolding(view)) pendings.set(view, { kind: 'pending', ...review });
-  const held = tabHolding(view) !== undefined;
-  const missing = held ? missingIn(refusal) : undefined;
-  if (held && onScreen(pull)) {
+  const still = tabHolding(view) !== undefined;
+  const missing = still ? missingIn(refusal) : undefined;
+  if (still && onScreen(pull)) {
     const tab = pullOnScreen();
     const there = typeof tab !== 'string' && tab.id === view && unread(refusal);
     if (there && inputsSoFar() === asked && !typingIn(view)) {
@@ -914,11 +915,11 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
  * go for, for the reader to send again. Nothing while there's none left to show.
  */
 export function showsMissing(view: string, ids: readonly string[]): (() => void) | undefined {
-  const shows = showing(view, ids);
-  if (!shows) return undefined;
+  const show = showing(view, ids);
+  if (!show) return undefined;
   return () => {
     closeDialog();
-    shows();
+    show();
   };
 }
 

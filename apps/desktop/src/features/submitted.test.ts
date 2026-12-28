@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { installBridge } from '../window/test/bridge.ts';
 import type { ThreadRow } from './comments/contract.ts';
 import { sentId } from './comments/window/outbox.ts';
-import { onPendingReview } from './comments/window/shared.ts';
+import { saysReview } from './comments/window/posting.ts';
+import { onPendingReview, reviewNow } from './comments/window/shared.ts';
 import {
   held,
   layComment,
@@ -17,7 +18,7 @@ import {
   takeThreads,
 } from './comments/window/threads.ts';
 import type { KeptReview, Submission, SubmitOutcome } from './review/contract.ts';
-import { heard, openDialog, submit, summaryBox, typed } from './review/window/actions.ts';
+import { heard, openDialog, stepNow, submit, summaryBox, typed } from './review/window/actions.ts';
 import { kepts, pendings, reviewStore, takeReview as counts } from './review/window/store.ts';
 import type * as TabShared from './tab/window/shared.ts';
 import type { PullTab } from './tab/window/shared.ts';
@@ -120,8 +121,8 @@ function mainCounts(id: string, comments: number, ...sent: string[]): void {
   takeReview({ id: open.tab.id, review, sent });
 }
 
-/** The reader adds a comment to their review: it's on its way as send `send`. */
-function adds(send: string): void {
+/** The reader adds a comment to their review: it's on its way as send `send`, or looked for. */
+function adds(send: string, state: 'sending' | 'checking' = 'sending'): void {
   const end = { side: 'RIGHT', number: 9 } as const;
   layComment(open.tab.id, {
     send,
@@ -130,7 +131,7 @@ function adds(send: string): void {
     author: 'rozed-bot',
     on: HEAD,
     pending: true,
-    state: 'sending',
+    state,
     at: Date.now(),
   });
 }
@@ -211,6 +212,49 @@ test('while it waits for one of them, they’re pending with those sent since, a
     refusal: { kind: 'comments', why: 'unsent', comments: ['T1'] },
   });
   expect(pending()).toEqual({ threads: ['T1', sentId('two')], counted: 2 });
+});
+
+test('pressed while Lo looks for one of them, it waits from the press, and they’re pending meanwhile', async () => {
+  const { id } = open.tab;
+  mainHas(commented('T1', 'PRR_1'));
+  mainCounts('PRR_1', 1);
+  adds('two', 'checking');
+  expect([...reviewNow(id).checked]).toEqual([sentId('two')]);
+  press();
+  const both = { threads: ['T1', sentId('two')], counted: 2 };
+  expect(pending()).toEqual(both);
+  says('waiting');
+  expect(pending()).toEqual(both);
+  // Found, it goes with them all.
+  adds('two');
+  says('sending');
+  expect(pending()).toEqual(NONE);
+  says(null, 'PRR_1');
+  await answers({ kind: 'submitted', event: 'COMMENT', id: 'PRR_1' });
+  expect(pending()).toEqual(NONE);
+});
+
+test('that didn’t go for one that wasn’t sent, it’s back in its dialog, which lists that no more', async () => {
+  mainHas(commented('T1', 'PRR_1'));
+  mainCounts('PRR_1', 1);
+  adds('two', 'checking');
+  press();
+  says('waiting');
+  liftComment(open.tab.id, 'two');
+  says(null);
+  const unsent = [sentId('two')];
+  await answers({
+    kind: 'refused',
+    refusal: { kind: 'comments', why: 'unsent', comments: unsent },
+  });
+  expect(pending()).toEqual({ threads: ['T1'], counted: 1 });
+  // It says so of that one, and of no other.
+  expect(['two', 'three'].map((each) => saysReview(open.tab.id, sentId(each)))).toEqual([
+    true,
+    false,
+  ]);
+  expect(reviewStore.getState().dialog).toMatchObject({ event: 'COMMENT', back: true });
+  expect(stepNow()?.sends?.shown).toEqual({ count: 1, ids: ['C_T1'] });
 });
 
 test('looked for again once nobody knew whether it went, it has the comments it had, and none sent since', async () => {

@@ -13,7 +13,7 @@ import type { ThreadRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type { ReviewNow } from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { ReviewEventRow } from '../contract.ts';
+import type { ReviewEventRow, SubmitRefusal } from '../contract.ts';
 import { summaryBox } from './actions.ts';
 import feature from './index.ts';
 import { pendings, reviewStore, sents, submitting } from './store.ts';
@@ -263,8 +263,8 @@ test('it says which comment the review waits for, and what’s left out, and sti
   };
   render('APPROVE');
   expect(pendingSays()).toEqual([
-    'a.ts · 5Says C_1.',
-    'a.ts · 9Says C_2.Checking…',
+    'a.ts · line 5Says C_1.',
+    'a.ts · line 9Says C_2.Checking…',
     '1 comment isn’t confirmed yet. The review waits for it.',
     '1 comment wasn’t sent, so it’s left out.',
   ]);
@@ -283,7 +283,7 @@ test('it says what’s left out where nothing goes with it, too', () => {
 /** Draws the dialog of an approval that didn't go for comment `C_1`, `back` by itself or not. */
 async function renderFailed(back: boolean): Promise<void> {
   written.unsent = ['C_1'];
-  const refusal = { kind: 'comments', why: 'unsent', comments: ['C_1'] } as const;
+  const refusal: SubmitRefusal = { kind: 'comments', why: 'unsent', comments: ['C_1'] };
   sents.set('v0', { event: 'APPROVE', on: HEAD, pending: 'PRR_1', stage: 'failed', refusal });
   render('APPROVE', 'mira-chen', 1, OPEN, back);
   // Focus goes in once it's drawn.

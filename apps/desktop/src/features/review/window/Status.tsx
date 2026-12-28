@@ -1,10 +1,10 @@
 // Where the mouse submits a review, beside the merge status: the header's "Approve…", on a pull
 // request that takes your approval, whose place your verdict takes from the press, "You approved r5",
-// with a ring while GitHub takes a while to answer, or what went wrong, with why in its tooltip, and "You approved r5. r6 is
-// new" once a newer revision is on screen; and "Submit review…", always there, and dimmed with why
-// while the view can't submit. And the status bar's item for your pending review, "3 pending
-// comments", while it holds comments, whose tooltip names the command and its key. Each runs its
-// command, as its key does.
+// with a ring while GitHub takes a while to answer, or what went wrong, with why in its tooltip, and
+// "You approved r5. r6 is new" once a newer revision is on screen; and "Submit review…", always
+// there, and dimmed with why while the view can't submit. And the status bar's item for your pending
+// review, "3 pending comments", while it holds comments, whose tooltip names the command and its key.
+// Each runs its command, as its key does.
 
 import {
   Button,

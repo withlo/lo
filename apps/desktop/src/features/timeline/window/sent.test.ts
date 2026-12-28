@@ -121,7 +121,7 @@ describe('sentRows', () => {
   test('what’s sent as a review waits goes after it, and what was sent before doesn’t', () => {
     const edit = sent({ key: 'box-2', comment: 'IC_1', text: 'Looks right to me.' });
     const items = [said('IC_1', 'Looks right.')];
-    const after = (since: number | undefined) => {
+    const after = (waits: number | undefined) => {
       const writes = [sent(), edit];
       const { rows: added, edits } = sentRows(
         writes,
@@ -130,7 +130,7 @@ describe('sentRows', () => {
         ME,
         false,
         undefined,
-        since,
+        waits,
       );
       return [added[0]?.kind === 'sent' && added[0].going?.after, edits.get('IC_1')?.going?.after];
     };

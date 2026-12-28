@@ -140,6 +140,7 @@ import { landed } from './landed.ts';
 import { onPull } from './onpull.ts';
 import { outbox, reviewWaits, sentId } from './outbox.ts';
 import type * as Main from './main.ts';
+import { showing } from './shared.ts';
 import type * as SaidModule from './Said.tsx';
 import * as threads from './threads.ts';
 import { CHECK_FIRST, NEW_SIDE_ONLY, NO_LINES, NOT_IN_DIFF, notesOf, offersOf } from './writing.ts';
@@ -2824,6 +2825,7 @@ describe('a box on a code block', () => {
       const second = await open('And here');
       say(onFile);
       await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
+      expect(leftOut.get(VIEW)).toEqual({ unsent: 1, unconfirmed: 0 });
       expect(asked('comments.send')).toEqual([]);
       await vi.waitFor(() =>
         expect(second.state).toMatchObject({
@@ -5402,6 +5404,25 @@ function standsOnFive(changes: Partial<DraftRow>): void {
   });
 }
 
+/** Main says how the comment on line 5 whose answer was lost stands. */
+function standsAs(sending: 'checking' | 'notPosted' | 'unknown'): void {
+  standsOnFive({ sending, ...(sending !== 'notPosted' && { sent: 'Ship it?' }) });
+}
+
+/** A comment of a review that waits, its answer lost, which main looks for. */
+async function reviewed() {
+  mainHas();
+  const { drawn, box } = await opened();
+  const { answer, done } = await sendLater(box);
+  threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
+  onTestFinished(() => threads.layPosting(VIEW, undefined));
+  answer({ kind: 'lost' });
+  await done;
+  standsAs('checking');
+  expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+  return { drawn, box, id: sentId(box.send!) };
+}
+
 describe('beside lines', () => {
   beforeEach(() => {
     threadsShow.mode = 'beside';
@@ -5689,45 +5710,34 @@ describe('beside lines', () => {
   });
 
   describe('in a review pressed since', () => {
-    /** A comment of a review that waits, its answer lost: `standsAs` has main say how it stands. */
-    async function reviewed() {
-      mainHas();
-      const { drawn, box } = await opened();
-      const { answer, done } = await sendLater(box);
-      threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
-      onTestFinished(() => threads.layPosting(VIEW, undefined));
-      answer({ kind: 'lost' });
-      await done;
-      const standsAs = (sending: 'checking' | 'notPosted' | 'unknown') =>
-        standsOnFive({ sending, ...(sending !== 'notPosted' && { sent: 'Ship it?' }) });
-      standsAs('checking');
-      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
-      return { drawn, box, id: sentId(box.send!), standsAs };
-    }
-
     test.each([
       ['notPosted', { unsent: 1, unconfirmed: 0 }],
       ['unknown', { unsent: 0, unconfirmed: 1 }],
     ] as const)(
       'it says nothing itself as it’s %s, is left out, and can be shown',
       async (how, left) => {
-        const { drawn, box, id, standsAs } = await reviewed();
+        const { drawn, box, id } = await reviewed();
         const [told, toast, boxes] = [heard.length, notice(), drawn.length];
         standsAs(how);
         expect([heard.length, notice()]).toEqual([told, toast]);
-        expect(drawn.slice(boxes).every(({ composer }) => composer.focused === 0)).toBe(true);
+        const focused = drawn
+          .slice(boxes)
+          .filter(({ composer, options }) => composer.focused > 0 || options?.focus);
+        expect(focused).toEqual([]);
         expect(leftOut.get(VIEW)).toEqual(left);
-        expect(unsentAmong(VIEW, ['C_other', id])).toBe(box);
-        expect(unsentAmong(VIEW, ['C_other'])).toBeUndefined();
+        expect(showing(VIEW, ['C_other'])).toBeUndefined();
+        showing(VIEW, ['C_other', id])!();
+        expect(boxIn(drawn.at(-1)!)).toBe(box);
+        expect(drawn.at(-1)).toMatchObject({ options: { focus: true } });
         // Discarded, there's nothing left out, nor to show.
         act(box, 'discard');
         expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
-        expect(unsentAmong(VIEW, [id])).toBeUndefined();
+        expect(showing(VIEW, [id])).toBeUndefined();
       },
     );
 
     test('it says so itself where the review isn’t the one it went with', async () => {
-      const { standsAs } = await reviewed();
+      await reviewed();
       threads.layPosting(VIEW, undefined);
       const before = notice();
       standsAs('notPosted');
@@ -5738,6 +5748,27 @@ describe('beside lines', () => {
       const next = notice();
       standsAs('unknown');
       expect(notice()).not.toBe(next);
+    });
+
+    test('it’s left out from its refusal until it’s sent again, and one on its own never is', async () => {
+      const refused = {
+        kind: 'refused',
+        refusal: { kind: 'github', message: 'Validation failed' },
+      } as const;
+      const { box } = await opened();
+      const first = await sendLater(box);
+      first.answer(refused);
+      await first.done;
+      expect(leftOut.get(VIEW)).toEqual({ unsent: 1, unconfirmed: 0 });
+      const again = await sendLater(box);
+      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
+      expect(unsentAmong(VIEW, [sentId(box.send!)])).toBeUndefined();
+      again.answer(refused);
+      await again.done;
+      answers['comments.send'] = () => refused;
+      await send(box, 'now');
+      expect(box.state.refusal).toEqual(refused.refusal);
+      expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
     });
 
     test('one sent after it says that it goes after', async () => {
@@ -6509,6 +6540,21 @@ describe('acting on a thread', () => {
     expect(firstSays()).toBe('Mine, and edited elsewhere.');
     threadsCome(mineSaying('Mine.'));
     expect(firstSays()).toBe('Mine.');
+  });
+
+  test.each([
+    ['in the review says nothing itself', 'PENDING', 0],
+    ['posted already says so', 'SUBMITTED', 1],
+  ] as const)('refused as a review waits, an edit of a comment %s', async (_, state, says) => {
+    const { done, answer } = await editLater();
+    const own = threadComment('C_mine', 'rozed-bot', 'Mine.');
+    threadsCome(threadRow('T2', 2, { comments: [{ ...own, state }] }));
+    threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
+    onTestFinished(() => threads.layPosting(VIEW, undefined));
+    const before = heard.length;
+    answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
+    await done;
+    expect(heard.length - before).toBe(says);
   });
 
   test('an edit that waited for its file is its comment’s text through GitHub’s answer, until the threads have it', async () => {

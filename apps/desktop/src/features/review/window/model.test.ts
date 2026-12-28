@@ -11,6 +11,7 @@ import {
   pausedUntil,
   pendingComments,
   pendingDetail,
+  pendingLines,
   showFor,
   standingOf,
   stepOf,
@@ -312,27 +313,29 @@ test('the header says your review from the press, then as GitHub has it', () => 
   });
 });
 
+/** What the header says of an approval of r3 that didn't go, for `refusal`. */
+function failedFor(refusal: SubmitRefusal | undefined) {
+  return standingOf(
+    {
+      sent: sent('APPROVE', { stage: 'failed', refusal }),
+      state: null,
+      on: R3,
+      newer: false,
+      read: undefined,
+    },
+    label,
+  );
+}
+
 test('the header says why a review didn’t go, once it didn’t', () => {
-  const refusal: SubmitRefusal = { kind: 'comments', why: 'deleted', comments: ['PRRC_1'] };
-  const failed = (now: SubmitRefusal | undefined) =>
-    standingOf(
-      {
-        sent: sent('APPROVE', { stage: 'failed', refusal: now }),
-        state: null,
-        on: R3,
-        newer: false,
-        read: undefined,
-      },
-      label,
-    );
-  expect(failed(refusal)).toEqual({
+  expect(failedFor({ kind: 'comments', why: 'deleted', comments: ['PRRC_1'] })).toEqual({
     kind: 'failed',
     event: 'APPROVE',
     going: false,
     text: 'Couldn’t approve r3',
     why: 'You deleted a comment in it',
   });
-  expect(failed(undefined)?.why).toBe('GitHub didn’t respond');
+  expect(failedFor(undefined)?.why).toBe('GitHub didn’t respond');
 });
 
 test('under the comments it lists, the dialog says what the review waits for, and what’s left out', () => {

@@ -178,11 +178,11 @@ export function reviewNow(view: string): ReviewNow {
 
 /** {@link reviewNow}, again as it changes. */
 export function useReviewNow(view: string): ReviewNow {
-  const threads = useThreads(view);
+  const rows = useThreads(view);
   const acts = useTabState(acting, view);
   const going = useTabState(outbox, view);
   const left = useTabState(leftOut, view);
-  return useMemo(() => goesNow(threads, acts, going, left), [threads, acts, going, left]);
+  return useMemo(() => goesNow(rows, acts, going, left), [rows, acts, going, left]);
 }
 
 /**

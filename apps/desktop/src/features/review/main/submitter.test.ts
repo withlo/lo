@@ -1253,10 +1253,14 @@ describe('a review of a comment whose answer was lost', () => {
   };
 
   test('waits, and goes by itself, as pressed, once GitHub is found to have the comment', async () => {
-    const { press, sent, state, stands, followed, published, summary } = waiting({
+    const { made, press, sent, state, stands, followed, published, summary } = waiting({
       answers: [{ review: 'PRR_1' }],
     });
     expect(followed.ids).toEqual(['PRRC_1']);
+    // It never said that it was on its way.
+    expect(published.map((said) => said.state)).not.toContain('sending');
+    expect(state()).toBe('waiting');
+    expect(made.waitingOn('t1')).toBe(94);
     await vi.advanceTimersByTimeAsync(40_000);
     expect(published.at(-1)).toMatchObject({
       state: 'waiting',
@@ -1266,6 +1270,7 @@ describe('a review of a comment whose answer was lost', () => {
     expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
     stands();
     expect(state()).toBe('sending');
+    expect(made.waitingOn('t1')).toBeUndefined();
     await expect(press).resolves.toMatchObject({ kind: 'submitted', event: 'APPROVE' });
     expect(sent).toMatchObject([{ kind: 'submitReview', head: HEAD }]);
     expect(followed.hears.size).toBe(0);

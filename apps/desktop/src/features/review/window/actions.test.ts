@@ -1025,9 +1025,15 @@ describe('a review that waits for a comment in it', () => {
     expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
   });
 
-  test('waits no more, as far as the window says, once asking main failed', async () => {
+  test.each<[string, () => Promise<SubmitOutcome>]>([
+    ['once asking main failed', () => Promise.reject(new Error('Main is gone.'))],
+    [
+      'once main refused it at once',
+      () => Promise.resolve({ kind: 'refused', refusal: { kind: 'uploading' } }),
+    ],
+  ])('waits no more, as far as the window says, %s', async (_, submits) => {
     written.checked = new Set(['C_1']);
-    answers['review.submit'] = () => Promise.reject(new Error('Main is gone.'));
+    answers['review.submit'] = submits;
     pendings.set('v0', PENDING);
     open('APPROVE');
     submit();

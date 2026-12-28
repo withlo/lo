@@ -529,9 +529,8 @@ function told(box: Box, was: BoxState): void {
   const asked = heldBefore || handing.has(box);
   if (!asked && before?.title === first.title && before?.text === first.text) return;
   // The review it was to go with says it, as it didn't go for it.
-  const { place } = now;
-  const comment = place.kind === 'edit' ? place.comment : undefined;
-  if (asked && goesUnsaid(box.view, { send: box.send, comment })) return;
+  const edited = now.place.kind === 'edit' ? now.place.comment : undefined;
+  if (asked && goesUnsaid(box.view, { send: box.send, comment: edited })) return;
   // Where the reader doesn't see it, a toast says it, to a screen reader too.
   if (asked && !inSight(box)) {
     toastAway(box, first);
@@ -3602,16 +3601,21 @@ export async function send(box: Box, how: Send): Promise<void> {
  */
 function nameSend(box: Box, how: Send): string {
   const name = crypto.randomUUID();
-  box.lastHow = how;
+  pressedAs(box, how);
   box.sends += 1;
   box.send = name;
   box.wentAt = Date.now();
-  box.joins = how === 'review' || joinsPending(box.view);
   box.over = textsOver(box);
   box.sentAt = undefined;
   box.copy = undefined;
   box.editedAt = undefined;
   return name;
+}
+
+/** Notes that box `box`'s comment was pressed to go as `how` says, and whether that joins the review. */
+function pressedAs(box: Box, how: Send): void {
+  box.lastHow = how;
+  box.joins = how === 'review' || joinsPending(box.view);
 }
 
 /** Each box whose comment waits for a file still on its way into it, with what gives up the wait. */
@@ -3687,9 +3691,9 @@ function goesInReview({ joins, state: { place } }: Box): boolean {
 export const leftOut = tabState<LeftOut>(() => ({ unsent: 0, unconfirmed: 0 }));
 
 /** How box `box`'s comment, as it was pressed last, isn't sent, if it isn't on its way either. */
-function missingAs(box: Box): keyof LeftOut | undefined {
-  const { sending, refusal } = box.state;
-  if (going(box)) return undefined;
+function missingAs({ state }: Box): keyof LeftOut | undefined {
+  const { sending, refusal } = state;
+  if (sendingNow(state)) return undefined;
   if (sending === 'unknown') return 'unconfirmed';
   return sending === 'notPosted' || refusal !== undefined ? 'unsent' : undefined;
 }
@@ -3747,7 +3751,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   if (waits) {
     const said = saysOf(box);
     box.saveNow();
-    box.lastHow = how;
+    pressedAs(box, how);
     drawing.add(box);
     sendsWaiting.add(box);
     box.set({ busy: true, refusal: undefined });

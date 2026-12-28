@@ -847,11 +847,11 @@ describe('a delete Lo looks for', () => {
     said.remove = () => Promise.resolve({ kind: 'lost' });
     await deleteIn('T1', 'C1');
     mainSays(looked);
-    expect(shownT1()).toBeUndefined();
     said.told = [];
   });
 
   test('has its comment back once a look found it, says so, and lets nothing else be asked of it', () => {
+    expect(shownT1()).toBeUndefined();
     mainSays({ ...looked, back: true });
     expect(shownT1()).toEqual(row());
     expect(said.told).toEqual(['Delete not confirmed yet']);

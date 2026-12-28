@@ -145,6 +145,12 @@ export function pendingComments(
 /** What the row of a comment the review waits for ends in. */
 export const CHECKED = 'Checking…';
 
+/** That `count` comments aren't in the review, for `why`, or nothing where none is. */
+function leftOutFor(why: 'unsent' | 'unconfirmed', count: number): readonly string[] {
+  if (count === 0) return [];
+  return [`${howComments(why, count)}, so ${count === 1 ? 'it’s' : 'they’re'} left out.`];
+}
+
 /**
  * What the dialog says under the comments it lists: that a review waits for `checked` of them, or of
  * the deletes of others, and what's `left` out of it.
@@ -153,15 +159,11 @@ export function pendingLines(
   checked: number,
   { unsent, unconfirmed }: ReviewNow['left'],
 ): readonly string[] {
-  const leaves = (why: 'unsent' | 'unconfirmed', count: number) =>
-    count === 0
-      ? []
-      : [`${howComments(why, count)}, so ${count === 1 ? 'it’s' : 'they’re'} left out.`];
   const waits = `The review waits for ${checked === 1 ? 'it' : 'them'}.`;
   return [
     ...(checked === 0 ? [] : [`${howComments('checking', checked)}. ${waits}`]),
-    ...leaves('unsent', unsent),
-    ...leaves('unconfirmed', unconfirmed),
+    ...leftOutFor('unsent', unsent),
+    ...leftOutFor('unconfirmed', unconfirmed),
   ];
 }
 
