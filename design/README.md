@@ -763,11 +763,12 @@ that floats.
   does. A banner that offers takes `dismissChoices`, and its Dismiss asks where (see
   [Offers](#offers)).
 - **`TimelineNews`** says what came to the timeline that the reader hasn't seen, "1 new comment", on
-  a button that shows it and goes there. It sits over the foot of the last event, at the pane's foot
-  while that's under it, and, while a comment box taller than the pane has pushed that out of sight
-  above, as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and
-  is never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and
-  what's typed in the box. A screen reader hears it as it comes, not each time its count changes.
+  a floating button that shows it and goes there, outlined as any button is, so it's told apart from
+  a card under it in both themes. It sits over the foot of the last event, at the pane's foot while
+  that's under it, and, while a comment box taller than the pane has pushed that out of sight above,
+  as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and is
+  never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and what's
+  typed in the box. A screen reader hears it as it comes, not each time its count changes.
 
 Base UI's popup parts (dialog, menu, popover, tooltip, toast and the like) are imported only by
 these pieces. `ui:lint` runs `scripts/check-popups.ts`, which fails on an import anywhere else, so a
