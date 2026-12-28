@@ -1330,8 +1330,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   GitHub then checks none of them. If it would skip anything the confirmation didn't list, or no
   longer skips something it did, nothing goes and Lo asks again with the new list. Lo never merges
   through GitHub's older `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't
-  met, without asking, where a branch protection exempts admins. `lo/no-older-merge` refuses its
-  path.
+  met, without asking, where a branch protection exempts admins, nor through GraphQL's
+  `mergePullRequest`, untried there. `lo/no-older-merge` refuses both.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal

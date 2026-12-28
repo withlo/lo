@@ -626,7 +626,7 @@ test('Icon, iconElement, the mark, what draws figures and the list of icons are 
   expect(icons(svg, join(ROOT, 'scripts/file.tsx'))).toEqual([]);
 });
 
-/** The source of each path `lo/no-older-merge` reports in `source`, a TypeScript file. */
+/** The source of each string `lo/no-older-merge` reports in `source`, a TypeScript file. */
 function olderMerges(source: string): string[] {
   const found: string[] = [];
   const rule = plugin.rules['no-older-merge'].create({
@@ -647,22 +647,26 @@ function olderMerges(source: string): string[] {
   return found;
 }
 
-test('the path of GitHub’s older merge endpoint is refused, and no other path that merges', () => {
+test('GitHub’s older merge endpoint and mutation are refused, and no other way to merge', () => {
   const refused = `
     client.write('PUT', \`\${pull.restPath()}/merge\`, body, read);
     client.write('PUT', pull.restPath() + '/merge', body, read);
     const whole = \`/repos/\${owner}/\${name}/pulls/\${number}/merge?x=1\`;
+    const mutation = \`mutation { mergePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }\`;
   `;
   expect(olderMerges(refused)).toEqual([
     '`${pull.restPath()}/merge`',
     "'/merge'",
     '`/repos/${owner}/${name}/pulls/${number}/merge?x=1`',
+    '`mutation { mergePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }`',
   ]);
   const kept = `
     client.write('PUT', \`\${pull.restPath()}/merge-async\`, body, read);
-    const queue = '/queue/merge-groups';
+    const groups = '/queue/merge-groups';
     const ref = \`refs/pull/\${number}/merge\`;
     const said = 'Merge';
+    const queue = 'mutation { enqueuePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }';
+    const named = 'mergePullRequest';
   `;
   expect(olderMerges(kept)).toEqual([]);
 });
