@@ -66,6 +66,38 @@ test('a write waits for no poll, only for the previous write and the second afte
   expect(posts.map(([secs]) => secs)).toEqual([0, 2]);
 });
 
+test('what a write changed is read back ahead of the rest of the tab', async () => {
+  const r = recorded();
+  const there = living(r, { head: 'one', title: 'Title' });
+  const t = await Polling.start('write_read_back_first', r, { there });
+  void t.poller.setOpen(pr(1));
+  const ran: string[] = [];
+  const kinds = ['Changed', 'Beside'].map((name): ReadKind<string> => ({ name, watched: [] }));
+  for (const kind of kinds) {
+    void t.poller.readCached(pr(1), kind, () => {
+      ran.push(kind.name);
+      return Promise.resolve(kind.name);
+    });
+  }
+  await t.run();
+  ran.length = 0;
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  const again = () => kinds.map(({ name }) => ({ name, afresh: false }));
+  const changes = kinds.slice(0, 1);
+  await t.finish(t.poller.writeChanging([pr(1)], () => Promise.resolve(), { changes, again }));
+  expect(ran).toEqual(['Changed']);
+  release();
+  await t.run();
+  expect(ran).toEqual(['Changed', 'Beside']);
+  // Once it is, it waits with the rest again.
+  const letGo = await hold(t.poller, 4);
+  void t.poller.refresh(pr(1));
+  await t.run();
+  expect(ran).toHaveLength(2);
+  letGo();
+});
+
 /** A write that GitHub takes 300 ms over. */
 const slowly = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
 

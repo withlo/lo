@@ -241,13 +241,13 @@ and the whole-file view.
 - **Requests at once.** What the reader waits on goes first, and at once. Each account has a queue
   that keeps up to eight requests under way: one write, and seven reads. Writes go one at a time, at
   least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
-  looking for go first; then the rest of what the tab on screen shows, which leaves three places
-  free for the first kind; then, one at a time, what nobody waits for, such as the other tabs' polls
-  and a repo's lists. A list that a merge or a change to a stack needs is one the reader waits for,
-  and one a refresh reads comes with the rest of the tab. A read moves up or down as its tab is
-  shown or hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. No read waits forever: one that has waited half a minute goes next, whatever else
-  waits.
+  looking for go first, among them the check of the PR on screen and what their own comment or merge
+  changed; then the rest of what the tab on screen shows, which leaves three places free for the
+  first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and a repo's
+  lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
+  refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
+  hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are cancelled.
+  No read waits forever: one that has waited half a minute goes next, whatever else waits.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a

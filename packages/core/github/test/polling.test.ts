@@ -13,6 +13,7 @@ import {
   etag,
   forPull,
   lastModified,
+  hold,
   living,
   log,
   NOON,
@@ -793,6 +794,20 @@ async function headsUntil(t: Polling, until: number): Promise<string[]> {
   stop();
   return heads.filter((head, index) => head !== heads[index - 1]);
 }
+
+test('the poll of the pr on screen goes ahead of the rest of its tab', async () => {
+  const r = recorded();
+  const there = living(r, { head: 'one', title: 'Title' });
+  const t = await Polling.start('poll_on_screen', r, { there });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  await t.runUntil(20);
+  expect(t.requests()).toEqual(log([20, 'GET /pulls/1 (since)'], [20, 'PullRequestCheck']));
+  release();
+});
 
 test('details asked for before a push don’t take the head back', async () => {
   const pull = { head: 'one', title: 'Title' };

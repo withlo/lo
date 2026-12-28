@@ -483,6 +483,8 @@ interface ReadState {
    * be from before the write, so it's never put in place of a value.
    */
   written: number;
+  /** How many of them the run that gave the value was sent after. */
+  after: number;
   /** The `generation` someone who waits on it asked for it afresh at ({@link Poller.readAfresh}). */
   asked: number | undefined;
   /**
@@ -1384,6 +1386,7 @@ export class Poller {
       forgotten: 0,
       generation: 0,
       written: 0,
+      after: 0,
       asked: undefined,
       passed: false,
       finished: undefined,
@@ -2510,7 +2513,8 @@ export class Poller {
     const open = this.#open && this.#pulls.get(this.#open.key);
     if (open && open.loading.length === 0) {
       const { pull, schedule, written } = open;
-      poll(schedule, 'open', { kind: 'open', pull, written }, () => this.#openPriority(open));
+      const priority = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
+      poll(schedule, 'open', { kind: 'open', pull, written }, priority);
       for (const { job, at, priority } of this.#openJobs(open, now)) {
         add({
           key: keyOf(job),
@@ -2561,15 +2565,6 @@ export class Poller {
           : wall - rules.fetchedAt >= TRUNK_RULES_MAX_AGE),
       written,
     };
-  }
-
-  /**
-   * Who waits on the poll of the open pull request: someone looking at the screen while it was asked
-   * for at once, as when they open or refresh it, or while there's no check yet, which its reads need.
-   */
-  #openPriority({ pull, schedule, latestCheck }: PullState): ReadPriority {
-    if (!this.#open?.equals(pull)) return 'background';
-    return schedule.isForced() || latestCheck === undefined ? 'foreground' : 'next';
   }
 
   /**
@@ -2628,9 +2623,11 @@ export class Poller {
         at,
         priority: () => {
           if (!shown()) return 'background';
-          // Asked for afresh by whoever waits on it, or due when Lo said it would try it again.
+          // Asked for afresh by whoever waits on it, changed by a write someone looks for the result
+          // of, or due when Lo said it would try it again.
           const waited = read.asked !== undefined && read.asked > (read.tried ?? -1);
-          if (waited || read.retryAt !== undefined) return 'foreground';
+          const changed = read.written !== read.after;
+          if (waited || changed || read.retryAt !== undefined) return 'foreground';
           if (read.value === undefined && read.first !== undefined) return priorityNow(read.first);
           return first.includes(name) ? 'foreground' : 'next';
         },
@@ -3267,6 +3264,7 @@ export class Poller {
         read.value = value;
         read.stamp = stamped;
         read.fetchedAt = sent.wall;
+        read.after = outcome.written;
         read.passed = false;
         state.stale.delete(read);
         // Every mark taken before this run started is past.
