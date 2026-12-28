@@ -265,8 +265,8 @@ function SignIn() {
 
 function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
-    if (shown) showTimeline(tab.id);
-  }, [tab.id, shown]);
+    if (shown) showTimeline(tab);
+  }, [tab, shown]);
   const view = useTabState(shownTimelines, tab.id);
   const sidebar = useTabState(sidebars, tab.id);
   const revisions = useTabState(comparisons, tab.id);

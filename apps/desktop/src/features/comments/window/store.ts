@@ -1,14 +1,18 @@
-// The window's posts: their HTML as main read it, their trees as the background process made them,
+// The window's posts: their HTML as main has it, their trees as the background process made them,
 // and the text of the comments the window itself sent or saved, for each view of a pull request's
 // tab, each forgotten as its tab closes.
 
-import { MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
+import { mayHoldHtml } from '@lo/markdown';
+
+import { MARKDOWN_LIMIT } from '../contract.ts';
+import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import { BodyStore, type PostRef } from './bodies.ts';
 import { commentsJobs, main } from './main.ts';
 
-/** Posts' HTML, in the window's memory only. */
+/** Posts' HTML. */
 export const bodies = new BodyStore({
-  ask: (view, posts, description) => main().bodies({ id: view, posts, description }),
+  ask: (asked) => main().bodies(asked),
+  kept: (asked) => main().kept(asked),
   log: (line) => console.error(line),
 });
 
@@ -100,12 +104,19 @@ interface OnPullRequest {
   readonly number: number;
 }
 
-/** Makes the tree of `text`, a post's Markdown on pull request `pull`, as one with no HTML. */
-export function treeOf(text: string, pull: OnPullRequest, signal?: AbortSignal): Promise<Rendered> {
+/**
+ * Makes the tree of a post on pull request `pull` whose Markdown is `text`: from `html`, GitHub's
+ * rendering of it, or from its Markdown without one.
+ */
+export function treeOf(
+  text: string,
+  pull: OnPullRequest,
+  { html = null, signal }: { html?: string | null; signal?: AbortSignal | undefined } = {},
+): Promise<Rendered> {
   const { owner, repo, number } = pull;
   return commentsJobs().render(
     {
-      html: null,
+      html,
       markdown: text.slice(0, MARKDOWN_LIMIT),
       repo: { owner, name: repo },
       page: `https://github.com/${owner}/${repo}/pull/${number}`,
@@ -128,6 +139,35 @@ export async function drawWritten(view: string, text: string, pull: OnPullReques
   } catch (error) {
     console.error("Lo couldn't draw a comment sent:", error);
   }
+}
+
+/** How long posts are waited for before they're drawn as they are, in milliseconds. */
+export const READY_WITHIN = 100;
+
+/**
+ * Makes ready to draw the `posts` view `view` opens on, on pull request `pull`: the tree of each,
+ * from the HTML main kept of it, so it draws in its first frame as it will stay. One GitHub has to
+ * render first isn't waited for, and none for longer than {@link READY_WITHIN}.
+ */
+export async function readyPosts(
+  view: string,
+  pull: OnPullRequest,
+  posts: readonly { readonly post: PostRef; readonly markdown: string }[],
+): Promise<void> {
+  const readied = posts.map(async ({ post, markdown }) => {
+    const text = markdown.slice(0, MARKDOWN_LIMIT);
+    bodies.want(view, post, text);
+    await bodies.sought(view, post, text);
+    const held = bodies.held(view, post, text)?.html;
+    const html = held !== undefined && held.length <= HTML_LIMIT ? held : null;
+    if (html === null && mayHoldHtml(text)) return;
+    const rendered = await treeOf(text, pull, { html });
+    keepDrawn(view, post, { html, markdown: text, rendered });
+  });
+  await Promise.race([
+    Promise.allSettled(readied),
+    new Promise((resolve) => setTimeout(resolve, READY_WITHIN)),
+  ]);
 }
 
 /** Forgets the posts of every view but those in `kept`, as their tabs close. */

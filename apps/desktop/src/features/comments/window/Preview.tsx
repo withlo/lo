@@ -58,7 +58,7 @@ export function Preview({
     // As sent, its tree is the one kept for its card from GitHub, made unless it was as it went.
     const made = sent
       ? drawWritten(view, text, at).then(() => writtenDrawn(view, text)?.rendered)
-      : treeOf(text, at, stop.signal);
+      : treeOf(text, at, { signal: stop.signal });
     made
       .then((tree) => {
         if (stop.signal.aborted || !tree) return;

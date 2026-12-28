@@ -1,12 +1,13 @@
-// Avatars and posts' attachments, kept as files from run to run: each shows at once the next time
-// Lo starts, and while GitHub is silent. They're in Lo's cache folder, beside its local copies, and
-// apart from the database, which holds what people write.
+// What Lo fetched of comments, kept as files from run to run: pictures, which are avatars and posts'
+// attachments, and posts as GitHub rendered them. Each shows at once the next time Lo starts, and
+// while GitHub is silent. They're in Lo's cache folder, beside its local copies, and apart from the
+// database, which holds what people write.
 //
 // - **Where:** what an account fetched is in a folder of that account's, what was fetched as nobody
 //   in one of its own, and avatars, which are the same for everyone, in a third. Every name is Lo's
 //   own or a hash, never what a page or GitHub said.
 // - **Written whole:** to a new file, for its owner alone to read, then renamed to its own name.
-//   What's read back is whatever the disk holds, so it's checked as if it had just come (`images.ts`).
+//   What's read back is whatever the disk holds, so it's checked as if it had just come.
 // - **What goes:** an account's folder as the account is removed, renamed out of reach before what's
 //   in it is deleted; if Lo quits before that, it goes as Lo next starts (`sweep`). All of it, as the
 //   cache is cleared. And past a cap, what was used least recently.
@@ -28,16 +29,31 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** The most room the pictures take on disk, in bytes. */
-export const PICTURES_CAP = 128 * 1024 * 1024;
+/** A kind of thing kept: the folder it's all in, and how much of it is kept. */
+export interface KeptKind {
+  readonly folder: string;
+  /** The most room it takes on disk, in bytes. */
+  readonly cap: number;
+  /** The most bytes one may be: a larger one is fetched in each run. */
+  readonly most: number;
+}
 
-/** The largest picture kept, in bytes: a larger one is fetched in each run. */
-export const MAX_PICTURE = 4 * 1024 * 1024;
+export const PICTURES: KeptKind = {
+  folder: 'images',
+  cap: 128 * 1024 * 1024,
+  most: 4 * 1024 * 1024,
+};
+
+export const RENDERINGS: KeptKind = {
+  folder: 'posts',
+  cap: 32 * 1024 * 1024,
+  most: 1024 * 1024,
+};
 
 /** What a file's room on disk is counted in, in bytes. */
 const BLOCK = 4096;
 
-/** Where a picture is kept: its folder, and its name there. */
+/** Where something is kept: its folder, and its name there. */
 export interface Place {
   readonly folder: string;
   readonly name: string;
@@ -65,50 +81,43 @@ export function avatarPlace(kind: 'avatar' | 'bot', login: string, size: number)
   return { folder: AVATARS, name: `${avatarName(kind, login)}-${size}` };
 }
 
-/** A folder Lo made: `removed-` for one on its way out. */
-const FOLDER = /^(?:avatars|nobody|account-[0-9a-f]{64}|removed-[0-9a-f-]{36})$/;
-/** A picture, and one that was being written. */
-const PICTURE = /^[0-9a-f]{64}(?:-\d{1,3})?$/;
-const PART = /^[0-9a-f-]{36}\.part$/;
-
-/** Where pictures are kept from run to run. */
-export interface KeptPictures {
-  /** The picture at `place`, if there's one, as one that's used now. */
-  read(place: Place): Promise<Uint8Array<ArrayBuffer> | undefined>;
-  keep(place: Place, bytes: Uint8Array): void;
-  /** Keeps the picture at `place` no more. */
-  forget(place: Place): void;
-  /** Keeps bot `slug`'s picture no more, at any size. */
-  forgetBot(slug: string): void;
-  /** Keeps nothing that account `login` fetched. */
-  forgetAccount(login: string): void;
-  /** Keeps none. Rejects when some couldn't be deleted. */
-  clear(): Promise<void>;
+/** Where a post is kept as account `login` read it, by its node ID, or a description by its pull. */
+export function postPlace(login: string, post: string): Place {
+  return { folder: accountFolder(login), name: hash(post) };
 }
 
-export interface PicturesOptions {
-  /** The folder they're in, which is made for the first one kept. */
-  readonly folder: string;
-  /** The most room they take, in bytes: {@link PICTURES_CAP} unless said otherwise. */
+/** A folder Lo made: `removed-` for one on its way out. */
+const FOLDER = /^(?:avatars|nobody|account-[0-9a-f]{64}|removed-[0-9a-f-]{36})$/;
+/** A file Lo made, and one that was being written. */
+const FILE = /^[0-9a-f]{64}(?:-\d{1,3})?$/;
+const PART = /^[0-9a-f-]{36}\.part$/;
+
+export interface KeptOptions {
+  /** Lo's cache folder. The kind's own folder is made in it for the first one kept. */
+  readonly cacheFolder: string;
+  /** The most room it takes, in bytes, where that isn't the kind's own. */
   readonly cap?: number | undefined;
   readonly log: (line: string) => void;
 }
 
-export class PictureFiles implements KeptPictures {
+export class KeptFiles {
   readonly #root: string;
   readonly #cap: number;
+  readonly #most: number;
   readonly #log: (line: string) => void;
   /** The room the files take: as counted last, and what's been written since. */
   #room = 0;
   /** Whatever changes the files, one thing at a time, in the order it was asked for. */
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(options: PicturesOptions) {
-    this.#root = options.folder;
-    this.#cap = options.cap ?? PICTURES_CAP;
-    this.#log = options.log;
+  constructor(kind: KeptKind, { cacheFolder, cap, log }: KeptOptions) {
+    this.#root = join(cacheFolder, kind.folder);
+    this.#cap = cap ?? kind.cap;
+    this.#most = kind.most;
+    this.#log = (line) => log(`${kind.folder}: ${line}`);
   }
 
+  /** What's kept at `place`, if anything is, as something that's used now. */
   async read({ folder, name }: Place): Promise<Uint8Array<ArrayBuffer> | undefined> {
     let file: FileHandle | undefined;
     try {
@@ -117,23 +126,24 @@ export class PictureFiles implements KeptPictures {
       const how = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
       file = await open(join(this.#root, folder, name), how);
       const found = await file.stat();
-      if (!found.isFile() || found.size > MAX_PICTURE) return undefined;
+      if (!found.isFile() || found.size > this.#most) return undefined;
       const bytes = new Uint8Array(await file.readFile());
       // When it was used last says which go first.
       const now = new Date();
       await file.utimes(now, now);
       return bytes;
     } catch (error) {
-      if (codeOf(error) !== 'ENOENT') this.#log(`a picture could not be read: ${describe(error)}`);
+      if (codeOf(error) !== 'ENOENT') this.#log(`one could not be read: ${describe(error)}`);
       return undefined;
     } finally {
       await file?.close().catch(() => undefined);
     }
   }
 
+  /** Keeps `bytes` at `place`, for the next time. */
   keep({ folder, name }: Place, bytes: Uint8Array): void {
-    if (bytes.length > MAX_PICTURE) return;
-    this.#quietly('a picture could not be kept', async () => {
+    if (bytes.length > this.#most) return;
+    this.#quietly('one could not be kept', async () => {
       await mkdir(this.#root, { recursive: true, mode: 0o700 });
       const into = join(this.#root, folder);
       if (!(await this.#has(folder))) await mkdir(into, { mode: 0o700 });
@@ -150,25 +160,27 @@ export class PictureFiles implements KeptPictures {
     });
   }
 
+  /** Keeps what's at `place` no more. */
   forget(place: Place): void {
-    this.#quietly('a picture could not be deleted', () =>
+    this.#quietly('one could not be deleted', () =>
       this.#delete(place.folder, (name) => name === place.name),
     );
   }
 
+  /** Keeps bot `slug`'s picture no more, at any size. */
   forgetBot(slug: string): void {
     const start = `${avatarName('bot', slug)}-`;
-    this.#quietly('the pictures of a bot could not be deleted', () =>
+    this.#quietly('those of a bot could not be deleted', () =>
       this.#delete(AVATARS, (name) => name.startsWith(start)),
     );
   }
 
+  /** Keeps nothing that account `login` fetched. */
   forgetAccount(login: string): void {
-    this.#quietly('the pictures of an account could not be deleted', () =>
-      this.#remove(accountFolder(login)),
-    );
+    this.#quietly('those of an account could not be deleted', () => this.#remove(accountFolder(login)));
   }
 
+  /** Keeps nothing. Rejects when some of it couldn't be deleted. */
   clear(): Promise<void> {
     return this.#inTurn(async () => {
       this.#room = 0;
@@ -177,7 +189,7 @@ export class PictureFiles implements KeptPictures {
   }
 
   /**
-   * Deletes what earlier runs left: pictures of accounts that aren't among `logins`, folders on their
+   * Deletes what earlier runs left: that of accounts that aren't among `logins`, folders on their
    * way out, files never written whole, and past the cap, what was used least recently.
    */
   sweep(logins: readonly string[]): void {
@@ -228,7 +240,7 @@ export class PictureFiles implements KeptPictures {
     const within = join(this.#root, folder);
     const entries = await readdir(within, { withFileTypes: true });
     return entries
-      .filter(({ name }) => PICTURE.test(name) || PART.test(name))
+      .filter(({ name }) => FILE.test(name) || PART.test(name))
       .filter((entry) => !entry.isDirectory())
       .map(({ name }) => ({ name, path: join(within, name) }));
   }
@@ -252,23 +264,23 @@ export class PictureFiles implements KeptPictures {
   }
 
   /**
-   * Counts the room the pictures take, and past the cap deletes those used least recently, down to a
+   * Counts the room the files take, and past the cap deletes those used least recently, down to a
    * little under it, so that isn't done again for each one kept. Nothing is being written meanwhile,
    * so a file that isn't whole never will be.
    */
   async #trim(): Promise<void> {
-    const pictures: { path: string; room: number; used: number }[] = [];
+    const files: { path: string; room: number; used: number }[] = [];
     for (const folder of await this.#folders()) {
       for (const { name, path } of await this.#files(folder)) {
         const found = PART.test(name) ? undefined : await lstat(path).catch(() => undefined);
-        if (found) pictures.push({ path, room: roomOf(found.size), used: found.mtimeMs });
+        if (found) files.push({ path, room: roomOf(found.size), used: found.mtimeMs });
         else await gone(path);
       }
     }
-    this.#room = pictures.reduce((sum, { room }) => sum + room, 0);
+    this.#room = files.reduce((sum, { room }) => sum + room, 0);
     if (this.#room <= this.#cap) return;
-    pictures.sort((one, other) => one.used - other.used);
-    for (const { path, room } of pictures) {
+    files.sort((one, other) => one.used - other.used);
+    for (const { path, room } of files) {
       if (this.#room <= (this.#cap * 7) / 8) return;
       await gone(path);
       this.#room -= room;

@@ -18,11 +18,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   attachmentPlace,
   avatarPlace,
-  MAX_PICTURE,
-  PictureFiles,
-  PICTURES_CAP,
+  KeptFiles,
+  PICTURES,
+  postPlace,
+  RENDERINGS,
   type Place,
-} from './pictures.ts';
+} from './kept.ts';
 
 const made: string[] = [];
 
@@ -34,12 +35,14 @@ afterEach(async () => {
 async function kept(cap?: number) {
   const outside = await mkdtemp(join(tmpdir(), 'lo-pictures-'));
   made.push(outside);
-  const folder = join(outside, 'cache', 'images');
+  const cacheFolder = join(outside, 'cache');
+  const folder = join(cacheFolder, 'images');
   const said: string[] = [];
-  const open = () => new PictureFiles({ folder, cap, log: (line) => said.push(line) });
+  const open = () => new KeptFiles(PICTURES, { cacheFolder, cap, log: (line) => said.push(line) });
   const pictures = open();
   return {
     outside,
+    cacheFolder,
     folder,
     said,
     pictures,
@@ -66,7 +69,7 @@ const named = (name: string) => attachmentPlace(name, undefined);
 /** Who may read, write and open what's at `path`. */
 const mode = async (path: string) => (await lstat(path)).mode & 0o777;
 
-describe('PictureFiles', () => {
+describe('KeptFiles', () => {
   it('keeps each picture for the next run, the last one kept at its place', async () => {
     const { pictures, again } = await kept();
     pictures.keep(OCTOCAT, bytes(3, 1));
@@ -81,6 +84,8 @@ describe('PictureFiles', () => {
   it('names nothing after what it was given, and lets only its owner read it', async () => {
     const { outside, pictures, all, at } = await kept();
     const odd = attachmentPlace('../../../x', '../..');
+    const post = postPlace('../..', '../../../x');
+    expect(post).toEqual(odd);
     for (const place of [odd, OCTOCAT, AVATAR]) pictures.keep(place, bytes(1));
     await pictures.settled();
     const hash = '[0-9a-f]{64}';
@@ -110,13 +115,13 @@ describe('PictureFiles', () => {
     await pictures.settled();
     expect(await pictures.read(named('b'))).toBeUndefined();
     for (const name of ['a', 'c']) expect(await pictures.read(named(name))).toBeDefined();
-    expect(PICTURES_CAP).toBe(128 * 1024 * 1024);
+    expect([PICTURES.cap, RENDERINGS.cap]).toEqual([128 * 1024 * 1024, 32 * 1024 * 1024]);
 
     const roomy = (await kept()).pictures;
-    roomy.keep(named('most'), bytes(MAX_PICTURE));
-    roomy.keep(named('more'), bytes(MAX_PICTURE + 1));
+    roomy.keep(named('most'), bytes(PICTURES.most));
+    roomy.keep(named('more'), bytes(PICTURES.most + 1));
     await roomy.settled();
-    expect(await roomy.read(named('most'))).toHaveLength(MAX_PICTURE);
+    expect(await roomy.read(named('most'))).toHaveLength(PICTURES.most);
     expect(await roomy.read(named('more'))).toBeUndefined();
   });
 
@@ -144,7 +149,7 @@ describe('PictureFiles', () => {
     pictures.keep(HUBOT, bytes(1));
     pictures.keep(OCTOCAT, bytes(1));
     await pictures.settled();
-    pictures.keep(attachmentPlace('another', 'octocat'), bytes(MAX_PICTURE));
+    pictures.keep(attachmentPlace('another', 'octocat'), bytes(PICTURES.most));
     pictures.forgetAccount('Octocat');
     await pictures.settled();
     expect(await pictures.read(HUBOT)).toEqual(bytes(1));
@@ -189,10 +194,10 @@ describe('PictureFiles', () => {
   });
 
   it('trims what earlier runs kept past the cap as it starts', async () => {
-    const { pictures, folder, all } = await kept();
+    const { pictures, cacheFolder, all } = await kept();
     for (const place of [OCTOCAT, HUBOT, NOBODY]) pictures.keep(place, bytes(4096));
     await pictures.settled();
-    const smaller = new PictureFiles({ folder, cap: 4096, log: () => {} });
+    const smaller = new KeptFiles(PICTURES, { cacheFolder, cap: 4096, log: () => {} });
     smaller.sweep(['octocat', 'hubot']);
     await smaller.settled();
     expect((await all()).filter((path) => path.includes('/')).length).toBeLessThan(2);

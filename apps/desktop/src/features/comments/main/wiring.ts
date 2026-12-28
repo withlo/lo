@@ -1,6 +1,7 @@
-// The images in posts, and avatars, as main serves them, with all that's kept of them from run to
-// run: the pictures (`./pictures.ts`), where bots' are (`./bots.ts`), and how big posts' images are
-// (`./sizes.ts`). What lets go of that is here too: an account removed, and the cache cleared.
+// What's kept of comments from run to run: posts as GitHub rendered them (`./renderings.ts`), and the
+// images main serves, in posts and as avatars: the pictures (`./kept.ts`), where bots' are
+// (`./bots.ts`), and how big posts' images are (`./sizes.ts`). What lets go of that is here too: an
+// account removed, and the cache cleared.
 
 import type { Database } from '../../../main/database.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
@@ -8,15 +9,16 @@ import type { CacheClearing } from '../../settings/service.ts';
 import { MAX_SIZED_ADDRESS, type BotPicture, type MeasuredImage } from '../contract.ts';
 import { askGitHub, BotPictures, BotTable, type BotAccounts } from './bots.ts';
 import { Images, type ImagesOptions } from './images.ts';
-import { PictureFiles } from './pictures.ts';
+import { KeptFiles, PICTURES, RENDERINGS } from './kept.ts';
+import { Renderings } from './renderings.ts';
 import { SizeTable } from './sizes.ts';
 
-export interface ServedImagesOptions {
+export interface KeptOptions {
   /** Who asks for an image, and where it's fetched from. */
   readonly asking: Pick<ImagesOptions, 'fetch' | 'acting' | 'token' | 'signatures' | 'route'>;
   readonly database: Database;
-  /** The folder the pictures are kept in. */
-  readonly folder: string;
+  /** Lo's cache folder, which holds a folder of posts and one of pictures. */
+  readonly cacheFolder: string;
   readonly github: BotAccounts & Pick<GithubAccess, 'onEvent'>;
   readonly clearing: CacheClearing;
   /** A bot's picture changed from the one drawn, so every window draws it again. */
@@ -25,8 +27,9 @@ export interface ServedImagesOptions {
   readonly log: (line: string) => void;
 }
 
-/** Images, being served. */
-export interface ServedImages {
+/** What's kept, and the images served from it. */
+export interface Kept {
+  readonly renderings: Renderings;
   readonly images: Images;
   /** How big each image in a post is, for those measured. */
   sizes(): MeasuredImage[];
@@ -34,11 +37,13 @@ export interface ServedImages {
   stop(): Promise<void>;
 }
 
-export function startImages(options: ServedImagesOptions): ServedImages {
-  const { asking, database, folder, github, clearing, changed, measured, log } = options;
+export function startKept(options: KeptOptions): Kept {
+  const { asking, database, cacheFolder, github, clearing, changed, measured, log } = options;
   const keptBots = new BotTable(database);
   const sizes = new SizeTable(database);
-  const pictures = new PictureFiles({ folder, log });
+  const pictures = new KeptFiles(PICTURES, { cacheFolder, log });
+  const posts = new KeptFiles(RENDERINGS, { cacheFolder, log });
+  const renderings = new Renderings(posts);
   const bots = new BotPictures({
     ask: (login) => askGitHub(github, login),
     kept: keptBots,
@@ -69,12 +74,13 @@ export function startImages(options: ServedImagesOptions): ServedImages {
       // An account added, or signed in again, may ask what the others couldn't.
       if (event.kind === 'added') bots.release();
       else if (event.kind === 'removed') {
+        renderings.forgetAccount(event.login);
         images.forgetAccount(event.login);
         sizes.clear();
       }
     }),
     clearing.onClear(async () => {
-      const cleared = images.clear();
+      const cleared = Promise.all([renderings.clear(), images.clear()]);
       try {
         keptBots.clear();
         sizes.clear();
@@ -85,14 +91,18 @@ export function startImages(options: ServedImagesOptions): ServedImages {
   ];
   github
     .accounts()
-    .then((accounts) => pictures.sweep(accounts.map(({ account }) => account.login)))
+    .then((accounts) => {
+      const logins = accounts.map(({ account }) => account.login);
+      for (const files of [posts, pictures]) files.sweep(logins);
+    })
     .catch((error: unknown) => log(`Lo's accounts weren't read: ${String(error)}`));
   return {
+    renderings,
     images,
     sizes: () => sizes.all(),
     async stop() {
       for (const stop of stops) stop();
-      await pictures.settled();
+      await Promise.all([posts.settled(), pictures.settled()]);
     },
   };
 }

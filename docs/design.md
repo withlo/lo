@@ -180,9 +180,9 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   settings a tool reads from the folders above its own, such as `~/.cargo/config.toml`, reach the
   language servers Lo runs there. The servers and toolchains Lo downloads, and the syntax index's
   store, are in that folder too.
-- **Images.** Avatars and the images attached to comments are in Lo's cache folder too, for you
-  alone to read, a folder for each account that fetched them. Their names are hashes. Removing an
-  account deletes its folder.
+- **Images and comments.** Avatars, the images attached to comments and the HTML GitHub rendered for
+  posts are in Lo's cache folder too, for you alone to read, in folders of each account that fetched
+  them. Their names are hashes. Removing an account deletes its folders.
 
 ### Per-system code
 
@@ -1245,9 +1245,10 @@ The PR's full GitHub timeline: the description, comments, reviews, pushes and fo
 results, labels, assignments, review requests, cross-references, merges, queue events and
 deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
 it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
-tab's account, so attachments in private repos show. A video plays in its place once you play it,
-and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
-read-only in Lo.
+tab's account, so attachments in private repos show. Lo keeps how GitHub rendered each post, for the
+account that read it, so one you've seen looks that way at once the next time, and offline. A video
+plays in its place once you play it, and `⏎` shows it large. The PR's title, description, labels,
+reviewers and draft status are read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows

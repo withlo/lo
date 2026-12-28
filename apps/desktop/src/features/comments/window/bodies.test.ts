@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { POSTS_AN_ASK, type Bodies } from '../contract.ts';
+import { POSTS_AN_ASK, type AskedPosts, type Bodies, type KeptBodies } from '../contract.ts';
 import { BodyStore, FIRST_WAIT } from './bodies.ts';
 
 const DESCRIPTION = { kind: 'description' } as const;
@@ -9,15 +9,23 @@ const post = (id: string) => ({ kind: 'post', id }) as const;
 /** A post's Markdown, the version of it its HTML is read for. */
 const TEXT = 'Some text';
 
-/** A store whose waits run when a test says, and the asks it made. */
-function storeOf(answer: (posts: string[], description: boolean) => Promise<Bodies>) {
+const NOTHING: KeptBodies = { description: null, posts: [] };
+
+/** A store whose waits run when a test says, and the asks it made, with main keeping nothing. */
+function storeOf(
+  answer: (posts: string[], description: boolean) => Promise<Bodies>,
+  kept: (asked: AskedPosts) => Promise<KeptBodies> = async () => NOTHING,
+) {
   const waits: { run: () => void; wait: number }[] = [];
   const asks: { view: string; posts: string[]; description: boolean }[] = [];
   const store = new BodyStore({
-    ask: (view, posts, description) => {
-      asks.push({ view, posts, description });
+    ask: (asked) => {
+      const posts = asked.posts.map(({ id }) => id);
+      const description = asked.description !== null;
+      asks.push({ view: asked.id, posts, description });
       return answer(posts, description);
     },
+    kept,
     later: (run, wait) => {
       const entry = { run, wait };
       waits.push(entry);
@@ -29,10 +37,17 @@ function storeOf(answer: (posts: string[], description: boolean) => Promise<Bodi
     store,
     asks,
     waits,
+    /** Asks main what it kept of the posts wanted, and nothing of GitHub while asks fail. */
+    seek: async () => {
+      const due = waits.filter(({ wait }) => wait === 0);
+      for (const entry of due) waits.splice(waits.indexOf(entry), 1);
+      for (const { run } of due) run();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
     /** Runs the waits due, and lets their asks answer. */
     tick: async () => {
       for (const { run } of waits.splice(0)) run();
-      await vi.waitFor(() => Promise.resolve());
+      await new Promise((resolve) => setTimeout(resolve, 0));
     },
   };
 }
@@ -178,7 +193,7 @@ describe('BodyStore', () => {
 
   it('counts a post wanted while asks fail as missing, though not asked for yet, and one never wanted not', async () => {
     let fail = 1;
-    const { store, tick } = storeOf((posts, description) =>
+    const { store, seek, tick } = storeOf((posts, description) =>
       fail-- > 0 ? Promise.reject(new Error('offline')) : answered(posts, description),
     );
     const heard = vi.fn<() => void>();
@@ -188,8 +203,11 @@ describe('BodyStore', () => {
     // The ask for another post failed: this one, never wanted, as off screen, isn't missing.
     expect(store.missing('v1', post('b'), TEXT)).toBe(false);
     expect(heard).not.toHaveBeenCalled();
-    // Wanted now, it waits for an ask that works: it's told it's missing, until a read brings it.
+    // Wanted now, it waits for main to say what it kept, and then for an ask that works: it's told
+    // it's missing, until a read brings it.
     store.want('v1', post('b'), TEXT);
+    expect(store.missing('v1', post('b'), TEXT)).toBe(false);
+    await seek();
     expect(heard).toHaveBeenCalledTimes(1);
     expect(store.missing('v1', post('b'), TEXT)).toBe(true);
     await tick();
@@ -199,7 +217,7 @@ describe('BodyStore', () => {
 
   it('tells a post wanted while asks failed, left for a later ask, once one works that it isn’t missing', async () => {
     let asked = 0;
-    const { store, tick } = storeOf((posts, description) => {
+    const { store, seek, tick } = storeOf((posts, description) => {
       asked += 1;
       if (asked === 1) return Promise.reject(new Error('offline'));
       // The ask after is never answered.
@@ -211,6 +229,7 @@ describe('BodyStore', () => {
     const heard = vi.fn<() => void>();
     store.subscribe('v1', post('last'), heard);
     store.want('v1', post('last'), TEXT);
+    await seek();
     expect(store.missing('v1', post('last'), TEXT)).toBe(true);
     await tick();
     // The ask that worked had no room for it: it's asked for next, and on its way again.
@@ -221,13 +240,56 @@ describe('BodyStore', () => {
   });
 
   it('forgets a closed tab’s views, and asks nothing more for them', async () => {
-    const { store, asks, waits, tick } = storeOf(answered);
+    const kept = vi.fn<(asked: AskedPosts) => Promise<KeptBodies>>(async () => NOTHING);
+    const { store, asks, tick } = storeOf(answered, kept);
     store.want('v1', post('a'), TEXT);
     store.want('v2', post('b'), TEXT);
     store.keepOnly(new Set(['v2']));
-    expect(waits).toHaveLength(1);
     await tick();
+    expect(kept.mock.calls.map(([{ id }]) => id)).toEqual(['v2']);
     expect(asks.map((ask) => ask.view)).toEqual(['v2']);
     expect(store.held('v1', post('a'), TEXT)).toBeUndefined();
+  });
+
+  it('holds what main kept until GitHub’s answer, which changes nothing when it says the same', async () => {
+    let answer: (() => void) | undefined;
+    const { store, asks, tick } = storeOf(
+      (posts, description) =>
+        new Promise((resolve) => {
+          answer = () => resolve(answered(posts, description));
+        }),
+      async () => ({
+        description: '<p>Description</p>',
+        posts: [{ id: 'a', html: '<p>Before</p>' }],
+      }),
+    );
+    store.want('v1', DESCRIPTION, TEXT);
+    store.want('v1', post('a'), TEXT);
+    store.want('v1', post('b'), TEXT);
+    const sought = store.sought('v1', post('b'), TEXT);
+    await tick();
+    await sought;
+    const kept = store.held('v1', DESCRIPTION, TEXT);
+    expect(kept?.html).toBe('<p>Description</p>');
+    expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>Before</p>');
+    expect(store.held('v1', post('b'), TEXT)).toBeUndefined();
+    expect(asks).toEqual([{ view: 'v1', posts: ['a', 'b'], description: true }]);
+    answer?.();
+    await vi.waitFor(() => expect(store.held('v1', post('b'), TEXT)).toBeDefined());
+    expect(store.held('v1', DESCRIPTION, TEXT)).toBe(kept);
+    expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>a</p>');
+  });
+
+  it('keeps what main kept while GitHub can’t be read', async () => {
+    const { store, tick } = storeOf(
+      () => Promise.reject(new Error('offline')),
+      async () => ({ description: null, posts: [{ id: 'a', html: '<p>Kept</p>' }] }),
+    );
+    store.want('v1', post('a'), TEXT);
+    store.want('v1', post('b'), TEXT);
+    await tick();
+    expect(store.held('v1', post('a'), TEXT)?.html).toBe('<p>Kept</p>');
+    expect(store.missing('v1', post('a'), TEXT)).toBe(false);
+    expect(store.missing('v1', post('b'), TEXT)).toBe(true);
   });
 });

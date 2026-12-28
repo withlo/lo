@@ -1172,8 +1172,9 @@ Markdown until GitHub's rendering of it is in. One whose Markdown holds an HTML 
 GitHub's rendering draws, holds three `Skeleton` lines at its line height instead (full, full and
 60%), and its rendering takes their place in one Swap. Its Markdown shows only when no rendering is
 coming, or when the reader just sent or saved it: their own text never leaves the screen. One that's
-edited keeps showing what it showed until its new text can take its place. Draw a comment's text
-with the comments feature's `Post`, which does this.
+edited keeps showing what it showed until its new text can take its place. Lo keeps each rendering,
+so a comment that still says what it did draws from it the next time, in its first frame. Draw a
+comment's text with the comments feature's `Post`, which does this.
 
 **Text that changes is drawn into the elements it's in.** `Markdown` matches each part of a new tree
 to the one before, so an open fold stays open, an image isn't loaded again, and the selection and

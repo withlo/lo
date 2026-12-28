@@ -13,7 +13,7 @@ import type { GithubEvent } from '../../accounts/service.ts';
 import type { BotPicture, MeasuredImage } from '../contract.ts';
 import { BotTable } from './bots.ts';
 import { ATTACHMENT_STORE } from './images.ts';
-import { startImages } from './wiring.ts';
+import { startKept } from './wiring.ts';
 
 const migrations = Object.fromEntries(
   Object.entries(
@@ -46,9 +46,9 @@ const post = (login: string, address: string): ImageAsked => ({
   address,
 });
 
-/** Images as main starts them, over a folder and a database of their own. */
+/** What's kept as main starts it, in a folder and a database of its own. */
 async function started() {
-  const folder = await mkdtemp(join(tmpdir(), 'lo-images-'));
+  const folder = await mkdtemp(join(tmpdir(), 'lo-kept-'));
   onTestFinished(() => rm(folder, { recursive: true, force: true }));
   const database = openDatabase(':memory:');
   migrate(database, migrations);
@@ -56,11 +56,11 @@ async function started() {
   const drawnAgain: BotPicture[] = [];
   const measured: MeasuredImage[] = [];
   const said: string[] = [];
-  /** A run of Lo's: its images, and what happens in it. */
+  /** A run of Lo's: what it keeps, and what happens in it. */
   const run = () => {
     const heard: ((event: GithubEvent) => void)[] = [];
     const clears: (() => void | Promise<void>)[] = [];
-    const served = startImages({
+    const kept = startKept({
       asking: {
         fetch: (input) => {
           const { url } = new Request(input);
@@ -75,7 +75,7 @@ async function started() {
         token: () => Promise.resolve(new Token('gho_FAKEVIEWTOKENFAKEVIEWTOKENFAKEVIEWTOK')),
       },
       database,
-      folder: join(folder, 'images'),
+      cacheFolder: folder,
       github: {
         accounts: () =>
           Promise.resolve(
@@ -102,13 +102,16 @@ async function started() {
       log: (line) => said.push(line),
     });
     return {
-      served,
+      kept,
       heard,
       clears,
       async load(login: string, address: string) {
-        await served.images.load(post(login, address));
+        await kept.images.load(post(login, address));
       },
-      avatar: () => served.images.load({ kind: 'avatar', login: 'rozed-bot', size: 56 }),
+      /** Keeps a post account `login` read. */
+      rendered: (login: string) =>
+        kept.renderings.keeping(login)([{ post: 'IC_1', markdown: 'Hi', html: '<p>Hi</p>' }]),
+      avatar: () => kept.images.load({ kind: 'avatar', login: 'rozed-bot', size: 56 }),
       remove(login: string) {
         accounts.splice(accounts.indexOf(login), 1);
         for (const listener of heard) listener({ kind: 'removed', login });
@@ -124,16 +127,16 @@ async function started() {
     accounts,
     measured,
     said,
-    /** What kind of folder each picture is in: an account's, or avatars'. */
+    /** What kind of folder each picture and post is in: an account's, or avatars'. */
     held: async () => {
-      const names = await readdir(join(folder, 'images'), { recursive: true });
-      const files = names.filter((name) => name.includes('/'));
-      return files.map((name) => name.replace(/[-/].*/, '')).toSorted();
+      const names = await readdir(folder, { recursive: true });
+      const files = names.filter((name) => name.split('/').length === 3);
+      return files.map((name) => name.replace(/(?<=\/)([a-z]+)[-/].*/, '$1')).toSorted();
     },
   };
 }
 
-describe('startImages', () => {
+describe('startKept', () => {
   it('keeps nothing an account fetched once it’s removed, but what others did, and no size', async () => {
     const { run, held } = await started();
     const lo = run();
@@ -141,12 +144,14 @@ describe('startImages', () => {
     await lo.load('octocat', attachment(2));
     await lo.load('hubot', attachment(1));
     await lo.avatar();
-    expect(lo.served.sizes()).toHaveLength(2);
+    lo.rendered('octocat');
+    lo.rendered('hubot');
+    expect(lo.kept.sizes()).toHaveLength(2);
     lo.remove('octocat');
     // What's deleted is before Lo has stopped.
-    await lo.served.stop();
-    expect(await held()).toEqual(['account', 'avatars']);
-    expect(lo.served.sizes()).toEqual([]);
+    await lo.kept.stop();
+    expect(await held()).toEqual(['images/account', 'images/avatars', 'posts/account']);
+    expect(lo.kept.sizes()).toEqual([]);
     expect([lo.heard, lo.clears]).toEqual([[], []]);
   });
 
@@ -155,12 +160,14 @@ describe('startImages', () => {
     const lo = run();
     await lo.load('octocat', attachment(1));
     await lo.load('hubot', attachment(1));
-    await lo.served.stop();
+    lo.rendered('octocat');
+    lo.rendered('hubot');
+    await lo.kept.stop();
     accounts.splice(accounts.indexOf('octocat'), 1);
     const next = run();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    await next.served.stop();
-    expect(await held()).toEqual(['account']);
+    await next.kept.stop();
+    expect(await held()).toEqual(['images/account', 'posts/account']);
   });
 
   it('keeps nothing as the cache is cleared, and measures each image again after', async () => {
@@ -171,17 +178,21 @@ describe('startImages', () => {
     await lo.load('octocat', attachment(1));
     await lo.load('octocat', BADGE);
     await lo.avatar();
-    expect(lo.served.sizes()).toContainEqual(size);
+    lo.rendered('octocat');
+    const late = lo.kept.renderings.keeping('octocat');
+    expect(lo.kept.sizes()).toContainEqual(size);
     await lo.clear();
+    // Read before it was cleared, so not kept.
+    late([{ post: 'IC_1', markdown: 'Hi', html: '<p>Hi</p>' }]);
     expect(await held()).toEqual([]);
-    expect(lo.served.sizes()).toEqual([]);
+    expect(lo.kept.sizes()).toEqual([]);
     expect(new BotTable(database).read('cursor')).toBeUndefined();
     measured.length = 0;
     await lo.load('octocat', attachment(1));
     expect(measured).toEqual([size]);
-    expect(lo.served.sizes()).toEqual([size]);
-    await lo.served.stop();
-    expect(await held()).toEqual(['account']);
+    expect(lo.kept.sizes()).toEqual([size]);
+    await lo.kept.stop();
+    expect(await held()).toEqual(['images/account']);
     expect(said).toEqual([]);
   });
 
@@ -193,6 +204,6 @@ describe('startImages', () => {
     expect(said).toHaveLength(1);
     await expect(lo.clear()).rejects.toThrow('comments_sizes');
     expect(await held()).toEqual([]);
-    await lo.served.stop();
+    await lo.kept.stop();
   });
 });
