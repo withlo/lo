@@ -100,18 +100,22 @@ interface OnPullRequest {
   readonly number: number;
 }
 
-/** Makes the tree of `text`, a post's Markdown on pull request `pull`, as one with no HTML. */
-export function treeOf(text: string, pull: OnPullRequest, signal?: AbortSignal): Promise<Rendered> {
+/** The trees being made of comments' text, each once however many ask for it. */
+const making = new Map<string, Promise<Rendered>>();
+
+/** Makes the tree of `text`, a comment's Markdown on pull request `pull`. */
+export function treeOf(text: string, pull: OnPullRequest): Promise<Rendered> {
   const { owner, repo, number } = pull;
-  return commentsJobs().render(
-    {
-      html: null,
-      markdown: text.slice(0, MARKDOWN_LIMIT),
-      repo: { owner, name: repo },
-      page: `https://github.com/${owner}/${repo}/pull/${number}`,
-    },
-    { signal },
-  );
+  const page = `https://github.com/${owner}/${repo}/pull/${number}`;
+  const key = JSON.stringify([page, text]);
+  const under = making.get(key);
+  if (under) return under;
+  const markdown = text.slice(0, MARKDOWN_LIMIT);
+  const made = commentsJobs()
+    .written({ markdown, repo: { owner, name: repo }, page })
+    .finally(() => making.delete(key));
+  making.set(key, made);
+  return made;
 }
 
 /**
@@ -135,20 +139,28 @@ const TREE_AFTER = 100;
 
 /**
  * What makes the tree of a comment box's text as it's typed, so that what's sent has it at the press
- * and draws formatted from its first frame. It keeps the last one alone.
+ * and draws formatted from its first frame: one tree at a time, and it keeps the last alone.
  */
 export class TreeAhead {
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #making: AbortController | undefined;
+  #next: { readonly text: string; readonly pull: OnPullRequest } | undefined;
+  #busy = false;
   #made: { readonly text: string; readonly rendered: Rendered } | undefined;
+
+  /**
+   * The box opens on pull request `pull` with `text`, whose tree is made now, even of none: what
+   * makes it is then ready for the first one typed.
+   */
+  opened(text: string, pull: OnPullRequest): void {
+    this.#next = { text, pull };
+    void this.#make();
+  }
 
   /** The box holds `text` now, on pull request `pull`: its tree is made once typing pauses. */
   typed(text: string, pull: OnPullRequest): void {
+    this.#next = { text, pull };
     clearTimeout(this.#timer);
-    this.#making?.abort();
-    this.#made = undefined;
-    if (text.trim() === '') return;
-    this.#timer = setTimeout(() => void this.#make(text, pull), TREE_AFTER);
+    this.#timer = setTimeout(() => void this.#make(), TREE_AFTER);
   }
 
   /** The box's `text` is sent or saved on view `view`: its tree, if it's made, is kept for it. */
@@ -158,15 +170,18 @@ export class TreeAhead {
     keepWrittenTree(view, text, this.#made.rendered);
   }
 
-  async #make(text: string, pull: OnPullRequest): Promise<void> {
-    const making = new AbortController();
-    this.#making = making;
+  async #make(): Promise<void> {
+    const next = this.#next;
+    if (!next || this.#busy || this.#made?.text === next.text) return;
+    this.#busy = true;
     try {
-      const rendered = await treeOf(text, pull, making.signal);
-      if (!making.signal.aborted) this.#made = { text, rendered };
+      this.#made = { text: next.text, rendered: await treeOf(next.text, next.pull) };
     } catch {
-      // Sent without it, its tree is made then, and what's wrong said.
+      // Sent without it, its tree is asked for again then, and what's wrong is said.
     }
+    this.#busy = false;
+    // Typed in meanwhile: it's behind.
+    if (this.#next !== next) void this.#make();
   }
 }
 
