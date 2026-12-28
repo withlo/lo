@@ -40,6 +40,8 @@ export interface TabStore {
   /** The accounts the open tabs of `repo` act as, as `TabService.acting` gives them. */
   acting(repo: RepoRef): string[];
   keep(id: string, kept: Kept): void;
+  /** Account `login` was removed: what's kept of where the reader was in tabs acting as it goes. */
+  forgetAccount(login: string): void;
 }
 
 export interface WatcherOptions {
@@ -75,6 +77,8 @@ export class Watcher {
     this.#stop.push(
       github.onEvent((event) => {
         if (event.kind === 'removed') {
+          // While its tabs still act as it.
+          options.store.forgetAccount(event.login);
           for (const tab of this.#tabs.values()) tab.accountGone(event.login);
           this.#forgetAccount(event.login);
         } else if (event.kind === 'added') {

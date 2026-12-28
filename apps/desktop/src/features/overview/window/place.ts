@@ -4,6 +4,7 @@
 // is read from its top.
 
 import { blockNumber, blockStops } from '@lo/ui/overview';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { z } from 'zod';
 
 import { tabState } from '../../tab/window/shared.ts';
@@ -53,4 +54,55 @@ export function putAt(scroller: HTMLElement, place: OverviewPlace): void {
   if (!block) return;
   const top = block.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   scroller.scrollTop += top - place.top;
+}
+
+/** The scrolling element of the overview drawn in `box`. */
+function scrollerIn(box: HTMLElement | null): HTMLElement | null {
+  return box?.querySelector<HTMLElement>('.lo-ov') ?? null;
+}
+
+/**
+ * Opens overview `of`, drawn in `box`, where the reader last was in it in tab `tab`, and keeps where
+ * they are from the time it's `seen`: as they stop scrolling, as another comes in its place, and as
+ * it goes from the screen.
+ */
+export function useKeptPlace(
+  tab: string,
+  of: string,
+  box: RefObject<HTMLDivElement | null>,
+  seen: boolean,
+): void {
+  /** How far it was scrolled as it was put back, until it's seen. */
+  const put = useRef<number | undefined>(undefined);
+  /** The overview that's drawn, and the last whose place was kept. */
+  const drawn = useRef(of);
+  drawn.current = of;
+  const last = useRef<string | undefined>(undefined);
+  const back = () => {
+    const place = places.get(tab);
+    const scroller = scrollerIn(box.current);
+    if (place?.of !== of || !scroller) return;
+    putAt(scroller, place);
+    put.current = scroller.scrollTop;
+  };
+  // Before its blocks look how near the screen they are, so those near its place draw first.
+  useLayoutEffect(back, []);
+  useLayoutEffect(() => {
+    const scroller = scrollerIn(box.current);
+    if (!seen || !scroller) return undefined;
+    // What's above it drew unseen meanwhile, unless a jump into it went elsewhere since.
+    if (put.current === scroller.scrollTop) back();
+    put.current = undefined;
+    const keep = () => places.set(tab, placeIn(scroller, of));
+    // Come in place of another, it's where that left the screen until the reader scrolls it.
+    if (last.current !== undefined && last.current !== of) keep();
+    last.current = of;
+    scroller.addEventListener('scrollend', keep);
+    return () => {
+      scroller.removeEventListener('scrollend', keep);
+      // With another drawn in its place already, where it was can't be read any more.
+      if (drawn.current === of) keep();
+    };
+    // `back` reads what it needs as it runs.
+  }, [tab, of, box, seen]);
 }

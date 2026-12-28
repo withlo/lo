@@ -161,6 +161,19 @@ describe('a PNG', () => {
     expect(imageOrientation(pngWith(40, 20, damaged, six))).toBe(6);
   });
 
+  test('has 64 KB of its Exif data looked at, and no more', () => {
+    const six = tiff([orientation(6)]);
+    const long = (length: number) => eXIf(join(six, new Uint8Array(length - six.length)));
+    const most = 64 * 1024;
+    expect(imageOrientation(pngWith(40, 20, long(most)))).toBe(6);
+    expect(imageOrientation(pngWith(40, 20, long(most + 1)))).toBe(1);
+    // Nor in all, by one after another that's damaged; one that still fits is.
+    const half = long(most / 2 + 1);
+    const damaged = Uint8Array.from(half).with(half.length - 1, half.at(-1)! ^ 1);
+    expect(imageOrientation(pngWith(40, 20, damaged, half))).toBe(1);
+    expect(imageOrientation(pngWith(40, 20, damaged, half, eXIf(six)))).toBe(6);
+  });
+
   test('holds TIFF data alone, with nothing before it', () => {
     const prefixed = eXIf(join('Exif', [0, 0], tiff([orientation(6)])));
     expect(imageOrientation(pngWith(40, 20, prefixed))).toBe(1);

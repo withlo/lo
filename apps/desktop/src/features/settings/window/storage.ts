@@ -1,5 +1,5 @@
-// The cache as Settings knows it: how much room its local copies take, as main last said, and its
-// folder, which "Show cache folder" shows in Finder. The Cache row and the command read the same.
+// The cache as Settings knows it: how much room it takes, as main last said, and its folder, which
+// "Show cache folder" shows in Finder. The Cache row and the command read the same.
 
 import { createStore } from 'zustand/vanilla';
 
@@ -12,7 +12,7 @@ export const cacheStore = createStore<{ readonly usage: CacheUsage | undefined }
   usage: undefined,
 }));
 
-/** Asks main how much room the local copies take, for the Cache row and the command. */
+/** Asks main how much room the cache takes, for the Cache row and the command. */
 export function measureCache(): void {
   client(contract)
     .cacheUsage()
@@ -21,7 +21,7 @@ export function measureCache(): void {
       (error: unknown) => {
         console.error("Lo couldn't measure the cache:", error);
         // Better to say there are no copies to show than to go on saying it's measuring them.
-        cacheStore.setState({ usage: { status: 'unavailable' } });
+        cacheStore.setState({ usage: { status: 'unavailable', images: 0 } });
       },
     );
 }

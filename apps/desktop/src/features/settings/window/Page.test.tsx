@@ -22,8 +22,12 @@ beforeAll(() => {
   holdRegistry(createRegistry(feature.commands, 'mac'));
 });
 
+/** How many states main has said, each newer than the last. */
+let version = 0;
+
 const settings = (problems: SettingsState['problems'] = []) =>
   ({
+    version: (version += 1),
     file: '~/.config/lo/settings.json',
     values: {},
     inFile: [],

@@ -22,6 +22,7 @@ import {
 import { Decoration, type DecorationSet, EditorView, lineNumbers } from '@codemirror/view';
 
 import {
+  type Away,
   type HeaderTarget,
   KEY_EVENT,
   type KeySource,
@@ -45,11 +46,11 @@ import type {
   Spot,
   VimKey,
 } from './api.ts';
-import { drawnTop, lineOnScreen, partlyOnScreen } from './aligner.ts';
+import { drawnBottom, drawnTop, lineOnScreen, partlyOnScreen } from './aligner.ts';
 import { codeEditor } from './editor.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type HintAt, hintRanges, hintsOf, sameHintList } from './hints.ts';
-import { landLine } from './landing.ts';
+import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
 import {
   addCodeEditor,
   clearVim,
@@ -67,6 +68,8 @@ import {
 } from './keys.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
+import { heldByScreenKey } from './screen.ts';
+import { lineInSight } from './sight.ts';
 import { watchRests, type Word, wordAnchor, wordUnder } from './words.ts';
 
 /** Opens a whole-file view of `init`'s file in `parent`, which tells `on` what happens in it. */
@@ -128,10 +131,10 @@ class WholeFile implements FileView {
   readonly #said: { cursor?: string; mode: Mode } = { mode: 'normal' };
   readonly #stops: (() => void)[] = [];
   /**
-   * How far under the box's top the line of the scroll the editor asks for next goes, when the view
-   * asked for it: only the box takes it.
+   * The scroll the view asked the editor for, to where a line starts, and how far under the box's
+   * top that line goes: only the box takes it.
    */
-  #ownScroll: number | undefined;
+  #ownScroll: { readonly pos: number; readonly down: number } | undefined;
 
   constructor(parent: HTMLElement, init: FileInit, on: FileEvents) {
     installVim();
@@ -179,7 +182,17 @@ class WholeFile implements FileView {
         const { doc } = view.state;
         const before = doc.lineAt(Math.min(from, doc.length)).number;
         const after = doc.lineAt(Math.min(to, doc.length)).number;
-        if (before !== after) this.#on.jumped(this.#spot(before), this.#spot(after));
+        if (before === after) return;
+        // Vim says where it goes before it's there: what an earlier jump has yet to scroll comes
+        // first, so what's on screen is what the reader sees.
+        if (handlingKey(view)) view.lineBlockAtHeight(0);
+        queueMicrotask(() => {
+          const { state } = view;
+          // One of Vim's keys that go by the screen, as `H`, leaves the screen where it is.
+          if (!view.dom.isConnected || heldByScreenKey(view)) return;
+          if (state.doc.lineAt(state.selection.main.head).number === after) this.#bring(after, 0);
+        });
+        this.#on.jumped(this.#spot(before), this.#spot(after));
       },
       // What a key did is said once Vim is done with it, never what it passed through.
       settled: () => {
@@ -284,13 +297,37 @@ class WholeFile implements FileView {
     const line = this.#view.state.doc.line(found.line);
     // What Vim was in the middle of, such as a count typed before `⌃o`, ends here.
     this.clearPending();
-    // Its scroll is the editor's own, whatever the view asked for before it.
-    this.#ownScroll = undefined;
+    // What an earlier jump has yet to scroll comes first.
+    this.#view.lineBlockAtHeight(0);
     this.#view.dispatch({
       selection: { anchor: line.from + Math.min(found.column, line.length) },
-      scrollIntoView: true,
     });
+    this.#bring(found.line, LAND_ROOM);
     return true;
+  }
+
+  /**
+   * Brings line `number`, where the cursor just came, to where the code around it can be read, as
+   * a jump in the diff lands: where it is, if it's on screen whole with `room` lines under it, or
+   * else a quarter of the way down.
+   */
+  #bring(number: number, room: number): void {
+    const view = this.#view;
+    const { from } = view.state.doc.line(number);
+    const { top: screen } = this.dom.getBoundingClientRect();
+    const height = this.dom.clientHeight;
+    const top = drawnTop(view, from);
+    const bottom = drawnBottom(view, from);
+    const under = room * view.defaultLineHeight;
+    if (
+      top !== undefined &&
+      bottom !== undefined &&
+      top >= screen - 1 &&
+      bottom + under <= screen + height + 1
+    ) {
+      return;
+    }
+    this.#showAt(number, height * LAND_AT);
   }
 
   land(at: Target): void {
@@ -355,19 +392,22 @@ class WholeFile implements FileView {
 
   /** Scrolls the box, and nothing around it, to put line `number` `down` pixels under its top. */
   #showAt(number: number, down: number): void {
-    const { from } = this.#view.state.doc.line(number);
-    this.#ownScroll = down;
-    this.#view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start' }) });
+    const pos = this.#view.state.doc.line(number).from;
+    this.#ownScroll = { pos, down };
+    this.#view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start' }) });
   }
 
-  /** Takes the scroll `#showAt` asked for, once the editor has laid the line out. */
+  /**
+   * Takes the scroll `#showAt` asked for, once the editor has laid the line out. A move of the
+   * cursor since, as `j` makes, scrolls as the editor does.
+   */
   #scrollOwn(view: EditorView, range: SelectionRange): boolean {
-    const down = this.#ownScroll;
-    if (down === undefined) return false;
+    const own = this.#ownScroll;
     this.#ownScroll = undefined;
+    if (own?.pos !== range.head) return false;
     const box = this.dom.getBoundingClientRect();
     const top = view.documentTop + view.lineBlockAt(range.head).top;
-    this.dom.scrollTop += top - box.top - down;
+    this.dom.scrollTop += top - box.top - own.down;
     return true;
   }
 
@@ -479,7 +519,7 @@ class WholeFile implements FileView {
       const screen = this.dom.getBoundingClientRect().top;
       const to = peekShownAt(top - screen, bottom - top, this.dom.clientHeight);
       if (to === undefined) return;
-      // Its scroll is the editor's own, as a jump's, whatever the view asked for before it.
+      // Its scroll is the editor's own, whatever the view asked for before it.
       this.#ownScroll = undefined;
       view.dispatch({
         selection: { anchor: line.from + Math.min(block.at.column ?? 0, line.length) },
@@ -548,7 +588,24 @@ class WholeFile implements FileView {
       pending: vimPending(view),
       count: vimCount(view),
       target,
+      away: this.#away(),
       plain: !vimOn(),
+    };
+  }
+
+  /** While the cursor's line is out of sight, what brings it back. Its file is the one there is. */
+  #away(): Away | undefined {
+    const view = this.#view;
+    if (!this.#showing()) return undefined;
+    // One a key just moved comes on screen as the editor measures.
+    view.lineBlockAtHeight(0);
+    const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
+    if (lineInSight(view, from, this.dom.getBoundingClientRect())) return undefined;
+    return {
+      line: () => {
+        this.#showAt(number, this.dom.clientHeight * LAND_AT);
+        landLine(view, number);
+      },
     };
   }
 

@@ -123,17 +123,25 @@ export function isSvg(bytes: Uint8Array): boolean {
   return /^\s*</.test(start) && /<(?:[\w.-]+:)?svg[\s/>]/.test(start);
 }
 
+/** How big a picture is as it's drawn, in whole pixels. */
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
 /**
- * `bytes`, an SVG file, as Lo draws it anew, or why it doesn't. `pixels` says what a picture in it
- * is, or what stops Lo from showing that one.
+ * `bytes`, an SVG file, as Lo draws it anew, or why it doesn't. With it, how big it says it is: one
+ * that doesn't say is as wide as what it's in. `pixels` says what a picture in it is, or what stops
+ * Lo from showing that one.
  */
 export function redraw(
   bytes: Uint8Array,
   pixels: (bytes: Uint8Array) => Pixels | string,
   limits: SvgLimits = SVG_LIMITS,
-): { svg: string } | { why: string } {
+): { svg: string; size: Size | undefined } | { why: string } {
   try {
-    return { svg: new Drawing(limits, pixels).file(bytes) };
+    const drawing = new Drawing(limits, pixels);
+    return { svg: drawing.file(bytes), size: drawing.size };
   } catch (error) {
     if (error instanceof Refused) return { why: error.message };
     throw error;
@@ -162,6 +170,8 @@ class Drawing {
   #hasFile = false;
   /** The picture it all goes in, once that's known. */
   view: View | undefined;
+  /** How big that says it is. */
+  size: Size | undefined;
 
   constructor(limits: SvgLimits, pixels: (bytes: Uint8Array) => Pixels | string) {
     this.#limits = limits;
@@ -260,6 +270,9 @@ class Drawing {
   }
 }
 
+/** `side` in whole pixels, one at least. */
+const whole = (side: number) => Math.max(1, Math.round(side));
+
 /** The address that holds `bytes`. */
 function held(contentType: string, bytes: Uint8Array): string {
   return `data:${contentType};base64,${Buffer.from(bytes).toString('base64')}`;
@@ -309,9 +322,12 @@ class Writer {
   picture(): string {
     const { root } = this.#reader;
     const said = this.#said(root);
-    const sizes = this.#frame(said.own);
+    const { sizes, size } = this.#frame(said.own);
     const matrix = this.#placed?.(this.#view) ?? SAME;
-    this.#drawing.view ??= this.#view;
+    if (!this.#drawing.view) {
+      this.#drawing.view = this.#view;
+      this.#drawing.size = size;
+    }
     if (said.looks.has('mask') || said.looks.has('clip-path')) throw unknown('mask');
     const { text, around } = this.#within({ ...START, matrix }, said);
     const inside = this.#inside(root, around);
@@ -319,8 +335,8 @@ class Writer {
     return tag('svg', start, inside + this.#defs);
   }
 
-  /** How large the file is, as it's written again, and what it shows (`#view`). */
-  #frame(own: ReadonlyMap<string, string>): string {
+  /** How large the file is, as it's written again and in pixels, and what it shows (`#view`). */
+  #frame(own: ReadonlyMap<string, string>): { sizes: string; size: Size | undefined } {
     const [width, height] = SIZE.map((name) => {
       const length = this.#length(own, name);
       const { pixels = 1, share = 1 } = length ?? {};
@@ -344,7 +360,13 @@ class Writer {
     const sizes = [width, height].map((length, at) =>
       length === undefined ? '' : ` ${SIZE[at]}="${length.text}"`,
     );
-    return `${sizes.join('')} viewBox="${x} ${y} ${wide} ${tall}"`;
+    // Either side it leaves out follows the other, in the shape of what it shows.
+    const across = width?.pixels ?? ((height?.pixels ?? 0) * wide) / tall;
+    const down = height?.pixels ?? ((width?.pixels ?? 0) * tall) / wide;
+    return {
+      sizes: `${sizes.join('')} viewBox="${x} ${y} ${wide} ${tall}"`,
+      size: across > 0 && down > 0 ? { width: whole(across), height: whole(down) } : undefined,
+    };
   }
 
   /** What `node` says of itself, all of which Lo knows. */

@@ -209,8 +209,9 @@ export type Without = z.output<typeof without>;
 /**
  * The tabs in the strip's order, and the one on screen. There's always at least one. `places` has
  * where the reader was in each view of a pull request's tab, by the view's id, for those anything is
- * kept of: with the tabs, so a tab that's back shows its place from its first frame. `without` has
- * what a view is drawn without, by its id, with them too, so what stopped the window isn't drawn.
+ * kept of: with the tabs, so a tab that's back shows its place from its first frame. As they change,
+ * it has only those of the views that came since the tabs were last sent. `without` has what a view
+ * is drawn without, by its id, with them too, so what stopped the window isn't drawn.
  */
 export const tabs = z.strictObject({
   tabs: z.array(tab).min(1),

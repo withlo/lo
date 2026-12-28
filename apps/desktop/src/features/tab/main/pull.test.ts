@@ -1131,11 +1131,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   });
 
   it.each([
-    ['its diff is drawn', 'drawn'],
-    ['a review box names it', 'stay'],
+    ['its diff is drawn', 'drawn', APP_PULL.firstHead],
+    ['a comparison that ends at an earlier revision is drawn', 'drawn', APP_PULL.firstBase],
+    ['a review box names it', 'stay', APP_PULL.firstHead],
   ] as const)(
     'keeps a head from the cache on screen once %s, and offers GitHub’s as a newer push',
-    async (_, how) => {
+    async (_, how, head) => {
       const { cache, git } = await saved(true);
       const gate = gated('app_e2e');
       let calls = 0;
@@ -1155,7 +1156,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       // GitHub can't be asked yet: the cache's older head stands in, and the reader has it in front
       // of them.
       await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
-      tab[how](APP_PULL.firstHead);
+      tab[how](head);
       gate.open();
 
       // GitHub's answer no longer replaces it: it's a newer push to load.

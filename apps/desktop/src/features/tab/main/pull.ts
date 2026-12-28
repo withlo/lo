@@ -485,12 +485,16 @@ export class PullTab {
     this.#publish();
   }
 
-  /** The diff is drawn at `head`, which stays on screen if it's there now. */
+  /**
+   * The diff is drawn at `head`: the head on screen, or an earlier revision, which what's compared
+   * ends at. The head on screen stays either way.
+   */
   drawn(head: string): void {
-    if (this.#closed || head !== this.#shown) return;
-    this.#drawnAt = head;
-    if (this.#provisional) this.stay(head);
-    else this.#tellInfo();
+    const shown = this.#shown;
+    if (this.#closed || shown === undefined) return;
+    if (head === shown) this.#drawnAt = head;
+    if (this.#provisional) this.stay(shown);
+    else if (head === shown) this.#tellInfo();
   }
 
   /**

@@ -21,6 +21,8 @@ import {
   type RenderThread,
 } from '@lo/ui/code';
 import {
+  BLOCK_ATTRIBUTE,
+  blockNumber,
   CodeBlock,
   CodeBody,
   CodeFlag,
@@ -191,9 +193,12 @@ function CodeRoom({
       };
     }
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const sized = new ResizeObserver(() =>
-      keepRoom(tab, commit, target, element.getBoundingClientRect()),
-    );
+    const block = element.closest(`[${BLOCK_ATTRIBUTE}]`);
+    const at = (block && blockNumber(block)) ?? 0;
+    const sized = new ResizeObserver(() => {
+      const { width, height } = element.getBoundingClientRect();
+      keepRoom(tab, commit, target, { at, width, height });
+    });
     sized.observe(element);
     return () => sized.disconnect();
   }, [tab, commit, target, holds]);

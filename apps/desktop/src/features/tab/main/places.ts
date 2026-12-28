@@ -14,19 +14,24 @@ import {
 } from '../contract.ts';
 
 export interface TabPlaces {
-  /** What's kept of every view of the pull request's tabs `open`, by the view's id. */
-  of(open: readonly { readonly id: string; readonly number: number }[]): Record<string, ViewPlace>;
+  /** What's kept of each of `views`, those of the pull request's tabs `open`, by the view's id. */
+  of(
+    open: readonly { readonly id: string; readonly number: number }[],
+    views: ReadonlySet<string>,
+  ): Record<string, ViewPlace>;
   /** Part `part` of the place in tab `tab`'s view of `layer`, if it's kept. */
   get(tab: string, layer: number, part: PlacePart): string | undefined;
   /** Keeps `place` as part `part` of the place in tab `tab`'s view of `layer`, or forgets it. */
   keep(tab: string, layer: number, part: PlacePart, place: string | undefined): void;
-  /** Forgets the places in every tab but `open`, by their ids: the others closed. */
-  only(open: ReadonlySet<string>): void;
+  /** Forgets the places in every tab but `tabs`, by their ids. */
+  only(tabs: ReadonlySet<string>): void;
 }
 
 /** The places `tab_places` holds, read now, with each written back as it's kept. */
 export function createTabPlaces(database: Database): TabPlaces {
   const kept = new Map<string, Map<number, ViewPlace>>();
+  /** The tabs with a row in the table, whether or not this Lo reads it. */
+  const stored = new Set<string>();
   const take = (tab: string, layer: number, part: PlacePart, place: string | undefined) => {
     const layers = kept.get(tab) ?? new Map<number, ViewPlace>();
     const { [part]: _was, ...rest }: ViewPlace = layers.get(layer) ?? {};
@@ -39,19 +44,23 @@ export function createTabPlaces(database: Database): TabPlaces {
   };
   for (const row of database.prepare('SELECT tab, layer, part, place FROM tab_places').all()) {
     const { tab, place } = row;
+    if (typeof tab !== 'string') continue;
+    stored.add(tab);
     const layer = pullNumber.safeParse(row.layer);
     // One a newer Lo keeps is left where it is.
     const part = placePart.safeParse(row.part);
-    if (typeof tab !== 'string' || typeof place !== 'string' || place.length > PLACE_LIMIT)
-      continue;
+    if (typeof place !== 'string' || place.length > PLACE_LIMIT) continue;
     if (layer.success && part.success) take(tab, layer.data, part.data, place);
   }
 
   return {
-    of(open) {
+    of(open, views) {
       const places: Record<string, ViewPlace> = {};
       for (const tab of open) {
-        for (const [layer, place] of kept.get(tab.id) ?? []) places[viewId(tab, layer)] = place;
+        for (const [layer, place] of kept.get(tab.id) ?? []) {
+          const view = viewId(tab, layer);
+          if (views.has(view)) places[view] = place;
+        }
       }
       return places;
     },
@@ -71,14 +80,16 @@ export function createTabPlaces(database: Database): TabPlaces {
              ON CONFLICT (tab, layer, part) DO UPDATE SET place = excluded.place`,
           )
           .run(tab, layer, part, place);
+        stored.add(tab);
       }
       take(tab, layer, part, place);
     },
 
-    only(open) {
-      for (const tab of kept.keys()) {
-        if (open.has(tab)) continue;
+    only(tabs) {
+      for (const tab of stored) {
+        if (tabs.has(tab)) continue;
         database.prepare('DELETE FROM tab_places WHERE tab = ?').run(tab);
+        stored.delete(tab);
         kept.delete(tab);
       }
     },

@@ -12,19 +12,24 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 import type * as Menus from '../../../window/commands/menus.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { defineView, Slots } from '../../../window/slots.tsx';
-import type { PullView } from '../contract.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type { LocalState, PullView } from '../contract.ts';
 import feature from './index.ts';
 import { blocked } from './banners.ts';
-import { Banners, TabFailed, useHeaderConnection } from './Notes.tsx';
+import { Banners, LocalItem, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { refreshingStore } from './refresh.ts';
 import { banners, type BannerSaid, type PullTab } from './shared.ts';
 import { showTabs } from './store.ts';
 
-/** The views main was asked to draw whole again. */
-const whole = vi.hoisted(() => ({ asked: [] as string[] }));
+/** The views main was asked to draw whole again, and what trying again gives. */
+const { whole, retried } = vi.hoisted(() => ({
+  whole: { asked: [] as string[] },
+  retried: vi.fn<() => Promise<void>>(),
+}));
 vi.mock('./main.ts', () => ({
   main: () => ({
     reload: () => Promise.resolve(),
+    retry: retried,
     showWhole: ({ id }: { id: string }) => {
       whole.asked.push(id);
       return Promise.resolve();
@@ -370,9 +375,9 @@ function Header({ view }: { view: PullView }) {
   return <PRHeader number={80} connection={useHeaderConnection(TAB, view)} />;
 }
 
-/** What the chip's details say on their line, a line each, once it's pressed. */
-async function chipLines(view: PullView): Promise<string[]> {
-  // The window's root, which the details are drawn into.
+/** Draws `node` and opens its details with its button, which are then the last in what it returns. */
+async function openDetails(node: ReactNode, button: string): Promise<HTMLElement> {
+  // The window's root, which details are drawn into.
   let root = document.getElementById('root');
   if (!root) {
     const made = document.body.appendChild(document.createElement('div'));
@@ -380,12 +385,17 @@ async function chipLines(view: PullView): Promise<string[]> {
     onTestFinished(() => made.remove());
     root = made;
   }
-  const host = draw(<Header view={view} />);
-  click(host.querySelector('header button'));
+  click(draw(node).querySelector(button));
   await act(async () => {
     await Promise.resolve();
     await Promise.resolve();
   });
+  return root;
+}
+
+/** What the chip's details say on their line, a line each, once it's pressed. */
+async function chipLines(view: PullView): Promise<string[]> {
+  const root = await openDetails(<Header view={view} />, 'header button');
   const line = [...root.querySelectorAll('[role="dialog"]')].at(-1)?.querySelector('p');
   return [...(line?.childNodes ?? [])].map((part) => part.textContent ?? '');
 }
@@ -445,6 +455,42 @@ describe('a read that fails after the view was drawn', () => {
       problem: { kind: 'failed', cause: { kind: 'offline' }, retryAt: Date.now() + 20_000 },
     };
     expect(draw(<Chip view={away} />).textContent).toBe('none');
+  });
+});
+
+describe('the local copy, on a full disk', () => {
+  const full: LocalState = { kind: 'failed', failure: 'diskFull' };
+
+  it('says there that the cache couldn’t be cleared, and fetches again with what could', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cleared = { now: false };
+    installBridge({
+      'settings.clearCache': () => {
+        if (!cleared.now) throw new Error('The database is locked.');
+        return { kept: 0 };
+      },
+    });
+    retried.mockResolvedValue();
+    const root = await openDetails(<LocalItem tab={TAB} local={full} view={undefined} />, 'button');
+    const button = () => [...root.querySelectorAll('[role="dialog"] button')].at(-1) ?? null;
+    const says = () => [
+      root.querySelector('[role="dialog"] [role="alert"] p')?.textContent,
+      button()?.textContent,
+    ];
+    /** Presses the button, and lets what that asks main for answer. */
+    const press = async () => {
+      click(button());
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    };
+    expect(says()).toEqual(['Can’t fetch the local copy', 'Clear cache']);
+    await press();
+    expect(says()).toEqual(['Couldn’t clear the cache', 'Try again']);
+    expect(retried).toHaveBeenCalledTimes(1);
+    expect(quiet).toHaveBeenCalledTimes(1);
+    cleared.now = true;
+    await press();
+    expect(says()).toEqual(['Can’t fetch the local copy', 'Clear cache']);
+    expect(retried).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -194,7 +194,14 @@ function pollerOf(history: PushHistory | undefined) {
   };
 }
 
-/** A tab's revisions, with a fresh database, and what they sent collected. */
+/** What's noted of each pull request's revisions, in a fresh database. */
+function marksOf(): Marks {
+  const database = openDatabase(':memory:');
+  migrate(database, migrations);
+  return new Marks(database);
+}
+
+/** A tab's revisions, with a fresh database unless `marks` has one, and what they sent collected. */
 function revisionsTab(options: {
   repo: Repo | undefined;
   history: PushHistory | undefined;
@@ -204,9 +211,7 @@ function revisionsTab(options: {
   holdLimit?: number;
   settleLimit?: number;
 }) {
-  const database = openDatabase(':memory:');
-  migrate(database, migrations);
-  const marks = options.marks ?? new Marks(database);
+  const marks = options.marks ?? marksOf();
   const sent: ComparisonView[] = [];
   const logged: string[] = [];
   let changes = 0;
@@ -387,6 +392,75 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(made.kept).toEqual(compared));
   });
 
+  it('opens on an earlier revision each time Lo starts, the newest still last seen here, and stays there through a push', async () => {
+    const compared = { from: null, to: APP_PULL.firstHead };
+    const newer = 'c'.repeat(40);
+    const marks = marksOf();
+    marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    for (const start of ['the first', 'the second']) {
+      const made = revisionsTab({
+        repo: await e2eClone(),
+        history: await e2eHistory(),
+        marks,
+        kept: JSON.stringify(compared),
+        holdLimit: 30_000,
+      });
+      // As Lo saved it, before GitHub answers.
+      made.tab.update({ ...e2eInfo(), provisional: true, saved: true });
+      const screen = await made.onScreen((shown) => shown.kind === 'revisions');
+      if (screen.kind !== 'revisions') throw new Error('not comparing');
+      expect(screen.comparing.new.head, start).toBe(APP_PULL.firstHead);
+      made.tab.drawn(APP_PULL.firstHead);
+      // The head on screen stays, so GitHub's answer is a newer push to load.
+      made.tab.update({ ...e2eInfo(), latest: newer });
+      await made.settled((sent) => sent.revisions.length === 3);
+      const still = made.tab.onScreen();
+      expect(still.kind === 'revisions' && still.comparing).toBe(screen.comparing);
+      made.tab.left();
+      expect(marks.lastSeen(LOGIN, PULL), start).toBe(APP_PULL.head);
+      expect(made.kept).toEqual(compared);
+      made.tab.close();
+    }
+  });
+
+  it('keeps what it compared as Lo quit while that’s only offered, until the reader picks another', async () => {
+    const compared = { from: APP_PULL.firstHead, to: APP_PULL.head };
+    const made = revisionsTab({
+      repo: await e2eClone(),
+      history: await e2eHistory(),
+      kept: JSON.stringify(compared),
+      holdLimit: 50,
+    });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    // The local copy is late: the whole pull request is drawn, and the comparison offered.
+    made.tab.update(e2eInfo({ kind: 'fetching', progress: null, attempt: 1 }));
+    const view = await made.settled((sent) => sent.offered !== null);
+    expect(view.offered).toEqual(compared);
+    expect(made.kept).toEqual(compared);
+    made.tab.update(e2eInfo());
+    await made.settled((sent) => sent.revisions.some((revision) => revision.rebased));
+    expect(made.kept).toEqual(compared);
+    made.tab.compare(null, APP_PULL.head);
+    expect(made.kept).toBeUndefined();
+  });
+
+  it('keeps a comparison Git fails to make this once', async () => {
+    const compared = { from: APP_PULL.firstHead, to: APP_PULL.head };
+    const repo = await e2eClone();
+    vi.spyOn(repo, 'compareRevisions').mockRejectedValueOnce(new Error('git stopped'));
+    const made = revisionsTab({
+      repo,
+      history: await e2eHistory(),
+      kept: JSON.stringify(compared),
+      holdLimit: 30_000,
+    });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    made.tab.update(e2eInfo());
+    const view = await made.settled((sent) => sent.problem !== null);
+    expect(view.problem).toMatchObject({ kind: 'compare', ...compared, why: { kind: 'unknown' } });
+    expect(made.kept).toEqual(compared);
+  });
+
   it('opens on a push the reader hasn’t seen, from what they saw last, whatever it compared as Lo quit', async () => {
     const made = revisionsTab({
       repo: await e2eClone(),
@@ -555,6 +629,9 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     });
     // Where rozed-bot left off is kept, and what it marked viewed says nothing of elle-kzn's.
     expect(made.marks.lastSeen(LOGIN, PULL)).toBe(APP_PULL.head);
+    // The newer head is on screen for elle-kzn too.
+    made.tab.left();
+    expect(made.marks.lastSeen('elle-kzn', PULL)).toBe(APP_PULL.head);
     made.tab.compare(null, APP_PULL.head);
     const whole = await made.onScreen((shown) => shown.kind === 'head');
     expect(sinceOf(whole)).toBeUndefined();
@@ -759,6 +836,22 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     made.tab.drawn(APP_PULL.firstHead);
     made.tab.left();
     expect(made.marks.lastSeen(LOGIN, PULL)).toBe(APP_PULL.head);
+  });
+
+  it('leaves last seen here where it was as an older head is drawn before the revisions are read', async () => {
+    const made = revisionsTab({ repo: await e2eClone(), history: undefined });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    const older = { ...e2eInfo(FIRST), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    made.tab.update({ ...older, saved: true });
+    made.tab.drawn(APP_PULL.firstHead);
+    made.tab.left();
+    expect(made.marks.lastSeen(LOGIN, PULL)).toBe(APP_PULL.head);
+    // Once the head GitHub says is newest is drawn, it's that.
+    const newest = 'c'.repeat(40);
+    made.tab.update({ ...e2eInfo(), shown: newest, latest: newest });
+    made.tab.drawn(newest);
+    made.tab.left();
+    expect(made.marks.lastSeen(LOGIN, PULL)).toBe(newest);
   });
 
   it('draws the whole pull request when the comparison last seen asks for comes late, and only offers it', async () => {

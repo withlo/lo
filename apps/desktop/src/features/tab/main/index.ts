@@ -229,7 +229,7 @@ export default defineFeature(contract, {
     }),
   ],
   handlers: {
-    list: (_input, context) => told(tabsOf(context).list()),
+    list: (_input, context) => told(tabsOf(context).whole()),
     open: (opening, context) => tabsOf(context).open(opening),
     close({ id }, context) {
       tabsOf(context).close(id);
@@ -345,6 +345,7 @@ export default defineFeature(contract, {
             list.remember(id, { login, repository });
           }
         },
+        forgetAccount: (login) => list.forgetAccount(login),
       },
       starts: new Starts(context.database),
       log,

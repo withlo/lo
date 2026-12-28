@@ -673,17 +673,24 @@ test('the tree follows the file on screen, and shows the file it’s asked for',
       path: 'pnpm-lock.yaml',
       header: true,
     });
-  // The file at the top of the diff is the one the tree marks, as the reader scrolls: the wheel lets
-  // go of the click's file at the top.
-  await page
-    .locator('.lo-diffview .cm-editor')
-    .nth(1)
-    .locator('.lo-diffhead[data-path="src/legacy.ts"]')
-    .evaluate((header) => {
-      header.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
-      header.scrollIntoView({ block: 'start' });
-    });
-  await expect(tree.locator('[data-key="src/legacy.ts"]')).toHaveClass(/tree-current/);
+  // As the reader scrolls, the wheel lets go of the click's file at the top.
+  const toTop = (path: string) =>
+    page
+      .locator('.lo-diffview .cm-editor')
+      .nth(1)
+      .locator(`.lo-diffhead[data-path="${path}"]`)
+      .evaluate((header) => {
+        header.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+        header.scrollIntoView({ block: 'start' });
+      });
+  // The file the cursor is on is the one the tree marks while it's on screen, wherever it is there.
+  await toTop('src/legacy.ts');
+  await expect(tree.locator('[data-key="pnpm-lock.yaml"]')).toHaveClass(/tree-current/);
+  // With the cursor off screen, it's the file at the top of the diff.
+  await tree.locator('[data-key="data/numbers.txt"]').click();
+  await expect.poll(() => cursor(page)).toMatchObject({ path: 'data/numbers.txt', header: true });
+  await toTop('src/format.ts');
+  await expect(tree.locator('[data-key="src/format.ts"]')).toHaveClass(/tree-current/);
   await focusDiff(page);
   await expect(tree.locator('[data-key="assets/mark.png"]')).toHaveClass(/tree-current/);
 });
@@ -803,7 +810,8 @@ interface Jump {
     key?: string;
     on: 'editor' | 'window';
   };
-  to: { path: string; header: boolean };
+  /** On the file's header or a line of it, or on its header only inline. */
+  to: { path: string; header: boolean | 'inline' };
 }
 
 const finder = (page: Page) => page.getByRole('dialog', { name: 'Go to file' });
@@ -822,11 +830,12 @@ const JUMPS: Jump[] = [
     to: { path: 'pnpm-lock.yaml', header: true },
   },
   {
+    // The last file starts closed: inline, its lines come only as it opens.
     name: 'G',
     ready: async () => {},
     go: (page) => press(page, 'Shift+G'),
     heard: { type: 'keydown', key: 'G', on: 'editor' },
-    to: { path: 'pnpm-lock.yaml', header: false },
+    to: { path: 'pnpm-lock.yaml', header: 'inline' },
   },
   {
     name: 'the finder',
@@ -861,7 +870,7 @@ const JUMPS: Jump[] = [
             return diff?.files.filter((file) => shown.has(file.id)).map((file) => file.path);
           }),
         )
-        .toEqual(['assets/mark.png', 'data/numbers.txt']);
+        .toEqual(['data/numbers.txt']);
     },
     go: (page) => press(page, ']', 'f'),
     heard: { type: 'lo-key', on: 'window' },
@@ -1004,7 +1013,11 @@ for (const layout of ['inline', 'split'] as const) {
               .slice(shown)
               .filter((frame) => !frame.onScreen || Math.abs(frame.top - top) >= 1);
             expect(moved, `the cursor's line was at ${top}`).toEqual([]);
-            expect(await cursor(page)).toMatchObject(jump.to);
+            const { path, header } = jump.to;
+            expect(await cursor(page)).toMatchObject({
+              path,
+              header: header === 'inline' ? layout === 'inline' : header,
+            });
           });
         }
       }

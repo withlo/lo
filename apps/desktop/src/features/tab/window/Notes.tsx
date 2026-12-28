@@ -100,8 +100,20 @@ function container(): HTMLElement | null {
   return document.getElementById('root');
 }
 
-/** Does what one of the tab's buttons says, for tab `id`. */
-export function run(id: string, action: BannerDo): void {
+/**
+ * Clears the cache, then has tab `id` try again whatever couldn't be cleared: the local copies go
+ * first, and may be enough.
+ */
+async function clearAndRetry(id: string): Promise<void> {
+  try {
+    await client(settings).clearCache();
+  } finally {
+    await main().retry({ id });
+  }
+}
+
+/** Does what one of the tab's buttons says, for tab `id`, and resolves with whether it could. */
+export function run(id: string, action: BannerDo): Promise<boolean> {
   const done = (() => {
     switch (action.kind) {
       case 'retry':
@@ -126,9 +138,7 @@ export function run(id: string, action: BannerDo): void {
       case 'link':
         return main().openExternal({ url: action.url });
       case 'clearCache':
-        return client(settings)
-          .clearCache()
-          .then(() => main().retry({ id }));
+        return clearAndRetry(id);
       case 'layer':
         return main()
           .layer({ id, number: action.number })
@@ -138,7 +148,13 @@ export function run(id: string, action: BannerDo): void {
         return Promise.resolve();
     }
   })();
-  done.catch((error: unknown) => console.error("Lo couldn't do what the tab offered:", error));
+  return done.then(
+    () => true,
+    (error: unknown) => {
+      console.error("Lo couldn't do what the tab offered:", error);
+      return false;
+    },
+  );
 }
 
 /** A reason, and the wait before Lo tries again by itself after it, counting down. */
@@ -180,7 +196,7 @@ export function TabFailed({ tab, view }: { tab: PullTab; view: PullView | undefi
       label: each.label,
       onClick: () => {
         // The one that opens the menu of accounts is the main button, which it opens under.
-        if (each.do.kind !== 'accounts') run(tab.id, each.do);
+        if (each.do.kind !== 'accounts') void run(tab.id, each.do);
         else if (mainButton.current) askedFor(tab.id, mainButton.current);
       },
     });
@@ -251,7 +267,7 @@ export function choosable(tab: Tab | undefined): true | string {
 export function chooseAccount(tab: Tab, row: string | null): void {
   const choice = tab.kind === 'pull' ? accountChoice(pullOf(tab.id), tab) : undefined;
   if (choice && row !== null && choice.logins.includes(row)) {
-    run(tab.id, { kind: 'choose', login: row });
+    void run(tab.id, { kind: 'choose', login: row });
     return;
   }
   const opener = accountsOpener(tab.id);
@@ -364,7 +380,7 @@ export function useHeaderConnection(
       <ConnectionDetails
         reason={reasonOf(said.line, said.retryAt)}
         checked={checked === undefined ? undefined : `Checked ${ago(checked, now)}`}
-        action={action && { label: action.label, onClick: () => run(tab.id, action.do) }}
+        action={action && { label: action.label, onClick: () => void run(tab.id, action.do) }}
         details={said.details}
       />
     ),
@@ -374,7 +390,9 @@ export function useHeaderConnection(
 /**
  * The local copy's status bar item: what it's doing, or that it's there, and with what's behind it
  * in its details: the commit it's at and where it is, with Show in Finder and Copy path, what it
- * waits for, or why it can't be fetched and what to do about it.
+ * waits for, or why it can't be fetched and what to do about it. Clearing the cache is one such
+ * thing, for a full disk, and where that's still full because some of the cache couldn't be cleared,
+ * that's what it says instead.
  */
 export function LocalItem({
   tab,
@@ -385,25 +403,28 @@ export function LocalItem({
   local: LocalState | undefined;
   view: PullView | undefined;
 }): ReactNode {
+  const [notCleared, setNotCleared] = useState(false);
   const note = localNote(local, view, tab);
   if (!note) return null;
   const { problem } = note;
+  const action = problem?.actions[0];
+  const stillFull = notCleared && action?.do.kind === 'clearCache';
   const details =
     problem !== undefined ? (
       <Problem
         layout="details"
         // Amber while it waits, as its ball is: red only once it failed.
         tone={note.ball === 'failed' ? 'danger' : 'warn'}
-        title={problem.title}
+        title={stillFull ? 'Couldn’t clear the cache' : problem.title}
         reason={reasonOf(problem.detail, problem.retryAt)}
         commands={problem.commands}
         action={
-          problem.actions[0] && {
-            label: problem.actions[0].label,
-            onClick: () => {
-              const first = problem.actions[0];
-              if (first) run(tab.id, first.do);
-            },
+          action && {
+            label: stillFull ? 'Try again' : action.label,
+            onClick: () =>
+              void run(tab.id, action.do).then((could) => {
+                if (action.do.kind === 'clearCache') setNotCleared(!could);
+              }),
           }
         }
         details={problem.details}
@@ -681,7 +702,7 @@ function OwnBanner({ tab, spec, newer }: { tab: PullTab; spec: BannerSpec; newer
       tone={spec.tone}
       title={spec.title}
       detail={spec.detail}
-      action={first && { label: first.label, onClick: () => run(tab.id, first.do) }}
+      action={first && { label: first.label, onClick: () => void run(tab.id, first.do) }}
       onDismiss={spec.id === NO_PICTURES.id ? undefined : () => dismissedNewer.set(tab.id, newer)}
     />
   );
