@@ -111,11 +111,11 @@ function settled<T>(
   );
 }
 
-test('a merge is asked about after 1 2 4 and 8 seconds then every 10', async () => {
+test('a merge is asked about within half a second, or a quarter of the time it has taken, and 10 seconds at most', async () => {
   const recorded = new Recorded();
   const answers = [
     recorded.sent,
-    ...Array.from({ length: 7 }, () => recorded.pending),
+    ...Array.from({ length: 19 }, () => recorded.pending),
     recorded.merged,
   ];
   const harness = await Harness.create('merge_jobs_backoff', answers);
@@ -123,32 +123,23 @@ test('a merge is asked about after 1 2 4 and 8 seconds then every 10', async () 
 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();
   expect(harness.state(pull)).toEqual({ kind: 'pending', trouble: undefined });
-  await harness.runUntil(60);
+  await harness.runUntil(70);
 
+  // Every half second until the third, then from 3.1 s on a quarter as long again, then every 10.
+  const at = [0, 1, 1, 2, 2, 3, 3, 4, 6, 7, 9, 11, 14, 18, 23, 29, 36, 45, 55, 65];
   const [put, get] = [recorded.put(), recorded.get()];
-  expect(harness.requests()).toEqual([
-    [0, LOOKUP],
-    [0, put],
-    [1, get],
-    [3, get],
-    [7, get],
-    [15, get],
-    [25, get],
-    [35, get],
-    [45, get],
-    [55, get],
-  ]);
+  expect(harness.requests()).toEqual([[0, LOOKUP], [0, put], ...at.map((secs) => [secs, get])]);
   expect(outcome(harness.state(pull), 'merged')).toEqual({
     kind: 'merged',
     sha: recorded.sha(),
     githubSaid: undefined,
   });
-  expect(harness.polls(pull)).toBe(8);
-  // Started, taken, seven times pending, then done.
+  expect(harness.polls(pull)).toBe(20);
+  // Started, taken, each time pending, then done.
   const events = harness.events();
-  expect(events).toHaveLength(10);
+  expect(events).toHaveLength(22);
   expect(events.at(-1)).toEqual([pull.number, true]);
-  expect(events.slice(0, 9).every(([, done]) => !done)).toBe(true);
+  expect(events.slice(0, -1).every(([, done]) => !done)).toBe(true);
 });
 
 test('a merge goes on once the tab that started it closes', async () => {
@@ -176,8 +167,8 @@ test('a merge goes on once the tab that started it closes', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, put],
+    [0, get],
     [1, get],
-    [3, get],
   ]);
   expect(seen, 'the closed tab hears nothing more').toHaveLength(2);
   // A tab that opens the pull request again finds how its merge ended.
@@ -204,7 +195,7 @@ test('a second merge waits for the first to end', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],
-    [1, recorded.get()],
+    [0, recorded.get()],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -309,12 +300,12 @@ test('asking rides out the network and a forgotten uuid is unknown', async () =>
   const pull = recorded.pull();
 
   await harness.merge(pull, recorded.request());
-  // Offline at 1 s: asked again at 3 s, still pending, then a server error at 7 s.
+  // Offline at half a second: asked again at 1 s, still pending, then a server error at 1.5 s.
   harness.failNext('unreachable');
-  await harness.runUntil(1);
+  await vi.advanceTimersByTimeAsync(500);
   const offline = trouble(harness.state(pull));
   expect(new GithubError(offline).isUnreachable()).toBe(true);
-  await harness.runUntil(7);
+  await vi.advanceTimersByTimeAsync(1000);
   const failing = trouble(harness.state(pull));
   expect(new GithubError(failing).isWaitable()).toBe(true);
   // Then GitHub forgets the UUID, which waiting won't fix.
@@ -323,10 +314,10 @@ test('asking rides out the network and a forgotten uuid is unknown', async () =>
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],
+    [0, get],
     [1, get],
-    [3, get],
-    [7, get],
-    [15, get],
+    [1, get],
+    [2, get],
   ]);
   expect(unknown(harness.state(pull), 'lost').error.kind).toBe('notFound');
   expect(harness.polls(pull)).toBe(4);
@@ -337,7 +328,7 @@ test('a merge still pending after ten minutes is left unknown', async () => {
   // Pending at every answer for ten minutes, then merged once asked again.
   const answers = [
     recorded.sent,
-    ...Array.from({ length: 64 }, () => recorded.pending),
+    ...Array.from({ length: 75 }, () => recorded.pending),
     recorded.merged,
   ];
   const harness = await Harness.create('merge_jobs_still_pending', answers);
@@ -345,9 +336,9 @@ test('a merge still pending after ten minutes is left unknown', async () => {
 
   await harness.merge(pull, recorded.request());
   await harness.runUntil(11 * 60);
-  // 1, 3, 7, 15 s, then every 10 s: the last before ten minutes at 595 s.
+  // Eighteen times by 45 s, then every 10 s: the last before ten minutes at 595 s.
   const requests = harness.requests();
-  expect(requests).toHaveLength(2 + 4 + 58);
+  expect(requests).toHaveLength(2 + 18 + 55);
   expect(requests.at(-1)?.[0]).toBe(595);
   expect(harness.state(pull)).toMatchObject({
     kind: 'done',
@@ -360,8 +351,8 @@ test('a merge still pending after ten minutes is left unknown', async () => {
   const get = recorded.get();
   expect(harness.requests()).toEqual([
     [660, get],
+    [660, get],
     [661, get],
-    [663, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -387,7 +378,7 @@ test('a merge github refuses or fails ends its job saying why', async () => {
   const requests = harness.requests();
   const at = requests.map(([secs]) => secs);
   // Each merge looks up its stack in the same turn as it's sent.
-  expect(at).toEqual([0, 0, 1, 1, 2, 4, 4]);
+  expect(at).toEqual([0, 0, 1, 1, 1, 2, 2]);
   expect(requests.slice(2, 4)).toEqual([
     [1, LOOKUP],
     [1, `PUT /pulls/${passing.number}/merge-async`],
@@ -418,9 +409,9 @@ test('a failed answer for a merge that landed reads as merged', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, put],
+    [0, get],
     [1, get],
-    [3, get],
-    [3, `GET /pulls/${pull.number}`],
+    [1, `GET /pulls/${pull.number}`],
   ]);
   const landed = text(object(pullAnswer(pull.number, true).response.body)['merge_commit_sha']);
   expect(outcome(harness.state(pull), 'merged')).toEqual({
@@ -450,9 +441,9 @@ test('a merge already running elsewhere is followed and reported as that merge',
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, `PUT /pulls/${pull.number}/merge-async`],
+    [0, get],
     [1, get],
-    [3, get],
-    [7, get],
+    [1, get],
   ]);
   const elsewhere = outcome(state, 'alreadyRunning');
   expect(elsewhere.running.uuid).toBe(uuid);
@@ -520,7 +511,7 @@ test('a status lo doesnt know keeps the uuid to ask again', async () => {
     [0, LOOKUP],
     [0, recorded.put()],
     [0, get],
-    [1, get],
+    [0, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -541,12 +532,12 @@ test('a rate limit while following is waited out', async () => {
   expect(waiting.kind).toBe('rateLimited');
   await harness.runUntil(90);
   const get = recorded.get();
-  // Asked at 1 s, told to wait a minute: asked again at 61 s, not at 3 s.
+  // Asked at half a second, told to wait a minute: asked again a minute later, not at 1 s.
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],
-    [1, get],
-    [61, get],
+    [0, get],
+    [60, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -651,7 +642,7 @@ test('a failed stack merge says what landed', async () => {
     after,
   ]);
   await harness.merge(pull, merge);
-  await harness.runUntil(1);
+  await vi.advanceTimersByTimeAsync(500);
   harness.slow(LOOKUP, 30_000);
   const reading = harness.poller.readOnce((client) =>
     stacksHolding(client, pull.repo, pull.number),
@@ -671,7 +662,7 @@ test('stopping ends every running job and asks nothing more', async () => {
   const [put, get] = [recorded.put(), recorded.get()];
 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();
-  await harness.runUntil(2);
+  await vi.advanceTimersByTimeAsync(750);
   expect(harness.state(pull)).toEqual({ kind: 'pending', trouble: undefined });
   harness.events();
 
@@ -687,7 +678,7 @@ test('stopping ends every running job and asks nothing more', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, put],
-    [1, get],
+    [0, get],
   ]);
   // Nothing starts again, and what ended stays readable until it's forgotten.
   expect(harness.jobs.merge(harness.poller, pull, recorded.request())).toEqual({
@@ -828,7 +819,7 @@ test('a merge says it goes right before it does, once its stack lookup is answer
   expect(before).toEqual([[[0, LOOKUP]]]);
   expect(harness.requests()).toEqual([
     [2, recorded.put()],
-    [3, recorded.get()],
+    [2, recorded.get()],
   ]);
 });
 
@@ -848,7 +839,7 @@ test('a lo started again follows a merge github took, and sends nothing', async 
   expect(outcome(harness.state(pull), 'merged').sha).toBe(recorded.sha());
   expect(harness.requests()).toEqual([
     [0, recorded.get()],
-    [1, recorded.get()],
+    [0, recorded.get()],
   ]);
   harness.jobs.stop();
   expect(resume()).toEqual({ refusal: 'stopped' });
@@ -883,8 +874,8 @@ test('a question about a merge waiting for its turn when the jobs stop is never 
   const pull = recorded.pull();
 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();
-  // Reads hold every place for reads from half a second on, so the question at 1 s waits.
-  await vi.advanceTimersByTimeAsync(500);
+  // Reads hold every place for reads before half a second has gone, so the question then waits.
+  await vi.advanceTimersByTimeAsync(250);
   const release = await hold(harness.poller, 7);
   await harness.runUntil(2);
   harness.jobs.stop();

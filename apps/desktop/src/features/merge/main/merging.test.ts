@@ -504,7 +504,7 @@ function setup(options: Setup = {}) {
   const pressed = new PressedStore(options.kept ?? database());
   const turns = new MergeTurns();
   const jobs = new MergeJobs({
-    firstWait: 1,
+    minWait: 1,
     maxWait: 1,
     now: () => NOW,
     ...(options.followFor === undefined ? {} : { followFor: options.followFor }),

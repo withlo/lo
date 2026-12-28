@@ -319,9 +319,11 @@ and the whole-file view.
   github.com moves nothing at all, so the details are read again as Lo comes back in front after a
   minute or more away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for
   a push, so they're read once more about 20 seconds after one. A PR in another tab is asked about
-  every 30 seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen
-  and for 10 minutes after, and otherwise once one is shown again. Everything slows to every 5
-  minutes while Lo is off screen: minimized, hidden or behind a locked screen.
+  every 30 seconds. A merge GitHub is running for you is asked about after half a second, then each
+  time a quarter as long again has gone by, half a second at least and 10 at most, for 10 minutes. A
+  repo's stacks are checked every 2 minutes while one of its PRs is on screen and for 10 minutes
+  after, and otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off
+  screen: minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
