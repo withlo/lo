@@ -1,8 +1,8 @@
 // Each view's timeline in the window: what main last sent of it and what of that is on screen,
-// what goes beside its description, the tab's revisions, the row the keyboard is on, and the hidden
-// comments the reader chose to show. Each is kept with its tab and goes when the tab closes. What
-// main sends while the timeline is on screen waits for the reader's next key, click or scroll,
-// unless it's what their own write changed (`holding.ts`).
+// what goes beside its description, the tab's revisions, the row the keyboard is on, the hidden
+// comments the reader chose to show and the rows they expanded. Each is kept with its tab and goes
+// when the tab closes. What main sends while the timeline is on screen waits for the reader's next
+// key, click or scroll, unless it's what their own write changed (`holding.ts`).
 
 import { KEY_EVENT } from '@lo/ui/commands';
 
@@ -28,6 +28,8 @@ export const comparisons = tabState<ComparisonView | undefined>(() => undefined)
 export const focusedRows = tabState<string | undefined>(() => undefined);
 /** The hidden comments and reviews the reader chose to show, by their keys. */
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
+/** The rows that stand for several events the reader expanded, by their keys. */
+export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 
 /** What takes each view's reading place as its timeline changes on screen. */
 const placeTakers = new Map<string, () => void>();

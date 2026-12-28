@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The timeline's view while it's read: `c` opens the box at its end with no row there yet, and the
-// rows come above it with the box, what's typed in it and its focus as they were.
+// rows come above it with the box, what's typed in it and its focus as they were. And once it's read,
+// an event that stands for several, which `za` expands.
 
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { NO_TARGET } from '@lo/ui/commands';
@@ -12,7 +13,7 @@ import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
-import type { TimelineView } from '../contract.ts';
+import type { Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
 import { takeTimeline } from './store.ts';
@@ -83,17 +84,17 @@ function tab(): PullTab {
   return { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 };
 }
 
-/** The timeline, read: its description, with no text, and nothing after it. */
-function read(): TimelineView {
+/** The timeline, read: its description, with no text, and `items` after it. */
+function read(items: Timeline['items'] = []): TimelineView {
   const at = '2026-11-06T12:00:00Z';
   return {
     id: VIEW,
     status: 'ready',
     timeline: {
       description: { author: { login: 'mona', type: 'User' }, body: '', createdAt: at },
-      items: [],
+      items,
       leftOut: 0,
-      count: 0,
+      count: items.length,
       shownUpdatedAt: at,
       readInFullAt: at,
     },
@@ -195,4 +196,40 @@ test('a timeline that can’t be read leaves the box it was asked for with, unde
   expect(host.textContent).toContain('Can’t show the timeline');
   expect(editors.drawn).toHaveLength(1);
   expect(document.activeElement).toBe(editors.drawn[0]);
+});
+
+test('force-pushes one after another are one event, which `za` expands and collapses', async () => {
+  const host = await drawTimeline();
+  const [a, b, c] = ['a', 'b', 'c'].map((letter) => letter.repeat(40));
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: '2026-11-06T12:00:00Z' };
+  act(() =>
+    takeTimeline(
+      read([
+        { cursor: 'c0', item: { kind: 'forcePushed', event, branch: 'head', before: a, after: b } },
+        { cursor: 'c1', item: { kind: 'forcePushed', event, branch: 'head', before: b, after: c } },
+      ]),
+    ),
+  );
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+  const row = host.querySelector('[data-key="c0"]')!;
+  expect(row.textContent).toContain('ravi-k force-pushed 2 times aaaaaaa→ccccccc');
+  const expand = command('timeline.expand');
+  const target = { kind: 'row', row: 'c0' } as const;
+  expect(expand.enabled?.({ kind: 'row', row: 'description' })).toBe(
+    'Nothing to expand on this event',
+  );
+  expect(expand.labelled?.(target)).toBe('Expand event');
+  await act(async () => {
+    await expand.run(target);
+  });
+  expect([...row.querySelectorAll('ol li')].map((each) => each.textContent)).toEqual([
+    expect.stringContaining('aaaaaaa→bbbbbbb'),
+    expect.stringContaining('bbbbbbb→ccccccc'),
+  ]);
+  expect(expand.labelled?.(target)).toBe('Collapse event');
+  await act(async () => {
+    await expand.run(target);
+  });
+  expect(expand.labelled?.(target)).toBe('Expand event');
 });
