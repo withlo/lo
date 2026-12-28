@@ -121,6 +121,47 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   return opened;
 }
 
+/**
+ * A tab restored on the pull request as Lo saved it while its base branch was where it was at the
+ * first push, ready from there. GitHub says nothing until `answer`, or can't be reached at first,
+ * when `offline`.
+ */
+async function savedOnItsFirstBase({ offline = false } = {}) {
+  const { cache, git } = await saved(false);
+  keptAs(cache, APP_PULL.head);
+  const gate = gated('app_e2e');
+  let reads = 0;
+  const beforeRead = () => {
+    reads += 1;
+    return offline && reads === 1 ? Promise.reject(unanswered()) : Promise.resolve();
+  };
+  const { github } = replayGithub('app_e2e', { cache, fetch: gate.fetch, beforeRead });
+  const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
+  opened.tab.show();
+  await expect
+    .poll(() => opened.sent.local, { timeout: 40_000 })
+    .toMatchObject({ kind: 'ready', mergeBase: APP_PULL.firstBase });
+  await expect.poll(() => reads).toBe(1);
+  return { ...opened, answer: gate.open };
+}
+
+/** Takes where `tab`'s diff starts anew each time it says so, as the window does. */
+function takesStarts(tab: PullTab, sent: ReturnType<typeof published>): void {
+  const timer = setInterval(() => {
+    if (sent.pull?.moved) tab.takeStart();
+  }, 20);
+  onTestFinished(() => clearInterval(timer));
+}
+
+/** Each commit the diff has started from, in turn, as `sent` said. */
+function startsIn({ locals }: ReturnType<typeof published>): (string | null)[] {
+  const starts: (string | null)[] = [];
+  for (const { state } of locals) {
+    if (state.kind === 'ready' && state.mergeBase !== starts.at(-1)) starts.push(state.mergeBase);
+  }
+  return starts;
+}
+
 /** `text`, asked by the name the e2e repository's owner had before, as GitHub answers it now. */
 function byItsNewName(text: string): string {
   return text.replaceAll('old-org', 'rozed-dev');
@@ -696,6 +737,46 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       tab.close();
     },
   );
+
+  it('of a stack’s layer, starts anew once, for GitHub’s base and for where its stack has it start', async () => {
+    const { tab, sent, answer } = await savedOnItsFirstBase();
+    takesStarts(tab, sent);
+    tab.drawn(APP_PULL.head);
+    const fetches = vi.spyOn(await tab.clone()!, 'fetchPull');
+    answer();
+    // GitHub has it on another commit of its base branch, and which layers it sits on isn't known
+    // yet: what's drawn stays.
+    await expect
+      .poll(() => fetches.mock.settledResults[0]?.type, { timeout: 40_000 })
+      .toBe('fulfilled');
+    expect(tab.info().base).toBe(APP_PULL.base);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(startsIn(sent)).toEqual([APP_PULL.firstBase]);
+
+    // It sits on one, which its changes start after: it goes there, and nowhere else first.
+    tab.compareFrom(APP_PULL.firstHead);
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ mergeBase: APP_PULL.firstHead });
+    expect(startsIn(sent)).toEqual([APP_PULL.firstBase, APP_PULL.firstHead]);
+    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead, drawn: false });
+    tab.close();
+  });
+
+  it('starts anew once GitHub answers, though it couldn’t be reached as it opened', async () => {
+    const { tab, sent, answer } = await savedOnItsFirstBase({ offline: true });
+    takesStarts(tab, sent);
+    expect(tab.info()).toMatchObject({ base: undefined, saved: true });
+    answer();
+    await expect.poll(() => tab.info().base, { timeout: 20_000 }).toBe(APP_PULL.base);
+    // It's no layer: it starts at its base branch.
+    tab.compareFrom(undefined);
+    await expect
+      .poll(() => startsIn(sent), { timeout: 20_000 })
+      .toEqual([APP_PULL.firstBase, APP_PULL.base]);
+    expect(tab.info().saved).toBeUndefined();
+    tab.close();
+  });
 
   it("opens at the head it saved, then at GitHub's once it answers, without a newer push", async () => {
     const cache = new MemoryPollCache();
