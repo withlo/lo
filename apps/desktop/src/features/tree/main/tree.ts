@@ -119,6 +119,10 @@ interface At {
   listedOmitted: number;
   /** What's been started for it, so nothing starts twice. */
   readonly started: Set<Read>;
+  /** How many reads of it are under way. */
+  reading: number;
+  /** Whether every read of it once ended with what changed unknown: its files show without it. */
+  unsaid: boolean;
   /** Where the local copy said the head meets what it's compared with, as it was asked. */
   meets: Oid | undefined;
   /** Whether to read from GitHub: the local copy isn't ready, or couldn't say what changed. */
@@ -190,13 +194,17 @@ export class TreeTab {
     this.id = options.id;
   }
 
-  /** The tree as the window gets it. */
+  /**
+   * The tree as the window gets it. Its files wait for what changed, since folders with changes
+   * start open, for as long as a read that could say it is under way.
+   */
   state(): TreeState {
     const at = this.#at;
+    const listed = at !== undefined && (at.changes !== undefined || at.unsaid);
     return {
       id: this.id,
       at: at?.head ?? null,
-      listing: at?.listing ?? { kind: 'loading' },
+      listing: listed ? at.listing : { kind: 'loading' },
       from: at?.from ?? null,
       changes: at?.changes ?? null,
       changesFrom: at?.changesFrom ?? null,
@@ -260,6 +268,8 @@ export class TreeTab {
         problem: undefined,
         listedOmitted: kept?.listedOmitted ?? 0,
         started: new Set(),
+        reading: 0,
+        unsaid: false,
         meets: undefined,
         wantsGithub: false,
         failures: { local: 0, github: 0 },
@@ -272,7 +282,7 @@ export class TreeTab {
     if (comparing) {
       if (!at.started.has('local')) {
         at.started.add('local');
-        void this.#fromLocal(at, comparing.new.base);
+        void this.#read(at, this.#fromLocal(at, comparing.new.base));
       }
       return;
     }
@@ -286,7 +296,7 @@ export class TreeTab {
       const moved = at.started.has('local') && at.meets !== mergeBase;
       if (local.from?.commit === compareFrom && (moved || !at.started.has('local'))) {
         at.started.add('local');
-        void this.#fromLocal(at, mergeBase);
+        void this.#read(at, this.#fromLocal(at, mergeBase));
       }
     } else {
       at.wantsGithub = true;
@@ -406,7 +416,7 @@ export class TreeTab {
     // The files, unless they're listed already, for another comparison at the same commit.
     let failed = at.from === 'local' ? false : await this.#list(repo, at);
     if (!current()) return;
-    this.#publish();
+    if (at.changes !== undefined) this.#publish();
     // What changed, from where the head branched off the base. With no history in common, the
     // copy can't say, and GitHub's list stands.
     if (mergeBase === undefined) {
@@ -422,7 +432,6 @@ export class TreeTab {
       if (!current()) return;
       // The diff says the changes are too large to read here, and GitHub's list stands.
       if ('refused' in compared) {
-        this.#publish();
         this.#fallBackToGithub(at);
         if (failed) this.#retry(at, 'local');
         return;
@@ -465,7 +474,6 @@ export class TreeTab {
     }
     if (failed) this.#retry(at, 'local');
     else at.failures.local = 0;
-    this.#publish();
   }
 
   /**
@@ -518,7 +526,17 @@ export class TreeTab {
     if (!info || !at.wantsGithub || at.started.has('github')) return;
     if (info.acting === undefined || info.provisional || info.start?.kind === 'again') return;
     at.started.add('github');
-    void this.#fromGithub(at, info.acting);
+    void this.#read(at, this.#fromGithub(at, info.acting));
+  }
+
+  /** Sends the tree as `read`, of `at`, ends, with what it found. */
+  async #read(at: At, read: Promise<void>): Promise<void> {
+    at.reading += 1;
+    await read;
+    at.reading -= 1;
+    if (!this.#current(at)) return;
+    if (at.reading === 0 && at.changes === undefined) at.unsaid = true;
+    this.#publish();
   }
 
   async #fromGithub(at: At, acting: Acting): Promise<void> {
@@ -584,7 +602,6 @@ export class TreeTab {
     }
     if (failed) this.#retry(at, 'github');
     else at.failures.github = 0;
-    this.#publish();
   }
 
   /**

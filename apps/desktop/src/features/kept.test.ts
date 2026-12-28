@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
 // What a tab comes back with after a restart, as main keeps it: the revisions its timeline's pushes
 // were split by, so its rows are as tall from the first as they stay; and the file its tree marks,
-// though it opens on a view that shows none.
+// though it opens on a view that shows none, with the folders closed and opened by hand.
 
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 
 import type { ViewPlace } from './tab/contract.ts';
 import { keepPlaces, savePlaces, takePlaces } from './tab/window/places.ts';
 import type { PullTab } from './tab/window/shared.ts';
 import type { TimelineView } from './timeline/contract.ts';
 import { rowsIn, takeRevisions } from './timeline/window/store.ts';
+import type { TreeState } from './tree/contract.ts';
+import { model } from './tree/window/model.ts';
 import { followFile } from './tree/window/shared.ts';
-import { onScreen } from './tree/window/store.ts';
+import { choices, onScreen, place, setOpen, shown, showState } from './tree/window/store.ts';
 
 const AT = '2026-11-06T12:00:00Z';
 const COMMITS = ['a', 'b', 'c'].map((letter) => letter.repeat(40));
@@ -43,11 +45,18 @@ function timeline(id: string): TimelineView {
   };
 }
 
-test('the first rows of a timeline are split as they were, and the tree marks the file it did', () => {
+/** Main's side of what's kept, and what it has of the view that asked last. */
+function keptPlaces(): ViewPlace {
   const kept: ViewPlace = {};
-  keepPlaces((_, part, place) => {
-    if (place !== null) kept[part] = place;
+  keepPlaces((_, part, at) => {
+    if (at === null) delete kept[part];
+    else kept[part] = at;
   });
+  return kept;
+}
+
+test('the first rows of a timeline are split as they were, and the tree marks the file it did', () => {
+  const kept = keptPlaces();
   takePlaces([tab('v1')], {});
   const revisions = COMMITS.map((head, at) => ({
     head,
@@ -72,4 +81,72 @@ test('the first rows of a timeline are split as they were, and the tree marks th
     'push',
   ]);
   expect(onScreen.get('v2')).toBe('src/a.ts');
+});
+
+/** View `id`'s tree, whole, with a change to each of `changed`. */
+function tree(id: string, files: readonly string[], changed: readonly string[]): TreeState {
+  return {
+    id,
+    at: 'a'.repeat(40),
+    listing: { kind: 'whole', entries: files.map((text) => ({ path: { text }, kind: 'file' })) },
+    from: 'local',
+    changes: changed.map((text) => ({
+      path: { text },
+      change: 'modified',
+      previous: null,
+      generated: null,
+    })),
+    changesFrom: 'local',
+    partial: false,
+    problem: null,
+    omitted: 0,
+    compared: null,
+    start: null,
+  };
+}
+
+test('a tree keeps the folders that aren’t as they’d start, its filter and where it’s scrolled', () => {
+  const kept = keptPlaces();
+  takePlaces([tab('v4')], {});
+  const files = ['docs/a.md', 'gen/api/a.ts', 'src/a.ts', 'src/b/a.ts'];
+  const state = tree('v4', files, ['gen/api/a.ts', 'src/a.ts']);
+  showState(state);
+  shown.set('v4', model(state, new Map(), new Map(), choices.get('v4')));
+  onTestFinished(() => void shown.delete('v4'));
+  setOpen('v4', 'gen/api', false);
+  setOpen('v4', 'docs', true);
+  setOpen('v4', 'gone', true);
+  // As they'd start: open with a change, closed without one, though each was turned by hand.
+  setOpen('v4', 'src', true);
+  setOpen('v4', 'src/b', false);
+  choices.update('v4', (now) => ({ ...now, changedOnly: true }));
+  place.set('v4', { row: 'src', past: 7, reveals: 3 });
+  savePlaces();
+  takePlaces([tab('v4'), tab('v5')], { v5: { ...kept } });
+  expect(choices.get('v5')).toEqual({
+    changedOnly: true,
+    opened: new Set(['docs']),
+    closed: new Set(['gen/api']),
+  });
+  expect(place.get('v5')).toEqual({ row: 'src', past: 7 });
+  // Nothing by hand, nothing kept.
+  choices.set('v4', { changedOnly: false, opened: new Set(['src']), closed: new Set(['docs']) });
+  place.set('v4', undefined);
+  savePlaces();
+  expect(kept.folders).toBeUndefined();
+  expect(kept.treeRow).toBeUndefined();
+});
+
+test('a tree with more folders turned by hand than main takes keeps the outermost', () => {
+  const kept = keptPlaces();
+  takePlaces([tab('v6')], {});
+  const files = Array.from({ length: 900 }, (_, at) => `folder-${at}/inside/of/it/a.ts`);
+  showState(tree('v6', files, files));
+  const folders = files.flatMap((_, at) => [`folder-${at}`, `folder-${at}/inside/of/it`]);
+  for (const folder of folders) setOpen('v6', folder, false);
+  savePlaces();
+  takePlaces([tab('v7')], { v7: kept });
+  const { closed } = choices.get('v7');
+  expect(closed.size).toBeGreaterThan(300);
+  expect([...closed].filter((key) => key.includes('/'))).toEqual([]);
 });

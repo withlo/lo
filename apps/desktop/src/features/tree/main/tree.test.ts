@@ -1,4 +1,4 @@
-import { parseOid } from '@lo/git';
+import { parseOid, type Repo } from '@lo/git';
 import { GithubClient, GithubError, Token } from '@lo/github';
 import { replayFetch } from '@lo/testing';
 import { APP_PULL, RepoServer } from '@lo/testing/git';
@@ -69,12 +69,27 @@ function githubFrom(cassette: string) {
   };
 }
 
+/** `repo`, whose changes are too large for it to list. */
+function refusesChanges(repo: Repo): Repo {
+  return new Proxy(repo, {
+    get(target, property) {
+      if (property === 'compareRevisions') {
+        return () => Promise.resolve({ refused: true, limit: 200 * 2 ** 20 });
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 describe('TreeTab', () => {
   it('reads the files and what changed from the local copy once it’s ready at the head on screen', async () => {
     const repo = await e2eClone();
-    const { tree, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+    const { tree, sent: states, settled } = treeTab({ clone: () => Promise.resolve(repo) });
     tree.update(e2eInfo(READY));
     const state = await settled((sent) => sent.changes !== null);
+    // The files come with what changed, whose folders start open, never before it.
+    expect(states.map((each) => each.listing.kind)).toEqual(['loading', 'whole']);
     expect(state).toMatchObject({
       id: 't1',
       at: APP_PULL.head,
@@ -463,6 +478,18 @@ describe('TreeTab', () => {
     expect(waits).toEqual([1]);
   });
 
+  it('lists the files without what changed once neither the local copy nor GitHub can say it', async () => {
+    const refusing = refusesChanges(await e2eClone());
+    const { tree, settled } = treeTab({
+      clone: () => Promise.resolve(refusing),
+      github: () => Promise.reject(new Error('GitHub is down')),
+    });
+    tree.update(e2eInfo(READY));
+    const state = await settled((each) => each.listing.kind !== 'loading');
+    expect(listed(state)).toEqual(E2E_FILES);
+    expect(state).toMatchObject({ changes: null, problem: { what: 'changes' } });
+  });
+
   it('tries the local copy again after it fails', async () => {
     const repo = await e2eClone();
     let failed = false;
@@ -718,16 +745,7 @@ describe('a stack’s layer’s tree', () => {
   });
 
   it('lists the layer’s own files from GitHub, from where it starts, when the local copy refuses the comparison', async () => {
-    const repo = await e2eClone();
-    const refusing = new Proxy(repo, {
-      get(target, property) {
-        if (property === 'compareRevisions') {
-          return () => Promise.resolve({ refused: true, limit: 200 * 2 ** 20 });
-        }
-        const value: unknown = Reflect.get(target, property, target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
+    const refusing = refusesChanges(await e2eClone());
     const { github } = layerGithub();
     const { tree, settled } = treeTab({ clone: () => Promise.resolve(refusing), github });
     tree.update(

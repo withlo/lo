@@ -1,9 +1,12 @@
 // Each tab's tree in the window: what main last sent, the folders it sent since, what the reader
-// chose, the row the keyboard is on and the file on screen, which is kept across restarts too. Each
-// is kept with its tab and goes when the tab closes.
+// chose, the row the keyboard is on, the row at the top and the file on screen. Each is kept with
+// its tab and goes when the tab closes, and what the reader chose, the top row and the file are kept
+// across restarts too.
 
+import type { FileTreePlace } from '@lo/ui';
 import { z } from 'zod';
 
+import { PLACE_LIMIT } from '../../tab/contract.ts';
 import { tabState, useTabState } from '../../tab/window/shared.ts';
 import {
   type Changed,
@@ -14,8 +17,8 @@ import {
   type TreeState,
 } from '../contract.ts';
 import { main } from './main.ts';
-import { NO_CHOICES, type Choices, type Model } from './model.ts';
-import { keyOf } from './paths.ts';
+import { foldersOf, NO_CHOICES, type Choices, type Model } from './model.ts';
+import { keyOf, pathOfKey } from './paths.ts';
 
 /** What main last sent of each tab's tree. */
 export const states = tabState<TreeState | undefined>(() => undefined);
@@ -88,8 +91,60 @@ export function useStateHere(tab: string): TreeState | undefined {
   return drawn ?? last;
 }
 
+/** The folders of `tab`'s tree that start open, by key, once the files it changes are known. */
+function startingOpen(tab: string): ReadonlySet<string> {
+  // Two revisions compared list only what changed by the newer, so the diff's own files count too.
+  const known = [states.get(tab)?.changes, held.get(tab)?.changes];
+  return new Set(
+    known.flatMap((changes) => (changes ?? []).flatMap(({ path }) => foldersOf(path))),
+  );
+}
+
+/** What's kept of a tab's {@link Choices}: the folders opened (`true`) and closed by hand, by key. */
+const keptChoices = z.object({
+  folders: z.record(z.string(), z.boolean()),
+  changedOnly: z.boolean(),
+});
+
+/**
+ * What to keep of `chosen`, for `tab`: only the folders it has that aren't as they'd start, the
+ * outermost first, for as many as main takes.
+ */
+function keep(chosen: Choices, tab: string): z.output<typeof keptChoices> | undefined {
+  const start = startingOpen(tab);
+  const state = states.get(tab);
+  const whole = state?.listing.kind === 'whole' && state.compared === null;
+  const there = whole ? shown.get(tab)?.folders : undefined;
+  const opened = [...chosen.opened].filter(
+    (key) => !start.has(key) && (there === undefined || there.includes(key)),
+  );
+  const changed = [
+    ...opened.map((key) => [key, true] as const),
+    ...[...chosen.closed].filter((key) => start.has(key)).map((key) => [key, false] as const),
+  ].toSorted(([a], [b]) => a.length - b.length);
+  let room = PLACE_LIMIT - JSON.stringify({ folders: {}, changedOnly: false }).length;
+  const fits = changed.filter(([key]) => {
+    room -= JSON.stringify(key).length + ':false,'.length;
+    return room >= 0;
+  });
+  if (fits.length === 0 && !chosen.changedOnly) return undefined;
+  return { folders: Object.fromEntries(fits), changedOnly: chosen.changedOnly };
+}
+
 /** What the reader chose for each tab's tree. */
-export const choices = tabState<Choices>(() => NO_CHOICES);
+export const choices = tabState<Choices, z.output<typeof keptChoices>>(() => NO_CHOICES, {
+  part: 'folders',
+  schema: keptChoices,
+  write: keep,
+  read: ({ folders: chosen, changedOnly }) => {
+    const keys = Object.keys(chosen);
+    return {
+      changedOnly,
+      opened: new Set(keys.filter((key) => chosen[key])),
+      closed: new Set(keys.filter((key) => !chosen[key])),
+    };
+  },
+});
 
 /** The row the keyboard is on, by key. */
 export const focus = tabState<string | undefined>(() => undefined);
@@ -105,6 +160,17 @@ export const onScreen = tabState<string | undefined, string>(() => undefined, {
   read: (key) => key,
 });
 
+/** Where each tab's tree is scrolled, but at its top. */
+export const place = tabState<FileTreePlace | undefined, Pick<FileTreePlace, 'row' | 'past'>>(
+  () => undefined,
+  {
+    part: 'treeRow',
+    schema: z.object({ row: z.string(), past: z.number() }),
+    write: (at) => at && { row: at.row, past: at.past },
+    read: (at) => at,
+  },
+);
+
 /** A row to scroll into view, each time the count goes up. */
 export const reveal = tabState<{ key: string; count: number } | undefined>(() => undefined);
 
@@ -117,8 +183,71 @@ export const picked = tabState<ReadonlyMap<string, TreePath>>(() => new Map());
 /** What each tab's tree last showed, for the keys, which act on what's on screen. */
 export const shown = new Map<string, Model>();
 
-/** Takes what main sent. A tree of another commit forgets the folders of the last. */
+/** Whether main has nothing to show of a tree yet: neither files nor what changed. */
+export function isUnread({ listing, changes }: TreeState): boolean {
+  return listing.kind === 'loading' && changes === null;
+}
+
+/**
+ * Whether each tab's tree is of what was on screen before, as what's on screen now is still being
+ * read: it's drawn, and takes keys, until the next is there whole.
+ */
+export const outdated = tabState<boolean>(() => false);
+
+/** The newest state of each tab whose folders are on their way, which shows once they're here. */
+const arriving = new Map<string, TreeState>();
+
+/**
+ * Takes what main sent, and shows it once all that's open in it is here, so the tree is first drawn
+ * as it stays. Until then the last one goes on, if there's any.
+ */
 export function showState(state: TreeState): void {
+  const { id, at } = state;
+  const last = states.get(id);
+  if (isUnread(state) && last !== undefined && !isUnread(last) && state.problem === null) {
+    arriving.delete(id);
+    outdated.set(id, true);
+    return;
+  }
+  const waits = arriving.get(id)?.at === at;
+  arriving.delete(id);
+  if (waits) {
+    arriving.set(id, state);
+    return;
+  }
+  if (at !== null && state.listing.kind === 'folders') {
+    const has = folders.get(id);
+    const known = has.at === at ? has.entries : undefined;
+    const unread = openIn(state).filter((path) => !known?.has(keyOf(path)));
+    if (unread.length > 0) {
+      arriving.set(id, state);
+      outdated.set(id, last !== undefined);
+      const reads = inBatches(unread).map((batch) => readFolders(id, at, batch));
+      void Promise.all(reads).then((read) => {
+        const newest = arriving.get(id);
+        if (newest?.at !== at) return;
+        arriving.delete(id);
+        take(newest, new Map(read.flatMap((entries) => [...entries])));
+      });
+      return;
+    }
+  }
+  take(state);
+}
+
+/** The folders open in `state` as it comes: those with changes but not closed by hand, and those opened. */
+function openIn({ id, changes }: TreeState): TreePath[] {
+  const { opened, closed } = choices.get(id);
+  const start = (changes ?? []).flatMap(({ path }) => foldersOf(path));
+  const open = new Set([...start.filter((key) => !closed.has(key)), ...opened]);
+  return [...open].map((key) => pathOfKey(key));
+}
+
+/** Shows `state`, with `entries` of its folders. A tree of another commit has none of the last's. */
+function take(state: TreeState, entries: Folders['entries'] = new Map()): void {
+  outdated.set(state.id, false);
+  if (folders.get(state.id).at !== state.at) folders.set(state.id, { at: state.at, entries });
+  else if (state.at !== null && entries.size > 0) addFolders(state.id, state.at, entries);
   states.set(state.id, state);
   if (
     state.compared === null &&
@@ -129,28 +258,35 @@ export function showState(state: TreeState): void {
   ) {
     held.set(state.id, { at: state.at, start: state.start, changes: state.changes });
   }
-  if (folders.get(state.id).at !== state.at)
-    folders.set(state.id, { at: state.at, entries: new Map() });
+}
+
+/** `paths` in as many batches as main takes at once. */
+function inBatches(paths: readonly TreePath[]): TreePath[][] {
+  return Array.from({ length: Math.ceil(paths.length / FOLDERS_LIMIT) }, (_, index) =>
+    paths.slice(index * FOLDERS_LIMIT, (index + 1) * FOLDERS_LIMIT),
+  );
 }
 
 /**
- * Keeps the folders main sent for the commit `at`, unless the tree on screen has moved on. A folder
- * asked for that main didn't send isn't in the commit, as a deleted file's folder may not be: it's
- * kept empty, so it isn't asked for again.
+ * Reads the entries of `batch`'s folders, of the tree at `at`, from main: none if it can't. A folder
+ * main doesn't send isn't in the commit, as a deleted file's folder may not be: it's empty, so it
+ * isn't asked for again.
  */
-export function addFolders(
-  id: string,
-  at: string,
-  asked: readonly TreePath[],
-  sent: readonly Folder[],
-): void {
-  const add = (current: Folders): Folders => {
-    if (current.at !== at) return current;
-    const entries = new Map(current.entries);
-    for (const path of asked) if (!entries.has(keyOf(path))) entries.set(keyOf(path), []);
-    for (const folder of sent) entries.set(keyOf(folder.path), folder.entries);
-    return { at, entries };
-  };
+async function readFolders(id: string, at: string, batch: TreePath[]): Promise<Folders['entries']> {
+  try {
+    const sent = await main().folder({ id, at, paths: batch });
+    const empty = batch.map((path): Folder => ({ path, entries: [] }));
+    return new Map([...empty, ...sent].map(({ path, entries }) => [keyOf(path), entries]));
+  } catch (error) {
+    console.error("Lo couldn't read a folder of the tree:", error);
+    return new Map();
+  }
+}
+
+/** Keeps `entries`, of folders of the commit `at`, unless the tree on screen has moved on. */
+function addFolders(id: string, at: string, entries: Folders['entries']): void {
+  const add = (current: Folders): Folders =>
+    current.at === at ? { at, entries: new Map([...current.entries, ...entries]) } : current;
   folders.update(id, add);
   // One opened in the tree while the diff holds the view it drew is of that commit still.
   if (diffHeld.get(id)) {
@@ -161,10 +297,7 @@ export function addFolders(
 /** Folders asked for and not yet answered, by tab, so none is asked for twice. */
 const asked = new Map<string, Set<string>>();
 
-/**
- * Asks main for `paths`' entries, of the tree at `at`, but those already asked for: as many
- * requests as it takes, each of `FOLDERS_LIMIT` folders at most.
- */
+/** Asks main for `paths`' entries, of the tree at `at`, but those already asked for. */
 export function askFolders(id: string, at: string, paths: readonly TreePath[]): void {
   let waiting = asked.get(id);
   if (!waiting) {
@@ -173,17 +306,13 @@ export function askFolders(id: string, at: string, paths: readonly TreePath[]): 
   }
   const pending = waiting;
   const wanted = paths.filter((path) => !pending.has(`${at}\0${keyOf(path)}`));
-  for (let start = 0; start < wanted.length; start += FOLDERS_LIMIT) {
-    const batch = wanted.slice(start, start + FOLDERS_LIMIT);
+  for (const batch of inBatches(wanted)) {
     const keys = batch.map((path) => `${at}\0${keyOf(path)}`);
     for (const key of keys) pending.add(key);
-    main()
-      .folder({ id, at, paths: batch })
-      .then((sent) => addFolders(id, at, batch, sent))
-      .catch((error: unknown) => console.error("Lo couldn't read a folder of the tree:", error))
-      .finally(() => {
-        for (const key of keys) pending.delete(key);
-      });
+    void readFolders(id, at, batch).then((entries) => {
+      addFolders(id, at, entries);
+      for (const key of keys) pending.delete(key);
+    });
   }
 }
 

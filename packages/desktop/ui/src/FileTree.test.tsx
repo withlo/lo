@@ -9,6 +9,7 @@ import {
   FileTreePanel,
   isRowOnScreen,
   ROW_HEIGHT,
+  type FileTreePlace,
   type FileTreeRow,
 } from './FileTree.tsx';
 
@@ -55,6 +56,21 @@ const rows: FileTreeRow[] = [
 /** An unchanged file's row. */
 function fileRow(name: string): FileTreeRow & { kind: 'file' } {
   return { kind: 'file', key: name, name, depth: 0, entry: 'file' };
+}
+
+/** `f0` to `f39`'s rows, under `first`'s. */
+function fortyFiles(...first: readonly string[]): FileTreeRow[] {
+  return [...first, ...Array.from({ length: 40 }, (_, at) => `f${at}`)].map(fileRow);
+}
+
+/** The classes of the viewed marks on `row`. */
+function balls(row: FileTreeRow): string[] | null {
+  return renderToStaticMarkup(<FileTree rows={[row]} />).match(/class="[^"]*\bball\b[^"]*"/g);
+}
+
+/** How far the tree in `host` is scrolled, in pixels. */
+function scrolledTo(host: HTMLElement): number {
+  return host.querySelector('[role="tree"]')!.scrollTop;
 }
 
 /** A file's row under this many others. */
@@ -106,6 +122,13 @@ describe('FileTree', () => {
     expect(html).toContain('aria-current="true"');
     expect(html).toContain('1 / 3');
     expect(html).toContain('Only the changed files show.');
+  });
+
+  it('keeps the viewed mark’s place on a changed file until GitHub has said it, so its other marks don’t move', () => {
+    const changed = { ...fileRow('a.ts'), change: 'modified' } as const;
+    expect(balls(changed)).toEqual(['class="invisible ball"']);
+    expect(balls({ ...changed, viewed: 'unviewed' })).toEqual(['class="ball"']);
+    expect(balls(fileRow('a.ts'))).toBeNull();
   });
 
   it('marks the files that changed between two revisions compared, and steps the others back', () => {
@@ -167,6 +190,44 @@ describe('FileTree', () => {
     scroller.dispatchEvent(new Event('wheel', { bubbles: true }));
     rerender(host, tree(50));
     expect(scroller.scrollTop).toBe(ROW_HEIGHT * 26);
+  });
+
+  it('opens where it was left, and otherwise with the file it marks in view, and says where it is as rows come above', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
+    height.mockReturnValue(ROW_HEIGHT * 10);
+    onTestFinished(() => height.mockRestore());
+    const at = vi.fn<(place: FileTreePlace | undefined) => void>();
+    const tree = (
+      first: string[],
+      place?: FileTreePlace,
+      reveal?: { key: string; count: number },
+    ) => (
+      <FileTree
+        rows={fortyFiles(...first)}
+        current="f30"
+        place={place}
+        reveal={reveal}
+        onPlace={at}
+      />
+    );
+    const reveal = { key: 'f3', count: 2 };
+    const left = render(tree([], { row: 'f12', past: 5, reveals: 2 }, reveal));
+    expect(scrolledTo(left)).toBe(ROW_HEIGHT * 12 + 5);
+    rerender(left, tree(['a', 'b'], undefined, reveal));
+    expect(scrolledTo(left)).toBe(ROW_HEIGHT * 14 + 5);
+    expect(at).toHaveBeenLastCalledWith({ row: 'f12', past: 5, reveals: 2 });
+    // Asked for a row since, it opens with that in view.
+    const asked = render(tree([], { row: 'f12', past: 5, reveals: 1 }, reveal));
+    expect(scrolledTo(asked)).toBe(ROW_HEIGHT * 3);
+    // The row at the top is gone, or it was never left: the file it marks is.
+    const gone = render(tree([], { row: 'gone', past: 5 }));
+    expect(scrolledTo(gone)).toBe(ROW_HEIGHT * 21);
+    expect(scrolledTo(render(tree([])))).toBe(ROW_HEIGHT * 21);
+    // At its top, what comes there shows.
+    const top = render(<FileTree rows={fortyFiles()} onPlace={at} />);
+    expect(at).toHaveBeenLastCalledWith(undefined);
+    rerender(top, <FileTree rows={fortyFiles('a')} onPlace={at} />);
+    expect(scrolledTo(top)).toBe(0);
   });
 
   it('draws again only the rows that changed, each with what it says now', () => {

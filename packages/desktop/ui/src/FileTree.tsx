@@ -158,7 +158,8 @@ export function FileIcon({
 /**
  * A changed file's marks: that it's generated, how the pull request changes it and whether it's
  * viewed, as the tree and the file finder show them. Each is named as a mark is, in its tooltip and
- * to a screen reader: "Added", "Viewed".
+ * to a screen reader: "Added", "Viewed". Until GitHub has said whether it's viewed, that mark's
+ * place is kept, so the others don't move as it comes.
  */
 export function FileMarks({
   change,
@@ -179,10 +180,12 @@ export function FileMarks({
           {letter.letter}
         </span>
       </Tooltip>
-      {ball && (
+      {ball ? (
         <Tooltip label={ball.word}>
           <span className={ball.className} role="img" aria-label={ball.word} />
         </Tooltip>
+      ) : (
+        <span className="invisible ball" />
       )}
     </>
   );
@@ -217,6 +220,16 @@ export function isRowOnScreen(tree: HTMLElement, index: number): boolean {
 /** Rows drawn beyond each end of what's in view, so scrolling never shows a gap. */
 const OVERSCAN = 12;
 
+/** Where a tree is scrolled, but at its top. */
+export interface FileTreePlace {
+  /** The row at the top of the view, by key. */
+  row: string;
+  /** How much of that row is over the top, in pixels. */
+  past: number;
+  /** How many reveals the tree had been asked for by then ({@link FileTreeProps.reveal}). */
+  reveals?: number | undefined;
+}
+
 export interface FileTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'title'> {
   rows: readonly FileTreeRow[];
   /** The row the keyboard is on, by key. */
@@ -233,6 +246,13 @@ export interface FileTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
    */
   reveal?: { key: string; count: number } | undefined;
   /**
+   * Where the tree was left, for it to open there, as long as it still has the row and nothing was
+   * to be revealed since. Otherwise it opens with that, or `current`, in view.
+   */
+  place?: FileTreePlace | undefined;
+  /** Says where the tree is as it's scrolled: nothing at its top. */
+  onPlace?: ((place: FileTreePlace | undefined) => void) | undefined;
+  /**
    * Whether two revisions are compared: the files that changed between them stand out, and the
    * pull request's other changes step back.
    */
@@ -241,6 +261,11 @@ export interface FileTreeProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
   treeRef?: Ref<HTMLDivElement> | undefined;
   /** What it shows with no rows to list: an `EmptyState`, which takes the whole panel. */
   empty?: ReactNode;
+}
+
+/** Where the row `key` names is in `rows`, or -1. */
+function rowOf(rows: readonly FileTreeRow[], key: string | undefined): number {
+  return key === undefined ? -1 : rows.findIndex((each) => each.key === key);
 }
 
 function treeItemId(prefix: string, index: number): string {
@@ -260,6 +285,8 @@ export function FileTree({
   onRowClick,
   onFileMenu,
   reveal,
+  place,
+  onPlace,
   comparing = false,
   treeRef,
   empty,
@@ -285,29 +312,52 @@ export function FileTree({
     return () => observer.disconnect();
   }, []);
 
-  // Brings a row into view when asked, and keeps it there as rows come, before they're painted.
+  // The row at the top stays there as rows come and go over it, and one asked for is kept in view,
+  // both before they're painted. At the very top, what comes there shows.
+  const at = useRef(place);
   const kept = useRef<string | undefined>(undefined);
+  const opened = useRef(false);
+  /** Says where the tree is scrolled now. */
+  const note = (element: HTMLElement) => {
+    const top = Math.max(0, element.scrollTop);
+    const index = Math.min(Math.floor(top / ROW_HEIGHT), rows.length - 1);
+    const key = rows[index]?.key;
+    at.current =
+      top === 0 || key === undefined
+        ? undefined
+        : { row: key, past: top - index * ROW_HEIGHT, reveals: reveal?.count };
+    onPlace?.(at.current);
+    setView({ top, height: element.clientHeight });
+  };
   useLayoutEffect(() => {
-    kept.current = reveal?.key;
+    const left =
+      !opened.current &&
+      at.current !== undefined &&
+      at.current.reveals === reveal?.count &&
+      rowOf(rows, at.current.row) >= 0;
+    kept.current = left ? undefined : (reveal?.key ?? (opened.current ? undefined : current));
+    opened.current = true;
+    // Only as it's asked for one, and as it opens: `current` moves without it while it's used.
   }, [reveal]);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || kept.current === undefined) return;
-    const index = rows.findIndex((each) => each.key === kept.current);
-    if (index < 0) return;
+    if (!element) return;
+    const anchor = rowOf(rows, at.current?.row);
+    if (at.current && anchor >= 0) element.scrollTop = anchor * ROW_HEIGHT + at.current.past;
+    const index = rowOf(rows, kept.current);
     const top = index * ROW_HEIGHT;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
+    if (index >= 0 && top < element.scrollTop) element.scrollTop = top;
+    else if (index >= 0 && top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
       element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
     }
-    setView({ top: element.scrollTop, height: element.clientHeight });
+    note(element);
   }, [reveal, rows]);
 
   // A tree too short to measure (or measured before it's laid out) draws a screenful.
   const height = view.height > 0 ? view.height : ROW_HEIGHT * 40;
   const first = Math.max(0, Math.floor(view.top / ROW_HEIGHT) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((view.top + height) / ROW_HEIGHT) + OVERSCAN);
-  const focusedIndex = focused === undefined ? -1 : rows.findIndex((each) => each.key === focused);
+  const focusedIndex = rowOf(rows, focused);
 
   const setRefs = (element: HTMLDivElement | null) => {
     scroller.current = element;
@@ -330,9 +380,7 @@ export function FileTree({
       tabIndex={none ? -1 : 0}
       aria-activedescendant={focusedIndex < 0 ? undefined : treeItemId(prefix, focusedIndex)}
       className={`group/tree relative min-h-0 flex-1 overflow-auto outline-none ${none ? 'flex flex-col' : 'px-6 pb-12'} ${className}`}
-      onScroll={(event) =>
-        setView({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })
-      }
+      onScroll={(event) => note(event.currentTarget)}
       onFocus={() => setHasFocus(true)}
       onBlur={() => setHasFocus(false)}
       onWheelCapture={letGo}
