@@ -5,7 +5,7 @@
 // minutes from the last one. Each move reads the base branch first and refuses one someone else
 // moved since, and the first that doesn't go stops the rest: nothing is put back, and a merge isn't
 // undone. The reader can have the rest moved again. A run lasts only while Lo is open: taken up by a
-// Lo started again, it moves nothing by itself, and says which layers GitHub hasn't on the root since.
+// Lo started again, it moves nothing by itself, and says which layers are still where they were.
 // Nothing here calls Electron or GitHub.
 
 import {
@@ -23,6 +23,12 @@ import { causeOf } from './causes.ts';
 
 /** Where the merged pull request stands, as a read of it says. */
 export type Looked = 'merged' | 'queued' | 'open' | 'closed';
+
+/** A pull request's base branch now, and whether it's still open. */
+export interface Based {
+  readonly base: string;
+  readonly open: boolean;
+}
 
 export interface ChainOptions {
   readonly repo: RepoRef;
@@ -44,8 +50,8 @@ export interface ChainOptions {
   ) => Promise<StepDone | MergeRefusal>;
   /** Reads where the bottom layer stands now. */
   readonly look: (signal: AbortSignal) => Promise<Looked>;
-  /** Reads the base branch pull request `pr` has now. */
-  readonly based: (pr: number, signal: AbortSignal) => Promise<string>;
+  /** Reads the base branch pull request `pr` has now, and whether it's still open. */
+  readonly based: (pr: number, signal: AbortSignal) => Promise<Based>;
   /**
    * How the run stood when Lo last quit, for one a Lo started again takes up: it only looks, until
    * the reader has the layers moved ({@link ChainRun.move}).
@@ -84,6 +90,9 @@ function describe(error: unknown): string {
 
 /** Why a chain's merge stopped, where whether its bottom layer moved onto the root isn't known. */
 const FIRST_UNKNOWN = 'Its base branch move isn’t confirmed.';
+
+/** What a move Lo can't tell the end of says. */
+const NOT_CONFIRMED = 'Not confirmed';
 
 /** What's said once the layers `prs` moved, asked for again: "Moved #46 onto main". */
 function movedLine(prs: readonly number[], onto: string): string {
@@ -220,8 +229,8 @@ export class ChainRun {
   async lookFirst(): Promise<void> {
     const first = this.#moves.find((move) => move.before);
     if (first?.status !== 'unknown') return;
-    const base = await this.#based(this.#options.number);
-    if (base !== undefined) first.status = base === first.move.to ? 'done' : 'failed';
+    const now = await this.#based(this.#options.number);
+    if (now) first.status = now.base === first.move.to ? 'done' : 'failed';
   }
 
   /** It joined the merge queue: the layers on it move once it merges. */
@@ -347,7 +356,7 @@ export class ChainRun {
   }
 
   /** The base branch pull request `pr` has now, or nothing where it can't be read. */
-  async #based(pr: number): Promise<string | undefined> {
+  async #based(pr: number): Promise<Based | undefined> {
     const { signal } = this.#stopping;
     try {
       return await this.#options.based(pr, signal);
@@ -358,20 +367,30 @@ export class ChainRun {
   }
 
   /**
-   * Looks which layers on the merged one are on the root since Lo quit, as GitHub moves them itself
-   * where it deletes the merged one's branch, and stops where any isn't: it moves none by itself.
+   * Looks which layers are still on the merged one's branch since Lo quit, as GitHub moves them
+   * itself where it deletes that branch, and stops where any is, or where that can't be read: it
+   * moves none by itself. One closed since, or moved elsewhere by someone else, needs no move.
    */
   async #lookAfter(): Promise<void> {
+    let unread = false;
     for (const move of this.#moves) {
       if (move.before) continue;
-      const base = await this.#based(move.move.pr);
+      const now = await this.#based(move.move.pr);
       if (this.#over) return;
-      move.status = base === move.move.to ? 'unchanged' : 'skipped';
+      if (now) move.status = now.open && now.base === move.move.from ? 'skipped' : 'unchanged';
+      else {
+        move.status = 'unknown';
+        move.detail = NOT_CONFIRMED;
+        unread = true;
+      }
     }
     if (this.#moves.every((move) => move.before || placed(move))) {
       this.#phase = 'done';
       this.#end();
-    } else this.#stop(`#${this.#options.number} merged.`);
+      return;
+    }
+    const merged = `#${this.#options.number} merged.`;
+    this.#stop(unread ? `${merged} GitHub didn’t respond.` : merged);
   }
 
   /**
@@ -421,7 +440,7 @@ export class ChainRun {
       }
       const lost = error instanceof GithubError && error.mayHavePosted();
       move.status = lost ? 'unknown' : 'failed';
-      move.detail = lost ? 'Not confirmed' : describe(error);
+      move.detail = lost ? NOT_CONFIRMED : describe(error);
       const cause = causeOf(error, { login: this.#options.login, owner: this.#options.repo.owner });
       move.cause = cause === '' ? null : cause;
       this.#changed();

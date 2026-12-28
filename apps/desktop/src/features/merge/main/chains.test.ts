@@ -14,7 +14,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Method, Progress, Together } from '../contract.ts';
-import { ChainRun, type ChainOptions, type Looked } from './chains.ts';
+import { ChainRun, type Based, type ChainOptions, type Looked } from './chains.ts';
 
 const REPO = new RepoRef('rozed-dev', 'e2e');
 
@@ -27,6 +27,11 @@ const CHAIN: Extract<Together, { kind: 'chain' }> = {
   ],
   needsRebase: [6, 7],
 };
+
+/** An open pull request that merges into `base`. */
+function on(base: string): Based {
+  return { base, open: true };
+}
 
 /** A base branch change GitHub made. */
 function moved(): Promise<StepDone | MergeRefusal> {
@@ -43,8 +48,8 @@ function run(
     lookTakes?: number;
     /** How long each read takes to answer, in real milliseconds: none. */
     lookWait?: number;
-    /** The base branch each layer has on GitHub, by its number, for one read: it can't be read. */
-    bases?: Record<number, string>;
+    /** Where each layer merges on GitHub, by its number: one not here can't be read. */
+    bases?: Record<number, Based>;
     /** How the run stood when Lo last quit, for one taken up again. */
     was?: ChainOptions['was'];
     /** Called as each read is made, with how many there have been. */
@@ -88,8 +93,8 @@ function run(
       return looked;
     },
     based: (pr) => {
-      const base = options.bases?.[pr];
-      return base === undefined ? Promise.reject(new Error('offline')) : Promise.resolve(base);
+      const now = options.bases?.[pr];
+      return now ? Promise.resolve(now) : Promise.reject(new Error('offline'));
     },
     was: options.was,
     changed: () => views.push(chain.view()),
@@ -365,7 +370,7 @@ describe('a chain’s merge a layer at a time', () => {
       needsRebase: [6, 7],
       text: null,
     };
-    const left = run(CHAIN, { was, bases: { 6: 'main', 7: 't5' } });
+    const left = run(CHAIN, { was, bases: { 6: on('main'), 7: on('t5') } });
     left.chain.merged();
     // Nothing is known of it until then.
     expect(left.chain.looking).toBe(true);
@@ -380,17 +385,27 @@ describe('a chain’s merge a layer at a time', () => {
     expect(await left.over()).toMatchObject({ phase: 'done', text: 'Moved #7 onto main' });
     expect(left.sent).toEqual([7]);
 
-    const all = run(CHAIN, { was, bases: { 6: 'main', 7: 'main' } });
-    all.chain.merged();
-    expect(await all.over()).toMatchObject({ phase: 'done', text: null });
-    // One that can't be read may not have moved.
-    const unread = run(CHAIN, { was, bases: { 6: 'main' } });
+    // Moved, or closed since, or moved elsewhere by someone, neither needs it.
+    for (const bases of [
+      { 6: on('main'), 7: on('main') },
+      { 6: { ...on('t5'), open: false }, 7: on('feature') },
+    ]) {
+      const none = run(CHAIN, { was, bases });
+      none.chain.merged();
+      expect(await none.over()).toMatchObject({ phase: 'done', text: null });
+      expect(none.sent).toEqual([]);
+    }
+    // One that can't be read isn't said to be where it was, and can be moved all the same.
+    const unread = run(CHAIN, { was, bases: { 6: on('main') } });
     unread.chain.merged();
     expect(await unread.over()).toMatchObject({
       phase: 'stopped',
-      moves: [{ status: 'unchanged' }, { status: 'skipped' }],
+      moves: [{ status: 'unchanged' }, { status: 'unknown', detail: 'Not confirmed' }],
+      text: '#5 merged. GitHub didn’t respond.',
     });
-    expect([...all.sent, ...unread.sent]).toEqual([]);
+    expect(unread.sent).toEqual([]);
+    expect(unread.chain.move()).toBe(true);
+    expect(await unread.over()).toMatchObject({ phase: 'done' });
   });
 
   it('sends nothing more once Lo stops it', async () => {

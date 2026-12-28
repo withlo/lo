@@ -31,12 +31,11 @@
 // checked the same way as it's confirmed, a merge past the rules only with the pull request's number
 // typed. That merge goes through the jobs as any merge does, but GitHub checks no rule of it, so it
 // reads the rules in its own turn too, and goes only while it bypasses what the confirmation named;
-// where they changed, Lo asks again. Auto-merge is one request, sent in the
-// pull request's turn with the head on screen, which GitHub turns on only while it's the head. When
-// GitHub won't turn it on because nothing blocks the merge now, Lo reads the pull request again and
-// offers the merge in its place, for the reader to confirm. With auto-merge on, `a` turns it off at
-// once, in the turn too. An answer to either that Lo can't read is settled by reading the pull
-// request, as a merge's is.
+// where they changed, Lo asks again. Auto-merge is one request, sent in the pull request's turn with
+// the head on screen, which GitHub turns on only while it's the head. When GitHub won't turn it on
+// because nothing blocks the merge now, Lo reads the pull request again and offers the merge in its
+// place, for the reader to confirm. With auto-merge on, `a` turns it off at once, in the turn too.
+// An answer to either that Lo can't read is settled by reading the pull request, as a merge's is.
 //
 // Approve and ship (`./ship.ts`) weighs its press as a merge's press is weighed, asks what its
 // merge takes with it the same way, and sends the step after its approval here too, in the turns it
@@ -1185,7 +1184,11 @@ export class Merging {
     if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
     const before = chain.turn;
     chain.turn = turn;
-    if (chain.run.move()) return { kind: 'sent' };
+    if (chain.run.move()) {
+      // Kept again until it's over: a Lo that quits by then says which are left.
+      this.#record(() => this.#options.pressed.keep(plan));
+      return { kind: 'sent' };
+    }
     chain.turn = before;
     turn.give();
     return refused(own('gone', ''));
@@ -1754,8 +1757,7 @@ export class Merging {
       sent.turn = undefined;
       // Approve and ship, which hears it, reads again and goes on itself.
       if (answer.refusal === 'canMergeNow' && on && !sent.heard) {
-        const why = `#${sent.plan.number} can merge now.`;
-        void this.#offerAgain(sent, 'merge', 'canMergeNow', why);
+        void this.#offerMerge(sent);
         return;
       }
       sent.own = {
@@ -1847,35 +1849,39 @@ export class Merging {
   }
 
   /**
-   * `sent` didn't go since what it was confirmed for has changed: nothing blocks the merge auto-merge
-   * would wait for, or a merge past the rules would bypass others. Lo reads the pull request again,
-   * and offers what was `asked` as it stands now, with the squash text typed, kept for the reader to
-   * confirm, when the read agrees and the reader hasn't planned anything else for the view since. The
-   * refusal, `kind`, says what changed, `why`, either way.
+   * GitHub won't turn on auto-merge for `sent` because nothing blocks the merge now: Lo reads the
+   * pull request again, and offers the merge in its place, as {@link Merging.#offer} says.
    */
-  async #offerAgain(sent: Sent, asked: Asked, kind: string, why: string): Promise<void> {
-    const { plan, pull, poller } = sent;
-    let offer: MergePlan | undefined;
+  async #offerMerge(sent: Sent): Promise<void> {
+    const { pull, poller } = sent;
+    let facts: MergeFacts | undefined;
     try {
       const read = await this.#readAgain(poller, pull, new AbortController().signal);
-      const view = this.#options.view(plan.id);
-      if (typeof read !== 'string' && view && !this.#stopped) {
-        const planned = this.#planOf(plan.id, view, plan.login, read.value, {
-          method: plan.method,
-          title: plan.title,
-          message: plan.message,
-          asked,
-        });
-        if (typeof planned !== 'string' && planned.head === plan.head) offer = planned;
-      }
+      if (typeof read !== 'string') facts = read.value;
     } catch (error) {
       this.#options.log(`${pull.toString()}: ${describe(error)}`);
     }
     if (this.#sent.get(pull.key) !== sent) return;
+    this.#offer(sent, 'merge', facts, own('canMergeNow', `#${sent.plan.number} can merge now.`));
+  }
+
+  /**
+   * `sent` didn't go since what it was confirmed for has changed, as `refusal` says. Lo offers what
+   * was `asked` as `facts` have it now, with the squash text typed, kept for the reader to confirm,
+   * when they allow it and the reader hasn't planned anything else for the view since.
+   */
+  #offer(sent: Sent, asked: Asked, facts: MergeFacts | undefined, refusal: Refusal): void {
+    const { id, login, method, title, message, head } = sent.plan;
+    const view = this.#options.view(id);
+    let offer: MergePlan | undefined;
     // A plan the reader made since stays: it isn't replaced unseen.
-    if ([...this.#kept.values()].some((kept) => kept.plan.id === plan.id)) offer = undefined;
-    if (offer) this.#keep(offer, pull);
-    sent.own = { kind: 'refused', refusal: own(kind, why, { ...(offer && { offer }) }) };
+    const other = [...this.#kept.values()].some((kept) => kept.plan.id === id);
+    if (facts && view && !this.#stopped && !other) {
+      const planned = this.#planOf(id, view, login, facts, { method, title, message, asked });
+      if (typeof planned !== 'string' && planned.head === head) offer = planned;
+    }
+    if (offer) this.#keep(offer, sent.pull);
+    sent.own = { kind: 'refused', refusal: { ...refusal, ...(offer && { offer }) } };
     this.#publish(sent);
   }
 
@@ -1939,7 +1945,7 @@ export class Merging {
           signal,
           'foreground',
         );
-        return read.base.ref;
+        return { base: read.base.ref, open: read.state === 'open' };
       },
       was,
       changed: () => {
@@ -2034,13 +2040,15 @@ export class Merging {
         sent.turn?.give();
         sent.turn = undefined;
       }
-      if (ended?.kind === 'refused' && 'refusal' in ended.why) {
-        if (ended.why.refusal === 'bypassChanged') {
-          // The dialog goes on until it can ask again.
-          sent.own = { kind: 'sending' };
-          void this.#offerAgain(sent, 'override', 'bypassChanged', BYPASS_CHANGED);
-          return;
-        }
+      if (
+        ended?.kind === 'refused' &&
+        'refusal' in ended.why &&
+        ended.why.refusal === 'bypassChanged'
+      ) {
+        // The rules as the write read them.
+        const facts = sent.poller.cachedRead(pull, MERGE_FACTS)?.value;
+        this.#offer(sent, 'override', facts, own('bypassChanged', BYPASS_CHANGED));
+        return;
       }
     }
     this.#publish(sent);

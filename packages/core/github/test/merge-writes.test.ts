@@ -47,6 +47,7 @@ import {
   type Via,
 } from '../src/merge-writes.ts';
 import type { MergeFacts } from '../src/merge.ts';
+import { mergeAsyncOn, type MergeWriter } from '../src/poll/merge-writes.ts';
 import { pullMerged } from '../src/pulls.ts';
 import { PullRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
@@ -947,7 +948,20 @@ test('a merge past the rules reads them with the rest, and goes only while it by
     expect(refusal(stopped).refusal).toBe(why);
     expect(requests(fetch).toSorted()).toEqual(read.length === 0 ? [] : asked.toSorted());
   }
-  // Nor does one over a layer it doesn't name, which it can't.
+  // Bypassing something else, it leaves the merge facts kept as it read them, to ask again from.
+  for (const same of [false, true]) {
+    const { client } = replaying([...reads, takes]);
+    const kept: unknown[] = [];
+    const writer: MergeWriter = {
+      writeChanging: (_targets, write) => write(client),
+      readOnce: (read) => read(client),
+      writeSpacing: 0,
+      took: (_pull, changes) => kept.push(...changes.map(({ change }) => change(undefined))),
+    };
+    await attempt(mergeAsyncOn(writer, pull, request, { bypass: bypassing(same) }));
+    expect(kept).toEqual(same ? [] : [named]);
+  }
+  // Nor does one go over a layer it doesn't name, which it can't.
   const over = stack(48, true, [
     [24, false],
     [25, false],

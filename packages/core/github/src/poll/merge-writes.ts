@@ -40,6 +40,7 @@ import {
   type AsyncMerge,
   type AutoMergeRequest,
   type AutoMergeState,
+  type Bypass,
   type ConversionStep,
   type Dequeued,
   type GithubStack,
@@ -73,12 +74,29 @@ export interface MergeWriter {
     priority?: ReadPriority,
   ): Promise<T>;
   readonly writeSpacing: number;
+  /** Lays what a write read or was told over the reads kept for `pull`. */
+  took(pull: PullRef, changes: readonly Took[]): void;
 }
 
 /** What a merge write that may outlast Lo takes. */
 export interface MergeSendOptions extends MergeChecks {
   /** Given up on through it before the write itself goes, the write is never sent. */
   readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * What a merge of `pull` past the rules checks right before it goes: where it would bypass others
+ * than was confirmed, the merge facts kept are the ones it read, so what asks again names those.
+ */
+function checked(writer: MergeWriter, pull: PullRef, bypass: Bypass): Bypass {
+  return {
+    ...bypass,
+    names(now) {
+      const same = bypass.names(now);
+      if (!same) writer.took(pull, [took(MERGE_FACTS, () => now)]);
+      return same;
+    },
+  };
 }
 
 /** What the write calls right before it goes: it doesn't, once it's given up on. */
@@ -122,7 +140,8 @@ export function mergeAsyncOn(
   request: MergeRequest,
   options: MergeSendOptions = {},
 ): Promise<Submitted | MergeRefusal> {
-  const checks = { going: goes(options), bypass: options.bypass };
+  const { bypass } = options;
+  const checks = { going: goes(options), bypass: bypass && checked(writer, pull, bypass) };
   return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
     whilePaused: paused,
     signal: options.signal,

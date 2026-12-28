@@ -222,7 +222,7 @@ function setup(options: Setup = {}) {
       if (pull !== undefined) {
         const ref = options.bases?.[Number(pull)];
         if (ref === undefined) throw new GithubError({ kind: 'notFound', message: 'Not Found' });
-        return { base: { ref } };
+        return { base: { ref }, state: 'open' };
       }
       await placeHeld();
       if (options.stacksFail) throw options.stacksFail;
@@ -326,7 +326,10 @@ function setup(options: Setup = {}) {
     readOnce: (request) => request(client),
     mergeAsync(_pull, request, how) {
       if (options.queued) return givenUp(how, () => (gaveUp += 1));
-      if (request.bypassRules && how?.bypass?.names(options.rules ?? cached.value) !== true) {
+      const rules = options.rules ?? cached.value;
+      if (request.bypassRules && how?.bypass?.names(rules) !== true) {
+        // The poller keeps the rules as the write read them.
+        cached = { ...cached, value: rules };
         return Promise.resolve({ refusal: 'bypassChanged' });
       }
       how?.going?.();
@@ -1480,7 +1483,7 @@ describe('a merge past the rules', () => {
 
   it('asks again, sending nothing, when a rule Lo hadn’t read yet joined what it would skip', async () => {
     const now = factsOf({ ...REVIEW_OWED, checksPending: true, checks: WAITING.checks ?? [] });
-    const run = setup({ facts: factsOf(REVIEW_OWED), rules: now, reread: now });
+    const run = setup({ facts: factsOf(REVIEW_OWED), rules: now });
     const plan = planOf(
       await run.merging.plan(ID, { ...SQUASH, title: 'Typed', asked: 'override' }),
     );
@@ -1506,7 +1509,7 @@ describe('a merge past the rules', () => {
       { ...facts, repository: { ...facts.repository, squashMergeAllowed: false } },
     ];
     for (const now of since) {
-      const run = setup({ facts, rules: now, reread: now });
+      const run = setup({ facts, rules: now });
       const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'override' }));
       await run.merging.confirm(plan.key, '138');
       expect((await run.ended('refused')).state).toMatchObject({
@@ -2656,7 +2659,10 @@ describe('quitting', () => {
       // Pressed twice, it moves once.
       expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
       expect(next.turns.busy(PULL.repo, [139])).toEqual([139]);
+      // A Lo that quits by now says which are left.
+      expect(next.pressed.list()).toMatchObject([{ plan, unsent: false }]);
       await phase(next, 'done');
+      expect(next.pressed.list()).toEqual([]);
       expect(next.moves.map((move) => move.pr)).toEqual([139]);
       expect(next.published.at(-1)?.together).toMatchObject({ text: 'Moved #139 onto main' });
       expect(next.turns.busy(PULL.repo, [138, 139])).toEqual([]);
