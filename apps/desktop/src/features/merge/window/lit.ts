@@ -120,9 +120,11 @@ export function litOf(now: PanelNow): Lit | undefined {
     return { ...look, busy: checking, working: CHECKING, pressed: CHECKING };
   }
   if (sent?.going && (merges(sent.job) || approving(sent.job))) {
-    const now = approving(sent.job);
-    const working = now ? APPROVING : confirmWorking({ kind: 'merge' });
-    const label = now ? shipLabel(undefined) : panelLabel(state.place ?? undefined, false, number);
+    const approves = approving(sent.job);
+    const working = approves ? APPROVING : confirmWorking({ kind: 'merge' });
+    const label = approves
+      ? shipLabel(undefined)
+      : panelLabel(state.place ?? undefined, false, number);
     return {
       does: 'merge',
       label,

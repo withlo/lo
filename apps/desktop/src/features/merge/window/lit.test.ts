@@ -1,13 +1,13 @@
 // The merge panel's main button, by what's on screen: it merges, or adds to the merge queue; turns on
-// auto-merge while waits are all that's in the way; merges past the rules once the reader asked to and
-// typed the number; and checks a merge Lo can't tell of. It says why it can't, and while Lo is still
+// auto-merge while waits are all that's in the way; approves first once the reader asked to; merges past
+// the rules once they asked to and typed the number; and checks a merge Lo can't tell of. It says why it can't, and while Lo is still
 // finding out what a press would send, it's busy, and what it asks is as the panel says it.
 
 import { describe, expect, it } from 'vitest';
 
 import type { MergeState } from '../contract.ts';
 import { litOf, type PanelNow } from './lit.ts';
-import { jobOf, stateOf, waitingOf } from './test/states.ts';
+import { APPROVAL, jobOf, KEYS, owedOf, stateOf, waitingOf } from './test/states.ts';
 
 /** The main button of #138's panel on `state`, with `change`. */
 function lit(state: MergeState, change: Partial<PanelNow> = {}) {
@@ -15,7 +15,7 @@ function lit(state: MergeState, change: Partial<PanelNow> = {}) {
     state,
     number: 138,
     who: { login: 'rozed-bot', repo: 'rozed-dev/e2e' },
-    panel: { method: undefined, bypass: undefined, sending: false },
+    ...held({}),
     sent: undefined,
     checking: false,
     off: undefined,
@@ -26,7 +26,9 @@ function lit(state: MergeState, change: Partial<PanelNow> = {}) {
 
 /** What the panel holds of the reader's, with `change`. */
 function held(change: Partial<PanelNow['panel']>): Pick<PanelNow, 'panel'> {
-  return { panel: { method: undefined, bypass: undefined, sending: false, ...change } };
+  return {
+    panel: { method: undefined, bypass: undefined, ship: false, sending: false, ...change },
+  };
 }
 
 describe('the merge panel’s main button', () => {
@@ -87,6 +89,41 @@ describe('the merge panel’s main button', () => {
     // Even where waits are all that's in the way, and auto-merge would otherwise be it.
     const waits = waitingOf({ override: { kind: 'override' } });
     expect(lit(waits, held({ bypass: '138' }))?.does).toBe('override');
+  });
+
+  it('approves first once the reader asked to, and does what’s left where there’s nothing to approve', () => {
+    expect(lit(owedOf())?.does).toBe('autoMerge');
+    const asked = held({ ship: true });
+    expect(lit(owedOf(), asked)).toMatchObject({
+      does: 'ship',
+      label: 'Approve and merge',
+      busy: false,
+      off: undefined,
+      pressed: 'Approving…',
+    });
+    // Auto-merge is on, so approving is all that's left to do from here.
+    const { ship: offer } = owedOf().offers;
+    const alone = { ...offer!, approval: { ...APPROVAL, alone: true } };
+    const on = owedOf({ offers: { ...owedOf().offers, ship: alone } });
+    expect(lit(on, asked)?.label).toBe('Approve');
+    for (const reason of ['own', 'approved'] as const) {
+      const state = stateOf({ ship: { kind: 'notPossible', reason } });
+      expect(lit(state, asked)).toMatchObject({ does: 'merge', label: 'Merge #138' });
+    }
+    // Where it can't, it says why, rather than do something else.
+    const above = owedOf({ ship: { kind: 'where', why: '#137 would merge too' } });
+    expect(lit(above, asked)).toMatchObject({ does: 'ship', off: '#137 would merge too' });
+    const elsewhere = owedOf({ ship: { kind: 'notPossible', reason: 'elsewhere' } });
+    expect(lit(elsewhere, asked)?.off).toBe('Your pending review is on another revision');
+    // While where it sits is worked out, it waits, and asks the same once that's known.
+    const placing = lit(owedOf({ place: null }), asked);
+    expect(placing).toMatchObject({ busy: true, off: undefined, working: 'Checking…' });
+  });
+
+  it('is “Approving…” until GitHub has taken the approval, whatever follows', () => {
+    const job = jobOf({ kind: 'sending' }, { key: KEYS.ship, kind: 'autoMerge', approval: 'now' });
+    const sent = { job, going: true, needs: false };
+    expect(lit(owedOf(), { sent })).toMatchObject({ busy: true, working: 'Approving…' });
   });
 
   it('says why it can’t, and never sends what isn’t planned', () => {

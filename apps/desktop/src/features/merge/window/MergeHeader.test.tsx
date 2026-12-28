@@ -30,8 +30,7 @@ import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts';
-import { canShip } from './shipping.ts';
-import { merging, panels, shipping } from './store.ts';
+import { merging, panels } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
 import { placedWhy } from './words.ts';
 
@@ -337,13 +336,11 @@ it('dims what merges, each saying why, until the tab is read as the account its 
     auto: { kind: 'on' },
   });
   saysOfT48(READY);
-  expect(canShip()).toBe(true);
   act(() => page.querySelector('button')?.click());
   await until(() => primary() !== undefined && primary()?.getAttribute('aria-disabled') === null);
 
   const off = 'Reading as rozed-bot…';
   saysOfT48({ ...READY, readAt: NOW + 1 }, true);
-  expect(canShip()).toBe(off);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(primary()?.getAttribute('aria-description')).toBe(off);
   act(() => primary()?.click());
@@ -370,15 +367,19 @@ it('closes the panel as the tab’s repo is switched to another account, and kee
       ...each,
       open: true,
       bypass: '138',
+      ship: true,
       trouble: { title: 'x', reason: 'x', details: undefined },
     }));
-    shipping.setState({ dialog: { kind: 'planning', id: 't48', number: 138 } });
     on.left?.('another');
   });
   expect(panels.get('t48').open).toBe(true);
   act(() => on.left?.('t48'));
-  expect(shipping.getState().dialog).toBeUndefined();
-  expect(panels.get('t48')).toMatchObject({ open: false, bypass: undefined, trouble: undefined });
+  expect(panels.get('t48')).toMatchObject({
+    open: false,
+    bypass: undefined,
+    ship: false,
+    trouble: undefined,
+  });
 });
 
 it('asks main for a tab drawn before main said anything', async () => {

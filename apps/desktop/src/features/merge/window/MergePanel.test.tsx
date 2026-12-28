@@ -6,7 +6,8 @@
 // showed. Where anything it named had changed, nothing goes, and the panel says what, for another
 // press; and where main refuses it, why. One that didn't go is in the header, and in the panel it opens
 // until the reader has seen it. Auto-merge is the main button while waits are all that's in the way,
-// and `a` turns it on with the panel left open. A merge past the rules goes only with the number typed,
+// and `a` turns it on with the panel left open. Where your approval is missing, its own button, or
+// `⌘⇧⏎`, has the main button give that first. A merge past the rules goes only with the number typed,
 // asked afresh each time.
 
 import { holdRegistry } from '@lo/ui/commands';
@@ -23,9 +24,9 @@ import type { Confirmed, JobView, MergeState, Progress, Refusal } from '../contr
 import { leaveCommit, openPanel } from './actions.ts';
 import feature from './index.ts';
 import { MergeHeader } from './MergeHeader.tsx';
-import { autoMergeFromPanel, canAutoMerge } from './merging.ts';
+import { autoMergeFromPanel, canAutoMerge, canShip, ship } from './merging.ts';
 import { merging, panels, statuses } from './store.ts';
-import { HEAD, jobOf, KEYS, stateOf, waitingOf } from './test/states.ts';
+import { HEAD, jobOf, KEYS, owedOf, stateOf, waitingOf } from './test/states.ts';
 
 const TAB: PullTab = {
   id: 't1',
@@ -439,6 +440,85 @@ it('leaves the panel open on `a`, saying auto-merge is on from the press', async
 function type(text: string): void {
   act(() => panels.update(TAB.id, (now) => ({ ...now, bypass: text })));
 }
+
+it('approves first once asked, listing each step, and the header says how both go', async () => {
+  const page = await opened(owedOf());
+  expect(primary()?.textContent).toContain('Turn on auto-merge');
+  expect(panel()?.textContent).toContain('Review required');
+  act(() => button('Approve and merge…')?.click());
+  expect(primary()?.textContent).toContain('Approve and merge');
+  expect(button('Approve and merge…')).toBeUndefined();
+  expect(panel()?.textContent).toContain('Approve aaaaaaa.');
+  expect(panel()?.textContent).toContain('Merge #138 into main.');
+  expect(panel()?.textContent).not.toContain('Review required');
+  send();
+  expect(working()).toBe('Approving…');
+  await until(() => panel() === null);
+  expect(asked('merge.confirm')).toEqual([
+    { key: KEYS.ship, method: 'SQUASH', title: '', message: '' },
+  ]);
+
+  const job = jobOf({ kind: 'sending' }, { key: KEYS.ship, approval: 'now' });
+  goes(job);
+  expect(header(page)).toBe('Approving…');
+  expect(canShip()).toBe('Approving…');
+  // Opened meanwhile, the panel says how far it has got.
+  act(() => openPanel());
+  await until(() => panel() !== null);
+  expect(working()).toBe('Approving…');
+  expect(panel()?.textContent).toContain('Merge #138 into main.');
+  goes({ ...job, approval: 'done' });
+  expect(header(page)).toContain('Merging…');
+  goes({ ...job, approval: 'done', state: { kind: 'merged' } });
+  expect(header(page)).toBe('Mergedinto main');
+});
+
+it('stays on approving first where what it named has changed, and closes back to merging', async () => {
+  await opened(owedOf());
+  act(() => ship());
+  confirming = () => ({ kind: 'again', why: 'What follows your approval has changed.' });
+  await later();
+  send();
+  await until(
+    () => panel()?.textContent.includes('What follows your approval has changed.') === true,
+  );
+  expect(primary()?.textContent).toContain('Approve and merge');
+  act(() => button('Cancel')?.click());
+  await until(() => panel() === null);
+  act(() => openPanel());
+  await until(() => panel() !== null);
+  expect(primary()?.textContent).toContain('Turn on auto-merge');
+});
+
+it('says at once why it can’t approve from there, and merges where there’s nothing to approve', async () => {
+  await opened(owedOf({ ship: { kind: 'where', why: '#137 would merge too' } }));
+  expect(button('Approve and merge…')).toBeUndefined();
+  act(() => ship());
+  expect(primary()?.textContent).toContain('Approve and merge');
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(panel()?.textContent).toContain('#137 would merge too.');
+  says(stateOf());
+  expect(primary()?.textContent).toContain('Merge #138');
+});
+
+it('says an approval that didn’t go, and checks one it can’t tell of, approving nothing again', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(owedOf());
+  const refusal = { kind: 'notApproved', text: 'No.', rules: [], until: null, newer: null };
+  goes(jobOf({ kind: 'refused', refusal }, { key: KEYS.ship, approval: 'failed' }));
+  expect(header(page)).toContain('Couldn’t approve');
+  const text = 'GitHub didn’t respond.';
+  const lost = { kind: 'unknown', why: 'approval', text, askAgain: true, shows: null } as const;
+  goes(jobOf(lost, { key: KEYS.ship, approval: 'unknown' }));
+  expect(header(page)).toContain('Approval not confirmed');
+  act(() => page.querySelector('button')?.click());
+  await until(() => panel() !== null);
+  expect(primary()?.textContent).toContain('Check again');
+  await later();
+  send();
+  await until(() => asked('merge.askAgain').length === 1);
+  expect(asked('merge.confirm')).toEqual([]);
+});
 
 it('merges past the rules only with the number typed, asked afresh each time', async () => {
   await opened(

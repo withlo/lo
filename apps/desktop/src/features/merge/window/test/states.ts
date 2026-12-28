@@ -2,6 +2,7 @@
 // it: a merge status, with what the panel offers of it as main plans it, and a merge write Lo sent.
 
 import type {
+  Approval,
   JobView,
   MergeState,
   Method,
@@ -22,7 +23,11 @@ export const KEYS = {
   merge: '00000000-0000-4000-8000-000000000001',
   autoMerge: '00000000-0000-4000-8000-000000000002',
   override: '00000000-0000-4000-8000-000000000003',
+  ship: '00000000-0000-4000-8000-000000000004',
 } as const;
+
+/** An approval of the revision on screen, with nothing else to go with it. */
+export const APPROVAL: Approval = { again: false, comments: null, summary: false, alone: false };
 
 /** What a merge takes with it, by where its pull request sits. */
 function togetherAt({ place, base }: Pick<MergeState, 'place' | 'base'>): Together | null {
@@ -44,7 +49,7 @@ function togetherAt({ place, base }: Pick<MergeState, 'place' | 'base'>): Togeth
 
 /** What main offers of `state`: what goes by its actions, once it has worked out where it sits. */
 function offersOf(state: Omit<MergeState, 'offers'>): Offers {
-  const { action, auto, override, place, queue, picked, base, head } = state;
+  const { action, auto, override, ship, place, queue, picked, base, head } = state;
   const { blockers, unchecked, partial, afterPush } = state;
   const offer = (key: string, kind: PlanKind, method: Method | null): Offer => ({
     key,
@@ -79,6 +84,10 @@ function offersOf(state: Omit<MergeState, 'offers'>): Offers {
         : null,
     override:
       override.kind === 'override' ? { ...offer(KEYS.override, 'override', picked), named } : null,
+    ship:
+      ship.kind === 'ship' && placed
+        ? { ...offer(KEYS.ship, 'merge', picked), together: togetherAt(state), approval: APPROVAL }
+        : null,
   };
 }
 
@@ -94,6 +103,7 @@ export function stateOf(change: Partial<MergeState> = {}): MergeState {
     action: { kind: 'merge', methods: ['SQUASH', 'REBASE'], method: 'SQUASH' },
     auto: { kind: 'notPossible', reason: 'ready' },
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
+    ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
     picked: 'SQUASH',
     methods: { merge: false, squash: true, rebase: true },
@@ -126,6 +136,18 @@ export function waitingOf(change: Partial<MergeState> = {}): MergeState {
     ],
     action: { kind: 'notPossible', reason: 'blocked' },
     auto: { kind: 'on' },
+    ...change,
+  });
+}
+
+/** One that waits on your approval alone, which merges once you give it, with `change`. */
+export function owedOf(change: Partial<MergeState> = {}): MergeState {
+  return stateOf({
+    verdict: 'waiting',
+    blockers: [{ kind: 'approvals', more: 1, codeOwners: [], codeOwnerRule: false }],
+    action: { kind: 'notPossible', reason: 'blocked' },
+    auto: { kind: 'on' },
+    ship: { kind: 'ship' },
     ...change,
   });
 }

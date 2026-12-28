@@ -1,12 +1,13 @@
 // Asking to turn on auto-merge from outside the merge panel, as the merge queue's `a` does for a pull
 // request that left the queue: it waits for the first read, then opens the panel, whose main button
-// turns it on, or says why nothing would.
+// turns it on, or says why nothing would. And whose it is to say how an approval went.
 
 import { describe, expect, it } from 'vitest';
 
 import type { MergeState } from '../contract.ts';
-import { autoMergeAsked } from './shared.ts';
-import { waitingOf } from './test/states.ts';
+import { autoMergeAsked, saysApproval } from './shared.ts';
+import { merging, pullKey } from './store.ts';
+import { HEAD, jobOf, waitingOf } from './test/states.ts';
 
 /** A pull request into a branch with a merge queue, waiting on its checks, with `change`. */
 function state(change: Partial<MergeState> = {}): MergeState {
@@ -36,4 +37,24 @@ describe('asking to turn on auto-merge from outside the panel', () => {
       panel: false,
     });
   });
+});
+
+/** Whether how an approval of `head` on #138 went is the merge status's to say. */
+function says(head?: string): boolean {
+  return saysApproval('Rozed-Dev/e2e', 138, head);
+}
+
+/** Main says Lo is sending a merge of #138, with `change`. */
+function sent(change: Parameters<typeof jobOf>[1]): void {
+  const job = jobOf({ kind: 'sending' }, change);
+  merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 138), job]]) });
+}
+
+it('leaves how an approval went to the merge status only where a merge follows it', () => {
+  expect(says()).toBe(false);
+  sent({});
+  expect(says(HEAD)).toBe(false);
+  sent({ approval: 'now' });
+  expect([says(), says(HEAD), says('b'.repeat(40))]).toEqual([true, true, false]);
+  merging.setState({ jobs: new Map() });
 });
