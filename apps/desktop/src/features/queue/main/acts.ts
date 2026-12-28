@@ -23,8 +23,8 @@
 // that merges nothing, in its turn too.
 //
 // A change pressed goes though Lo quits: quitting waits a while for it (`finish`). One that still
-// didn't, or whose answer came with no window open, is kept (`./pressed.ts`) and said once, by the
-// next window that loads. Nothing here calls Electron.
+// didn't, or whose answer came once the page that pressed it had gone, is kept (`./pressed.ts`) and
+// said once, by the next page that loads. Nothing here calls Electron.
 
 import {
   GithubError,
@@ -48,6 +48,7 @@ import {
 } from '@lo/github';
 
 import { githubCause } from '../../../ipc/cause.ts';
+import type { Page } from '../../../main/pages.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import { REFUSALS, type MergeTurn, type MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
@@ -113,10 +114,8 @@ export interface QueueActsOptions {
    * when it can't.
    */
   readonly readBranch: (on: ActOn, branch: string, kind: SettleKind) => Promise<void>;
-  /** The changes pressed whose end no window has heard, for a Lo started again. */
+  /** The changes pressed whose end no page has heard, for the next that loads. */
   readonly pressed: Pick<PressedStore, 'list' | 'keep' | 'drop'>;
-  /** Whether a window is open, to hear how a change went. */
-  readonly listening: () => boolean;
   readonly log: (line: string) => void;
   /** The time, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
@@ -296,7 +295,7 @@ export class QueueActs {
    * Sends the change the plan named `key` holds, once, if it can still go as the plan says, and
    * answers how it went; else asks again with a new plan, when what it named changed, or refuses.
    */
-  async confirm(key: string): Promise<Acted> {
+  async confirm(key: string, page?: Page): Promise<Acted> {
     const kept = this.#kept.get(key);
     // Confirmed already, its button is busy until it's answered: one confirmed again was asked by
     // nothing on screen.
@@ -306,7 +305,9 @@ export class QueueActs {
     this.#used.add(key);
     if (this.#stopped) return refused(UNSEEN);
     const { plan } = kept;
-    return this.#press(key, plan, plan.number, plan.kind, (going) => this.#confirmed(kept, going));
+    return this.#press(key, plan, plan.number, plan.kind, page, (going) =>
+      this.#confirmed(kept, going),
+    );
   }
 
   /** Checks the change `kept` holds, confirmed, and sends it, once `going` says it's going. */
@@ -365,13 +366,13 @@ export class QueueActs {
    * reader isn't asked first. It goes once those waiting to join were read in the last 40 s, read
    * again first when not, and list it with auto-merge on, out of the queue.
    */
-  async autoMergeOff(id: string, as: string, number: number): Promise<Acted> {
+  async autoMergeOff(id: string, as: string, number: number, page?: Page): Promise<Acted> {
     if (this.#stopped) return refused(UNSEEN);
     const found = this.#options.tab(id);
     if (!found) return refused(UNSEEN);
     const { tab, watch } = found;
     if (!sameLogin(tab.login, as)) return refused(SWITCHED);
-    return this.#press(this.#newKey(), tab, number, 'autoMergeOff', (going) =>
+    return this.#press(this.#newKey(), tab, number, 'autoMergeOff', page, (going) =>
       this.#turnOff(tab, watch, number, going),
     );
   }
@@ -459,18 +460,19 @@ export class QueueActs {
   }
 
   /**
-   * Runs `run`, `kind` pressed on pull request `number` of `on`'s repository, which calls `going` right
-   * before it's sent. What there's to say of it if nothing more is heard is kept from here, until a
-   * window has its answer, or it went.
+   * Runs `run`, `kind` pressed in `page` on pull request `number` of `on`'s repository, which calls
+   * `going` right before it's sent. What there's to say of it if nothing more is heard is kept from
+   * here, until that page has its answer, or it went.
    */
   async #press(
     key: string,
     { owner, repo, login }: ActOn,
     number: number,
     kind: Unsaid['kind'],
+    page: Page | undefined,
     run: (going: () => void) => Promise<Acted>,
   ): Promise<Acted> {
-    const { pressed, listening } = this.#options;
+    const { pressed } = this.#options;
     const keep = (unknown: boolean, { why, cause, details }: ActWhy) =>
       this.#record(() =>
         pressed.keep(key, login, { owner, repo, number, kind, unknown, why, cause, details }),
@@ -483,7 +485,7 @@ export class QueueActs {
       if (!why) this.#record(() => pressed.drop(key));
       // Once Lo stopped, what it kept says more than an answer cut short.
       else if (!this.#stopped) {
-        if (listening()) this.#record(() => pressed.drop(key));
+        if (page?.listening() === true) this.#record(() => pressed.drop(key));
         else keep(acted.kind === 'unknown', why);
       }
       return acted;
@@ -502,7 +504,7 @@ export class QueueActs {
     }
   }
 
-  /** The changes that ended with no window to hear it, or that Lo quit first: each given once. */
+  /** The changes that ended with no page to hear it, or that Lo quit first: each given once. */
   unsaid(): Unsaid[] {
     const { pressed } = this.#options;
     const ended = pressed.list().filter(({ key }) => !this.#pressing.has(key));

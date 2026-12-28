@@ -461,7 +461,6 @@ async function realWatch() {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
   });
   onTestFinished(() => merging.stop());

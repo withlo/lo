@@ -18,9 +18,8 @@ import { Markdown, type Followed, type MarkdownExtension } from '@lo/ui/markdown
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
-import { useLogin } from '../../tab/window/shared.ts';
+import { usePostMedia } from '../../tab/window/shared.ts';
 import { MARKDOWN_LIMIT } from '../contract.ts';
 import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
@@ -172,7 +171,7 @@ function Text({
   // as this card takes that one's place.
   const [made, setMade] = useState(() => keptFor(view, post, text));
   const [near, setNear] = useState(false);
-  const media = useServedMedia(view, useLogin(view));
+  const media = usePostMedia(view);
   const extension = useMemo(() => inView(view), [view]);
   // What it couldn't make a tree of: from its HTML, it's made from its Markdown instead.
   const [failed, setFailed] = useState<Failed>({});

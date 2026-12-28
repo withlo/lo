@@ -190,7 +190,10 @@ describe('createRouter', () => {
       },
     });
     const { routes } = start([feature]);
-    await routes.answer('notes.count', 'lo-app://app/index.html', undefined, { windowId: 7 });
+    await routes.answer('notes.count', 'lo-app://app/index.html', undefined, {
+      windowId: 7,
+      page: undefined,
+    });
     await routes.answer('notes.count', 'lo-app://app/index.html', undefined);
     expect(asked).toEqual([7, undefined]);
   });

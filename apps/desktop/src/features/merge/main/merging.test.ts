@@ -39,6 +39,7 @@ import { findStacks, type PullRequest } from '@lo/stacks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Database } from '../../../main/database.ts';
+import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Approved, Approving, SummaryKept } from '../../review/service.ts';
 import type { Forest } from '../../stacks/service.ts';
@@ -288,8 +289,8 @@ function setup(options: Setup = {}) {
   let readId = 1;
   let readKept = true;
   let closed = false;
-  /** Whether its window is open. */
-  let window = true;
+  /** The window that asks for its merges. */
+  const window = new TestWindow();
   /** How many times the merge facts were read without being kept. */
   let once = 0;
   /** How many times the merge facts were asked to be read again. */
@@ -596,7 +597,6 @@ function setup(options: Setup = {}) {
       noted(job.state);
       published.push(job);
     },
-    listening: () => window,
     log: () => undefined,
     now: () => clock,
     ...(options.holdFor === undefined ? {} : { holdFor: options.holdFor }),
@@ -615,6 +615,7 @@ function setup(options: Setup = {}) {
   };
   return {
     merging,
+    window,
     read,
     offers,
     /** The panel's offer for what's `asked` of it. */
@@ -709,10 +710,6 @@ function setup(options: Setup = {}) {
       /** The computer slept, say: the clock moves on by `ms`, and no timer does. */
       slept: (ms: number) => {
         clock += ms;
-      },
-      /** Its window opens, or closes. */
-      window: (open: boolean) => {
-        window = open;
       },
       /** The tab closes, and the poller lets its read go; or it opens again and reads. */
       tabRead: (kept: boolean) => {
@@ -1821,7 +1818,7 @@ describe('how it ends', () => {
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
-      expect(run.merging.list()).toEqual([]);
+      expect(run.merging.list(run.window.page())).toEqual([]);
       expect(run.published).toHaveLength(said);
     } finally {
       vi.useRealTimers();
@@ -2924,7 +2921,8 @@ describe('approve and ship', () => {
       kept: refused,
       approve: () => Promise.resolve({ kind: 'refused', why: 'GitHub said no.' }),
     });
-    closed.set.window(false);
+    closed.merging.list(closed.window.page());
+    closed.window.close();
     closed.confirm(await closed.offer('ship'));
     await closed.ended('refused');
     const later = setup({ facts: reviewing(), kept: refused });
@@ -3655,7 +3653,9 @@ describe('a chain’s merge that waits', () => {
     run.confirm(plan);
     await phase(run, 'waiting');
     run.merging.dismiss(plan.key);
-    expect(run.merging.list()).toMatchObject([{ key: plan.key, together: { phase: 'waiting' } }]);
+    expect(run.merging.list(run.window.page())).toMatchObject([
+      { key: plan.key, together: { phase: 'waiting' } },
+    ]);
     run.merged();
     await phase(run, 'done');
     expect(run.moves.map((move) => move.pr)).toEqual([139]);
@@ -3795,7 +3795,7 @@ async function quit(run: Run, wait: number): Promise<{ waited: number; kept: Pre
 function startedAgain(options: Setup & { kept: Database }): Run {
   const run = setup(options);
   run.merging.resume();
-  run.merging.list();
+  run.merging.list(run.window.page());
   return run;
 }
 
@@ -3863,7 +3863,7 @@ describe('quitting', () => {
       results: [answer({ unknown: 'held' })],
     });
     next.hold.reads();
-    next.merging.list();
+    next.merging.list(next.window.page());
     next.merging.resume();
     await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
     await moment();
@@ -3887,7 +3887,7 @@ describe('quitting', () => {
     merged.hold.reads();
     merged.merging.resume();
     await moment();
-    expect(merged.merging.list()).toEqual([]);
+    expect(merged.merging.list(merged.window.page())).toEqual([]);
     expect(merged.published).toEqual([]);
     expect(merged.turns.busy(PULL.repo, [138])).toEqual([138]);
     merged.release();
@@ -3946,7 +3946,7 @@ describe('quitting', () => {
 
     const next = setup({ kept, readsFail: 1 });
     next.set.tabRead(false);
-    next.merging.list();
+    next.merging.list(next.window.page());
     next.merging.resume();
     expect((await next.ended('unknown')).state).toMatchObject({ shows: null });
     // Kept for the next start still: nothing has said how it ended.
@@ -3994,25 +3994,25 @@ describe('quitting', () => {
       kept,
       submitted: () => new Promise<MergeRefusal>((resolve) => (refuse = resolve)),
     });
-    run.merging.list();
+    run.merging.list(run.window.page());
     run.confirm(await run.offer());
-    run.set.window(false);
+    run.window.close();
     refuse?.({ refusal: 'headMoved' });
     await run.ended('refused');
     expect((await quit(run, LONG)).kept).toMatchObject([{ refusal: { kind: 'headMoved' } }]);
     const next = startedAgain({ kept });
     expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
 
-    // A window that opens again hears it.
+    // The page loaded in place of one that crashed hears it, though the window was there all along.
     const again = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
-    again.merging.list();
+    again.merging.list(again.window.page());
     const plan = await again.offer();
-    again.set.window(false);
+    again.window.crash();
+    again.window.load();
     again.confirm(plan);
     await again.ended('refused');
     expect(again.pressed.list()).toHaveLength(1);
-    again.set.window(true);
-    expect(again.merging.list()).toMatchObject([{ state: { kind: 'refused' } }]);
+    expect(again.merging.list(again.window.page())).toMatchObject([{ state: { kind: 'refused' } }]);
     expect(again.pressed.list()).toEqual([]);
   });
 
@@ -4047,7 +4047,7 @@ describe('quitting', () => {
 
       const next = stacked({ kept, bases, results: [FAILED] });
       next.api.stack.pull_requests = partly;
-      next.merging.list();
+      next.merging.list(next.window.page());
       next.merging.resume();
       expect(await next.ended('refused')).toMatchObject({ together: { landed: [137] } });
       expect(next.asked).toEqual([UUID]);
@@ -4072,7 +4072,7 @@ describe('quitting', () => {
         results: [answer('merged')],
         bases: { 139: 'merge/5/squash' },
       });
-      next.merging.list();
+      next.merging.list(next.window.page());
       next.merging.resume();
       expect(await next.ended('merged')).toMatchObject({
         earlier: true,
@@ -4120,7 +4120,7 @@ describe('quitting', () => {
       await phase(run, 'waiting');
       await quit(run, LONG);
       const next = chained({ kept, results: [answer('merged')], bases: { 139: 'merge/5/squash' } });
-      next.merging.list();
+      next.merging.list(next.window.page());
       next.merging.resume();
       await next.ended('merged');
 
@@ -4144,7 +4144,7 @@ describe('quitting', () => {
       await run.ended('pending');
       await quit(run, 1);
       const next = chained({ kept, bases: { 139: 'main' } });
-      next.merging.list();
+      next.merging.list(next.window.page());
       next.merging.resume();
       expect((await next.ended('merged')).together).toMatchObject({
         phase: 'done',
@@ -4211,7 +4211,7 @@ describe('quitting', () => {
 
     // Heard by its window, it isn't said again.
     const heard = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
-    heard.merging.list();
+    heard.merging.list(heard.window.page());
     heard.confirm(await heard.offer());
     await heard.ended('refused');
     expect((await quit(heard, LONG)).kept).toEqual([]);
