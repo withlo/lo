@@ -40,7 +40,7 @@ import { followFile } from '../../tree/window/shared.ts';
 import type { FileVersions, Version, WholeRefusal } from '../contract.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { spotOf } from './drawing.ts';
-import { shownPath } from './files.ts';
+import { shownPath, tooLargeReason } from './files.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { loaderOf, useSnapshot } from './tabs.ts';
@@ -55,7 +55,6 @@ import {
   reads,
   readWhole,
   setWholeDrawn,
-  tooLargeReason,
   wholeFrom,
   wholePlaces,
   wholeWork,

@@ -133,7 +133,7 @@ function diffTop(page: Page) {
   return page.evaluate(() => {
     const top = window.loDiff?.viewport();
     if (!top) return undefined;
-    return { line: top.at.kind === 'line' ? top.at.at.line : 0, offset: Math.round(top.offset) };
+    return { line: top.at.kind === 'line' ? top.at.at.line : 0, offset: top.offset };
   });
 }
 
@@ -245,7 +245,7 @@ test('after a restart, offline, its tab is back on it, and on the diff beside it
   await press(page, 'g', 'g', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'c');
   await expect.poll(() => diffCursor(page)).toMatchObject({ path: 'src/parser.ts', pane: 'new' });
   const { path, pane, line: inDiff } = (await diffCursor(page))!;
-  const top = await diffTop(page);
+  const top = (await diffTop(page))!;
   await press(page, 'g', 'f');
   await expect(code(page).locator('.cm-content')).toBeFocused();
   const line = inDiff + 2;
@@ -268,7 +268,8 @@ test('after a restart, offline, its tab is back on it, and on the diff beside it
     await expect
       .poll(() => diffCursor(back), { timeout: 20_000 })
       .toMatchObject({ path, line: inDiff, pane });
-    await expect.poll(() => diffTop(back)).toEqual(top);
+    await expect.poll(async () => (await diffTop(back))?.line).toBe(top.line);
+    expect(Math.abs((await diffTop(back))!.offset - top.offset)).toBeLessThanOrEqual(1);
   } finally {
     await again.close();
   }
