@@ -52,8 +52,10 @@
   border-radius: var(--lo-r-sm);
 }
 
-/* Selection in chrome and prose */
-.lo-app ::selection { background: var(--lo-code-selection); color: inherit; }
+/* Selection in chrome and prose. It names nothing it's in, .lo-app included: an element hands its
+   ::selection and ::highlight() styles down to what's in it, but Chromium works them all out again
+   for each element that a rule with more than ::selection matches. */
+::selection { background: var(--lo-code-selection); color: inherit; }
 
 /* Scrollbars: thin, round, quiet until hovered */
 .lo-app ::-webkit-scrollbar { width: 12px; height: 12px; }

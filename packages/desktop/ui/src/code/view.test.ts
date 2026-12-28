@@ -5674,6 +5674,16 @@ describe('finding text', () => {
     expect(foundFor(shown, 'line 1')).toEqual(counts(3, 2, 8));
   });
 
+  test('with no match, the cursor is back where it was, in the pane it was in', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 3));
+    foundFor(shown, 'line 5');
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+    expect(foundFor(shown, 'line 5x')).toEqual(counts(0, 0));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 3) });
+    expect(foundFor(shown, 'line 5')).toEqual(counts(2, 1));
+  });
+
   test('collapsed lines with a match in them show, with a few around each', () => {
     const shown = open();
     foundFor(shown, 'line 13');
