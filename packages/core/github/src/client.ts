@@ -377,6 +377,14 @@ export class GithubClient {
     return this.#shared.githubAhead;
   }
 
+  /**
+   * Has every read asked for from now on sent, even one that asks the same as one under way: what
+   * that one answers may be from before something Lo knows has changed, as after a write.
+   */
+  readAnew(): void {
+    this.#shared.under.clear();
+  }
+
   /** Records `error`, if it's a refusal for the rate limit ({@link GithubClient.rateLimited}). */
   #heard(error: GithubError): void {
     const { detail } = error;
@@ -529,7 +537,7 @@ export class GithubClient {
       try {
         return inspect(await this.#followed(token, method, url, { ...options, signal: given }));
       } finally {
-        if (isWrite(method, options)) under.clear();
+        if (isWrite(method, options)) this.readAnew();
         else if (same !== undefined && under.get(same) === asked) under.delete(same);
         release?.();
       }

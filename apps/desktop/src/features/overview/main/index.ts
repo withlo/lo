@@ -197,6 +197,8 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
       async write(login, repo, request, paused) {
         const poller = await context.use(github).poller(login);
         return poller.writeChanging([], (client) => request(client, poller.writeSpacing), {
+          // The poller reads nothing of it.
+          changes: [],
           whilePaused: paused,
           repo,
         });

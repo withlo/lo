@@ -51,15 +51,15 @@ import {
   type Sent,
 } from '../review-writes.ts';
 import type { ReviewThreadList } from '../threads.ts';
-import type { Reread, WriteOptions } from './poller.ts';
-import { PENDING_REVIEW, REVIEW_THREADS, TIMELINE, type ReadKind } from './reads.ts';
+import type { Changes, Reread, WriteOptions } from './poller.ts';
+import { MERGE_FACTS, PENDING_REVIEW, REVIEW_THREADS, TIMELINE, type ReadKind } from './reads.ts';
 
 /** What these writes need of the poller. */
 export interface ReviewWriter {
   writeChanging<T>(
     targets: readonly PullRef[],
     request: (client: GithubClient) => Promise<T>,
-    options?: WriteOptions<T>,
+    options: WriteOptions<T>,
   ): Promise<T>;
   readOnce<T>(request: (client: GithubClient) => Promise<T>, signal?: AbortSignal): Promise<T>;
   cachedRead<T>(pull: PullRef, kind: ReadKind<T>): { value: T } | undefined;
@@ -73,6 +73,9 @@ function paused(until: number): ReviewWriteRefusal {
 const THREADS: Reread = { name: REVIEW_THREADS.name, afresh: false };
 const PENDING: Reread = { name: PENDING_REVIEW.name, afresh: false };
 const TIMELINE_IN_FULL: Reread = { name: TIMELINE.name, afresh: true };
+
+/** What a comment in a review thread changes, sent, edited or deleted: its thread, your pending review, and the reviews and comments the timeline lists. */
+const COMMENTS: Changes = [REVIEW_THREADS, PENDING_REVIEW, TIMELINE];
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
@@ -151,6 +154,8 @@ export async function sendReview(
     [pull],
     (client) => sendReviewWrite(client, pull, write),
     {
+      // A review submitted also moves what the pull request needs to merge, and who has reviewed it.
+      changes: sendsComment ? COMMENTS : 'all',
       whilePaused: paused,
       content: true,
       again: (result) => {
@@ -249,6 +254,8 @@ export function resolveThreadOn(
 ): Promise<undefined | ReviewWriteRefusal> {
   const unchecked = !checksThread(writer, pull, thread);
   return writer.writeChanging([pull], (client) => resolveThread(client, thread, resolved), {
+    // A repository may ask for every thread to be resolved before a merge.
+    changes: [REVIEW_THREADS, MERGE_FACTS],
     again: (result) => (unchecked || gone(result) ? [THREADS] : []),
     whilePaused: paused,
   });
@@ -267,6 +274,7 @@ export function editCommentOn(
 ): Promise<undefined | ReviewWriteRefusal> {
   const inThread = comment.kind === 'thread';
   return writer.writeChanging([pull], (client) => editComment(client, comment, body), {
+    changes: COMMENTS,
     // A pending comment that's gone may have gone with its review.
     again: (result) =>
       inThread ? (gone(result) ? [THREADS, PENDING] : [THREADS]) : [TIMELINE_IN_FULL],
@@ -295,6 +303,7 @@ export function deleteCommentOn(
     again.push(TIMELINE_IN_FULL);
   }
   return writer.writeChanging([pull], (client) => deleteComment(client, comment), {
+    changes: COMMENTS,
     again: (result) =>
       comment.kind === 'thread' && gone(result) ? [...again, PENDING, THREADS] : again,
     whilePaused: paused,
@@ -314,6 +323,6 @@ export function addConversationCommentOn(
   return writer.writeChanging(
     [pull],
     (client) => addConversationComment(client, pullRequestId, body),
-    { whilePaused: paused, content: true },
+    { changes: [TIMELINE], whilePaused: paused, content: true },
   );
 }

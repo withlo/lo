@@ -206,13 +206,16 @@ test('lookups go one after another, and a write waits for none', async () => {
   // The repository's poll takes 0–2 s, its rulesets 2–3 s, and the lookups 3–5 s. A comment sent
   // meanwhile waits for neither.
   await t.runUntil(3.5);
-  const write = t.poller.write(PULL, (client) =>
-    client.write(
-      'POST',
-      '/repos/rozed-dev/playground/issues/1/comments',
-      JSON.stringify({ body: 'hi' }),
-      (json: unknown) => json,
-    ),
+  const write = t.poller.writeChanging(
+    [PULL],
+    (client) =>
+      client.write(
+        'POST',
+        '/repos/rozed-dev/playground/issues/1/comments',
+        JSON.stringify({ body: 'hi' }),
+        (json: unknown) => json,
+      ),
+    { changes: [] },
   );
   await t.run();
   await t.runUntil(12);

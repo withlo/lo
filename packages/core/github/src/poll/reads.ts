@@ -32,7 +32,7 @@ export interface ReadKind<T> {
    */
   readonly complete?: ((value: T) => boolean) | undefined;
   /**
-   * Whether `value`, as GitHub gave it at `fetchedAt`, in milliseconds since the Unix epoch, is one
+   * Whether `value`, as GitHub had it at `fetchedAt`, in milliseconds since the Unix epoch, is one
    * that rarely changes any more, so the 5-minute refresh leaves it: only a field it watches, or
    * asking for it again, has it read again. No value is without it.
    */

@@ -673,9 +673,10 @@ test('a merge still waiting for its turn when the jobs stop is never sent', asyn
   ]);
   const pull = recorded.pull();
   // Another write holds the queue's one place for them for 5 seconds.
-  const before = harness.poller.write(
-    pull,
+  const before = harness.poller.writeChanging(
+    [pull],
     () => new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+    { changes: [] },
   );
 
   expect(await harness.merge(pull, recorded.request())).toBeUndefined();

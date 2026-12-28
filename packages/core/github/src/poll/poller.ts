@@ -214,7 +214,10 @@ export interface ListSchedule {
   listing: boolean;
 }
 
-/** Something Lo read, and when GitHub last confirmed it. */
+/**
+ * Something Lo read, and when it last asked for it and GitHub confirmed it: when that request was
+ * sent, not when it was answered, since what it read may have changed by then.
+ */
 export interface Cached<T> {
   value: T;
   fetchedAt: number;
@@ -223,7 +226,7 @@ export interface Cached<T> {
 /** A pull request's details as Lo has them. */
 export interface PullRequestAnswer {
   details: PullRequest;
-  /** When GitHub last confirmed them. */
+  /** When Lo last asked for them and GitHub confirmed them. */
   fetchedAt: number;
   /**
    * While GitHub can't be reached, how old the details are: they're from the cache, and the app
@@ -252,8 +255,21 @@ export interface Reread {
   afresh: boolean;
 }
 
+/**
+ * What a write changes of what Lo keeps of a pull request: its details, each read by its kind, or,
+ * as a merge may, all of it.
+ */
+export type Changes = 'all' | readonly ('details' | ReadKind<never>)[];
+
 /** How {@link Poller.writeChanging} runs a write, beyond its turn in the account's queue. */
 export interface WriteOptions<T> {
+  /**
+   * What it changes of each pull request it names. A run of one of those sent before the write ended
+   * may have read it as it was, so what it answers is never put in place of what's shown: it's read
+   * again. What a poll brings of everything else is kept, whenever the write went, so a push shows
+   * as soon as it would have.
+   */
+  changes: Changes;
   /**
    * The reads {@link Poller.readCached} keeps to make due at once afterwards, for each pull request
    * the write changes, given its result.
@@ -450,7 +466,7 @@ interface ReadState {
   value: unknown;
   /** The watched fields of the check the value was read at, or nothing when it must be read again whatever they are. */
   stamp: string | undefined;
-  /** When GitHub last confirmed the value; nothing while it has none. */
+  /** When the run that GitHub last confirmed the value to was sent; nothing while it has none. */
   fetchedAt: number | undefined;
   /** How many times in a row reading it failed, or gave a value that isn't complete. */
   failures: number;
@@ -463,10 +479,18 @@ interface ReadState {
   /** How many times it was made due at once whatever its stamp. A run that started before the last time doesn't stamp its value, so it's read again. */
   generation: number;
   /**
-   * The `generation` a write that changed what it reads made it due at. What a run from before that
-   * answers may be from before the write, so it's never put in place of a value.
+   * How many writes have changed what it reads. What a run sent before the last of them answers may
+   * be from before the write, so it's never put in place of a value.
    */
   written: number;
+  /** The `generation` someone who waits on it asked for it afresh at ({@link Poller.readAfresh}). */
+  asked: number | undefined;
+  /**
+   * Whether a poll of its pull request, sent since it went out of date, has come in. It waits for
+   * one asked for at once, but for no more than one, so writes in quick succession, each asking for
+   * another, don't hold it for as long as they go on.
+   */
+  passed: boolean;
   /** The `generation` of the newest run that finished with all of the value and started at that generation: every mark up to it is past. */
   finished: number | undefined;
   /** The `generation` of the newest run that finished at all and started at that generation. */
@@ -507,6 +531,8 @@ interface PullState {
   latestCheck: PullRequestCheck | undefined;
   details: Cached<PullRequest> | undefined;
   reads: Map<string, ReadState>;
+  /** Those of them that were out of date as its last poll was sent, and haven't been read since. */
+  stale: Set<ReadState>;
   /** Loads from the cache under way, which the pull request isn't polled during. */
   loading: Promise<void>[];
   /**
@@ -518,10 +544,14 @@ interface PullState {
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
   /**
-   * How many writes have changed the pull request. What a poll chosen before the latest one read may
-   * be from before the write, so it isn't kept: the poll the write asked for reads it again.
+   * The newest head an answer gave, and when Lo first heard of it, by the monotonic clock. An answer
+   * asked for before then that gives another says how things were before it ({@link isBefore}).
    */
+  head?: { readonly sha: string; readonly at: number } | undefined;
+  /** How many writes have changed the pull request, each of which asked for another poll of it. */
   written: number;
+  /** How many of them changed its details: those asked for before the last of them aren't kept. */
+  detailsWritten: number;
 }
 
 /** What a refresh reads first, and whether it reads its repository's open pull requests too. */
@@ -585,8 +615,17 @@ interface ReadJob {
   known: unknown;
   /** The watched fields of the check it's read at. */
   stamp: string;
-  /** The read's generation when it started. */
+  /** The read's generation, and its count of writes, when it started. */
   generation: number;
+  written: number;
+}
+
+/** When a poll's first request went. */
+interface Moment {
+  /** By the monotonic clock. */
+  readonly at: number;
+  /** In milliseconds since the Unix epoch: when what it read is from. */
+  readonly wall: number;
 }
 
 /** One poll: a few requests, each waiting for its place in the account's queue. */
@@ -599,7 +638,7 @@ type Job =
   /** The open pull request's details, once its poll found that they changed. */
   | { kind: 'details'; pull: PullRef; check: PullRequestCheck; written: number }
   /** Another watched pull request: the conditional GET alone. */
-  | { kind: 'watched'; pull: PullRef; written: number }
+  | { kind: 'watched'; pull: PullRef }
   /**
    * A watched repository: conditional GETs of its open pull requests, a page at a time, then the
    * full list when they changed, then its rulesets when they're due, and the merged pull requests
@@ -625,7 +664,7 @@ type Job =
 type Outcome =
   | { kind: 'open'; summary: Conditional<PullSummary>; check: PullRequestCheck; written: number }
   | { kind: 'details'; check: PullRequestCheck; details: PullRequest; written: number }
-  | { kind: 'watched'; summary: Conditional<PullSummary>; written: number }
+  | { kind: 'watched'; summary: Conditional<PullSummary> }
   | {
       kind: 'repo';
       listed: ListedPulls;
@@ -645,7 +684,7 @@ type Outcome =
       value: unknown;
       stamp: string;
       generation: number;
-      started: number;
+      written: number;
     };
 
 /** A poll that's due at some point. */
@@ -774,6 +813,8 @@ export class Poller {
   readonly #cache: PollCache;
   readonly #config: PollConfig;
   readonly #queue: RequestQueue;
+  /** The account's client, as last asked for. */
+  #latest: GithubClient | undefined;
   readonly #lookUpMerged: LookUpMerged | undefined;
   readonly #seen: PollerOptions['seen'];
   readonly #guard: WriteGuard | undefined;
@@ -790,7 +831,11 @@ export class Poller {
   readonly #layerUnion = new Map<string, Set<string>>();
   #limits = new RateLimits();
   #cooldown: Pause | undefined;
-  #secondaryAttempts = 0;
+  /**
+   * How many times in a row GitHub's secondary limits kicked in, and until when the last asked Lo to
+   * wait, by the monotonic clock.
+   */
+  readonly #secondary = { attempts: 0, until: -Infinity };
   /**
    * Until when writes wait after GitHub turned one away as content sent too fast, and how many in a
    * row it has, as the account's client keeps it ({@link GithubClient.tooFast}).
@@ -939,8 +984,10 @@ export class Poller {
       latestCheck: undefined,
       details: undefined,
       reads: new Map(),
+      stale: new Set(),
       loading: [],
       written: 0,
+      detailsWritten: 0,
     };
     this.#pulls.set(pull.key, state);
     this.#load(state.loading, async () => {
@@ -1200,14 +1247,21 @@ export class Poller {
    */
   #waitForRead(state: PullState, reading: Promise<PullSummary | undefined>): void {
     const { written } = state;
+    const asked = this.#config.monotonic();
     const opening = reading
       .then(
         (summary) => {
           if (summary === undefined || this.#pulls.get(state.pull.key) !== state) return;
-          // It may be from before the write: the poll reads it.
-          if (written !== state.written) return;
+          if (isBefore(state, [summary.head.sha], asked)) {
+            // The tab took it as it came: what's known since is said again.
+            const known = state.summary?.value;
+            if (known) this.#emit({ kind: 'summary', pull: state.pull, summary: known });
+            return;
+          }
+          this.#knowHead(state, [summary.head.sha]);
           const wall = this.#config.now();
-          state.readAt = wall;
+          // It may be from before a write since: the poll reads it again.
+          if (written === state.written) state.readAt = wall;
           const answer = { notModified: false, value: summary, etag: undefined } as const;
           const taken = takeSummary(state, answer, wall);
           if (!taken) return;
@@ -1324,6 +1378,8 @@ export class Poller {
       forgotten: 0,
       generation: 0,
       written: 0,
+      asked: undefined,
+      passed: false,
       finished: undefined,
       landed: undefined,
       tried: undefined,
@@ -1661,7 +1717,9 @@ export class Poller {
   readAfresh<T>(pull: PullRef, kind: ReadKind<T>): ReadMark | undefined {
     this.#readAgain(pull, kind.name, true, true);
     const read = this.#pulls.get(pull.key)?.reads.get(kind.name);
-    return read && { read: read.id, generation: read.generation };
+    if (!read) return undefined;
+    read.asked = read.generation;
+    return { read: read.id, generation: read.generation };
   }
 
   /**
@@ -1689,22 +1747,14 @@ export class Poller {
    * Makes the read named `name` kept for `pull` due at once, whatever the fields it watches say. A
    * run already under way doesn't stamp what it reads, so it runs again. `afresh`, its next run isn't
    * given the value Lo has, so it reads everything rather than what's new. Unless `forgetFailures`,
-   * a read that failed still waits as its failures say. `written` says that a write changed what it
-   * reads ({@link ReadState.written}).
+   * a read that failed still waits as its failures say.
    */
-  #readAgain(
-    pull: PullRef,
-    name: string,
-    afresh: boolean,
-    forgetFailures: boolean,
-    written = false,
-  ): void {
+  #readAgain(pull: PullRef, name: string, afresh: boolean, forgetFailures: boolean): void {
     const read = this.#pulls.get(pull.key)?.reads.get(name);
     if (!read) return;
     read.afresh ||= afresh;
     read.stamp = undefined;
     read.generation += 1;
-    if (written) read.written = read.generation;
     if (forgetFailures) {
       read.failures = 0;
       read.retryAt = undefined;
@@ -1722,52 +1772,74 @@ export class Poller {
    */
   #layerWritten(pull: PullRef): void {
     const soon = this.#config.monotonic() + WRITES_READ_BACK_AFTER;
-    for (const state of this.#pulls.values()) {
-      const other = state.pull;
-      if (!other.repo.equals(pull.repo) || (other.equals(pull) && this.#open?.equals(pull)))
-        continue;
-      const read = state.reads.get(STACK_LAYERS.name);
-      if (read?.value === undefined) continue;
-      const layers = unchecked<StackLayerList>(read.value);
-      if (layers.layers.some((layer) => layer.number === pull.number)) read.againAt = soon;
+    for (const { state, read } of this.#showing(pull)) {
+      if (!state.pull.equals(pull) || !this.#open?.equals(pull)) read.againAt = soon;
     }
     this.#wake();
     this.#changed();
   }
 
+  /** The read of its stack tree's layers of each watched pull request whose tree shows `pull`. */
+  #showing(pull: PullRef): { state: PullState; read: ReadState }[] {
+    return [...this.#pulls.values()].flatMap((state) => {
+      const read = state.reads.get(STACK_LAYERS.name);
+      if (read?.value === undefined || !state.pull.repo.equals(pull.repo)) return [];
+      const { layers } = unchecked<StackLayerList>(read.value);
+      return layers.some(({ number }) => number === pull.number) ? [{ state, read }] : [];
+    });
+  }
+
   /**
-   * Runs a write (a comment, a review, viewed marks, a merge) that changes `target`, with the
-   * account's client, in the account's queue: at once, but for the write before it, which it goes a
-   * second after at least.
+   * Notes that `changes` of `target` changed just now, for whatever is being read of them: it may
+   * have been read before that, so what it answers isn't put in place of what's shown.
+   */
+  #wrote(target: Target, changes: Changes): void {
+    if (target instanceof RepoRef) {
+      const repo = this.#repos.get(target.key);
+      if (repo) repo.written += 1;
+      return;
+    }
+    const names = (name: string) =>
+      changes === 'all' ||
+      changes.some((each) => (each === 'details' ? DETAILS : each.name) === name);
+    const state = this.#pulls.get(target.key);
+    if (state) {
+      state.written += 1;
+      if (names(DETAILS)) state.detailsWritten += 1;
+      for (const [name, read] of state.reads) if (names(name)) read.written += 1;
+    }
+    if (!names(STACK_LAYERS.name)) return;
+    for (const { state: other, read } of this.#showing(target)) {
+      if (other !== state) read.written += 1;
+    }
+  }
+
+  /**
+   * Runs a write (a comment, a review, viewed marks, a merge) that changes each of `targets`, such as
+   * a GitHub stack's pull requests and their repository's list of open ones, with the account's
+   * client, in the account's queue: at once, but for the write before it, which it goes a second
+   * after at least.
    *
-   * Afterwards what Lo knows about `target` is out of date, whether or not the write succeeded (a
+   * Afterwards what Lo knows about `targets` is out of date, whether or not the write succeeded (a
    * failed one may still have reached GitHub): a pull request's details are fetched in full again,
    * and so are the layers of every stack tree that shows it; a repository's open pull requests are
-   * listed again; and either is polled at once if it's watched. A rate limit the write runs into
-   * pauses polling as a poll's would.
+   * listed again; and either is polled at once if it's watched. What `options` say it changes isn't
+   * taken from a read sent before it ended ({@link WriteOptions.changes}). A rate limit the write
+   * runs into pauses polling as a poll's would.
    *
    * While GitHub has asked Lo to hold off ({@link Poller.writesHeldUntil}), it isn't sent: it waits
-   * until then, checking again at its turn in the queue, since a pause can start while it waits.
+   * until then, checking again at its turn in the queue, since a pause can start while it waits, or
+   * answers something else ({@link WriteOptions.whilePaused}).
    *
    * Never sent again by Lo itself: one that failed may still have been done
    * ({@link GithubError.mayHavePosted}). Nothing stops it once it's sent, so closing what asked for
    * it can't cut a merge or a review off halfway. One the guard stops ({@link PollerOptions.guard}),
    * asked for or at its turn, isn't sent, and fails with the guard's error.
    */
-  write<T>(target: Target, request: (client: GithubClient) => Promise<T>): Promise<T> {
-    return this.writeChanging([target], request);
-  }
-
-  /**
-   * {@link Poller.write} for a write that changes each of `targets`, such as a GitHub stack's pull
-   * requests and their repository's list of open ones, run as `options` say: it can make reads due
-   * again afterwards, answer something else rather than wait while GitHub has asked Lo to hold off,
-   * be given up on before it's sent, and send a write that undoes it in the same turn.
-   */
   writeChanging<T>(
     targets: readonly Target[],
     request: (client: GithubClient) => Promise<T>,
-    options: WriteOptions<T> = {},
+    options: WriteOptions<T>,
   ): Promise<T> {
     const repos = reposOf(targets, options.repo);
     let over: (() => void) | undefined;
@@ -1796,7 +1868,10 @@ export class Poller {
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
-    const { again, whilePaused, content, signal, followUp } = options;
+    const { changes, again, whilePaused, content, signal, followUp } = options;
+    const wrote = () => {
+      for (const target of targets) this.#wrote(target, changes);
+    };
     let result: Settled<T> | undefined;
     while (result === undefined) {
       let client: GithubClient;
@@ -1825,10 +1900,15 @@ export class Poller {
           // Right before it goes: nothing waits between this and the request.
           this.#guard?.check(this.#login, repos);
           const answer = await settle(request(sending));
-          // Taken in within the turn, so the write after it sees what this one's answer said.
+          // Noted and taken in within the turn, so nothing read before the write lands meanwhile, and
+          // the write after it sees what this one's answer said.
+          wrote();
           this.#answeredWith(client, answer);
           this.#heardWrite(client, answer, content ?? false);
-          if (answer.ok && followUp) await this.#followUp(client, sending, followUp, answer.value);
+          if (answer.ok && followUp) {
+            await this.#followUp(client, sending, followUp, answer.value);
+            wrote();
+          }
           return answer;
         }, signal),
       );
@@ -1839,7 +1919,7 @@ export class Poller {
     const rereads = again?.(result) ?? [];
     for (const target of targets) {
       if (target instanceof PullRef) {
-        for (const { name, afresh } of rereads) this.#readAgain(target, name, afresh, true, true);
+        for (const { name, afresh } of rereads) this.#readAgain(target, name, afresh, true);
       }
     }
     await Promise.all(targets.map((target) => this.#invalidate(target)));
@@ -1980,9 +2060,11 @@ export class Poller {
   /**
    * Something Lo did changed `target` on GitHub after the write that asked for it returned, as an
    * async merge does when it ends: forgets what makes `target` look current, so it's fetched again,
-   * at once if it's watched.
+   * at once if it's watched. Nothing sent before this is taken for how it is now, whatever asks.
    */
   async changed(target: Target): Promise<void> {
+    this.#wrote(target, 'all');
+    this.#latest?.readAnew();
     await this.#invalidate(target);
   }
 
@@ -2251,7 +2333,8 @@ export class Poller {
    */
   async #client(): Promise<GithubClient> {
     try {
-      return await this.#accounts.client(this.#login);
+      this.#latest = await this.#accounts.client(this.#login);
+      return this.#latest;
     } catch (error) {
       if (error instanceof GithubError) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -2305,7 +2388,7 @@ export class Poller {
   #cooldownAt(wall: number): Cooldown | undefined {
     const pause = this.#cooldown;
     if (pause === undefined || pause.clock === 'wall') return pause;
-    const left = pause.until - this.#config.monotonic();
+    const left = this.#left(pause);
     return left > 0 ? { until: wall + left, reason: pause.reason } : undefined;
   }
 
@@ -2317,7 +2400,6 @@ export class Poller {
       if (state) {
         state.check = undefined;
         state.readAt = undefined;
-        state.written += 1;
         state.schedule.force();
       }
       this.#layerWritten(target);
@@ -2326,7 +2408,6 @@ export class Poller {
       const state = this.#repos.get(target.key);
       if (state) {
         state.listed = undefined;
-        state.written += 1;
         state.schedule.force();
       }
       name = LISTED;
@@ -2402,6 +2483,11 @@ export class Poller {
     const rateLimit = this.#status.rateLimit;
     if (this.#stopped || this.#signedOut || rateLimit.kind === 'paused') return [];
     const due: Due[] = [];
+    /** Notes `each`. One that tries GitHub while it can't be reached goes when Lo said it would. */
+    const add = (each: Due) => {
+      const { priority } = each;
+      due.push({ ...each, priority: () => (this.#offline ? 'foreground' : priority()) });
+    };
     /** Notes `job`, polled as `schedule` and `tier` say, unless its tier isn't polled at all. */
     const poll = (schedule: Schedule, tier: Tier, job: Job, priority: () => ReadPriority) => {
       const every = interval(tier, this.#presence, rateLimit, config);
@@ -2409,14 +2495,14 @@ export class Poller {
       const forced = schedule.isForced();
       const next = schedule.lastPolled === undefined ? now : schedule.lastPolled + every;
       const at = forced ? now : this.#onceBack(next);
-      due.push({ key: keyOf(job), job, at, priority, ticket: schedule.forced, forced });
+      add({ key: keyOf(job), job, at, priority, ticket: schedule.forced, forced });
     };
     const open = this.#open && this.#pulls.get(this.#open.key);
     if (open && open.loading.length === 0) {
       const { pull, schedule, written } = open;
       poll(schedule, 'open', { kind: 'open', pull, written }, () => this.#openPriority(open));
       for (const { job, at, priority } of this.#openJobs(open, now)) {
-        due.push({
+        add({
           key: keyOf(job),
           job,
           at: this.#onceBack(at),
@@ -2426,13 +2512,19 @@ export class Poller {
         });
       }
     }
-    for (const { pull, schedule, loading, written } of this.#pulls.values()) {
+    for (const { pull, schedule, loading } of this.#pulls.values()) {
       if (this.#open?.equals(pull) || loading.length > 0) continue;
-      poll(schedule, 'watched', { kind: 'watched', pull, written }, () => 'background');
+      // Asked for at once, as after a write to it.
+      const priority = () => (schedule.isForced() ? 'next' : 'background');
+      poll(schedule, 'watched', { kind: 'watched', pull }, priority);
     }
     for (const state of this.#repos.values()) {
       if (state.loading.length > 0) continue;
-      poll(state.schedule, 'watched', this.#repoJob(state, now), () => 'background');
+      const { schedule } = state;
+      // Asked for at once, someone waits on it: a press that needs it, a refresh, or what follows a
+      // merge or a change to a stack.
+      const priority = () => (schedule.isForced() ? 'foreground' : 'background');
+      poll(schedule, 'watched', this.#repoJob(state, now), priority);
     }
     return due;
   }
@@ -2484,7 +2576,7 @@ export class Poller {
    */
   #openJobs(open: PullState, now: number): Pick<Due, 'job' | 'at' | 'priority'>[] {
     const config = this.#config;
-    const { pull, latestCheck: check, detailsDue, written } = open;
+    const { pull, latestCheck: check, detailsDue, detailsWritten: written } = open;
     if (check === undefined) return [];
     if (interval('open', this.#presence, this.#status.rateLimit, config) === undefined) return [];
     const shown = () => this.#open?.equals(pull) === true;
@@ -2502,16 +2594,26 @@ export class Poller {
       const at = this.#readDue(open, read, check, now);
       if (at === undefined) continue;
       const known = read.afresh ? undefined : read.value;
-      const { run, generation } = read;
+      const { run, generation, written: changes } = read;
       jobs.push({
         job: {
           kind: 'read',
           pull,
-          read: { name, run, known, stamp: stamp(check, read.kind.watched), generation },
+          read: {
+            name,
+            run,
+            known,
+            stamp: stamp(check, read.kind.watched),
+            generation,
+            written: changes,
+          },
         },
         at,
         priority: () => {
           if (!shown()) return 'background';
+          // Asked for afresh by whoever waits on it, or due when Lo said it would try it again.
+          const waited = read.asked !== undefined && read.asked > (read.tried ?? -1);
+          if (waited || read.retryAt !== undefined) return 'foreground';
           if (read.value === undefined && read.first !== undefined) return priorityNow(read.first);
           return first.includes(name) ? 'foreground' : 'next';
         },
@@ -2532,8 +2634,8 @@ export class Poller {
       at = now;
     } else if (read.stamp !== stamp(check, read.kind.watched)) {
       // A check asked for at once is on its way, and may say something else changed too: a read that
-      // has something to show waits for it, rather than run twice.
-      if (!open.schedule.isForced()) at = now;
+      // has something to show waits for it, rather than run twice, but for no more than one.
+      if (read.passed || !open.schedule.isForced()) at = now;
     } else if (
       this.#refreshesDetails() &&
       read.fetchedAt !== undefined &&
@@ -2604,6 +2706,7 @@ export class Poller {
       let client: GithubClient;
       try {
         client = await this.#accounts.client(this.#login);
+        this.#latest = client;
       } catch (error) {
         this.#lostClient(targetOf(first.job), first, error);
         continue;
@@ -2637,8 +2740,8 @@ export class Poller {
     try {
       first = await next(job.kind === 'read' || job.kind === 'details');
       if (heldOff()) return;
-      const started = this.#config.monotonic();
-      const due = this.#due(started).find((each) => each.key === key && each.at <= started);
+      const sent: Moment = { at: this.#config.monotonic(), wall: this.#config.now() };
+      const due = this.#due(sent.at).find((each) => each.key === key && each.at <= sent.at);
       if (due === undefined) return;
       const gate: RequestGate = async (graphql) => {
         const own = first;
@@ -2648,8 +2751,8 @@ export class Poller {
         done();
         throw new GithubError({ kind: 'rateLimited', message: HELD_OFF, secondary: false });
       };
-      const result = await settle(this.#answer(due.job, client.gated(gate, signal), started));
-      if (!signal.aborted) await this.#take(due, result, client, started);
+      const result = await settle(this.#answer(due.job, client.gated(gate, signal)));
+      if (!signal.aborted) await this.#take(due, result, client, sent);
     } catch (error) {
       if (!signal.aborted) throw error;
     } finally {
@@ -2660,10 +2763,11 @@ export class Poller {
   }
 
   /** Asks GitHub what `job` polls, each request waiting at the client's gate. */
-  async #answer(job: Job, client: GithubClient, started: number): Promise<Outcome> {
+  async #answer(job: Job, client: GithubClient): Promise<Outcome> {
     switch (job.kind) {
       case 'open': {
         const { owner, name } = job.pull.repo;
+        this.#noteStale(job.pull);
         const reading = settle(this.#openSummary(client, job.pull));
         const check = await settle(pullRequestCheck(client, owner, name, job.pull.number));
         const summary = await reading;
@@ -2681,18 +2785,28 @@ export class Poller {
       case 'watched': {
         const known = this.#pulls.get(job.pull.key)?.summary?.value;
         const summary = await getSummary(client, job.pull, known);
-        return { kind: 'watched', summary, written: job.written };
+        return { kind: 'watched', summary };
       }
       case 'repo':
         return this.#finishRepo(client, job, await pollRepo(client, job, this.#config.now));
       case 'read': {
-        const { name, stamp: stamped, generation, run, known } = job.read;
+        const { name, stamp: stamped, generation, written, run, known } = job.read;
         const value = await run(client, known);
-        return { kind: 'read', name, value, stamp: stamped, generation, started };
+        return { kind: 'read', name, value, stamp: stamped, generation, written };
       }
       default:
         throw new Error(`a poll Lo doesn't know: ${JSON.stringify(job satisfies never)}`);
     }
+  }
+
+  /** Notes which reads kept for `pull` are out of date as its poll is sent ({@link ReadState.passed}). */
+  #noteStale(pull: PullRef): void {
+    const state = this.#pulls.get(pull.key);
+    if (!state) return;
+    const stale = [...state.reads.values()].filter(
+      (read) => read.stamp !== stamp(state.latestCheck, read.kind.watched),
+    );
+    state.stale = new Set(stale);
   }
 
   /**
@@ -2712,9 +2826,9 @@ export class Poller {
     due: Due,
     result: Settled<Outcome>,
     client: GithubClient,
-    started: number,
+    sent: Moment,
   ): Promise<void> {
-    const writes = this.#finish(due, result, client, started);
+    const writes = this.#finish(due, result, client, sent);
     // What it brought may make others due.
     this.#wake();
     for (const write of writes) {
@@ -2763,7 +2877,7 @@ export class Poller {
     { job, ticket, forced }: Due,
     result: Settled<Outcome>,
     client: GithubClient,
-    started: number,
+    sent: Moment,
   ): CacheWrite[] {
     this.#takeIn(client);
     const now = this.#config.monotonic();
@@ -2777,8 +2891,9 @@ export class Poller {
       if (read) {
         // Whatever came of it, a run someone may have waited on is over: what follows are polls.
         read.first = undefined;
-        // And one that started after the read was last made due has been tried.
-        if (job.read.generation === read.generation) read.tried = job.read.generation;
+        // And one that started after the read was last made due, or changed, has been tried.
+        const { generation, written } = job.read;
+        if (generation === read.generation && written === read.written) read.tried = generation;
       }
     }
     if (job.kind === 'details') {
@@ -2790,17 +2905,17 @@ export class Poller {
     if (answered(result)) this.#offline = undefined;
     if (result.ok) {
       // One sent before GitHub asked Lo to hold off says nothing about the requests after that.
-      if (this.#status.rateLimit.kind !== 'paused') this.#secondaryAttempts = 0;
+      if (this.#status.rateLimit.kind !== 'paused') this.#secondary.attempts = 0;
       this.#failures.delete(target.key);
       schedule?.polled(now, ticket);
-      writes = this.#apply(result.value, target, wall);
+      writes = this.#apply(result.value, target, wall, sent);
     } else {
       const detail = detailOf(result.error);
       if (detail.kind === 'network' || detail.kind === 'tokenUnavailable') {
         schedule?.serve(ticket);
         const failure = new GithubError(detail);
         // Of the requests under way as the network went, the first to fail says so for them all.
-        const said = this.#offline !== undefined && started <= this.#offline.failedAt;
+        const said = this.#offline !== undefined && sent.at <= this.#offline.failedAt;
         if (!said && !this.#triedEarly(forced, now)) {
           this.#backOff(failure, failure.said(), now, wall);
         }
@@ -2855,6 +2970,9 @@ export class Poller {
    * A reset is a time by GitHub's clock, so that pause stays on the wall clock, and ends on time
    * when the computer sleeps through it. A wait is timed from the refusal by the monotonic clock, so
    * a wall clock set forward doesn't end it early, nor one set back stretch it.
+   *
+   * Requests under way together may be refused for either, in any order: the pause that ends last
+   * holds.
    */
   #rateLimited(heard: HeardLimit): void {
     const { detail, at: wall, monotonic: from } = heard;
@@ -2866,6 +2984,7 @@ export class Poller {
       : detail.resource !== undefined && usedUp(detail.resource)
         ? detail.resource
         : ['graphql', 'core'].find(usedUp);
+    let pause: Pause;
     if (resource !== undefined) {
       // A reset GitHub's clock or a proxy put too far off waits an hour at most.
       const latest = wall + MAX_RETRY_AFTER * 1000;
@@ -2873,28 +2992,36 @@ export class Poller {
       const until = reset === undefined ? undefined : Math.min(reset * 1000, latest);
       const reason: PauseReason = { kind: 'usedUp', resource };
       // Without a reset still to come, a minute.
-      this.#cooldown =
+      pause =
         until !== undefined && until > wall
           ? { clock: 'wall', until, reason }
           : { clock: 'monotonic', until: from + this.#config.secondaryFirstWait, reason };
     } else {
-      // Requests under way together may all be refused: that's one refusal, and the longest wait.
-      const already = this.#cooldown?.clock === 'monotonic' ? this.#cooldown.until : from;
-      if (from >= already) this.#secondaryAttempts += 1;
+      const secondary = this.#secondary;
+      // Several refused together are one refusal.
+      if (from >= secondary.until) secondary.attempts += 1;
       const wait =
         detail.retryAfter !== undefined
           ? detail.retryAfter * 1000
           : backoff(
-              this.#secondaryAttempts,
+              secondary.attempts,
               this.#config.secondaryFirstWait,
               this.#config.secondaryMaxWait,
               0,
               0,
             );
-      const until = Math.max(already, from + wait);
-      this.#cooldown = { clock: 'monotonic', until, reason: { kind: 'secondary' } };
-      this.#queue.slow(until + SLOW_AFTER_SECONDARY);
+      secondary.until = from + wait;
+      pause = { clock: 'monotonic', until: secondary.until, reason: { kind: 'secondary' } };
+      this.#queue.slow(pause.until + SLOW_AFTER_SECONDARY);
     }
+    const already = this.#cooldown;
+    if (already === undefined || this.#left(pause) >= this.#left(already)) this.#cooldown = pause;
+  }
+
+  /** How long `pause` has to go, in milliseconds. */
+  #left(pause: Pause): number {
+    const { now, monotonic } = this.#config;
+    return pause.until - (pause.clock === 'wall' ? now() : monotonic());
   }
 
   #isWatched(target: Target): boolean {
@@ -2908,15 +3035,20 @@ export class Poller {
       : this.#repos.get(target.key)?.schedule;
   }
 
-  #apply(outcome: Outcome, target: Target, wall: number): CacheWrite[] {
+  /**
+   * Takes in an answer that came at `wall`, to requests of which the first went at `sent`, and
+   * returns the cache writes to make. What it read counts from when it was sent, not from when it
+   * came: things may have changed since.
+   */
+  #apply(outcome: Outcome, target: Target, wall: number, sent: Moment): CacheWrite[] {
     const writes: CacheWrite[] = [];
     const login = this.#login;
     const cache = this.#cache;
-    const put = (name: string, value: unknown, stamped?: string, at = wall) =>
+    const put = (name: string, value: unknown, stamped?: string, at = sent.wall) =>
       writes.push(() =>
         cache.put(login, target.key, [{ name, entry: { value, fetchedAt: at, stamp: stamped } }]),
       );
-    const touch = (name: string, at = wall) =>
+    const touch = (name: string, at = sent.wall) =>
       writes.push(() => cache.touch(login, target.key, name, at));
     // Every head a poll brings is noted as seen, once for each answer that brings it anew.
     const see = (pull: PullRef, heads: (string | undefined)[]) => {
@@ -2928,12 +3060,22 @@ export class Poller {
       case 'open': {
         if (!(target instanceof PullRef)) return writes;
         const state = this.#pulls.get(target.key);
-        if (!state || outcome.written !== state.written) return writes;
+        if (!state) return writes;
         state.readAt = undefined;
-        const summary = takeSummary(state, outcome.summary, wall);
-        const check = outcome.check;
+        const { check, summary: asked } = outcome;
+        const heads = [headOf(asked), check.headRefOid];
+        if (isBefore(state, heads, sent.at)) {
+          state.schedule.force();
+          return writes;
+        }
+        this.#knowHead(state, heads);
+        // Sent before a write to it ended, it may not say what the write changed: the poll the write
+        // asked for does. It has everything else, such as a push.
+        const overtaken = outcome.written !== state.written;
+        const summary = takeSummary(state, asked, sent.wall);
         const changedCheck = sameJson(state.latestCheck, check) ? undefined : check;
         if (changedCheck) state.latestCheck = check;
+        for (const read of state.stale) read.passed = true;
         see(target, [summary?.head.sha, changedCheck?.headRefOid]);
         // On screen, and unless the rate limit is very low, details older than `detailsMaxAge` are
         // fetched again whatever the check says.
@@ -2941,11 +3083,17 @@ export class Poller {
           state.check === undefined ||
           (this.#refreshesDetails() && wall - state.check.fetchedAt >= this.#config.detailsMaxAge);
         if (state.details && !summary && !old && sameJson(state.check?.value, check)) {
-          // Nothing changed: the details are current as of now.
-          state.details.fetchedAt = wall;
-          touch(DETAILS);
+          // Nothing changed: the details are current as of then.
+          state.details.fetchedAt = Math.max(state.details.fetchedAt, sent.wall);
+          touch(DETAILS, state.details.fetchedAt);
           state.detailsDue = undefined;
-        } else {
+        } else if (
+          !overtaken ||
+          summary !== undefined ||
+          changedCheck !== undefined ||
+          state.details === undefined ||
+          this.#refreshes.has(target.key)
+        ) {
           state.detailsDue = check;
         }
         if (summary) {
@@ -2960,15 +3108,21 @@ export class Poller {
       case 'details': {
         if (!(target instanceof PullRef)) return writes;
         const state = this.#pulls.get(target.key);
-        if (!state || outcome.written !== state.written) return writes;
+        // The write's own poll asks for them again.
+        if (!state || outcome.written !== state.detailsWritten) return writes;
         const { check, details } = outcome;
+        if (isBefore(state, [details.headRefOid], sent.at)) {
+          state.detailsDue ??= state.latestCheck;
+          return writes;
+        }
+        this.#knowHead(state, [details.headRefOid]);
         const changed = !state.details || !sameJson(state.details.value, details);
-        state.details = { value: details, fetchedAt: wall };
+        state.details = { value: details, fetchedAt: sent.wall };
         state.check = { value: check, fetchedAt: wall };
         // Together, so a restart never pairs old details with a newer check.
         writes.push(() =>
           cache.put(login, target.key, [
-            { name: DETAILS, entry: { value: details, fetchedAt: wall } },
+            { name: DETAILS, entry: { value: details, fetchedAt: sent.wall } },
             { name: CHECK, entry: { value: check, fetchedAt: wall } },
           ]),
         );
@@ -2984,8 +3138,14 @@ export class Poller {
         // Opened meanwhile, its own poll says the same and more.
         if (!(target instanceof PullRef) || this.#open?.equals(target)) return writes;
         const state = this.#pulls.get(target.key);
-        if (!state || outcome.written !== state.written) return writes;
-        const summary = takeSummary(state, outcome.summary, wall);
+        if (!state) return writes;
+        const heads = [headOf(outcome.summary)];
+        if (isBefore(state, heads, sent.at)) {
+          state.schedule.force();
+          return writes;
+        }
+        this.#knowHead(state, heads);
+        const summary = takeSummary(state, outcome.summary, sent.wall);
         if (summary) {
           // The details need fetching again when it's opened, even if the check doesn't show what
           // changed.
@@ -3070,31 +3230,35 @@ export class Poller {
       }
       case 'read': {
         if (!(target instanceof PullRef)) return writes;
-        const read = this.#pulls.get(target.key)?.reads.get(outcome.name);
-        if (!read) return writes;
-        const { value, generation, started } = outcome;
-        // What it read may be from before a write that changed it: what's shown stays until the run
-        // the write asked for, which goes next.
-        if (read.value !== undefined && generation < read.written) return writes;
+        const state = this.#pulls.get(target.key);
+        const read = state?.reads.get(outcome.name);
+        if (!state || !read) return writes;
+        const { value, generation } = outcome;
+        // What it read may be from before a write that changed it: what's shown stays, and it's still
+        // due for whatever made it so.
+        const overtaken = outcome.written !== read.written;
+        if (read.value !== undefined && overtaken) return writes;
         const changed = read.value === undefined || !sameJson(read.value, value);
         // A value that isn't complete is kept without a stamp, so it's read again once its wait is
         // over. So is one whose read started before it was asked to read again, which it then does
         // at once.
         const complete = read.kind.complete(value);
-        const current = generation === read.generation;
+        const current = generation === read.generation && !overtaken;
         const stamped = complete && current ? outcome.stamp : undefined;
         const restamped = read.stamp !== stamped;
         if (current) read.afresh = false;
         read.value = value;
         read.stamp = stamped;
-        read.fetchedAt = wall;
+        read.fetchedAt = sent.wall;
+        read.passed = false;
+        state.stale.delete(read);
         // Every mark taken before this run started is past.
         if (current) {
           read.landed = generation;
           if (complete) read.finished = generation;
         }
         // A write's read-back is done once a read started after it was due.
-        if (read.againAt !== undefined && read.againAt <= started) read.againAt = undefined;
+        if (read.againAt !== undefined && read.againAt <= sent.at) read.againAt = undefined;
         if (complete) {
           read.failures = 0;
           read.retryAt = undefined;
@@ -3102,7 +3266,9 @@ export class Poller {
         }
         if (changed) put(outcome.name, value, stamped);
         else if (restamped) {
-          writes.push(() => cache.touch(login, target.key, outcome.name, wall, { stamp: stamped }));
+          writes.push(() =>
+            cache.touch(login, target.key, outcome.name, sent.wall, { stamp: stamped }),
+          );
         } else touch(outcome.name);
         if (!complete) {
           this.#readFailed(target, outcome.name, generation, this.#config.monotonic());
@@ -3115,6 +3281,12 @@ export class Poller {
           `a poll's outcome Lo doesn't know: ${JSON.stringify(outcome satisfies never)}`,
         );
     }
+  }
+
+  /** Notes the newest of `heads`, which an answer just gave of `state`'s pull request, if it's news. */
+  #knowHead(state: PullState, heads: readonly (string | undefined)[]): void {
+    const sha = heads.find((head) => head !== undefined && head !== state.head?.sha);
+    if (sha !== undefined) state.head = { sha, at: this.#config.monotonic() };
   }
 
   /**
@@ -3176,6 +3348,26 @@ export class Poller {
     }
     this.#refreshStatus();
   }
+}
+
+/** The head a conditional GET of a pull request gave, unless nothing changed. */
+function headOf(answer: Conditional<PullSummary>): string | undefined {
+  return answer.notModified ? undefined : answer.value.head.sha;
+}
+
+/**
+ * Whether an answer asked for at `asked`, by the monotonic clock, that gives any of `heads` as
+ * `state`'s pull request's says how it was before the newest head Lo knows, or may: it gives another,
+ * and was asked for before Lo heard of that one. A head never goes back to one from before a push, so
+ * nothing of it is taken, and it's asked for again.
+ */
+function isBefore(
+  { head: known }: PullState,
+  heads: readonly (string | undefined)[],
+  asked: number,
+): boolean {
+  if (known === undefined || asked >= known.at) return false;
+  return heads.some((head) => head !== undefined && head !== known.sha);
 }
 
 /** A conditional GET of a pull request, asking about changes since GitHub last updated the summary Lo has. */

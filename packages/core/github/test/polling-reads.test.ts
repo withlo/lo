@@ -982,6 +982,108 @@ test('writes to another layer read the layers again once a burst is over', async
   expect(stackLayerReads(t.requests())).toEqual([44]);
 });
 
+test('layers read before a write to one of them aren’t put in place of what’s shown', async () => {
+  const r = recorded();
+  const { both, ids } = stackLayersAnswer();
+  const headed = (head: string) =>
+    withBody(both, (body) => {
+      for (const node of array(body, 'data', 'nodes')) object(node)['headRefOid'] = head;
+    });
+  let there = 'first';
+  const t = await Polling.start('stack_layers_overtaken', recorded(), {
+    delay: (what) => (what === 'StackLayers' ? 3000 : 200),
+    there: (what) =>
+      what === 'StackLayers'
+        ? headed(there)
+        : what.startsWith('POST')
+          ? commentOn(r, 2)
+          : undefined,
+  });
+  void t.poller.setOpen(pr(1));
+  void t.poller.stackLayers(pr(1), ids);
+  await t.runUntil(5);
+  const head = () => t.poller.cachedRead(pr(1), STACK_LAYERS)?.value.layers[0]?.headRefOid;
+  expect(head()).toBe('first');
+  there = 'before';
+  t.poller.readStackLayersAgain(pr(1));
+  await t.runUntil(6);
+  void t.poller.writeChanging([pr(2)], () => Promise.resolve(), { changes: 'all' });
+  there = 'after';
+  const seen = new Set<string | undefined>();
+  for (let secs = 6; secs < 16; secs += 1) {
+    await t.runUntil(secs);
+    seen.add(head());
+  }
+  expect([...seen]).toEqual(['first', 'after']);
+});
+
+test('what’s read is dated from when it was asked for, not from when it came', async () => {
+  const t = await Polling.start('dated_as_sent', recorded(), { delay: 2000 });
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), COUNTED, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return 1;
+  });
+  const dates = () => [
+    t.poller.pullRequest(pr(1))?.fetchedAt,
+    t.poller.cachedRead(pr(1), COUNTED)?.fetchedAt,
+  ];
+  await t.runUntil(10);
+  // Once the check is in, at 2 s.
+  expect(dates()).toEqual([wall(2), wall(2)]);
+  // A poll that finds nothing changed says the details are as they were when it was sent.
+  const polled = t.requests().findLast(([, what]) => what === 'PullRequestCheck')?.[0] ?? 0;
+  await t.runUntil(polled + 25);
+  const again = t.requests().findLast(([, what]) => what === 'PullRequestCheck')?.[0] ?? 0;
+  expect(again).toBeGreaterThan(polled);
+  expect(dates()[0]).toBe(wall(again));
+});
+
+test('what a press waits on goes however much else is asked, and what nobody does waits', async () => {
+  const interactions = [...recorded(), commentOn(recorded(), 2)];
+  const t = await Polling.start('press_waits', interactions, { delay: 200 });
+  const kind: ReadKind<number> = { name: 'Pressed', watched: [] };
+  const ran: number[] = [];
+  let fails = false;
+  void t.poller.watch(pr(2));
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), kind, () => {
+    ran.push(t.now());
+    return fails
+      ? Promise.reject(new GithubError({ kind: 'decode', message: 'left out' }))
+      : Promise.resolve(1);
+  });
+  await t.runUntil(59);
+  fails = true;
+  ran.length = 0;
+  // GraphQL has taken 40 s of the last minute, so only what someone waits on goes.
+  const release = await hold(t.poller, 4, true);
+  await t.runUntil(75);
+  release();
+  t.requests();
+  // A press asks for the read afresh, and for the list, as a merge does.
+  t.poller.readAfresh(pr(1), kind);
+  t.poller.listAgain(pr(1).repo);
+  await t.run();
+  expect(ran).toEqual([75]);
+  expect(t.requests().map(([, what]) => what)).toContain(
+    'GET /pulls?state=open&per_page=100 (etag)',
+  );
+  // It failed: Lo says when it tries again, and does.
+  const retryAt = t.poller.readRetryAt(pr(1), kind) ?? 0;
+  await t.runUntil((retryAt - wall(0)) / 1000);
+  expect(ran.map(wall)).toEqual([wall(75), retryAt]);
+  // Once that's been a minute, a write to the pull request in the tab behind has it polled ahead of
+  // what nobody waits on.
+  await t.runUntil(140);
+  const three = await hold(t.poller, 3);
+  t.requests();
+  await t.finish(postCommentOn(t.poller, 2));
+  await t.run();
+  expect(t.requests().map(([, what]) => what)).toContain('GET /pulls/2 (since)');
+  three();
+});
+
 /**
  * GitHub couldn't be reached, and a read someone waits on waits out the backoff. Another feature's
  * read gets an answer meanwhile, so GitHub can be reached again: the read goes at once, rather than

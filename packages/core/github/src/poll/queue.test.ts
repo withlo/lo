@@ -202,25 +202,125 @@ test('reads nobody waits on hold off once GraphQL took much of the last minute',
   const log: Log = [];
   const start = performance.now();
   const graphql = { graphql: true };
-  // Two at once for 10 s: 20 s of it.
-  void read(queue, request('slow a', 10_000, log, start), 'foreground', graphql);
-  void read(queue, request('slow b', 10_000, log, start), 'foreground', graphql);
-  await advanceTo(start, 10_000);
+  // Four at once for 10 s: 40 s of it.
+  for (let made = 1; made <= 4; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 45_000);
   void read(queue, request('behind', 100, log, start), 'background', graphql);
-  void read(queue, request('next', 20_000, log, start), 'next', graphql);
-  await advanceTo(start, 30_000);
-  // 40 s of it now.
-  void read(queue, request('later', 100, log, start), 'next', graphql);
+  void read(queue, request('next', 100, log, start), 'next', graphql);
   void read(queue, request('front', 100, log, start), 'foreground', graphql);
-  await advanceTo(start, 100_000);
+  await advanceTo(start, 75_000);
   const at = starts(log);
-  expect([at['next'], at['front']]).toEqual([10_000, 30_000]);
-  // Once the first two have begun to leave the last minute.
-  expect(at['later']).toBeGreaterThan(60_000);
-  expect(at['later']).toBeLessThan(62_000);
-  // And once no more than 20 s is left: the first two are out of it at 70 s.
-  expect(at['behind']).toBeGreaterThan(70_000);
-  expect(at['behind']).toBeLessThan(73_000);
+  expect(at['front']).toBe(45_000);
+  // Once the first four have begun to leave the last minute.
+  expect(at['next']).toBeGreaterThan(60_000);
+  expect(at['next']).toBeLessThanOrEqual(61_000);
+  // And once no more than 20 s is left.
+  expect(at['behind']).toBeGreaterThan(65_000);
+  expect(at['behind']).toBeLessThanOrEqual(66_000);
+});
+
+test('a write, which may be several requests, counts whole', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  void queue.write(request('write', 60_000, log, start));
+  await advanceTo(start, 60_000);
+  void read(queue, request('a', 1000, log, start));
+  void read(queue, request('b', 1000, log, start));
+  await advanceTo(start, 65_000);
+  expect(starts(log)).toMatchObject({ a: 60_000, b: 61_000 });
+});
+
+test('a request GitHub never answers counts no more of GraphQL’s time than one can take', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  // Five given up on after 15 s each: 50 s of GraphQL's time at most, not 75.
+  for (let made = 1; made <= 5; made++) {
+    void read(queue, request(`lost ${made}`, 15_000, log, start), 'foreground', { graphql: true });
+  }
+  await advanceTo(start, 20_000);
+  void read(queue, request('a', 1000, log, start));
+  void read(queue, request('b', 1000, log, start));
+  await advanceTo(start, 25_000);
+  expect(starts(log)).toMatchObject({ a: 20_000, b: 20_000 });
+});
+
+/** Keeps `queue` full of reads the screen waits on, each taking 3 s, until `millis` after `start`. */
+function busy(queue: RequestQueue, start: number, millis: number): void {
+  const keep = async () => {
+    while (performance.now() - start < millis) await read(queue, request('front', 3000, [], start));
+  };
+  for (let made = 1; made <= 12; made++) void keep();
+}
+
+test('a read nobody waits on goes within a minute, however busy the screen is', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  for (let made = 1; made <= 8; made++) {
+    void read(queue, request(`behind ${made}`, 3000, log, start), 'background', { graphql: true });
+  }
+  busy(queue, start, 70_000);
+  await advanceTo(start, 70_000);
+  const { 'behind 1': first, ...rest } = starts(log);
+  // The first came before anything else did.
+  expect(first).toBe(0);
+  const after = Object.values(rest);
+  expect(after).toHaveLength(7);
+  expect(Math.min(...after)).toBeGreaterThanOrEqual(30_000);
+  expect(Math.max(...after)).toBeLessThan(60_000);
+});
+
+test('one that waited long goes every other time while requests go one at a time', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  queue.slow(start + 600_000);
+  for (let made = 1; made <= 3; made++) {
+    void read(queue, request(`behind ${made}`, 3000, log, start), 'background');
+  }
+  busy(queue, start, 70_000);
+  await advanceTo(start, 70_000);
+  // One at a time, 3 s each: with one of the screen's between them.
+  expect(starts(log)).toEqual({ 'behind 1': 0, 'behind 2': 30_000, 'behind 3': 36_000 });
+});
+
+test('what waited long leaves places for what the screen waits on', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  // One at a time, of 20 s each, until the rest have waited long at 30 s.
+  for (let made = 1; made <= 9; made++) {
+    void read(queue, request(`behind ${made}`, 20_000, log, start), 'background');
+  }
+  await advanceTo(start, 31_000);
+  for (const name of ['a', 'b', 'c']) void read(queue, request(name, 100, log, start));
+  await advanceTo(start, 80_000);
+  expect(starts(log)).toMatchObject({ 'behind 2': 20_000, a: 31_000, b: 31_000, c: 31_000 });
+  const together = Object.entries(starts(log)).filter(([, began]) => began === 30_000);
+  expect(together).toHaveLength(3);
+});
+
+test('a read of many pages waits long once, not again for each', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  queue.slow(start + 600_000);
+  const gate = queue.gate('background');
+  busy(queue, start, 70_000);
+  const list = async () => {
+    for (let page = 1; page <= 3; page++) {
+      const done = await gate(false);
+      await request(`page ${page}`, 3000, log, start)();
+      done();
+    }
+  };
+  void list();
+  await advanceTo(start, 70_000);
+  expect(starts(log)).toEqual({ 'page 1': 30_000, 'page 2': 36_000, 'page 3': 42_000 });
 });
 
 test('requests go one at a time once GraphQL took all of the last minute, or for as long as asked', async () => {

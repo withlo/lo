@@ -13,6 +13,7 @@ import {
   etag,
   forPull,
   lastModified,
+  living,
   log,
   NOON,
   object,
@@ -778,4 +779,101 @@ test("a repository's open pull requests are stamped when their read starts", asy
   // Their pages took 2 s and the rulesets 5 s more: the list is as old as the start of its read.
   expect(t.poller.openPullRequests(PLAYGROUND)?.fetchedAt).toBe(wall(0));
   expect(t.poller.trunkRules(PLAYGROUND)?.fetchedAt).toBe(wall(7));
+});
+
+/** Every head the poller gave of #1 as it went to `until`, each time it changed: its check's, summary's and details'. */
+async function headsUntil(t: Polling, until: number): Promise<string[]> {
+  const heads: string[] = [];
+  const stop = t.poller.onEvent((event) => {
+    if (event.kind === 'summary') heads.push(event.summary.head.sha);
+    if (event.kind === 'check') heads.push(event.check.headRefOid);
+    if (event.kind === 'details') heads.push(event.details.headRefOid);
+  });
+  await t.runUntil(until);
+  stop();
+  return heads.filter((head, index) => head !== heads[index - 1]);
+}
+
+test('details asked for before a push don’t take the head back', async () => {
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('push_over_details', recorded(), {
+    delay: (what) => (what === 'PullRequest' ? 4000 : 500),
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  // Its details are asked for at 5.5 s, before the push at 6, and come at 9.5.
+  pull.title = 'Another';
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  pull.head = 'two';
+  const comes = headsUntil(t, 20);
+  t.poller.setPresence('away');
+  t.poller.setPresence('front');
+  expect(await comes).toEqual(['two']);
+  expect(t.poller.pullRequest(pr(1))?.details.headRefOid).toBe('two');
+});
+
+/** #1 as a tab's own read of it finds it once its head is `head`. */
+function readAt(r: readonly Interaction[], head: string): PullSummary {
+  const summary = readPullSummary(object(at(r, 0).response.body));
+  return { ...summary, head: { ...summary.head, sha: head } };
+}
+
+test('a check asked for before a push the tab’s read brought doesn’t take the head back', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('push_over_check', r, {
+    delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
+    there: living(r, pull),
+  });
+  const reading = new Promise<PullSummary>((resolve) =>
+    setTimeout(() => resolve(readAt(r, 'two')), 1000),
+  );
+  void t.poller.setOpen(pr(1), reading);
+  await t.run();
+  pull.head = 'two';
+  expect(await headsUntil(t, 20)).toEqual(['two']);
+  expect(t.poller.check(pr(1))?.headRefOid).toBe('two');
+});
+
+test('a tab’s read from before a push a poll brought is put right, as the tab took it', async () => {
+  const r = recorded();
+  const t = await Polling.start('push_over_reading', r, {
+    delay: 3000,
+    there: living(r, { head: 'two', title: 'Title' }),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  // Left and opened again while its first poll is under way, which has the push at 3 s. The tab's
+  // own read, which hasn't, comes at 5.
+  void t.poller.setOpen(undefined);
+  const reading = new Promise<PullSummary>((resolve) =>
+    setTimeout(() => resolve(readAt(r, 'one')), 4000),
+  );
+  void t.poller.setOpen(pr(1), reading);
+  await t.runUntil(4.5);
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+  t.events();
+  expect(await headsUntil(t, 5)).toEqual(['two']);
+  expect(await headsUntil(t, 20)).not.toContain('one');
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+});
+
+test('a poll of a pr behind from before a push its tab showed doesn’t take the head back', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('push_over_watched', r, {
+    delay: (what) => (what === 'GET /pulls/1' ? 5000 : 500),
+    there: living(r, pull),
+  });
+  void t.poller.watch(pr(1));
+  await t.runUntil(1);
+  // Opened and left again while that's under way, its own read had the push.
+  pull.head = 'two';
+  void t.poller.setOpen(pr(1), Promise.resolve(readAt(r, 'two')));
+  await t.runUntil(3);
+  void t.poller.setOpen(undefined);
+  expect(await headsUntil(t, 20)).not.toContain('one');
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
 });
