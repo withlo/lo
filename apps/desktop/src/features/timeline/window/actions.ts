@@ -401,6 +401,9 @@ export function linkOf(tab: PullTab, row: Row): string {
   switch (row.kind) {
     case 'comment':
     case 'review':
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
       return row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
@@ -412,11 +415,7 @@ export function linkOf(tab: PullTab, row: Row): string {
         : pullPage(tab);
     case 'event':
       return row.url ?? pullPage(tab);
-    case 'thread':
-      return row.line?.url ?? pullPage(tab);
     case 'description':
-    case 'moreThreads':
-    case 'unread':
     case 'older':
     case 'sent':
       return pullPage(tab);

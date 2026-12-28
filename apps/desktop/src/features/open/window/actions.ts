@@ -1,5 +1,7 @@
-// What the Recent list's keys and buttons do: move through it, open a row, open the link on the
-// clipboard, and go to the filter.
+// What the Recent list's keys, menu and buttons do: move through it, open a row, here or on GitHub,
+// open the link on the clipboard, and go to the filter.
+
+import { NO_TARGET, type NoTarget, type RowTarget } from '@lo/ui/commands';
 
 import type { CopySaid } from '@lo/ui';
 import type { LinkTarget } from '@lo/ui/commands';
@@ -81,16 +83,45 @@ export function steppable(): true | '' {
   return shownRows().length > 0 || '';
 }
 
-/** Whether a row is chosen for `⏎` to open, or why not. */
-export function openable(): true | string {
-  return chosenRow(shownRows(), recentStore.getState().chosen)
-    ? true
-    : 'No pull request highlighted';
+/** The row `target` names, or, with none, the one chosen, while the list shows it. */
+function rowAt(target: RowTarget | NoTarget): RecentPull | undefined {
+  const shown = shownRows();
+  return target.kind === 'row'
+    ? shown.find((row) => rowKey(row) === target.row)
+    : chosenRow(shown, recentStore.getState().chosen);
 }
 
-/** Opens `row`, or the one chosen, which `openable` says there is. */
-export async function openRow(row?: RecentPull): Promise<void> {
-  const opening = row ?? chosenRow(shownRows(), recentStore.getState().chosen);
+/** What a key in the list acts on: the row chosen, or nothing while it shows none. */
+export function chosenTarget(): RowTarget | NoTarget {
+  const row = rowAt(NO_TARGET);
+  return row ? { kind: 'row', row: rowKey(row) } : NO_TARGET;
+}
+
+/** Whether a row's right-click menu lists what Recent does with one: on its own rows only. */
+export function onRecentRow(target: RowTarget | NoTarget): boolean {
+  return target.kind !== 'row' || rowAt(target) !== undefined;
+}
+
+/** Whether there's a row at `target` to open, or why not. */
+export function openable(target: RowTarget | NoTarget): true | string {
+  return rowAt(target) ? true : 'No pull request highlighted';
+}
+
+/** Opens the row `target` names, or the one chosen, on GitHub, in the browser. */
+export async function openOnGithub(target: RowTarget | NoTarget): Promise<void> {
+  const row = rowAt(target);
+  if (!row) return;
+  try {
+    await client(tabs).openExternal({ url: rowLink(row) });
+  } catch (error) {
+    console.error("Lo couldn't open the pull request's page:", error);
+    notify('Couldn’t open the page', '', { details: details(error), tone: 'danger' });
+  }
+}
+
+/** Opens the row `target` names, or the one chosen, in a tab. */
+export async function openRow(target: RowTarget | NoTarget): Promise<void> {
+  const opening = rowAt(target);
   if (!opening) return;
   recentStore.setState({ chosen: rowKey(opening) });
   const title = `Couldn’t open #${opening.number}`;

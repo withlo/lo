@@ -564,7 +564,9 @@ describe('a row’s actions', () => {
     act(() => void registry.run('queue.remove', { kind: 'row', row: 'queued-152' }));
     expect(acting.getState().dialog?.sketch).toMatchObject({ kind: 'remove', number: 152 });
     await until(() => calls('queue.plan').length === 1);
-    expect(calls('queue.plan')).toEqual([{ id: 'q', number: 152, kind: 'remove' }]);
+    expect(calls('queue.plan')).toEqual([
+      { id: 'q', as: 'rozed-bot', number: 152, kind: 'remove' },
+    ]);
   });
 
   it('turns auto-merge off from a waiting row’s menu, saying so in place of its `⋯` meanwhile, and a toast says it went', async () => {
@@ -796,6 +798,8 @@ describe('a queue whose repo is switched to another account', () => {
         dialog: {
           sketch: {
             id: TAB.id,
+            owner: TAB.owner,
+            repo: TAB.repo,
             branch: TAB.branch,
             login: TAB.login,
             kind: 'remove',

@@ -3,12 +3,13 @@
 // screen, main reads the queue of the branch it shows, the pull requests waiting to join it, and
 // why each it saw leave left, and tells the window what it read, in rows the window words.
 //
-// And changing the queue: `x` takes an entry out and `J` moves it to the front. Each asks main for a
-// plan from what it read, which main keeps under a key for the reader to confirm; the window
-// confirms the key and never sends the change itself. Main checks the plan again as it's confirmed,
-// sends it once, and answers how it went. `a` on a pull request waiting to join turns its auto-merge
-// off at once (`autoMergeOff`), asking nothing, since that merges nothing. What was pressed right
-// before Lo last quit and didn't go, or isn't known to have, the window asks for as it loads (`unsaid`).
+// And changing the queue: `dd` takes an entry out, from the queue's tab or a queued pull request's
+// merge panel, and `J` moves it to the front. Each asks main for a plan from what it read, which
+// main keeps under a key for the reader to confirm; the window confirms the key and never sends the
+// change itself. Main checks the plan again as it's confirmed, sends it once, and answers how it
+// went. `a` on a pull request waiting to join turns its auto-merge off at once (`autoMergeOff`),
+// asking nothing, since that merges nothing. What was pressed right before Lo last quit and didn't
+// go, or isn't known to have, the window asks for as it loads (`unsaid`).
 
 import { z } from 'zod';
 
@@ -211,7 +212,7 @@ export type QueueState = z.output<typeof queueState>;
 /** What names a change's plan, which main keeps for the reader to confirm. */
 export const planKey = z.string().regex(/^[0-9a-f-]{36}$/);
 
-/** What `x` and `J` change: take an entry out of the queue, or move it to the front. */
+/** What `dd` and `J` change: take an entry out of the queue, or move it to the front. */
 export const actKind = z.enum(['remove', 'jump']);
 export type ActKind = z.output<typeof actKind>;
 
@@ -222,9 +223,8 @@ export type ActKind = z.output<typeof actKind>;
  * - `owner`, `repo`, `branch`: the queue; `login`: the account that changes it;
  * - `number`, `title`, `position`: the entry, and where it stood as Lo read it;
  * - `head`: its head as the queue has it, which a push since drops the question;
- * - `stack`: the GitHub stack it's a layer of, when it's in one with other open layers;
- * - `above`: for `remove`, that stack's layers above it in the queue, bottom up, which GitHub takes
- *   out with it.
+ * - `above`: for `remove`, its GitHub stack's layers above it in the queue, bottom up, which GitHub
+ *   takes out with it.
  */
 export interface ActPlan {
   readonly key: string;
@@ -238,7 +238,6 @@ export interface ActPlan {
   readonly title: string;
   readonly position: number;
   readonly head: string;
-  readonly stack: number | null;
   readonly above: readonly number[];
 }
 
@@ -336,12 +335,19 @@ export const contract = defineContract('queue', {
      */
     open: { input: z.strictObject({ id: tabId, number: pullNumber }), reply: reply<string>() },
     /**
-     * Plans `kind` for pull request `number` in merge queue tab `id`'s queue, from a read of it no
-     * older than 40 s, read again first when there's none, and keeps it for the reader to confirm,
-     * in place of the tab's last plan; or says why there's none.
+     * Plans `kind` for pull request `number` in merge queue tab `id`'s queue, or, asked from the
+     * pull request's own tab, in `branch`'s, as the tab's account, `as`, from a read of it no older
+     * than 40 s, read again first when there's none, and keeps it for the reader to confirm, in
+     * place of the tab's last plan; or says why there's none.
      */
     plan: {
-      input: z.strictObject({ id: tabId, number: pullNumber, kind: actKind }),
+      input: z.strictObject({
+        id: tabId,
+        as: account,
+        number: pullNumber,
+        kind: actKind,
+        branch: branchName.optional(),
+      }),
       reply: reply<ActPlanned>(),
     },
     /**
@@ -356,7 +362,8 @@ export const contract = defineContract('queue', {
      * Reads merge queue tab `id`'s queue and those waiting to join it again, both begun now, and
      * replies once they answer, with what the tab has read then, and why one failed, if one did:
      * what "Check again" looks at, after a change whose answer was lost. What they read comes as
-     * `queue` too, sent before the reply, which it can come after.
+     * `queue` too, sent before the reply, which it can come after. For a pull request's own tab,
+     * the queue alone, which it was asked about.
      */
     look: { input: z.strictObject({ id: tabId }), reply: reply<Looked>() },
     /**

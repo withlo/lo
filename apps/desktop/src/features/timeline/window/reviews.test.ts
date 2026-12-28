@@ -154,6 +154,20 @@ describe('the lines under a review', () => {
     ]);
   });
 
+  it('open what the review said there on GitHub, or the review, for one that stands for others', () => {
+    const own = 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1';
+    const pages = (threads: ReviewThreads) =>
+      withThreads([review(9)], threads, new Map(), NOTHING)
+        .slice(1)
+        .map((row) => ('url' in row ? row.url : undefined));
+    expect(pages(read(many(8), 'partly'))).toEqual([
+      ...many(SHOWN).map(({ url }) => url),
+      own,
+      own,
+    ]);
+    expect(pages(read([], 'reading'))).toEqual(Array.from({ length: SHOWN + 1 }, () => own));
+  });
+
   it('are the same rows as before, but for those that say something else', () => {
     const [rows, front] = [[review(8)], new Map()];
     const lined = (...resolved: number[]) =>

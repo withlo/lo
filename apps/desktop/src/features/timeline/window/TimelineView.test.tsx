@@ -706,6 +706,13 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
     'comments.resolve',
     { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
   ]);
+  // `gx` opens the comment there, not the review.
+  await act(async () => {
+    await command('timeline.openOnGithub').run(target);
+  });
+  expect(went()).toEqual([
+    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
+  ]);
 });
 
 test('a drag over a thread’s line selects its words, and a click shows the thread in the diff', async () => {

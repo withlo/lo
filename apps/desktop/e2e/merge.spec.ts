@@ -2,7 +2,7 @@
 // of `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as `app_merge` recorded from the
 // app. The header says, in a line, whether one can merge, and gives up its branches and that line's
 // detail whole as the window narrows. `m` opens the merge panel under it, with a row for
-// each reason; `j` and `k` move between them, `o` opens a check's run, and `Esc` closes it. The
+// each reason; `j` and `k` move between them, `gx` opens a check's run, and `Esc` closes it. The
 // status's right-click menu opens the panel too, and a reason's opens its page. On one
 // that's ready, `Tab` steps through the methods, and a squash shows the commit GitHub would write.
 // A tab acting as nobody reads nothing, and says why.
@@ -97,8 +97,9 @@ test('the header gives up its branches and the merge status its detail whole as 
   await page.keyboard.press('k');
   await expect(focused).toHaveAttribute('data-key', 'checks-failed');
 
-  // `o` on the failed check opens its run on GitHub, in the system's browser.
-  await page.keyboard.press('o');
+  // `gx` on the failed check opens its run on GitHub, in the system's browser.
+  await page.keyboard.press('g');
+  await page.keyboard.press('x');
   await expect
     .poll(browsed)
     .toEqual([expect.stringMatching(/^https:\/\/github\.com\/rozed-dev\/e2e\/actions\/runs\//)]);
