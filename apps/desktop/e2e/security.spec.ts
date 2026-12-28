@@ -10,6 +10,7 @@ import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import { buildCommit } from '../scripts/commit.ts';
+import { HEAVIEST } from '../src/features/comments/main/svg/heaviest.testing.ts';
 import { appFolder, expect, HELD_LONG, KEYCHAIN, test, VIM_KEYS } from './app.ts';
 
 declare global {
@@ -725,9 +726,16 @@ const SVGS = {
 };
 const svgAt = (name: string) => `https://camo.githubusercontent.com/${name}`;
 
+/** The heaviest files Lo draws, each at fifty addresses. */
+const HEAVY = Object.entries(HEAVIEST).map(([name, file], kind) => ({
+  name,
+  file,
+  addresses: Array.from({ length: 50 }, (_, at) => svgAt(`heavy/${kind}/${at}`)),
+}));
+
 /**
  * Lo as rozed-bot, on a GitHub that answers for #80, for the images `images_e2e` recorded, and for
- * {@link RECORDING} and {@link SVGS}.
+ * {@link RECORDING}, {@link SVGS} and {@link HEAVY}.
  */
 const onGithub = test.extend<{ github: ReplayServer }>({
   // Playwright reads a fixture's dependencies from its first parameter, which must be a pattern.
@@ -753,10 +761,16 @@ const onGithub = test.extend<{ github: ReplayServer }>({
         },
       },
     );
-    for (const [name, inside] of Object.entries(SVGS)) {
-      const body_text = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">${inside}</svg>`;
+    const files = Object.entries(SVGS).map(([name, inside]) => ({
+      url: svgAt(name),
+      body_text: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">${inside}</svg>`,
+    }));
+    for (const { file, addresses } of HEAVY) {
+      files.push(...addresses.map((url) => ({ url, body_text: file })));
+    }
+    for (const { url, body_text } of files) {
       interactions.push({
-        request: { method: 'GET', url: svgAt(name) },
+        request: { method: 'GET', url },
         response: { status: 200, headers: { 'content-type': 'image/svg+xml' }, body_text },
       });
     }
@@ -914,6 +928,41 @@ onGithub(
     ]);
     // Nor did the window ask for anything that one names.
     expect(asked.filter((url) => !url.startsWith('lo-image://post/'))).toEqual([]);
+  },
+);
+
+onGithub(
+  'a post of fifty of the heaviest SVGs Lo draws never hangs its window',
+  async ({ page }) => {
+    for (const { name, addresses } of HEAVY) {
+      const longest = await test.step(name, () =>
+        page.evaluate(
+          async (all) => {
+            const post = document.createElement('div');
+            post.style.cssText = 'position: fixed; inset: 0; z-index: 1; overflow: auto';
+            const images = all.map((src) => Object.assign(new Image(), { src }));
+            post.append(...images);
+            document.body.append(post);
+            // Which fails for one that Lo refuses.
+            await Promise.all(images.map((image) => image.decode()));
+            let last = performance.now();
+            let most = 0;
+            for (let top = 0; top < post.scrollHeight; top += post.clientHeight) {
+              post.scrollTop = top;
+              await new Promise(requestAnimationFrame);
+              const now = performance.now();
+              most = Math.max(most, now - last);
+              last = now;
+            }
+            post.remove();
+            return most;
+          },
+          addresses.map((address) => postImage('nobody', address)),
+        ),
+      );
+      // Not how fast it is, which a computer without a graphics card can't say: only that it goes on.
+      expect.soft(longest, `${name}: the longest frame, in ms`).toBeLessThan(5_000);
+    }
   },
 );
 

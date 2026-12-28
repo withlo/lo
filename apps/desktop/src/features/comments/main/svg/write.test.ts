@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { HEAVIEST } from './heaviest.testing.ts';
 import { isSvg, redraw, SVG_LIMITS, type SvgLimits } from './write.ts';
 
 const bytes = (text: string) => new Uint8Array(Buffer.from(text));
@@ -367,6 +368,10 @@ describe('words blurred under the same words', () => {
     ['another transform', BLUR + BLURRED + plain(' transform="scale(2)"')],
     ['a part of its own', BLUR + BLURRED + plain('', '<tspan>word</tspan>')],
     ['hardly any color', BLUR + BLURRED + plain().replace('.3', '.1')],
+    [
+      'a plain copy that has no color',
+      BLUR + BLURRED.replace('<text', '<text fill="#333"') + plain(' fill="none"'),
+    ],
     ['a blur too', BLUR + BLURRED + BLURRED],
     ['a place before them', BLUR + plain() + BLURRED],
     ['something between', BLUR + BLURRED + '<rect/>' + plain()],
@@ -445,15 +450,21 @@ describe('a line', () => {
   });
 
   it('is as wide all along, whatever transform it’s in', () => {
-    expect(drawn(line('transform="rotate(30)scale(.5 -.5)"'))).toContain('<path');
-    for (const bent of ['scale(1 .1)', 'scale(0 1)', 'matrix(1 0 1 1 0 0)']) {
+    for (const even of ['rotate(30)scale(.5 -.5)', 'scale(1 1.004)']) {
+      expect(drawn(line(`stroke-width="9.9" transform="${even}"`))).toContain('<path');
+    }
+    for (const bent of ['scale(1 1.3)', 'scale(1 .1)', 'scale(0 1)', 'matrix(1 0 1 1 0 0)']) {
       expect(drawn(line(`transform="${bent}"`))).toBe(BENT);
     }
   });
 
   it('counts in all of what’s drawn, by how long and wide it is and by its corners', () => {
+    const over = (count: number) =>
+      line('stroke-width="10"').replace('H100', 'H100H0'.repeat(count));
     for (const [few, lots] of [
-      [zigzag(50, 5), zigzag(500, 5)],
+      [zigzag(50, 10), zigzag(250, 10)],
+      // Back and forth over itself, in one place.
+      [over(60), over(90)],
       [zigzag(100, 0.1), zigzag(600, 0.1)],
       [zigzag(50, 10, 1), zigzag(500, 10, 1)],
     ] as const) {
@@ -517,10 +528,22 @@ describe('what a file may draw', () => {
   });
 
   it('counts what an image holds with the rest', () => {
-    const inner = image(svg(ALL.repeat(12)), 'width="100" height="100"');
+    const all = 'width="100" height="100"';
+    const inner = image(svg(ALL.repeat(12)), all);
     expect(drawn(inner)).toContain('<image');
     expect(drawn(inner + ALL.repeat(12))).toBe(MORE);
+    // A line that's drawn by itself.
+    expect(drawn(image(svg(zigzag(30, 10)), all))).toContain('<image');
+    expect(drawn(image(svg(zigzag(50, 10)), all))).toBe(MORE);
   });
+
+  it.each(Object.entries(HEAVIEST))(
+    'may be nearly as much as that of one thing: %s',
+    (_what, file) => {
+      expect(said(file)).toContain('<svg');
+      expect(said(file, { drawn: 0.9 * SVG_LIMITS.drawn })).toBe(MORE);
+    },
+  );
 
   it('is of a few sizes and kinds of letters', () => {
     const LETTERS = 'has more kinds of letters than Lo draws';
@@ -582,6 +605,17 @@ describe('reading a file', () => {
     }
     expect(drawn(`<text>${long(' ')}</text>`)).toBe(SLOW);
     expect(drawn(`<path d="M0 0${long('L0 0')}"/>`)).toBe(SLOW);
+  });
+
+  it.each([
+    ['comments', svg(long('<!-- x -->')), SLOW],
+    ['one number', svg(`<rect width="${long('9')}" height="9"/>`), says('width')],
+    ['a path', svg(`<path d="M0 0${long('L1 2')}"/>`), SLOW],
+    ['attributes', `<svg xmlns="http://www.w3.org/2000/svg"${long(' a')}=""></svg>`, BROKEN],
+    ['document types', long('<!DOCTYPE a '), 'isn’t an SVG'],
+    ['a style', svg(`<rect style="${long('a:b ;')}" width="9" height="9"/>`), says('a')],
+  ])('is given up soon, with a megabyte of %s', (_what, text, why) => {
+    expect(said(text)).toBe(why);
   });
 
   it('takes a moment, however it’s written', () => {
