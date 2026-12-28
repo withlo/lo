@@ -3386,7 +3386,7 @@ describe('files on their way', () => {
     const shown = open(events(), { files: [b, onItsWay(a)] });
     shown.setThreads([onFile('own', 'a'), thread('one', at('a', 'new', 3))], plain().render);
     shown.reveal(onLine('b', 'new', 10));
-    for (let press = 0; press < 2; press++) {
+    for (let count = 0; count < 2; count++) {
       pressJump(shown, 'thread', 1);
       expect(shown.keyState().target).toMatchObject({ ...onHeader('a', 'new'), thread: 'own' });
     }

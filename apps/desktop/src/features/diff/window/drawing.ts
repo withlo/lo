@@ -518,11 +518,11 @@ export function draw(options: DrawOptions): Drawing {
   };
 
   /**
-   * Shows the moved code found on line `at`, whose labels wait, as the reader asks for it there:
+   * Shows the moved code found on line `on`, whose labels wait, as the reader asks for it there:
    * its ends' files take the lines held for them, which it was found in.
    */
-  const showMovesOn = (at: Line) => {
-    for (const { from, to } of latestMoves.filter((move) => isOnMove(move, at))) {
+  const showMovesOn = (on: Line) => {
+    for (const { from, to } of latestMoves.filter((move) => isOnMove(move, on))) {
       catchUp(from.file);
       catchUp(to.file);
     }
@@ -884,8 +884,8 @@ export function draw(options: DrawOptions): Drawing {
         awaits: (id) => awaited.has(id) || asked.has(id),
         acted,
         enter,
-        movesOn(at) {
-          if (latestMoves.some((move) => isOnMove(move, at))) return 'found';
+        movesOn(on) {
+          if (latestMoves.some((move) => isOnMove(move, on))) return 'found';
           return loader.findsMoves() ? 'looking' : undefined;
         },
         showMovesOn,
