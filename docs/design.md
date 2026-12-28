@@ -297,11 +297,18 @@ and the whole-file view.
   to the one before a push, a merged PR never goes back to open, and what's read is as old as its
   request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
-  on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
-  else is checked less often, and everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen. Each poll asks first whether anything changed, and
-  only then fetches the details. REST calls use ETags, so unchanged answers don't count against the
-  rate limit.
+  on screen behind another window, as beside a browser, or in front of nobody, once the computer
+  goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
+  anything changed, and only then fetches the details. REST calls use ETags, so unchanged answers
+  don't count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave
+  the PR last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a
+  merge or a close moves that, and has the PR checked at once, so it shows within seconds of GitHub
+  having it. One it doesn't answer within 10 seconds is dropped, and the next check asks the same.
+  What moves nothing GitHub says of the PR, as an edited line comment does, waits for the next
+  check. A PR in another tab is asked about every 30 seconds. A repo's stacks are checked every 2
+  minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
+  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
+  behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -513,25 +520,26 @@ again, its tree stays as it was. A tree found once the files are drawn comes abo
 panel's scroll held, for a PR that merged or closed, so no file moves. So do the stack overview's
 row, and layers that landed, where they come late in a tree. Opening the stack overview, or stepping
 to another layer, brings its row into view where it isn't. While a GitHub stack's layers are read,
-rows hold their place, and while merged PRs are looked up, a ring in its head says so. Its head says
-how many layers there are and how they were found: "GitHub stack · 4 layers" when every layer is in
-one GitHub stack, "Branch stack · 4 layers" when none is, and "Stack · 4 layers" otherwise. Once
-layers have merged or closed it counts them: "2 of 4 merged", "4 layers · 1 closed", or "4 merged".
-GitHub stacks can't branch, so a tree that branches can hold a GitHub stack along one path and other
-layers off it, with a note under the rows for each GitHub stack in it, naming its layers: "#4790,
-#4797 and #4803 are a GitHub stack." Each layer shows its title, number, author, review state, the
-state of its checks, its place in the merge queue, any "needs rebase" mark, whether it has an
-overview, how many of its files you've viewed (for the layer on screen, of the files its diff
-shows), and how many of its review threads are unresolved (for the layer on screen, as its threads
-panel counts them, and for the others, of the first 100 threads GitHub lists, with a plus when there
-are more). One that merged or closed shows only its title, number, author, when it did, and whether
-it has an overview, and its title is set back while another layer is open. The tree scrolls when the
-stack is longer than its share of the panel, and keeps the layer on screen, or the one the keyboard
-moved to, in view as they change and as the space around the tree does, unless you've scrolled the
-tree yourself since: then it stays where you left it until another layer is shown. `]s` and `[s`
-walk the tree from top to bottom, finishing one branch before starting the next, and stop at either
-end. Showing a layer isn't a jump, so `⌃o` doesn't go back to the one before. A link to any layer
-opens the whole stack in one tab, at that layer, and each layer keeps its own place.
+rows hold their place, and while merged PRs are looked up, or once reading again a stack from a
+while ago has taken a second, a ring in its head says so. Its head says how many layers there are
+and how they were found: "GitHub stack · 4 layers" when every layer is in one GitHub stack, "Branch
+stack · 4 layers" when none is, and "Stack · 4 layers" otherwise. Once layers have merged or closed
+it counts them: "2 of 4 merged", "4 layers · 1 closed", or "4 merged". GitHub stacks can't branch,
+so a tree that branches can hold a GitHub stack along one path and other layers off it, with a note
+under the rows for each GitHub stack in it, naming its layers: "#4790, #4797 and #4803 are a GitHub
+stack." Each layer shows its title, number, author, review state, the state of its checks, its place
+in the merge queue, any "needs rebase" mark, whether it has an overview, how many of its files
+you've viewed (for the layer on screen, of the files its diff shows), and how many of its review
+threads are unresolved (for the layer on screen, as its threads panel counts them, and for the
+others, of the first 100 threads GitHub lists, with a plus when there are more). One that merged or
+closed shows only its title, number, author, when it did, and whether it has an overview, and its
+title is set back while another layer is open. The tree scrolls when the stack is longer than its
+share of the panel, and keeps the layer on screen, or the one the keyboard moved to, in view as they
+change and as the space around the tree does, unless you've scrolled the tree yourself since: then
+it stays where you left it until another layer is shown. `]s` and `[s` walk the tree from top to
+bottom, finishing one branch before starting the next, and stop at either end. Showing a layer isn't
+a jump, so `⌃o` doesn't go back to the one before. A link to any layer opens the whole stack in one
+tab, at that layer, and each layer keeps its own place.
 
 When the stack has an overview, its row comes first in the tree, above the base branch. Showing it,
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
@@ -1595,8 +1603,12 @@ naming the layer to merge first, and so is a bottom layer that needs a rebase.
 
 Lo merges a PR only once it knows where it sits, from the stack list (section 4) and, for a GitHub
 stack, GitHub's own answer. It works that out with the merge status, and again as the stacks, the
-stack's layers or the PR's base branch change, so the panel says it as it opens. While Lo is still
-finding out, the main button says "Checking…". Where it can't tell, the panel says why.
+stack's layers or the PR's base branch change, so the panel says it as it opens. Where it sits is as
+old as that list: a minute past the time between two, as in a tab nobody looked at for a while, or
+while GitHub can't be reached, Lo reads the list again before a merge goes by it. It does so once
+the PR is on screen, and tries again after 10 seconds, and later each time, when GitHub won't give
+it. With the rate limit nearly used up, it does so only as you press. While Lo is still finding out,
+the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 

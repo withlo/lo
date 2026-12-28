@@ -116,14 +116,22 @@ test('intervals by tier presence and rate limit', () => {
   expect(seconds('open', 'front', normal)).toBe(10);
   expect(seconds('open', 'shown', normal)).toBe(20);
   expect(seconds('open', 'away', normal)).toBe(300);
-  expect(seconds('watched', 'front', normal)).toBe(120);
-  expect(seconds('watched', 'shown', normal)).toBe(120);
+  expect(seconds('watched', 'front', normal)).toBe(30);
+  expect(seconds('watched', 'shown', normal)).toBe(30);
   expect(seconds('watched', 'away', normal)).toBe(300);
+  expect(seconds('stacks', 'front', normal)).toBe(120);
+  expect(seconds('stacks', 'away', normal)).toBe(300);
+  // Whether the open one changed is asked more often still, but only while someone can see it.
+  expect(seconds('glance', 'front', normal)).toBe(3);
+  expect(seconds('glance', 'shown', normal)).toBe(10);
+  expect(seconds('glance', 'away', normal)).toBeUndefined();
 
   const slowed: RateLimitState = { kind: 'slowed', low: low('core', 900) };
   expect(seconds('open', 'front', slowed)).toBe(20);
   expect(seconds('open', 'shown', slowed)).toBe(40);
-  expect(seconds('watched', 'front', slowed)).toBe(240);
+  expect(seconds('watched', 'front', slowed)).toBe(60);
+  expect(seconds('stacks', 'front', slowed)).toBe(240);
+  expect(seconds('glance', 'front', slowed)).toBe(6);
   expect(seconds('open', 'away', slowed)).toBe(600);
 
   const openOnly: RateLimitState = { kind: 'openOnly', low: low('core', 100) };
@@ -131,6 +139,8 @@ test('intervals by tier presence and rate limit', () => {
   expect(seconds('open', 'shown', openOnly)).toBe(120);
   expect(seconds('open', 'away', openOnly)).toBe(300);
   expect(seconds('watched', 'front', openOnly)).toBeUndefined();
+  expect(seconds('stacks', 'front', openOnly)).toBeUndefined();
+  expect(seconds('glance', 'front', openOnly)).toBeUndefined();
 
   const paused: RateLimitState = {
     kind: 'paused',
