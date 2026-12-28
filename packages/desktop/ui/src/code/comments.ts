@@ -41,6 +41,7 @@ import {
   type Target,
   type VimKey,
 } from '../commands/index.ts';
+import { SEEN, sinceSame } from '../commands/press.ts';
 import { iconElement } from '../iconElement.ts';
 import { reveal, scrollPane } from '../reveal.ts';
 import type {
@@ -194,6 +195,8 @@ export class CommentBox implements BoxHost, KeySource {
   #asText = false;
   /** Its text was taken to be sent, and the comment isn't ready to draw yet. */
   #frozen = false;
+  /** The box's own key being pressed is the last one held down, or doubled. */
+  #doubled = false;
   /** Focus left the box as it moved into another widget, and is on its way back. */
   #refocusing = false;
   readonly #shown: ((box: CommentBox) => void) | undefined;
@@ -250,7 +253,7 @@ export class CommentBox implements BoxHost, KeySource {
     const body = document.createElement('div');
     body.className = 'lo-diffcomposer__body';
     const send = (key: SendKey) => () => {
-      if (this.text.trim()) on.submit(key);
+      if (!this.#doubled && this.text.trim()) on.submit(key);
       return true;
     };
     const extensions: Extension[] = [
@@ -279,6 +282,9 @@ export class CommentBox implements BoxHost, KeySource {
             shift: (view) => (this.#typing() ? indentLess(view) : true),
             preventDefault: true,
           },
+          // Where Tab is what holds the box's, as a review's next verdict, these still indent.
+          { key: 'Mod-]', run: indentMore, preventDefault: true },
+          { key: 'Mod-[', run: indentLess, preventDefault: true },
         ]),
       ),
       // The box's own keys, which the keymap file's `vim` lines can't take: its keys run before
@@ -309,7 +315,7 @@ export class CommentBox implements BoxHost, KeySource {
       Prec.highest(
         EditorView.domEventHandlers({
           keydown: (event, view) => {
-            if (runScopeHandlers(view, event, BOX_KEYS)) return true;
+            if (this.#ownKey(event)) return true;
             // With Vim keys on, `Esc` is Vim's until it's in normal mode, waiting on nothing.
             if (event.key !== 'Escape' || (vimOn() && !idle(view))) return false;
             // While text is being composed, `Esc` is the input method's: it cancels the composition.
@@ -768,6 +774,16 @@ export class CommentBox implements BoxHost, KeySource {
     drawn.observe(this.#parts.sent);
   }
 
+  /**
+   * Does what `event` does where it's one of the box's own keys, and says whether it is. One that
+   * sends does once a press: held down or doubled, it sends nothing more, as a comment that came
+   * back to the box at once.
+   */
+  #ownKey(event: KeyboardEvent): boolean {
+    this.#doubled = event.repeat || sinceSame(event) < SEEN;
+    return runScopeHandlers(this.view, event, BOX_KEYS);
+  }
+
   /** Takes the text as it is, to be sent, as `Composer.freeze` says. */
   freeze(): void {
     if (this.#holding || this.#frozen) return;
@@ -936,7 +952,7 @@ export class CommentBox implements BoxHost, KeySource {
     // Of the editor's own keys, only `Tab` is the frame's too, which keeps focus in the box.
     if (
       (event.key === 'Tab' && runScopeHandlers(this.view, event, 'editor')) ||
-      runScopeHandlers(this.view, event, BOX_KEYS)
+      this.#ownKey(event)
     ) {
       event.preventDefault();
       return;

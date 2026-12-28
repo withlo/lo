@@ -1,47 +1,66 @@
-// The submit dialog, in the tab feature's `tab.dialogs` slot: one body from the moment it opens
-// until it's done, the summary, the verdict and the pending comments that go with it, with "Cancel"
-// and "Submit review", in the shared dialog foot. Only the buttons and the line above them change:
-// "Submitting…" while it goes, when nothing leaves it; what went wrong, with "Try again" and Close;
-// or, once GitHub's answer was lost and Lo can't tell whether it was submitted, "Check again", which
-// only looks, and Close, which leaves while it looks. An approval ends here, done, with the mark's
-// kiss; any other review closes it. What can't go dims the button, or the verdict, with why.
+// The submit dialog, in the tab feature's `tab.dialogs` slot: it hangs from the header control that
+// opens it, its verdict, summary and the pending comments that go with it under its buttons, there
+// whole from its first frame. `⇥` is the next verdict, and the main button is named for the one
+// chosen. Pressed, it closes, and the header says how the review stands. It opens again on one that
+// didn't go, with why over its verdict, or, once GitHub's answer was lost and Lo can't tell whether
+// it was submitted, with "Check again", which only looks. What can't go dims the button, or the
+// verdict, with why.
 
-import { Button, Choices, Dialog, LogoMotion, Problem, Spinner } from '@lo/ui';
-import { useEffect, useRef, useState } from 'react';
+import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
+import { useThreads } from '../../comments/window/shared.ts';
+import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
-import type { DialogView, ReviewEventRow } from '../contract.ts';
-import { choose, closeDialog, runPrimary, showRevision, stepNow, TITLE } from './actions.ts';
+import type { ReviewEventRow } from '../contract.ts';
+import {
+  choose,
+  closeDialog,
+  isHeld,
+  keptOn,
+  named,
+  runPrimary,
+  showRevision,
+  stepNow,
+  stepVerdict,
+  subjectOf,
+  TITLE,
+  tried,
+} from './actions.ts';
 import {
   counted,
   draftLine,
-  held,
   pausedUntil,
+  pendingComments,
   pendingCount,
   revisionLabel,
   showFor,
   subtitleOf,
+  verdictLine,
   verdictsOf,
+  type PendingComment,
 } from './model.ts';
-import { reviewStore, revisions, submitting, type Dialog as Open } from './store.ts';
+import { kepts, pendings, reviewStore, revisions, sents, submitting } from './store.ts';
 import { Summary } from './Summary.tsx';
 
+/** `⇥`, which chooses the next verdict, as every system shows it. */
+const NEXT = ['⇥'];
+
 /** The comments of your pending review that go with it, each with where it is and its opening. */
-function Pending({ read }: { read: DialogView }) {
-  const count = pendingCount(read.pending);
+function Pending({ count, comments }: { count: number; comments: readonly PendingComment[] }) {
   if (count === 0) return null;
   return (
     <section aria-label="Pending comments" className="flex flex-col gap-6">
       <h3 className="m-0 text-small-medium text-fg-muted">{counted(count, 'pending comment')}</h3>
-      {read.comments.length > 0 && (
+      {comments.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
-          {read.comments.map((comment, index) => (
-            <li key={index} className="flex min-w-0 items-baseline gap-8 text-small">
+          {comments.map((comment) => (
+            <li key={comment.id} className="flex min-w-0 items-baseline gap-8 text-small">
               <span className="flex-none code-small">
-                {comment.line === null ? comment.file : `${comment.file} · ${comment.line}`}
+                {comment.line === undefined ? comment.file : `${comment.file} · ${comment.line}`}
               </span>
               <span className="min-w-0 truncate text-fg-muted">
                 {comment.reply ? `Reply: ${comment.opening}` : comment.opening}
@@ -54,10 +73,10 @@ function Pending({ read }: { read: DialogView }) {
   );
 }
 
-/** Draws the dialog again as GitHub's pause on writes in `open` ends, so its button lights then. */
-function usePauseEnd(open: Open | undefined): void {
+/** Draws the dialog again as GitHub's pause on writes ends, so its button lights then. */
+function usePauseEnd(paused: number | null | undefined): void {
   const [now, setNow] = useState(() => Date.now());
-  const until = open?.read && pausedUntil(open.read, now);
+  const until = pausedUntil(paused, now);
   useEffect(() => {
     if (until === undefined) return undefined;
     const timer = setTimeout(() => setNow(Date.now()), until - now);
@@ -69,27 +88,37 @@ function usePauseEnd(open: Open | undefined): void {
 export function SubmitDialog() {
   const open = useStore(reviewStore, (state) => state.dialog);
   const view = open?.view ?? '';
-  // Read for their changes: how submitting stands, the revisions' labels, and offline, which comes
-  // and goes with the view's connection.
-  const state = useTabState(submitting, view);
+  // Read for their changes: how submitting stands, what goes with it, the revisions' labels, your
+  // verdict on GitHub, and the pull request, whose connection comes and goes.
+  useTabState(submitting, view);
+  useTabState(sents, view);
+  useTabState(pendings, view);
   const comparison = useTabState(revisions, view);
-  const pull = usePull(view);
+  useYourVerdict(view);
+  usePull(view);
+  const threads = useThreads(view);
+  usePauseEnd(useTabState(kepts, view)?.pausedUntil);
   const accounts = useAccounts();
-  usePauseEnd(open);
   const editor = useRef<HTMLElement>(null);
   const label = (head: string) => revisionLabel(comparison, head);
-  const step = stepNow();
 
-  const read = open?.read;
+  const step = stepNow();
+  const subject = open && subjectOf(open.view);
+  const on = subject?.on;
+  useLayoutEffect(() => {
+    if (view !== '' && on !== undefined) named(view, on);
+  }, [view, on]);
   const event: ReviewEventRow = open?.event ?? 'COMMENT';
-  const login = pull?.acting?.kind === 'account' ? pull.acting.login : read?.login;
+  const login = open?.as;
   // Who it's from is worth saying only where it could be someone else.
   const account =
     login === undefined || (accounts?.length ?? 0) < 2
       ? undefined
       : { login, image: loginImage(login, 'sm') };
-  const show = read && showFor(read);
-  const off = step?.primary.off;
+  const kept = open && keptOn(open.view, login)?.summary;
+  const show = subject && showFor(subject);
+  const off = step?.off;
+  const why = open?.tried === true ? off : undefined;
 
   return (
     <Dialog
@@ -98,60 +127,51 @@ export function SubmitDialog() {
         if (!next) closeDialog();
       }}
       title={TITLE}
-      description={read ? subtitleOf(read, label) : undefined}
+      description={subject && open && subtitleOf(subject, open.number, label)}
       size="md"
-      // While it's sent, nothing leaves it: Cancel, `Esc` and a click outside refuse.
-      state={step?.state}
+      over={open?.over}
+      onStep={stepVerdict}
+      state={step?.problem ? 'failed' : 'ask'}
       action={
         step && {
-          label: step.primary.label,
-          working: step.primary.working,
+          label: step.label,
+          working: step.working,
+          pressed: step.pressed,
           onRun: runPrimary,
           disabled: off,
-          again: step.state === 'failed' ? step.primary.label : undefined,
+          onRefused: tried,
+          asks: step.asks,
+          again: step.label,
           // Its answer was lost, so Lo can't tell whether the review was submitted.
-          unconfirmed: step.state === 'failed' && step.primary.does === 'check',
-          busy: step.primary.busy,
-          // As wide whatever it says, from "Submit review" to "Done".
-          widest: 'Submit review',
+          unconfirmed: step.does === 'check',
+          busy: step.busy,
+          // As wide for every verdict, and for what it says of each.
+          widest: 'Request changes',
         }
       }
       problem={step?.problem}
-      initialFocus={read ? editor : undefined}
+      initialFocus={editor}
       container={document.getElementById('root')}
       testId="submit-review"
     >
-      {!open || !read ? (
-        // What couldn't be read shows only as the `Problem` above the buttons.
-        step?.state !== 'failed' && (
-          <div role="status" className="flex items-center gap-8 text-fg-muted text-small">
-            <Spinner />
-            Reading pending review…
-          </div>
-        )
-      ) : (
+      {open && (
         <>
-          <Summary
-            view={open.view}
-            pull={{ owner: read.owner, repo: read.repo, number: read.number }}
-            initial={read.summary?.text ?? ''}
-            line={read.summary?.restored ? draftLine(read.summary.savedAt, Date.now()) : undefined}
-            account={account}
-            held={open.busy || open.done !== undefined || held(state)}
-            editor={editor}
-          />
           <div className="flex flex-col gap-8">
-            <Choices<ReviewEventRow>
+            <SegmentedControl<ReviewEventRow>
               label="Verdict"
-              items={verdictsOf(read, label).map((each) => ({
-                value: each.event,
-                title: each.title,
-                description: each.description,
-                disabled: each.off !== undefined,
-              }))}
+              kind="choice"
+              items={verdictsOf(subject, label)}
               value={event}
               onChange={choose}
+              disabled={isHeld(open.view)}
+              keys={NEXT}
             />
+            <p
+              role="status"
+              className={`m-0 text-small ${why === undefined ? 'text-fg-muted' : 'text-warning'}`}
+            >
+              {why === undefined ? verdictLine(subject, event, label) : `${why}.`}
+            </p>
             {show !== undefined && (
               <div>
                 <Button size="sm" onClick={() => showRevision(open.view, show)}>
@@ -167,14 +187,26 @@ export function SubmitDialog() {
               />
             )}
           </div>
-          <Pending read={read} />
-          {step?.result !== undefined && (
-            <div className="flex items-center gap-12">
-              <LogoMotion play="kiss" className="size-40" decorative />
-              <p role="status" className="m-0 text-fg text-ui">
-                {step.result}
-              </p>
-            </div>
+          <Summary
+            key={open.round}
+            view={open.view}
+            number={open.number}
+            initial={open.text}
+            line={
+              // Until it's typed in.
+              kept?.restored && kept.text === open.text
+                ? draftLine(kept.savedAt, Date.now())
+                : undefined
+            }
+            account={account}
+            held={isHeld(open.view)}
+            editor={editor}
+          />
+          {subject && (
+            <Pending
+              count={pendingCount(subject.pending)}
+              comments={pendingCount(subject.pending) === 0 ? [] : pendingComments(threads, login)}
+            />
           )}
         </>
       )}

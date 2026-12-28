@@ -624,6 +624,15 @@ export async function keysToDiff(page: Page): Promise<void> {
   await page.locator('.lo-diffview .cm-editor:visible').last().locator('.cm-content').focus();
 }
 
+/**
+ * `⌘⏎` pressed again, right after itself: once a moment has passed, longer than Lo takes a second
+ * press for the first one doubled, which sends nothing.
+ */
+export async function sendAgain(page: Page): Promise<void> {
+  await page.waitForTimeout(400);
+  await page.keyboard.press('ControlOrMeta+Enter');
+}
+
 /** The banner over a pull request's tab, while it has one: what a test waits for, or for none of. */
 export function tabBanners(page: Page): Locator {
   return page.locator('[data-lo-banners] > *');

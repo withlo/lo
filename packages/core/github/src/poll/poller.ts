@@ -1434,11 +1434,17 @@ export class Poller {
   /**
    * This account's pending review on `pull`, as {@link Poller.readCached} keeps it. It's read again
    * when the check's count of its comments changes, from Lo or anywhere else, and on the 5-minute
-   * refresh.
+   * refresh. `first` says who waits on the first read, as a review about to go with it does.
    */
-  pendingReview(pull: PullRef): Promise<Cached<PendingReviewRead> | undefined> {
-    return this.readCached(pull, PENDING_REVIEW, (client) =>
-      pendingReview(client, pull, this.#login),
+  pendingReview(
+    pull: PullRef,
+    first?: ReadPriorityNow,
+  ): Promise<Cached<PendingReviewRead> | undefined> {
+    return this.readCached(
+      pull,
+      PENDING_REVIEW,
+      (client) => pendingReview(client, pull, this.#login),
+      first,
     );
   }
 

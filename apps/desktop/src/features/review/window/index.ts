@@ -1,7 +1,7 @@
-// The review feature in the window: `⌘⏎`, which opens the submit dialog on the pull request on
-// screen, the dialog, the header's "Submit review…" beside the merge status, the status bar's item
-// for your pending review, and the banner that says when it sits on another revision than the one
-// on screen. What it knows of each view comes from main:
+// The review feature in the window: `A` and `⌘⏎`, which open the submit dialog on the pull request
+// on screen, the dialog, the header's "Approve…" and "Submit review…" beside the merge status, the
+// status bar's item for your pending review, and the banner that says when it sits on another
+// revision than the one on screen. What it knows of each view comes from main:
 // your pending review from the comments feature, its revisions from the revisions feature, and how
 // submitting stands from this one.
 
@@ -14,33 +14,49 @@ import {
   banners,
   dialogs,
   headerStatus,
+  onActiveTab,
   onClosed,
+  onClosing,
   onSwitch,
   status,
 } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
+  approvable,
+  handingFrom,
   heard,
-  leaveDialog,
+  leaveAccount,
   leaveSummary,
+  leaveWindow,
+  leftScreen,
   openDialog,
   pullOnScreen,
-  saveNow,
   summariesIn,
 } from './actions.ts';
 import { comments, main, revisions } from './main.ts';
 import { pendingDetail } from './model.ts';
 import { OtherRevisionBanner, otherRevisionSwitch } from './OtherRevision.tsx';
-import { PendingItem, SubmitButton } from './Status.tsx';
-import { pendings, takeReview, takeRevisions } from './store.ts';
+import { readNonce } from './page.ts';
+import { PendingItem, ReviewButtons } from './Status.tsx';
+import { pendingNow, takeReview, takeRevisions } from './store.ts';
 import { SubmitDialog } from './SubmitDialog.tsx';
 
 export default {
   commands: handlers(keys, {
+    approve: {
+      run: () => {
+        const tab = approvable();
+        if (typeof tab !== 'string') openDialog(tab, 'APPROVE');
+      },
+      enabled: () => {
+        const tab = approvable();
+        return typeof tab === 'string' ? tab : true;
+      },
+    },
     submit: {
       run: () => {
         const tab = pullOnScreen();
-        if (typeof tab !== 'string') openDialog(tab);
+        if (typeof tab !== 'string') openDialog(tab, 'COMMENT');
       },
       enabled: () => {
         const tab = pullOnScreen();
@@ -49,7 +65,7 @@ export default {
       // "Submit review · 3 pending", while your pending review holds comments.
       detail: () => {
         const tab = pullOnScreen();
-        return typeof tab === 'string' ? undefined : pendingDetail(pendings.get(tab.id));
+        return typeof tab === 'string' ? undefined : pendingDetail(pendingNow(tab.id));
       },
     },
   }),
@@ -64,7 +80,7 @@ export default {
     defineView(headerStatus, {
       id: 'review.button',
       order: 20,
-      render: ({ tab }) => createElement(SubmitButton, { tab }),
+      render: ({ tab }) => createElement(ReviewButtons, { tab }),
     }),
     defineView(status, {
       id: 'review.pending',
@@ -86,10 +102,13 @@ export default {
       async left(view, from) {
         return { drafts: await summariesIn(view, from), pending: 0 };
       },
-      leave: leaveDialog,
+      leave: leaveAccount,
     });
     onClosed(leaveSummary);
-    // What waits to be saved is saved as the window goes.
-    window.addEventListener('pagehide', saveNow);
+    onClosing(handingFrom);
+    onActiveTab(leftScreen);
+    void readNonce();
+    // What waits to be saved is saved as the window goes, and what was pressed goes.
+    window.addEventListener('pagehide', leaveWindow);
   },
 } satisfies WindowFeature;

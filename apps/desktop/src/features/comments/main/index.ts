@@ -64,6 +64,12 @@ const log = (line: string) => console.error(`comments: ${line}`);
 /** Why a video didn't play: a video error names a host at most, and anything else is Lo's mistake. */
 const whyNot = (error: unknown) => (error instanceof VideoError ? error.message : String(error));
 
+/**
+ * How long Lo waits, as it quits, for the writes pressed before: a moment less than a feature may
+ * take to stop, so it stops as it should.
+ */
+const QUIT_WAIT = 4_500;
+
 let reads: ThreadReads | undefined;
 let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
@@ -324,7 +330,9 @@ export default defineFeature(contract, {
       }),
     );
   },
-  stop() {
+  async stop() {
+    // What was pressed goes, before anything it needs stops.
+    await writer?.finish(QUIT_WAIT);
     for (const stop of stops.splice(0)) stop();
     reads?.stop();
     reads = undefined;

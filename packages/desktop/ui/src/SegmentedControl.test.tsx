@@ -60,6 +60,32 @@ describe('SegmentedControl', () => {
     expect(html).not.toContain('aria-description');
   });
 
+  it('dims a segment that can’t be chosen, with why, and passes over it', () => {
+    const change = vi.fn<(value: string) => void>();
+    const host = render(
+      <SegmentedControl
+        label="Verdict"
+        kind="choice"
+        items={[
+          { value: 'comment', label: 'Comment' },
+          { value: 'approve', label: 'Approve', off: 'Yours' },
+          { value: 'changes', label: 'Request changes' },
+        ]}
+        value="comment"
+        onChange={change}
+      />,
+    );
+    const [comment, approve] = host.querySelectorAll('button');
+    expect(approve!.getAttribute('aria-disabled')).toBe('true');
+    expect(approve!.getAttribute('aria-description')).toBe('Yours');
+    click(approve!);
+    expect(change).not.toHaveBeenCalled();
+    press(comment!, 'ArrowRight');
+    expect(change).toHaveBeenLastCalledWith('changes');
+    press(comment!, 'ArrowLeft');
+    expect(change).toHaveBeenLastCalledWith('changes');
+  });
+
   it('keeps its key shown while it can’t be changed, dimmed with it as a dimmed button’s is', () => {
     expect(markup(false)).toMatch(/<kbd(?![^>]*invisible)[^>]*>t<\/kbd>/);
     expect(markup(false)).not.toContain('data-disabled');

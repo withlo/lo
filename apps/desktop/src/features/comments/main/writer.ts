@@ -172,6 +172,8 @@ export interface Turn extends Target {
   readonly poller: WriterPoller;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
+  /** The comments Lo has added to it since Lo started, by node ID. */
+  readonly added: ReadonlySet<string>;
   /**
    * Sends `write` with the poller, so the next write in turn plans from your pending review as
    * read after its answer.
@@ -377,6 +379,8 @@ export class Writer {
    * from your pending review as read after the last.
    */
   readonly #written = new Set<string>();
+  /** The comments added to your pending reviews since Lo started, by node ID. */
+  readonly #added = new Set<string>();
   /** The waits before looking for comments whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /**
@@ -700,6 +704,7 @@ export class Writer {
         pull,
         poller,
         review,
+        added: this.#added,
         send: async (each) => {
           try {
             return await poller.sendReview(pull, each);
@@ -777,6 +782,23 @@ export class Writer {
   forget(login: string): void {
     this.#options.drafts.forget(login);
     for (const id of this.#views) this.#publish(id);
+  }
+
+  /**
+   * Resolves once every write pressed so far, a review submitted among them, has GitHub's answer, or
+   * `wait` milliseconds from now, whichever is first: so what was pressed goes though Lo quits.
+   */
+  async finish(wait: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), wait);
+    });
+    while (this.#lastWrite.size > 0) {
+      // What waits behind the last one, it settles after: each is the pull request's newest.
+      const settled = Promise.allSettled(this.#lastWrite.values());
+      if ((await Promise.race([settled, late])) === 'late') break;
+    }
+    clearTimeout(timer);
   }
 
   /** Sends nothing more, and tells nothing more. */
@@ -875,6 +897,7 @@ export class Writer {
         this.#unsent(target, key, place);
         return { kind: 'refused', refusal: writeRefusal(sent) };
       }
+      if (sent.comment !== undefined) this.#added.add(sent.comment);
       if (write.kind === 'startReview' && !sendsComment(write)) {
         review.accepted(write, sent.review);
         write = review.add(on, head, comment);
@@ -1454,6 +1477,7 @@ export class Writer {
     const kept = this.#options.drafts.get(login, pull, place);
     if (!kept) return;
     if (found) {
+      this.#added.add(found.id);
       // Before the draft goes, so the box that sent it is there to say so.
       if (how === 'now' && found.state === 'PENDING') this.#joined(target, place);
       this.#posted(target, key, place, sent);

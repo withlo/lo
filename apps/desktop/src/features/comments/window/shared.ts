@@ -18,7 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { aheadOfRows, boxOpen, takeOffer } from './boxes.ts';
+import { aheadOfRows, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -47,11 +47,13 @@ import {
   pickFiles as pick,
   takeAddresses as addresses,
   uploadsHold as hold,
+  uploadsIn as placeholdersIn,
   type Attachable,
   type UploadsHold,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
+import type { ThreadRow } from '../contract.ts';
 import { held, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
@@ -73,6 +75,26 @@ export type { OnPull, SentBefore } from './onpull.ts';
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
+}
+
+/** View `view`'s review threads as main last sent them, again as they change: none before. */
+export function useThreads(view: string): readonly ThreadRow[] {
+  return useTabState(held, view, (now) => now.threads?.threads) ?? NO_THREADS;
+}
+
+/** View `view`'s threads now, as main last sent them. */
+export function threadsOf(view: string): readonly ThreadRow[] {
+  return held.get(view).threads?.threads ?? NO_THREADS;
+}
+
+const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * What handing main a comment just sent from view `view` waits for, or nothing, as it mostly is: a
+ * review sent after it waits for it too, so it goes with the comment, not ahead of it.
+ */
+export function leavingFrom(view: string): Promise<unknown> | undefined {
+  return leaving(view);
 }
 
 /**
@@ -135,6 +157,11 @@ export function draggingOver(box: Attachable, count: number): void {
  */
 export function uploadsHold(box: Attachable): UploadsHold | undefined {
   return hold(box);
+}
+
+/** Whether `text` holds a file's placeholder, which goes as the file is in, or didn't attach. */
+export function uploadsIn(text: string): boolean {
+  return placeholdersIn(text);
 }
 
 /**

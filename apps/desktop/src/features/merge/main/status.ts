@@ -3,7 +3,7 @@
 // out as text, cut to what the contract takes, and a page that isn't `https://` goes out as none,
 // so the window never offers to open it. Nothing here calls Electron or GitHub.
 
-import { rulesBase, type MergeFacts } from '@lo/github';
+import { rulesBase, sameLogin, type MergeFacts } from '@lo/github';
 import {
   blockers,
   incomplete,
@@ -22,7 +22,16 @@ import {
 } from '@lo/review';
 
 import type { Cause } from '../../../ipc/cause.ts';
-import type { Blocker, Check, MergeState, Named, Off, Reviewer, Unchecked } from '../contract.ts';
+import type {
+  Blocker,
+  Check,
+  MergeState,
+  Named,
+  Off,
+  Reviewer,
+  Unchecked,
+  YourVerdict,
+} from '../contract.ts';
 import { aboveStackBottom, afterPushOf, autoActionOf, overrideActionOf } from './auto.ts';
 
 /** The longest text the contract takes from GitHub. */
@@ -155,6 +164,19 @@ export interface StatusInput {
   readonly pull: { readonly owner: string; readonly repo: string; readonly number: number };
 }
 
+/** What each verdict GitHub counts is, as a review's. */
+const VERDICTS: Readonly<Partial<Record<string, YourVerdict['event']>>> = {
+  APPROVED: 'APPROVE',
+  CHANGES_REQUESTED: 'REQUEST_CHANGES',
+};
+
+/** `login`'s own verdict in `snapshot`: none once it was dismissed. */
+function yoursIn(snapshot: MergeSnapshot, login: string): YourVerdict | null {
+  const review = latestReviews(snapshot).find(({ author }) => sameLogin(author, login));
+  const event = review && VERDICTS[review.state];
+  return event ? { event, on: commitOf(review.commit ?? '') || null } : null;
+}
+
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
   facts,
@@ -202,6 +224,7 @@ export function stateOf({
     unchecked: snapshot.uncheckedRules.map(uncheckedOf),
     base: text(rulesBase(facts)),
     queue: { required: queue.required, method: queue.method ?? null },
+    yours: yoursIn(snapshot, facts.login),
     approvedBy: latestReviews(snapshot)
       .filter((review) => review.counts && review.state === 'APPROVED')
       .map((review) => text(review.author)),

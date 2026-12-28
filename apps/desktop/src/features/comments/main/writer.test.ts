@@ -443,6 +443,32 @@ describe('sending', () => {
     expect(last()).toEqual([]);
   });
 
+  test('what was pressed is waited for as Lo quits, for a while at most', async () => {
+    vi.useFakeTimers();
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }]);
+    const { made } = writer(fake);
+    await made.finish(4_500);
+    void made.send('t1', onLine(), 'One.', 'review');
+    void made.send('t1', ON_FILE, 'Two.', 'review');
+    let finished = 0;
+    const finish = () => void made.finish(4_500).then(() => (finished += 1));
+    finish();
+    await vi.advanceTimersByTimeAsync(4_400);
+    expect(finished).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(finished).toBe(1);
+    finish();
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.sent.map((write) => write.kind)).toEqual(['startReview', 'addThread']);
+    expect(finished).toBe(2);
+  });
+
   test('comments sent just before their tab closes still go, each in its turn', async () => {
     let answer!: (sent: Sent) => void;
     const first = new Promise<Sent>((resolve) => {
@@ -892,6 +918,22 @@ describe('a lost answer', () => {
     expect(fake.readAt).toEqual([sentAt + 10_000]);
     expect(last()).toEqual([]);
     expect(fake.sent).toHaveLength(1);
+  });
+
+  test('found, its comment is one Lo added, as every comment it sent is, for a review submitted after', async () => {
+    vi.useFakeTimers();
+    const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, lost()]);
+    const { made } = writer(fake);
+    const added = () => made.inTurn('t1', (turn) => Promise.resolve([...turn.added]));
+    expect(await added()).toEqual([]);
+    await made.send('t1', onLine(), 'One.', 'review');
+    expect(await added()).toEqual(['C_1']);
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    await made.send('t1', ON_FILE, 'Lost?', 'review');
+    expect(await added()).toEqual(['C_1']);
+    fake.threads.now = { nodes: [node('docs/usage.md', 'Lost?', true)], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await added()).toEqual(['C_1', 'C_docs/usage.md']);
   });
 
   test('says it didn’t post when it isn’t there; offline, keeps checking; refused, says Lo can’t tell', async () => {

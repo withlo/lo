@@ -894,6 +894,19 @@ describe('comment boxes', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 10));
   });
 
+  test('⌘⏎ held down, or doubled, sends once, and sends again once another key was pressed', () => {
+    const on = composerEvents();
+    open().compose(at('a', 'new', 10), 'Hello', on);
+    const { content } = vimIn('Comment');
+    press(content, 'Enter', { ctrlKey: true });
+    press(content, 'Enter', { ctrlKey: true, repeat: true });
+    press(content, 'Enter', { ctrlKey: true });
+    expect(on.submit).toHaveBeenCalledOnce();
+    press(content, 'a');
+    press(content, 'Enter', { ctrlKey: true });
+    expect(on.submit).toHaveBeenCalledTimes(2);
+  });
+
   test('an empty box closes with nothing to keep, and close() closes it quietly', () => {
     const shown = open();
     const on = composerEvents();

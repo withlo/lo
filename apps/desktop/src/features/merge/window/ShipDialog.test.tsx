@@ -186,6 +186,7 @@ function readAt(head: string): MergeState {
     unchecked: [],
     base: 'main',
     queue: { required: false, method: null },
+    yours: null,
     approvedBy: [],
     checks: { passed: 0, total: 0 },
     url: 'https://github.com/rozed-dev/e2e/pull/138',
@@ -235,6 +236,14 @@ function dialog(): HTMLElement | null {
 /** A key-down of `key`, made now, so stamped now. */
 function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+}
+
+/** `⌘⏎` in the dialog, after another key, so it's never the last one doubled. */
+function send(): void {
+  act(() => {
+    dialog()!.dispatchEvent(press('F13'));
+    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
+  });
 }
 
 function confirms(): number {
@@ -326,9 +335,7 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
   expect(buttons()).toEqual(['Cancel', 'Checking…']);
   // Its steps don't show yet, so a press doesn't stand for them.
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
-  });
+  send();
 
   act(() =>
     shipping.setState({ dialog: { kind: 'confirm', plan, note: undefined, sending: false } }),
@@ -351,9 +358,7 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
   expect(confirms()).toBe(0);
 
   // Pressed, main checks it again before anything is sent, and it can still be cancelled.
-  act(() => {
-    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
-  });
+  send();
   expect(confirms()).toBe(1);
   expect(bridge.calls.find(([channel]) => channel === 'merge.shipConfirm')?.[1]).toEqual({
     key: plan.key,
@@ -412,9 +417,7 @@ it('keeps one title over its two steps, checks while it plans and as it confirms
   ]);
   expect(buttons()).toEqual(['Cancel', 'Merging…']);
   // Nothing more is confirmed, however often it's pressed.
-  act(() => {
-    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
-  });
+  send();
   expect(confirms()).toBe(1);
 });
 
@@ -445,9 +448,7 @@ it('a run that ends while the dialog shows it stays there, says what it did besi
 
   // Done, it goes, with still no toast.
   await later();
-  act(() => {
-    dialog()!.dispatchEvent(press('Enter', { metaKey: true }));
-  });
+  send();
   expect(shipping.getState().dialog).toBeUndefined();
   expect(toastsOf(264)).toEqual([]);
 });

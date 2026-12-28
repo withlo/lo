@@ -264,20 +264,20 @@ where the action's target is.
   is in it, so the row gives a step up as soon as it overflows, and have it cut what it holds
   (`overflow-hidden`) for when nothing is left to give up, as a thread's head's words do. What's cut
   only at a step of its own is marked `data-cuts`, and drawn whole until the row gives up `cut`. The
-  PR header's first row gives up "Submit review…"'s key chip, then the merge status's detail, then
-  the account's "as", then cuts its title, then gives up the status's words, which leave its ball
-  with the verdict and the reasons as its tooltip, then the account's name, which leaves its picture
-  with the name as its tooltip, so nothing overlaps them. The diff bar is the revisions note, then
-  Compare revisions and the view's own controls, 16 px apart, one `HintRow`: narrow, it drops the
-  hint's chips, then the hint, then the note's facts after its first `·`, last first, so "base → r2"
-  never cuts and no two groups touch. A diff's file header gives up what follows its name (the
-  counts, where a rename was, the tags), then cuts its folders, then drops them, leaving the name
-  with the whole path as its tooltip, and only then cuts the name at its end; its end, from the
-  threads to the `⋯`, is never cut. A thread's head is one line on its card and in a popover: as
-  soon as its tags, lines and count don't fit, lines or none, the card's gives up its count, then
-  Resolve's words for its icon, and the popover's Resolve's words, then its count, before either
-  cuts its lines. With nothing left to give up, it cuts its words at their end: never under its
-  buttons.
+  PR header's first row gives up the key chips of "Approve…" and "Submit review…", then the merge
+  status's detail, then the account's "as", then cuts its title, then gives up the status's words,
+  which leave its ball with the verdict and the reasons as its tooltip, and your review's, which
+  leave its mark, then the account's name, which leaves its picture with the name as its tooltip, so
+  nothing overlaps them. The diff bar is the revisions note, then Compare revisions and the view's
+  own controls, 16 px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then
+  the note's facts after its first `·`, last first, so "base → r2" never cuts and no two groups
+  touch. A diff's file header gives up what follows its name (the counts, where a rename was, the
+  tags), then cuts its folders, then drops them, leaving the name with the whole path as its
+  tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`, is never
+  cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines and
+  count don't fit, lines or none, the card's gives up its count, then Resolve's words for its icon,
+  and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
+  to give up, it cuts its words at their end: never under its buttons.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -288,7 +288,9 @@ where the action's target is.
   the header alone, and `sm` everywhere else: a panel's toolbar, a box's head, a Settings row. While
   it can't be changed it's `disabled`, and `why` is each segment's tooltip, as the Files panel's
   "Reading files…" is; its key chip stays, dimmed with it, as a dimmed `Button`'s does, so it never
-  blinks out. One thing on or off, as "Changed files only" is, stays a toggle of its own.
+  blinks out. One segment that can't be chosen while the others can has its reason as `off`, as
+  Approve has on your own pull request: it's dimmed, with that as its tooltip, and the keys pass it
+  over. One thing on or off, as "Changed files only" is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -344,16 +346,16 @@ time.
 - The theme changes in one frame across the window, with no fade: `setTheme` from `@lo/ui` holds
   every transition off for the frame that draws the new colors.
 
-| Move  | What it's for                                                                                      | Runs                 | How to use it                                                   |
-| ----- | -------------------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------- |
-| Tint  | Hover, press and selection: a color changes, and nothing else.                                     | 90 ms                | `move-tint`. `Button`, `Switch` and `SegmentedControl` have it. |
-| Pop   | A menu, popover, tooltip or palette fades in over 4 px from its anchor's side.                     | 90 ms in, 90 ms out  | `Popover`, `ContextMenu`, `Tooltip`, `Palette`.                 |
-| Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                       |
-| Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                     |
-| Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it. |
-| Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                         |
-| Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.           |
-| Fill  | A merge lands with no dialog to say so: the header's merge dot fills from a ring of its color.     | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.               |
+| Move  | What it's for                                                                                      | Runs                 | How to use it                                                         |
+| ----- | -------------------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------- |
+| Tint  | Hover, press and selection: a color changes, and nothing else.                                     | 90 ms                | `move-tint`. `Button`, `Switch` and `SegmentedControl` have it.       |
+| Pop   | A menu, popover, tooltip or palette fades in over 4 px from its anchor's side.                     | 90 ms in, 90 ms out  | `Popover`, `ContextMenu`, `Tooltip`, `Palette`, `Dialog` with `over`. |
+| Sheet | A dialog fades in and rises 8 px, as its scrim fades in.                                           | 160 ms in, 90 ms out | `Dialog`.                                                             |
+| Open  | Something in the flow takes its height and fades in: a thread, a reply, a banner, a fold, a toast. | 160 ms in, 90 ms out | `Collapse`.                                                           |
+| Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.       |
+| Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                               |
+| Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                 |
+| Fill  | A merge lands with no dialog to say so: the header's merge dot fills from a ring of its color.     | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
 
 - Three durations: `--lo-dur-fast` (90 ms), `--lo-dur` (160 ms), `--lo-dur-slow` (260 ms). Nothing
   in the interface runs longer.
@@ -631,9 +633,16 @@ that floats.
   missing, as GitHub CLI, which has failed. `ProblemTone` gives the body's `Problem` the dialog's
   tone, and a foot of its own sets the tone on its `Problem`. A dialog whose list changes as it's
   used, as Keyboard shortcuts' does as you type, takes `tall`: it stays at the height a dialog can
-  be, and its list scrolls inside, so it never changes height. Every question Lo asks is a `Dialog`
-  but one: whether to trust a repo is main's own native dialog, since what runs in the window could
-  answer a question the window draws.
+  be, and its list scrolls inside, so it never changes height. One that's part of the view, as
+  Submit review is, hangs from the header control that opens it (`over`): no scrim, the view behind
+  it live, and its buttons in its head, the main one over that control, so a second click in the
+  same place presses it. A double click doesn't, nor `⌘⏎` doubled where it opened the dialog: the
+  second comes before what the first brought up could be read. What comes in later grows it downward
+  and moves no button, and its `Problem` is first in its body, beside them. It comes with the Pop
+  move. `onStep` is what `⇥` and `⇧⇥` choose next, from a text field in it too, as a review's
+  verdict; there `⌘]` and `⌘[` indent. Every question Lo asks is a `Dialog` but one: whether to
+  trust a repo is main's own native dialog, since what runs in the window could answer a question
+  the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.
