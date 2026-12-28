@@ -35,9 +35,9 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      approve: (id, head, shown, lost) =>
+      approve: (id, head, said, lost) =>
         submitter
-          ? submitter.approve(id, head, shown, lost)
+          ? submitter.approve(id, head, said, lost)
           : Promise.resolve({ kind: 'refused', why: 'Lo is quitting.' }),
     }),
   ],

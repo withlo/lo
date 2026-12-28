@@ -136,14 +136,16 @@ export default defineFeature(contract, {
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
-    send: ({ id, as, place, text, how, moves, on }, { use }) =>
+    send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
       started(writer).keeping(
         id,
         as,
         place,
         text,
         () =>
-          use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves, on)),
+          use(tabs).sending(id, as, () =>
+            started(writer).send(id, place, text, how, { heard, on, send }),
+          ),
         on,
       ),
     check({ id, place }) {
@@ -196,6 +198,7 @@ export default defineFeature(contract, {
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
+      found: (login, pull) => reads?.renamed(login, pull),
       landing,
       takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
@@ -230,6 +233,10 @@ export default defineFeature(contract, {
       },
       publishThreads: (view) => publish('threads', view),
       publishReview: (view) => publish('review', view),
+      sends: {
+        named: (login, pull, rows) => writing.named(login, pull, rows),
+        taken: () => writing.taken(),
+      },
       log: (line) => log(`threads: ${line}`),
     });
     reads = threads;

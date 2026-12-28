@@ -74,7 +74,7 @@ vi.mock('@lo/ui/code', () => ({
 vi.mock('./main.ts', async (original) => ({
   ...(await original<typeof Main>()),
   commentsJobs: () => ({
-    render: (): Promise<Rendered> =>
+    written: (): Promise<Rendered> =>
       Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
   }),
 }));
@@ -202,6 +202,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
     },
     lines: () => [],
     openDraft: () => false,
+    pinned: () => [],
   };
   overview.blocks.set(KEY, writing);
   return { writing, texts, marks };

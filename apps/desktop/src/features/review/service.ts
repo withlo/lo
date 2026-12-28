@@ -4,7 +4,6 @@
 // reviews, never by sending it again.
 
 import { defineService } from '../../main/services.ts';
-import type { ShownComments } from './contract.ts';
 
 /** What came of approving. */
 export type Approved =
@@ -14,9 +13,10 @@ export type Approved =
   | { readonly kind: 'moved'; readonly head: string }
   /**
    * It wasn't approved: Lo didn't send it, GitHub refused it, or a read of your reviews found it
-   * wasn't submitted. `why` says so, in a sentence.
+   * wasn't submitted. `why` says so, in a sentence. `onGithub` where it can be on github.com, and
+   * not from here: your pending review holds a comment Lo can't read.
    */
-  | { readonly kind: 'refused'; readonly why: string }
+  | { readonly kind: 'refused'; readonly why: string; readonly onGithub?: true }
   /**
    * GitHub's answer was lost, and Lo can't tell whether it took the approval, or was stopped before
    * it could: `why`, in a sentence. Nothing more is sent until Lo knows.
@@ -38,11 +38,12 @@ export interface Submissions {
    * review, submitted as the approval, when it's recorded on `head`, else an approval with the
    * summary kept for the submit dialog. It goes in its turn among the writes to the pull request,
    * and only while `head` is both the revision on screen and GitHub's head, and your pending review
-   * holds only comments the reader was `shown`, or wrote here since. Resolves once Lo knows how it
+   * holds no more than `said`, the pending comments the reader was told go with it, all of them
+   * among the threads Lo shows, or wrote here since. Resolves once Lo knows how it
    * went: when GitHub's answer is lost, once a read of your reviews says, or that Lo can't tell.
    * `lost`, if given, hears at once when it's lost, before that read.
    */
-  approve(id: string, head: string, shown: ShownComments, lost?: () => void): Promise<Approved>;
+  approve(id: string, head: string, said: number, lost?: () => void): Promise<Approved>;
 }
 
 export const submissions = defineService<Submissions>('review.submissions');

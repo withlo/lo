@@ -1196,11 +1196,14 @@ trust.
   line you're on.
 - **Writing.** The comment box is a CodeMirror editor with Markdown highlighting, Vim keys and a
   preview toggle. Its head says where the comment goes and which account it's from, and its foot has
-  Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. While a
-  comment is sent, its text can't be changed, and focus goes back to its line, so the next key acts
-  on the code. Its popover stays until GitHub has the comment, and then closes if you've left the
-  line, or at once if it's over the line you go to. A box you're writing in stays where it is as
-  comments come and go above it. If it isn't sent, focus comes back to the box only if you've done
+  Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. A comment
+  you send on lines or a file, or in a thread, is the comment it is from the press: in its thread,
+  the threads panel and every count, in your pending review where it goes in it, with a small ring
+  where its time will be once GitHub takes more than a moment. Its box closes at once, and focus
+  goes back to its line, so the next key acts on the code. Beside lines the popover shows its thread
+  until you leave the line. Nothing can be done to a comment until GitHub has it. A box you're
+  writing in stays where it is as comments come and go above it. If a comment isn't sent, it goes,
+  and its box opens again with its text and why. Focus comes back to the box only if you've done
   nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
   has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
   the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
@@ -1264,15 +1267,16 @@ trust.
   Lo has read your pending review, or the summary it keeps, goes as well. If there turns out to be
   nothing to send, or a summary you hadn't seen, the dialog comes back and says so. Submitting your
   pending review publishes every comment in it, so right before, Lo reads which it holds: with one
-  the dialog hadn't shown, as one you wrote on github.com, nothing goes, and the dialog comes back
-  with your summary and the new count. Ones you wrote in Lo since go. A review that hasn't left
-  within 30 seconds of the press, sleep included, never goes: one that landed hours later would be a
-  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
-  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
-  give it on github.com. Away from that header, or once its tab closes or its repo's account is
-  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
-  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
-  where that isn't on screen.
+  the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the dialog comes back
+  with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
+  list it, the dialog says so, with "Submit it on GitHub", and so does Approve and ship's. Ones you
+  wrote in Lo since go. A review that hasn't left within 30 seconds of the press, sleep included,
+  never goes: one that landed hours later would be a surprise. A pull request's tabs share one
+  summary. If it fails, the header says so and opens the dialog again, your summary in it, with why,
+  until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
+  header, or once its tab closes or its repo's account is switched with GitHub's answer lost, a
+  toast says how it went. If the window closes while a review is on its way, the next one shows it
+  so, and says if it didn't go: in the header, or in a toast where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
