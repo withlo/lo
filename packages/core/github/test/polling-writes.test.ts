@@ -165,9 +165,9 @@ test.for([
     await t.runUntil(5);
     pull.head = 'two';
     let secs = 5;
-    for (; t.poller.summary(pr(1))?.head.sha !== 'two'; secs += 0.1) await t.runUntil(secs);
+    for (; t.poller.check(pr(1))?.headRefOid !== 'two'; secs += 0.1) await t.runUntil(secs);
     expect(secs).toBeLessThan(9);
-    expect(t.poller.check(pr(1))?.headRefOid).toBe('two');
+    expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
     await t.runUntil(secs + 2);
     expect(t.poller.cachedRead(pr(1), kind)?.value).toBe('at two');
     clearInterval(writing);
@@ -1358,7 +1358,7 @@ function pendingReviewThreads(count: number, pending: number): ReviewThreadList 
   return { nodes: unchecked<ReviewThread[]>(nodes), missing: 0 };
 }
 
-/** An empty timeline. */
+/** An empty timeline, as new as the check says PR #1's is. */
 const EMPTY_TIMELINE: PullRequestTimeline = {
   description: {
     author: undefined,
@@ -1369,7 +1369,7 @@ const EMPTY_TIMELINE: PullRequestTimeline = {
   items: [],
   leftOut: 0,
   count: 0,
-  shownUpdatedAt: '1970-01-01T00:00:00Z',
+  shownUpdatedAt: '2026-11-06T08:15:21Z',
   readInFullAt: '1970-01-01T00:00:00Z',
 };
 

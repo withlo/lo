@@ -242,6 +242,9 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
   return { list, rules: read, kept: undefined, short: [] };
 };
 
+/** Many times the events any test has its poller send: one that sends more goes on without end. */
+const MOST_EVENTS = 10_000;
+
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */
 export class Polling {
   poller!: Poller;
@@ -256,6 +259,8 @@ export class Polling {
   readonly logs: string[] = [];
   readonly #options: PollingOptions;
   readonly #events: string[] = [];
+  /** How many events there were, taken or not. */
+  #heard = 0;
   #unsubscribe: () => void = () => {};
 
   private constructor(
@@ -327,7 +332,12 @@ export class Polling {
         return Promise.resolve();
       },
     });
-    this.#unsubscribe = this.poller.onEvent((event) => this.#events.push(describeEvent(event)));
+    this.#unsubscribe = this.poller.onEvent((event) => {
+      this.#events.push(describeEvent(event));
+      this.#heard += 1;
+      // What goes again as soon as it ends holds the test for good, as its clock never moves on.
+      if (this.#heard > MOST_EVENTS) this.poller.stop();
+    });
   }
 
   /** Replaces the poller with a new one on the same accounts and cache, as after a restart. */
@@ -355,13 +365,18 @@ export class Polling {
 
   /** Runs what's ready at the current second. */
   async run(): Promise<void> {
-    await vi.advanceTimersByTimeAsync(0);
+    await this.#advance(0);
   }
 
   /** Moves the clock to `secs` after the start. */
   async runUntil(secs: number): Promise<void> {
     const left = secs * 1000 - (performance.now() - this.http.start);
-    if (left > 0) await vi.advanceTimersByTimeAsync(left);
+    if (left > 0) await this.#advance(left);
+  }
+
+  async #advance(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    if (this.#heard > MOST_EVENTS) throw new Error('the poller goes on without end');
   }
 
   /** The whole seconds since the start. */

@@ -54,6 +54,18 @@ export interface ReadKind<T> {
    * whichever of the two goes first: that shows on the 5-minute refresh, as after any read.
    */
   readonly agrees?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
+  /**
+   * Has it read again as soon as GitHub gives a newer date for the pull request's last change, beside
+   * the check that says what changed, and held to that as a first read is, as {@link agrees} says. It
+   * watches that date, `/updatedAt`.
+   */
+  readonly early?: boolean | undefined;
+  /**
+   * Whether `value` is from before `check`, which it was read for, as one of GitHub's servers that's
+   * behind gives. It would take away what was read early, so what's there stays, and it's read once
+   * more a little later. Whatever that one says is taken.
+   */
+  readonly predates?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
 }
 
 /** A kind of read, whatever it reads: what names it. */
@@ -73,11 +85,24 @@ export function stamp(check: unknown, watched: readonly string[]): string {
 }
 
 /**
+ * When the pull request last changed, in milliseconds since the Unix epoch, as `stamped` has it, a
+ * {@link stamp} of the fields `watched`: nothing when it has no such date.
+ */
+export function stampDate(
+  stamped: string | undefined,
+  watched: readonly string[],
+): number | undefined {
+  const said = stamped?.split('\n')[watched.indexOf('/updatedAt')];
+  const date = said === undefined ? NaN : Date.parse(said.replaceAll('"', ''));
+  return Number.isNaN(date) ? undefined : date;
+}
+
+/**
  * How long before a read was sent the last change GitHub dates must be, in milliseconds, for the
  * read to have it. GitHub's dates are cut to the second, so one in the read's own second may be of
  * after it, and not every one of its servers has a change at once.
  */
-const CHANGE_LANDS_WITHIN = 5000;
+export const CHANGE_LANDS_WITHIN = 5000;
 
 /**
  * Whether GitHub dates the last change to the pull request, as `check` has it, to before `sentAt`, by
@@ -239,12 +264,15 @@ export const PENDING_REVIEW: ReadKind<PendingReviewRead> = {
  *
  * The timeline says all of these itself but how many items it shows: when the newest was made, when
  * the description was edited, and the checks of the head's commit, which has to be among its items.
- * An item deleted moves the pull request's own date, as an edit does.
+ * An item deleted moves the pull request's own date, as an edit does. So what's new is read as soon
+ * as that date moves, without the check.
  */
 export const TIMELINE: ReadKind<PullRequestTimeline> = {
   name: 'Timeline',
   watched: ['/timelineEvents', '/statusCheckRollup', '/lastEditedAt', '/updatedAt'],
   around: timelineAround,
+  early: true,
+  predates: ({ shownUpdatedAt }, { timelineEvents }) => shownUpdatedAt < timelineEvents.updatedAt,
   agrees: ({ description, items, shownUpdatedAt }, check) =>
     shownUpdatedAt === check.timelineEvents.updatedAt &&
     description.lastEditedAt === (check.lastEditedAt ?? undefined) &&
