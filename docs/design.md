@@ -1260,14 +1260,17 @@ trust.
   meanwhile, its row says so and offers Insert. Lo takes a photo's location and other metadata out
   first, and says what it took; a GIF, SVG or WebM goes as it is, and Lo says it couldn't remove its
   metadata. While files are in a box, it warns that uploads stay reachable by link even if the
-  comment is deleted, and the comment isn't sent until they're in. A placeholder whose upload didn't
-  finish, as when Lo quit, holds the comment too: the box names the file, and you take the
-  placeholder out. Images and GIFs can be up to 10 MB, and videos 10 MB on free plans or 100 MB on
-  paid ones. Uploading needs write access to the repo. Where you don't have it, Attach is off, the
-  box says so, and an image's web address pasted or dropped goes in as an image. If GitHub won't
-  take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from gh each time
-  and never kept, and without gh it takes web addresses only. An upload is never sent again by
-  itself. There's no built-in GIF search.
+  comment is deleted. A comment you send meanwhile says "Uploading…" and goes once those still in
+  its text are in, or is back in its box as soon as one doesn't attach; its Edit takes it back
+  sooner. Submitting your review waits for it, and so does approving and merging. If its tab or the
+  window closes, Lo quits or its repo's account is switched first, it stays a draft, and a toast
+  says so, there or as the next window opens: one for each PR, with how many. A placeholder whose
+  upload didn't finish, as when Lo quit, goes, and the box names the file. Images and GIFs can be up
+  to 10 MB, and videos 10 MB on free plans or 100 MB on paid ones. Uploading needs write access to
+  the repo. Where you don't have it, Attach is off, the box says so, and an image's web address
+  pasted or dropped goes in as an image. If GitHub won't take Lo's sign-in for uploads, Lo uses
+  `gh`'s sign-in for that one upload, read from gh each time and never kept, and without gh it takes
+  web addresses only. An upload is never sent again by itself. There's no built-in GIF search.
 
 ### Reviews
 
@@ -1436,16 +1439,18 @@ what you were reading stays where it is.
   to where it does, which opens in Lo when that's a PR.
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
-  in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
-  as in the diff, with its draft kept through a restart, offline and pauses handled the same way,
-  and the same care when GitHub's answer is lost: Lo reads the timeline to find out whether it
-  posted, and never posts it again by itself. `Esc` gives focus back to the list and keeps the
-  draft. While your comment on the PR is on an overview's code block, open there or a mark beside
-  its lines, the box says so, and `c` brings it here. While Lo is still checking the overview for
-  that block, the box says that instead. A draft the box shows stays in it while it's open, with
-  your focus, whatever the overview does. It goes back to its block, if the overview has it, only
-  once the timeline goes, as after a restart. Of several drafts, the box shows the newest once the
-  one in it goes.
+  in above it. `⌘⏎` or its Send button posts it at once, since it joins no review: it's the last
+  event from the press, and the box is empty for the next one, with your focus. If it isn't sent,
+  its text comes back to the box, or, where you're writing another by then, a toast says so and
+  shows it. It's the same box as in the diff, with its draft kept through a restart, offline and
+  pauses handled the same way, and the same care when GitHub's answer is lost: Lo reads the timeline
+  to find out whether it posted, and never posts it again by itself. `Esc` gives focus back to the
+  list and keeps the draft. While your comment on the PR is on an overview's code block, open there
+  or a mark beside its lines, the box says so, and `c` brings it here. While Lo is still checking
+  the overview for that block, the box says that instead. A draft the box shows stays in it while
+  it's open, with your focus, whatever the overview does. It goes back to its block, if the overview
+  has it, only once the timeline goes, as after a restart. Of several drafts, the box shows the
+  newest once the one in it goes.
 - **Your comments.** Your own comments on the PR say so and have Edit and Delete in their menu, from
   a right-click or their `⋯`. `i` on one opens a box with its text in its card, and `dd` asks first,
   as a review comment's delete does. Each reads the comment again first and goes only if GitHub

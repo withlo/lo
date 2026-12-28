@@ -37,7 +37,7 @@ import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
 import { refOf } from './marks.ts';
-import { type Going, isGoing, outbox, sentId, threadNamed } from './outbox.ts';
+import { type Going, isAhead, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
 import { held } from './threads.ts';
 
@@ -127,6 +127,7 @@ export function Card({
       post={{ kind: 'post', id: comment.id }}
       was={comment.sent === undefined ? undefined : sentId(comment.sent)}
       markdown={comment.body}
+      ahead={isAhead(going, comment.id)}
       pull={pull}
       replaced={replaced}
     />
@@ -285,12 +286,13 @@ export function ActCallout({
 
 const NONE_GOING: readonly Going[] = [];
 
-/** How `comment` stands on its way to GitHub, among `going`: nothing once GitHub has it. */
+/** How `comment`, or its edit, stands on its way to GitHub, among `going`: nothing once it's there. */
 function goingAs({ id, sent }: ThreadCommentRow, going: readonly Going[]): ThreadComment['going'] {
-  if (!isGoing(id)) return undefined;
-  const found = going.find((each) => each.send === sent);
+  const edit = !isGoing(id);
+  const found = edit ? savingOf(going, id) : going.find((each) => each.send === sent);
   if (!found || found.state === 'sent') return undefined;
-  return { since: found.at, checking: found.state === 'checking' };
+  const { at, state } = found;
+  return { since: at, uploading: state === 'uploading', checking: state === 'checking', edit };
 }
 
 /**

@@ -468,8 +468,6 @@ interface OpenBox {
   place: At;
   /** Its span's first line, where it's on more than one. */
   from?: { readonly side: Side; readonly line: number } | undefined;
-  /** Whether the threads under its line changed since it opened, as when what it sent came. */
-  answered?: boolean;
 }
 
 /** What the reader reads, kept in place as what was held for their input comes. */
@@ -1545,10 +1543,6 @@ class View implements DiffView {
     for (const each of changed) {
       this.#boxClosed.delete(each);
       this.#claimed.delete(each);
-    }
-    for (const open of this.#boxes.values()) {
-      const { file, side, line } = open.place;
-      if (changed.has(waitKey(file, `${side}:${line}`))) open.answered = true;
     }
     const now = this.#freeLines((file, key) => theirs.has(waitKey(file, key)));
     if (now[0]) this.#keepUnasked(() => this.#showLines(now));
@@ -4339,7 +4333,7 @@ class View implements DiffView {
         this.#closeBox(closed, false);
         on.close(keep);
       },
-      // Held, the box stays, and focus goes back to its line.
+      // Its text taken, to be sent, the box stays, and focus goes back to its line.
       leave: (left) => {
         if (left.hasFocus) this.#focusLine(this.#openBoxOf(left)?.place ?? place);
       },
@@ -4486,10 +4480,10 @@ class View implements DiffView {
   }
 
   /**
-   * Closes `box`. One the caller closed, as after it was sent, leaves its line the reader's until
+   * Closes `box`. One the caller closed, as its comment is sent, leaves its line the reader's until
    * what was sent comes there; one closed with `Esc Esc`, or dismissed, sent nothing, and leaves no
-   * claim. The caller closes it as GitHub's answer comes, with no input of the reader's: what's on
-   * screen stays where it is, and focus too, unless it was in the box. Closed by the reader, its
+   * claim. The caller closes it with no input of the reader's since: what's on screen stays where it
+   * is, and focus too, unless it was in the box. Closed by the reader, its
    * line stays where it is. Focus in the box goes to its line, as does focus nowhere after the
    * reader closed it, as from its menu.
    *
@@ -4500,10 +4494,10 @@ class View implements DiffView {
   #closeBox(box: CommentBox, how: false | 'sent' | 'landed'): void {
     const found = [...this.#boxes].find(([, open]) => open.box === box);
     if (!found) return;
-    const [key, { place, answered }] = found;
+    const [key, { place }] = found;
     const sent = how !== false;
     this.#boxes.delete(key);
-    if (sent && !answered) this.#boxClosed.add(waitKey(place.file, `${place.side}:${place.line}`));
+    if (sent) this.#boxClosed.add(waitKey(place.file, `${place.side}:${place.line}`));
     const document = box.dom.ownerDocument;
     const active = document.activeElement;
     const inBox = box.hasFocus;

@@ -240,9 +240,11 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(box).toHaveCount(0, { timeout: 20_000 });
     await page.keyboard.press('Shift');
-    await expect(thread).toContainText('Three tries at most. Then it gives up.', {
-      timeout: 20_000,
-    });
+    // Its card has the new text from the press, and its time once GitHub has it too.
+    const edited = thread
+      .locator('[data-comment]')
+      .filter({ hasText: 'Three tries at most. Then it gives up.' });
+    await expect(edited.locator('time')).toBeVisible({ timeout: 20_000 });
   });
 
   await test.step('`dd` asks first, and `⌘⏎` deletes the reply', async () => {
@@ -311,8 +313,6 @@ test.describe('in the timeline', () => {
     const timeline = page.getByRole('listbox', { name: 'Timeline' });
     await expect(timeline).toBeFocused({ timeout: 20_000 });
     const box = page.locator('[data-lo-timeline="box"]');
-    // The box's editor, by its role: while a comment is on its way, the box stands as an empty copy
-    // of itself that readers and their keys skip, and its editor is hidden.
     const editor = box.getByRole('textbox', { name: 'Comment on #94' });
     const comment = timeline
       .locator('li[data-key]')
@@ -331,11 +331,12 @@ test.describe('in the timeline', () => {
       await expect(editor).toBeFocused();
       await page.keyboard.type('Posted from the timeline’s box.');
       await page.keyboard.press(`${cmd}+Enter`);
-      await expect(comment).toContainText('rozed-bot (you) commented', { timeout: 20_000 });
-      // Empty again, it says what it's for.
+      await expect(comment).toContainText('rozed-bot (you) commented');
+      // Empty from then on, it says what it's for, and has focus still: the next key is in it.
       await expect(editor).toHaveText('Comment on #94');
-      // Focus goes back to the list as the sent box goes.
-      await expect(timeline).toBeFocused();
+      await expect(editor).toBeFocused();
+      // GitHub's copy is there, which `i` edits.
+      await expect(timeline.locator('[data-sent]')).toHaveCount(0, { timeout: 20_000 });
     });
 
     await test.step('`i` opens the comment’s text in a box in its card, and `⌘⏎` saves the edit', async () => {
@@ -348,9 +349,9 @@ test.describe('in the timeline', () => {
       await page.keyboard.type(' Then edited.');
       await page.keyboard.press(`${cmd}+Enter`);
       await expect(edit).toHaveCount(0, { timeout: 20_000 });
-      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.', {
-        timeout: 20_000,
-      });
+      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.');
+      // GitHub has it too once its time is back.
+      await expect(comment.locator('time').first()).toBeVisible({ timeout: 20_000 });
     });
 
     await test.step('its `⋯` opens its row’s menu, with Edit and Delete and their keys, and `Esc` closes it', async () => {
